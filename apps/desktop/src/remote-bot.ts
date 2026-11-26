@@ -5,7 +5,6 @@ import {
 } from '../../../src/mcp_loader.js';
 import { loadSettings } from '../../../src/settings.js';
 import { loadSecrets } from '../../../src/secrets.js';
-import { HUB_SERVER } from '../../../src/hub_connection.js';
 import { VERSION } from '../../../src/version.js';
 import type { McpBearerConnection } from '../../../src/mcp_loader.js';
 
@@ -108,9 +107,15 @@ export async function parseRemoteBotError(
 }
 
 export function remoteBotPort(home: string, binding?: string) {
-  const connection = buildMcpConnections(
-    loadSettings(home).mcpServers,
-  ).connections.find((c) => c.name === HUB_SERVER);
+  const settings = loadSettings(home);
+  const httpConnections = buildMcpConnections(
+    settings.mcpServers,
+  ).connections.filter((c) => c.transport === 'http' || c.transport === 'sse');
+  const preferred = settings.knowledge_sync?.server?.trim();
+  const connection =
+    (preferred && httpConnections.find((c) => c.name === preferred)) ||
+    httpConnections.find((c) => c.name === 'Hub') ||
+    httpConnections[0];
   if (!connection) throw new Error('remote bot unavailable');
   const port = backgroundMcpConnection(home, connection, () =>
     loadSecrets(home),

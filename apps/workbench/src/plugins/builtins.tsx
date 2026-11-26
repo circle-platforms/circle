@@ -1,5 +1,4 @@
 import { githubPlugin } from './github';
-import { hubPlugin } from './hub';
 import { Folder, FileDiff, Globe } from 'lucide-react';
 import { FilesPanel, BrowserPanel } from '../features/Panels';
 import { ChangesMode } from '../features/ChangesMode';
@@ -8,7 +7,6 @@ import { t } from '../i18n';
 // Titles and descriptions are getters so they follow the interface language when it changes.
 export const circlePlugins: WorkbenchPlugin[] = [
   githubPlugin,
-  hubPlugin,
   {
     id: 'files',
     apiVersion: 1,

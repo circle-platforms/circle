@@ -66,12 +66,25 @@ function workflowBody(args: Record<string, unknown>): string {
   const phases = Array.isArray(meta.phases)
     ? meta.phases.filter((phase) => typeof phase === 'string')
     : [];
+  const commands = Array.isArray(meta.commands)
+    ? meta.commands.filter(
+        (command): command is string =>
+          typeof command === 'string' && !!command,
+      )
+    : [];
+  const tools = Array.isArray(meta.tools)
+    ? meta.tools.filter(
+        (tool): tool is string => typeof tool === 'string' && !!tool,
+      )
+    : [];
   const input = JSON.stringify(args.args);
   return [
     [meta.name, meta.description]
       .filter((part) => typeof part === 'string' && part)
       .join(' · '),
     phases.length ? `phases: ${phases.join(', ')}` : '',
+    commands.length ? `approves commands: ${commands.join(', ')}` : '',
+    tools.length ? `approves tools: ${tools.join(', ')}` : '',
     typeof meta.file === 'string'
       ? `saved: ${meta.file}`
       : typeof args.script_path === 'string'
@@ -83,7 +96,9 @@ function workflowBody(args: Record<string, unknown>): string {
     input === undefined
       ? ''
       : `args=${input.length > 800 ? `${input.slice(0, 800)}… (${input.length - 800} more characters)` : input}`,
-    'runs in the background; its agents ask for their own calls as they come',
+    commands.length || tools.length
+      ? 'runs in the background; approved commands and tools run without prompting again'
+      : 'runs in the background; its agents ask for their own calls as they come',
   ]
     .filter(Boolean)
     .join('\n');

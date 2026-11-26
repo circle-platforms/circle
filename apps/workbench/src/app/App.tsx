@@ -1,7 +1,6 @@
 import { RemoteBotChat } from '../features/RemoteBotChat';
 import {
-  findHubConnection,
-  isHubConnected,
+  isRemoteBotConnected,
   shouldOpenInitialConnectionModal,
 } from '../model/remote-bot';
 import { KnowledgePage } from '../features/KnowledgePage';
@@ -827,7 +826,7 @@ export function App() {
         : undefined,
     );
   };
-  const connectedBot = isHubConnected(snapshot);
+  const connectedBot = isRemoteBotConnected(snapshot);
   const automaticConnection = useRef(false);
   useEffect(() => {
     if (

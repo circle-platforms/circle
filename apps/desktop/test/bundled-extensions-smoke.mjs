@@ -13,7 +13,7 @@ assert.equal(
   `missing built bundled extensions directory: ${extensionsRoot}`,
 );
 
-for (const required of ['hub', 'github']) {
+for (const required of ['github']) {
   const requiredEntry = join(extensionsRoot, required, 'extension.js');
   assert.equal(
     existsSync(requiredEntry),

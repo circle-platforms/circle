@@ -662,18 +662,23 @@ try {
     return { launched, win };
   };
 
-  // Phase 1: OAuth device login connects MCP; Hub H5 rejects OAuth token with 403 BOT_CLIENT_FORBIDDEN.
+  // Phase 1: Add ordinary HTTP MCP server; OAuth device login connects MCP; backend rejects OAuth token with 403 BOT_CLIENT_FORBIDDEN.
   ({ launched: app, win: page } = await launchElectron());
   await page.keyboard.press('Escape');
   await page.evaluate(() => {
-    location.hash = '/page/extensions?plugin=hub';
+    location.hash = '/page/mcp';
   });
-  const card = page.locator('#hub-connection');
-  await card.getByRole('checkbox', { name: 'enable Hub', exact: true }).check();
-  await card
-    .getByRole('textbox', { name: 'hub IP address', exact: true })
-    .fill(backend.url);
-  await card.getByRole('button', { name: 'connect', exact: true }).click();
+  await page.getByRole('button', { name: 'add server', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('name', { exact: true }).fill('Hub');
+  await dialog
+    .getByLabel('transport', { exact: true })
+    .selectOption('streamable_http');
+  await dialog.getByLabel('url', { exact: true }).fill(backend.url + '/mcp');
+  await dialog
+    .getByRole('button', { name: 'save configuration', exact: true })
+    .click();
+  await page.getByRole('button', { name: 'reload', exact: true }).click();
   const code = await waitFor(
     async () =>
       page.evaluate(
@@ -692,7 +697,7 @@ try {
           (r) => r.name === 'Hub' && r.status === 'connected',
         ),
       ),
-    'Hub OAuth authorization',
+    'MCP OAuth authorization',
   );
   await page.keyboard.press('Escape');
   await page
@@ -715,7 +720,7 @@ try {
       .textContent()) ?? '';
   assert.ok(
     enForbiddenText.includes(
-      'Sign in again, and check “Allow this client to use my bot” on the Hub confirmation page.',
+      'Sign in again, and check “Allow this client to use my bot” on the confirmation page.',
     ),
     enForbiddenText,
   );
@@ -759,7 +764,7 @@ try {
   assert.match(zhForbiddenText, /未授予机器人访问权限/);
   assert.ok(
     zhForbiddenText.includes(
-      '重新登录，并在 Hub 的确认页勾选「允许这个客户端使用我的机器人」。',
+      '重新登录，并在确认页勾选「允许这个客户端使用我的机器人」。',
     ),
     zhForbiddenText,
   );
@@ -817,7 +822,7 @@ try {
       .waitFor({ timeout: 20000 });
     assert.ok(
       ((await pendingPanel.textContent()) ?? '').includes(
-        '请在 Hub 的确认页勾选「允许这个客户端使用我的机器人」。',
+        '请在确认页勾选「允许这个客户端使用我的机器人」。',
       ),
     );
     const pendingAuth = JSON.parse(await readFile(mcpAuthPath, 'utf8'));
@@ -928,7 +933,10 @@ try {
       '[data-bot-error-kind="local-credential"]',
     );
     await afterRevokePanel.waitFor({ timeout: 20000 });
-    assert.match((await afterRevokePanel.textContent()) ?? '', /需要登录 Hub/);
+    assert.match(
+      (await afterRevokePanel.textContent()) ?? '',
+      /需要登录服务器/,
+    );
   }
   if (standalone) {
     backend.setForceUnauthenticated(true);

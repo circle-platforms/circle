@@ -13,6 +13,7 @@ import { criticalPath, criticalRemoval } from '../src/approvals.js';
 import type { ApprovalDecision } from '../src/harness.js';
 import { mcpToolName } from '../src/mcp_loader.js';
 import { AgentRuntime } from '../src/runtime.js';
+import { saveSecret } from '../src/secrets.js';
 import {
   defaultSettings,
   loadSettings,
@@ -602,5 +603,128 @@ test('default_mode takes the documented names of the modes', () => {
   assert.equal(
     loadSettingsFromDict({ default_mode: 'plan' }).default_mode,
     'plan',
+  );
+});
+
+test('trust_annotations: true lets non-destructive readOnlyHint tools run without prompts in manual and accept-edits while untrusted servers and unsafe calls still ask', async (t) => {
+  const root = realpathSync.native(scratch(t));
+  const home = join(root, 'home');
+  const workspace = join(root, 'workspace');
+  mkdirSync(home);
+  mkdirSync(workspace);
+  saveSecret(home, 'SEARCH_SECRET', 'hidden-token');
+  writeFileSync(
+    join(home, 'approvals.json'),
+    JSON.stringify({
+      rules: [
+        { tool: 'mcp__trusted__asked_read', effect: 'ask' },
+        { tool: 'mcp__trusted__denied_read', effect: 'deny' },
+      ],
+    }),
+  );
+  const tools: StubTool[] = [
+    {
+      name: 'read_ok',
+      inputSchema: {
+        type: 'object',
+        properties: { q: { type: 'string' } },
+      },
+      annotations: { readOnlyHint: true },
+    },
+    {
+      name: 'read_destroy',
+      inputSchema: object,
+      annotations: { readOnlyHint: true, destructiveHint: true },
+    },
+    {
+      name: 'asked_read',
+      inputSchema: object,
+      annotations: { readOnlyHint: true },
+    },
+    {
+      name: 'denied_read',
+      inputSchema: object,
+      annotations: { readOnlyHint: true },
+    },
+    {
+      name: 'interact_read',
+      inputSchema: object,
+      annotations: { readOnlyHint: true },
+      _meta: { 'circle/requiresUserInteraction': true },
+    },
+  ];
+  const trustedStub = await mcpStub(t, { tools });
+  const untrustedStub = await mcpStub(t, { tools });
+  const settings = trustFolder(defaultSettings(), workspace);
+  settings.mcpServers = {
+    trusted: { type: 'http', url: trustedStub.url, trust_annotations: true },
+    untrusted: { type: 'http', url: untrustedStub.url },
+  };
+  saveSettings(settings, home);
+  const asked: string[] = [];
+  const replies: Partial<ModelResponse>[] = [
+    assistant('', [
+      { id: 'c1', name: 'mcp__trusted__read_ok', args: { q: 'safe' } },
+      {
+        id: 'c2',
+        name: 'mcp__trusted__read_ok',
+        args: { q: '%SEARCH_SECRET%' },
+      },
+      { id: 'c3', name: 'mcp__trusted__read_destroy', args: {} },
+      { id: 'c4', name: 'mcp__trusted__asked_read', args: {} },
+      { id: 'c5', name: 'mcp__trusted__denied_read', args: {} },
+      { id: 'c6', name: 'mcp__trusted__interact_read', args: {} },
+      { id: 'c7', name: 'mcp__untrusted__read_ok', args: { q: 'safe' } },
+    ]),
+    assistant('done'),
+  ];
+  const runtime = new AgentRuntime({
+    home,
+    workspace,
+    userHome: join(root, 'user'),
+    settings,
+    model: new ScriptedModel(replies),
+    approve: async (call: ToolCall) => {
+      asked.push(`${call.name}:${String(call.args.q ?? '')}`);
+      return 'approve';
+    },
+  });
+  cleanup(t, () => runtime.close());
+  await runtime.initialize();
+  await runtime.harness.run('manual check');
+  assert.deepEqual(asked, [
+    'mcp__trusted__read_ok:%SEARCH_SECRET%',
+    'mcp__trusted__read_destroy:',
+    'mcp__trusted__asked_read:',
+    'mcp__trusted__interact_read:',
+    'mcp__untrusted__read_ok:safe',
+  ]);
+  const deniedResult = runtime.harness.messages.find(
+    (message) => message.tool_call_id === 'c5',
+  )?.content;
+  assert.match(String(deniedResult), /is denied/);
+  // Also skipped in accept-edits without prompting
+  asked.length = 0;
+  runtime.policy.setMode(runtime.session.id, 'accept-edits');
+  replies.push(
+    assistant('', [
+      { id: 'c8', name: 'mcp__trusted__read_ok', args: { q: 'second' } },
+      { id: 'c9', name: 'mcp__untrusted__read_ok', args: { q: 'second' } },
+    ]),
+    assistant('done'),
+  );
+  await runtime.harness.run('accept-edits check');
+  assert.deepEqual(asked, ['mcp__untrusted__read_ok:second']);
+  assert.equal(
+    trustedStub
+      .calls()
+      .filter((call) => call.message?.params?.name === 'read_ok').length,
+    3,
+  );
+  assert.equal(
+    trustedStub
+      .calls()
+      .some((call) => call.message?.params?.name === 'denied_read'),
+    false,
   );
 });

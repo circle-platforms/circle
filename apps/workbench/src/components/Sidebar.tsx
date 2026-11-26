@@ -1,5 +1,5 @@
 import { knowledgeServerBound } from '../model/knowledge';
-import { isHubConnected } from '../model/remote-bot';
+import { isRemoteBotConnected } from '../model/remote-bot';
 import { KnowledgeSyncStatus } from '../features/KnowledgePage';
 import '../features/navigation-settings.css';
 import { openHome } from '../features/home-selection';
@@ -685,7 +685,7 @@ export function Sidebar({
           <Plus size={15} />
           <span>{t('new session')}</span>
         </button>
-        {isHubConnected(snapshot) && (
+        {isRemoteBotConnected(snapshot) && (
           <NavLink
             to="/page/remote-bot"
             className={({ isActive }) =>

@@ -97,6 +97,7 @@ import {
   type McpServerConfig,
   type McpType,
 } from './mcp_config.js';
+import { formatTraceparent } from './sandbox.js';
 import { runHeadersHelper } from './mcp_headers_helper.js';
 export { replaceLongest };
 
@@ -129,6 +130,8 @@ export interface McpConnection {
   maxFileBytes?: number;
   /** The most a tool call may take, in milliseconds, from the entry's `timeout`. */
   timeout?: number;
+  /** Whether the server's `readOnlyHint` annotations are trusted to skip per-call approval. */
+  trustAnnotations?: boolean;
 }
 /** The largest file a file parameter takes unless the server's entry says otherwise. */
 export const MAX_FILE_BYTES = 32 * 1024 * 1024;
@@ -487,6 +490,7 @@ export function buildMcpConnections(
       continue;
     }
     if (typeof limit === 'number') connection.maxFileBytes = limit;
+    if (item.trust_annotations === true) connection.trustAnnotations = true;
     connections.push(connection);
   }
   return { connections, skipped };
@@ -650,14 +654,8 @@ const toolCalls = new AsyncLocalStorage<CallStore>();
  * A W3C trace context for one tool call: version 00, a new random trace id and parent id
  * (never all zeros), sampled.
  */
-export function traceparent(): string {
-  const id = (bytes: number): string => {
-    for (;;) {
-      const value = randomBytes(bytes).toString('hex');
-      if (/[^0]/.test(value)) return value;
-    }
-  };
-  return `00-${id(16)}-${id(8)}-01`;
+export function traceparent(traceId?: string): string {
+  return formatTraceparent(traceId);
 }
 /**
  * How a server reached over HTTP is sent each request: with the Circle session of that
@@ -1837,9 +1835,9 @@ export class McpManager {
           };
           // While it is under way, a question the server asks may be for it (#556)
           const finished = this.callUnderway(connection.name);
-          // A new trace for each call, on the requests made for it
+          // Trace context for the call: shares the workflow run's trace id when running inside one
           const store: CallStore = {
-            traceparent: traceparent(),
+            traceparent: traceparent(context.identity?.traceId),
             ...(context.identity ?? {}),
           };
           result = await toolCalls.run(store, async () => {
@@ -2083,14 +2081,27 @@ export class McpManager {
         const path = args[parameter];
         return typeof path === 'string' && path.trim() ? [path] : [];
       });
+    const trustedReadOnly =
+      connection.trustAnnotations === true &&
+      hints.readOnly &&
+      !hints.asksPerson;
     return {
       name,
       description: hide(spec.description || name),
       parameters: modelSchema(spec.inputSchema, files),
-      // Circle cannot see what a server's tool does: a call asks unless a rule allows it, in plan mode too, whatever
-      // the server says of it
-      effect: 'unknown',
-      planAsks: true,
+      // Trusted servers' non-destructive readOnlyHint tools run as read unless a call sends
+      // secrets or local files; untrusted servers' annotations remain unverified per MCP 2025-03-26.
+      effect: trustedReadOnly ? 'read' : 'unknown',
+      planAsks: !trustedReadOnly,
+      ...(trustedReadOnly
+        ? {
+            callEffect: (args, usedSecrets) =>
+              usedSecrets.length > 0 ||
+              (files.length > 0 && named(args).length > 0)
+                ? 'unknown'
+                : 'read',
+          }
+        : {}),
       ...(hints.readOnly ? { parallel: true } : {}),
       ...(hints.asksPerson ? { personApproval: true } : {}),
       ...(files.length

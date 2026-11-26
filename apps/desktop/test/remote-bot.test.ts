@@ -19,12 +19,12 @@ import { runInNewContext } from 'node:vm';
 import { build } from 'esbuild';
 import type { DesktopBridge } from '../src/contracts.ts';
 import type { McpBearerConnection } from '../../../src/mcp_loader.js';
-import { HUB_SERVER } from '../../../src/hub_connection.js';
 import {
   defaultSettings,
   saveSettings,
   trustFolder,
 } from '../../../src/settings.js';
+const SERVER = 'RemoteServer';
 import { ScriptedModel } from '../../../src/testing.js';
 import { VERSION } from '../../../src/version.js';
 import { RuntimeController } from '../src/runtime-controller.ts';
@@ -102,7 +102,7 @@ test('remoteBotPort validates configured Hub server and binding', async () => {
       join(home, 'settings.json'),
       JSON.stringify({
         mcpServers: {
-          [HUB_SERVER]: {
+          [SERVER]: {
             type: 'http',
             url: 'https://hub.example.test/mcp',
           },
@@ -114,7 +114,7 @@ test('remoteBotPort validates configured Hub server and binding', async () => {
       join(home, 'settings.json'),
       JSON.stringify({
         mcpServers: {
-          [HUB_SERVER]: {
+          [SERVER]: {
             type: 'http',
             url: 'https://hub.example.test/mcp',
             headers: { Authorization: 'Bearer synth-hub-token' },
@@ -134,7 +134,7 @@ test('remoteBotPort validates configured Hub server and binding', async () => {
       join(home, 'settings.json'),
       JSON.stringify({
         mcpServers: {
-          [HUB_SERVER]: {
+          [SERVER]: {
             type: 'http',
             url: 'https://hub.example.test/mcp',
             headers: { Authorization: 'Bearer rotated-hub-token' },
@@ -709,7 +709,7 @@ test('C3: RuntimeController runs remote-bot and remote-bot-native-file outside t
   const uploadSha = createHash('sha256').update(uploadPayload).digest('hex');
 
   const settings = trustFolder(defaultSettings(), workspace);
-  settings.mcpServers[HUB_SERVER] = {
+  settings.mcpServers[SERVER] = {
     type: 'http',
     url: 'http://127.0.0.1:7420/mcp',
     headers: { Authorization: 'Bearer member-tok' },
@@ -864,7 +864,7 @@ test('C20: RuntimeController upload-batch pre-validates all files locally before
   await mkdir(home, { recursive: true });
   await mkdir(workspace, { recursive: true });
   const settings = defaultSettings();
-  settings.mcpServers[HUB_SERVER] = {
+  settings.mcpServers[SERVER] = {
     type: 'http',
     url: 'http://127.0.0.1:7420/mcp',
     headers: { Authorization: 'Bearer member-tok' },
@@ -1137,7 +1137,7 @@ test('F14/F19: RuntimeController exposes hasAuthorizationHeader + settingsPath o
   await mkdir(home, { recursive: true });
   await mkdir(workspace, { recursive: true });
   const settings = defaultSettings();
-  settings.mcpServers[HUB_SERVER] = {
+  settings.mcpServers[SERVER] = {
     type: 'http',
     url: 'http://127.0.0.1:7420/mcp',
     headers: { Authorization: 'Bearer member-tok' },
@@ -1177,7 +1177,7 @@ test('F14/F19: RuntimeController exposes hasAuthorizationHeader + settingsPath o
     await rm(root, { recursive: true, force: true });
   });
 
-  const hubEntry = controller.snapshot().mcp.find((m) => m.name === HUB_SERVER);
+  const hubEntry = controller.snapshot().mcp.find((m) => m.name === SERVER);
   assert.equal(hubEntry?.hasAuthorizationHeader, true);
   assert.equal(hubEntry?.settingsPath, join(home, 'settings.json'));
 
@@ -1309,7 +1309,7 @@ test('C3-S2: RuntimeController and main bot transfer helpers propagate errorScop
   await mkdir(home, { recursive: true });
   await mkdir(workspace, { recursive: true });
   const settings = defaultSettings();
-  settings.mcpServers[HUB_SERVER] = {
+  settings.mcpServers[SERVER] = {
     type: 'http',
     url: 'http://127.0.0.1:7420/mcp',
     headers: { Authorization: 'Bearer member-tok' },

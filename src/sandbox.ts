@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { spawn, execFile } from 'node:child_process';
 import { isAbsolute, posix, relative, resolve, sep, win32 } from 'node:path';
 import { canonicalPath, expandUser } from './paths.js';
@@ -38,14 +39,29 @@ export function secretLookingName(name: string): boolean {
         ) || /(PASS|PASSWORD|PASSWD|TOKEN|SECRET|APIKEY)$/.test(part),
     );
 }
-/** Who a call runs for: the conversation's session, and in a subagent that agent's own session (#551). */
+function nonZeroHex(bytes: number): string {
+  for (;;) {
+    const value = randomBytes(bytes).toString('hex');
+    if (/[^0]/.test(value)) return value;
+  }
+}
+/** A fresh 32-hex W3C trace id (never all zeros). */
+export function newTraceId(): string {
+  return nonZeroHex(16);
+}
+/** A W3C `traceparent` header sharing `traceId` (or a new trace id) with a fresh 16-hex span id. */
+export function formatTraceparent(traceId = newTraceId()): string {
+  return `00-${traceId}-${nonZeroHex(8)}-01`;
+}
+/** Who a call runs for: the conversation's session, in a subagent its own session (#551), and any workflow trace. */
 export interface CallIdentity {
   sessionId: string;
   agentId?: string;
+  traceId?: string;
 }
 /**
- * What a process started for a call is told of it: `CIRCLE_SESSION_ID`, and `CIRCLE_AGENT_ID` in a subagent. An
- * unset value removes one the process would otherwise inherit from Circle's own environment.
+ * What a process started for a call is told of it: `CIRCLE_SESSION_ID`, `CIRCLE_AGENT_ID` in a subagent, and
+ * `TRACEPARENT` during a traced workflow run. An unset session/agent value removes any inherited one.
  */
 export function identityEnvironment(
   identity?: CallIdentity,
@@ -53,6 +69,9 @@ export function identityEnvironment(
   return {
     CIRCLE_SESSION_ID: identity?.sessionId,
     CIRCLE_AGENT_ID: identity?.agentId,
+    ...(identity?.traceId
+      ? { TRACEPARENT: formatTraceparent(identity.traceId) }
+      : {}),
   };
 }
 export function shellEnvironment(

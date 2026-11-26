@@ -21,7 +21,7 @@ test('a clean desktop build loads a shipped extension from extension.js', async 
   mkdirSync(home);
   await buildBundledExtensions(dist);
 
-  for (const name of ['github', 'hub']) {
+  for (const name of ['github']) {
     const folder = join(dist, 'extensions', name);
     assert.equal(existsSync(join(folder, 'extension.js')), true);
     assert.equal(existsSync(join(folder, 'extension.ts')), false);
@@ -39,10 +39,10 @@ test('a clean desktop build loads a shipped extension from extension.js', async 
     workspace,
     trusted: true,
     bundledRoot: join(dist, 'extensions'),
-    settings: { github: { enabled: true }, hub: { enabled: true } },
+    settings: { github: { enabled: true } },
   }).load();
   cleanup(t, () => host.close());
-  for (const name of ['github', 'hub']) {
+  for (const name of ['github']) {
     const ext = host.extensions.find((item) => item.name === name);
     assert.ok(ext, `${name} was not discovered`);
     assert.equal(ext.error, '', ext.error);

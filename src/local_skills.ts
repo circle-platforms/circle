@@ -80,7 +80,7 @@ export function parsePackRef(
 }
 
 const SIGN_IN =
-  '桌面版在这个服务器所在的 设置 → 扩展 或 设置 → MCP 服务器 页面登录，终端里用 /mcp';
+  '桌面版在这个服务器所在的 设置 → MCP 服务器 页面登录，终端里用 /mcp';
 
 export async function resolveServer(
   settings: CircleSettings,
@@ -98,7 +98,7 @@ export async function resolveServer(
       problem:
         `没有名为 ${shown} 的 MCP 服务器条目` +
         (named.length ? `（已有：${named.join('、')}）` : ''),
-      fix: '用已有的条目名；没有的服务器先连接它：桌面版在 设置 → 扩展 或 设置 → MCP 服务器，终端里在 settings.json 的 mcpServers 里配置',
+      fix: '用已有的条目名；没有的服务器先连接它：桌面版在 设置 → MCP 服务器，终端里在 settings.json 的 mcpServers 里配置',
     };
   }
   const { connections, skipped } = buildMcpConnections(settings.mcpServers);
@@ -739,6 +739,14 @@ export async function prepareRun(
   const values = { ...variables, ...secrets };
   const data = dataRoot === undefined ? undefined : join(dataRoot, pack);
   if (data !== undefined) await mkdir(data, { recursive: true, mode: 0o700 });
+  const resolvedEnv = Object.fromEntries(
+    Object.entries(extraEnv).map(([name, value]) => [
+      name,
+      expand && typeof value === 'string'
+        ? expandVariables(value, values)
+        : value,
+    ]),
+  );
   return {
     pack,
     script,
@@ -750,7 +758,7 @@ export async function prepareRun(
     env: {
       ...scriptEnvironment(nodeExecutable),
       ...variables,
-      ...extraEnv,
+      ...resolvedEnv,
       CIRCLE_SKILL_DIR: resolvedPackDir,
       ...(data === undefined ? {} : { CIRCLE_SKILL_DATA: data }),
     },

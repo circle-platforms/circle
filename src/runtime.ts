@@ -49,7 +49,7 @@ import {
   type SessionMode,
 } from './approvals.js';
 import { ruleNames, ruleSources, ruleWhere } from './approval_rules.js';
-import { Sandbox, WORKFLOW_RUNS_FOLDER } from './sandbox.js';
+import { newTraceId, Sandbox, WORKFLOW_RUNS_FOLDER } from './sandbox.js';
 import { EditorBridge } from './editor_bridge.js';
 import { buildTools, type Todo } from './tools.js';
 import { browserToolsWanted } from './browser/tools.js';
@@ -91,13 +91,17 @@ import {
   discoverSkills,
   findSkill,
   loadSkillBody,
+  splitFrontmatter,
   type SkillInfo,
 } from './skills.js';
 import {
   SkillScopes,
+  compileWorkflowGrants,
   describeSkillTools,
+  grantsAllow,
   resolveSkillTools,
   type SkillTools,
+  type ToolGrant,
 } from './skill_tools.js';
 import { fromJsonl, toSessionBundle } from './session_export.js';
 import { projectDataDir, circleHome, normalizeWorkspace } from './paths.js';
@@ -201,7 +205,7 @@ import {
   UsageCostTotals,
   type CostSummary,
 } from './pricing.js';
-import { addUsage, emptyUsage } from './types.js';
+import { addUsage, emptyUsage, sortTools } from './types.js';
 import {
   VisionService,
   visionConnection,
@@ -426,13 +430,16 @@ const STRUCTURED_OUTPUT_REMINDER =
 function workflowAgentPrompt(
   dir = join(import.meta.dirname, 'prompts/agent'),
 ): string {
-  return readFileSync(join(dir, 'workflow.md'), 'utf8');
+  return splitFrontmatter(
+    readFileSync(join(dir, 'workflow.md'), 'utf8'),
+  ).body.trimStart();
 }
 /** What a workflow's run gives `task`'s path for one attempt of one agent. */
 interface WorkflowLaunch {
   /** The run's job: the agent's cards wait under it, and its events carry it. */
   jobId: string;
   run: string;
+  traceId?: string;
   label: string;
   model?: string;
   effort?: string;
@@ -557,7 +564,9 @@ export function builtinSubagentPrompt(
   const file = BUILTIN_SUBAGENT_PROMPTS[name];
   if (!file) throw new Error(`unknown subagent type: ${name}`);
   try {
-    return readFileSync(join(dir, file), 'utf8');
+    return splitFrontmatter(
+      readFileSync(join(dir, file), 'utf8'),
+    ).body.trimStart();
   } catch {
     throw new Error(
       `the built-in ${name} subagent has no prompt: prompts/agent/${file} is missing`,
@@ -1699,7 +1708,7 @@ export class AgentRuntime {
           startedBy: 'model',
         }),
       });
-      const ownedChildTools = this.classifyCoreTools(
+      let ownedChildTools = this.classifyCoreTools(
         childTools.map((tool) =>
           tool.name === 'write_todos'
             ? {
@@ -1737,6 +1746,9 @@ export class AgentRuntime {
             return 'Your result is recorded. Your work is done.';
           },
         });
+      ownedChildTools = sortTools(ownedChildTools);
+      const workflowRun = launch?.run ?? spawner?.workflowRun;
+      const workflowTraceId = launch?.traceId ?? spawner?.workflowTraceId;
       // Its permission mode, decided again for each call: the conversation's can change while it works
       const wanted = file?.permissionMode;
       const approval = () => subagentApproval(this.policy.mode(root), wanted);
@@ -1778,6 +1790,13 @@ export class AgentRuntime {
             }
           : {}),
         ...(file?.maxTurns ? { maxTurns: file.maxTurns } : {}),
+        ...(workflowRun
+          ? {
+              extraAllowed: (tool: string, args: Record<string, unknown>) =>
+                this.workflowAllows(workflowRun, tool, args),
+            }
+          : {}),
+        ...(workflowTraceId ? { traceId: workflowTraceId } : {}),
         tools: ownedChildTools,
         store: this.store,
         session,
@@ -1789,8 +1808,9 @@ export class AgentRuntime {
               : builtinSubagentPrompt(name))) +
           (launch?.schema ? '\n\n' + STRUCTURED_OUTPUT_PROMPT : '') +
           '\n' +
-          (file?.sessionPrompt === false
-            ? ownPromptContext(
+          (file?.sessionPrompt === true
+            ? this.harness.system
+            : ownPromptContext(
                 this.options.workspace,
                 ownModel ?? caller.model.model,
                 this.options.settings.auth.protocol,
@@ -1799,8 +1819,7 @@ export class AgentRuntime {
                   variables: this.runVariables(),
                   secrets: Object.keys(this.runSecrets()).sort(),
                 },
-              )
-            : this.harness.system) +
+              )) +
           this.subagentContextSuffix(
             root,
             ownedChildTools,
@@ -1887,17 +1906,21 @@ export class AgentRuntime {
           parent: root,
           depth,
           job: jobOf,
+          ...(workflowRun ? { workflowRun } : {}),
+          ...(workflowTraceId ? { workflowTraceId } : {}),
         });
         const agent = { sessionId: root, id: session.id, type: name };
         try {
           signal.throwIfAborted();
           // SubagentStart hooks (#557): what they say back starts its conversation
           await this.subagentStartHooks(child, agent, description, signal);
-          // An agent of a workflow takes only its definition's skills, not its caller's
+          // Named role subagents receive only their own declared skills unless sessionPrompt: true opts into caller skills.
           await this.preloadSkills(
             uniqueSkillNames([
               ...(file?.skills ?? []),
-              ...(launch ? [] : this.callerLoadedSkills(context.sessionId)),
+              ...(file?.sessionPrompt === true && !launch
+                ? this.callerLoadedSkills(context.sessionId)
+                : []),
             ]),
             session.id,
             signal,
@@ -2123,6 +2146,17 @@ export class AgentRuntime {
   }
   /** The workflow runs this runtime started, by id: the engine and its job. */
   private workflowRuns = new Map<string, { run: WorkflowRun; job?: string }>();
+  private workflowApprovals = new Map<string, readonly ToolGrant[]>();
+  private workflowAllows(
+    runId: string,
+    tool: string,
+    args: Record<string, unknown>,
+  ): boolean {
+    const grants = this.workflowApprovals.get(runId);
+    return grants
+      ? grantsAllow(grants, tool, args, this.options.workspace)
+      : false;
+  }
   /** Where a project's workflow runs keep their scripts, journals, records and results. */
   get workflowRunsFolder(): string {
     return join(
@@ -2300,6 +2334,12 @@ export class AgentRuntime {
           name: prepared.meta.name,
           description: prepared.meta.description,
           phases: prepared.meta.phases.map((phase) => phase.title),
+          ...(prepared.meta.commands?.length
+            ? { commands: prepared.meta.commands }
+            : {}),
+          ...(prepared.meta.tools?.length
+            ? { tools: prepared.meta.tools }
+            : {}),
           ...(saved ? { file: saved } : {}),
         },
       },
@@ -2327,11 +2367,13 @@ export class AgentRuntime {
     // Where the model edits it: the file it ran from, or the run's own copy
     const script = options.path ?? `/${WORKFLOW_RUNS_FOLDER}/${id}/script.js`;
     const entry: { run?: WorkflowRun; job?: string } = {};
+    const traceId = newTraceId();
     let write: ((line: string) => void) | undefined;
     let summary = '';
     const run = new WorkflowRun({
       id,
       sessionId: options.sessionId,
+      traceId,
       prepared,
       ...(options.args !== undefined ? { args: options.args } : {}),
       folder,
@@ -2342,6 +2384,7 @@ export class AgentRuntime {
         this.runWorkflowAgent(request, hooks, {
           job: () => entry.job ?? '',
           run: id,
+          traceId,
           sessionId: options.sessionId,
           phaseModel: prepared.meta.phases.find(
             (phase) => phase.title === request.phase,
@@ -2350,6 +2393,7 @@ export class AgentRuntime {
       commandRunner: (request, signal) =>
         this.runWorkflowCommand(request, signal, {
           run: id,
+          traceId,
           sessionId: options.sessionId,
         }),
       checkAgentType: (name) => this.workflowAgentType(name),
@@ -2370,6 +2414,11 @@ export class AgentRuntime {
     });
     entry.run = run;
     this.workflowRuns.set(id, entry as { run: WorkflowRun; job?: string });
+    const grants = compileWorkflowGrants(
+      prepared.meta.commands,
+      prepared.meta.tools,
+    );
+    if (grants.length) this.workflowApprovals.set(id, grants);
     const job = this.jobs.startAgent(
       `workflow ${prepared.meta.name}`,
       { sessionId: options.sessionId, startedBy: 'model' },
@@ -2379,7 +2428,11 @@ export class AgentRuntime {
           log(line);
           if (entry.job && summary) this.jobs.activity(entry.job, summary);
         };
-        return await run.run(signal);
+        try {
+          return await run.run(signal);
+        } finally {
+          this.workflowApprovals.delete(id);
+        }
       },
       undefined,
       {
@@ -2407,7 +2460,7 @@ export class AgentRuntime {
   private async runWorkflowCommand(
     request: AgentRequest,
     signal: AbortSignal,
-    run: { run: string; sessionId: string },
+    run: { run: string; sessionId: string; traceId?: string },
   ): Promise<CommandResult> {
     if (this.harness.sessionId !== run.sessionId)
       throw new AgentCallError(
@@ -2424,6 +2477,10 @@ export class AgentRuntime {
         },
       },
       signal,
+      {
+        extraAllowed: (tool, args) => this.workflowAllows(run.run, tool, args),
+        ...(run.traceId ? { traceId: run.traceId } : {}),
+      },
     );
     if (!command)
       throw new AgentCallError(
@@ -2438,6 +2495,7 @@ export class AgentRuntime {
     run: {
       job: () => string;
       run: string;
+      traceId?: string;
       sessionId: string;
       phaseModel?: string;
     },
@@ -2446,6 +2504,7 @@ export class AgentRuntime {
     const launch: WorkflowLaunch = {
       jobId: run.job(),
       run: run.run,
+      ...(run.traceId ? { traceId: run.traceId } : {}),
       label: request.label,
       ...(model ? { model } : {}),
       ...(request.effort ? { effort: request.effort } : {}),
@@ -3044,25 +3103,27 @@ export class AgentRuntime {
     ];
     // A pack's tool whose name another tool took is left out, not a clash
     const taken = new Set(integrations.map((tool) => tool.name));
-    return [
-      ...integrations,
-      ...this.packTools
-        .map((item) => item.tool)
-        .filter((tool) => !taken.has(tool.name)),
-    ].filter((tool) => {
-      if (names.has(tool.name))
-        throw new Error(`tool '${tool.name}' already exists`);
-      if (limits && tool.name !== 'compact_conversation') {
-        if (
-          this.runOptions.tools !== null &&
-          !this.runOptions.tools.includes(tool.name)
-        )
-          return false;
-        if (this.runOptions.exclude_tools.includes(tool.name)) return false;
-      }
-      names.add(tool.name);
-      return true;
-    });
+    return sortTools(
+      [
+        ...integrations,
+        ...this.packTools
+          .map((item) => item.tool)
+          .filter((tool) => !taken.has(tool.name)),
+      ].filter((tool) => {
+        if (names.has(tool.name))
+          throw new Error(`tool '${tool.name}' already exists`);
+        if (limits && tool.name !== 'compact_conversation') {
+          if (
+            this.runOptions.tools !== null &&
+            !this.runOptions.tools.includes(tool.name)
+          )
+            return false;
+          if (this.runOptions.exclude_tools.includes(tool.name)) return false;
+        }
+        names.add(tool.name);
+        return true;
+      }),
+    );
   }
   private async extensionToolBoundary(
     tool: Tool,
@@ -3626,6 +3687,8 @@ export class AgentRuntime {
       depth: number;
       /** The background job it works under, its own or one above it: its cards wait under that job. */
       job: () => string | undefined;
+      workflowRun?: string;
+      workflowTraceId?: string;
     }
   >();
   /** The subagents running, by their session, each with the conversation it counts against. */

@@ -76,9 +76,7 @@ export type RuntimeCommandName =
   | 'dismiss-whats-new'
   | 'link-opened'
   | 'remote-bot-native-file'
-  | 'remote-bot'
-  | 'hub-connect'
-  | 'hub-disconnect';
+  | 'remote-bot';
 
 export interface RuntimeCommand {
   id: string;
@@ -212,8 +210,6 @@ export const runtimeCommands = new Set<RuntimeCommandName>([
   'link-opened',
   'remote-bot-native-file',
   'remote-bot',
-  'hub-connect',
-  'hub-disconnect',
 ]);
 
 // A message carries its pictures and PDFs as base64, up to 20 MiB each in the core: room for

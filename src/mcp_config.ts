@@ -126,8 +126,8 @@ const oldReferences = (text: string): string =>
  * The servers of an `mcp_servers` list, the format before this one, in the current format, and what changed on the
  * way. An entry is named by its `name`, else its `id`, else `mcp<place>`; of two with one name the later one is kept,
  * as it was the one connected. `transport` becomes `type`: `streamable_http` is `http`, `websocket` is `ws`, and any
- * other or none `sse`, as it was read. The fields only Circle has (`enabled`, `max_file_bytes`, `placeholders`) stay;
- * `trust_annotations`, which no longer means anything, does not.
+ * other or none `sse`, as it was read. The fields only Circle has (`enabled`, `max_file_bytes`, `placeholders`,
+ * `trust_annotations`) stay.
  */
 export function convertOldMcpServers(list: unknown): {
   servers: Record<string, McpServerConfig>;
@@ -173,10 +173,8 @@ export function convertOldMcpServers(list: unknown): {
     }
     for (const key of ['enabled', 'max_file_bytes', 'placeholders'])
       if (item[key] !== undefined) entry[key] = structuredClone(item[key]);
-    if (item.trust_annotations !== undefined)
-      notes.push(
-        `${name}: trust_annotations was left out: what a server says of its tools no longer decides whether a call asks; permission rules and your mode do`,
-      );
+    if (typeof item.trust_annotations === 'boolean')
+      entry.trust_annotations = item.trust_annotations;
     if (Object.hasOwn(servers, name))
       notes.push(
         `two servers were named ${name}; the later one was kept, as it was the one connected`,

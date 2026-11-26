@@ -54,13 +54,11 @@ export function removeSecret(home: string, name: string): boolean {
   return true;
 }
 
-const reference = (names: string[]): RegExp | undefined =>
-  names.length
-    ? new RegExp(
-        `%(${[...names].sort((a, b) => b.length - a.length).join('|')})%`,
-        'g',
-      )
-    : undefined;
+const reference = (names: string[]): RegExp | undefined => {
+  if (!names.length) return undefined;
+  const alt = [...names].sort((a, b) => b.length - a.length).join('|');
+  return new RegExp(`(?:%(${alt})%|\\$\\{(?:secret:)?(${alt})\\})`, 'g');
+};
 export function expandVariables<T>(
   value: T,
   values: Record<string, string>,
@@ -71,10 +69,14 @@ export function expandVariables<T>(
 ): T {
   if (!pattern) return value;
   if (typeof value === 'string')
-    return value.replace(pattern, (_whole, name: string) => {
-      used.add(name);
-      return values[name]!;
-    }) as T;
+    return value.replace(
+      pattern,
+      (_whole, percentName?: string, braceName?: string) => {
+        const name = percentName ?? braceName!;
+        used.add(name);
+        return values[name]!;
+      },
+    ) as T;
   if (Array.isArray(value))
     return value.map((item) =>
       expandVariables(item, values, used, pattern),
