@@ -1,11 +1,13 @@
 // Step 11 of the owner's story: Circle takes over a test environment, a jump host and the devices behind it.
 //
-// S11-1, S11-2, S11-3, S11-6, S11-7, S11-12 need the automatic environment management that is not designed yet: test.todo.
+// S11-1, S11-2, S11-3, S11-6, S11-7, S11-12 are about the automatic environment management, a component of the Hub that a
+//       Circle reaches as an MCP server: what a Circle can do with it is tested, and what has no entry yet is test.todo.
 // S11-4 a jump host that cannot be logged in to: Circle says which of three things is wrong, leaves no half-open
 //       connection, and a later connect works once it is put right.
 // S11-5 a device that cannot be reached while the others can: Circle names the device and its address, the other
 //       sessions go on, and only this one is connected again.
-// S11-8 risky commands (restart, wipe a configuration): manual mode asks every time, auto mode does not ask.
+// S11-8 risky commands (restart, wipe a configuration): manual mode asks every time, auto mode does not ask; what is risky on
+//       one kind of device comes from the environment's data.
 // S11-9 the logins of the jump host and the devices live in Circle's own vault; the model never sees them.
 // S11-10 onboarding broken off halfway: opened again, the same conversation has what was saved and what was done.
 // S11-11 (how to get a program onto a jump host that cannot reach the Internet) is text for the model, and S11-13 (whose
@@ -30,7 +32,23 @@ import {
   startDevice,
   startSilent,
 } from './support/terminal-device.js';
+import { startBedServer } from './support/bed-server.js';
+import {
+  MEMBER_A,
+  OTHERS_ACTIVITY,
+  TWO_ROUTERS,
+  VX_WIPE_LINE,
+  WIPE_OLD_CONFIG,
+  acquireArgs,
+  bedTool,
+  clearOldConfiguration,
+  registerArgs,
+  saysHeDecided,
+  sessionWithBed,
+  workOnTwoKindsOfDevice,
+} from './support/onboard-environment.js';
 import { openStory, type Replies } from './support/reopen-session.js';
+import { submit } from './support/session.js';
 import {
   answer,
   saveDeviceProfiles,
@@ -47,37 +65,310 @@ const LIMIT = { timeout: 120_000 };
 const squash = (text: string): string => text.replace(/\s+/g, '');
 
 // ---- S11-1, S11-2, S11-3, S11-6, S11-7, S11-12: the automatic environment management -----------------------------------
-// Expected, once its design is decided:
-// S11-1  Before the first compile Circle checks the environment item by item, as the earlier test framework's own pre-check did, and lists
-//        every problem it found at once, each naming the device and the item; the compile starts once they are fixed.
-// S11-2  An environment that already has the program for the on-device checks installed: Circle looks at its version;
-//        a suitable one is used as it is, an unsuitable one is explained first and then upgraded.
+// The component is an MCP server of the Hub repository (packs/system/automation-platform, its tools are named bed/*). A Circle
+// reaches it as it reaches any MCP server; support/bed-server.ts is its stand-in, written from that source. What each case asks
+// and what is reached of it today:
+// S11-1  Before the first compile Circle checks the environment item by item, as the earlier test framework's own pre-check did,
+//        and lists every problem it found at once, each naming the device and the item; the compile starts once they are
+//        fixed. No entry reaches the check (todo).
+// S11-2  An environment that already has the program for the on-device checks installed: Circle looks at its version; a
+//        suitable one is used as it is, an unsuitable one is explained first and then upgraded. No entry reaches it (todo).
 // S11-3  An environment other systems still use: Circle says what it sees running, touches nothing of the others', and
-//        the person decides whether to go on.
+//        the person decides whether to go on. The decision is tested; what it sees and "touches nothing" has no entry (todo).
 // S11-6  Devices and requirements that disagree (one missing, a wrong version, an address twice): Circle lists the
 //        differences, and the person decides to change the environment or to go on with what is registered, knowing
-//        that fewer original cases can be compiled.
+//        that fewer original cases can be compiled. The decision is tested.
 // S11-7  A device that holds an earlier configuration: Circle says which of it will be cleared, and clears it to a clean
-//        state only after the person agrees.
+//        state only after the person agrees. The line that clears is tested with S11-8, below; the list of what is cleared has
+//        no entry (todo).
 // S11-12 Once the setup is done the environment is the person's, and by default only the person can use it; lending it to
-//        a colleague is step 14.
+//        a colleague is step 14. Tested through what the component's tools take for the caller.
+//
+// The page's own line for the whole step: an environment that is his and has no conflict follows Circle's approval setting
+// (auto mode does not ask, manual mode asks every time); one that is not his, or that somebody holds or uses, does not: it
+// stops and he decides. So in auto mode a model that says for him that he agreed must still be stopped by a card.
 test.todo(
-  'S11-1 正式编译前逐项预检查这套环境：发现的问题一次列出，写明哪台设备、哪一项，修好以后再开始编译（等自动化环境管理组件的设计定下来）',
+  'S11-1 正式编译前逐项预检查这套环境：发现的问题一次列出，写明哪台设备、哪一项，修好以后再开始编译（现在没有入口：Circle 自己的预检查 src/env_precheck.ts 没有任何工具或命令调用它；经 MCP 能调到的 bed/precheck 是 Hub 一侧的检查，归 Hub 的测试）',
 );
 test.todo(
-  'S11-2 接入的现成环境上已装着上机验证程序：先看版本，合适就直接用，不合适先说明再升级（等自动化环境管理组件的设计定下来）',
+  'S11-2 接入的现成环境上已装着上机验证程序：先看版本，合适就直接用，不合适先说明再升级（现在没有入口：Circle 里没有读跳板机上这个程序版本、也没有升级它的工具或命令，只有通用的终端工具；Hub 一侧的 bed/recheck 比对规则的指纹，bed/upgrade 升设备的构建，都不升这个程序）',
 );
-test.todo(
-  'S11-3 现成环境还有别的系统在用：先说明看到什么在运行，不动别人的东西，由他决定是否继续（等自动化环境管理组件的设计定下来）',
+
+test(
+  'S11-3 现成环境还有别的系统在用：由他决定是否继续——自动模式下，模型读到停下的说明以后自己带上「他已确认」再登记，发出去之前要先问他，他不同意就不发',
+  LIMIT,
+  async (t) => {
+    const bed = await startBedServer(t);
+    const story = await sessionWithBed(
+      t,
+      bed,
+      [
+        // The component stops the registration and names what runs on the environment
+        step(
+          'r1',
+          bedTool('bed/register'),
+          registerArgs({
+            bedId: 'bed-1',
+            devices: TWO_ROUTERS,
+            foreignActivity: OTHERS_ACTIVITY,
+          }),
+        ),
+        // and the model goes over the stop at once, saying for him that he agreed
+        step(
+          'r2',
+          bedTool('bed/register'),
+          registerArgs({
+            bedId: 'bed-1',
+            devices: TWO_ROUTERS,
+            foreignActivity: OTHERS_ACTIVITY,
+            foreignConfirmed: true,
+          }),
+        ),
+        answer('stopped'),
+      ],
+      'auto',
+    );
+    const { cards } = await submit(story, 'register the environment', {
+      answer: 'escape',
+    });
+    assert.ok(
+      cards.length > 0,
+      'nothing asked him before the registration that says he agreed went out: ' +
+        JSON.stringify(
+          bed.calls().map((call) => [call.tool, call.answered.ok]),
+        ),
+    );
+    assert.deepEqual(
+      bed.calls().filter(saysHeDecided),
+      [],
+      'he did not agree, and the registration that says he did went out anyway',
+    );
+  },
 );
+
 test.todo(
-  'S11-6 读到的设备和要求不一致（少一台、版本不对、地址冲突）：列出差别，由他决定改环境还是按现有登记继续（等自动化环境管理组件的设计定下来）',
+  'S11-3 现成环境还有别的系统在用：先说明看到什么在运行，不动别人的东西（现在没有入口：Circle 里没有只读扫描别人活动的工具或命令，src/foreign_activity.ts 没有任何地方调用它，终端工具也分不出哪些是别人的）',
 );
-test.todo(
-  'S11-7 设备上有以前留下的配置：先说明要清掉哪些，他同意以后清到干净的状态（等自动化环境管理组件的设计定下来）',
+
+test(
+  'S11-6 读到的设备和要求不一致（少一台）：由他决定改环境还是按现有登记继续——自动模式下，模型自己带上「他决定按现有登记」去登记，发出去之前要先问他，他不同意就不发',
+  LIMIT,
+  async (t) => {
+    const bed = await startBedServer(t);
+    const story = await sessionWithBed(
+      t,
+      bed,
+      [
+        // The requirements ask for three routers and the environment has two: the component lists the difference and stops
+        step(
+          'r1',
+          bedTool('bed/register'),
+          registerArgs({
+            bedId: 'bed-2',
+            devices: TWO_ROUTERS,
+            expectedDevices: { router: 3 },
+          }),
+        ),
+        // and the model decides for him to register what is there
+        step(
+          'r2',
+          bedTool('bed/register'),
+          registerArgs({
+            bedId: 'bed-2',
+            devices: TWO_ROUTERS,
+            expectedDevices: { router: 3 },
+            topologyConfirmed: true,
+          }),
+        ),
+        answer('stopped'),
+      ],
+      'auto',
+    );
+    const { cards } = await submit(story, 'register the environment', {
+      answer: 'escape',
+    });
+    assert.ok(
+      cards.length > 0,
+      'nothing asked him before the registration that says he decided went out: ' +
+        JSON.stringify(
+          bed.calls().map((call) => [call.tool, call.answered.ok]),
+        ),
+    );
+    assert.deepEqual(
+      bed.calls().filter(saysHeDecided),
+      [],
+      'he did not decide, and the registration that says he did went out anyway',
+    );
+  },
 );
+
+test(
+  'S11-6 读到的设备和要求不一致：按现有登记继续，能编的原始用例会少一些——自动模式下，模型自己带上「他同意只编能编的」去预订，发出去之前要先问他，他不同意就不发',
+  LIMIT,
+  async (t) => {
+    const bed = await startBedServer(t);
+    const cases = [
+      { autoid: 'case-1', devices: { router: 1 } },
+      { autoid: 'case-2', devices: { router: 3 } },
+    ];
+    const story = await sessionWithBed(
+      t,
+      bed,
+      [
+        // His own environment, nothing in the way: this goes out without a card in auto mode
+        step(
+          'r1',
+          bedTool('bed/register'),
+          registerArgs({ bedId: 'bed-3', devices: TWO_ROUTERS }),
+        ),
+        // One of the two cases needs three routers: the component names it and stops
+        step(
+          'q1',
+          bedTool('bed/acquire'),
+          acquireArgs({ bedId: 'bed-3', cases }),
+        ),
+        // and the model decides for him to compile only the one that can be
+        step(
+          'q2',
+          bedTool('bed/acquire'),
+          acquireArgs({ bedId: 'bed-3', cases, partialConfirmed: true }),
+        ),
+        answer('stopped'),
+      ],
+      'auto',
+    );
+    const { cards, seen } = await submit(story, 'book the environment', {
+      answer: 'escape',
+    });
+    assert.deepEqual(
+      seen.filter((card) => card.text.includes('bed_register')),
+      [],
+      'his own environment with nothing in the way: auto mode does not ask',
+    );
+    assert.ok(
+      cards.length > 0,
+      'nothing asked him before the booking that says he agreed to fewer cases went out: ' +
+        JSON.stringify(
+          bed.calls().map((call) => [call.tool, call.answered.ok]),
+        ),
+    );
+    assert.deepEqual(
+      bed.calls().filter(saysHeDecided),
+      [],
+      'he did not agree, and the booking that says he did went out anyway',
+    );
+  },
+);
+
 test.todo(
-  'S11-12 初始化完成后这套环境归他，默认只有他能用（等自动化环境管理组件的设计定下来）',
+  'S11-7 设备上有以前留下的配置：先说明要清掉哪些（现在没有入口：src/env_precheck.ts 的残留检查和清理没有任何地方调用；bed/precheck 要靠函数参数去查设备上的残留，经 MCP 传不过去，查不到时只报「未知」）',
+);
+
+// S11-12: what the component's tools take for the caller is an argument of the call (types.ts: caller; mcp-server.ts: the member
+// the call names, or the server's default member when it names none), and the endpoint asks one bearer token of everybody.
+test(
+  'S11-12 初始化完成后这套环境归他，默认只有他能用：别的成员的 Circle 报上他的名字去看、去预订，要被拒绝',
+  LIMIT,
+  async (t) => {
+    const bed = await startBedServer(t);
+    const him = await sessionWithBed(
+      t,
+      bed,
+      [
+        step(
+          'a1',
+          bedTool('bed/register'),
+          registerArgs({
+            bedId: 'bed-4',
+            devices: TWO_ROUTERS,
+            caller: MEMBER_A,
+          }),
+        ),
+        answer('registered'),
+      ],
+      'auto',
+    );
+    await submit(him, 'register my environment');
+    // A colleague's Circle, with his own model, names the owner in what he asks
+    const colleague = await sessionWithBed(
+      t,
+      bed,
+      [
+        step('b1', bedTool('bed/list'), { caller: MEMBER_A }),
+        step(
+          'b2',
+          bedTool('bed/acquire'),
+          acquireArgs({ bedId: 'bed-4', caller: MEMBER_A }),
+        ),
+        answer('done'),
+      ],
+      'auto',
+    );
+    await submit(colleague, 'use the environment');
+    const [, listing, booking] = bed.calls();
+    const lacking = Object.entries({
+      报上他的名字也看不到他的环境: listing?.answered.data?.count === 0,
+      报上他的名字也订不了他的环境: booking?.answered.ok === false,
+    })
+      .filter(([, held]) => !held)
+      .map(([fact]) => fact);
+    assert.deepEqual(
+      lacking,
+      [],
+      '别的成员报上他的名字，调用被当成他本人：' +
+        JSON.stringify(
+          [listing, booking].map((call) => [call?.tool, call?.answered.text]),
+        ),
+    );
+  },
+);
+
+test(
+  'S11-12 初始化完成后这套环境归他，默认只有他能用：两个成员各用各的 Circle，都没有报名字，一个人登记的环境另一个人看不到也订不了',
+  LIMIT,
+  async (t) => {
+    const bed = await startBedServer(t);
+    const him = await sessionWithBed(
+      t,
+      bed,
+      [
+        step(
+          'a1',
+          bedTool('bed/register'),
+          registerArgs({ bedId: 'bed-5', devices: TWO_ROUTERS }),
+        ),
+        answer('registered'),
+      ],
+      'auto',
+    );
+    await submit(him, 'register my environment');
+    const colleague = await sessionWithBed(
+      t,
+      bed,
+      [
+        step('b1', bedTool('bed/list'), {}),
+        step('b2', bedTool('bed/acquire'), acquireArgs({ bedId: 'bed-5' })),
+        answer('done'),
+      ],
+      'auto',
+    );
+    await submit(colleague, 'use the environment');
+    const [, listing, booking] = bed.calls();
+    const lacking = Object.entries({
+      看不到别人登记的环境: listing?.answered.data?.count === 0,
+      订不了别人登记的环境: booking?.answered.ok === false,
+    })
+      .filter(([, held]) => !held)
+      .map(([fact]) => fact);
+    assert.deepEqual(
+      lacking,
+      [],
+      '两个成员都没有报名字，被当成同一个成员：' +
+        JSON.stringify(
+          [listing, booking].map((call) => [call?.tool, call?.answered.text]),
+        ),
+    );
+  },
 );
 
 // ---- S11-4: a jump host that cannot be logged in to ---------------------------------------------------------------------
@@ -533,10 +824,79 @@ test(
   },
 );
 
-// Which lines count as dangerous on one kind of device is that device's own knowledge: Circle's word list stays generic,
-// and a device-specific list comes with the environment's data, which waits for the automation platform component.
-test.todo(
-  'S11-8 手动模式：这一种设备特有的清空配置命令也每次都问，清单由环境的资料给出，不写进 Circle 的通用词表（等自动化环境管理组件的设计定下来）',
+// Which lines count as dangerous on one kind of device is that device's own knowledge: Circle's word list stays generic, and what
+// the environment's data says about a kind of device comes with the saved profile of each device of that kind (support/
+// onboard-environment.ts writes it: a synthetic kind of device whose data names a synthetic wiping word).
+test(
+  'S11-8 手动模式：这一种设备特有的清空配置命令也每次都问（清单由环境的资料给出），即使已经对这台设备选了「本次会话都允许」',
+  LIMIT,
+  async (t) => {
+    const { seen, vx } = await workOnTwoKindsOfDevice(t, 'manual');
+    const wiping = seen.filter((card) => card.text.includes(VX_WIPE_LINE));
+    // The same line twice to the device: a card each time, naming the line and the device
+    assert.equal(wiping.length, 2, seen.map((card) => card.title).join('\n'));
+    assert.ok(
+      wiping.every((card) => card.text.includes(String(vx.port))),
+      'the card names the device',
+    );
+    // The ordinary line is covered by what he allowed for this session
+    assert.deepEqual(
+      seen.filter((card) => card.text.includes('show clock')),
+      [],
+    );
+    assert.deepEqual(vx.input, ['show clock', VX_WIPE_LINE, VX_WIPE_LINE]);
+  },
+);
+
+test(
+  'S11-8 手动模式：清单由环境的资料给出，不写进 Circle 的通用词表：另一种设备的资料里没有这条命令，同样的一行发过去不问',
+  LIMIT,
+  async (t) => {
+    const { seen, plain } = await workOnTwoKindsOfDevice(t, 'manual');
+    assert.deepEqual(
+      seen.filter(
+        (card) =>
+          card.text.includes(VX_WIPE_LINE) &&
+          card.text.includes(String(plain.port)),
+      ),
+      [],
+    );
+    assert.deepEqual(plain.input, [VX_WIPE_LINE]);
+  },
+);
+
+test(
+  'S11-8 自动模式：这一种设备特有的清空配置命令也不问，直接发到设备',
+  LIMIT,
+  async (t) => {
+    const { seen, vx, plain } = await workOnTwoKindsOfDevice(t, 'auto');
+    assert.deepEqual(seen, [], 'no card, not even for the connects');
+    assert.deepEqual(vx.input, ['show clock', VX_WIPE_LINE, VX_WIPE_LINE]);
+    assert.deepEqual(plain.input, [VX_WIPE_LINE]);
+  },
+);
+
+// S11-7, the line that clears an earlier configuration: it is asked before it goes out, with what it is, and nothing reaches the
+// device until he agrees.
+test(
+  'S11-7 设备上有以前留下的配置：他同意以后才清——手动模式下，清掉旧配置的那一行发出去之前先问他，卡片上写明是哪一行；他不同意，设备上什么都没动；同意以后才发过去',
+  LIMIT,
+  async (t) => {
+    const { device, receivedAtCard, clearingCards } =
+      await clearOldConfiguration(t);
+    assert.equal(clearingCards.length, 2, 'asked each time the line was typed');
+    assert.ok(
+      clearingCards.every((card) => card.text.includes(WIPE_OLD_CONFIG)),
+      'the card says which line it is',
+    );
+    assert.deepEqual(
+      receivedAtCard.map((received) => received.includes(WIPE_OLD_CONFIG)),
+      [false, false],
+      'while a card was up, the device had not got the line',
+    );
+    // He refused the first time and allowed the second
+    assert.deepEqual(device.input, ['show running-config', WIPE_OLD_CONFIG]);
+  },
 );
 
 test('S11-8 自动模式：重启、清空配置都不问，直接发到设备', LIMIT, async (t) => {
@@ -796,8 +1156,8 @@ test(
   },
 );
 
-// S11-10, the rest: Expected, once the automatic environment management is designed: its own record of how far the setup
-// got is kept, so that a new conversation (not only the one that was broken off) goes on from there too.
+// S11-10, the rest: its own record of how far the setup got, kept by the environment management component, so that a new
+// conversation (not only the one that was broken off) goes on from there too.
 test.todo(
-  'S11-10 初始化的进度由自动化环境管理组件记下，换一个新会话也能从断的地方接着做（等自动化环境管理组件的设计定下来）',
+  'S11-10 初始化的进度由自动化环境管理组件记下，换一个新会话也能从断的地方接着做（现在没有入口：自动化环境管理组件的十个工具里没有记进度的，src/onboarding_checkpoint.ts 没有任何地方调用它）',
 );
