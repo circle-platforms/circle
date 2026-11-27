@@ -1,4 +1,4 @@
-import type { ChatFile } from './remote_bot_protocol.js';
+import type { BotMemberMcpServer, ChatFile } from './remote_bot_protocol.js';
 import { createServer, type ServerResponse } from 'node:http';
 import { lstat, mkdir, unlink } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
@@ -127,6 +127,7 @@ export async function serveRemoteBot(directory: string) {
             config?: RemoteModel | null;
             configVersion?: number;
             version?: string;
+            memberMcp?: Record<string, BotMemberMcpServer>;
           };
           const ownerOptional =
             frame?.op?.action === 'configure' ||
@@ -258,6 +259,7 @@ export async function serveRemoteBot(directory: string) {
               frame.route,
               false,
               frame.configVersion,
+              frame.memberMcp,
             ),
           );
         } catch (error) {

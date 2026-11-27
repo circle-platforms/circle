@@ -177,7 +177,17 @@ export async function remoteBotRequest(
   if (op.action !== 'discover' && binding !== port.binding)
     throw new Error('remote bot connection changed');
   if (
-    !['discover', 'history', 'send', 'stop', 'new'].includes(String(op.action))
+    ![
+      'discover',
+      'history',
+      'send',
+      'stop',
+      'new',
+      'approve',
+      'set_mode',
+      'deliverables',
+      'read_deliverable',
+    ].includes(String(op.action))
   )
     throw new Error('unknown remote bot operation');
   const url = botServerUrl(port.server, '/api/bot/v1');

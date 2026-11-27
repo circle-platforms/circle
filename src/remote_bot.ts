@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { mkdirSync, lstatSync, readFileSync } from 'node:fs';
 import { mkdir, readFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { join, resolve, sep } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { makeAttachment, MAX_MEDIA_BYTES, mediaType } from './media.js';
 import { GatewayModel } from './model.js';
@@ -9,9 +10,21 @@ import { isQuotaFailureText } from './model_error.js';
 import { httpStatus } from './model_guard.js';
 import { isNetworkFailure } from './net.js';
 import { panelQuestion, QUESTION_SCHEMA } from './questions.js';
-import type { ChatFile } from './remote_bot_protocol.js';
+import type {
+  BotApprovalDecision,
+  BotApprovalMode,
+  BotDeliverable,
+  BotMemberMcpServer,
+  ChatFile,
+  PendingBotApproval,
+} from './remote_bot_protocol.js';
+import {
+  materializeMemberUploads,
+  runBotWorkspaceTurn,
+  type BotStepControl,
+} from './remote_bot_runtime.js';
 import { defaultSettings, isRecord } from './settings.js';
-import type { Message, Tool, ToolCall } from './types.js';
+import type { ChatModel, Message, Tool, ToolCall } from './types.js';
 import { VERSION } from './version.js';
 
 export interface RemoteModel {
@@ -38,6 +51,25 @@ interface PromptQuestion {
   text: string;
 }
 
+export type BotCompleteFn = (
+  home: string,
+  config: RemoteModel,
+  messages: Message[],
+  signal: AbortSignal,
+  token: (text: string) => void,
+  test?: boolean,
+  stepControl?: BotStepControl,
+) => Promise<string | { text: string; call: ToolCall }>;
+
+export interface RemoteBotOptions {
+  maxConcurrentRuns?: number;
+  workspaceRuntime?: boolean;
+  runtimeModel?: ChatModel;
+  resolveMemberMcp?: (
+    owner: string,
+  ) => Record<string, BotMemberMcpServer> | undefined;
+}
+
 export type ChatOperation =
   | { action: 'discover' }
   | { action: 'history'; conversation: string; after: number }
@@ -48,9 +80,19 @@ export type ChatOperation =
       text: string;
       files?: ChatFile[];
       replyTo?: string;
+      mode?: BotApprovalMode;
     }
   | { action: 'new'; request: string }
-  | { action: 'stop'; conversation: string; request: string };
+  | { action: 'stop'; conversation: string; request: string }
+  | {
+      action: 'approve';
+      conversation: string;
+      approval_id: string;
+      decision: BotApprovalDecision;
+    }
+  | { action: 'set_mode'; conversation: string; mode: BotApprovalMode }
+  | { action: 'deliverables'; conversation?: string }
+  | { action: 'read_deliverable'; sha256: string };
 
 export interface ChatRoute {
   source: 'client' | 'channel';
@@ -361,14 +403,26 @@ export class RemoteBot {
   readonly db: DatabaseSync;
   #activeConfig: RemoteModel | null = null;
   #configVersion = 0;
+  private readonly maxConcurrentRuns: number;
+  private readonly options: RemoteBotOptions;
   private stopping = false;
   private admissions = new Map<string, () => void>();
+  private pendingApprovals = new Map<
+    string,
+    {
+      conversation: string;
+      resolve: (decision: BotApprovalDecision) => void;
+    }
+  >();
   private active = new Map<
     string,
     {
+      owner: string;
       request: string;
       abort: AbortController;
       draft: string;
+      activeStep: string | null;
+      completedSteps: string[];
       done: Promise<void>;
       disabled?: boolean;
     }
@@ -376,8 +430,16 @@ export class RemoteBot {
 
   constructor(
     private home: string,
-    private complete = remoteCompletion,
+    private complete: BotCompleteFn = remoteCompletion,
+    options: RemoteBotOptions = {},
   ) {
+    this.options = options;
+    this.maxConcurrentRuns =
+      typeof options.maxConcurrentRuns === 'number' &&
+      Number.isInteger(options.maxConcurrentRuns) &&
+      options.maxConcurrentRuns >= 1
+        ? options.maxConcurrentRuns
+        : Number.POSITIVE_INFINITY;
     this.db = new DatabaseSync(join(home, 'chat.sqlite'));
     this.db.exec(`
       PRAGMA journal_mode=WAL;
@@ -398,6 +460,32 @@ export class RemoteBot {
         id TEXT PRIMARY KEY REFERENCES event(id), issuer TEXT NOT NULL, subject TEXT, source TEXT NOT NULL,
         state TEXT NOT NULL, receipt TEXT UNIQUE
       );
+      CREATE TABLE IF NOT EXISTS conversation_settings(
+        conversation TEXT PRIMARY KEY REFERENCES conversation(id),
+        mode TEXT NOT NULL DEFAULT 'auto'
+      );
+      CREATE TABLE IF NOT EXISTS approval(
+        id TEXT PRIMARY KEY,
+        conversation TEXT NOT NULL REFERENCES conversation(id),
+        request TEXT NOT NULL,
+        tool_name TEXT NOT NULL,
+        summary TEXT NOT NULL,
+        payload TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'pending',
+        decision TEXT,
+        decided_at TEXT,
+        created_at TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS deliverable(
+        owner TEXT NOT NULL,
+        sha256 TEXT NOT NULL,
+        name TEXT NOT NULL,
+        rel_path TEXT NOT NULL,
+        size INTEGER NOT NULL,
+        conversation TEXT,
+        created_at TEXT NOT NULL,
+        PRIMARY KEY(owner, sha256, rel_path)
+      );
     `);
     const eventColumns = new Set(
       (
@@ -409,6 +497,9 @@ export class RemoteBot {
     if (!eventColumns.has('code')) {
       this.db.exec('ALTER TABLE event ADD COLUMN code TEXT');
     }
+    this.db.exec(
+      "UPDATE approval SET status='rejected',decision='reject',decided_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE status='pending'",
+    );
     // A claimed message may already have left the host.
     this.db.exec("UPDATE delivery SET state='unknown' WHERE state='sending'");
     this.db.exec(`BEGIN IMMEDIATE;
@@ -780,7 +871,204 @@ export class RemoteBot {
     return { conversation: id };
   }
 
+  private conversationMode(conversation: string): BotApprovalMode {
+    const row = this.db
+      .prepare('SELECT mode FROM conversation_settings WHERE conversation=?')
+      .get(conversation) as { mode?: string } | undefined;
+    return row?.mode === 'manual' ? 'manual' : 'auto';
+  }
+
+  private setConversationMode(
+    conversation: string,
+    mode: BotApprovalMode,
+  ): BotApprovalMode {
+    if (mode !== 'auto' && mode !== 'manual') {
+      throw new BotError(400, 'invalid_request', 'invalid approval mode');
+    }
+    this.db
+      .prepare(
+        'INSERT INTO conversation_settings(conversation,mode) VALUES(?,?) ON CONFLICT(conversation) DO UPDATE SET mode=excluded.mode',
+      )
+      .run(conversation, mode);
+    return mode;
+  }
+
+  private listApprovals(conversation: string): PendingBotApproval[] {
+    return (
+      this.db
+        .prepare(
+          'SELECT id,conversation,request,tool_name,summary,payload,status,decision,decided_at,created_at FROM approval WHERE conversation=? ORDER BY created_at',
+        )
+        .all(conversation) as Array<Record<string, unknown>>
+    ).map((row) => ({
+      id: String(row.id),
+      conversation: String(row.conversation),
+      request: String(row.request),
+      toolName: String(row.tool_name),
+      summary: String(row.summary),
+      argsPreview: String(row.payload),
+      status: String(row.status) as PendingBotApproval['status'],
+      ...(row.decision
+        ? { decision: String(row.decision) as BotApprovalDecision }
+        : {}),
+      ...(row.decided_at ? { decidedAt: String(row.decided_at) } : {}),
+      createdAt: String(row.created_at),
+    }));
+  }
+
+  private recordDeliverablesInDb(
+    owner: string,
+    conversation: string,
+    items: readonly BotDeliverable[],
+  ): void {
+    const stmt = this.db.prepare(
+      'INSERT INTO deliverable(owner,sha256,name,rel_path,size,conversation,created_at) VALUES(?,?,?,?,?,?,?) ON CONFLICT(owner,sha256,rel_path) DO UPDATE SET size=excluded.size,conversation=excluded.conversation',
+    );
+    this.tx(() => {
+      for (const item of items) {
+        stmt.run(
+          owner,
+          item.sha256,
+          item.name,
+          item.path,
+          item.size,
+          conversation,
+          item.createdAt,
+        );
+      }
+    });
+  }
+
+  private listDeliverables(
+    owner: string,
+    conversation?: string,
+  ): BotDeliverable[] {
+    const sql = conversation
+      ? 'SELECT sha256,name,rel_path,size,conversation,created_at FROM deliverable WHERE owner=? AND conversation=? ORDER BY created_at DESC'
+      : 'SELECT sha256,name,rel_path,size,conversation,created_at FROM deliverable WHERE owner=? ORDER BY created_at DESC';
+    const rows = (
+      conversation
+        ? this.db.prepare(sql).all(owner, conversation)
+        : this.db.prepare(sql).all(owner)
+    ) as Array<Record<string, unknown>>;
+    return rows.map((row) => ({
+      sha256: String(row.sha256),
+      name: String(row.name),
+      path: String(row.rel_path),
+      size: Number(row.size),
+      ...(row.conversation ? { conversation: String(row.conversation) } : {}),
+      createdAt: String(row.created_at),
+    }));
+  }
+
+  workspaceOf(owner: string): string {
+    const dir = join(this.home, 'workspaces', ownerHash(owner));
+    mkdirSync(join(dir, 'uploads'), { recursive: true, mode: 0o700 });
+    mkdirSync(join(dir, 'deliverables'), { recursive: true, mode: 0o700 });
+    return dir;
+  }
+
+  private readDeliverable(
+    owner: string,
+    sha256: string,
+  ): { name: string; sha256: string; size: number; contentBase64: string } {
+    if (!/^[a-f0-9]{64}$/.test(sha256)) {
+      throw new BotError(400, 'invalid_request', 'invalid deliverable digest');
+    }
+    const row = this.db
+      .prepare(
+        'SELECT name,rel_path,size FROM deliverable WHERE owner=? AND sha256=? LIMIT 1',
+      )
+      .get(owner, sha256) as
+      { name: string; rel_path: string; size: number } | undefined;
+    if (!row) {
+      throw new BotError(404, 'deliverable_not_found', 'deliverable not found');
+    }
+    const deliverablesDir = join(this.workspaceOf(owner), 'deliverables');
+    const full = resolve(deliverablesDir, String(row.rel_path));
+    if (!full.startsWith(resolve(deliverablesDir) + sep)) {
+      throw new BotError(404, 'deliverable_not_found', 'deliverable not found');
+    }
+    const stat = lstatSync(full, { throwIfNoEntry: false });
+    if (!stat || stat.isSymbolicLink() || !stat.isFile()) {
+      throw new BotError(404, 'deliverable_not_found', 'deliverable not found');
+    }
+    const bytes = readFileSync(full);
+    const actual = createHash('sha256').update(bytes).digest('hex');
+    if (actual !== sha256 || bytes.length !== Number(row.size)) {
+      throw new BotError(
+        422,
+        'deliverable_integrity_failed',
+        'deliverable integrity check failed',
+      );
+    }
+    return {
+      name: String(row.name),
+      sha256,
+      size: bytes.length,
+      contentBase64: bytes.toString('base64'),
+    };
+  }
+
+  private approvePending(
+    owner: string,
+    conversation: string,
+    approvalId: string,
+    decision: BotApprovalDecision,
+    route?: ChatRoute,
+  ) {
+    if (!['approve', 'reject', 'always'].includes(decision)) {
+      throw new BotError(400, 'invalid_request', 'invalid approval decision');
+    }
+    const row = this.db
+      .prepare(
+        'SELECT a.id,a.request,a.tool_name,a.status FROM approval a JOIN conversation c ON c.id=a.conversation WHERE a.id=? AND a.conversation=? AND c.owner=?',
+      )
+      .get(approvalId, conversation, owner) as
+      | { id: string; request: string; tool_name: string; status: string }
+      | undefined;
+    if (!row) {
+      throw new BotError(404, 'approval_not_found', 'approval not found');
+    }
+    if (row.status !== 'pending') {
+      throw new BotError(409, 'invalid_request', 'approval already decided');
+    }
+    const status = decision === 'reject' ? 'rejected' : 'approved';
+    const decidedAt = new Date().toISOString();
+    this.tx(() => {
+      this.db
+        .prepare(
+          'UPDATE approval SET status=?,decision=?,decided_at=? WHERE id=?',
+        )
+        .run(status, decision, decidedAt, approvalId);
+      const noticeReq = this.nextNoticeRequestKey(
+        conversation,
+        `${row.request}:approval:${approvalId}`,
+      );
+      this.appendInTx(
+        conversation,
+        noticeReq,
+        'notice',
+        decision === 'reject'
+          ? `approval rejected for ${row.tool_name}`
+          : `approval granted for ${row.tool_name}`,
+        route,
+        [],
+        undefined,
+        undefined,
+        decision === 'reject' ? 'approval_rejected' : 'approval_granted',
+      );
+    });
+    const waiter = this.pendingApprovals.get(approvalId);
+    if (waiter) {
+      this.pendingApprovals.delete(approvalId);
+      waiter.resolve(decision);
+    }
+    return { approval_id: approvalId, decision, status };
+  }
+
   private readHistory(
+    owner: string,
     conversation: string,
     after: number,
     questionId: string | null,
@@ -807,12 +1095,32 @@ export class RemoteBot {
         'SELECT d.id,d.state FROM delivery d JOIN event e ON e.id=d.id WHERE e.conversation=? ORDER BY e.cursor DESC LIMIT 100',
       )
       .all(conversation);
+    const queuedRows = this.db
+      .prepare(
+        `SELECT q.request,q.at,json_extract(q.body,'$.text') AS text,
+          (SELECT count(*) FROM queued q2 WHERE q2.seq<=q.seq) AS queue_position
+        FROM queued q WHERE q.conversation=? ORDER BY q.seq`,
+      )
+      .all(conversation) as Array<{
+      request: string;
+      at: string;
+      text: string;
+      queue_position: number;
+    }>;
+    const hasProgress =
+      job && (job.activeStep !== null || job.completedSteps.length > 0);
     return {
-      queued: this.db
-        .prepare(
-          `SELECT request,at,json_extract(body,'$.text') AS text FROM queued WHERE conversation=? ORDER BY seq`,
-        )
-        .all(conversation),
+      mode: this.conversationMode(conversation),
+      approvals: this.listApprovals(conversation),
+      deliverables: this.listDeliverables(owner, conversation),
+      queued: queuedRows.map((row) => ({
+        request: String(row.request),
+        at: String(row.at),
+        text: String(row.text),
+        ...(this.maxConcurrentRuns < Number.POSITIVE_INFINITY
+          ? { queue_position: Number(row.queue_position) }
+          : {}),
+      })),
       fileDeliveries: this.db
         .prepare(
           'SELECT d.event_id AS id,d.slot,d.state FROM file_delivery d JOIN event e ON e.id=d.event_id WHERE e.conversation=? ORDER BY e.cursor DESC LIMIT 800',
@@ -821,30 +1129,52 @@ export class RemoteBot {
       question: questionId,
       deliveries,
       events,
-      active: job ? { request: job.request, draft: job.draft } : null,
+      active: job
+        ? {
+            request: job.request,
+            draft: job.draft,
+            ...(hasProgress
+              ? {
+                  activeStep: job.activeStep,
+                  completedSteps: [...job.completedSteps],
+                }
+              : {}),
+          }
+        : null,
     };
   }
 
-  private drainQueue(conversation: string) {
-    while (
-      !this.stopping &&
-      !this.active.has(conversation) &&
-      !this.db
-        .prepare(
-          'SELECT 1 FROM question WHERE conversation=? AND answered IS NULL',
-        )
-        .get(conversation)
-    ) {
-      const next = this.db
-        .prepare(
-          'SELECT request FROM queued WHERE conversation=? ORDER BY seq LIMIT 1',
-        )
-        .get(conversation);
-      if (!next) break;
-      const key = conversation + ':' + String(next.request);
+  private drainQueue(_conversation?: string) {
+    if (this.stopping) return;
+    const queuedRows = this.db
+      .prepare('SELECT conversation,request FROM queued ORDER BY seq')
+      .all() as Array<{ conversation: string; request: string }>;
+    for (const row of queuedRows) {
+      if (this.active.size >= this.maxConcurrentRuns) break;
+      const conv = String(row.conversation);
+      if (this.active.has(conv)) continue;
+      if (
+        this.db
+          .prepare(
+            'SELECT 1 FROM question WHERE conversation=? AND answered IS NULL',
+          )
+          .get(conv)
+      ) {
+        continue;
+      }
+      if (
+        this.db
+          .prepare(
+            "SELECT 1 FROM approval WHERE conversation=? AND status='pending'",
+          )
+          .get(conv)
+      ) {
+        continue;
+      }
+      const key = conv + ':' + String(row.request);
       const start = this.admissions.get(key);
+      if (!start) continue;
       this.admissions.delete(key);
-      if (!start) break;
       start();
     }
   }
@@ -919,6 +1249,7 @@ export class RemoteBot {
     historyAttachments: Array<{ message: Message; files: ChatFile[] }>;
     currentFiles?: ChatFile[];
     route?: ChatRoute;
+    memberMcp?: Record<string, BotMemberMcpServer>;
   }) {
     const {
       owner,
@@ -928,17 +1259,24 @@ export class RemoteBot {
       historyAttachments,
       currentFiles,
       route,
+      memberMcp,
     } = params;
     const running: {
+      owner: string;
       request: string;
       abort: AbortController;
       draft: string;
+      activeStep: string | null;
+      completedSteps: string[];
       done: Promise<void>;
       disabled?: boolean;
     } = {
+      owner,
       request,
       abort: new AbortController(),
       draft: '',
+      activeStep: null,
+      completedSteps: [],
       done: Promise.resolve(),
     };
     this.active.set(conversation, running);
@@ -947,6 +1285,9 @@ export class RemoteBot {
       AbortSignal.timeout(120000),
     ]);
     const memberHome = join(this.home, 'members', ownerHash(owner));
+    const memberWorkspace = this.workspaceOf(owner);
+    const uploadsDir = join(memberWorkspace, 'uploads');
+    const deliverablesDir = join(memberWorkspace, 'deliverables');
     let tail = '';
     let modelInvoked = false;
     running.done = Promise.all([
@@ -962,6 +1303,14 @@ export class RemoteBot {
               messages[messages.length - 1]!,
               mediaBudget,
             );
+            if (currentFiles.length) {
+              await materializeMemberUploads(
+                this.home,
+                owner,
+                currentFiles,
+                uploadsDir,
+              );
+            }
           }
           const historyBudget = {
             media: mediaBudget.media,
@@ -1013,26 +1362,124 @@ export class RemoteBot {
           );
         }
         modelInvoked = true;
-        return this.complete(
-          memberHome,
-          currentConfig,
-          messages,
-          signal,
-          (delta) => {
-            const accumulated = maskKey(tail + delta, currentConfig.key);
-            // Keep a possible split credential out of live updates as well as final history.
-            let length = 0;
-            for (
-              let i = 1;
-              i <= Math.min(currentConfig.key.length - 1, accumulated.length);
-              i++
-            )
-              if (accumulated.endsWith(currentConfig.key.slice(0, i)))
-                length = i;
-            running.draft += accumulated.slice(0, accumulated.length - length);
-            tail = accumulated.slice(accumulated.length - length);
+        const resolvedMcp = memberMcp ?? this.options.resolveMemberMcp?.(owner);
+        const stepControl: BotStepControl = {
+          workspace: memberWorkspace,
+          uploadsDir,
+          deliverablesDir,
+          mode: this.conversationMode(conversation),
+          reportStep: (activeStep, completedSteps) => {
+            running.activeStep = activeStep;
+            if (completedSteps) {
+              running.completedSteps = [...completedSteps];
+            }
           },
-        ).then((reply) => ({ reply, key: currentConfig.key }));
+          requestApproval: (toolName, summary, payload) => {
+            const approvalId = randomUUID();
+            const createdAt = new Date().toISOString();
+            const argsPreview = maskKey(
+              JSON.stringify(payload ?? {}),
+              currentConfig.key,
+            ).slice(0, 1000);
+            this.tx(() => {
+              this.db
+                .prepare(
+                  'INSERT INTO approval(id,conversation,request,tool_name,summary,payload,status,created_at) VALUES(?,?,?,?,?,?,?,?)',
+                )
+                .run(
+                  approvalId,
+                  conversation,
+                  request,
+                  toolName,
+                  summary,
+                  argsPreview,
+                  'pending',
+                  createdAt,
+                );
+              const noticeReq = this.nextNoticeRequestKey(
+                conversation,
+                `${request}:approval-ask:${approvalId}`,
+              );
+              this.appendInTx(
+                conversation,
+                noticeReq,
+                'notice',
+                `approval required for ${toolName}: ${summary} [approval_id=${approvalId}]`,
+                route,
+                [],
+                undefined,
+                undefined,
+                'approval_required',
+              );
+            });
+            return new Promise<BotApprovalDecision>((resolve, reject) => {
+              const onAbort = () => {
+                this.pendingApprovals.delete(approvalId);
+                this.db
+                  .prepare(
+                    "UPDATE approval SET status='rejected',decision='reject',decided_at=? WHERE id=? AND status='pending'",
+                  )
+                  .run(new Date().toISOString(), approvalId);
+                reject(signal.reason ?? new Error('aborted'));
+              };
+              if (signal.aborted) {
+                onAbort();
+                return;
+              }
+              signal.addEventListener('abort', onAbort, { once: true });
+              this.pendingApprovals.set(approvalId, {
+                conversation,
+                resolve: (decision) => {
+                  signal.removeEventListener('abort', onAbort);
+                  resolve(decision);
+                },
+              });
+            });
+          },
+          recordDeliverables: (deliverables) => {
+            this.recordDeliverablesInDb(owner, conversation, deliverables);
+          },
+          ...(resolvedMcp ? { memberMcp: resolvedMcp } : {}),
+        };
+        const streamToken = (delta: string) => {
+          const accumulated = maskKey(tail + delta, currentConfig.key);
+          // Keep a possible split credential out of live updates as well as final history.
+          let length = 0;
+          for (
+            let i = 1;
+            i <= Math.min(currentConfig.key.length - 1, accumulated.length);
+            i++
+          )
+            if (accumulated.endsWith(currentConfig.key.slice(0, i))) length = i;
+          running.draft += accumulated.slice(0, accumulated.length - length);
+          tail = accumulated.slice(accumulated.length - length);
+        };
+        const replyPromise =
+          this.options.workspaceRuntime && this.complete === remoteCompletion
+            ? runBotWorkspaceTurn({
+                home: this.home,
+                owner,
+                conversation,
+                config: currentConfig,
+                messages,
+                signal,
+                onToken: streamToken,
+                stepControl,
+                modelOverride: this.options.runtimeModel,
+              })
+            : this.complete(
+                memberHome,
+                currentConfig,
+                messages,
+                signal,
+                streamToken,
+                false,
+                stepControl,
+              );
+        return replyPromise.then((reply) => ({
+          reply,
+          key: currentConfig.key,
+        }));
       })
       .then(({ reply, key }) => {
         signal.throwIfAborted();
@@ -1057,13 +1504,17 @@ export class RemoteBot {
         });
       })
       .catch((error: unknown) => {
+        const stopProgress =
+          running.activeStep !== null || running.completedSteps.length > 0
+            ? `reply stopped${running.activeStep ? ` at step "${running.activeStep}"` : ''}${running.completedSteps.length ? `; completed: ${running.completedSteps.join(', ')}` : ''}`
+            : 'reply stopped';
         const notice = running.disabled
           ? {
               code: 'bot_disabled_aborted',
               text: 'bot model was disabled; active reply stopped',
             }
           : running.abort.signal.aborted
-            ? { code: 'reply_stopped', text: 'reply stopped' }
+            ? { code: 'reply_stopped', text: stopProgress }
             : error instanceof BotError
               ? {
                   code: error.noticeCode ?? error.code,
@@ -1158,8 +1609,12 @@ export class RemoteBot {
     question: { id: unknown; request: unknown; call: unknown } | undefined,
     route?: ChatRoute,
     promoted = false,
+    memberMcp?: Record<string, BotMemberMcpServer>,
   ) {
     const conversation = op.conversation;
+    if (op.mode) {
+      this.setConversationMode(conversation, op.mode);
+    }
     const job = this.active.get(conversation);
     const previous = this.db
       .prepare(
@@ -1182,8 +1637,9 @@ export class RemoteBot {
       throw new BotError(409, 'invalid_request', 'question already closed');
     const queuedBody = JSON.stringify({ text: op.text, files: op.files ?? [] });
     const queued = this.db
-      .prepare('SELECT body FROM queued WHERE conversation=? AND request=?')
-      .get(conversation, op.request);
+      .prepare('SELECT seq,body FROM queued WHERE conversation=? AND request=?')
+      .get(conversation, op.request) as
+      { seq: number; body: string } | undefined;
     if (queued && !promoted) {
       if (queued.body !== queuedBody)
         throw new BotError(
@@ -1191,7 +1647,16 @@ export class RemoteBot {
           'invalid_request',
           'request id already used with different content',
         );
-      return { request: op.request, queued: true };
+      const posRow = this.db
+        .prepare('SELECT count(*) AS n FROM queued WHERE seq<=?')
+        .get(queued.seq) as { n: number };
+      return {
+        request: op.request,
+        queued: true,
+        ...(this.maxConcurrentRuns < Number.POSITIVE_INFINITY
+          ? { queue_position: posRow.n }
+          : {}),
+      };
     }
     const activeConfig = this.#activeConfig;
     if (promoted && (!activeConfig || !activeConfig.key)) {
@@ -1257,22 +1722,32 @@ export class RemoteBot {
         'credential_blocked',
       );
     }
-    if (job) {
+    if (job || this.active.size >= this.maxConcurrentRuns) {
       if (
         (this.db
           .prepare('SELECT count(*) AS n FROM queued WHERE conversation=?')
           .get(conversation)!.n as number) >= 64
       )
         throw new BotError(429, 'bot_busy', 'queued message limit reached');
-      this.db
+      const inserted = this.db
         .prepare(
           'INSERT INTO queued(conversation,request,body,at) VALUES(?,?,?,?)',
         )
         .run(conversation, op.request, queuedBody, new Date().toISOString());
+      const seq = Number(inserted.lastInsertRowid);
+      const posRow = this.db
+        .prepare('SELECT count(*) AS n FROM queued WHERE seq<=?')
+        .get(seq) as { n: number };
       this.admissions.set(conversation + ':' + op.request, () => {
-        this.run(owner, op, undefined, route, true);
+        this.run(owner, op, undefined, route, true, undefined, memberMcp);
       });
-      return { request: op.request, queued: true };
+      return {
+        request: op.request,
+        queued: true,
+        ...(this.maxConcurrentRuns < Number.POSITIVE_INFINITY
+          ? { queue_position: posRow.n }
+          : {}),
+      };
     }
     const { messages, historyAttachments } = this.buildTurnMessages(
       conversation,
@@ -1300,6 +1775,7 @@ export class RemoteBot {
       historyAttachments,
       currentFiles: op.files ?? [],
       route,
+      memberMcp,
     });
   }
 
@@ -1310,6 +1786,7 @@ export class RemoteBot {
     route?: ChatRoute,
     promoted?: boolean,
     configVersion?: number,
+    memberMcp?: Record<string, BotMemberMcpServer>,
   ): { id: string; current: string; version: string };
   run(
     owner: string,
@@ -1318,6 +1795,7 @@ export class RemoteBot {
     route?: ChatRoute,
     promoted?: boolean,
     configVersion?: number,
+    memberMcp?: Record<string, BotMemberMcpServer>,
   ): { conversation: string };
   run(
     owner: string,
@@ -1326,6 +1804,7 @@ export class RemoteBot {
     route?: ChatRoute,
     promoted?: boolean,
     configVersion?: number,
+    memberMcp?: Record<string, BotMemberMcpServer>,
   ): ReturnType<RemoteBot['readHistory']>;
   run(
     owner: string,
@@ -1334,7 +1813,12 @@ export class RemoteBot {
     route?: ChatRoute,
     promoted?: boolean,
     configVersion?: number,
-  ): { stopping: boolean };
+    memberMcp?: Record<string, BotMemberMcpServer>,
+  ): {
+    stopping: boolean;
+    activeStep?: string | null;
+    completedSteps?: string[];
+  };
   run(
     owner: string,
     op: Extract<ChatOperation, { action: 'send' }>,
@@ -1342,7 +1826,44 @@ export class RemoteBot {
     route?: ChatRoute,
     promoted?: boolean,
     configVersion?: number,
-  ): { request: string; queued?: boolean };
+    memberMcp?: Record<string, BotMemberMcpServer>,
+  ): { request: string; queued?: boolean; queue_position?: number };
+  run(
+    owner: string,
+    op: Extract<ChatOperation, { action: 'approve' }>,
+    config?: RemoteModel | null,
+    route?: ChatRoute,
+    promoted?: boolean,
+    configVersion?: number,
+    memberMcp?: Record<string, BotMemberMcpServer>,
+  ): { approval_id: string; decision: BotApprovalDecision; status: string };
+  run(
+    owner: string,
+    op: Extract<ChatOperation, { action: 'set_mode' }>,
+    config?: RemoteModel | null,
+    route?: ChatRoute,
+    promoted?: boolean,
+    configVersion?: number,
+    memberMcp?: Record<string, BotMemberMcpServer>,
+  ): { conversation: string; mode: BotApprovalMode };
+  run(
+    owner: string,
+    op: Extract<ChatOperation, { action: 'deliverables' }>,
+    config?: RemoteModel | null,
+    route?: ChatRoute,
+    promoted?: boolean,
+    configVersion?: number,
+    memberMcp?: Record<string, BotMemberMcpServer>,
+  ): { deliverables: BotDeliverable[] };
+  run(
+    owner: string,
+    op: Extract<ChatOperation, { action: 'read_deliverable' }>,
+    config?: RemoteModel | null,
+    route?: ChatRoute,
+    promoted?: boolean,
+    configVersion?: number,
+    memberMcp?: Record<string, BotMemberMcpServer>,
+  ): { name: string; sha256: string; size: number; contentBase64: string };
   run(
     owner: string,
     op: ChatOperation,
@@ -1350,6 +1871,7 @@ export class RemoteBot {
     route?: ChatRoute,
     promoted?: boolean,
     configVersion?: number,
+    memberMcp?: Record<string, BotMemberMcpServer>,
   ): unknown;
   run(
     owner: string,
@@ -1358,12 +1880,32 @@ export class RemoteBot {
     route?: ChatRoute,
     promoted = false,
     configVersion?: number,
+    memberMcp?: Record<string, BotMemberMcpServer>,
   ) {
     if (!promoted && config !== undefined)
       this.#applyConfig(config, configVersion);
     const bot = this.ensureBot(owner);
     if (op.action === 'discover') return { ...bot, version: VERSION };
     if (op.action === 'new') return this.newConversation(owner, op.request);
+    if (op.action === 'deliverables') {
+      if (op.conversation) {
+        if (
+          !this.db
+            .prepare('SELECT 1 FROM conversation WHERE owner=? AND id=?')
+            .get(owner, op.conversation)
+        ) {
+          throw new BotError(
+            404,
+            'conversation_not_found',
+            'conversation not found',
+          );
+        }
+      }
+      return { deliverables: this.listDeliverables(owner, op.conversation) };
+    }
+    if (op.action === 'read_deliverable') {
+      return this.readDeliverable(owner, op.sha256);
+    }
     const conversation = op.conversation;
     if (
       !this.db
@@ -1375,6 +1917,21 @@ export class RemoteBot {
         'conversation_not_found',
         'conversation not found',
       );
+    if (op.action === 'set_mode') {
+      return {
+        conversation,
+        mode: this.setConversationMode(conversation, op.mode),
+      };
+    }
+    if (op.action === 'approve') {
+      return this.approvePending(
+        owner,
+        conversation,
+        op.approval_id,
+        op.decision,
+        route,
+      );
+    }
     const question = this.db
       .prepare(
         'SELECT id,request,call FROM question WHERE conversation=? AND answered IS NULL',
@@ -1383,16 +1940,28 @@ export class RemoteBot {
       { id: unknown; request: unknown; call: unknown } | undefined;
     if (op.action === 'history')
       return this.readHistory(
+        owner,
         conversation,
         op.after,
         question ? String(question.id) : null,
       );
     if (op.action === 'stop') {
       const job = this.active.get(conversation);
-      if (job?.request === op.request) job.abort.abort();
-      return { stopping: job?.request === op.request };
+      if (job?.request === op.request) {
+        const hasProgress =
+          job.activeStep !== null || job.completedSteps.length > 0;
+        const progress = hasProgress
+          ? {
+              activeStep: job.activeStep,
+              completedSteps: [...job.completedSteps],
+            }
+          : undefined;
+        job.abort.abort();
+        return { stopping: true, ...(progress ?? {}) };
+      }
+      return { stopping: false };
     }
-    return this.sendMessage(owner, op, question, route, promoted);
+    return this.sendMessage(owner, op, question, route, promoted, memberMcp);
   }
 
   async close() {
