@@ -6,6 +6,28 @@ export const developer: Record<string, string> = {
   'return to message': '返回输入框',
   'review connection': '检查连接配置',
   'copy error details': '复制错误详情',
+  'quota or credit balance exhausted': '模型额度或余额已用尽',
+  'Top up your account balance or open connection settings to switch to another API key or model. Steps that finished before the error stay done.':
+    '请为账户充值，或在连接配置中更换 API 密钥或切换模型；出错前已完成的步骤不会撤销。',
+  'could not resolve model endpoint (DNS)': '无法解析模型端点域名（DNS）',
+  'Check your network connection, VPN, HTTPS_PROXY / HTTP_PROXY settings, and the API base URL in connection settings.':
+    '请检查网络连接、VPN、HTTPS_PROXY / HTTP_PROXY 代理环境变量，以及连接配置中的 API 地址。',
+  'proxy could not reach model endpoint': '代理无法连接到模型端点',
+  'Check HTTPS_PROXY / HTTP_PROXY, proxy authentication, VPN, and the API base URL in connection settings.':
+    '请检查 HTTPS_PROXY / HTTP_PROXY 代理设置与认证、VPN，以及连接配置中的 API 地址。',
+  'model request timed out': '请求模型端点超时',
+  'Check network stability, VPN or HTTPS_PROXY, and whether the model endpoint is responsive.':
+    '请检查网络连通性、VPN 或 HTTPS_PROXY 代理配置，以及模型服务是否正常响应。',
+  'TLS certificate or handshake failed': '模型端点 TLS 证书或握手失败',
+  'Check the API base URL, system trusted certificates, and any proxy or firewall intercepting HTTPS.':
+    '请检查 API 地址、系统受信任证书，以及是否存在拦截 HTTPS 的代理或防火墙。',
+  'could not connect to model endpoint': '无法连接到模型端点',
+  'Check your network connection, VPN, HTTPS_PROXY / HTTP_PROXY, and whether the API base URL is reachable.':
+    '请检查网络连接、VPN、HTTPS_PROXY / HTTP_PROXY 代理配置，以及连接配置中的 API 地址是否可达。',
+  'endpoint rejected the API key or permission':
+    '模型端点拒绝了当前 API 密钥或权限',
+  'Open connection settings to check or replace the API key and account access.':
+    '请打开连接配置检查或更换 API 密钥与账号权限。',
   'Circle did not answer in {seconds}s': 'Circle 在 {seconds} 秒内没有应答',
   'Circle is still working on {command} · {seconds}s':
     'Circle 正在处理 {command} · {seconds} 秒',

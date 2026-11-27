@@ -24,6 +24,7 @@ import { PROTOCOLS, type Protocol } from '../../../../src/protocols';
 import { VERSION } from '../../../../src/version';
 import { useRuntime } from '../app/context';
 import { t, tn } from '../i18n';
+import { describeModelConnectionFailure } from '../model/runtime-notice';
 import { PlanChoices, planAnswerReady, planReply } from './PlanChoices';
 import {
   DESKTOP_SEARCH_CHORD,
@@ -376,10 +377,16 @@ function ConnectionWizard({ onClose }: { onClose: () => void }) {
       </Button>
     </div>
   );
+  const errorGuidance = error
+    ? describeModelConnectionFailure(error)
+    : undefined;
   const problem = error && (
-    <p className="inline-error" role="alert">
-      {error}
-    </p>
+    <>
+      <p className="inline-error" role="alert">
+        {errorGuidance ? `${errorGuidance.headline} (${error})` : error}
+      </p>
+      {errorGuidance && <p className="panel-note">{errorGuidance.note}</p>}
+    </>
   );
   if (!probe && signsIn)
     return (
@@ -588,6 +595,16 @@ function ConnectionWizard({ onClose }: { onClose: () => void }) {
         </span>
         <code>{manual ? endpoint.trim() : probe.baseUrl}</code>
       </div>
+      {manual &&
+        probe.detail &&
+        (() => {
+          const probeGuidance = describeModelConnectionFailure(probe.detail);
+          return probeGuidance ? (
+            <p className="panel-note">
+              {probeGuidance.headline} — {probeGuidance.note}
+            </p>
+          ) : null;
+        })()}
       {probe.status === 'preset' && (
         <p className="panel-note">
           {t(

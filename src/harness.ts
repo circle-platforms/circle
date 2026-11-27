@@ -33,7 +33,7 @@ import {
   type Redactor,
 } from './secrets.js';
 import { httpStatus } from './model_guard.js';
-import { isNetworkFailure } from './net.js';
+import { isNetworkFailure, networkErrorReason } from './net.js';
 import {
   occupiedSessionMessage,
   SessionOccupiedError,
@@ -1593,14 +1593,24 @@ export class Harness {
       // operation identity when the turn's cancellation reason replaces its error.
       if (compactionOperationId && failure instanceof Error)
         Object.assign(failure, { compactionOperationId });
+      const rawFailureMessage =
+        failure instanceof Error ? failure.message : String(failure);
+      const networkReason =
+        !signal.aborted && isNetworkFailure(failure)
+          ? networkErrorReason(failure)
+          : '';
+      const runErrorMessage =
+        networkReason && !rawFailureMessage.includes(networkReason)
+          ? networkReason.startsWith(rawFailureMessage)
+            ? networkReason
+            : `${rawFailureMessage} (${networkReason})`
+          : rawFailureMessage;
       this.bus.emit('run_error', {
         payload: {
           ...(compactionOperationId
             ? { compaction_operation_id: compactionOperationId }
             : {}),
-          message: redact(
-            failure instanceof Error ? failure.message : String(failure),
-          ),
+          message: redact(runErrorMessage),
           interrupted: signal.aborted,
           // 401 or 403: the endpoint turned the key down
           status: signal.aborted ? undefined : httpStatus(failure),

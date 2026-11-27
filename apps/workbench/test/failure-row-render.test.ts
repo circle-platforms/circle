@@ -108,3 +108,70 @@ test("a compaction's outcome marks only success; a failure keeps its one cross",
   const interrupted = outcome({ ...base, status: 'interrupted' });
   assert.doesNotMatch(interrupted, /<svg|✖/);
 });
+
+test('quota and network model failures show localized cause and fix guidance while keeping 404 unchanged', () => {
+  setLanguage('zh-CN');
+  const quotaMarkup = renderToStaticMarkup(
+    provided(
+      createElement(RuntimeNotice, {
+        message: {
+          id: 'failure-quota',
+          parentId: 'turn',
+          role: 'notice',
+          text: '✖ 429 {"error":{"code":"insufficient_quota","message":"You exceeded your current quota"}}',
+          at: '2026-11-27T00:00:00Z',
+        },
+        onConnection: () => {},
+        onMessage: () => {},
+      }),
+    ),
+  );
+  assert.match(quotaMarkup, /✖ 模型额度或余额已用尽/);
+
+  const networkMarkup = renderToStaticMarkup(
+    provided(
+      createElement(RuntimeNotice, {
+        message: {
+          id: 'failure-net',
+          parentId: 'turn',
+          role: 'notice',
+          text: '✖ connection failure on 127.0.0.1:9999: fetch failed; ECONNREFUSED',
+          at: '2026-11-27T00:00:00Z',
+        },
+        onConnection: () => {},
+        onMessage: () => {},
+      }),
+    ),
+  );
+  assert.match(networkMarkup, /✖ 无法连接到模型端点/);
+
+  const dnsMarkup = renderToStaticMarkup(
+    provided(
+      createElement(RuntimeNotice, {
+        message: {
+          id: 'failure-dns',
+          parentId: 'turn',
+          role: 'notice',
+          text: '✖ DNS failure on api.example.test: fetch failed; ENOTFOUND',
+          at: '2026-11-27T00:00:00Z',
+        },
+        onConnection: () => {},
+        onMessage: () => {},
+      }),
+    ),
+  );
+  assert.match(dnsMarkup, /✖ 无法解析模型端点域名（DNS）/);
+
+  setLanguage('en');
+  const plain404 = notice({
+    id: 'failure-404',
+    parentId: 'turn',
+    role: 'notice',
+    text: '✖ 404 status code (no body)\noriginal error line',
+    at: '2026-11-27T00:00:00Z',
+  });
+  assert.match(
+    plain404,
+    /<span class="runtime-failure-cause">✖ 404 status code \(no body\)<\/span>/,
+  );
+});

@@ -1623,10 +1623,14 @@ export class SessionApp {
               persisted?.code !== event.payload.completion_failure
             ) {
               const status = Number(event.payload.status);
+              const friendly = friendlyModelError(
+                String(event.payload.message),
+                status,
+              );
               this.addNotice(
                 '✖ ' +
-                  friendlyModelError(String(event.payload.message), status) +
-                  ([401, 403].includes(status)
+                  friendly +
+                  ([401, 403].includes(status) && !friendly.includes('/login')
                     ? ' · /login to change the key'
                     : ''),
               );

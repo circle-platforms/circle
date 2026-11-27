@@ -7,6 +7,7 @@ import { RepetitionMonitor } from './text_repetition.js';
 import { isRecord } from './settings.js';
 import { isCertificateError } from './net.js';
 import { isContextLimitError } from './model_completion.js';
+import { isQuotaFailureText } from './model_error.js';
 export type RetryKind =
   'rate_limit' | 'server' | 'network' | 'timeout' | 'inband';
 export interface RetryBudget {
@@ -214,14 +215,13 @@ export function errorKind(error: unknown): RetryKind | undefined {
     .filter((value) => typeof value === 'string')
     .map((value) => String(value).toLowerCase());
   if (
-    status === 402 ||
-    codes.some((code) =>
-      [
-        'insufficient_quota',
-        'quota_exceeded',
-        'billing',
-        'credit_balance',
-      ].some((quota) => code.includes(quota)),
+    isQuotaFailureText(
+      String(record(error).message ?? ''),
+      status,
+      codes,
+      bodies(error)
+        .map((item) => item.message)
+        .filter((value): value is string => typeof value === 'string'),
     ) ||
     codes.some((code) =>
       STOPPING_PLAN_CODES.some((plan) => code.startsWith(plan)),
