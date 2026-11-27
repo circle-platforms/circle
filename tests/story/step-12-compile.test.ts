@@ -34,6 +34,15 @@ import {
   step,
   toolResults,
 } from './support/terminal-steps.js';
+import {
+  jobCutShort,
+  modelService,
+  signInAgain,
+  signedInTo,
+  toldByTools,
+  typedByHim,
+  userTexts,
+} from './support/resume-turn.js';
 
 type TestContext = Parameters<typeof scratch>[0];
 
@@ -317,12 +326,217 @@ test(
   },
 );
 
-// S12-14, the rest: once Circle's way to pick a stopped turn up again is decided. Expected: after the quota or the key is
-// put right, Circle goes on from where it broke without being told to: the person does not type another message, the step
-// that failed is asked again with everything before it, and nothing that was done is done twice. Today the person has to
-// tell Circle to go on.
-test.todo(
-  'S12-14 补好额度或密钥以后，Circle 自己从断的地方接着做，不用他再说一句（等 Circle 恢复停下的一轮的方式定下来）',
+// S12-14, the rest: after the quota or the key is put right, Circle goes on from where it broke without being told to. He types
+// no message to the model, the request that failed is asked again with everything before it, and nothing that was done is done
+// twice. The page does not say how Circle learns that the quota is back, so three ways are tried: a key is put right in Circle
+// itself (/login); a quota that is back is met by telling the open Circle to read its settings again (/reload); and the page's own
+// item 12-1 says "额度用完补好以后，重新打开接着做", so he opens Circle again in the same folder, as circle -c does. Nothing here
+// waits for Circle to find out by itself while nobody does anything.
+const REFUSED_QUOTA =
+  'You exceeded your current quota, please check your plan and billing details.';
+
+test(
+  'S12-14 密钥失效，他在 Circle 里换上新的密钥：Circle 自己从断的地方接着做，不用他再说一句，做完的步骤不重做',
+  LIMIT,
+  async (t) => {
+    const workspace = scratch(t);
+    const { base, asked } = await modelService(t, [
+      {
+        tool: 'execute',
+        args: { command: 'echo step-one-done >> compile.log' },
+      },
+      { status: 401, message: 'Incorrect API key provided' },
+      { key: 'new-key', text: 'step two done, continuing from there' },
+    ]);
+    const { home, settings, model } = signedInTo(t, base, 'old-key');
+    const story = await openStory(t, {
+      home,
+      settings,
+      model,
+      workspace,
+      auto: true,
+    });
+    await story.app.submit('compile the cases');
+    const before = toolResults(story).map((message) => String(message.content));
+    assert.equal(before.length, 1, 'the first step was done');
+    assert.equal(
+      asked().length,
+      2,
+      'the key was refused once, not tried again',
+    );
+    assert.ok(
+      story.app.state.notices.some((notice) => notice.startsWith('✖ ')),
+      'it stopped with a red line',
+    );
+    // The key is put right in Circle itself, and he types nothing to the model
+    await signInAgain(story, base, 'new-key');
+    await until(() => asked().length >= 3, {
+      timeout: 8000,
+      label: 'Circle to ask the model again by itself once the key is right',
+    });
+    await until(
+      () =>
+        !story.app.runtime!.busy &&
+        story.app.state.messages.at(-1)?.content ===
+          'step two done, continuing from there',
+      { label: 'the turn to end' },
+    );
+    assert.equal(asked().length, 3, 'asked once more, not again and again');
+    const again = asked()[2]!;
+    assert.equal(again.authorization, 'Bearer new-key');
+    assert.deepEqual(
+      toldByTools(again.body),
+      before,
+      'the request that failed is asked again with the step that was done in front of it',
+    );
+    assert.deepEqual(userTexts(again.body), ['compile the cases']);
+    assert.deepEqual(
+      typedByHim(story),
+      ['compile the cases'],
+      'he typed one message',
+    );
+    // The step that was done is not done again
+    assert.equal(
+      readFileSync(join(workspace, 'compile.log'), 'utf8'),
+      'step-one-done\n',
+    );
+  },
+);
+
+test(
+  'S12-14 额度用完，补好以后他重新打开 Circle：自己从断的地方接着做，不用他再说一句，做完的步骤不重做',
+  LIMIT,
+  async (t) => {
+    const workspace = scratch(t);
+    const { base, asked } = await modelService(t, [
+      {
+        tool: 'execute',
+        args: { command: 'echo step-one-done >> compile.log' },
+      },
+      { status: 402, message: REFUSED_QUOTA },
+      { text: 'step two done, continuing from there' },
+    ]);
+    const signedIn = signedInTo(t, base, 'a-key');
+    const story = await openStory(t, {
+      home: signedIn.home,
+      settings: signedIn.settings,
+      model: signedIn.model,
+      workspace,
+      auto: true,
+    });
+    await story.app.submit('compile the cases');
+    const before = toolResults(story).map((message) => String(message.content));
+    const sessionId = story.app.runtime!.session.id;
+    assert.equal(before.length, 1, 'the first step was done');
+    assert.equal(
+      asked().length,
+      2,
+      'the quota was refused once, not tried again',
+    );
+    assert.ok(
+      story.app.state.notices.some((notice) => notice.startsWith('✖ ')),
+      'it stopped with a red line',
+    );
+    await story.close();
+    // The quota is back. He opens Circle again in the same folder and types nothing
+    const again = signedInTo(t, base, 'a-key', signedIn.home);
+    const second = await openStory(t, {
+      home: signedIn.home,
+      settings: again.settings,
+      model: again.model,
+      workspace,
+      auto: true,
+      continue: true,
+    });
+    await until(() => asked().length >= 3, {
+      timeout: 8000,
+      label:
+        'Circle to ask the model again by itself once it is opened again, without a word from him',
+    });
+    await until(
+      () =>
+        !second.app.runtime!.busy &&
+        second.app.state.messages.at(-1)?.content ===
+          'step two done, continuing from there',
+      { label: 'the turn to end' },
+    );
+    assert.equal(
+      second.app.runtime!.session.id,
+      sessionId,
+      'the same conversation',
+    );
+    assert.equal(asked().length, 3, 'asked once more, not again and again');
+    const last = asked()[2]!;
+    assert.deepEqual(
+      toldByTools(last.body),
+      before,
+      'the request that failed is asked again with the step that was done in front of it',
+    );
+    assert.deepEqual(userTexts(last.body), ['compile the cases']);
+    assert.deepEqual(
+      typedByHim(second),
+      ['compile the cases'],
+      'he typed one message',
+    );
+    assert.equal(
+      readFileSync(join(workspace, 'compile.log'), 'utf8'),
+      'step-one-done\n',
+    );
+  },
+);
+
+test(
+  'S12-14 额度用完，补好以后他在 Circle 里输入 /reload：自己从断的地方接着做，不用再给模型发一句话，做完的步骤不重做',
+  LIMIT,
+  async (t) => {
+    const workspace = scratch(t);
+    const { base, asked } = await modelService(t, [
+      {
+        tool: 'execute',
+        args: { command: 'echo step-one-done >> compile.log' },
+      },
+      { status: 402, message: REFUSED_QUOTA },
+      { text: 'step two done, continuing from there' },
+    ]);
+    const { home, settings, model } = signedInTo(t, base, 'a-key');
+    const story = await openStory(t, {
+      home,
+      settings,
+      model,
+      workspace,
+      auto: true,
+    });
+    await story.app.submit('compile the cases');
+    const before = toolResults(story).map((message) => String(message.content));
+    assert.equal(before.length, 1, 'the first step was done');
+    assert.equal(
+      asked().length,
+      2,
+      'the quota was refused once, not tried again',
+    );
+    // The quota is back; he tells Circle to read its settings again, and writes nothing to the model
+    await story.app.submit('/reload');
+    await until(() => asked().length >= 3, {
+      timeout: 8000,
+      label: 'Circle to ask the model again by itself after /reload',
+    });
+    await until(
+      () =>
+        !story.app.runtime!.busy &&
+        story.app.state.messages.at(-1)?.content ===
+          'step two done, continuing from there',
+      { label: 'the turn to end' },
+    );
+    assert.equal(asked().length, 3, 'asked once more, not again and again');
+    const again = asked()[2]!;
+    assert.deepEqual(toldByTools(again.body), before);
+    assert.deepEqual(userTexts(again.body), ['compile the cases']);
+    assert.deepEqual(typedByHim(story), ['compile the cases']);
+    assert.equal(
+      readFileSync(join(workspace, 'compile.log'), 'utf8'),
+      'step-one-done\n',
+    );
+  },
 );
 
 // ---- S12-16: he closes Circle, the computer sleeps, the network goes -----------------------------------------------------
@@ -396,11 +610,67 @@ test(
   },
 );
 
-// S12-16, the rest: Expected, once Circle's way to pick a stopped turn up again is decided: opened again, Circle goes on with the
-// turn that was not finished by itself, without being told to. Today the person tells it to go on, and it goes on from what
-// was done.
-test.todo(
-  'S12-16 重新打开 Circle 以后，没做完的一轮自己接着做，不用他再说一句（等 Circle 恢复停下的一轮的方式定下来）',
+// S12-16, the rest: opened again, Circle goes on with the turn that was not finished by itself, without being told to. He types
+// nothing, the model is asked again with what was done in front of it, and nothing that was done is done twice: not what
+// was sent to the device, not what ran on this computer. Two ways the turn was cut short: Circle was closed while it worked,
+// and the network went, so that the turn stopped with its red line before Circle was closed.
+
+/** Circle is opened again in the same folder, as circle -c does, and nobody types: the unfinished turn goes on by itself. */
+async function openedAgainAndGoesOn(
+  t: TestContext,
+  cut: Awaited<ReturnType<typeof jobCutShort>>,
+) {
+  assert.equal(cut.done.length, 3, 'three steps were done before it was cut');
+  const second = await openStory(t, {
+    home: cut.home,
+    workspace: cut.workspace,
+    auto: true,
+    continue: true,
+    replies: [answer('the job is running on the device, nothing is redone')],
+  });
+  await until(() => second.model.requests.length >= 1, {
+    timeout: 8000,
+    label: 'Circle to ask the model again by itself, without a word from him',
+  });
+  await until(() => !second.app.runtime!.busy, { label: 'the turn to end' });
+  assert.equal(
+    second.app.runtime!.session.id,
+    cut.sessionId,
+    'the same conversation',
+  );
+  assert.equal(
+    second.model.requests.length,
+    1,
+    'asked once, not again and again',
+  );
+  assert.deepEqual(
+    toldByTools(second.model.requests[0]!),
+    cut.done,
+    'the model has everything that was done in front of it',
+  );
+  assert.deepEqual(typedByHim(second), cut.typed, 'he typed nothing');
+  // Nothing was sent again to the device or run again here
+  assert.deepEqual(cut.device.input, ['start-job']);
+  assert.equal(
+    readFileSync(join(cut.workspace, 'progress.log'), 'utf8'),
+    'sent-to-device\n',
+  );
+}
+
+test(
+  'S12-16 他关掉 Circle 时它正在做：重新打开以后，没做完的一轮自己接着做，不用他再说一句，发到设备上的和已经做完的都不重做',
+  LIMIT,
+  async (t) => {
+    await openedAgainAndGoesOn(t, await jobCutShort(t, 'closed'));
+  },
+);
+
+test(
+  'S12-16 断了网，这一轮停在红字上，他关掉 Circle，网通了再打开：没做完的一轮自己接着做，不用他再说一句，发到设备上的和已经做完的都不重做',
+  LIMIT,
+  async (t) => {
+    await openedAgainAndGoesOn(t, await jobCutShort(t, 'network'));
+  },
 );
 
 test(
