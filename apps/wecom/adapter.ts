@@ -94,12 +94,18 @@ const CHANNEL_NOTICE_MESSAGES: Record<string, string> = {
   model_id_unavailable: '当前配置的模型标识不可用，请联系管理员检查配置。',
   model_not_found: '未找到配置的模型或服务地址，请联系管理员检查配置。',
   model_unreachable: '无法连接模型服务或请求超时，请稍后重试。',
+  model_quota_exceeded: '模型配额或余额不足，请联系管理员检查配置或额度。',
   model_invalid_reply: '模型未返回有效应答，请稍后重试。',
   attachment_integrity_failed: '附件完整性校验失败，请重新上传后再试。',
   invalid_attachment_digest: '附件摘要无效，请重新上传后再试。',
   attachment_unavailable: '附件无法读取，请重新上传后再试。',
   reply_interrupted: '模型回复已中断，结果未知，请按需重试。',
   message_not_processed: '本条消息未被处理，可以重新发送。',
+  approval_required:
+    '需要审批后才能继续执行：请直接回复 1（同意）、2（始终同意）或 3（拒绝）。',
+  approval_granted: '已同意该工具调用。',
+  approval_rejected: '已拒绝该工具调用。',
+  queued_position: '请求已进入排队队列，请稍候。',
 };
 
 const LEGACY_ENGLISH_NOTICE_TEXTS: Record<string, string> = {
@@ -131,6 +137,7 @@ const LEGACY_ENGLISH_NOTICE_TEXTS: Record<string, string> = {
   'endpoint or model not found': CHANNEL_NOTICE_MESSAGES.model_not_found!,
   'model endpoint unreachable or timed out':
     CHANNEL_NOTICE_MESSAGES.model_unreachable!,
+  'model quota exceeded': CHANNEL_NOTICE_MESSAGES.model_quota_exceeded!,
   'model did not return a valid reply':
     CHANNEL_NOTICE_MESSAGES.model_invalid_reply!,
   'attachment integrity check failed':
@@ -145,14 +152,107 @@ const LEGACY_ENGLISH_NOTICE_TEXTS: Record<string, string> = {
     CHANNEL_NOTICE_MESSAGES.message_not_processed!,
 };
 
+const APPROVAL_PROMPT_RE =
+  /^approval required for ([^:\n]+):\s*(.*?)\s*\[approval_id=([^\]]+)\]\s*$/;
+const REPLY_STOPPED_RE =
+  /^reply stopped(?:\s+at step "([^"]+)")?(?:;\s*completed:\s*(.+))?$/;
+
+function parseApprovalPrompt(
+  text: string,
+): { toolName: string; summary: string; approvalId: string } | undefined {
+  const match = text.trim().match(APPROVAL_PROMPT_RE);
+  if (!match) return undefined;
+  return {
+    toolName: match[1]!.trim(),
+    summary: match[2]!.trim(),
+    approvalId: match[3]!.trim(),
+  };
+}
+
+function parseWeComApprovalReply(
+  text: string,
+): 'approve' | 'always' | 'reject' | undefined {
+  const normalized = text
+    .trim()
+    .replace(/[。！!.,，\s]+$/g, '')
+    .toLowerCase();
+  if (
+    normalized === '1' ||
+    normalized === '同意' ||
+    normalized === '同意本次' ||
+    normalized === '本次同意' ||
+    normalized === '批准' ||
+    normalized === '允许' ||
+    normalized === '确认' ||
+    normalized === 'yes' ||
+    normalized === 'y' ||
+    normalized === 'approve'
+  ) {
+    return 'approve';
+  }
+  if (
+    normalized === '2' ||
+    normalized === '始终同意' ||
+    normalized === '总是同意' ||
+    normalized === '全部同意' ||
+    normalized === 'always'
+  ) {
+    return 'always';
+  }
+  if (
+    normalized === '3' ||
+    normalized === '不同意' ||
+    normalized === '拒绝' ||
+    normalized === '取消' ||
+    normalized === 'no' ||
+    normalized === 'n' ||
+    normalized === 'reject' ||
+    normalized === 'deny'
+  ) {
+    return 'reject';
+  }
+  return undefined;
+}
+
 export function formatChannelNotice(
   code: string | undefined,
   fallbackText: string,
 ): string {
+  const trimmed = fallbackText.trim();
+  if (code === 'approval_required') {
+    const parsed = parseApprovalPrompt(trimmed);
+    if (parsed) {
+      return `需要审批后才能继续使用工具「${parsed.toolName}」：${parsed.summary}\n请直接回复：\n1. 同意（本次）\n2. 始终同意（本会话）\n3. 拒绝`;
+    }
+    return CHANNEL_NOTICE_MESSAGES.approval_required!;
+  }
+  if (code === 'approval_granted') {
+    const match = trimmed.match(/^approval granted for (.+)$/);
+    if (match?.[1]) {
+      return `已同意工具「${match[1]}」的执行。`;
+    }
+    return CHANNEL_NOTICE_MESSAGES.approval_granted!;
+  }
+  if (code === 'approval_rejected') {
+    const match = trimmed.match(/^approval rejected for (.+)$/);
+    if (match?.[1]) {
+      return `已拒绝工具「${match[1]}」的执行。`;
+    }
+    return CHANNEL_NOTICE_MESSAGES.approval_rejected!;
+  }
+  if (code === 'reply_stopped') {
+    const match = trimmed.match(REPLY_STOPPED_RE);
+    if (match && (match[1] || match[2])) {
+      const parts: string[] = [];
+      if (match[1]) parts.push(`停在步骤「${match[1]}」`);
+      if (match[2]) parts.push(`已完成：${match[2]}`);
+      return `已停止回复（${parts.join('，')}）。`;
+    }
+    return CHANNEL_NOTICE_MESSAGES.reply_stopped!;
+  }
   if (code && Object.hasOwn(CHANNEL_NOTICE_MESSAGES, code)) {
     return CHANNEL_NOTICE_MESSAGES[code]!;
   }
-  const trimmed = fallbackText.trim();
   if (trimmed && Object.hasOwn(LEGACY_ENGLISH_NOTICE_TEXTS, trimmed)) {
     return LEGACY_ENGLISH_NOTICE_TEXTS[trimmed]!;
   }
@@ -201,11 +301,13 @@ class TransientInboundError extends Error {
 
 class PermanentInboundError extends Error {
   readonly status: number;
+  readonly reason?: RejectionReason;
 
-  constructor(status: number, message: string) {
+  constructor(status: number, message: string, reason?: RejectionReason) {
     super(message);
     this.name = 'PermanentInboundError';
     this.status = status;
+    this.reason = reason;
   }
 }
 
@@ -384,7 +486,9 @@ type RejectionReason =
   | 'too_many_files'
   | 'insecure_media_url'
   | 'staging_limit'
-  | 'staging_expired';
+  | 'staging_expired'
+  | 'channel_disabled'
+  | 'approval_stale';
 
 export interface ServeChannelOptions {
   mediaHosts?: Iterable<string>;
@@ -495,6 +599,7 @@ export class ChannelSession {
       CREATE TABLE IF NOT EXISTS batch(seq INTEGER PRIMARY KEY, scope TEXT NOT NULL,request TEXT NOT NULL,sender TEXT NOT NULL,state TEXT NOT NULL,due INTEGER NOT NULL,created_at INTEGER NOT NULL DEFAULT 0,attempts INTEGER NOT NULL DEFAULT 0,transient_attempts INTEGER NOT NULL DEFAULT 0,sent_chunks INTEGER NOT NULL DEFAULT 0,next_at INTEGER NOT NULL DEFAULT 0,error TEXT,UNIQUE(scope,request));
       CREATE TABLE IF NOT EXISTS part(seq INTEGER PRIMARY KEY,scope TEXT NOT NULL,platform_id TEXT NOT NULL,batch INTEGER NOT NULL,body TEXT NOT NULL,files TEXT,UNIQUE(scope,platform_id));
       CREATE TABLE IF NOT EXISTS peer(scope TEXT NOT NULL,subject TEXT NOT NULL,sender TEXT NOT NULL,PRIMARY KEY(scope,subject));
+      CREATE TABLE IF NOT EXISTS pending_approval(scope TEXT NOT NULL,sender TEXT NOT NULL,approval_id TEXT NOT NULL,tool_name TEXT NOT NULL DEFAULT '',updated_at INTEGER NOT NULL,PRIMARY KEY(scope,sender));
     `);
     const batchColumns = new Set(
       (
@@ -1254,6 +1359,39 @@ export class ChannelSession {
     }
   }
 
+  private async rejectionErrorForResponse(
+    response: Response,
+    prefix: string,
+  ): Promise<PermanentInboundError> {
+    let reason: RejectionReason = response.status;
+    if (response.status === 403) {
+      try {
+        const raw = await response.text();
+        if (raw) {
+          const data = JSON.parse(raw) as {
+            code?: unknown;
+            error?: unknown;
+          };
+          if (
+            data?.code === 'CHANNEL_DISABLED' ||
+            data?.error === 'channel_disabled'
+          ) {
+            reason = 'channel_disabled';
+          }
+        }
+      } catch {
+        /* Preserve standard 403 reason when body is empty or non-JSON. */
+      }
+    } else {
+      await response.body?.cancel();
+    }
+    return new PermanentInboundError(
+      response.status,
+      prefix + response.status,
+      reason,
+    );
+  }
+
   private rejectionContent(reason: RejectionReason): {
     key: string;
     content: string;
@@ -1289,11 +1427,23 @@ export class ChannelSession {
         content: '附件未送达：暂存超过保留时间已自动清理，请重新发送。',
       };
     }
+    if (reason === 'channel_disabled') {
+      return {
+        key: 'channel_disabled',
+        content: '消息未送达：企业微信通道当前未启用，请联系管理员开启。',
+      };
+    }
+    if (reason === 'approval_stale') {
+      return {
+        key: 'approval_stale',
+        content: '该审批请求已失效或已完成处理，请直接发送新消息。',
+      };
+    }
     if (reason === 403) {
       return {
         key: '403',
         content:
-          '消息未送达：当前企业账号尚未绑定机器人或访问权限已停用，请联系管理员处理。',
+          '消息未送达：当前企业账号尚未绑定机器人或访问权限已停用。请打开控制台设置页的机器人管理，扫描企业微信绑定二维码完成一次绑定，或联系管理员确认访问权限。',
       };
     }
     if (reason === 413) {
@@ -1515,42 +1665,95 @@ export class ChannelSession {
         const chunks = splitInboundChunks(text, files);
         try {
           const subject = await run.app.fromBot(sender);
-          for (let idx = sentChunks; idx < chunks.length; idx++) {
-            if (run !== this.current) break;
-            const chunk = chunks[idx]!;
-            const payload = {
-              action: 'inbound',
+          const pendingApproval =
+            !files.length && chunks.length === 1
+              ? (this.db
+                  .prepare(
+                    'SELECT approval_id,tool_name FROM pending_approval WHERE scope=? AND sender IN (?,?)',
+                  )
+                  .get(run.scope, sender, subject) as
+                  { approval_id: string; tool_name: string } | undefined)
+              : undefined;
+          const approvalDecision = pendingApproval
+            ? parseWeComApprovalReply(text)
+            : undefined;
+          if (pendingApproval && approvalDecision) {
+            const accepted = await this.post(run, {
+              action: 'approve',
               subject,
-              platformId: splitChunkPlatformId(
-                String(batch.request),
-                idx,
-                chunks.length,
-              ),
-              text: chunk.text,
-              ...(chunk.files.length ? { files: chunk.files } : {}),
-            };
-            let accepted = await this.post(run, payload);
-            await accepted.body?.cancel();
-            if (accepted.status === 400 && chunk.files.length > 0) {
-              await this.putStagingFiles(run, subject, chunk.files);
-              accepted = await this.post(run, payload);
-              await accepted.body?.cancel();
-            }
+              platformId: String(batch.request),
+              approval_id: pendingApproval.approval_id,
+              decision: approvalDecision,
+            });
             if (accepted.ok) {
+              await accepted.body?.cancel();
               this.db
-                .prepare('UPDATE batch SET sent_chunks=? WHERE seq=?')
-                .run(idx + 1, seq);
-              continue;
-            }
-            if (this.isTransientStatus(accepted.status)) {
+                .prepare(
+                  'DELETE FROM pending_approval WHERE scope=? AND sender IN (?,?)',
+                )
+                .run(run.scope, sender, subject);
+            } else if (accepted.status === 404 || accepted.status === 409) {
+              await accepted.body?.cancel();
+              this.db
+                .prepare(
+                  'DELETE FROM pending_approval WHERE scope=? AND sender IN (?,?)',
+                )
+                .run(run.scope, sender, subject);
+              throw new PermanentInboundError(
+                accepted.status,
+                'hub approve status ' + accepted.status,
+                'approval_stale',
+              );
+            } else if (this.isTransientStatus(accepted.status)) {
+              await accepted.body?.cancel();
               throw new TransientInboundError(
-                'hub inbound status ' + accepted.status,
+                'hub approve status ' + accepted.status,
+              );
+            } else {
+              throw await this.rejectionErrorForResponse(
+                accepted,
+                'hub approve status ',
               );
             }
-            throw new PermanentInboundError(
-              accepted.status,
-              'hub inbound status ' + accepted.status,
-            );
+          } else {
+            for (let idx = sentChunks; idx < chunks.length; idx++) {
+              if (run !== this.current) break;
+              const chunk = chunks[idx]!;
+              const payload = {
+                action: 'inbound',
+                subject,
+                platformId: splitChunkPlatformId(
+                  String(batch.request),
+                  idx,
+                  chunks.length,
+                ),
+                text: chunk.text,
+                ...(chunk.files.length ? { files: chunk.files } : {}),
+              };
+              let accepted = await this.post(run, payload);
+              if (accepted.status === 400 && chunk.files.length > 0) {
+                await accepted.body?.cancel();
+                await this.putStagingFiles(run, subject, chunk.files);
+                accepted = await this.post(run, payload);
+              }
+              if (accepted.ok) {
+                await accepted.body?.cancel();
+                this.db
+                  .prepare('UPDATE batch SET sent_chunks=? WHERE seq=?')
+                  .run(idx + 1, seq);
+                continue;
+              }
+              if (this.isTransientStatus(accepted.status)) {
+                await accepted.body?.cancel();
+                throw new TransientInboundError(
+                  'hub inbound status ' + accepted.status,
+                );
+              }
+              throw await this.rejectionErrorForResponse(
+                accepted,
+                'hub inbound status ',
+              );
+            }
           }
           if (run !== this.current) {
             this.db
@@ -1615,7 +1818,9 @@ export class ChannelSession {
             await this.notifyRejectedSender(
               run,
               sender,
-              error instanceof PermanentInboundError ? error.status : 0,
+              error instanceof PermanentInboundError
+                ? (error.reason ?? error.status)
+                : 0,
             );
             progressed = true;
           } else {
@@ -1702,6 +1907,36 @@ export class ChannelSession {
         state = 'unknown';
         result = await run.client.sendMediaMessage(to, 'file', media.media_id);
       } else {
+        if (item.role === 'notice') {
+          if (item.code === 'approval_required') {
+            const parsed = parseApprovalPrompt(item.text);
+            if (parsed) {
+              this.db
+                .prepare(
+                  'INSERT INTO pending_approval(scope,sender,approval_id,tool_name,updated_at) VALUES(?,?,?,?,?) ON CONFLICT(scope,sender) DO UPDATE SET approval_id=excluded.approval_id,tool_name=excluded.tool_name,updated_at=excluded.updated_at',
+                )
+                .run(
+                  run.scope,
+                  to,
+                  parsed.approvalId,
+                  parsed.toolName,
+                  this.now(),
+                );
+            }
+          } else if (
+            item.code === 'approval_granted' ||
+            item.code === 'approval_rejected' ||
+            item.code === 'conversation_started' ||
+            item.code === 'reply_stopped' ||
+            item.code === 'bot_disabled_aborted'
+          ) {
+            this.db
+              .prepare(
+                'DELETE FROM pending_approval WHERE scope=? AND sender IN (?,?)',
+              )
+              .run(run.scope, to, item.subject);
+          }
+        }
         const content =
           item.role === 'user'
             ? '客户端消息：\n' + item.text

@@ -189,6 +189,20 @@ async function createMockHub(identity, channelConfig) {
         const owner = bindings.get(op.subject);
         return reply(owner && !disabled.has(owner) ? 200 : 403, {});
       }
+      if (op.action === 'approve') {
+        const owner = bindings.get(op.subject);
+        if (!owner || disabled.has(owner)) return reply(403, {});
+        const result = await callHost({
+          owner,
+          op: {
+            action: 'approve',
+            approval_id: op.approval_id,
+            decision: op.decision,
+          },
+          route: { source: 'channel', issuer, subject: op.subject },
+        });
+        return reply(result.status, result.body);
+      }
       if (op.action === 'inbound') {
         const owner = bindings.get(op.subject);
         if (!owner || disabled.has(owner)) return reply(403, {});
