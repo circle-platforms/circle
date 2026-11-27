@@ -40,7 +40,9 @@ export function register(api: ExtensionAPI) {
       }
       const discoverEndpoint = async (
         target: string,
-      ): Promise<{ endpoint: string; minCircleVersion?: string } | undefined> => {
+      ): Promise<
+        { endpoint: string; minCircleVersion?: string } | undefined
+      > => {
         for (;;) {
           try {
             return await findHubWithDiscovery(target, api.tlsFetch);
