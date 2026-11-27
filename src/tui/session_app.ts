@@ -1703,7 +1703,19 @@ export class SessionApp {
               !event.payload.completion_failure ||
               persisted?.code !== event.payload.completion_failure
             ) {
-              const status = Number(event.payload.status);
+              const rawStatus = event.payload.status;
+              const parsedStatus =
+                typeof rawStatus === 'number'
+                  ? Number.isFinite(rawStatus)
+                    ? rawStatus
+                    : undefined
+                  : typeof rawStatus === 'string' && rawStatus.trim() !== ''
+                    ? Number(rawStatus)
+                    : undefined;
+              const status =
+                parsedStatus !== undefined && Number.isFinite(parsedStatus)
+                  ? parsedStatus
+                  : undefined;
               const friendly = friendlyModelError(
                 String(event.payload.message),
                 status,
@@ -1711,7 +1723,9 @@ export class SessionApp {
               this.addNotice(
                 '✖ ' +
                   friendly +
-                  ([401, 403].includes(status) && !friendly.includes('/login')
+                  (status !== undefined &&
+                  [401, 403].includes(status) &&
+                  !friendly.includes('/login')
                     ? ' · /login to change the key'
                     : ''),
               );

@@ -26,6 +26,18 @@ const QUOTA_CODE_TERMS = [
 const QUOTA_TEXT_PATTERN =
   /insufficient[_\s-]?quota|quota[_\s-]?exceeded|exceeded your current quota|credit balance is too low|insufficient[_\s-]?(?:balance|credits?|funds)|out of credits?|billing[_\s-]?(?:hard[_\s-]?limit|not[_\s-]?active|error|disabled)|payment required|subscription_sharing_usage_limit_exceeded/i;
 
+const AUTH_CODE_TERMS = new Set([
+  'invalid_api_key',
+  'incorrect_api_key',
+  'authentication_error',
+  'permission_error',
+  'unauthorized',
+  'invalid_x_api_key',
+]);
+
+const AUTH_TEXT_PATTERN =
+  /\bhttp 40[13]\b|invalid[_\s-]?api[_\s-]?key|incorrect[_\s-]?api[_\s-]?key|api[_\s-]?key[_\s-]?(?:not[_\s-]?valid|invalid|expired|revoked|missing|rejected)|invalid[_\s-]?x-api-key|authentication[_\s-]?(?:failed|error)|unauthorized/i;
+
 function parseErrorPayload(message: string): ParsedErrorPayload {
   const text = message.replace(/\s+/g, ' ').trim();
   let detail = text;
@@ -103,58 +115,69 @@ export function classifyModelConnectionFailure(
   message: string,
   status?: number,
 ): ModelErrorDiagnosis | undefined {
+  const code =
+    typeof status === 'number' && Number.isFinite(status) ? status : undefined;
   const parsed = parseErrorPayload(message);
-  const { text, detail } = parsed;
-  if (isQuotaFailureText(message, status))
-    return { kind: 'quota', detail: conciseDetail(detail, text), status };
+  const { text, detail, codes } = parsed;
+  if (isQuotaFailureText(message, code))
+    return { kind: 'quota', detail: conciseDetail(detail, text), status: code };
   if (
     /TLS failure|ERR_(?:TLS|SSL)_[A-Z0-9_]+|SELF_SIGNED|UNABLE_TO_VERIFY|CERT_HAS_EXPIRED|CERT_NOT_YET_VALID|untrusted certificate|certificate verify failed/i.test(
       text,
     )
   )
-    return { kind: 'tls', detail: conciseDetail(detail, text), status };
+    return { kind: 'tls', detail: conciseDetail(detail, text), status: code };
   if (/DNS failure|\b(?:ENOTFOUND|EAI_AGAIN)\b/i.test(text))
-    return { kind: 'dns', detail: conciseDetail(detail, text), status };
+    return { kind: 'dns', detail: conciseDetail(detail, text), status: code };
   if (
-    status === 407 ||
+    code === 407 ||
     /proxy failure|Proxy response|\(407\)|\bHTTP 407\b|\bERR_PROXY\w*/i.test(
       text,
     )
   )
-    return { kind: 'proxy', detail: conciseDetail(detail, text), status };
+    return { kind: 'proxy', detail: conciseDetail(detail, text), status: code };
   if (
-    status === 408 ||
-    status === 504 ||
-    status === 524 ||
+    code === 408 ||
+    code === 504 ||
+    code === 524 ||
     /timeout failure|\b(?:ETIMEDOUT|UND_ERR_(?:CONNECT|HEADERS|BODY)_TIMEOUT)\b|TimeoutError|APIConnectionTimeoutError|timed? ?out|no content from the model for \d+s/i.test(
       text,
     )
   )
-    return { kind: 'timeout', detail: conciseDetail(detail, text), status };
+    return {
+      kind: 'timeout',
+      detail: conciseDetail(detail, text),
+      status: code,
+    };
   if (
     /connection failure|\b(?:ECONNREFUSED|ECONNRESET|EHOSTUNREACH|ENETUNREACH|EPIPE|UND_ERR_SOCKET)\b|fetch failed|Connection error|APIConnectionError|socket hang up|network error/i.test(
       text,
     )
   )
-    return { kind: 'network', detail: conciseDetail(detail, text), status };
+    return {
+      kind: 'network',
+      detail: conciseDetail(detail, text),
+      status: code,
+    };
   if (
-    status === 401 ||
-    status === 403 ||
-    /\bhttp 40[13]\b|invalid[_\s-]?api[_\s-]?key|incorrect api key|authentication failed/i.test(
-      text,
-    )
+    code === 401 ||
+    code === 403 ||
+    codes.some((entry) => AUTH_CODE_TERMS.has(entry)) ||
+    [text, detail].some((value) => AUTH_TEXT_PATTERN.test(value))
   )
-    return { kind: 'auth', detail: conciseDetail(detail, text), status };
+    return { kind: 'auth', detail: conciseDetail(detail, text), status: code };
   return undefined;
 }
 
 /**
  * A model failure as the terminal should say it. Endpoints often answer with a JSON body;
- * quota, network and bad model names explain both the cause and how to recover.
+ * quota, network, auth and bad model names explain both the cause and how to recover.
  */
 export function friendlyModelError(message: string, status?: number): string {
+  const code =
+    typeof status === 'number' && Number.isFinite(status) ? status : undefined;
   const { text, detail } = parseErrorPayload(message);
-  const diagnosis = classifyModelConnectionFailure(message, status);
+  const diagnosis = classifyModelConnectionFailure(message, code);
   const suffix = diagnosis?.detail ? ` · ${diagnosis.detail}` : '';
   if (diagnosis?.kind === 'quota')
     return `Quota or credit balance exhausted${suffix}. Top up your account or switch key/model via /login or /models.`;
@@ -168,14 +191,16 @@ export function friendlyModelError(message: string, status?: number): string {
     return `TLS connection to endpoint failed${suffix}. Check certificates, proxy/MITM, or endpoint URL via /login.`;
   if (diagnosis?.kind === 'network')
     return `Could not connect to model endpoint${suffix}. Check network, VPN/HTTPS_PROXY, and endpoint base URL via /login.`;
+  if (diagnosis?.kind === 'auth')
+    return `API key or authentication rejected${suffix} · /login to change the key`;
   const modelProblem =
-    status === 404 ||
+    code === 404 ||
     /not[_\s-]?found|does not exist|unknown model|invalid model|model:/i.test(
       detail,
     );
   if (modelProblem)
     return `Unknown model${detail && detail.length < 160 && !detail.startsWith('{') ? ` · ${detail}` : ''}. /models lists what this endpoint offers.`;
   if (text.includes('{') || text.length > 240)
-    return `The endpoint rejected the request${status ? ` (${status})` : ''}${detail && detail !== text ? ` · ${detail.slice(0, 160)}` : ''}. /models lists the models it offers.`;
+    return `The endpoint rejected the request${code ? ` (${code})` : ''}${detail && detail !== text ? ` · ${detail.slice(0, 160)}` : ''}. /models lists the models it offers.`;
   return text;
 }

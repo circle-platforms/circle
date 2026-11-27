@@ -524,6 +524,27 @@ test('quota and network failures explain both cause and actionable recovery step
   );
   assert.match(proxy, /Proxy failed/);
   assert.match(proxy, /HTTPS_PROXY/);
+
+  const statuslessKey = friendlyModelError('invalid api key');
+  assert.match(statuslessKey, /API key or authentication rejected/);
+  assert.match(statuslessKey, /invalid api key/);
+  assert.match(statuslessKey, /\/login to change the key$/);
+
+  const auth400 = friendlyModelError(
+    '400 {"error":{"message":"Incorrect API key provided","type":"invalid_request_error","code":"invalid_api_key"}}',
+    400,
+  );
+  assert.match(auth400, /API key or authentication rejected/);
+  assert.match(auth400, /Incorrect API key/);
+  assert.match(auth400, /\/login to change the key$/);
+  assert.equal(auth400.includes('{'), false);
+
+  const authJsonType = friendlyModelError(
+    '{"error":{"type":"authentication_error","message":"invalid x-api-key"}}',
+    Number(undefined),
+  );
+  assert.match(authJsonType, /API key or authentication rejected/);
+  assert.match(authJsonType, /\/login to change the key$/);
 });
 
 test('help text wraps on spaces, code fences name their language, and a narrow footer drops a meter', () => {

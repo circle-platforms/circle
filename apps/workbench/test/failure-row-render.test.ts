@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import * as Tooltip from '@radix-ui/react-tooltip';
+import { describeModelConnectionFailure } from '../src/model/runtime-notice.ts';
 import { RuntimeNotice } from '../src/components/MessageView.tsx';
 import { CompactionOutcome } from '../src/features/CompactionStatus.tsx';
 import { completionNoticeText } from '../src/model/completion.ts';
@@ -161,6 +162,53 @@ test('quota and network model failures show localized cause and fix guidance whi
     ),
   );
   assert.match(dnsMarkup, /✖ 无法解析模型端点域名（DNS）/);
+
+  setLanguage('zh-CN');
+  const authNoStatus = renderToStaticMarkup(
+    provided(
+      createElement(RuntimeNotice, {
+        message: {
+          id: 'failure-auth-no-status',
+          parentId: 'turn',
+          role: 'notice',
+          text: '✖ invalid api key',
+          at: '2026-11-27T00:00:00Z',
+        },
+        onConnection: () => {},
+        onMessage: () => {},
+      }),
+    ),
+  );
+  assert.match(authNoStatus, /✖ 模型端点拒绝了当前 API 密钥或权限/);
+  const noStatusGuidance = describeModelConnectionFailure('invalid api key');
+  assert.match(
+    noStatusGuidance?.note ?? '',
+    /请打开连接配置检查或更换 API 密钥与账号权限/,
+  );
+
+  const auth400 = renderToStaticMarkup(
+    provided(
+      createElement(RuntimeNotice, {
+        message: {
+          id: 'failure-auth-400',
+          parentId: 'turn',
+          role: 'notice',
+          text: '✖ 400 Incorrect API key',
+          at: '2026-11-27T00:00:00Z',
+        },
+        onConnection: () => {},
+        onMessage: () => {},
+      }),
+    ),
+  );
+  assert.match(auth400, /✖ 模型端点拒绝了当前 API 密钥或权限/);
+  const badStatusGuidance = describeModelConnectionFailure(
+    '400 Incorrect API key',
+  );
+  assert.match(
+    badStatusGuidance?.note ?? '',
+    /请打开连接配置检查或更换 API 密钥与账号权限/,
+  );
 
   setLanguage('en');
   const plain404 = notice({

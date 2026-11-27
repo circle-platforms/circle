@@ -902,3 +902,50 @@ test('a key the endpoint turns down (401, 403) ends the red line with where to c
     assert.equal(line.endsWith(' · /login to change the key'), hint, line);
   }
 });
+
+test('statusless invalid api key and HTTP 400 Incorrect API key explain key failure and point to /login', async (t) => {
+  const home = scratch(t);
+  const workspace = scratch(t);
+  const settings = defaultSettings();
+  settings.initialized = true;
+  settings.auth.base_url = 'http://127.0.0.1:1/v1';
+  settings.auth.model = 'm-one';
+  saveCredentials({ api_key: 'wrong-key' }, home);
+  const app = new SessionApp(workspace, home, settings);
+  const ui = app as any;
+  ui.screen.render = () => {};
+  await app.attach({
+    workspace,
+    home,
+    settings,
+    model: new ScriptedModel([]),
+    headless: true,
+  });
+  cleanup(t, async () => {
+    ui.off?.();
+    ui.offSignals?.();
+    if (ui.flashTimer) clearTimeout(ui.flashTimer);
+    ui.input.close();
+    await app.runtime?.close();
+  });
+
+  app.runtime!.bus.emit('run_error', {
+    payload: { message: 'invalid api key' },
+  });
+  const noStatusLine = app.state.notices.at(-1)!;
+  assert.match(noStatusLine, /^✖ API key or authentication rejected/);
+  assert.match(noStatusLine, /invalid api key/);
+  assert.equal(noStatusLine.endsWith(' · /login to change the key'), true);
+
+  app.runtime!.bus.emit('run_error', {
+    payload: {
+      status: 400,
+      message:
+        '400 {"error":{"message":"Incorrect API key provided","code":"invalid_api_key"}}',
+    },
+  });
+  const badStatusKeyLine = app.state.notices.at(-1)!;
+  assert.match(badStatusKeyLine, /^✖ API key or authentication rejected/);
+  assert.match(badStatusKeyLine, /Incorrect API key/);
+  assert.equal(badStatusKeyLine.endsWith(' · /login to change the key'), true);
+});
