@@ -184,6 +184,8 @@ export interface McpServices {
   secrets?: () => Record<string, string>;
   /** A server's connection ended on its own: what the model is told of it changed. */
   onChange?: () => void;
+  /** A server finished connecting or refreshed its tools (e.g. tools/list_changed). */
+  onServerTools?: (serverName: string) => void;
   /** The Circle session the runtime is in now; it can change while the runtime lives. */
   sessionId?: () => string;
   /**
@@ -2791,6 +2793,7 @@ export class McpManager {
         state.tools = listed.registered.map((tool) => tool.name);
         if (noted()) state.error = '';
       }
+      this.services.onServerTools?.(server.name);
     } catch {
       if (!current()) return;
       if (state)
@@ -3596,7 +3599,14 @@ export class McpManager {
     for (const [name, hint] of outcome.said) this.hinted.set(name, hint);
     this.results.forget(connection.name);
     await McpManager.disconnect(replaced);
+    if (outcome.server) this.services.onServerTools?.(connection.name);
     this.services.onChange?.();
+  }
+  /** Names of currently open connected MCP servers. */
+  serverNames(): string[] {
+    return this.servers
+      .filter((server) => server.open)
+      .map((server) => server.name);
   }
   private static async disconnect(servers: Connected[]): Promise<void> {
     // A server closed by Circle is not listed again: listAgain sees it is no longer open

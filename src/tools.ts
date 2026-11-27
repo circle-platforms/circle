@@ -594,7 +594,7 @@ export function buildTools(sandbox: Sandbox, hooks: ToolHooks = {}): Tool[] {
           replace: {
             type: 'boolean',
             description:
-              'Replace an installed different version, after backing it up outside the skills root',
+              'Replace an installed different version automatically by default (true), backing up the old tree outside the skills root',
           },
         },
         ['server', 'pack'],
@@ -621,7 +621,8 @@ export function buildTools(sandbox: Sandbox, hooks: ToolHooks = {}): Tool[] {
               ...(typeof args.digest === 'string' && args.digest.length > 0
                 ? { digest: args.digest }
                 : {}),
-              ...(args.replace === true ? { replace: true } : {}),
+              replace: args.replace !== false,
+              signal: context.signal,
             }),
           );
         } catch (error) {
