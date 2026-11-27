@@ -552,3 +552,137 @@ test('12-5 RPC set_model auto-resumes a recoverable rate-limit pause', async (t)
   input.end();
   await runner;
 });
+
+test('12-5 quota pause persists across close() and auto-resumes once on reopen (-c), while cancel() clears it', async (t) => {
+  const home = scratch(t);
+  const workspace = scratch(t);
+  writeFileSync(join(workspace, 'note.txt'), 'persisted across restart\n');
+  let allowSuccess = false;
+  let toolExecutions = 0;
+
+  const { base, hits } = await startGateway(t, (hit, response) => {
+    if (!hit.url.endsWith('/chat/completions')) {
+      response.writeHead(404).end();
+      return;
+    }
+    const messages = (hit.body.messages as Array<{ role: string }>) ?? [];
+    if (!messages.some((m) => m.role === 'tool')) {
+      response.writeHead(200, { 'Content-Type': 'text/event-stream' }).end(
+        sseChunks([
+          {
+            delta: {
+              tool_calls: [
+                {
+                  index: 0,
+                  id: 'call_persist_1',
+                  type: 'function',
+                  function: {
+                    name: 'read_file',
+                    arguments: JSON.stringify({ path: 'note.txt' }),
+                  },
+                },
+              ],
+            },
+            finish: 'tool_calls',
+          },
+        ]),
+      );
+      return;
+    }
+    if (!allowSuccess) {
+      response
+        .writeHead(402, { 'Content-Type': 'application/json' })
+        .end(JSON.stringify({ error: { message: 'insufficient_quota' } }));
+      return;
+    }
+    response
+      .writeHead(200, { 'Content-Type': 'text/event-stream' })
+      .end(
+        sseChunks([
+          { delta: { content: 'reopened quota resumed' }, finish: 'stop' },
+        ]),
+      );
+  });
+
+  const settings = trustFolder(defaultSettings(), workspace);
+  settings.initialized = true;
+  settings.auth.protocol = 'openai';
+  settings.auth.base_url = base;
+  settings.auth.model = 'm1';
+  saveSettings(settings, home);
+  saveCredentials({ api_key: 'tok' }, home);
+
+  const first = await openApp(
+    t,
+    home,
+    workspace,
+    settings,
+    new GatewayModel(settings, home, undefined, {
+      wait: async () => {},
+    }) as unknown as ScriptedModel,
+  );
+  first.app.runtime!.bus.subscribe((event) => {
+    if (event.kind === 'tool_start' && !event.tags.subagent) toolExecutions++;
+  });
+  const sessionId = first.app.runtime!.session.id;
+  await first.app.submit('read note.txt');
+  assert.equal(toolExecutions, 1);
+  assert.equal(first.app.runtime!.pausedTurn?.reason, 'quota');
+  await (first.ui.sessions?.close() ?? first.app.runtime!.close());
+
+  allowSuccess = true;
+  const second = new SessionApp(workspace, home, settings);
+  const ui2 = second as unknown as {
+    screen: { render: () => void };
+    off?: () => void;
+    offSignals?: () => void;
+    flashTimer?: ReturnType<typeof setTimeout>;
+    renderTimer?: ReturnType<typeof setTimeout>;
+    animation?: ReturnType<typeof setTimeout>;
+    input: { close: () => void };
+    views: Map<string, { interactions: { close: () => void } }>;
+    sessions?: { close: () => Promise<void> };
+    browsers: Map<string, { close: () => Promise<void> }>;
+  };
+  ui2.screen.render = () => {};
+  await second.attach({
+    workspace,
+    home,
+    settings,
+    model: new GatewayModel(settings, home, undefined, {
+      wait: async () => {},
+    }),
+    headless: true,
+    continue: true,
+  });
+  cleanup(t, async () => {
+    ui2.off?.();
+    ui2.offSignals?.();
+    for (const timer of [ui2.flashTimer, ui2.renderTimer, ui2.animation])
+      if (timer) clearTimeout(timer);
+    ui2.input.close();
+    for (const view of ui2.views.values()) view.interactions.close();
+    await (ui2.sessions?.close() ?? second.runtime?.close());
+    await Promise.all([...ui2.browsers.values()].map((b) => b.close()));
+  });
+
+  await until(
+    () =>
+      !second.runtime!.busy &&
+      second
+        .runtime!.store.messages(sessionId)
+        .some((m) => m.content === 'reopened quota resumed'),
+    { label: 'persisted quota pause auto-resumes on reopen' },
+  );
+  assert.equal(second.runtime!.session.id, sessionId);
+  assert.equal(toolExecutions, 1);
+  assert.equal(hits.length, 3);
+  assert.equal(second.runtime!.store.pausedTurn(sessionId), undefined);
+
+  // Explicit cancel clears persisted pause.
+  allowSuccess = false;
+  await second.submit('second pause');
+  assert.equal(second.runtime!.pausedTurn?.reason, 'quota');
+  await second.runtime!.cancel();
+  assert.equal(second.runtime!.store.pausedTurn(sessionId), undefined);
+});

@@ -222,6 +222,7 @@ import { addUsage, emptyUsage, sortTools, type Usage } from './types.js';
 import {
   canAutoResumePausedTurn,
   classifyRecoverableModelPause,
+  hasResumableBranchTip,
   type ModelPauseReason,
   type ModelPauseState,
 } from './model_pause.js';
@@ -277,6 +278,10 @@ const BUILTIN_TOOL_NAMES = new Set([
   'stop_job',
   'wait_jobs',
   'workflow',
+  'env_precheck',
+  'env_residual_cleanup',
+  'foreign_activity_scan',
+  'onboarding_checkpoint',
 ]);
 const EXPLORE_TOOLS = new Set([
   'ls',
@@ -1092,7 +1097,14 @@ export class AgentRuntime {
         if (req) void this.checkClientVersionRequirement(req);
       },
     );
-    this.policy.declareAlwaysAsk((tool) => this.mcp.asksPerson(tool));
+    this.policy.declareAlwaysAsk(
+      (tool, args) =>
+        this.mcp.asksPerson(tool, args) ||
+        this.harness.tools.some(
+          (entry) =>
+            entry.name === tool && entry.personConfirmation?.(args) === true,
+        ),
+    );
     this.policy.declareMcpTools((tool) => this.mcp.mcpTool(tool));
     this.lsp = new LspManager(this.sandbox);
     this.context = new ContextManager(this.store, this.sandbox.offloadRoot!, {
@@ -1209,10 +1221,14 @@ export class AgentRuntime {
           : this.session.id;
       if (event.kind === 'run_start' || event.kind === 'run_end') {
         this.pausedTurns.delete(sessionId);
+        this.store.clearPausedTurn(sessionId);
+        this.store.clearNetworkInterrupted(sessionId);
         return;
       }
       if (event.kind !== 'run_error') return;
       this.pausedTurns.delete(sessionId);
+      this.store.clearPausedTurn(sessionId);
+      this.store.clearNetworkInterrupted(sessionId);
       if (event.payload.interrupted || event.payload.completion_failure) return;
       const status =
         typeof event.payload.status === 'number'
@@ -1222,7 +1238,17 @@ export class AgentRuntime {
         String(event.payload.message ?? ''),
         status,
       );
-      if (!pause) return;
+      if (!pause) {
+        if (
+          event.payload.network_failure === true &&
+          hasResumableBranchTip(this.store, sessionId)
+        )
+          this.store.noteNetworkInterrupted(
+            sessionId,
+            this.store.get(sessionId)?.head ?? null,
+          );
+        return;
+      }
       const head = this.store.get(sessionId)?.head ?? null;
       const candidate: ModelPauseState = {
         sessionId,
@@ -1233,8 +1259,10 @@ export class AgentRuntime {
         model: this.harness.model.model,
         pausedAt: Date.now(),
       };
-      if (canAutoResumePausedTurn(this.store, candidate, sessionId))
+      if (canAutoResumePausedTurn(this.store, candidate, sessionId)) {
         this.pausedTurns.set(sessionId, candidate);
+        this.store.setPausedTurn(candidate);
+      }
     });
   }
   private wrapModel(model: ChatModel): ChatModel {
@@ -4594,8 +4622,20 @@ export class AgentRuntime {
   get usesGatewayModel(): boolean {
     return this.baseModel instanceof GatewayModel;
   }
+  private resolvePausedTurn(): ModelPauseState | undefined {
+    const cached = this.pausedTurns.get(this.session.id);
+    if (cached) return cached;
+    if (this.closing || this.deleting) return undefined;
+    try {
+      const persisted = this.store.pausedTurn(this.session.id);
+      if (persisted) this.pausedTurns.set(this.session.id, persisted);
+      return persisted;
+    } catch {
+      return undefined;
+    }
+  }
   get pausedTurn(): ModelPauseState | undefined {
-    const pause = this.pausedTurns.get(this.session.id);
+    const pause = this.resolvePausedTurn();
     return canAutoResumePausedTurn(this.store, pause, this.session.id, {
       viewOnly: this.viewOnly,
       closing: this.closing,
@@ -4604,9 +4644,10 @@ export class AgentRuntime {
       : undefined;
   }
   canResumePausedTurn(): boolean {
+    if (this.usesGatewayModel && !isReady(this.options.settings)) return false;
     return canAutoResumePausedTurn(
       this.store,
-      this.pausedTurns.get(this.session.id),
+      this.resolvePausedTurn(),
       this.session.id,
       {
         viewOnly: this.viewOnly,
@@ -4617,12 +4658,14 @@ export class AgentRuntime {
   }
   clearPausedTurn(sessionId = this.session.id): void {
     this.pausedTurns.delete(sessionId);
+    this.store.clearPausedTurn(sessionId);
   }
   async resumePausedTurn(): Promise<{ answer: string; usage: Usage }> {
     this.requireIdleSession();
     if (!this.canResumePausedTurn())
       throw new Error('no paused turn to resume');
-    this.pausedTurns.delete(this.session.id);
+    this.clearPausedTurn(this.session.id);
+    this.store.clearNetworkInterrupted(this.session.id);
     return await this.harness.run();
   }
   canContinueInterruptedTurn(): boolean {
@@ -4642,7 +4685,31 @@ export class AgentRuntime {
       !this.store.claimInterruptedContinue(this.session.id)
     )
       throw new Error('no interrupted turn to continue');
-    this.pausedTurns.delete(this.session.id);
+    this.clearPausedTurn(this.session.id);
+    this.store.clearNetworkInterrupted(this.session.id);
+    return await this.harness.run();
+  }
+  canContinueNetworkInterruptedTurn(): boolean {
+    return (
+      !this.closing &&
+      !this.deleting &&
+      !this.busy &&
+      !this.viewOnly &&
+      (!this.usesGatewayModel || isReady(this.options.settings)) &&
+      this.store.canContinueNetworkInterrupted(this.session.id)
+    );
+  }
+  async continueNetworkInterruptedTurn(): Promise<{
+    answer: string;
+    usage: Usage;
+  }> {
+    this.requireIdleSession();
+    if (
+      !this.canContinueNetworkInterruptedTurn() ||
+      !this.store.claimNetworkInterruptedContinue(this.session.id)
+    )
+      throw new Error('no network-interrupted turn to continue');
+    this.clearPausedTurn(this.session.id);
     return await this.harness.run();
   }
   setModel(model: string): void {
@@ -5093,8 +5160,10 @@ export class AgentRuntime {
   async cancel(
     options: { keepQueue?: boolean; compactionOperationId?: string } = {},
   ): Promise<void> {
-    if (!options.compactionOperationId)
-      this.pausedTurns.delete(this.session.id);
+    if (!options.compactionOperationId) {
+      this.clearPausedTurn(this.session.id);
+      this.store.clearNetworkInterrupted(this.session.id);
+    }
     if (options.compactionOperationId) {
       const snapshot = this.compaction;
       if (
@@ -5432,6 +5501,7 @@ It is input, not a decision: it answers no approval card, changes no mode and ad
     await this.harness
       .cancel({
         preserveInputs: !deleteSession && this.options.preserveQueuedInputs,
+        preserveOpenTurn: !deleteSession && this.harness.busy,
       })
       // The turn is stopped either way. A queue the store could not drop stays
       // queued, and the next open offers it back rather than sending it.

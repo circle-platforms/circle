@@ -731,11 +731,17 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     }
     const settings = await headlessSettings(options, home);
     const { AgentRuntime } = await import('./runtime.js');
+    const { onboardingTools } = await import('./onboarding_tools.js');
+    const { loadSecrets } = await import('./secrets.js');
     runtime = new AgentRuntime({
       ...runtimeOptions,
       settings,
       headless: true,
       integrations: options.extensions,
+      extraTools: onboardingTools({
+        home: () => home,
+        secrets: () => loadSecrets(home),
+      }),
     });
     // Asked for: extensions and MCP servers load before the first prompt, as in the
     // full-screen interface; their tools reach the model from the first turn.

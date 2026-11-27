@@ -415,3 +415,150 @@ test('12-6 --print and -c with an explicit prompt never auto-continue an older i
   assert.equal(app.runtime!.session.id, crashed.id);
   assert.equal(model.requests.length, 0);
 });
+
+test('12-6 normal close during active request and network failure auto-continue once on reopen (-c) while keeping /continue idle after network error', async (t) => {
+  const home = scratch(t);
+  const workspace = scratch(t);
+  writeFileSync(join(workspace, 'kept.txt'), 'ok-kept\n');
+  const settings = trustFolder(defaultSettings(), workspace);
+
+  // 1. Mid-request runtime close preserves open turn and auto-continues once on -c reopen.
+  const midCloseModel = new ScriptedModel([
+    {
+      message: {
+        id: 'a-tool',
+        role: 'assistant',
+        content: '',
+        tool_calls: [
+          { id: 'tc-1', name: 'read_file', args: { path: 'kept.txt' } },
+        ],
+      },
+      usage: emptyUsage(),
+    },
+    async (request: ModelRequest): Promise<ModelResponse> =>
+      await new Promise((_resolve, reject) => {
+        request.signal.addEventListener('abort', () =>
+          reject(request.signal.reason ?? new Error('closed')),
+        );
+      }),
+  ]);
+  const first = await attachApp(t, {
+    home,
+    workspace,
+    settings,
+    model: midCloseModel,
+  });
+  const closedSessionId = first.app.runtime!.session.id;
+  const inFlight = first.app.submit('mid-close job');
+  await until(() => midCloseModel.requests.length === 2);
+  await (first.ui.sessions?.close() ?? first.app.runtime!.close());
+  await inFlight;
+
+  const afterCloseModel = new ScriptedModel([
+    async (request: ModelRequest): Promise<ModelResponse> => ({
+      message: {
+        id: 'after-close',
+        role: 'assistant',
+        content:
+          'resumed after close with tools=' +
+          request.messages.filter((m) => m.role === 'tool').length,
+      },
+      usage: emptyUsage(),
+    }),
+  ]);
+  const reopenedClose = await attachApp(t, {
+    home,
+    workspace,
+    settings,
+    model: afterCloseModel,
+    continue: true,
+  });
+  await until(
+    () =>
+      !reopenedClose.app.runtime!.busy &&
+      reopenedClose.app
+        .runtime!.store.messages(closedSessionId)
+        .some((m) => m.content === 'resumed after close with tools=1'),
+    { label: 'auto-continue after mid-request close' },
+  );
+  assert.equal(afterCloseModel.requests.length, 1);
+  await (reopenedClose.ui.sessions?.close() ??
+    reopenedClose.app.runtime!.close());
+
+  // 2. Network error + close stays idle on /continue and auto-continues once on -c reopen.
+  const netHome = scratch(t);
+  const netModel = new ScriptedModel([
+    {
+      message: {
+        id: 'n-tool',
+        role: 'assistant',
+        content: '',
+        tool_calls: [
+          { id: 'tc-net', name: 'read_file', args: { path: 'kept.txt' } },
+        ],
+      },
+      usage: emptyUsage(),
+    },
+    async () => {
+      throw new TypeError('fetch failed');
+    },
+  ]);
+  const netFirst = await attachApp(t, {
+    home: netHome,
+    workspace,
+    settings,
+    model: netModel,
+  });
+  const netSessionId = netFirst.app.runtime!.session.id;
+  await netFirst.app.submit('network cut job');
+  assert.equal(
+    netFirst.app.runtime!.store.canContinueNetworkInterrupted(netSessionId),
+    true,
+  );
+  await (netFirst.ui.sessions?.close() ?? netFirst.app.runtime!.close());
+
+  const slashCheckModel = new ScriptedModel([]);
+  const slashApp = await attachApp(t, {
+    home: netHome,
+    workspace,
+    settings,
+    model: slashCheckModel,
+  });
+  await slashApp.app.submit('/continue');
+  assert.equal(slashApp.app.runtime!.session.id, netSessionId);
+  assert.equal(slashCheckModel.requests.length, 0);
+  await (slashApp.ui.sessions?.close() ?? slashApp.app.runtime!.close());
+
+  const netResumeModel = new ScriptedModel([
+    async (request: ModelRequest): Promise<ModelResponse> => ({
+      message: {
+        id: 'after-net',
+        role: 'assistant',
+        content:
+          'resumed after network with tools=' +
+          request.messages.filter((m) => m.role === 'tool').length,
+      },
+      usage: emptyUsage(),
+    }),
+  ]);
+  const reopenedNet = await attachApp(t, {
+    home: netHome,
+    workspace,
+    settings,
+    model: netResumeModel,
+    continue: true,
+  });
+  await until(
+    () =>
+      !reopenedNet.app.runtime!.busy &&
+      reopenedNet.app
+        .runtime!.store.messages(netSessionId)
+        .some((m) => m.content === 'resumed after network with tools=1'),
+    { label: 'auto-continue after network error on -c reopen' },
+  );
+  assert.equal(netResumeModel.requests.length, 1);
+  assert.equal(
+    reopenedNet.app.runtime!.store.canContinueNetworkInterrupted(netSessionId),
+    false,
+  );
+});

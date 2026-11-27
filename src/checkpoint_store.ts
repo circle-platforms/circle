@@ -14,6 +14,7 @@ import {
 import { InputOutbox } from './input_outbox.js';
 import type { FileMutationSnapshot } from './file_mutations.js';
 import type { RewindEntry } from './file_rewind.js';
+import type { ModelPauseReason, ModelPauseState } from './model_pause.js';
 import { CompactionStore } from './compaction_store.js';
 import type { CompactionOperation } from './compaction.js';
 import {
@@ -225,6 +226,12 @@ function openDatabase(
       );
       db.exec(
         `CREATE TABLE IF NOT EXISTS interrupted_resumes (session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE, head TEXT NOT NULL)`,
+      );
+      db.exec(
+        `CREATE TABLE IF NOT EXISTS paused_turns (session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE, head TEXT, reason TEXT NOT NULL, message TEXT NOT NULL, status INTEGER, model TEXT NOT NULL, paused_at REAL NOT NULL)`,
+      );
+      db.exec(
+        `CREATE TABLE IF NOT EXISTS network_interrupts (session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE, head TEXT)`,
       );
       // One turn's recorded file changes, so /rewind still offers them after a restart.
       // The rows leave with the session; only the newest turns are kept (REWIND_TURNS).
@@ -1420,6 +1427,127 @@ export class CheckpointStore {
            ON CONFLICT(session_id) DO UPDATE SET head = excluded.head`,
         )
         .run(sessionId, session.head);
+      return true;
+    });
+  }
+  /** Persist a recoverable model pause (`quota` | `auth` | `rate_limit`) across process restarts. */
+  setPausedTurn(pause: ModelPauseState): void {
+    try {
+      this.writing([pause.sessionId], () => {
+        this.db
+          .prepare(
+            `INSERT INTO paused_turns (session_id, head, reason, message, status, model, paused_at) VALUES (?, ?, ?, ?, ?, ?, ?)
+             ON CONFLICT(session_id) DO UPDATE SET head = excluded.head, reason = excluded.reason, message = excluded.message, status = excluded.status, model = excluded.model, paused_at = excluded.paused_at`,
+          )
+          .run(
+            pause.sessionId,
+            pause.head,
+            pause.reason,
+            pause.message,
+            pause.status ?? null,
+            pause.model,
+            pause.pausedAt,
+          );
+      });
+    } catch {
+      /* The store may already be closing or no longer owned. */
+    }
+  }
+  /** Load any persisted recoverable model pause for `sessionId`. */
+  pausedTurn(sessionId: string): ModelPauseState | undefined {
+    const row = this.db
+      .prepare(
+        'SELECT session_id, head, reason, message, status, model, paused_at FROM paused_turns WHERE session_id = ?',
+      )
+      .get(sessionId) as
+      | {
+          session_id: string;
+          head: string | null;
+          reason: string;
+          message: string;
+          status: number | null;
+          model: string;
+          paused_at: number;
+        }
+      | undefined;
+    if (!row) return undefined;
+    if (
+      row.reason !== 'quota' &&
+      row.reason !== 'auth' &&
+      row.reason !== 'rate_limit'
+    )
+      return undefined;
+    return {
+      sessionId: row.session_id,
+      head: row.head,
+      reason: row.reason as ModelPauseReason,
+      message: row.message,
+      ...(typeof row.status === 'number' ? { status: row.status } : {}),
+      model: row.model,
+      pausedAt: row.paused_at,
+    };
+  }
+  /** Clear any persisted recoverable model pause for `sessionId`. */
+  clearPausedTurn(sessionId: string): void {
+    try {
+      this.writing([sessionId], () => {
+        this.db
+          .prepare('DELETE FROM paused_turns WHERE session_id = ?')
+          .run(sessionId);
+      });
+    } catch {
+      /* The store may already be closing or no longer owned. */
+    }
+  }
+  /** Record that a turn ended on a transient network failure at `head` so reopening `-c` can auto-resume once. */
+  noteNetworkInterrupted(sessionId: string, head: string | null): void {
+    try {
+      this.writing([sessionId], () => {
+        this.db
+          .prepare(
+            `INSERT INTO network_interrupts (session_id, head) VALUES (?, ?)
+             ON CONFLICT(session_id) DO UPDATE SET head = excluded.head`,
+          )
+          .run(sessionId, head);
+      });
+    } catch {
+      /* The store may already be closing or no longer owned. */
+    }
+  }
+  /** Clear any recorded reopen-resume marker for a network-interrupted turn. */
+  clearNetworkInterrupted(sessionId: string): void {
+    try {
+      this.writing([sessionId], () => {
+        this.db
+          .prepare('DELETE FROM network_interrupts WHERE session_id = ?')
+          .run(sessionId);
+      });
+    } catch {
+      /* The store may already be closing or no longer owned. */
+    }
+  }
+  /** Whether `sessionId` ended on a recorded network failure at the current head and can auto-continue on reopen. */
+  canContinueNetworkInterrupted(sessionId: string): boolean {
+    const session = this.get(sessionId);
+    if (!session?.head) return false;
+    const row = this.db
+      .prepare('SELECT head FROM network_interrupts WHERE session_id = ?')
+      .get(sessionId) as { head: string | null } | undefined;
+    if (!row || row.head !== session.head) return false;
+    const last = this.messages(sessionId).findLast(
+      (message) => !message.internal,
+    );
+    return Boolean(
+      last && ((last.role === 'user' && !last.shell) || last.role === 'tool'),
+    );
+  }
+  /** Claim and delete the network-interrupt marker atomically so reopen auto-continue fires at most once. */
+  claimNetworkInterruptedContinue(sessionId: string): boolean {
+    return this.writing([sessionId], () => {
+      if (!this.canContinueNetworkInterrupted(sessionId)) return false;
+      this.db
+        .prepare('DELETE FROM network_interrupts WHERE session_id = ?')
+        .run(sessionId);
       return true;
     });
   }

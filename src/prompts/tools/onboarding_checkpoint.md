@@ -1,0 +1,6 @@
+Read or persist onboarding checkpoint progress (`onboarding-checkpoint@1`) keyed by `bed_endpoint` so interrupted setup resumes without repeating finished steps or reachable devices.
+
+Usage:
+
+- `load` and `pending_devices` are read-only; `begin_or_resume`, `complete_step`, and `record_device` update the private checkpoint under `CIRCLE_HOME`.
+- Never stores secret values; redacts secrets from recorded device probe details.

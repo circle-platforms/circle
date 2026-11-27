@@ -175,6 +175,7 @@ import {
   runtimeTerminalOptions,
   type TerminalPort,
 } from '../../../src/terminal/tools.js';
+import { onboardingTools } from '../../../src/onboarding_tools.js';
 import {
   isLocalTerminal,
   type TerminalHostKeyApproval,
@@ -821,7 +822,9 @@ export class RuntimeController {
       } finally {
         this.publish();
         if (!this.closing && !this.error && this.active === runtime)
-          this.maybeContinueInterruptedTurn(runtime);
+          if (!this.maybeContinueInterruptedTurn(runtime))
+            if (!this.maybeResumePausedTurn(runtime))
+              this.maybeContinueNetworkInterruptedTurn(runtime);
       }
     });
     this.mutation = ready;
@@ -2714,6 +2717,13 @@ export class RuntimeController {
                 ...runtimeTerminalOptions(() => runtime),
               })
             : []),
+          ...onboardingTools({
+            home: () => this.home,
+            secrets: () => loadSecrets(this.home),
+            ...(this.options.terminal
+              ? { terminal: this.terminalTabs.port(this.options.terminal) }
+              : {}),
+          }),
         ],
         approve: (call, signal, origin) =>
           this.approve(
@@ -4853,6 +4863,19 @@ export class RuntimeController {
     )
       return false;
     this.track(runtime.continueInterruptedTurn(), runtime);
+    return true;
+  }
+  private maybeContinueNetworkInterruptedTurn(
+    runtime: AgentRuntime | undefined,
+  ): boolean {
+    if (
+      !runtime ||
+      this.closing ||
+      runtime.isClosing ||
+      !runtime.canContinueNetworkInterruptedTurn()
+    )
+      return false;
+    this.track(runtime.continueNetworkInterruptedTurn(), runtime);
     return true;
   }
   private track(

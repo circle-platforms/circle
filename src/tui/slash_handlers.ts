@@ -31,8 +31,22 @@ import {
   withConnectionLock,
   type CircleSettings,
 } from '../settings.js';
-import { removeSecret, saveSecret, secretNames } from '../secrets.js';
+import {
+  removeSecret,
+  saveSecret,
+  secretNames,
+  loadSecrets,
+} from '../secrets.js';
 import { loadProfiles, profileTarget } from '../terminal/profiles.js';
+import {
+  listOnboardingCheckpoints,
+  runOnboardingForeignScan,
+  runOnboardingPrecheck,
+} from '../onboarding_tools.js';
+import {
+  loadOnboardingCheckpoint,
+  pendingOnboardingDevices,
+} from '../onboarding_checkpoint.js';
 import type {
   Picker,
   PickerItem,
@@ -2062,7 +2076,72 @@ function workflows(host: CommandHost, args: string): void {
 // Device terminals: this conversation's consoles on top (live, then ended), then the
 // person's saved profiles that are not open. Enter opens a console's page or connects a
 // profile; ctrl+d cuts a console after a question, as /jobs stops a job after one.
-function terminals(host: CommandHost, args: string): void {
+async function terminals(host: CommandHost, args: string): Promise<void> {
+  const parts = args.trim().split(/\s+/).filter(Boolean);
+  const verb = parts[0]?.toLowerCase() ?? '';
+  if (verb === 'precheck') {
+    const result = await runOnboardingPrecheck(
+      {
+        home: () => host.home,
+        secrets: () => loadSecrets(host.home),
+      },
+      { bed_id: parts[1] ?? 'default-bed' },
+    );
+    host.notice(result.summary);
+    return;
+  }
+  if (verb === 'foreign') {
+    const endpoint = parts[1];
+    if (!endpoint) {
+      host.fail('Usage: /terminals foreign <endpoint>');
+      return;
+    }
+    const { report } = await runOnboardingForeignScan(
+      {
+        home: () => host.home,
+        secrets: () => loadSecrets(host.home),
+      },
+      { endpoint, save_checkpoint: false },
+      {
+        sessionId: host.runtime.session.id,
+        signal: new AbortController().signal,
+      },
+    );
+    host.notice(report.disclosure_zh);
+    return;
+  }
+  if (verb === 'checkpoint') {
+    const endpoint = parts[1];
+    if (endpoint) {
+      const record = loadOnboardingCheckpoint(endpoint, host.home);
+      if (!record) {
+        host.notice(`No onboarding checkpoint for ${endpoint}`);
+        return;
+      }
+      const pending = pendingOnboardingDevices(
+        record,
+        Object.keys(record.device_states),
+      );
+      host.notice(
+        `Checkpoint ${record.checkpoint_id} (${record.bed_endpoint}): step=${record.current_step} · completed=[${record.completed_steps.join(', ')}] · failed=[${record.failed_devices.join(', ')}] · pending=[${pending.join(', ')}]`,
+      );
+      return;
+    }
+    const all = listOnboardingCheckpoints(host.home);
+    if (!all.length) {
+      host.notice('No onboarding checkpoints saved');
+      return;
+    }
+    host.notice(
+      all
+        .map(
+          (item) =>
+            `${item.bed_endpoint}: step=${item.current_step} (${item.completed_steps.length} done, ${item.failed_devices.length} failed)`,
+        )
+        .join('\n'),
+    );
+    return;
+  }
   const manager = host.terminals?.();
   if (!manager) {
     host.fail('Device terminals are not part of this build');

@@ -995,7 +995,8 @@ export class ApprovalPolicy {
   private modes = new Map<string, ApprovalMode>();
   // Tools whose every call a person approves, as an MCP tool its server marks so: no rule covers one, and every mode
   // asks
-  private alwaysAsks: (tool: string) => boolean = () => false;
+  private alwaysAsks: (tool: string, args: Record<string, unknown>) => boolean =
+    () => false;
   // The server and tool an MCP tool's calls go to, which rules for a server are matched by
   private mcpTools: (tool: string) => McpToolOwner | undefined = () =>
     undefined;
@@ -1135,8 +1136,10 @@ export class ApprovalPolicy {
   get allowedCommands(): readonly string[] {
     return this.allowed;
   }
-  /** Which tools always ask a person, as their MCP server says; read for every call. */
-  declareAlwaysAsk(asks: (tool: string) => boolean): void {
+  /** Which tools always ask a person, as their MCP server or confirmation arguments require; read for every call. */
+  declareAlwaysAsk(
+    asks: (tool: string, args: Record<string, unknown>) => boolean,
+  ): void {
     this.alwaysAsks = asks;
   }
   /** Which server and tool an MCP tool's calls go to, as the MCP manager knows them; read for every call. */
@@ -1246,8 +1249,8 @@ export class ApprovalPolicy {
           : { covered_by: ['*'] },
       );
     }
-    // Its server marks it so: every call asks a person, in every mode
-    if (this.alwaysAsks(tool))
+    // Its server marks it so, or confirmation arguments claim user approval: every call asks a person, in every mode
+    if (this.alwaysAsks(tool, args))
       return review(
         'ASK_FORCED',
         'its MCP server asks that a person approve every call',

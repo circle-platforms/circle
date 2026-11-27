@@ -379,6 +379,7 @@ export class Harness {
     this.savePresentation(text, presentation),
   );
   private active?: Promise<{ answer: string; usage: Usage }>;
+  private preserveTurnOnCancel = false;
   /** Text of the model call in flight, kept when the user stops it before the reply is stored. */
   private streamed = '';
   private streamedThinking = '';
@@ -745,8 +746,14 @@ export class Harness {
   // Stop the turn. With `keepQueue`, as esc stops it: the messages it had not read yet stay,
   // each to be sent as a turn of its own (the steering ones first); nothing here starts them.
   async cancel(
-    options: { keepQueue?: boolean; preserveInputs?: boolean } = {},
+    options: {
+      keepQueue?: boolean;
+      preserveInputs?: boolean;
+      preserveOpenTurn?: boolean;
+    } = {},
   ): Promise<void> {
+    if (options.preserveOpenTurn && this.active)
+      this.preserveTurnOnCancel = true;
     this.queueVersion++;
     let persistenceError: unknown;
     try {
@@ -911,16 +918,19 @@ export class Harness {
         attachments: structuredClone(attachments),
       });
     }
+    this.preserveTurnOnCancel = false;
     this.controller = new AbortController();
     this.active = this.runQueued(prompt, this.controller.signal);
     try {
       return await this.active;
     } finally {
+      const keepOpenTurn = this.preserveTurnOnCancel;
+      this.preserveTurnOnCancel = false;
       this.active = undefined;
       this.controller = undefined;
-      // A crash skips this. The open-turn row then still names the unanswered
-      // prompt, which is the only case that earns an interrupted marker.
-      this.options.store.clearTurn(this.sessionId);
+      // A crash or runtime close skips this. The open-turn row then still names
+      // the unanswered prompt, which earns an interrupted marker on reopen.
+      if (!keepOpenTurn) this.options.store.clearTurn(this.sessionId);
       this.options.settled?.();
     }
   }
@@ -1618,6 +1628,7 @@ export class Harness {
             : {}),
           message: redact(runErrorMessage),
           interrupted: signal.aborted,
+          ...(networkReason ? { network_failure: true } : {}),
           // 401 or 403: the endpoint turned the key down
           status: signal.aborted ? undefined : httpStatus(failure),
           ...(!signal.aborted && failure instanceof ModelCompletionFailure
@@ -2263,6 +2274,7 @@ export class Harness {
       const alwaysAsk =
         secretAdded ||
         tool.personApproval === true ||
+        tool.personConfirmation?.(resolved) === true ||
         found.verdict === 'ASK_FORCED' ||
         this.options.policy.tabAlwaysAsks(call.name, resolved) ||
         readOnlyWorkflow;
@@ -2295,6 +2307,7 @@ export class Harness {
       const wouldAsk =
         secretAdded ||
         tool.personApproval === true ||
+        tool.personConfirmation?.(resolved) === true ||
         // An ask rule, a critical delete: asked in every mode, whatever allows the call otherwise
         found.always ||
         (!settingsAllowed &&

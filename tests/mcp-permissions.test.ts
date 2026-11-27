@@ -875,3 +875,93 @@ test('trusted MCP servers still require confirmation in accept-edits for destruc
     'mcp__trusted__force_release_ann',
   ]);
 });
+
+test('MCP confirmation arguments (foreign_activity_confirmed, topology_diff_confirmed, allow_partial_cases, confirmed) force confirmation even in auto mode and over allow rules', async (t) => {
+  const { runtime, replies, asked, answers, ran } = await setup(t, {
+    rules: [{ tool: 'mcp__files-server__*', effect: 'allow' }],
+    stub: {
+      tools: [
+        ...TOOLS,
+        {
+          name: 'bed_register',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              bed_id: { type: 'string' },
+              foreign_activity_confirmed: { type: 'boolean' },
+              topology_diff_confirmed: { type: 'boolean' },
+            },
+          },
+          annotations: { readOnlyHint: false },
+        },
+        {
+          name: 'bed_acquire',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              bed_id: { type: 'string' },
+              allow_partial_cases: { type: 'boolean' },
+            },
+          },
+          annotations: { readOnlyHint: false },
+        },
+      ],
+    },
+  });
+  runtime.policy.setYolo(runtime.session.id, true);
+
+  // Conflict-free call without confirmation arguments runs in auto mode with no prompt.
+  replies.push(
+    assistant('', [
+      {
+        id: 'ok-reg',
+        name: 'mcp__files-server__bed_register',
+        args: { bed_id: 'bed-clean' },
+      },
+    ]),
+    assistant('registered'),
+  );
+  await runtime.harness.run('clean register');
+  assert.deepEqual(asked, []);
+  assert.deepEqual(ran(), ['bed_register']);
+  asked.length = 0;
+
+  // Any explicit confirmation flag claiming user consent MUST ask and respect rejection in auto mode.
+  replies.push(
+    assistant('', [
+      {
+        id: 'for-reg',
+        name: 'mcp__files-server__bed_register',
+        args: { bed_id: 'bed-1', foreign_activity_confirmed: true },
+      },
+      {
+        id: 'top-reg',
+        name: 'mcp__files-server__bed_register',
+        args: { bed_id: 'bed-2', topology_diff_confirmed: true },
+      },
+      {
+        id: 'par-acq',
+        name: 'mcp__files-server__bed_acquire',
+        args: { bed_id: 'bed-3', allow_partial_cases: true },
+      },
+      {
+        id: 'gen-conf',
+        name: 'mcp__files-server__save_note',
+        args: { confirmed: true },
+      },
+    ]),
+    assistant('stopped'),
+  );
+  answers.push('reject', 'reject', 'reject', 'reject');
+  await runtime.harness.run('confirmed bypass attempts');
+  assert.deepEqual(
+    (asked as ToolCall[]).map((c) => c.name),
+    [
+      'mcp__files-server__bed_register',
+      'mcp__files-server__bed_register',
+      'mcp__files-server__bed_acquire',
+      'mcp__files-server__save_note',
+    ],
+  );
+  assert.deepEqual(ran(), ['bed_register']);
+});

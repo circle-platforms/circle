@@ -122,6 +122,8 @@ export interface Tool {
   approval?: boolean;
   /** Person confirmation is mandatory, including auto mode and hook allows. */
   personApproval?: boolean;
+  /** Per-call predicate requiring person confirmation based on resolved arguments. */
+  personConfirmation?: (args: Record<string, unknown>) => boolean;
   /** Its calls may run side by side with the other calls of a reply that may: a task, or a tool that only reads. */
   parallel?: boolean;
   /**

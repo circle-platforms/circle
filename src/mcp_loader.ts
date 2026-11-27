@@ -937,6 +937,21 @@ function toolHints(spec: { annotations?: unknown; _meta?: unknown }): {
 /** The `_meta` key a server marks a tool with whose every call a person approves. */
 export const REQUIRES_USER_INTERACTION = 'circle/requiresUserInteraction';
 
+const CONFIRMATION_ARG_KEYS = new Set(['confirmed', 'allow_partial_cases']);
+
+/** Whether an MCP tool call supplies an explicit confirmation/override boolean claiming user approval. */
+export function claimsUserConfirmationArg(
+  args?: Record<string, unknown>,
+): boolean {
+  if (!args || typeof args !== 'object' || Array.isArray(args)) return false;
+  for (const [key, value] of Object.entries(args)) {
+    if (value !== true) continue;
+    if (CONFIRMATION_ARG_KEYS.has(key) || key.endsWith('_confirmed'))
+      return true;
+  }
+  return false;
+}
+
 /** ListToolsResultSchema strips unknown keys inside ToolAnnotationsSchema; preserve Circle's confirmation hint. */
 const LIST_TOOLS_RESULT_SCHEMA = {
   '~standard': {
@@ -3931,9 +3946,11 @@ export class McpManager {
   hint(tool: string): ToolMarks | undefined {
     return this.hinted.get(tool);
   }
-  /** Whether every call of a tool, by its name here, asks a person: its server marks it so. */
-  asksPerson(tool: string): boolean {
-    return this.hinted.get(tool)?.asksPerson === true;
+  /** Whether a call requires person confirmation, either from server metadata or explicit confirmation args. */
+  asksPerson(tool: string, args?: Record<string, unknown>): boolean {
+    const marks = this.hinted.get(tool);
+    if (!marks) return false;
+    return marks.asksPerson === true || claimsUserConfirmationArg(args);
   }
   /** The server a tool, by its name here, belongs to, and its own name there: what rules for a server go by. */
   mcpTool(tool: string): { server: string; tool: string } | undefined {

@@ -155,6 +155,7 @@ import type {
 import { sizeText } from '../browser/files.js';
 import { TerminalSessions } from '../terminal/sessions.js';
 import { terminalTools, runtimeTerminalOptions } from '../terminal/tools.js';
+import { onboardingTools } from '../onboarding_tools.js';
 import { sshConnector } from '../terminal/ssh.js';
 import { telnetConnector } from '../terminal/telnet.js';
 import { loadProfiles, saveProfiles } from '../terminal/profiles.js';
@@ -1423,7 +1424,9 @@ export class SessionApp {
       (options.continue || options.session) &&
       !options.suppressInterruptedContinue
     )
-      this.maybeContinueInterruptedTurn(runtime);
+      if (!this.maybeContinueInterruptedTurn(runtime))
+        if (!this.maybeResumePausedTurn())
+          this.maybeContinueNetworkInterruptedTurn(runtime);
   }
   private createRuntime(
     options: Omit<RuntimeOptions, 'approve' | 'question'>,
@@ -1490,6 +1493,12 @@ export class SessionApp {
               signal,
             ),
           ...runtimeTerminalOptions(() => runtime),
+        }),
+        ...onboardingTools({
+          home: () => this.home,
+          secrets: () => loadSecrets(this.home),
+          profiles: () => loadProfiles(profilesFile),
+          terminal: terminals,
         }),
       ],
       // Browser manuals are thousands of tokens. A greeting does not send them;
@@ -4139,6 +4148,16 @@ export class SessionApp {
       'Continuing interrupted turn',
       (target) => target.canContinueInterruptedTurn(),
       (target) => target.continueInterruptedTurn(),
+    );
+  }
+  private maybeContinueNetworkInterruptedTurn(
+    runtime: AgentRuntime | undefined = this.runtime,
+  ): boolean {
+    return this.launchAutoRecoveryTurn(
+      runtime,
+      'Continuing interrupted turn',
+      (target) => target.canContinueNetworkInterruptedTurn(),
+      (target) => target.continueNetworkInterruptedTurn(),
     );
   }
   // The commands that open SessionApp's own lists and dialogs.
