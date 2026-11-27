@@ -86,6 +86,7 @@ export function register(api: ExtensionAPI) {
           return;
         }
         if (outcome.kind === 'must_change_password') {
+          api.clearPluginLoginGrant(outcome.endpoint);
           context.append(
             `${outcome.message} Opening browser sign-in to change your password…`,
           );

@@ -6,7 +6,11 @@ import { useRuntime } from '../app/context';
 import { useStableCallback } from '../app/stable-callback';
 import { MessageView } from '../components/MessageView';
 import { Button, FileChip } from '../components/common';
-import { HubSignInButtons, HubSignInGuidance } from '../components/HubSignIn';
+import {
+  HubReloginForm,
+  HubSignInButtons,
+  HubSignInGuidance,
+} from '../components/HubSignIn';
 import { t, useLocale } from '../i18n';
 import {
   HUB_SERVER,
@@ -42,11 +46,15 @@ export function RemoteBotLink() {
 function DisconnectedPanel({
   detail,
   signIn,
+  loginRequired,
+  address,
   reconnecting,
   onRetry,
 }: {
   detail?: string;
   signIn?: { url: string; code?: string };
+  loginRequired?: { username: string };
+  address?: string;
   reconnecting: boolean;
   onRetry: () => void;
 }) {
@@ -62,6 +70,12 @@ function DisconnectedPanel({
             'Check “Allow this client to use my bot” on the Hub confirmation page.',
           )}
         />
+      ) : loginRequired ? (
+        <HubReloginForm
+          username={loginRequired.username}
+          address={address}
+          onSuccess={onRetry}
+        />
       ) : (
         <>
           <p role="status">{t('Hub is not connected right now.')}</p>
@@ -72,7 +86,9 @@ function DisconnectedPanel({
           </p>
         </>
       )}
-      {detail && !signIn && <p className="muted small">{detail}</p>}
+      {detail && !signIn && !loginRequired && (
+        <p className="muted small">{detail}</p>
+      )}
       {openError && (
         <p className="muted small" role="alert">
           {openError}
@@ -82,9 +98,11 @@ function DisconnectedPanel({
         {signIn && (
           <HubSignInButtons signIn={signIn} onOpenError={setOpenError} />
         )}
-        <Button type="button" disabled={reconnecting} onClick={onRetry}>
-          {t('retry')}
-        </Button>
+        {!loginRequired && (
+          <Button type="button" disabled={reconnecting} onClick={onRetry}>
+            {t('retry')}
+          </Button>
+        )}
       </span>
     </div>
   );
@@ -98,10 +116,16 @@ export function RemoteBotChat() {
   return connection ? (
     <Chat
       key={connection.url}
-      connected={isHubConnected(snapshot) && !connection.signIn}
+      connected={
+        isHubConnected(snapshot) &&
+        !connection.signIn &&
+        !connection.loginRequired
+      }
       connectionStatus={connection.status}
       connectionError={connection.error}
       signIn={connection.signIn}
+      loginRequired={connection.loginRequired}
+      address={connection.url}
       hasAuthorizationHeader={connection.hasAuthorizationHeader}
       settingsPath={connection.settingsPath}
       request={runtime.request}
@@ -125,6 +149,8 @@ function Chat({
   connectionStatus,
   connectionError,
   signIn,
+  loginRequired,
+  address,
   hasAuthorizationHeader,
   settingsPath,
 }: {
@@ -132,6 +158,8 @@ function Chat({
   connectionStatus: string;
   connectionError?: string;
   signIn?: { url: string; code?: string };
+  loginRequired?: { username: string };
+  address?: string;
   hasAuthorizationHeader?: boolean;
   settingsPath?: string;
   request: ReturnType<typeof useRuntime>['runtime']['request'];
@@ -290,6 +318,8 @@ function Chat({
       <DisconnectedPanel
         detail={connectionError}
         signIn={signIn}
+        loginRequired={loginRequired}
+        address={address}
         reconnecting={reconnecting}
         onRetry={() => {
           setReconnecting(true);
@@ -320,6 +350,13 @@ function Chat({
         <p role="status">{view.cause}</p>
         <p className="muted small">{view.action}</p>
         {view.detail && <p className="muted small">{view.detail}</p>}
+        {view.kind === 'auth' && loginRequired && (
+          <HubReloginForm
+            username={loginRequired.username}
+            address={address}
+            onSuccess={() => setEpoch((n) => n + 1)}
+          />
+        )}
         <span className="empty-state-actions">
           {view.canReauthorize && (
             <Button

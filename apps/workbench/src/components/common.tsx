@@ -228,6 +228,7 @@ const STATES: Record<string, () => string> = {
   'not connected': () => t('not connected'),
   'reload required': () => t('reload required'),
   're-authorization required': () => t('re-authorization required'),
+  'login required': () => t('sign-in required'),
   'waiting for sign-in': () => t('waiting for sign-in'),
   added: () => t('added'),
   modified: () => t('modified'),

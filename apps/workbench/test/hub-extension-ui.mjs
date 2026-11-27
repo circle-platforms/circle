@@ -170,6 +170,62 @@ try {
           ),
           [{ name: 'mcp-reload-server', payload: { name: 'Hub' } }],
         );
+        // 401 on plugin-login account: shows 'sign-in required' chip and prefills username for password-only re-login
+        await page.evaluate(() =>
+          window.hubExtensionFixture.loginRequired('alice'),
+        );
+        await hub
+          .getByRole('status')
+          .getByText(label('sign-in required', '需要登录'), { exact: true })
+          .waitFor();
+        assert.equal(
+          await hub
+            .getByRole('textbox', {
+              name: label('user name', '用户名'),
+              exact: true,
+            })
+            .inputValue(),
+          'alice',
+        );
+        // Active conversation keeps messages and composer draft intact across inline 401 re-login
+        await open('/');
+        const composer = page.locator('.composer textarea');
+        await composer.waitFor();
+        await composer.fill('keep this draft message');
+        await page.evaluate(() =>
+          window.hubExtensionFixture.loginRequired('alice'),
+        );
+        const banner = page.locator('.hub-relogin-banner');
+        await banner.waitFor();
+        assert.equal(
+          await banner
+            .getByRole('textbox', {
+              name: label('user name', '用户名'),
+              exact: true,
+            })
+            .inputValue(),
+          'alice',
+        );
+        await banner
+          .getByLabel(label('password', '密码'), { exact: true })
+          .fill('fresh-secret');
+        await banner
+          .getByRole('button', {
+            name: label('sign in', '登录'),
+            exact: true,
+          })
+          .click();
+        await banner.waitFor({ state: 'detached' });
+        assert.equal(await composer.inputValue(), 'keep this draft message');
+        assert.equal(
+          await page.evaluate(() =>
+            window.hubExtensionFixture.commands.some(
+              (c) => c.name === 'new-session',
+            ),
+          ),
+          false,
+        );
+        await open('/page/extensions?plugin=hub');
         await page.evaluate(() =>
           window.hubExtensionFixture.liveSignInFailed(),
         );

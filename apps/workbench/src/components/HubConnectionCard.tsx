@@ -1,13 +1,18 @@
 import './HubConnectionCard.css';
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { useRuntime } from '../app/context';
-import { locale, t, tn } from '../i18n';
+import { t, tn } from '../i18n';
 import { HUB_SERVER, mcpDisplayStatus } from '../model/remote-bot';
 import type { McpServer } from '../model/types';
-import { Badge, Button, Switch } from './common';
-import { HubSignInButtons, HubSignInGuidance } from './HubSignIn';
+import { Button, Badge, Switch } from './common';
+import {
+  hubErrorText,
+  HubReloginForm,
+  HubSignInButtons,
+  HubSignInGuidance,
+} from './HubSignIn';
 
-export { HUB_SERVER };
+export { HUB_SERVER, hubErrorText };
 
 /**
  * The state of a connection an extension keeps as an MCP server entry, as its card shows it: connected, waiting for its
@@ -22,6 +27,8 @@ export function connectionChip(row: McpServer | undefined): {
       return { tone: 'blue', text: t('waiting for sign-in') };
     case 're-authorization required':
       return { tone: 'amber', text: t('re-authorization required') };
+    case 'login required':
+      return { tone: 'amber', text: t('sign-in required') };
     case 'connected':
       return { tone: 'green', text: t('connected') };
     case 'reload required':
@@ -31,55 +38,6 @@ export function connectionChip(row: McpServer | undefined): {
     default:
       return { tone: 'neutral', text: t('not connected') };
   }
-}
-
-/** What finding a Hub at a typed address says (src/hub_connection.ts), in the window's language; anything else as it is. */
-export function hubErrorText(message: string): string {
-  const nowhere = /no Circle Hub answers at (.+)$/.exec(message);
-  if (nowhere)
-    return t('no Circle Hub answers at {addresses}', {
-      // The addresses tried, as a list in the window's language
-      addresses: new Intl.ListFormat(locale(), { type: 'disjunction' }).format(
-        (nowhere[1] ?? '').split(/, | or /),
-      ),
-    });
-  const known: [string, () => string][] = [
-    [
-      'type the address of a Circle Hub',
-      () => t('type the IP address of your Hub'),
-    ],
-    [
-      'that is not a web address',
-      () => t('that is not an IP address or a web address'),
-    ],
-    [
-      'a Hub address starts with https:// or http://',
-      () => t('a Hub address starts with https:// or http://'),
-    ],
-    [
-      'a Hub address carries no user name or password',
-      () =>
-        t(
-          'type your user name and password on the Hub’s page, not in its address',
-        ),
-    ],
-    [
-      'a Hub address has no query or fragment',
-      () => t('a Hub address has no query or fragment'),
-    ],
-    [
-      'type the Hub address without a path',
-      () => t('type the Hub address without a path'),
-    ],
-    [
-      'You must change your initial password on the Hub page before connecting.',
-      () =>
-        t(
-          'You must change your initial password on the Hub page before connecting.',
-        ),
-    ],
-  ];
-  return known.find(([english]) => message.includes(english))?.[1]() ?? message;
 }
 
 /** The Hub's address as a person reads it: the origin of its MCP endpoint. */
@@ -283,12 +241,24 @@ export function HubConnectionCard({
         {available && signIn && (
           <HubSignInGuidance signIn={signIn} statusClassName="hub-status" />
         )}
-        {available && row?.status === 'error' && !signIn && row.error && (
-          <div className="hub-alert" role="alert">
-            {!row.mcpConnected && <p>{t('The Hub could not be connected.')}</p>}
-            <pre tabIndex={0}>{row.error}</pre>
-          </div>
+        {available && row?.loginRequired && !signIn && (
+          <HubReloginForm
+            username={row.loginRequired.username}
+            address={row.url}
+          />
         )}
+        {available &&
+          row?.status === 'error' &&
+          !signIn &&
+          !row.loginRequired &&
+          row.error && (
+            <div className="hub-alert" role="alert">
+              {!row.mcpConnected && (
+                <p>{t('The Hub could not be connected.')}</p>
+              )}
+              <pre tabIndex={0}>{row.error}</pre>
+            </div>
+          )}
         {error && (
           <p className="hub-message" role="alert">
             {error}
@@ -302,6 +272,7 @@ export function HubConnectionCard({
             {(row.status === 'error' ||
               row.status === 'reload required' ||
               row.status === 're-authorization required') &&
+              !row.loginRequired &&
               !signIn && (
                 <Button
                   disabled={busy}

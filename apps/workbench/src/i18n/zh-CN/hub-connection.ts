@@ -40,6 +40,9 @@ export const hubConnection: Record<string, string> = {
     '请输入 Hub 用户名和密码，或留空并在浏览器网页中登录。',
   'You must change your initial password on the Hub page before connecting.':
     '初次登录前需先在 Hub 网页修改初始密码。',
+  'Enter your Hub password.': '请输入 Hub 密码。',
+  'Your Hub sign-in expired or was revoked. Enter your password to reconnect in place without losing this conversation.':
+    'Hub 登录已失效或被撤销，输入密码即可原地重连，当前对话不会丢失。',
   'Circle update required': '需要更新 Circle',
   'Hub rejected this Circle version for my bot.':
     'Hub 拒绝了当前 Circle 版本的机器人连接。',

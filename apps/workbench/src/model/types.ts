@@ -429,11 +429,14 @@ export interface McpServer {
     | 'connected'
     | 'error'
     | 'reload required'
-    | 're-authorization required';
+    | 're-authorization required'
+    | 'login required';
   tools: { name: string; description: string; schema: unknown }[];
   error?: string;
   /** A sign-in under way: its page, and the code to type there when it is a device sign-in. */
   signIn?: { url: string; code?: string };
+  /** When plugin account sign-in expired (HTTP 401): remembered user name for password-only re-login. */
+  loginRequired?: { username: string };
 }
 export interface RuntimeExtension {
   id: string;

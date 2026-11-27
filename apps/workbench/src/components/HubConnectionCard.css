@@ -110,3 +110,17 @@
   overflow-wrap: anywhere;
   margin: 8px 0 0;
 }
+.hub-relogin {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.hub-relogin-banner {
+  margin: 0 20px 12px;
+  padding: 12px 16px;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--caution, var(--negative));
+  border-radius: 8px;
+  background: var(--surface);
+}

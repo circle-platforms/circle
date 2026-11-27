@@ -37,6 +37,7 @@ import {
   type SecretRequest,
 } from './secret_prompt.js';
 import {
+  forgetAuthorization,
   pluginLoginAccount,
   savePluginLoginTokens,
   type PluginLoginAccount,
@@ -335,6 +336,11 @@ export class ExtensionAPI {
     const home = this.services?.home;
     if (!home) throw new ExtensionError('this interface has no home folder');
     savePluginLoginTokens(home, serverUrl, grant);
+  }
+  clearPluginLoginGrant(serverUrl: string): void {
+    const home = this.services?.home;
+    if (!home) return;
+    forgetAuthorization(home, new URL(serverUrl).href);
   }
   mcpServerUrl(name: string): string | undefined {
     return this.services?.mcpServerUrl?.(name);

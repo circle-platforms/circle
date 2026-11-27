@@ -200,6 +200,20 @@ Object.assign(window, {
       ];
       emit();
     },
+    loginRequired: (username = 'alice') => {
+      snapshot.mcp = [
+        {
+          ...hub,
+          mcpConnected: false,
+          status: 'login required',
+          error: 'login required',
+          loginRequired: { username },
+          tools: [],
+        },
+        other,
+      ];
+      emit();
+    },
     liveSignInFailed: () => {
       snapshot.mcp = [
         {

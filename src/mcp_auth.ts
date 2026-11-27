@@ -426,6 +426,7 @@ export class McpAuthProvider implements OAuthClientProvider {
   #challengeScope?: string;
   #insufficientScope?: BearerChallenge;
   #requiredScope?: string;
+  #unauthorized = false;
   constructor(
     readonly home: string,
     readonly server: string,
@@ -433,6 +434,11 @@ export class McpAuthProvider implements OAuthClientProvider {
     requiredScope?: string,
   ) {
     this.#requiredScope = requiredScope;
+  }
+  takeUnauthorized(): boolean {
+    const unauthorized = this.#unauthorized;
+    this.#unauthorized = false;
+    return unauthorized;
   }
   authorizationScope(): string | undefined {
     return (
@@ -505,24 +511,31 @@ export class McpAuthProvider implements OAuthClientProvider {
       this.#insufficientScope = undefined;
       this.#requiredScope = undefined;
     }
-    change(this.home, this.server, (kept) => ({
-      ...kept,
-      tokens,
-      login: undefined,
-      grant_id:
-        !interactive && kept.tokens?.access_token === tokens.access_token
-          ? (kept.grant_id ?? randomUUID())
-          : randomUUID(),
-      expires_at:
+    change(this.home, this.server, (kept) => {
+      const sameToken =
+        !interactive && kept.tokens?.access_token === tokens.access_token;
+      const computedExpiry =
         tokens.expires_in === undefined
           ? undefined
-          : Date.now() + tokens.expires_in * 1000,
-    }));
+          : Date.now() + tokens.expires_in * 1000;
+      return {
+        ...kept,
+        tokens,
+        login: sameToken ? kept.login : undefined,
+        grant_id: sameToken ? (kept.grant_id ?? randomUUID()) : randomUUID(),
+        expires_at: computedExpiry,
+      };
+    });
   }
   redirectToAuthorization(url: URL): void {
     if (this.#refreshFailed) throw new McpLoginRequired();
     this.#refreshGrant = undefined;
     const kept = keptFor(this.home, this.server);
+    if (kept.login?.authMode === 'plugin-login' && kept.login.username) {
+      this.#unauthorized = true;
+      this.authorizationUrl = undefined;
+      throw new McpLoginRequired();
+    }
     const selected = mergeScopes(
       url.searchParams.get('scope') ||
         selectAuthorizationScope({
@@ -639,6 +652,14 @@ export class McpAuthProvider implements OAuthClientProvider {
           isResourceChallengeTarget(url, this.server, asMeta)
         ) {
           if (response.status === 401) {
+            this.#unauthorized = true;
+            const kept = keptFor(this.home, this.server);
+            if (
+              kept.login?.authMode === 'plugin-login' &&
+              kept.login.username
+            ) {
+              throw new McpLoginRequired();
+            }
             const challenge = parseBearerChallenge(
               response.headers.get('www-authenticate'),
             );
@@ -650,6 +671,8 @@ export class McpAuthProvider implements OAuthClientProvider {
             if (challenge.error === 'insufficient_scope') {
               this.#insufficientScope = challenge;
             }
+          } else if (response.ok) {
+            this.#unauthorized = false;
           }
         }
         return response;

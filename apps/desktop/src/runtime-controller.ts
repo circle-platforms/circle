@@ -129,7 +129,7 @@ import {
   removeHub,
 } from '../../../src/hub_connection.js';
 import {
-  clearPluginLoginTokens,
+  forgetAuthorization,
   revokeAuthorization,
   savePluginLoginTokens,
 } from '../../../src/mcp_auth.js';
@@ -3843,12 +3843,17 @@ export class RuntimeController {
               : status
                 ? status.error === REAUTHORIZATION_REQUIRED
                   ? 're-authorization required'
-                  : // Tools that may be out of date are still the server's: the note says why, and it is connected
-                    status.error && status.error !== TOOLS_NOT_LISTED_AGAIN
-                    ? 'error'
-                    : 'connected'
+                  : status.loginRequired
+                    ? 'login required'
+                    : // Tools that may be out of date are still the server's: the note says why, and it is connected
+                      status.error && status.error !== TOOLS_NOT_LISTED_AGAIN
+                      ? 'error'
+                      : 'connected'
                 : 'not connected',
           error: status?.error === 'disabled' ? undefined : status?.error,
+          ...(status?.loginRequired
+            ? { loginRequired: status.loginRequired }
+            : {}),
           // A sign-in under way: its page, and the code to type there when it is a device sign-in
           ...(status?.authorize
             ? {
@@ -7253,7 +7258,7 @@ export class RuntimeController {
         if (previous && previous !== endpoint)
           await revokeAuthorization(this.home, new URL(previous).href);
         if (outcome.kind === 'must_change_password') {
-          clearPluginLoginTokens(this.home, serverKey);
+          forgetAuthorization(this.home, serverKey);
           saveSettingsChange(this.home, (settings) =>
             addHub(settings, endpoint),
           );

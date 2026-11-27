@@ -71,6 +71,8 @@ import {
   McpLoginRequired,
   oauthMcpGrant,
   currentDirectMcpGrant,
+  pluginLoginAccount,
+  clearPluginLoginTokens,
 } from './mcp_auth.js';
 import { openInBrowser } from './open_url.js';
 import {
@@ -145,6 +147,8 @@ export interface McpStatus {
   authorize?: string;
   /** During a device sign-in, the code to type on that page. */
   code?: string;
+  /** When plugin account login expired or returned HTTP 401: the remembered user name to prefill. */
+  loginRequired?: { username: string };
   /** Where its entry is written. */
   scope?: McpScope;
   /** What in its entry may not be what was meant, such as a `${VAR}` that is not set; never a value. */
@@ -172,6 +176,8 @@ function showSignIn(shown: SignInShown, current: McpStatus): void {
 export const SIGN_IN_WAITING = 'waiting for sign-in in the browser';
 /** What a server says when an operation fails because the token lacks required scope. */
 export const REAUTHORIZATION_REQUIRED = 're-authorization required';
+/** What a server says when plugin account sign-in expired or was revoked (HTTP 401). */
+export const PLUGIN_LOGIN_REQUIRED = 'login required';
 /** The headers Circle sends of its own; lowercase, as compared. */
 const OWN_HEADERS = new Set([
   'circle-session-id',
@@ -1579,6 +1585,42 @@ export class McpManager {
     this.reauthServers.set(name, provider.server);
     return true;
   }
+  private isUnauthorized(error: unknown, provider?: McpAuthProvider): boolean {
+    const flagged = provider?.takeUnauthorized() ?? false;
+    return (
+      flagged ||
+      error instanceof McpLoginRequired ||
+      error instanceof UnauthorizedError ||
+      httpStatus(error) === 401
+    );
+  }
+  private recordPluginLoginRequired(
+    connection: McpConnection,
+    resolvedUrl: string | undefined,
+    state: McpStatus,
+  ): boolean {
+    const home = this.services.home;
+    if (
+      !home ||
+      !resolvedUrl ||
+      Object.keys(connection.headers ?? {}).some(credentialHeader)
+    )
+      return false;
+    let server: string;
+    try {
+      server = new URL(resolvedUrl).href;
+    } catch {
+      return false;
+    }
+    const account = pluginLoginAccount(home, server);
+    if (!account?.username) return false;
+    clearPluginLoginTokens(home, server);
+    state.loginRequired = { username: account.username };
+    delete state.authorize;
+    delete state.code;
+    state.error = PLUGIN_LOGIN_REQUIRED;
+    return true;
+  }
   // A server's tools to list again after it said they changed: the wait, the listing under way, and another notice
   private relisting = new Map<
     Connected,
@@ -1928,6 +1970,23 @@ export class McpManager {
                     live.state.error = REAUTHORIZATION_REQUIRED;
                     this.services.onChange?.();
                     throw error;
+                  }
+                  const serverUrl =
+                    live?.url ?? this.serverAuthTarget(connection)?.server;
+                  if (
+                    live &&
+                    this.isUnauthorized(error, live.provider) &&
+                    this.recordPluginLoginRequired(
+                      connection,
+                      serverUrl,
+                      live.state,
+                    )
+                  ) {
+                    this.services.onChange?.();
+                    throw new Error(
+                      `${connection.name} rejected the sign-in (HTTP 401) for ${live.state.loginRequired!.username}. Re-enter your password to reconnect without losing this session.`,
+                      { cause: error },
+                    );
                   }
                   const said =
                     error instanceof Error ? error.message : String(error);
@@ -2341,6 +2400,7 @@ export class McpManager {
         if (client.getProtocolEra() === 'modern') this.listenForChanges(server);
       }
       state.tools = registered.map((tool) => tool.name);
+      delete state.loginRequired;
       this.reauthServers.delete(connection.name);
       return { state, server, tools: registered, said };
     } catch (error) {
@@ -2350,6 +2410,13 @@ export class McpManager {
         this.recordInsufficientScope(connection.name, provider)
       ) {
         state.error = REAUTHORIZATION_REQUIRED;
+      } else if (
+        !signal?.aborted &&
+        provider &&
+        this.isUnauthorized(error, provider) &&
+        this.recordPluginLoginRequired(connection, provider.server, state)
+      ) {
+        // state.loginRequired and state.error updated in place; suppress browser OAuth
       } else if (
         error instanceof UnauthorizedError &&
         provider?.authorizationUrl &&
@@ -2794,16 +2861,25 @@ export class McpManager {
         if (noted()) state.error = '';
       }
       this.services.onServerTools?.(server.name);
-    } catch {
+    } catch (error) {
       if (!current()) return;
       if (state)
-        state.error =
+        if (
           server.provider &&
           this.recordInsufficientScope(server.name, server.provider)
-            ? REAUTHORIZATION_REQUIRED
-            : why === 'changed'
+        ) {
+          state.error = REAUTHORIZATION_REQUIRED;
+        } else if (
+          this.isUnauthorized(error, server.provider) &&
+          this.recordPluginLoginRequired(server.connection, server.url, state)
+        ) {
+          // state.loginRequired updated for password-only re-login
+        } else {
+          state.error =
+            why === 'changed'
               ? TOOLS_NOT_LISTED_AGAIN
               : TOOLS_EXPIRED_NOT_LISTED;
+        }
     }
     // What a tool of the server returned before may not hold for the tools it has now
     this.results.forget(server.name);
@@ -3340,7 +3416,7 @@ export class McpManager {
             (item) => item.name === connection.name,
           );
           // A server that asks for a sign-in waits for it, as at its first connection
-          if (state?.authorize) return undefined;
+          if (state?.authorize || state?.loginRequired) return undefined;
           if (state && index < this.reconnectWaitsMs.length - 1)
             state.error = `the connection ended; reconnecting (${index + 1} of ${this.reconnectWaitsMs.length} tries failed: ${state.error})`;
           this.services.onChange?.();
