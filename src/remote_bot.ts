@@ -5,6 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { makeAttachment, MAX_MEDIA_BYTES, mediaType } from './media.js';
 import { GatewayModel } from './model.js';
 import { providerErrorRecords } from './model_completion.js';
+import { isQuotaFailureText } from './model_error.js';
 import { httpStatus } from './model_guard.js';
 import { isNetworkFailure } from './net.js';
 import { panelQuestion, QUESTION_SCHEMA } from './questions.js';
@@ -177,6 +178,25 @@ export async function remoteCompletion(
   } catch (error) {
     if (error instanceof BotError) throw error;
     const status = httpStatus(error);
+    const records = providerErrorRecords(error);
+    const errMessage =
+      error instanceof Error ? error.message : String(error ?? '');
+    const extraCodes = records.flatMap((row) =>
+      [row.code, row.type].filter((v): v is string => typeof v === 'string'),
+    );
+    const extraMessages = records.flatMap((row) =>
+      [row.message].filter((v): v is string => typeof v === 'string'),
+    );
+    if (
+      status === 402 ||
+      isQuotaFailureText(errMessage, status, extraCodes, extraMessages)
+    )
+      throw new BotError(
+        422,
+        'model_quota_exceeded',
+        'model quota or balance exhausted',
+        'model_quota_exceeded',
+      );
     if (status === 401 || status === 403)
       throw new BotError(
         422,
@@ -185,7 +205,7 @@ export async function remoteCompletion(
         'model_auth_failed',
       );
     if (
-      providerErrorRecords(error).some(
+      records.some(
         (row) => row.code === 'model_not_found' || row.code === 'invalid_model',
       )
     )
@@ -222,6 +242,13 @@ export const MAX_HISTORY_TEXT_BYTES = 256 * 1024;
 export const MAX_REPLY_DELIVERY_CHARS = 64_000;
 const REPLY_CHUNK_CHARS = 60_000;
 const NOTICE_CODE_PATTERN = /^[a-z0-9_]{1,64}$/;
+const ADMIN_RECOVERABLE_NOTICES = new Set([
+  'model_quota_exceeded',
+  'model_auth_failed',
+  'model_id_unavailable',
+  'model_not_found',
+  'model_unreachable',
+]);
 
 export function splitReplyText(text: string): string[] {
   if (text.length <= MAX_REPLY_DELIVERY_CHARS) return [text];
@@ -431,7 +458,18 @@ export class RemoteBot {
     configVersion?: number,
     authoritative = false,
   ): void {
+    const prevVersion = this.#configVersion;
     this.#applyConfig(config, configVersion, authoritative);
+    if (
+      config !== null &&
+      this.#activeConfig?.key &&
+      !this.stopping &&
+      (authoritative ||
+        configVersion === undefined ||
+        configVersion >= prevVersion)
+    ) {
+      this.resumeRecoverableRequests();
+    }
   }
 
   disable(configVersion?: number, authoritative = false): void {
@@ -811,6 +849,309 @@ export class RemoteBot {
     }
   }
 
+  private buildTurnMessages(
+    conversation: string,
+    question?: { id: unknown; request: unknown; call: unknown },
+  ): {
+    messages: Message[];
+    historyAttachments: Array<{ message: Message; files: ChatFile[] }>;
+  } {
+    const rows = this.db
+      .prepare(
+        "SELECT e.id,e.role,e.text,a.files FROM event e LEFT JOIN attachments a ON a.id=e.id WHERE e.conversation=? AND e.role IN ('user','assistant') ORDER BY e.cursor DESC LIMIT 100",
+      )
+      .all(conversation)
+      .reverse();
+    const historyAttachments: Array<{ message: Message; files: ChatFile[] }> =
+      [];
+    const messages: Message[] = rows.map((row) => {
+      const message: Message = {
+        id: String(row.id),
+        role: row.role === 'user' ? 'user' : 'assistant',
+        content: String(row.text),
+      };
+      if (row.files) {
+        const parsed = JSON.parse(String(row.files)) as ChatFile[];
+        if (parsed.length) historyAttachments.push({ message, files: parsed });
+      }
+      return message;
+    });
+    if (question) {
+      const preceding = messages.find((m) => m.id === question.id);
+      const call = JSON.parse(String(question.call)) as ToolCall;
+      if (preceding) {
+        preceding.tool_calls = [call];
+        messages.push({
+          id: randomUUID(),
+          role: 'tool',
+          tool_call_id: call.id,
+          name: 'question',
+          content: '',
+        });
+      }
+    }
+    return { messages, historyAttachments };
+  }
+
+  private nextNoticeRequestKey(
+    conversation: string,
+    baseRequest: string,
+  ): string {
+    const existing = this.db
+      .prepare(
+        "SELECT 1 FROM event WHERE conversation=? AND request=? AND role='notice'",
+      )
+      .get(conversation, baseRequest);
+    if (!existing) return baseRequest;
+    const countRow = this.db
+      .prepare(
+        "SELECT count(*) AS n FROM event WHERE conversation=? AND request LIKE ? AND role='notice'",
+      )
+      .get(conversation, `${baseRequest}:retry:%`) as { n: number };
+    return `${baseRequest}:retry:${countRow.n + 1}`;
+  }
+
+  private startModelTurn(params: {
+    owner: string;
+    conversation: string;
+    request: string;
+    messages: Message[];
+    historyAttachments: Array<{ message: Message; files: ChatFile[] }>;
+    currentFiles?: ChatFile[];
+    route?: ChatRoute;
+  }) {
+    const {
+      owner,
+      conversation,
+      request,
+      messages,
+      historyAttachments,
+      currentFiles,
+      route,
+    } = params;
+    const running: {
+      request: string;
+      abort: AbortController;
+      draft: string;
+      done: Promise<void>;
+      disabled?: boolean;
+    } = {
+      request,
+      abort: new AbortController(),
+      draft: '',
+      done: Promise.resolve(),
+    };
+    this.active.set(conversation, running);
+    const signal = AbortSignal.any([
+      running.abort.signal,
+      AbortSignal.timeout(120000),
+    ]);
+    const memberHome = join(this.home, 'members', ownerHash(owner));
+    let tail = '';
+    let modelInvoked = false;
+    running.done = Promise.all([
+      mkdir(memberHome, { recursive: true, mode: 0o700 }),
+      (async () => {
+        try {
+          const mediaBudget = { media: MAX_MEDIA_BYTES };
+          if (currentFiles !== undefined) {
+            await attachFiles(
+              this.home,
+              owner,
+              currentFiles,
+              messages[messages.length - 1]!,
+              mediaBudget,
+            );
+          }
+          const historyBudget = {
+            media: mediaBudget.media,
+            text: MAX_HISTORY_TEXT_BYTES,
+          };
+          for (const entry of [...historyAttachments].reverse()) {
+            await attachFiles(
+              this.home,
+              owner,
+              entry.files,
+              entry.message,
+              historyBudget,
+              true,
+            );
+          }
+        } catch (error) {
+          if (error instanceof BotError) throw error;
+          throw new BotError(
+            422,
+            'attachment_unavailable',
+            'attachment could not be read',
+            'attachment_unavailable',
+          );
+        }
+      })(),
+    ])
+      .then(() => {
+        const currentConfig = this.#activeConfig;
+        if (running.disabled) {
+          running.abort.abort();
+          running.abort.signal.throwIfAborted();
+        }
+        if (signal.aborted) {
+          if (running.abort.signal.aborted)
+            running.abort.signal.throwIfAborted();
+          throw new BotError(
+            503,
+            'model_unreachable',
+            'model endpoint unreachable or timed out',
+            'model_unreachable',
+          );
+        }
+        if (!currentConfig?.key) {
+          throw new BotError(
+            503,
+            'bot_not_enabled',
+            'bot model is not enabled',
+            'bot_not_enabled',
+          );
+        }
+        modelInvoked = true;
+        return this.complete(
+          memberHome,
+          currentConfig,
+          messages,
+          signal,
+          (delta) => {
+            const accumulated = maskKey(tail + delta, currentConfig.key);
+            // Keep a possible split credential out of live updates as well as final history.
+            let length = 0;
+            for (
+              let i = 1;
+              i <= Math.min(currentConfig.key.length - 1, accumulated.length);
+              i++
+            )
+              if (accumulated.endsWith(currentConfig.key.slice(0, i)))
+                length = i;
+            running.draft += accumulated.slice(0, accumulated.length - length);
+            tail = accumulated.slice(accumulated.length - length);
+          },
+        ).then((reply) => ({ reply, key: currentConfig.key }));
+      })
+      .then(({ reply, key }) => {
+        signal.throwIfAborted();
+        const masked = maskKey(
+          typeof reply === 'string' ? reply : reply.text,
+          key,
+        );
+        const parts = splitReplyText(masked);
+        const promptQuestion = typeof reply === 'string' ? undefined : reply;
+        this.tx(() => {
+          for (const [index, part] of parts.entries()) {
+            this.appendInTx(
+              conversation,
+              index === 0 ? request : `${request}:part:${index + 1}`,
+              'assistant',
+              part,
+              route,
+              [],
+              index === parts.length - 1 ? promptQuestion : undefined,
+            );
+          }
+        });
+      })
+      .catch((error: unknown) => {
+        const notice = running.disabled
+          ? {
+              code: 'bot_disabled_aborted',
+              text: 'bot model was disabled; active reply stopped',
+            }
+          : running.abort.signal.aborted
+            ? { code: 'reply_stopped', text: 'reply stopped' }
+            : error instanceof BotError
+              ? {
+                  code: error.noticeCode ?? error.code,
+                  text: error.message,
+                }
+              : modelInvoked
+                ? {
+                    code: 'reply_interrupted',
+                    text: 'model reply interrupted; outcome unknown',
+                  }
+                : {
+                    code: 'message_not_processed',
+                    text: 'message was not processed; you can resend it',
+                  };
+        const noticeReq = this.nextNoticeRequestKey(conversation, request);
+        this.append(
+          conversation,
+          noticeReq,
+          'notice',
+          notice.text,
+          route,
+          [],
+          undefined,
+          undefined,
+          notice.code,
+        );
+      })
+      .finally(() => {
+        this.active.delete(conversation);
+        this.drainQueue(conversation);
+      });
+    return { request };
+  }
+
+  private resumeRecoverableRequests(): void {
+    const conversations = this.db
+      .prepare('SELECT id, owner FROM conversation')
+      .all() as Array<{ id: string; owner: string }>;
+    for (const row of conversations) {
+      if (this.active.has(row.id)) continue;
+      const lastUser = this.db
+        .prepare(
+          "SELECT id, request, text, cursor FROM event WHERE conversation=? AND role='user' ORDER BY cursor DESC LIMIT 1",
+        )
+        .get(row.id) as
+        | { id: string; request: string; text: string; cursor: number }
+        | undefined;
+      if (!lastUser) continue;
+      const hasAssistant = this.db
+        .prepare(
+          "SELECT 1 FROM event WHERE conversation=? AND role='assistant' AND cursor>? LIMIT 1",
+        )
+        .get(row.id, lastUser.cursor);
+      if (hasAssistant) continue;
+      const latestNotice = this.db
+        .prepare(
+          "SELECT code FROM event WHERE conversation=? AND role='notice' AND cursor>? ORDER BY cursor DESC LIMIT 1",
+        )
+        .get(row.id, lastUser.cursor) as { code: string | null } | undefined;
+      if (
+        !latestNotice?.code ||
+        !ADMIN_RECOVERABLE_NOTICES.has(latestNotice.code)
+      )
+        continue;
+      const { messages, historyAttachments } = this.buildTurnMessages(row.id);
+      if (!messages.length) continue;
+      const routeRow = this.db
+        .prepare(
+          'SELECT d.issuer, d.subject, d.source FROM delivery d JOIN event e ON e.id=d.id WHERE e.conversation=? AND e.request=? LIMIT 1',
+        )
+        .get(row.id, lastUser.request) as
+        | {
+            issuer: string;
+            subject: string | null;
+            source: 'client' | 'channel';
+          }
+        | undefined;
+      this.startModelTurn({
+        owner: row.owner,
+        conversation: row.id,
+        request: lastUser.request,
+        messages,
+        historyAttachments,
+        route: routeRow,
+      });
+    }
+  }
+
   private sendMessage(
     owner: string,
     op: Extract<ChatOperation, { action: 'send' }>,
@@ -933,39 +1274,12 @@ export class RemoteBot {
       });
       return { request: op.request, queued: true };
     }
-    const rows = this.db
-      .prepare(
-        "SELECT e.id,e.role,e.text,a.files FROM event e LEFT JOIN attachments a ON a.id=e.id WHERE e.conversation=? AND e.role IN ('user','assistant') ORDER BY e.cursor DESC LIMIT 100",
-      )
-      .all(conversation)
-      .reverse();
-    const historyAttachments: Array<{ message: Message; files: ChatFile[] }> =
-      [];
-    const messages: Message[] = rows.map((row) => {
-      const message: Message = {
-        id: String(row.id),
-        role: row.role === 'user' ? 'user' : 'assistant',
-        content: String(row.text),
-      };
-      if (row.files) {
-        const parsed = JSON.parse(String(row.files)) as ChatFile[];
-        if (parsed.length) historyAttachments.push({ message, files: parsed });
-      }
-      return message;
-    });
-    if (question) {
-      const preceding = messages.find((m) => m.id === question.id);
-      const call = JSON.parse(String(question.call)) as ToolCall;
-      if (preceding) {
-        preceding.tool_calls = [call];
-        messages.push({
-          id: randomUUID(),
-          role: 'tool',
-          tool_call_id: call.id,
-          name: 'question',
-          content: op.text || 'member attached files',
-        });
-      }
+    const { messages, historyAttachments } = this.buildTurnMessages(
+      conversation,
+      question,
+    );
+    if (question && messages.at(-1)?.role === 'tool') {
+      messages.at(-1)!.content = op.text || 'member attached files';
     }
     this.append(
       conversation,
@@ -978,170 +1292,15 @@ export class RemoteBot {
       question ? String(question.id) : undefined,
     );
     messages.push({ id: op.request, role: 'user', content: op.text });
-    const running: {
-      request: string;
-      abort: AbortController;
-      draft: string;
-      done: Promise<void>;
-      disabled?: boolean;
-    } = {
+    return this.startModelTurn({
+      owner,
+      conversation,
       request: op.request,
-      abort: new AbortController(),
-      draft: '',
-      done: Promise.resolve(),
-    };
-    this.active.set(conversation, running);
-    const signal = AbortSignal.any([
-      running.abort.signal,
-      AbortSignal.timeout(120000),
-    ]);
-    const memberHome = join(this.home, 'members', ownerHash(owner));
-    let tail = '';
-    let modelInvoked = false;
-    running.done = Promise.all([
-      mkdir(memberHome, { recursive: true, mode: 0o700 }),
-      (async () => {
-        try {
-          const mediaBudget = { media: MAX_MEDIA_BYTES };
-          await attachFiles(
-            this.home,
-            owner,
-            op.files ?? [],
-            messages[messages.length - 1]!,
-            mediaBudget,
-          );
-          const historyBudget = {
-            media: mediaBudget.media,
-            text: MAX_HISTORY_TEXT_BYTES,
-          };
-          for (const entry of [...historyAttachments].reverse()) {
-            await attachFiles(
-              this.home,
-              owner,
-              entry.files,
-              entry.message,
-              historyBudget,
-              true,
-            );
-          }
-        } catch (error) {
-          if (error instanceof BotError) throw error;
-          throw new BotError(
-            422,
-            'attachment_unavailable',
-            'attachment could not be read',
-            'attachment_unavailable',
-          );
-        }
-      })(),
-    ])
-      .then(() => {
-        const currentConfig = this.#activeConfig;
-        if (running.disabled) {
-          running.abort.abort();
-          running.abort.signal.throwIfAborted();
-        }
-        if (signal.aborted) {
-          if (running.abort.signal.aborted)
-            running.abort.signal.throwIfAborted();
-          throw new BotError(
-            503,
-            'model_unreachable',
-            'model endpoint unreachable or timed out',
-            'model_unreachable',
-          );
-        }
-        if (!currentConfig?.key) {
-          throw new BotError(
-            503,
-            'bot_not_enabled',
-            'bot model is not enabled',
-            'bot_not_enabled',
-          );
-        }
-        modelInvoked = true;
-        return this.complete(
-          memberHome,
-          currentConfig,
-          messages,
-          signal,
-          (delta) => {
-            const accumulated = maskKey(tail + delta, currentConfig.key);
-            // Keep a possible split credential out of live updates as well as final history.
-            let length = 0;
-            for (
-              let i = 1;
-              i <= Math.min(currentConfig.key.length - 1, accumulated.length);
-              i++
-            )
-              if (accumulated.endsWith(currentConfig.key.slice(0, i)))
-                length = i;
-            running.draft += accumulated.slice(0, accumulated.length - length);
-            tail = accumulated.slice(accumulated.length - length);
-          },
-        ).then((reply) => ({ reply, key: currentConfig.key }));
-      })
-      .then(({ reply, key }) => {
-        signal.throwIfAborted();
-        const masked = maskKey(
-          typeof reply === 'string' ? reply : reply.text,
-          key,
-        );
-        const parts = splitReplyText(masked);
-        const promptQuestion = typeof reply === 'string' ? undefined : reply;
-        this.tx(() => {
-          for (const [index, part] of parts.entries()) {
-            this.appendInTx(
-              conversation,
-              index === 0 ? op.request : `${op.request}:part:${index + 1}`,
-              'assistant',
-              part,
-              route,
-              [],
-              index === parts.length - 1 ? promptQuestion : undefined,
-            );
-          }
-        });
-      })
-      .catch((error: unknown) => {
-        const notice = running.disabled
-          ? {
-              code: 'bot_disabled_aborted',
-              text: 'bot model was disabled; active reply stopped',
-            }
-          : running.abort.signal.aborted
-            ? { code: 'reply_stopped', text: 'reply stopped' }
-            : error instanceof BotError
-              ? {
-                  code: error.noticeCode ?? error.code,
-                  text: error.message,
-                }
-              : modelInvoked
-                ? {
-                    code: 'reply_interrupted',
-                    text: 'model reply interrupted; outcome unknown',
-                  }
-                : {
-                    code: 'message_not_processed',
-                    text: 'message was not processed; you can resend it',
-                  };
-        this.append(
-          conversation,
-          op.request,
-          'notice',
-          notice.text,
-          route,
-          [],
-          undefined,
-          undefined,
-          notice.code,
-        );
-      })
-      .finally(() => {
-        this.active.delete(conversation);
-        this.drainQueue(conversation);
-      });
-    return { request: op.request };
+      messages,
+      historyAttachments,
+      currentFiles: op.files ?? [],
+      route,
+    });
   }
 
   run(

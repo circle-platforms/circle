@@ -3,6 +3,7 @@ import {
   knowledgeCommand,
   structuredMemoryCommand,
 } from './knowledge_commands.js';
+import { botCommand } from './bot_commands.js';
 // The slash commands of the full-screen interface. SessionApp keeps /models, /login, /reload
 // and /editor, which use its own state, and routes every command through runCommand.
 import { randomUUID } from 'node:crypto';
@@ -178,6 +179,7 @@ const BUSY_OK = new Set([
   'themes',
   'agents',
   'mcp',
+  'bot',
   'hooks',
   'copy',
   'export',
@@ -2853,6 +2855,7 @@ const HANDLERS: Record<string, Handler> = {
   session,
   approvals,
   mcp,
+  bot: botCommand,
   extensions,
   hooks,
   trust,

@@ -3350,3 +3350,153 @@ test('T5: multi-turn media replay enforces 20 MiB MAX_MEDIA_BYTES budget across 
     await rm(home, { recursive: true, force: true });
   }
 });
+
+test('402 quota errors emit model_quota_exceeded and configure() resumes only recoverable failures once', async () => {
+  const { createServer } = await import('node:http');
+  const home = await mkdtemp(join(tmpdir(), 'remote-bot-recover-'));
+  let mode: '402' | '401' | 'ok' = '402';
+  const seenPrompts: string[] = [];
+  const server = createServer(async (req, res) => {
+    let raw = '';
+    for await (const chunk of req) raw += chunk;
+    const body = JSON.parse(raw) as {
+      messages?: { role: string; content: string }[];
+    };
+    const lastUser = [...(body.messages ?? [])]
+      .reverse()
+      .find((m) => m.role === 'user');
+    seenPrompts.push(String(lastUser?.content ?? ''));
+    if (mode === '402') {
+      res.writeHead(402, { 'content-type': 'application/json' });
+      res.end(
+        JSON.stringify({
+          error: {
+            message: 'You exceeded your current quota',
+            type: 'insufficient_quota',
+          },
+        }),
+      );
+      return;
+    }
+    if (mode === '401') {
+      res.writeHead(401, { 'content-type': 'application/json' });
+      res.end(
+        JSON.stringify({
+          error: {
+            message: 'Incorrect API key',
+            type: 'invalid_request_error',
+          },
+        }),
+      );
+      return;
+    }
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    for (const delta of [{ content: 'recovered ok' }, {}])
+      res.write(
+        'data: ' +
+          JSON.stringify({
+            choices: [
+              {
+                index: 0,
+                delta,
+                finish_reason: Object.keys(delta).length ? null : 'stop',
+              },
+            ],
+          }) +
+          '\n\n',
+      );
+    res.end('data: [DONE]\n\n');
+  });
+  await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));
+  const port = (server.address() as { port: number }).port;
+  const host = new RemoteBot(home);
+  const endpointConfig: RemoteModel = {
+    name: 'Recoverable',
+    protocol: 'openai',
+    endpoint: `http://127.0.0.1:${port}/v1`,
+    model: 'demo',
+    key: 'secret-key-1',
+  };
+  const waitUntil = async (fn: () => boolean) => {
+    const deadline = Date.now() + 3000;
+    while (!fn()) {
+      if (Date.now() > deadline) throw new Error('timed out waiting');
+      await new Promise<void>((ok) => setImmediate(ok));
+    }
+  };
+  try {
+    const { current } = host.run('member', { action: 'discover' }) as {
+      current: string;
+    };
+    const req1 = randomUUID();
+    host.run(
+      'member',
+      {
+        action: 'send',
+        conversation: current,
+        request: req1,
+        text: 'compile please',
+      },
+      endpointConfig,
+      { source: 'channel', issuer: 'wecom-1', subject: 'user-1' },
+      false,
+      1,
+    );
+    await waitUntil(() => {
+      const hist = host.run('member', {
+        action: 'history',
+        conversation: current,
+        after: 0,
+      }) as { events: { role: string }[]; active: unknown };
+      return !hist.active && hist.events.some((e) => e.role === 'notice');
+    });
+
+    // Repeated failure under updated key writes retry notice without SQLite collision.
+    mode = '401';
+    host.configure({ ...endpointConfig, key: 'secret-key-2' }, 2, true);
+    await waitUntil(() => {
+      const hist = host.run('member', {
+        action: 'history',
+        conversation: current,
+        after: 0,
+      }) as { events: { role: string; code?: string }[]; active: unknown };
+      return (
+        !hist.active && hist.events.some((e) => e.code === 'model_auth_failed')
+      );
+    });
+
+    mode = 'ok';
+    host.configure({ ...endpointConfig, key: 'secret-key-3' }, 3, true);
+    await waitUntil(() => {
+      const hist = host.run('member', {
+        action: 'history',
+        conversation: current,
+        after: 0,
+      }) as { events: { role: string }[]; active: unknown };
+      return !hist.active && hist.events.some((e) => e.role === 'assistant');
+    });
+
+    const hist = host.run('member', {
+      action: 'history',
+      conversation: current,
+      after: 0,
+    }) as {
+      events: { role: string; code?: string; text: string }[];
+    };
+    assert.equal(hist.events.filter((e) => e.role === 'user').length, 1);
+    assert.equal(
+      hist.events.find((e) => e.role === 'assistant')?.text,
+      'recovered ok',
+    );
+    assert.deepEqual(
+      hist.events.filter((e) => e.role === 'notice').map((e) => e.code),
+      ['model_quota_exceeded', 'model_auth_failed'],
+    );
+    assert.ok(seenPrompts.every((p) => p === 'compile please'));
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>((ok) => server.close(() => ok()));
+    await host.close();
+    await rm(home, { recursive: true, force: true });
+  }
+});
