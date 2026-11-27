@@ -917,7 +917,7 @@ const NO_LIMIT = 2_147_483_647;
  * person's mode do. Read-only (`readOnlyHint`, and not also `destructiveHint`): its calls may run side by side, and one
  * cut off after it was sent goes once more. Idempotent (`idempotentHint`): the same, the latter only; and a call that
  * sends files may get an earlier result again while no call that may change what the server holds has reached it.
- * `circle/requiresUserInteraction: true` in its `_meta`: every call asks a person, in every mode.
+ * `circle/requiresUserInteraction: true` in its `_meta` or `annotations`: every call asks a person, in every mode.
  */
 function toolHints(spec: { annotations?: unknown; _meta?: unknown }): {
   readOnly: boolean;
@@ -929,11 +929,56 @@ function toolHints(spec: { annotations?: unknown; _meta?: unknown }): {
     readOnly: hints.readOnlyHint === true && hints.destructiveHint !== true,
     idempotent: hints.idempotentHint === true,
     asksPerson:
-      isRecord(spec._meta) && spec._meta[REQUIRES_USER_INTERACTION] === true,
+      (isRecord(spec._meta) &&
+        spec._meta[REQUIRES_USER_INTERACTION] === true) ||
+      hints[REQUIRES_USER_INTERACTION] === true,
   };
 }
 /** The `_meta` key a server marks a tool with whose every call a person approves. */
 export const REQUIRES_USER_INTERACTION = 'circle/requiresUserInteraction';
+
+/** ListToolsResultSchema strips unknown keys inside ToolAnnotationsSchema; preserve Circle's confirmation hint. */
+const LIST_TOOLS_RESULT_SCHEMA = {
+  '~standard': {
+    version: 1 as const,
+    vendor: 'circle',
+    validate(value: unknown, options?: unknown) {
+      const standard = ListToolsResultSchema['~standard'] as unknown as {
+        validate(
+          value: unknown,
+          options?: unknown,
+        ):
+          | {
+              value: ReturnType<typeof ListToolsResultSchema.parse>;
+              issues?: undefined;
+            }
+          | { issues: readonly unknown[] };
+      };
+      const parsed = standard.validate(value, options);
+      if ('issues' in parsed && parsed.issues) return parsed;
+      const out = parsed.value;
+      const rawTools =
+        isRecord(value) && Array.isArray(value.tools) ? value.tools : [];
+      for (let i = 0; i < out.tools.length; i++) {
+        const raw = rawTools[i];
+        if (
+          isRecord(raw) &&
+          isRecord(raw.annotations) &&
+          raw.annotations[REQUIRES_USER_INTERACTION] === true
+        ) {
+          out.tools[i] = {
+            ...out.tools[i]!,
+            annotations: {
+              ...out.tools[i]!.annotations,
+              [REQUIRES_USER_INTERACTION]: true,
+            } as ServerTool['annotations'],
+          };
+        }
+      }
+      return { value: out };
+    },
+  },
+} as unknown as typeof ListToolsResultSchema;
 /** What a tool's server says of it that Circle acts on. */
 interface ToolMarks {
   readOnly: boolean;
@@ -2728,7 +2773,7 @@ export class McpManager {
         () =>
           client.request(
             { method: 'tools/list', params: cursor ? { cursor } : undefined },
-            ListToolsResultSchema,
+            LIST_TOOLS_RESULT_SCHEMA,
             { signal, timeout: this.timeout },
           ),
         this.listWaitsMs,

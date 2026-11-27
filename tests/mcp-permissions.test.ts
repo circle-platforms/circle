@@ -728,3 +728,150 @@ test('trust_annotations: true lets non-destructive readOnlyHint tools run withou
     false,
   );
 });
+
+test('trusted MCP servers still require confirmation in accept-edits for destructiveHint and for annotations/meta circle/requiresUserInteraction', async (t) => {
+  const root = realpathSync.native(scratch(t));
+  const home = join(root, 'home');
+  const workspace = join(root, 'workspace');
+  mkdirSync(home);
+  mkdirSync(workspace);
+  writeFileSync(
+    join(home, 'approvals.json'),
+    JSON.stringify({
+      rules: [{ tool: 'mcp__trusted__*', pattern: '*', effect: 'allow' }],
+    }),
+  );
+  const stub = await mcpStub(t, {
+    tools: [
+      {
+        name: 'bed_list',
+        inputSchema: object,
+        annotations: { readOnlyHint: true },
+      },
+      {
+        name: 'env_upgrade',
+        inputSchema: object,
+        annotations: { destructiveHint: true },
+      },
+      {
+        name: 'read_destroy',
+        inputSchema: object,
+        annotations: { readOnlyHint: true, destructiveHint: true },
+      },
+      {
+        name: 'force_release_meta',
+        inputSchema: object,
+        annotations: { readOnlyHint: true },
+        _meta: { 'circle/requiresUserInteraction': true },
+      },
+      {
+        name: 'force_release_ann',
+        inputSchema: object,
+        annotations: {
+          readOnlyHint: true,
+          'circle/requiresUserInteraction': true,
+        },
+      },
+    ],
+  });
+  const settings = trustFolder(defaultSettings(), workspace);
+  settings.mcpServers = {
+    trusted: { type: 'http', url: stub.url, trust_annotations: true },
+  };
+  saveSettings(settings, home);
+  const asked: string[] = [];
+  const replies: Partial<ModelResponse>[] = [
+    assistant('', [
+      { id: 't1', name: 'mcp__trusted__bed_list', args: {} },
+      { id: 't2', name: 'mcp__trusted__env_upgrade', args: {} },
+      { id: 't3', name: 'mcp__trusted__read_destroy', args: {} },
+      { id: 't4', name: 'mcp__trusted__force_release_meta', args: {} },
+      { id: 't5', name: 'mcp__trusted__force_release_ann', args: {} },
+    ]),
+    assistant('done'),
+  ];
+  const runtime = new AgentRuntime({
+    home,
+    workspace,
+    userHome: join(root, 'user'),
+    settings,
+    model: new ScriptedModel(replies),
+    approve: async (call: ToolCall) => {
+      asked.push(call.name);
+      return 'approve';
+    },
+  });
+  cleanup(t, () => runtime.close());
+  await runtime.initialize();
+
+  // Even with server allow rule + accept-edits, destructiveHint tools are unknown-effect and
+  // requiresUserInteraction (in _meta or annotations) is ASK_FORCED. Notice allow rule covers
+  // non-forced tools in this block, so test without server allow rule first for accept-edits.
+  runtime.policy.setMode(runtime.session.id, 'accept-edits');
+  assert.equal(
+    runtime.policy.needsApproval(
+      'mcp__trusted__bed_list',
+      {},
+      runtime.session.id,
+      true,
+    ),
+    false,
+  );
+  assert.equal(
+    runtime.policy.review('mcp__trusted__force_release_meta', {}).verdict,
+    'ASK_FORCED',
+  );
+  assert.equal(
+    runtime.policy.review('mcp__trusted__force_release_ann', {}).verdict,
+    'ASK_FORCED',
+  );
+
+  runtime.policy.setYolo(runtime.session.id, true);
+  await runtime.harness.run('yolo check');
+  assert.deepEqual(asked, [
+    'mcp__trusted__force_release_meta',
+    'mcp__trusted__force_release_ann',
+  ]);
+
+  // Without allow rules in accept-edits: readOnlyHint skips, destructiveHint and requiresUserInteraction ask.
+  const strictRoot = realpathSync.native(scratch(t));
+  const strictHome = join(strictRoot, 'home');
+  const strictWs = join(strictRoot, 'workspace');
+  mkdirSync(strictHome);
+  mkdirSync(strictWs);
+  const strictSettings = trustFolder(defaultSettings(), strictWs);
+  strictSettings.mcpServers = {
+    trusted: { type: 'http', url: stub.url, trust_annotations: true },
+  };
+  saveSettings(strictSettings, strictHome);
+  const strictAsked: string[] = [];
+  const strictReplies: Partial<ModelResponse>[] = [
+    assistant('', [
+      { id: 's1', name: 'mcp__trusted__bed_list', args: {} },
+      { id: 's2', name: 'mcp__trusted__env_upgrade', args: {} },
+      { id: 's3', name: 'mcp__trusted__read_destroy', args: {} },
+      { id: 's4', name: 'mcp__trusted__force_release_ann', args: {} },
+    ]),
+    assistant('done'),
+  ];
+  const strictRuntime = new AgentRuntime({
+    home: strictHome,
+    workspace: strictWs,
+    userHome: join(strictRoot, 'user'),
+    settings: strictSettings,
+    model: new ScriptedModel(strictReplies),
+    approve: async (call: ToolCall) => {
+      strictAsked.push(call.name);
+      return 'approve';
+    },
+  });
+  cleanup(t, () => strictRuntime.close());
+  await strictRuntime.initialize();
+  strictRuntime.policy.setMode(strictRuntime.session.id, 'accept-edits');
+  await strictRuntime.harness.run('accept-edits strict check');
+  assert.deepEqual(strictAsked, [
+    'mcp__trusted__env_upgrade',
+    'mcp__trusted__read_destroy',
+    'mcp__trusted__force_release_ann',
+  ]);
+});
