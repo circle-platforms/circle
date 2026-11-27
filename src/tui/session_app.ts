@@ -124,9 +124,15 @@ import { projectDataDir } from '../paths.js';
 import { VERSION } from '../version.js';
 import {
   availableUpdate,
+  runCircleTerminalUpgrade,
   updateCheckEnabled,
   updateNotice,
 } from '../update.js';
+import type {
+  CircleVersionRequirement,
+  TerminalUpgradeResult,
+} from '../circle_version_gate.js';
+import type { SessionMode } from '../approvals.js';
 import { PlanPanel } from '../ink/components/plan_panel.js';
 import { stripAnsi, truncate } from '../ink/string_width.js';
 import { modelScope, sameModel } from '../model_scope.js';
@@ -218,6 +224,11 @@ export class SessionApp {
   private knownModelsStatus?: ConnectionModels['status'];
   private knownModelsDetail = '';
   private runScopeOnly?: boolean;
+  /** Optional override for running terminal upgrades in tests. */
+  upgradeRunner?: (
+    requirement: CircleVersionRequirement,
+  ) => Promise<TerminalUpgradeResult>;
+  private versionHandling = Promise.resolve();
   get runtime(): AgentRuntime | undefined {
     return this.view.runtime;
   }
@@ -1250,6 +1261,74 @@ export class SessionApp {
     const found = await availableUpdate(this.home, VERSION, latest);
     if (found && !this.ended) this.notice(updateNotice(found));
   }
+  private enqueueVersionRequirement(
+    view: SessionView,
+    requirement: CircleVersionRequirement,
+    mode: SessionMode,
+  ): Promise<void> {
+    const task = this.versionHandling.then(() =>
+      this.handleVersionRequirement(view, requirement, mode),
+    );
+    this.versionHandling = task.catch(() => {});
+    return task;
+  }
+  private async handleVersionRequirement(
+    view: SessionView,
+    requirement: CircleVersionRequirement,
+    mode: SessionMode,
+  ): Promise<void> {
+    if (this.ended) return;
+    const runUpgrade = this.upgradeRunner ?? runCircleTerminalUpgrade;
+    if (mode === 'auto') {
+      this.inView(view, () =>
+        this.notice(
+          `Circle ${requirement.currentVersion} is older than minimum version ${requirement.requiredVersion} required by ${requirement.sourceName}. Running \`circle update\` automatically; restart Circle afterwards.`,
+        ),
+      );
+      const outcome = await runUpgrade(requirement);
+      if (!this.ended) this.inView(view, () => this.notice(outcome.message));
+      return;
+    }
+    const controller = new AbortController();
+    const answer = await view.interactions.run(
+      () =>
+        this.inView(view, () =>
+          this.showCard(
+            new QuestionCard([
+              {
+                header: 'Circle update',
+                question: `Circle ${requirement.currentVersion} is older than minimum version ${requirement.requiredVersion} required by ${requirement.sourceName}. Run \`circle update\` now? Restart Circle after upgrading.`,
+                options: [
+                  {
+                    label: 'Update now',
+                    description: `Run circle update (${requirement.currentVersion} -> >= ${requirement.requiredVersion}, restart required)`,
+                  },
+                  {
+                    label: 'Later',
+                    description: 'Keep current version for now',
+                  },
+                ],
+                multiple: false,
+                custom: false,
+              },
+            ]),
+            controller.signal,
+          ),
+        ),
+      controller.signal,
+    );
+    if (this.ended) return;
+    if (answer?.[0]?.includes('Update now')) {
+      const outcome = await runUpgrade(requirement);
+      if (!this.ended) this.inView(view, () => this.notice(outcome.message));
+    } else {
+      this.inView(view, () =>
+        this.notice(
+          `Kept Circle ${requirement.currentVersion} (minimum required: ${requirement.requiredVersion} by ${requirement.sourceName}). Run \`circle update\` and restart when ready.`,
+        ),
+      );
+    }
+  }
   // The project's .circle/settings.json and `--model` over the saved settings, in memory only.
   // Runs once the folder is trusted.
   applyRunSettings(modelOverride?: string): void {
@@ -1427,6 +1506,8 @@ export class SessionApp {
         await openInBrowser(url);
         this.inView(view, () => this.flash('Opened in the browser'));
       },
+      onVersionRequirement: (requirement, mode) =>
+        this.enqueueVersionRequirement(view, requirement, mode),
     });
     view.runtime = runtime;
     if (this.state.storeWait) {
@@ -1622,11 +1703,29 @@ export class SessionApp {
               !event.payload.completion_failure ||
               persisted?.code !== event.payload.completion_failure
             ) {
-              const status = Number(event.payload.status);
+              const rawStatus = event.payload.status;
+              const parsedStatus =
+                typeof rawStatus === 'number'
+                  ? Number.isFinite(rawStatus)
+                    ? rawStatus
+                    : undefined
+                  : typeof rawStatus === 'string' && rawStatus.trim() !== ''
+                    ? Number(rawStatus)
+                    : undefined;
+              const status =
+                parsedStatus !== undefined && Number.isFinite(parsedStatus)
+                  ? parsedStatus
+                  : undefined;
+              const friendly = friendlyModelError(
+                String(event.payload.message),
+                status,
+              );
               this.addNotice(
                 '✖ ' +
-                  friendlyModelError(String(event.payload.message), status) +
-                  ([401, 403].includes(status)
+                  friendly +
+                  (status !== undefined &&
+                  [401, 403].includes(status) &&
+                  !friendly.includes('/login')
                     ? ' · /login to change the key'
                     : ''),
               );

@@ -315,6 +315,13 @@ export const pages: Record<string, string> = {
   'restart to update': '重启以更新',
   'try again': '重试',
   'update to {version}': '更新到 {version}',
+  'Circle update': 'Circle 更新',
+  'Circle {current} is older than {required} required by {source}. Restart Circle after upgrading.':
+    '当前 Circle {current} 低于 {source} 要求的最低版本 {required}，升级后需要重启 Circle。',
+  'Circle {current} is upgrading to meet minimum required {required} ({source}). Restart Circle once ready.':
+    '正在将 Circle {current} 升级至 {source} 要求的最低版本 {required} 以上，准备就绪后需重启 Circle。',
+  'update now': '立即更新',
+  later: '稍后',
   'opened the release page in your browser': '已在浏览器中打开发布页',
   'open release page': '打开发布页',
   'Quit Circle before replacing it.': '替换前先退出 Circle。',

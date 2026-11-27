@@ -36,6 +36,129 @@ export function useUpdate(): {
   };
 }
 
+/** Displays minimum Circle version requirements from Hub/packs and triggers desktop Updater according to mode. */
+export function VersionRequirementBanner() {
+  const { snapshot, runtime } = useRuntime();
+  const { state, act } = useUpdate();
+  const requirement = snapshot.versionRequirement;
+  const active = Boolean(requirement && requirement.status !== 'dismissed');
+  const autoTrigger = Boolean(
+    active &&
+    requirement &&
+    (requirement.mode === 'auto' || requirement.status === 'updating'),
+  );
+  const checkedRef = useRef<string | undefined>(undefined);
+  const downloadedRef = useRef<string | undefined>(undefined);
+  const installedRef = useRef<string | undefined>(undefined);
+  const actRef = useRef(act);
+  actRef.current = act;
+  useEffect(() => {
+    if (!autoTrigger || !requirement || !state) return;
+    if (
+      checkedRef.current !== requirement.requiredVersion &&
+      ['idle', 'current', 'failed'].includes(state.phase)
+    ) {
+      checkedRef.current = requirement.requiredVersion;
+      actRef.current('check');
+      return;
+    }
+    if (
+      state.phase === 'available' &&
+      !state.page &&
+      downloadedRef.current !== state.version
+    ) {
+      downloadedRef.current = state.version;
+      actRef.current('download');
+      return;
+    }
+    if (
+      state.phase === 'ready' &&
+      !state.linux?.sandbox &&
+      installedRef.current !== state.version
+    ) {
+      installedRef.current = state.version;
+      actRef.current('install');
+    }
+  }, [autoTrigger, requirement, state]);
+  if (!active || !requirement) return null;
+  const text =
+    requirement.status === 'updating'
+      ? t(
+          'Circle {current} is upgrading to meet minimum required {required} ({source}). Restart Circle once ready.',
+          {
+            current: requirement.currentVersion,
+            required: requirement.requiredVersion,
+            source: requirement.sourceName,
+          },
+        )
+      : t(
+          'Circle {current} is older than {required} required by {source}. Restart Circle after upgrading.',
+          {
+            current: requirement.currentVersion,
+            required: requirement.requiredVersion,
+            source: requirement.sourceName,
+          },
+        );
+  const meta =
+    state?.phase === 'downloading'
+      ? t('downloading Circle {version} · {percent}%', {
+          version: state.version,
+          percent: percent(state),
+        })
+      : state?.phase === 'ready'
+        ? t('Circle {version} is ready to install', { version: state.version })
+        : state?.phase === 'failed'
+          ? t('update failed: {error}', { error: state.error })
+          : state?.phase === 'installing'
+            ? t('restarting…')
+            : '';
+  return (
+    <div
+      className="version-requirement-banner"
+      role="region"
+      aria-label={t('Circle update')}
+    >
+      <div className="version-requirement-banner-text">
+        <span role="status">{text}</span>
+        {meta && (
+          <span className="version-requirement-banner-meta">{meta}</span>
+        )}
+      </div>
+      <div className="version-requirement-banner-actions">
+        {requirement.status === 'pending' && requirement.mode !== 'auto' && (
+          <>
+            <Button
+              className="primary"
+              onClick={() =>
+                void runtime.request('confirm-version-upgrade', {})
+              }
+            >
+              {t('update now')}
+            </Button>
+            <Button
+              onClick={() =>
+                void runtime.request('dismiss-version-requirement', {})
+              }
+            >
+              {t('later')}
+            </Button>
+          </>
+        )}
+        {state?.phase === 'available' && state.page && (
+          <Button onClick={() => window.open(state.page!, '_blank')}>
+            {t('open release page')}
+          </Button>
+        )}
+        {state?.phase === 'ready' && (
+          <Button className="primary" onClick={() => act('install')}>
+            {t('restart to update')}
+          </Button>
+        )}
+      </div>
+    </div>
+  );
+}
+
 const percent = (state: { received: number; total: number }) =>
   state.total ? Math.floor((state.received * 100) / state.total) : 0;
 

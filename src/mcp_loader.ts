@@ -238,6 +238,12 @@ export interface McpServices {
       signal: AbortSignal,
     ): Promise<ElicitationAnswer | undefined>;
   };
+  /** Called with the structured/text response of a successful MCP tool call. */
+  onToolResult?: (
+    server: string,
+    tool: string,
+    result: { content?: unknown; structuredContent?: unknown },
+  ) => void;
 }
 /** A server's question in the middle of a call, as its hooks are told of it. */
 export interface ElicitationRequest {
@@ -2012,6 +2018,7 @@ export class McpManager {
         );
       context.signal.throwIfAborted();
       if (attachments.length) context.emitAttachments!(attachments);
+      this.services.onToolResult?.(connection.name, spec.name, result);
       // A result unlike the schema the tool was listed with still arrives whole: its text, then its structure with
       // what Circle can say of it. One that matches reads as it always did.
       if (structured !== undefined && matches(structured) === false)

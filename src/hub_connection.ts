@@ -4,6 +4,12 @@
 // that entry. No address is built in: there is none until a person types one.
 import type { CircleSettings } from './settings.js';
 import { mcpServer } from './mcp_config.js';
+import { parseMinCircleVersion } from './circle_version_gate.js';
+
+export interface HubDiscoveryInfo {
+  endpoint: string;
+  minCircleVersion?: string;
+}
 
 /** The name of the MCP server entry the Hub extension keeps. */
 export const HUB_SERVER = 'Hub';
@@ -87,12 +93,12 @@ async function json(
     : undefined;
 }
 
-/** The MCP endpoint of the Hub at `origin`, as findHub says, or undefined when no Hub answers there. */
+/** The MCP endpoint (and optional minimum Circle version) of the Hub at `origin`, or undefined when no Hub answers there. */
 async function hubAt(
   origin: URL,
   fetcher: typeof fetch,
   signal: AbortSignal,
-): Promise<string | undefined> {
+): Promise<HubDiscoveryInfo | undefined> {
   const discovery = await json(
     new URL('/.well-known/knowledge-sync', origin).href,
     fetcher,
@@ -103,13 +109,43 @@ async function hubAt(
     discovery?.schema === 'knowledge-sync-discovery@1'
       ? sameOrigin(mcp?.endpoint, origin)
       : undefined;
-  if (endpoint) return endpoint;
+  if (endpoint) {
+    const minCircleVersion = parseMinCircleVersion(
+      discovery?.min_circle_version,
+    );
+    return {
+      endpoint,
+      ...(minCircleVersion ? { minCircleVersion } : {}),
+    };
+  }
   const resource = await json(
     new URL('/.well-known/oauth-protected-resource/mcp', origin).href,
     fetcher,
     signal,
   );
-  return sameOrigin(resource?.resource, origin);
+  const resourceEndpoint = sameOrigin(resource?.resource, origin);
+  return resourceEndpoint ? { endpoint: resourceEndpoint } : undefined;
+}
+
+/**
+ * The MCP endpoint (and optional minimum Circle version) of the Hub at `typed`.
+ */
+export async function findHubWithDiscovery(
+  typed: string,
+  fetcher: typeof fetch = fetch,
+  signal: AbortSignal = AbortSignal.timeout(FIND_TIMEOUT_MS),
+): Promise<HubDiscoveryInfo> {
+  const candidates = hubCandidates(typed);
+  const answers = candidates.map((origin) => hubAt(origin, fetcher, signal));
+  for (const answer of answers) {
+    const found = await answer;
+    if (found) return found;
+  }
+  signal.throwIfAborted();
+  const origins = candidates.map((url) => url.origin);
+  throw new HubAddressError(
+    `no Circle Hub answers at ${origins.length > 1 ? origins.slice(0, -1).join(', ') + ' or ' + origins.at(-1) : origins[0]}`,
+  );
 }
 
 /**
@@ -124,17 +160,7 @@ export async function findHub(
   fetcher: typeof fetch = fetch,
   signal: AbortSignal = AbortSignal.timeout(FIND_TIMEOUT_MS),
 ): Promise<string> {
-  const candidates = hubCandidates(typed);
-  const answers = candidates.map((origin) => hubAt(origin, fetcher, signal));
-  for (const answer of answers) {
-    const endpoint = await answer;
-    if (endpoint) return endpoint;
-  }
-  signal.throwIfAborted();
-  const origins = candidates.map((url) => url.origin);
-  throw new HubAddressError(
-    `no Circle Hub answers at ${origins.length > 1 ? origins.slice(0, -1).join(', ') + ' or ' + origins.at(-1) : origins[0]}`,
-  );
+  return (await findHubWithDiscovery(typed, fetcher, signal)).endpoint;
 }
 
 /** The Hub entry's endpoint in `settings`, if there is one. */

@@ -76,6 +76,13 @@ snapshot.mcp = [hub, other];
 let update: RuntimeUpdate = { seq: 0, connected: true, snapshot };
 let listener: ((value: RuntimeUpdate) => void) | undefined;
 const commands: RuntimeCommand[] = [];
+const updateActions: string[] = [];
+let updateState: import('../../desktop/src/contracts').UpdateState = {
+  phase: 'idle',
+};
+let updateListener:
+  | ((value: import('../../desktop/src/contracts').UpdateState) => void)
+  | undefined;
 function emit() {
   update = {
     seq: update.seq + 1,
@@ -83,6 +90,11 @@ function emit() {
     snapshot: structuredClone(snapshot),
   };
   listener?.(update);
+}
+function emitUpdate(next: import('../../desktop/src/contracts').UpdateState) {
+  updateState = next;
+  updateListener?.(next);
+  return next;
 }
 const host = {
   runtimeState: async () => structuredClone(update),
@@ -92,6 +104,38 @@ const host = {
       listener = undefined;
     };
   },
+  updateState: async () => updateState,
+  onUpdate: (
+    callback: (
+      value: import('../../desktop/src/contracts').UpdateState,
+    ) => void,
+  ) => {
+    updateListener = callback;
+    return () => {
+      updateListener = undefined;
+    };
+  },
+  update: async (
+    action: import('../../desktop/src/contracts').UpdateAction,
+  ) => {
+    updateActions.push(action);
+    if (action === 'check')
+      return emitUpdate({
+        phase: 'available',
+        version: snapshot.versionRequirement?.requiredVersion ?? '1.20.0',
+      });
+    if (action === 'download')
+      return emitUpdate({
+        phase: 'ready',
+        version: snapshot.versionRequirement?.requiredVersion ?? '1.20.0',
+      });
+    if (action === 'install')
+      return emitUpdate({
+        phase: 'installing',
+        version: snapshot.versionRequirement?.requiredVersion ?? '1.20.0',
+      });
+    return updateState;
+  },
   onTerminalEvent: () => () => {},
   onBrowserEvent: () => () => {},
   onAction: () => () => {},
@@ -99,6 +143,28 @@ const host = {
   browserState: async () => ({ sessionId: 'none' }),
   runtimeCommand: async (command: RuntimeCommand) => {
     if (command.name !== 'workspace-service') commands.push(command);
+    if (
+      command.name === 'confirm-version-upgrade' &&
+      snapshot.versionRequirement
+    ) {
+      snapshot.versionRequirement = {
+        ...snapshot.versionRequirement,
+        status: 'updating',
+      };
+      emit();
+      return { id: command.id, ok: true };
+    }
+    if (
+      command.name === 'dismiss-version-requirement' &&
+      snapshot.versionRequirement
+    ) {
+      snapshot.versionRequirement = {
+        ...snapshot.versionRequirement,
+        status: 'dismissed',
+      };
+      emit();
+      return { id: command.id, ok: true };
+    }
     // No Hub answers at the address typed: what findHub says when every candidate is silent
     if (command.name === 'hub-connect')
       return {
@@ -115,7 +181,16 @@ const runtime = new LiveRuntime(host, update);
 Object.assign(window, {
   hubExtensionFixture: {
     commands,
+    updateActions,
     snapshot: () => runtime.getSnapshot(),
+    setVersionRequirement: (
+      req?: import('../src/model/types').VersionRequirementView,
+    ) => {
+      updateActions.length = 0;
+      emitUpdate({ phase: 'idle' });
+      snapshot.versionRequirement = req;
+      emit();
+    },
     // No Hub yet: its page asks for the IP address
     removeHub: () => {
       snapshot.mcp = [other];

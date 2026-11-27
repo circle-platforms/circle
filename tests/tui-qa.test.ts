@@ -478,6 +478,75 @@ test('a bad model name becomes a short message that points at /models', () => {
   );
 });
 
+test('quota and network failures explain both cause and actionable recovery steps', () => {
+  const quota429 = friendlyModelError(
+    '429 {"error":{"message":"You exceeded your current quota, please check your plan and billing details.","type":"insufficient_quota","code":"insufficient_quota"}}',
+    429,
+  );
+  assert.match(quota429, /Quota or credit balance exhausted/);
+  assert.match(quota429, /\/login/);
+  assert.match(quota429, /\/models/);
+  assert.equal(quota429.includes('{'), false);
+
+  const credit400 = friendlyModelError(
+    '400 {"error":{"type":"invalid_request_error","message":"Your credit balance is too low to access the Anthropic API."}}',
+    400,
+  );
+  assert.match(credit400, /Quota or credit balance exhausted/);
+  assert.match(credit400, /credit balance is too low/);
+
+  const quota402 = friendlyModelError('Payment required for this project', 402);
+  assert.match(quota402, /Quota or credit balance exhausted/);
+
+  const dns = friendlyModelError(
+    'DNS failure on api.example.com: fetch failed; ENOTFOUND: getaddrinfo ENOTFOUND api.example.com',
+  );
+  assert.match(dns, /DNS/);
+  assert.match(dns, /HTTPS_PROXY/);
+  assert.match(dns, /\/login/);
+
+  const refused = friendlyModelError(
+    'connection failure on 127.0.0.1:9999: fetch failed; ECONNREFUSED: connect ECONNREFUSED 127.0.0.1:9999',
+  );
+  assert.match(refused, /Could not connect to model endpoint/);
+  assert.match(refused, /ECONNREFUSED/);
+  assert.match(refused, /HTTPS_PROXY/);
+
+  const timeout = friendlyModelError(
+    'timeout failure on api.example.com: fetch failed; ETIMEDOUT: connect ETIMEDOUT',
+  );
+  assert.match(timeout, /timed out/);
+  assert.match(timeout, /HTTPS_PROXY/);
+
+  const proxy = friendlyModelError(
+    'proxy failure on proxy.example.com: HTTP 407 Proxy Authentication Required',
+    407,
+  );
+  assert.match(proxy, /Proxy failed/);
+  assert.match(proxy, /HTTPS_PROXY/);
+
+  const statuslessKey = friendlyModelError('invalid api key');
+  assert.match(statuslessKey, /API key or authentication rejected/);
+  assert.match(statuslessKey, /invalid api key/);
+  assert.match(statuslessKey, /\/login to change the key$/);
+
+  const auth400 = friendlyModelError(
+    '400 {"error":{"message":"Incorrect API key provided","type":"invalid_request_error","code":"invalid_api_key"}}',
+    400,
+  );
+  assert.match(auth400, /API key or authentication rejected/);
+  assert.match(auth400, /Incorrect API key/);
+  assert.match(auth400, /\/login to change the key$/);
+  assert.equal(auth400.includes('{'), false);
+
+  const authJsonType = friendlyModelError(
+    '{"error":{"type":"authentication_error","message":"invalid x-api-key"}}',
+    Number(undefined),
+  );
+  assert.match(authJsonType, /API key or authentication rejected/);
+  assert.match(authJsonType, /\/login to change the key$/);
+});
+
 test('help text wraps on spaces, code fences name their language, and a narrow footer drops a meter', () => {
   const colours = buildPalette(...DEFAULT_DARK);
   setPalette(colours);

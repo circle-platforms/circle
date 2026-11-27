@@ -592,6 +592,16 @@ export interface WorkbenchSnapshot {
    * dismissed, and only drawn on the new-session home page.
    */
   whatsNew?: WhatsNewNotice;
+  /** Minimum Circle client version required by connected Hub discovery or a task pack. */
+  versionRequirement?: VersionRequirementView;
+}
+export interface VersionRequirementView {
+  currentVersion: string;
+  requiredVersion: string;
+  source: 'hub-discovery' | 'task-pack';
+  sourceName: string;
+  mode: SessionMode;
+  status: 'pending' | 'updating' | 'dismissed';
 }
 export interface CommandResult {
   openSession?: boolean;

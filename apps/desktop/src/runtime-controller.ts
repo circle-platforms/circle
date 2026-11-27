@@ -122,11 +122,16 @@ import {
 import {
   addHub,
   findHub,
+  findHubWithDiscovery,
   HUB_SERVER,
   hubEndpoint,
   keepHubPlaceholders,
   removeHub,
 } from '../../../src/hub_connection.js';
+import {
+  requirementFromDiscovery,
+  type CircleVersionRequirement,
+} from '../../../src/circle_version_gate.js';
 import { revokeAuthorization } from '../../../src/mcp_auth.js';
 import {
   discoverCustomCommands,
@@ -182,7 +187,7 @@ import {
   pendingWhatsNew,
 } from '../../../src/whats_new_state.js';
 import type { WhatsNewNotice } from '../../../src/whats_new.js';
-import { isSessionMode } from '../../../src/approvals.js';
+import { isSessionMode, type SessionMode } from '../../../src/approvals.js';
 import { currentBranch } from '../../../src/git_info.js';
 import { cacheRateLabel, formatCosts } from '../../../src/pricing.js';
 import { TurnStatus } from '../../../src/tui/turn_status.js';
@@ -487,6 +492,13 @@ export interface ControllerOptions {
    */
   emitTerminalTabs?: (conversation: string, rows: LocalTerminalRow[]) => void;
   beforeDelete?: (sessionId: string) => Promise<void>;
+  /** Effective Circle version for compatibility checks; defaults to VERSION. */
+  clientVersion?: string;
+  /** Called when Hub discovery or a pack requires a newer Circle version. */
+  onVersionRequirement?: (
+    requirement: CircleVersionRequirement,
+    mode: SessionMode,
+  ) => void | Promise<void>;
 }
 
 /** A transcript row and what it was made of: the same parts give the same object back. */
@@ -706,6 +718,8 @@ export class RuntimeController {
   private defaultFolder?: { folder: string; stale?: string; at: number };
   /** Upgrade notes still waiting. Cleared when the home page dismisses them. */
   private whatsNew?: WhatsNewNotice;
+  /** Minimum Circle client version reported by Hub discovery or a task pack. */
+  private versionRequirement?: import('../../workbench/src/model/types').VersionRequirementView;
   constructor(readonly options: ControllerOptions) {
     this.home = options.home;
     mkdirSync(this.home, { recursive: true, mode: 0o700 });
@@ -2721,6 +2735,19 @@ export class RuntimeController {
         onExtensionStatus: () => this.publish(),
         // A server that signed in after the start, or went away, shows without waiting for a turn
         onMcpStatus: () => this.publish(),
+        clientVersion: this.options.clientVersion,
+        onVersionRequirement: async (requirement, mode) => {
+          this.versionRequirement = {
+            currentVersion: requirement.currentVersion,
+            requiredVersion: requirement.requiredVersion,
+            source: requirement.source,
+            sourceName: requirement.sourceName,
+            mode,
+            status: mode === 'auto' ? 'updating' : 'pending',
+          };
+          this.publish();
+          await this.options.onVersionRequirement?.(requirement, mode);
+        },
         openUrl: async (url) => {
           this.openRequest = {
             id: randomUUID(),
@@ -3901,6 +3928,9 @@ export class RuntimeController {
       uiPlugins: ['files', 'browser'],
       openUrl: this.openRequest,
       ...(this.whatsNew ? { whatsNew: this.whatsNew } : {}),
+      ...(this.versionRequirement
+        ? { versionRequirement: this.versionRequirement }
+        : {}),
       settings: {
         theme: savedSettings.theme,
         hideThinking: savedSettings.hide_thinking,
@@ -7203,6 +7233,24 @@ export class RuntimeController {
         dismissWhatsNew(this.home);
         this.whatsNew = undefined;
         return {};
+      case 'confirm-version-upgrade':
+        if (this.versionRequirement) {
+          this.versionRequirement = {
+            ...this.versionRequirement,
+            status: 'updating',
+          };
+          this.publish();
+        }
+        return { versionRequirement: this.versionRequirement };
+      case 'dismiss-version-requirement':
+        if (this.versionRequirement) {
+          this.versionRequirement = {
+            ...this.versionRequirement,
+            status: 'dismissed',
+          };
+          this.publish();
+        }
+        return {};
       case 'link-opened':
         // The window opened this link; one that loads later must not open it again.
         if (this.openRequest?.id === text(p.id, 'link', 100))
@@ -7215,7 +7263,10 @@ export class RuntimeController {
           !isFolderTrusted(loadSettings(this.home), runtime.options.workspace)
         )
           throw Error('trust the workspace first');
-        const endpoint = await findHub(text(p.address, 'hub address', 2048));
+        const found = await findHubWithDiscovery(
+          text(p.address, 'hub address', 2048),
+        );
+        const endpoint = found.endpoint;
         const previous = hubEndpoint(loadSettings(this.home));
         // Another Hub's sign-in is not this one's
         if (previous && previous !== endpoint)
@@ -7224,7 +7275,23 @@ export class RuntimeController {
         // The runtime reads its settings again and connects the entry
         await runtime.reloadIntegrations();
         await this.reloadOtherRuntimes(runtime);
-        return { endpoint };
+        const requirement = requirementFromDiscovery(
+          {
+            origin: new URL(endpoint).origin,
+            minCircleVersion: found.minCircleVersion,
+          },
+          runtime.clientVersion,
+        );
+        if (requirement)
+          await runtime.checkClientVersionRequirement(requirement, {
+            force: true,
+          });
+        return {
+          endpoint,
+          ...(requirement && this.versionRequirement
+            ? { versionRequirement: this.versionRequirement }
+            : {}),
+        };
       }
       case 'hub-disconnect': {
         const endpoint = hubEndpoint(loadSettings(this.home));

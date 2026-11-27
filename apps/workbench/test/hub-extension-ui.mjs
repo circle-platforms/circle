@@ -289,6 +289,46 @@ try {
         await page.screenshot({
           path: join(output, `${name}-hub-sign-in.png`),
         });
+        // Version gate banner: manual asks confirmation before triggering Updater; confirming/auto drives Updater through install
+        await page.evaluate(() =>
+          window.hubExtensionFixture.setVersionRequirement({
+            currentVersion: '1.18.1',
+            requiredVersion: '1.20.0',
+            source: 'hub-discovery',
+            sourceName: 'http://192.0.2.10:7420',
+            mode: 'manual',
+            status: 'pending',
+          }),
+        );
+        await page
+          .locator('.version-requirement-banner')
+          .getByText(
+            label(
+              'Circle 1.18.1 is older than 1.20.0 required by http://192.0.2.10:7420. Restart Circle after upgrading.',
+              '当前 Circle 1.18.1 低于 http://192.0.2.10:7420 要求的最低版本 1.20.0，升级后需要重启 Circle。',
+            ),
+            { exact: true },
+          )
+          .waitFor();
+        assert.deepEqual(
+          await page.evaluate(() => window.hubExtensionFixture.updateActions),
+          [],
+        );
+        await page
+          .locator('.version-requirement-banner')
+          .getByRole('button', {
+            name: label('update now', '立即更新'),
+            exact: true,
+          })
+          .click();
+        await page.waitForFunction(
+          () =>
+            JSON.stringify(window.hubExtensionFixture.updateActions) ===
+            JSON.stringify(['check', 'download', 'install']),
+        );
+        await page.evaluate(() =>
+          window.hubExtensionFixture.setVersionRequirement(undefined),
+        );
         assert.deepEqual(errors, []);
         receipts.push(name);
         await page.close();
