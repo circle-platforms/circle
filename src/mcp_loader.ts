@@ -2008,6 +2008,10 @@ export class McpManager {
                     }
                     if (live.provider) {
                       live.state.error = REAUTHORIZATION_REQUIRED;
+                      this.reauthServers.set(
+                        connection.name,
+                        live.provider.server,
+                      );
                       this.services.onChange?.();
                       throw new Error(
                         `${connection.name} rejected the sign-in (HTTP 401): please sign in again (/mcp reconnect ${connection.name}).`,
@@ -2348,9 +2352,8 @@ export class McpManager {
     combined.addEventListener('abort', stop, { once: true });
     // What the server sends back names a header's secret, never its value
     let hide = (text: string): string => text;
-    let filled: Resolved | undefined;
     try {
-      filled = await this.resolved(connection, state, combined);
+      const filled = await this.resolved(connection, state, combined);
       hide = hideFilled(filled.filled);
       provider = await this.authProvider(connection, filled);
       transport = transportFor(
@@ -2459,39 +2462,10 @@ export class McpManager {
       } else if (
         !signal?.aborted &&
         provider &&
-        filled &&
-        error instanceof McpLoginRequired
-      ) {
-        provider.invalidateCredentials('tokens');
-        const fresh = await this.authProvider(connection, filled);
-        if (fresh) {
-          try {
-            await auth(fresh, {
-              serverUrl: new URL(fresh.server),
-              scope: fresh.authorizationScope(),
-              forceReauthorization: true,
-              fetchFn: fresh.authorizedFetch(
-                requestFetch(this.services.sessionId),
-                this.lifetime.signal,
-              ),
-            });
-          } catch {
-            // Expected when auth() populates authorizationUrl via redirectToAuthorization.
-          }
-          if (fresh.authorizationUrl) {
-            this.signIn(connection, fresh, state);
-          } else {
-            state.error = REAUTHORIZATION_REQUIRED;
-          }
-        } else {
-          state.error = REAUTHORIZATION_REQUIRED;
-        }
-      } else if (
-        !signal?.aborted &&
-        provider &&
         this.isUnauthorized(error, provider)
       ) {
         state.error = REAUTHORIZATION_REQUIRED;
+        this.reauthServers.set(connection.name, provider.server);
       } else {
         state.error = hide(failureText(error));
       }
