@@ -4625,6 +4625,26 @@ export class AgentRuntime {
     this.pausedTurns.delete(this.session.id);
     return await this.harness.run();
   }
+  canContinueInterruptedTurn(): boolean {
+    return (
+      !this.closing &&
+      !this.deleting &&
+      !this.busy &&
+      !this.viewOnly &&
+      (!this.usesGatewayModel || isReady(this.options.settings)) &&
+      this.store.canContinueInterrupted(this.session.id)
+    );
+  }
+  async continueInterruptedTurn(): Promise<{ answer: string; usage: Usage }> {
+    this.requireIdleSession();
+    if (
+      !this.canContinueInterruptedTurn() ||
+      !this.store.claimInterruptedContinue(this.session.id)
+    )
+      throw new Error('no interrupted turn to continue');
+    this.pausedTurns.delete(this.session.id);
+    return await this.harness.run();
+  }
   setModel(model: string): void {
     if (this.busy) throw new Error('a turn is running');
     if (!model.trim()) throw new Error('model ID is required');

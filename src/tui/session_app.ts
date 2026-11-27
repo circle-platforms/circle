@@ -1359,7 +1359,9 @@ export class SessionApp {
     }
   }
   async attach(
-    options: Omit<RuntimeOptions, 'approve' | 'question'>,
+    options: Omit<RuntimeOptions, 'approve' | 'question'> & {
+      suppressInterruptedContinue?: boolean;
+    },
   ): Promise<void> {
     this.connecting = true;
     this.runtimeOptions = options;
@@ -1417,6 +1419,11 @@ export class SessionApp {
       );
     runtime.repairRecentTitles();
     this.repaint();
+    if (
+      (options.continue || options.session) &&
+      !options.suppressInterruptedContinue
+    )
+      this.maybeContinueInterruptedTurn(runtime);
   }
   private createRuntime(
     options: Omit<RuntimeOptions, 'approve' | 'question'>,
@@ -1867,6 +1874,7 @@ export class SessionApp {
     const text = 'this session is writable again';
     if (this.state.notices.at(-1) !== text) this.notice(text);
     else this.repaint();
+    this.maybeContinueInterruptedTurn(runtime);
   }
   private async selectRuntime(runtime: AgentRuntime): Promise<void> {
     await runtime.initialize();
@@ -1932,6 +1940,8 @@ export class SessionApp {
         runtime = this.openOccupied(id);
       }
       await this.selectRuntime(runtime);
+      if (id && this.runtime === runtime)
+        this.maybeContinueInterruptedTurn(runtime);
     });
     this.selecting = work.catch(() => {});
     return work;
@@ -4084,14 +4094,19 @@ export class SessionApp {
       );
     }
   }
-  private maybeResumePausedTurn(): boolean {
-    const runtime = this.runtime;
+  private launchAutoRecoveryTurn(
+    runtime: AgentRuntime | undefined,
+    notice: string,
+    canRun: (target: AgentRuntime) => boolean,
+    run: (target: AgentRuntime) => Promise<unknown>,
+  ): boolean {
     if (
       this.ended ||
       this.settingUp ||
       this.connectionBusy() ||
       !runtime ||
-      !runtime.canResumePausedTurn()
+      runtime !== this.runtime ||
+      !canRun(runtime)
     )
       return false;
     let errorReported = false;
@@ -4099,15 +4114,32 @@ export class SessionApp {
       if (event.kind === 'run_error' && !event.tags.subagent)
         errorReported = true;
     });
-    this.notice('Resuming paused turn');
-    void runtime
-      .resumePausedTurn()
+    this.notice(notice);
+    void run(runtime)
       .catch((error) => {
         if (!errorReported && !this.ended && !runtime.isClosing)
           this.fail(error);
       })
       .finally(() => off());
     return true;
+  }
+  private maybeResumePausedTurn(): boolean {
+    return this.launchAutoRecoveryTurn(
+      this.runtime,
+      'Resuming paused turn',
+      (runtime) => runtime.canResumePausedTurn(),
+      (runtime) => runtime.resumePausedTurn(),
+    );
+  }
+  private maybeContinueInterruptedTurn(
+    runtime: AgentRuntime | undefined = this.runtime,
+  ): boolean {
+    return this.launchAutoRecoveryTurn(
+      runtime,
+      'Continuing interrupted turn',
+      (target) => target.canContinueInterruptedTurn(),
+      (target) => target.continueInterruptedTurn(),
+    );
   }
   // The commands that open SessionApp's own lists and dialogs.
   private async ownCommand(name: string, args: string): Promise<void> {
@@ -4744,7 +4776,10 @@ export async function runTui(
   try {
     if (!(await app.initialize(options.init, options.trust))) return 0;
     app.applyRunSettings(options.modelOverride);
-    await app.attach(options);
+    await app.attach({
+      ...options,
+      suppressInterruptedContinue: Boolean(options.prompts?.length),
+    });
     void app.checkForUpdate();
     if (options.pickSession) await app.command('resume', '');
     // The first message starts a turn; the others follow it, one turn each.

@@ -820,6 +820,8 @@ export class RuntimeController {
           this.error = error instanceof Error ? error.message : String(error);
       } finally {
         this.publish();
+        if (!this.closing && !this.error && this.active === runtime)
+          this.maybeContinueInterruptedTurn(runtime);
       }
     });
     this.mutation = ready;
@@ -4840,6 +4842,19 @@ export class RuntimeController {
     this.track(runtime.resumePausedTurn(), runtime);
     return true;
   }
+  private maybeContinueInterruptedTurn(
+    runtime: AgentRuntime | undefined,
+  ): boolean {
+    if (
+      !runtime ||
+      this.closing ||
+      runtime.isClosing ||
+      !runtime.canContinueInterruptedTurn()
+    )
+      return false;
+    this.track(runtime.continueInterruptedTurn(), runtime);
+    return true;
+  }
   private track(
     task: Promise<unknown>,
     runtime = this.active,
@@ -5971,6 +5986,7 @@ export class RuntimeController {
             throw Error('session is closing');
           this.selectRuntime(owner);
           if (previous !== id) await this.dropUnused(previous);
+          this.maybeContinueInterruptedTurn(owner);
         } catch (error) {
           if (!(error instanceof SessionOccupiedError)) throw error;
           const leaving = this.runtimes.get(previous);

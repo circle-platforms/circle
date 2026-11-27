@@ -121,6 +121,10 @@ export function databaseOpenError(error: unknown): Error {
 
 /** How many turns of file changes one session keeps for /rewind, as /undo keeps 40 turns. */
 const REWIND_TURNS = 40;
+export const INTERRUPTED_TOOL_RESULT =
+  'Interrupted before a tool result was saved. The tool is not replayed.';
+export const INTERRUPTED_TURN_MESSAGE =
+  'The previous turn was interrupted before a reply was saved. Continue from the last user message without repeating completed tool calls.';
 
 function openDatabase(
   path: string,
@@ -218,6 +222,9 @@ function openDatabase(
       // it, a held lock exits with "database is locked" again.
       db.exec(
         `CREATE TABLE IF NOT EXISTS open_turns (session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE, head TEXT, started REAL NOT NULL)`,
+      );
+      db.exec(
+        `CREATE TABLE IF NOT EXISTS interrupted_resumes (session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE, head TEXT NOT NULL)`,
       );
       // One turn's recorded file changes, so /rewind still offers them after a restart.
       // The rows leave with the session; only the newest turns are kept (REWIND_TURNS).
@@ -1337,14 +1344,18 @@ export class CheckpointStore {
           tool_call_id: id,
           name,
           status: 'error' as const,
-          content:
-            'Interrupted before a tool result was saved. The tool is not replayed.',
+          content: INTERRUPTED_TOOL_RESULT,
         })),
       );
       this.clearTurn(sessionId);
       return;
     }
-    if (messages.some((message) => message.internal === 'interrupted')) {
+    const lastAssistant = messages.findLastIndex(
+      (message) => message.role === 'assistant',
+    );
+    const tail =
+      lastAssistant >= 0 ? messages.slice(lastAssistant + 1) : messages;
+    if (tail.some((message) => message.internal === 'interrupted')) {
       this.clearTurn(sessionId);
       return;
     }
@@ -1362,13 +1373,55 @@ export class CheckpointStore {
         {
           id: randomUUID(),
           role: 'user',
-          content:
-            'The previous turn was interrupted before a reply was saved. Continue from the last user message if they ask again.',
+          content: INTERRUPTED_TURN_MESSAGE,
           display: 'Interrupted',
           internal: 'interrupted',
         },
       ]);
     this.clearTurn(sessionId);
+  }
+  /** Whether this session currently ends at an unreconciled interrupted turn marker or synthetic interrupted tool error. */
+  canContinueInterrupted(sessionId: string): boolean {
+    const session = this.get(sessionId);
+    if (!session?.head) return false;
+    const resumed = this.db
+      .prepare('SELECT head FROM interrupted_resumes WHERE session_id = ?')
+      .get(sessionId) as { head: string } | undefined;
+    if (resumed?.head === session.head) return false;
+    const messages = this.messages(sessionId);
+    const last = messages.findLast(
+      (message) =>
+        message.internal !== 'job_notice' && message.internal !== 'hook_notice',
+    );
+    if (!last) return false;
+    if (last.internal === 'interrupted') {
+      const lastReal = messages.findLast((message) => !message.internal);
+      return Boolean(
+        lastReal &&
+        ((lastReal.role === 'user' && !lastReal.shell) ||
+          lastReal.role === 'tool'),
+      );
+    }
+    return (
+      last.role === 'tool' &&
+      last.status === 'error' &&
+      last.content === INTERRUPTED_TOOL_RESULT
+    );
+  }
+  /** Mark the current interrupted checkpoint head as claimed once so reopen auto-continue cannot loop. */
+  claimInterruptedContinue(sessionId: string): boolean {
+    return this.writing([sessionId], () => {
+      if (!this.canContinueInterrupted(sessionId)) return false;
+      const session = this.get(sessionId);
+      if (!session?.head) return false;
+      this.db
+        .prepare(
+          `INSERT INTO interrupted_resumes (session_id, head) VALUES (?, ?)
+           ON CONFLICT(session_id) DO UPDATE SET head = excluded.head`,
+        )
+        .run(sessionId, session.head);
+      return true;
+    });
   }
   setSummary(sessionId: string, at: string, summary: string): void {
     const checkpoint = this.checkpoint(at);
