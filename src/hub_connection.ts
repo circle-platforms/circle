@@ -4,6 +4,7 @@
 // that entry. No address is built in: there is none until a person types one.
 import type { CircleSettings } from './settings.js';
 import { mcpServer } from './mcp_config.js';
+import { untrustedCertificateOf } from './tls_trust.js';
 
 /** The name of the MCP server entry the Hub extension keeps. */
 export const HUB_SERVER = 'Hub';
@@ -75,12 +76,18 @@ async function json(
   fetcher: typeof fetch,
   signal: AbortSignal,
 ): Promise<Record<string, unknown> | undefined> {
-  const response = await fetcher(url, {
-    headers: { accept: 'application/json' },
-    redirect: 'error',
-    signal,
-  }).catch(() => undefined);
-  if (!response?.ok) return undefined;
+  let response: Response;
+  try {
+    response = await fetcher(url, {
+      headers: { accept: 'application/json' },
+      redirect: 'error',
+      signal,
+    });
+  } catch (error) {
+    if (untrustedCertificateOf(error)) throw error;
+    return undefined;
+  }
+  if (!response.ok) return undefined;
   const body: unknown = await response.json().catch(() => undefined);
   return body && typeof body === 'object' && !Array.isArray(body)
     ? (body as Record<string, unknown>)
@@ -125,12 +132,22 @@ export async function findHub(
   signal: AbortSignal = AbortSignal.timeout(FIND_TIMEOUT_MS),
 ): Promise<string> {
   const candidates = hubCandidates(typed);
-  const answers = candidates.map((origin) => hubAt(origin, fetcher, signal));
+  const answers = candidates.map((origin) =>
+    hubAt(origin, fetcher, signal).then(
+      (endpoint) => ({ endpoint, error: undefined as unknown }),
+      (error: unknown) => ({ endpoint: undefined, error }),
+    ),
+  );
+  let certError: unknown;
   for (const answer of answers) {
-    const endpoint = await answer;
-    if (endpoint) return endpoint;
+    const result = await answer;
+    if (result.endpoint) return result.endpoint;
+    if (result.error && untrustedCertificateOf(result.error) && !certError) {
+      certError = result.error;
+    }
   }
   signal.throwIfAborted();
+  if (certError) throw certError;
   const origins = candidates.map((url) => url.origin);
   throw new HubAddressError(
     `no Circle Hub answers at ${origins.length > 1 ? origins.slice(0, -1).join(', ') + ' or ' + origins.at(-1) : origins[0]}`,

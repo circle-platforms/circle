@@ -36,6 +36,10 @@ import {
   pollAnswer,
   type SecretRequest,
 } from './secret_prompt.js';
+import {
+  tlsAwareFetch,
+  type UntrustedCertificateChallenge,
+} from './tls_trust.js';
 
 export class ToolError extends Error {}
 export { ExtensionError };
@@ -44,6 +48,10 @@ export interface CommandContext {
   toast(message: string): void;
   append(message: string): void;
   sendUserMessage(message: string): void;
+  confirmCertificate?(
+    challenge: UntrustedCertificateChallenge,
+    signal?: AbortSignal,
+  ): Promise<'once' | 'always' | 'reject'>;
 }
 export interface ExtensionCommand {
   name: string;
@@ -172,6 +180,8 @@ export class ExtensionAPI {
    * again. Pass it to requests and timers, and end loops on it.
    */
   readonly signal: AbortSignal;
+  /** HTTP/HTTPS fetch honoring Circle's trusted TLS certificate store for this home. */
+  readonly tlsFetch: typeof fetch;
   constructor(
     private ext: Extension,
     private reservedTools: Set<string>,
@@ -187,6 +197,7 @@ export class ExtensionAPI {
     );
     this.signal = services?.signal ?? new AbortController().signal;
     this.githubConnection = services?.githubConnection;
+    this.tlsFetch = tlsAwareFetch({ home: services?.home });
   }
   /**
    * Work that goes on after a tool or command returned, such as following something until it

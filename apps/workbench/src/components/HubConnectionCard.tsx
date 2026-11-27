@@ -3,9 +3,13 @@ import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { useRuntime } from '../app/context';
 import { locale, t, tn } from '../i18n';
 import { HUB_SERVER, mcpDisplayStatus } from '../model/remote-bot';
-import type { McpServer } from '../model/types';
+import type { CertificateChallenge, McpServer } from '../model/types';
 import { Badge, Button, Switch } from './common';
-import { HubSignInButtons, HubSignInGuidance } from './HubSignIn';
+import {
+  CertificateTrustPrompt,
+  HubSignInButtons,
+  HubSignInGuidance,
+} from './HubSignIn';
 
 export { HUB_SERVER };
 
@@ -101,6 +105,10 @@ export function HubConnectionCard({
   const [address, setAddress] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [pendingCert, setPendingCert] = useState<{
+    address: string;
+    certificate: CertificateChallenge;
+  } | null>(null);
   const extension = snapshot.extensions.find(
     (item) => item.name === 'hub' && item.scope === 'bundled',
   );
@@ -111,10 +119,14 @@ export function HubConnectionCard({
     !extension.error;
   const row = snapshot.mcp.find((item) => item.name === HUB_SERVER);
   const signIn = row?.signIn;
+  const activeCertificate = row?.certificate ?? pendingCert?.certificate;
   // What finding a Hub said belongs to the address form: once there is a Hub, it is past
   const present = !!row;
   useEffect(() => {
-    if (present) setError('');
+    if (present) {
+      setError('');
+      setPendingCert(null);
+    }
   }, [present]);
   const chip = connectionChip(row);
   async function run(kind: string, payload: Record<string, unknown> = {}) {
@@ -124,6 +136,17 @@ export function HubConnectionCard({
       await runtime.request(kind, payload);
       return true;
     } catch (reason) {
+      const cert =
+        reason && typeof reason === 'object' && 'certificate' in reason
+          ? (reason as { certificate?: CertificateChallenge }).certificate
+          : undefined;
+      if (kind === 'hub-connect' && cert) {
+        setPendingCert({
+          address: String(payload.address ?? address),
+          certificate: cert,
+        });
+        return false;
+      }
       setError(
         hubErrorText(reason instanceof Error ? reason.message : String(reason)),
       );
@@ -134,7 +157,51 @@ export function HubConnectionCard({
   }
   async function connect(event: FormEvent) {
     event.preventDefault();
+    setPendingCert(null);
     if (await run('hub-connect', { address })) setAddress('');
+  }
+  async function trustAndConnect(permanent: boolean) {
+    const cert = activeCertificate;
+    if (!cert) return;
+    if (row?.certificate) {
+      await run('trust-certificate', {
+        host: cert.host,
+        fingerprint: cert.fingerprint,
+        permanent,
+        server: HUB_SERVER,
+      });
+      return;
+    }
+    const targetAddress = pendingCert?.address ?? address;
+    setBusy(true);
+    setError('');
+    try {
+      await runtime.request('trust-certificate', {
+        host: cert.host,
+        fingerprint: cert.fingerprint,
+        permanent,
+        reload: false,
+      });
+      setPendingCert(null);
+      await runtime.request('hub-connect', { address: targetAddress });
+      setAddress('');
+    } catch (reason) {
+      const retryCert =
+        reason && typeof reason === 'object' && 'certificate' in reason
+          ? (reason as { certificate?: CertificateChallenge }).certificate
+          : undefined;
+      if (retryCert) {
+        setPendingCert({ address: targetAddress, certificate: retryCert });
+      } else {
+        setError(
+          hubErrorText(
+            reason instanceof Error ? reason.message : String(reason),
+          ),
+        );
+      }
+    } finally {
+      setBusy(false);
+    }
   }
   return (
     <section
@@ -203,12 +270,29 @@ export function HubConnectionCard({
         {available && signIn && (
           <HubSignInGuidance signIn={signIn} statusClassName="hub-status" />
         )}
-        {available && row?.status === 'error' && !signIn && row.error && (
-          <div className="hub-alert" role="alert">
-            {!row.mcpConnected && <p>{t('The Hub could not be connected.')}</p>}
-            <pre tabIndex={0}>{row.error}</pre>
-          </div>
+        {available && activeCertificate && !signIn && (
+          <CertificateTrustPrompt
+            certificate={activeCertificate}
+            busy={busy}
+            connectAfterTrust={!row && !!pendingCert}
+            onTrust={(permanent) => void trustAndConnect(permanent)}
+            onCancel={
+              !row && pendingCert ? () => setPendingCert(null) : undefined
+            }
+          />
         )}
+        {available &&
+          row?.status === 'error' &&
+          !signIn &&
+          !row.certificate &&
+          row.error && (
+            <div className="hub-alert" role="alert">
+              {!row.mcpConnected && (
+                <p>{t('The Hub could not be connected.')}</p>
+              )}
+              <pre tabIndex={0}>{row.error}</pre>
+            </div>
+          )}
         {error && (
           <p className="hub-message" role="alert">
             {error}

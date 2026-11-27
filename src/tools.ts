@@ -37,6 +37,7 @@ import {
 } from './local_skills.js';
 import { runScript } from './script_runs.js';
 import { discoverServer } from './server_resolution.js';
+import { tlsAwareFetch } from './tls_trust.js';
 import type { CircleSettings } from './settings.js';
 import { GREP_SCHEMA, grepSearch } from './grep_tool.js';
 import { takeScreenshot, type ScreenshotOptions } from './screenshot.js';
@@ -605,11 +606,13 @@ export function buildTools(sandbox: Sandbox, hooks: ToolHooks = {}): Tool[] {
           context.signal,
         );
         try {
+          const fetcher = tlsAwareFetch({ home: localSkills.home });
           // The base the server declares in its discovery document; beside the MCP entry
           // only when it has none. The entry's own scheme is kept, as before discovery.
           const { localToolsBase: toolsBase } = await discoverServer(url, {
             signal: context.signal,
             allowHttp: true,
+            fetcher,
           });
           return JSON.stringify(
             await installPack({
@@ -618,6 +621,7 @@ export function buildTools(sandbox: Sandbox, hooks: ToolHooks = {}): Tool[] {
               toolsBase,
               ref: string(args, 'pack'),
               root,
+              fetcher,
               ...(typeof args.digest === 'string' && args.digest.length > 0
                 ? { digest: args.digest }
                 : {}),

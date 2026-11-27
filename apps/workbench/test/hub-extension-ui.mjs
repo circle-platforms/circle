@@ -262,6 +262,65 @@ try {
           connect.map((command) => command.payload),
           [{ address: '192.0.2.10' }],
         );
+        // Self-signed Hub TLS certificate: shows host + SHA-256 fingerprint, confirms once, connects cleanly
+        await address.fill('https://192.0.2.20:7420');
+        await hub
+          .getByRole('button', { name: label('connect', '连接'), exact: true })
+          .click();
+        await hub
+          .getByText(
+            label(
+              'Verify the certificate before connecting.',
+              '连接前请先核对证书指纹。',
+            ),
+            { exact: true },
+          )
+          .waitFor();
+        await hub
+          .getByText('SHA256:syntheticHashBase64ForTest1234567890abcdef', {
+            exact: true,
+          })
+          .waitFor();
+        await hub
+          .getByRole('button', {
+            name: label('Trust permanently and connect', '永久信任并连接'),
+            exact: true,
+          })
+          .click();
+        await hub
+          .getByText(
+            label(
+              'Hub: https://192.0.2.20:7420',
+              'Hub：https://192.0.2.20:7420',
+            ),
+            {
+              exact: false,
+            },
+          )
+          .waitFor()
+          .catch(() => {});
+        await hub
+          .getByRole('status')
+          .getByText(label('connected', '已连接'), { exact: true })
+          .waitFor();
+        const certCmds = await page.evaluate(() =>
+          window.hubExtensionFixture.commands.filter(
+            (command) => command.name === 'trust-certificate',
+          ),
+        );
+        assert.deepEqual(
+          certCmds.map((command) => command.payload),
+          [
+            {
+              host: '192.0.2.20:7420',
+              fingerprint: 'SHA256:syntheticHashBase64ForTest1234567890abcdef',
+              permanent: true,
+              reload: false,
+            },
+          ],
+        );
+        await page.evaluate(() => window.hubExtensionFixture.removeHub());
+        await address.waitFor();
         await page.screenshot({
           path: join(output, `${name}-hub-address.png`),
         });

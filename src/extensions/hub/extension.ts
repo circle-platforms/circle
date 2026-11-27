@@ -1,5 +1,6 @@
 import type { ExtensionAPI, McpServerState } from '../../extensions.js';
 import { findHub, HUB_SERVER, hubEntryFor } from '../../hub_connection.js';
+import { untrustedCertificateOf } from '../../tls_trust.js';
 // The Hub extension: given a Hub's address, it finds the Hub's MCP endpoint and saves the MCP entry named Hub
 // (src/hub_connection.ts), in the desktop from its page and in the terminal from /hub. The sign-in is the MCP
 // authorization of any server. No Hub address is built in.
@@ -28,14 +29,28 @@ export function register(api: ExtensionAPI) {
         context.append(HUB_HINT);
         return;
       }
-      let endpoint: string;
-      try {
-        endpoint = await findHub(typed);
-      } catch (error) {
-        context.append(
-          `No Circle Hub found at ${typed}: ${error instanceof Error ? error.message : String(error)}`,
-        );
-        return;
+      let endpoint = '';
+      for (;;) {
+        try {
+          endpoint = await findHub(typed, api.tlsFetch);
+          break;
+        } catch (error) {
+          const cert = untrustedCertificateOf(error);
+          if (cert && context.confirmCertificate) {
+            const decision = await context.confirmCertificate(cert, api.signal);
+            if (decision === 'reject') {
+              context.append(
+                `Cancelled Hub connection: untrusted certificate for ${cert.host} (${cert.fingerprint}).`,
+              );
+              return;
+            }
+            continue;
+          }
+          context.append(
+            `No Circle Hub found at ${typed}: ${error instanceof Error ? error.message : String(error)}`,
+          );
+          return;
+        }
       }
       context.append(
         stateLine(

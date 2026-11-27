@@ -129,6 +129,13 @@ import {
 } from '../../../src/hub_connection.js';
 import { revokeAuthorization } from '../../../src/mcp_auth.js';
 import {
+  normalizeTlsHost,
+  tlsAwareFetch,
+  trustCertificate,
+  untrustedCertificateOf,
+  type UntrustedCertificateChallenge,
+} from '../../../src/tls_trust.js';
+import {
   discoverCustomCommands,
   substituteArguments,
 } from '../../../src/commands.js';
@@ -3853,6 +3860,7 @@ export class RuntimeController {
                 },
               }
             : {}),
+          ...(status?.certificate ? { certificate: status.certificate } : {}),
           tools: runtime.mcp.tools
             .filter((tool) => status?.tools.includes(tool.name))
             .map((tool) => ({
@@ -4910,6 +4918,7 @@ export class RuntimeController {
                 total?: unknown;
                 fileName?: unknown;
                 reason?: unknown;
+                certificate?: unknown;
               })
             : undefined;
         const errorDetail =
@@ -4942,6 +4951,12 @@ export class RuntimeController {
             : {}),
           ...(typeof meta?.reason === 'string'
             ? { errorReason: meta.reason }
+            : {}),
+          ...(meta?.certificate && typeof meta.certificate === 'object'
+            ? {
+                errorCertificate:
+                  meta.certificate as UntrustedCertificateChallenge,
+              }
             : {}),
         };
       }
@@ -5411,23 +5426,29 @@ export class RuntimeController {
       const { binding, path, paths, action, file } = command.payload;
       if (typeof binding !== 'string') throw Error('invalid remote file');
       const port = remoteBotPort(this.home, binding);
+      const fetcher = tlsAwareFetch({ home: this.home });
       if (action === 'upload-batch') {
         if (!Array.isArray(paths) || paths.some((p) => typeof p !== 'string'))
           throw Error('invalid remote file');
-        return uploadSelectedBatch(port, paths as string[]);
+        return uploadSelectedBatch(port, paths as string[], fetcher);
       }
       if (typeof path !== 'string') throw Error('invalid remote file');
-      if (action === 'upload') return uploadSelected(port, path);
+      if (action === 'upload') return uploadSelected(port, path, fetcher);
       if (action === 'save')
         return saveRemoteFile(
           port,
           file as import('../../../src/remote_bot_protocol.js').ChatFile,
           path,
+          fetcher,
         );
       throw Error('invalid remote file operation');
     }
     if (command.name === 'remote-bot')
-      return remoteBotRequest(remoteBotPort(this.home), command.payload);
+      return remoteBotRequest(
+        remoteBotPort(this.home),
+        command.payload,
+        tlsAwareFetch({ home: this.home }),
+      );
     if (command.name === 'knowledge') {
       if (command.sessionId && command.sessionId !== this.selectedSessionId)
         throw Error('knowledge-changed');
@@ -7215,7 +7236,29 @@ export class RuntimeController {
           !isFolderTrusted(loadSettings(this.home), runtime.options.workspace)
         )
           throw Error('trust the workspace first');
-        const endpoint = await findHub(text(p.address, 'hub address', 2048));
+        let endpoint: string;
+        try {
+          endpoint = await findHub(
+            text(p.address, 'hub address', 2048),
+            tlsAwareFetch({ home: this.home }),
+          );
+        } catch (error) {
+          const certificate = untrustedCertificateOf(error);
+          if (certificate) {
+            throw Object.assign(
+              new Error(
+                error instanceof Error
+                  ? error.message
+                  : 'TLS certificate is not trusted',
+              ),
+              {
+                code: 'UNTRUSTED_CERTIFICATE',
+                certificate,
+              },
+            );
+          }
+          throw error;
+        }
         const previous = hubEndpoint(loadSettings(this.home));
         // Another Hub's sign-in is not this one's
         if (previous && previous !== endpoint)
@@ -7225,6 +7268,32 @@ export class RuntimeController {
         await runtime.reloadIntegrations();
         await this.reloadOtherRuntimes(runtime);
         return { endpoint };
+      }
+      case 'trust-certificate': {
+        if (
+          !isFolderTrusted(loadSettings(this.home), runtime.options.workspace)
+        )
+          throw Error('trust the workspace first');
+        const host = normalizeTlsHost(text(p.host, 'certificate host', 512));
+        const fingerprint = text(p.fingerprint, 'certificate fingerprint', 256);
+        if (!/^SHA256:[A-Za-z0-9+/=]{16,128}$/.test(fingerprint))
+          throw Error('invalid certificate fingerprint');
+        const permanent = p.permanent === true;
+        const trusted = trustCertificate(
+          this.home,
+          host,
+          fingerprint,
+          permanent,
+        );
+        if (p.reload !== false) {
+          if (typeof p.server === 'string' && p.server.trim()) {
+            await runtime.reloadMcpServer(text(p.server, 'server', 200));
+          } else {
+            await runtime.reloadIntegrations();
+            await this.reloadOtherRuntimes(runtime);
+          }
+        }
+        return trusted;
       }
       case 'hub-disconnect': {
         const endpoint = hubEndpoint(loadSettings(this.home));

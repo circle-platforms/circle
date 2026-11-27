@@ -412,6 +412,18 @@ export interface PromptCommand {
   scope: 'project' | 'user' | 'extension';
   template: string;
 }
+export interface CertificateChallenge {
+  url: string;
+  host: string;
+  fingerprint: string;
+  fingerprint256: string;
+  subject: string;
+  issuer: string;
+  validTo: string;
+  privateHost: boolean;
+  reason: string;
+}
+
 export interface McpServer {
   id: string;
   name: string;
@@ -434,6 +446,8 @@ export interface McpServer {
   error?: string;
   /** A sign-in under way: its page, and the code to type there when it is a device sign-in. */
   signIn?: { url: string; code?: string };
+  /** TLS certificate waiting for confirmation on an internal or unverified HTTPS server. */
+  certificate?: CertificateChallenge;
 }
 export interface RuntimeExtension {
   id: string;

@@ -749,6 +749,9 @@ export class LiveRuntime implements RuntimePort {
           ...(reply.errorReason !== undefined
             ? { errorReason: reply.errorReason }
             : {}),
+          ...(reply.errorCertificate !== undefined
+            ? { certificate: reply.errorCertificate }
+            : {}),
         });
       }
       return reply.data;
@@ -1202,6 +1205,7 @@ export class LiveRuntime implements RuntimePort {
         'remote-bot': 'remote-bot',
         'hub-connect': 'hub-connect',
         'hub-disconnect': 'hub-disconnect',
+        'trust-certificate': 'trust-certificate',
         'discover-models': 'discover-models',
         'launch-options': 'launch-options',
         'trust-workspace': 'trust',
@@ -1240,7 +1244,8 @@ export class LiveRuntime implements RuntimePort {
         sessionId,
         kind !== 'remote-bot' &&
           kind !== 'hub-connect' &&
-          kind !== 'hub-disconnect',
+          kind !== 'hub-disconnect' &&
+          kind !== 'trust-certificate',
       );
     };
     const result = operation();
@@ -1257,6 +1262,7 @@ export class LiveRuntime implements RuntimePort {
         'remote-bot',
         'hub-connect',
         'hub-disconnect',
+        'trust-certificate',
       ].includes(kind)
     )
       void result.catch((error) => this.report(error, sessionId));

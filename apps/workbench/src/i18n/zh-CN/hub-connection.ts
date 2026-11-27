@@ -207,4 +207,14 @@ export const hubConnection: Record<string, string> = {
   'message was not processed; you can resend it':
     '本条消息未被处理，可以重新发送',
   'model reply interrupted; outcome unknown': '模型回复已中断，结果未知',
+  'Verify the certificate before connecting.': '连接前请先核对证书指纹。',
+  'Certificate host': '证书主机',
+  'Certificate subject': '证书主体',
+  'Certificate valid until': '证书有效期至',
+  'Only internal network addresses can be saved permanently; public addresses must be confirmed each time.':
+    '仅内网地址可永久记住，公网地址每次连接都需重新确认。',
+  'Trust permanently and connect': '永久信任并连接',
+  'Trust permanently and reconnect': '永久信任并重连',
+  'Trust once and connect': '仅本次信任并连接',
+  'Trust once': '仅本次信任',
 };

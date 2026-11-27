@@ -1,12 +1,17 @@
 import { desktopHost } from '../host';
 import type { ChatFile } from '../../../../src/remote_bot_protocol';
+import type { CertificateChallenge } from '../model/types';
 import { Link } from 'react-router-dom';
 import { useEffect, useRef, useState } from 'react';
 import { useRuntime } from '../app/context';
 import { useStableCallback } from '../app/stable-callback';
 import { MessageView } from '../components/MessageView';
 import { Button, FileChip } from '../components/common';
-import { HubSignInButtons, HubSignInGuidance } from '../components/HubSignIn';
+import {
+  CertificateTrustPrompt,
+  HubSignInButtons,
+  HubSignInGuidance,
+} from '../components/HubSignIn';
 import { t, useLocale } from '../i18n';
 import {
   HUB_SERVER,
@@ -42,11 +47,15 @@ export function RemoteBotLink() {
 function DisconnectedPanel({
   detail,
   signIn,
+  certificate,
+  onTrustCertificate,
   reconnecting,
   onRetry,
 }: {
   detail?: string;
   signIn?: { url: string; code?: string };
+  certificate?: CertificateChallenge;
+  onTrustCertificate?: (permanent: boolean) => void;
   reconnecting: boolean;
   onRetry: () => void;
 }) {
@@ -62,6 +71,13 @@ function DisconnectedPanel({
             'Check “Allow this client to use my bot” on the Hub confirmation page.',
           )}
         />
+      ) : certificate && onTrustCertificate ? (
+        <CertificateTrustPrompt
+          certificate={certificate}
+          busy={reconnecting}
+          connectAfterTrust={false}
+          onTrust={onTrustCertificate}
+        />
       ) : (
         <>
           <p role="status">{t('Hub is not connected right now.')}</p>
@@ -72,7 +88,9 @@ function DisconnectedPanel({
           </p>
         </>
       )}
-      {detail && !signIn && <p className="muted small">{detail}</p>}
+      {detail && !signIn && !certificate && (
+        <p className="muted small">{detail}</p>
+      )}
       {openError && (
         <p className="muted small" role="alert">
           {openError}
@@ -102,6 +120,7 @@ export function RemoteBotChat() {
       connectionStatus={connection.status}
       connectionError={connection.error}
       signIn={connection.signIn}
+      certificate={connection.certificate}
       hasAuthorizationHeader={connection.hasAuthorizationHeader}
       settingsPath={connection.settingsPath}
       request={runtime.request}
@@ -125,6 +144,7 @@ function Chat({
   connectionStatus,
   connectionError,
   signIn,
+  certificate,
   hasAuthorizationHeader,
   settingsPath,
 }: {
@@ -132,6 +152,7 @@ function Chat({
   connectionStatus: string;
   connectionError?: string;
   signIn?: { url: string; code?: string };
+  certificate?: CertificateChallenge;
   hasAuthorizationHeader?: boolean;
   settingsPath?: string;
   request: ReturnType<typeof useRuntime>['runtime']['request'];
@@ -290,6 +311,27 @@ function Chat({
       <DisconnectedPanel
         detail={connectionError}
         signIn={signIn}
+        certificate={certificate}
+        onTrustCertificate={
+          certificate
+            ? (permanent) => {
+                setReconnecting(true);
+                void Promise.resolve(
+                  request('trust-certificate', {
+                    host: certificate.host,
+                    fingerprint: certificate.fingerprint,
+                    permanent,
+                    server: HUB_SERVER,
+                  }),
+                )
+                  .catch(() => {})
+                  .finally(() => {
+                    setReconnecting(false);
+                    setEpoch((n) => n + 1);
+                  });
+              }
+            : undefined
+        }
         reconnecting={reconnecting}
         onRetry={() => {
           setReconnecting(true);
