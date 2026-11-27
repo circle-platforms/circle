@@ -931,6 +931,7 @@ export class TerminalSessions {
         this.onceSecrets.delete(this.onceSecrets.keys().next().value!);
     }
     const target: TerminalTarget = {
+      ...(profile?.name ? { profile: profile.name } : {}),
       transport,
       host: explicit.host,
       port: explicit.port,
@@ -961,9 +962,27 @@ export class TerminalSessions {
     // and a login stopped by a host key gets the password again with the person's answer
     const outcome: ConnectOutcome = resumed
       ? { transport: resumed }
-      : await this.options.connectors[transport](target, env).finally(() => {
-          if (once) this.onceSecrets.delete(once);
-        });
+      : await this.options.connectors[transport](target, env)
+          .catch((error: unknown) => {
+            if (signal.aborted) throw error;
+            const message =
+              error instanceof Error ? error.message : String(error);
+            if (
+              profile &&
+              (!message.includes(profile.name) ||
+                !message.includes(explicit.target))
+            ) {
+              const parts = [
+                !message.includes(profile.name) ? profile.name : '',
+                !message.includes(explicit.target) ? explicit.target : '',
+              ].filter(Boolean);
+              throw Error(`${parts.join(' ')}: ${message}`, { cause: error });
+            }
+            throw error;
+          })
+          .finally(() => {
+            if (once) this.onceSecrets.delete(once);
+          });
     if ('hostkey' in outcome) {
       const token = randomUUID();
       const challenge: TerminalApproval = {
