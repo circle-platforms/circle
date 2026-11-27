@@ -205,6 +205,78 @@ test('a sent line that can wipe the device asks every time, naming only the word
   assert.equal(review.reason.includes('erase flash'), false);
 });
 
+test('11-1 / S11-8 extension: device-specific destructive words prompt every time in manual mode without modifying generic list', async (t) => {
+  const { GENERIC_DESTRUCTIVE_WORDS } =
+    await import('../src/terminal/tools.js');
+  assert.equal(GENERIC_DESTRUCTIVE_WORDS.includes('zeroize nvram'), false);
+  const root = scratch(t);
+  const reached: string[] = [];
+  const port: TerminalPort = {
+    async request(_session, action, args) {
+      if (action === 'send') reached.push(String(args.text));
+      return {
+        text: `${action} done`,
+        host: 'sw1.lan:22',
+        session: 't1',
+      };
+    },
+  };
+  const customProfile: TerminalProfile = {
+    ...profiles[0]!,
+    destructiveWords: ['zeroize nvram'],
+  };
+  const asked: Array<{ deletes: unknown; text: unknown }> = [];
+  const model = new ScriptedModel([
+    step('c0', 'terminal_connect', { profile: 'lab' }),
+    step('s1', 'terminal_send', {
+      session: 't1',
+      text: 'show clock',
+      enter: true,
+    }),
+    step('s2', 'terminal_send', {
+      session: 't1',
+      text: 'zeroize nvram',
+      enter: true,
+    }),
+    step('s3', 'terminal_send', {
+      session: 't1',
+      text: 'zeroize nvram',
+      enter: true,
+    }),
+    step('s4', 'terminal_send', {
+      session: 't1',
+      text: 'purge running-config',
+      enter: true,
+    }),
+    { message: { id: 'done', role: 'assistant', content: 'done' } },
+  ]);
+  const runtime = new AgentRuntime({
+    workspace: root,
+    home: root,
+    settings: trustFolder(defaultSettings(), root),
+    model,
+    extraTools: terminalTools(port, {
+      profiles: () => [customProfile],
+      destructiveWords: ({ host }) =>
+        host === 'sw1.lan:22' ? ['purge running-config'] : [],
+    }),
+    approve: async (call) => {
+      asked.push({ deletes: call.args.deletes, text: call.args.text });
+      return call.args.deletes ? 'approve' : 'always';
+    },
+  });
+  cleanup(t, () => runtime.close());
+  runtime.setMode('manual');
+  await runtime.harness.run('run device-specific clear commands');
+  assert.deepEqual(asked, [
+    { deletes: undefined, text: undefined }, // terminal_connect -> answered 'always'
+    { deletes: 'zeroize nvram', text: 'zeroize nvram' },
+    { deletes: 'zeroize nvram', text: 'zeroize nvram' },
+    { deletes: 'purge running-config', text: 'purge running-config' },
+  ]);
+  assert.equal(reached.length, 4);
+});
+
 test('an unknown host key goes to the person with a token that never reaches the model', async (t) => {
   const root = scratch(t);
   const requests: Record<string, unknown>[] = [];

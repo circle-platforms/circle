@@ -165,6 +165,16 @@ export interface TerminalToolOptions {
   profiles?: () => TerminalProfile[];
   /** The person's terminal tabs, as `local:<id>` sessions beside the devices. */
   tabs?: TerminalTabFacts;
+  /**
+   * Optional device-specific destructive commands supplied from environment metadata.
+   * Circle's built-in list stays generic; device-specific clear/reset phrases arrive here.
+   */
+  destructiveWords?:
+    | readonly string[]
+    | ((target: {
+        host: string;
+        profile?: string;
+      }) => readonly string[] | undefined);
 }
 
 // What the tools say of the person's terminal tabs, where the host has them.
@@ -201,9 +211,19 @@ const DESTRUCTIVE_WORDS = [
   'reset',
 ];
 
-function destructiveWord(text: string): string {
+/** Read-only view of Circle's generic device destructive word list. */
+export const GENERIC_DESTRUCTIVE_WORDS: readonly string[] = DESTRUCTIVE_WORDS;
+
+function destructiveWord(text: string, extra: readonly string[] = []): string {
   const lower = text.toLowerCase();
   for (const word of DESTRUCTIVE_WORDS) if (standsIn(lower, word)) return word;
+  if (!extra.length) return '';
+  const normalized = lower.replace(/\s+/g, ' ');
+  for (const entry of extra) {
+    const clean = entry.trim().replace(/\s+/g, ' ');
+    if (!clean) continue;
+    if (standsIn(normalized, clean.toLowerCase())) return clean;
+  }
   return '';
 }
 
@@ -215,17 +235,55 @@ export function terminalTools(
   port: TerminalPort,
   options: TerminalToolOptions = {},
 ): Tool[] {
-  const { confirm, profiles = () => [], tabs } = options;
+  const { confirm, profiles = () => [], tabs, destructiveWords } = options;
   // Each conversation's devices: the host of every session the model has seen, and the
   // last one, kept from each result like the browser keeps the site of its page
   const hosts = new Map<string, Map<string, string>>();
-  const remember = (sessionId: string, result: TerminalResult) => {
+  const sessionProfiles = new Map<string, Map<string, string>>();
+  const remember = (
+    sessionId: string,
+    result: TerminalResult,
+    profileName?: string,
+  ) => {
     if (typeof result.host !== 'string' || !result.host) return;
     let own = hosts.get(sessionId);
     if (!own) hosts.set(sessionId, (own = new Map()));
-    if (typeof result.session === 'string' && result.session)
+    if (typeof result.session === 'string' && result.session) {
       own.set(result.session, result.host);
+      if (profileName) {
+        let names = sessionProfiles.get(sessionId);
+        if (!names) sessionProfiles.set(sessionId, (names = new Map()));
+        names.set(result.session, profileName);
+      }
+    }
     own.set('*', result.host);
+  };
+  const extraDestructiveWords = (
+    host: string,
+    sessionId: string,
+    sessionName: unknown,
+  ): string[] => {
+    const remembered =
+      typeof sessionName === 'string'
+        ? sessionProfiles.get(sessionId)?.get(sessionName)
+        : undefined;
+    const matchedProfile = remembered
+      ? profiles().find(
+          (one) => one.name.toLowerCase() === remembered.toLowerCase(),
+        )
+      : host
+        ? profiles().find((one) => profileTarget(one) === host)
+        : undefined;
+    const fromProfile = matchedProfile?.destructiveWords ?? [];
+    const fromOption =
+      typeof destructiveWords === 'function'
+        ? (destructiveWords({
+            host,
+            ...(matchedProfile?.name ? { profile: matchedProfile.name } : {}),
+          }) ?? [])
+        : (destructiveWords ?? []);
+    if (!fromProfile.length && !fromOption.length) return [];
+    return [...fromProfile, ...fromOption];
   };
   /** The device an action acts on, for its approval, known before anything runs. */
   const hostFor = (
@@ -315,7 +373,13 @@ export function terminalTools(
         context.signal,
       );
     }
-    remember(context.sessionId, result);
+    remember(
+      context.sessionId,
+      result,
+      action === 'connect' && typeof args.profile === 'string' && args.profile
+        ? args.profile
+        : undefined,
+    );
     return result;
   };
   const tool = (
@@ -344,7 +408,12 @@ export function terminalTools(
             // What the line can destroy on the device, from the text as it will run
             // (secrets already expanded); only the matched word is ever named
             const removes =
-              action === 'send' ? destructiveWord(String(args.text ?? '')) : '';
+              action === 'send'
+                ? destructiveWord(
+                    String(args.text ?? ''),
+                    extraDestructiveWords(host, sessionId, args.session),
+                  )
+                : '';
             return host || removes
               ? {
                   ...(host ? { host } : {}),
