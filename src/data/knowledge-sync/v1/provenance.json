@@ -61,7 +61,7 @@
     {
       "source": "contracts/generated/schemas/personal-sync-object.v1.schema.json",
       "path": "src/data/knowledge-sync/v1/personal-sync-object.v1.schema.json",
-      "sha256": "48f73a55099ba808e5e8407345fef2b49832a5af97210d13eff6c04f6f5dda43"
+      "sha256": "0de19d343089f2ce3de95b08d0ee77efa126b493326442c5fee5372b66633af2"
     },
     {
       "source": "contracts/generated/schemas/personal-sync-receipt.v1.schema.json",
@@ -151,7 +151,7 @@
     {
       "source": "contracts/generated/schemas/knowledge-sync-discovery.v1.schema.json",
       "path": "src/data/knowledge-sync/v1/knowledge-sync-discovery.v1.schema.json",
-      "sha256": "bda47282900598cc4f5fc71a2b110726afbdd04254f0785f9960420830a76da3"
+      "sha256": "717f120d1a48fdcc3022863d583899fdebec868bc0c75c1c40a3e275f742d1fb"
     },
     {
       "source": "contracts/test-fixtures/sync/v1-capabilities/README.md",

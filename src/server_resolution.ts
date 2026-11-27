@@ -1,5 +1,6 @@
 import { parseStrictJson } from './knowledge/strict-json.js';
 import { validateAnswer } from './knowledge/protocol.js';
+import { parseMinCircleVersion } from './circle_version_gate.js';
 
 export const SYNC_V1_TEMPLATE_PREFIX = '/api/sync/v1';
 export const DISCOVERY_PATH = '/.well-known/knowledge-sync';
@@ -22,6 +23,7 @@ export interface ServerDiscovery {
   capabilities: readonly string[];
   localToolsBase: string;
   mcp: Readonly<Record<string, McpToolUse>>;
+  minCircleVersion?: string;
   authorization?: ProtectedResourceMetadata;
 }
 export class DiscoveryError extends Error {
@@ -102,6 +104,7 @@ export function parseDiscovery(
       versions: { version: string; base_url: string; capabilities: string[] }[];
     };
     local_tools: { base_url: string };
+    min_circle_version?: unknown;
     mcp?: { endpoint: string; capabilities: Record<string, McpToolUse> };
     authorization?: {
       resource: string;
@@ -145,6 +148,7 @@ export function parseDiscovery(
     doc.authorization?.bearer_methods_supported ??
     doc.authorization?.bearerMethodsSupported ??
     null;
+  const minCircleVersion = parseMinCircleVersion(doc.min_circle_version);
   return Object.freeze({
     source: 'document',
     origin,
@@ -152,6 +156,7 @@ export function parseDiscovery(
     capabilities: Object.freeze([...v1.capabilities]),
     localToolsBase: sameOrigin(doc.local_tools.base_url),
     mcp: Object.freeze(mcp),
+    ...(minCircleVersion ? { minCircleVersion } : {}),
     ...(doc.authorization
       ? {
           authorization: Object.freeze({

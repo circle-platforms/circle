@@ -30,7 +30,10 @@ import {
 } from '../server_resolution.js';
 
 /** Reuses the selected MCP grant; a rejected Bearer gets at most one shared refresh, never a login. */
-export function mcpSyncHttp(port: McpBearerConnection): SyncHttp {
+export function mcpSyncHttp(
+  port: McpBearerConnection,
+  onDiscovery?: (discovery: ServerDiscovery) => void,
+): SyncHttp {
   const fetcher: typeof fetch = async (input, init) => {
     try {
       port.assertActive();
@@ -94,7 +97,11 @@ export function mcpSyncHttp(port: McpBearerConnection): SyncHttp {
       }
     },
     fetcher,
-    (signal) => discoverServer(port.server, { signal }),
+    async (signal) => {
+      const resolved = await discoverServer(port.server, { signal });
+      onDiscovery?.(resolved);
+      return resolved;
+    },
   );
 }
 export interface KnowledgeConnectionStatus {
@@ -122,6 +129,7 @@ export class KnowledgeConnection {
     private readonly changed: (
       authorizationChanged?: boolean,
     ) => void = () => {},
+    private readonly onDiscovery?: (discovery: ServerDiscovery) => void,
   ) {}
   status(): KnowledgeConnectionStatus {
     return {
@@ -225,7 +233,10 @@ export class KnowledgeConnection {
         throw new McpLoginRequired();
     };
     this.selected = { name, port };
-    this.http = mcpSyncHttp({ ...port, assertActive: assertCurrent });
+    this.http = mcpSyncHttp(
+      { ...port, assertActive: assertCurrent },
+      this.onDiscovery,
+    );
     this.client = new KnowledgeSync(this.home, this.http, {
       binding: port.binding,
       onStatus: () => this.changed(),

@@ -31,6 +31,7 @@ import {
   WorkspaceSection,
 } from './SettingsSections';
 import { SettingsLayout } from './SettingsLayout';
+import { VersionRequirementBanner } from './Update';
 
 type Open = (dialog: DialogId, selection?: string) => void;
 
@@ -148,6 +149,7 @@ export function SettingsDialog({
         active={active}
         onSelect={(id) => onSelect(id as SettingsSectionId)}
       >
+        <VersionRequirementBanner />
         <Section
           key={active}
           id={active}

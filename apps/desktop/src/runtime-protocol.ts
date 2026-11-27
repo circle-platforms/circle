@@ -74,6 +74,8 @@ export type RuntimeCommandName =
   | 'remove-secret'
   | 'create-skill'
   | 'dismiss-whats-new'
+  | 'confirm-version-upgrade'
+  | 'dismiss-version-requirement'
   | 'link-opened'
   | 'remote-bot-native-file'
   | 'remote-bot'
@@ -209,6 +211,8 @@ export const runtimeCommands = new Set<RuntimeCommandName>([
   'remove-secret',
   'create-skill',
   'dismiss-whats-new',
+  'confirm-version-upgrade',
+  'dismiss-version-requirement',
   'link-opened',
   'remote-bot-native-file',
   'remote-bot',

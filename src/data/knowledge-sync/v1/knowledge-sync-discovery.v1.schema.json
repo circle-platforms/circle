@@ -97,6 +97,11 @@
       ],
       "additionalProperties": false
     },
+    "min_circle_version": {
+      "description": "minimum Circle client version required by this Hub (MAJOR.MINOR.PATCH, no ranges); absent when unconfigured",
+      "type": "string",
+      "pattern": "^(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)$"
+    },
     "mcp": {
       "type": "object",
       "properties": {

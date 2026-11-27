@@ -485,3 +485,63 @@ export async function reportInstalled(
   );
   out.write(`Remove one when nothing is running from it: ${command}\n`);
 }
+
+export async function runCircleTerminalUpgrade(
+  req: {
+    currentVersion: string;
+    requiredVersion: string;
+    sourceName: string;
+  },
+  options: {
+    update?: (args: string[], out: UpdateOutput) => Promise<number>;
+  } = {},
+): Promise<{
+  status: 'upgraded' | 'unmanaged' | 'failed';
+  message: string;
+  restartRequired: boolean;
+}> {
+  const lines: string[] = [];
+  const out: UpdateOutput = {
+    write: (text: string) => {
+      lines.push(text.trimEnd());
+    },
+    isTTY: false,
+  };
+  const runUpdate =
+    options.update ??
+    ((args: string[], output: UpdateOutput) =>
+      updateInstalled(args, undefined, { out: output }));
+  try {
+    const code = await runUpdate([], out);
+    if (code === 0) {
+      return {
+        status: 'upgraded',
+        restartRequired: true,
+        message: `Circle updated (was ${req.currentVersion}, required >= ${req.requiredVersion}). Restart Circle to run the new version.`,
+      };
+    }
+    const detail = lines.filter(Boolean).slice(-2).join(' · ');
+    return {
+      status: 'failed',
+      restartRequired: false,
+      message: `Circle upgrade failed (current ${req.currentVersion}, required ${req.requiredVersion}; exit ${code}${detail ? `: ${detail}` : ''}).`,
+    };
+  } catch (error) {
+    const said = error instanceof Error ? error.message : String(error);
+    if (
+      said.includes('installer-managed installation') ||
+      said.includes('not the active installed version')
+    ) {
+      return {
+        status: 'unmanaged',
+        restartRequired: true,
+        message: `Circle ${req.currentVersion} is below minimum required ${req.requiredVersion} (${req.sourceName}). Automatic \`circle update\` only runs in an installer-managed install (${said}); upgrade this copy and restart Circle.`,
+      };
+    }
+    return {
+      status: 'failed',
+      restartRequired: false,
+      message: `Circle upgrade failed (current ${req.currentVersion}, required ${req.requiredVersion}): ${said}`,
+    };
+  }
+}

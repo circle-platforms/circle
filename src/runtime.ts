@@ -1,5 +1,12 @@
 import { prepareKnowledgeShare } from './knowledge/sharing.js';
 import {
+  requirementFromDiscovery,
+  requirementFromTaskPacksResult,
+  type CircleVersionRequirement,
+} from './circle_version_gate.js';
+import { VERSION } from './version.js';
+import { compareVersions } from './version.js';
+import {
   deferredKnowledgeTool,
   knowledgeToolsWanted,
 } from './knowledge/tools.js';
@@ -335,6 +342,13 @@ export interface RuntimeOptions {
   onStoreBusy?: () => void;
   /** Opens a link an extension asked for (api.openUrl); the URL is already checked. */
   openUrl?: (url: string) => Promise<void>;
+  /** Effective Circle version for compatibility checks; defaults to VERSION. */
+  clientVersion?: string;
+  /** Called when Hub discovery or a pack declares a minimum Circle version newer than current. */
+  onVersionRequirement?: (
+    requirement: CircleVersionRequirement,
+    mode: SessionMode,
+  ) => void | Promise<void>;
   /** External session resources must be gone before history and ownership are removed. */
   beforeDelete?: () => Promise<void>;
   /** How `screenshot` takes the screen: tests give their own runner; false leaves it out.
@@ -995,6 +1009,15 @@ export class AgentRuntime {
         this.scheduleToolRefresh();
         this.options.onMcpStatus?.();
       },
+      onToolResult: (server, _tool, result) => {
+        if (this.closing) return;
+        const req = requirementFromTaskPacksResult(
+          result,
+          server,
+          this.clientVersion,
+        );
+        if (req) void this.checkClientVersionRequirement(req);
+      },
     });
     // MCP servers written in the list format before this one move into mcpServers once, the file kept beside
     try {
@@ -1033,6 +1056,11 @@ export class AgentRuntime {
           this.bus.emit('info', {
             payload: { knowledge_sync: this.knowledge.status().condition },
           });
+      },
+      (discovery) => {
+        if (this.closing) return;
+        const req = requirementFromDiscovery(discovery, this.clientVersion);
+        if (req) void this.checkClientVersionRequirement(req);
       },
     );
     this.policy.declareAlwaysAsk((tool) => this.mcp.asksPerson(tool));
@@ -2530,6 +2558,9 @@ export class AgentRuntime {
       },
       openUrl: this.options.openUrl,
       saveMcpServer: (name, entry) => this.saveMcpServer(name, entry),
+      clientVersion: this.clientVersion,
+      reportVersionRequirement: (req) =>
+        this.checkClientVersionRequirement(req, { force: true }),
       settings: this.options.settings.extensions,
       reservedTools: new Set([...BUILTIN_TOOL_NAMES, ...reservedTools]),
       reservedCommands: new Set([
@@ -4155,6 +4186,38 @@ export class AgentRuntime {
     );
     this.describeSubagents(this.harness.tools);
     this.refreshSystemPrompt();
+  }
+  private activeVersionRequirement?: CircleVersionRequirement;
+  private promptedRequiredVersion?: string;
+  get clientVersion(): string {
+    return this.options.clientVersion ?? VERSION;
+  }
+  get versionRequirement(): CircleVersionRequirement | undefined {
+    return this.activeVersionRequirement;
+  }
+  async checkClientVersionRequirement(
+    requirement: CircleVersionRequirement | undefined,
+    { force = false }: { force?: boolean } = {},
+  ): Promise<void> {
+    if (!requirement || this.closing) return;
+    if (
+      !force &&
+      this.promptedRequiredVersion &&
+      compareVersions(
+        requirement.requiredVersion,
+        this.promptedRequiredVersion,
+      ) <= 0
+    )
+      return;
+    this.activeVersionRequirement = requirement;
+    this.promptedRequiredVersion = requirement.requiredVersion;
+    this.bus.emit('info', {
+      payload: {
+        version_requirement: requirement,
+        mode: this.mode,
+      },
+    });
+    await this.options.onVersionRequirement?.(requirement, this.mode);
   }
   async reloadIntegrations(): Promise<void> {
     if (this.ownershipError) throw this.ownershipError;

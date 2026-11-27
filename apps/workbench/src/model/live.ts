@@ -1198,6 +1198,8 @@ export class LiveRuntime implements RuntimePort {
         'write-file': 'write-file',
         'check-update': 'check-update',
         'dismiss-whats-new': 'dismiss-whats-new',
+        'confirm-version-upgrade': 'confirm-version-upgrade',
+        'dismiss-version-requirement': 'dismiss-version-requirement',
         'link-opened': 'link-opened',
         'remote-bot': 'remote-bot',
         'hub-connect': 'hub-connect',

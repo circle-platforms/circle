@@ -1,5 +1,13 @@
 import type { ExtensionAPI, McpServerState } from '../../extensions.js';
-import { findHub, HUB_SERVER, hubEntryFor } from '../../hub_connection.js';
+import {
+  findHubWithDiscovery,
+  HUB_SERVER,
+  hubEntryFor,
+} from '../../hub_connection.js';
+import {
+  formatVersionRequirementMessage,
+  requirementFromDiscovery,
+} from '../../circle_version_gate.js';
 // The Hub extension: given a Hub's address, it finds the Hub's MCP endpoint and saves the MCP entry named Hub
 // (src/hub_connection.ts), in the desktop from its page and in the terminal from /hub. The sign-in is the MCP
 // authorization of any server. No Hub address is built in.
@@ -29,22 +37,32 @@ export function register(api: ExtensionAPI) {
         return;
       }
       let endpoint: string;
+      let minCircleVersion: string | undefined;
       try {
-        endpoint = await findHub(typed);
+        const found = await findHubWithDiscovery(typed);
+        endpoint = found.endpoint;
+        minCircleVersion = found.minCircleVersion;
       } catch (error) {
         context.append(
           `No Circle Hub found at ${typed}: ${error instanceof Error ? error.message : String(error)}`,
         );
         return;
       }
-      context.append(
-        stateLine(
-          await api.saveMcpServer(HUB_SERVER, (settings) =>
-            hubEntryFor(settings, endpoint),
-          ),
-          endpoint,
-        ),
+      const savedState = await api.saveMcpServer(HUB_SERVER, (settings) =>
+        hubEntryFor(settings, endpoint),
       );
+      context.append(stateLine(savedState, endpoint));
+      const requirement = requirementFromDiscovery(
+        {
+          origin: new URL(endpoint).origin,
+          minCircleVersion,
+        },
+        api.clientVersion,
+      );
+      if (requirement) {
+        context.append(formatVersionRequirementMessage(requirement));
+        await api.reportVersionRequirement(requirement);
+      }
     },
   );
 }

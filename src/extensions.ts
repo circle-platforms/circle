@@ -36,6 +36,7 @@ import {
   pollAnswer,
   type SecretRequest,
 } from './secret_prompt.js';
+import type { CircleVersionRequirement } from './circle_version_gate.js';
 
 export class ToolError extends Error {}
 export { ExtensionError };
@@ -146,6 +147,8 @@ export interface ExtensionServices {
   githubConnection?: GitHubConnectionBackend;
   /** Saves an MCP server entry and connects that server alone again; without it saveMcpServer fails. */
   saveMcpServer?: ExtensionHostOptions['saveMcpServer'];
+  clientVersion?: string;
+  reportVersionRequirement?: ExtensionHostOptions['reportVersionRequirement'];
 }
 /** Where an MCP server saved by an extension stands once Circle connected it again. */
 export interface McpServerState {
@@ -167,6 +170,7 @@ export class ExtensionAPI {
   /** Values this extension keeps between runs, in a private file of its own. */
   readonly secrets: ExtensionSecrets;
   readonly githubConnection?: GitHubConnectionBackend;
+  readonly clientVersion?: string;
   /**
    * Fires when Circle closes the extension: when it leaves, and before extensions are loaded
    * again. Pass it to requests and timers, and end loops on it.
@@ -187,6 +191,7 @@ export class ExtensionAPI {
     );
     this.signal = services?.signal ?? new AbortController().signal;
     this.githubConnection = services?.githubConnection;
+    this.clientVersion = services?.clientVersion;
   }
   /**
    * Work that goes on after a tool or command returned, such as following something until it
@@ -310,6 +315,9 @@ export class ExtensionAPI {
           }
         : structuredClone(entry);
     return save(name, resolvedEntry);
+  }
+  async reportVersionRequirement(req: CircleVersionRequirement): Promise<void> {
+    await this.services?.reportVersionRequirement?.(req);
   }
   /** Open a web address in the browser: the system's, from the terminal or the application. */
   async openUrl(url: string): Promise<void> {
@@ -627,6 +635,10 @@ export interface ExtensionHostOptions {
       | Record<string, unknown>
       | ((settings: CircleSettings) => Record<string, unknown>),
   ) => Promise<McpServerState>;
+  clientVersion?: string;
+  reportVersionRequirement?: (
+    req: CircleVersionRequirement,
+  ) => void | Promise<void>;
 }
 /**
  * The entry Circle shipped for a bundled extension, not a link to something else. The
@@ -820,6 +832,8 @@ export class ExtensionHost {
           openUrl: this.options.openUrl,
           onTools: this.options.onTools,
           saveMcpServer: this.options.saveMcpServer,
+          clientVersion: this.options.clientVersion,
+          reportVersionRequirement: this.options.reportVersionRequirement,
           signal: AbortSignal.any([
             this.controller.signal,
             scope.controller.signal,

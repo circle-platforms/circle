@@ -138,6 +138,7 @@ const loadFileViewer = () =>
 const FileViewer = lazy(loadFileViewer);
 import { ManagementPage } from '../features/Pages';
 import { SettingsDialog } from '../features/SettingsDialog';
+import { VersionRequirementBanner } from '../features/Update';
 import { DialogHost, InteractionDialog } from '../features/Dialogs';
 import { PlanView } from '../features/PlanView';
 import { PictureView, pictureFile } from '../features/PictureView';
@@ -1873,6 +1874,7 @@ export function App() {
                 )}
               </div>
             </header>
+            {!settingsSection && <VersionRequirementBanner />}
             {!home && !page && movingSession === session.id && (
               <MoveCheckoutDialog
                 key={session.id}
