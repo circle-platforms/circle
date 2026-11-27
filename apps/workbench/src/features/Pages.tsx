@@ -72,11 +72,9 @@ import {
   Facts,
   PreviewNotice,
   EmptyState,
-  CopyButton,
-  DeviceCode,
   usePressAction,
 } from '../components/common';
-import { desktopHost } from '../host';
+import { connectionChip } from '../components/HubConnectionCard';
 import { Markdown } from '../components/Markdown';
 import { SessionMenu } from '../components/SessionMenus';
 import {
@@ -590,7 +588,7 @@ export function SkillsPage() {
       {snapshot.legacySkillPacks?.length ? (
         <p className="panel-note" role="status">
           {t(
-            'Found packs from earlier installs in ~/.agents/skills ({packs}). Desktop now installs packs under the app data folder, so reinstall or move them into Desktop if needed.',
+            'Found Hub packs from earlier installs in ~/.agents/skills ({packs}). Desktop now installs packs under the app data folder, so reinstall or move them into Desktop if needed.',
             { packs: snapshot.legacySkillPacks.join(', ') },
           )}
         </p>
@@ -872,10 +870,18 @@ export function CommandsPage() {
 }
 export function McpPage() {
   const { snapshot, runtime, perform, notify } = useRuntime();
+  const { registry } = usePlugins();
   const [selected, setSelected] = useState<string | null>(null);
   const [editing, setEditing] = useState<McpServer | null>(null);
   const server = snapshot.mcp.find((item) => item.id === selected);
-  const servers = snapshot.mcp;
+  // An entry a shipped extension keeps is that extension's connection: it is shown, switched and signed in to on the
+  // extension's card (extensions → Hub), not here
+  const kept = new Set(
+    registry.plugins.flatMap((plugin) =>
+      plugin.mcpServer ? [plugin.mcpServer] : [],
+    ),
+  );
+  const servers = snapshot.mcp.filter((item) => !kept.has(item.name));
   return (
     <Page
       title={t('mcp servers')}
@@ -995,47 +1001,7 @@ export function McpPage() {
                 <RotateCcw size={13} />
                 {t('reconnect')}
               </Button>
-              {server.status === 're-authorization required' && (
-                <Button
-                  className="primary"
-                  onClick={() =>
-                    runtime.request('mcp.reauthorize-server', {
-                      name: server.name,
-                    })
-                  }
-                >
-                  {t('sign in again')}
-                </Button>
-              )}
-              {server.signIn && (
-                <>
-                  <Button
-                    className="primary"
-                    disabled={
-                      !server.signIn.url.startsWith('https://') ||
-                      !desktopHost()?.openExternal
-                    }
-                    onClick={() =>
-                      void desktopHost()?.openExternal?.(server.signIn!.url)
-                    }
-                  >
-                    {t('open the page')}
-                  </Button>
-                  <CopyButton text={server.signIn.url} label={t('copy link')} />
-                </>
-              )}
             </div>
-            {server.signIn && (
-              <>
-                <p role="status">{t('sign in on the server’s page')}</p>
-                {server.signIn.code && (
-                  <DeviceCode
-                    prompt={t('then enter this code there')}
-                    code={server.signIn.code}
-                  />
-                )}
-              </>
-            )}
             {server.tools.map((tool) => (
               <details key={tool.name} className="tool-definition">
                 <summary>
@@ -1427,7 +1393,14 @@ export function ExtensionsPage() {
                   )
                 : undefined;
             const Icon = paired?.mark ?? paired?.icon ?? Blocks;
-            const tools = [...extension.tools];
+            const server = paired?.mcpServer
+              ? snapshot.mcp.find((row) => row.name === paired.mcpServer)
+              : undefined;
+            const chip = paired?.mcpServer ? connectionChip(server) : undefined;
+            const tools = [
+              ...extension.tools,
+              ...(server?.tools.map((tool) => tool.name) ?? []),
+            ];
             return (
               <article className="extension-card" key={extension.id}>
                 <div className="detail-title">
@@ -1440,6 +1413,11 @@ export function ExtensionsPage() {
                       {scopeLabel(extension.scope)} · {extension.version}
                     </p>
                   </div>
+                  {chip && (
+                    <span role="status">
+                      <Badge tone={chip.tone}>{chip.text}</Badge>
+                    </span>
+                  )}
                   <Switch
                     label={t('enable {name}', {
                       name: extension.name,

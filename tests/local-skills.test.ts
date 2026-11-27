@@ -187,7 +187,7 @@ test("resolveServer takes the entry's Authorization header, else the token its s
     const missing = await resolveServer(hub, {}, 'Hub', { home });
     assert.ok('problem' in missing);
     assert.match(missing.problem, /还没有登录/);
-    assert.match(missing.fix, /设置 → MCP 服务器/);
+    assert.match(missing.fix, /设置 → 扩展/);
     assert.match(missing.fix, /\/mcp/);
     writePrivateJson(join(home, 'mcp-auth.json'), {
       servers: {

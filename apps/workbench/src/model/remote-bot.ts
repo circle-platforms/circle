@@ -2,9 +2,9 @@ import type { ChatFile } from '../../../../src/remote_bot_protocol.ts';
 import { t } from '../i18n/index.ts';
 import type { McpServer, Message, WorkbenchSnapshot } from './types.ts';
 
+export const HUB_SERVER = 'Hub';
 export const BOT_RETRY_BASE_MS = 1000;
 export const BOT_RETRY_MAX_MS = 30_000;
-const HTTP_TRANSPORTS = new Set(['streamable_http', 'sse']);
 
 export type RemoteBotFailureKind =
   | 'version-mismatch'
@@ -136,24 +136,10 @@ export interface BotHistory {
   active: { request: string; draft: string } | null;
 }
 
-export function findRemoteBotServer(
+export function findHubConnection(
   snapshot: Pick<WorkbenchSnapshot, 'mcp'>,
 ): McpServer | undefined {
-  const candidates = snapshot.mcp.filter(
-    (row) => HTTP_TRANSPORTS.has(row.transport) && row.status !== 'sample',
-  );
-  const connected = (row: McpServer) =>
-    row.enabled !== false &&
-    (typeof row.mcpConnected === 'boolean'
-      ? row.mcpConnected
-      : row.status === 'connected');
-  return (
-    candidates.find((row) => row.name === 'Hub' && connected(row)) ??
-    candidates.find((row) => connected(row)) ??
-    candidates.find((row) => row.name === 'Hub') ??
-    candidates.find((row) => row.enabled !== false) ??
-    candidates[0]
-  );
+  return snapshot.mcp.find((row) => row.name === HUB_SERVER);
 }
 
 export type McpDisplayStatus = McpServer['status'] | 'waiting for sign-in';
@@ -169,10 +155,10 @@ export function mcpDisplayStatus(row: McpServer | undefined): McpDisplayStatus {
   return row.status;
 }
 
-export function isRemoteBotConnected(
+export function isHubConnected(
   snapshot: Pick<WorkbenchSnapshot, 'mcp'>,
 ): boolean {
-  const row = findRemoteBotServer(snapshot);
+  const row = findHubConnection(snapshot);
   if (!row || row.enabled === false) return false;
   if (typeof row.mcpConnected === 'boolean') return row.mcpConnected;
   return row.status === 'connected';
@@ -187,7 +173,7 @@ export function shouldOpenInitialConnectionModal(params: {
   return (
     params.mode === 'live' &&
     params.configured === false &&
-    !isRemoteBotConnected(params.snapshot) &&
+    !isHubConnected(params.snapshot) &&
     params.pathname !== '/page/remote-bot'
   );
 }
@@ -370,7 +356,7 @@ export function classifyRemoteBotFailure(
       kind: 'version-mismatch',
       retryable: false,
       title: t('Circle update required'),
-      cause: t('The server rejected this Circle version for my bot.'),
+      cause: t('Hub rejected this Circle version for my bot.'),
       action: t('Update Circle desktop, then reconnect.'),
     };
   }
@@ -379,9 +365,7 @@ export function classifyRemoteBotFailure(
       kind: 'version-invalid',
       retryable: false,
       title: t('invalid client version'),
-      cause: t(
-        'The server could not recognize the Circle client version header.',
-      ),
+      cause: t('Hub could not recognize the Circle client version header.'),
       action: t('Reinstall or update Circle desktop, then try again.'),
     };
   }
@@ -390,8 +374,8 @@ export function classifyRemoteBotFailure(
       kind: 'disabled',
       retryable: false,
       title: t('my bot is disabled'),
-      cause: t('Your server administrator has disabled my bot access.'),
-      action: t('Ask your server administrator to enable it, then retry.'),
+      cause: t('Your Hub administrator has disabled my bot access.'),
+      action: t('Ask your Hub administrator to enable it, then retry.'),
     };
   }
   if (status === 401) {
@@ -400,14 +384,14 @@ export function classifyRemoteBotFailure(
       retryable: false,
       title: t('bot sign-in expired'),
       cause: t(
-        'The server rejected the credential because it expired or was revoked.',
+        'Hub rejected the credential because it expired or was revoked.',
       ),
       action: ctx?.hasAuthorizationHeader
         ? t(
-            'Update the direct member Bearer token (format: Bearer <token>) for the MCP server in {path}, then retry.',
+            'Update the direct member Bearer token (format: Bearer <token>) for Hub in {path}, then retry.',
             { path: settingsPath },
           )
-        : t('Sign in again in Settings -> MCP servers, then retry.'),
+        : t('Sign in to Hub again in Settings -> Extensions, then retry.'),
     };
   }
   if (code === 'BOT_CLIENT_FORBIDDEN' || status === 403) {
@@ -416,11 +400,9 @@ export function classifyRemoteBotFailure(
         kind: 'oauth-forbidden',
         retryable: false,
         title: t('console credential not allowed'),
-        cause: t(
-          'The server rejected the console session credential for my bot API.',
-        ),
+        cause: t('Hub rejected the console session credential for my bot API.'),
         action: t(
-          'Configure a direct member Bearer token (format: Bearer <token>) for headers.Authorization in {path}, then retry.',
+          'Configure a direct member Bearer token (format: Bearer <token>) for Hub headers.Authorization in {path}, then retry. Disconnecting removes manual headers; add them again after reconnecting.',
           { path: settingsPath },
         ),
         ...(detail || message ? { detail: detail ?? message } : {}),
@@ -432,10 +414,10 @@ export function classifyRemoteBotFailure(
         retryable: false,
         title: t('request origin or host rejected'),
         cause: t(
-          'The server rejected the request Host or Origin header for my bot API.',
+          'Hub rejected the request Host or Origin header for my bot API.',
         ),
         action: t(
-          'Check the server URL in Settings -> MCP servers or allowed hosts on the server, then retry.',
+          'Check the Hub address in Settings -> Extensions or allowed hosts on Hub, then retry.',
         ),
         ...(detail || message ? { detail: detail ?? message } : {}),
       };
@@ -448,10 +430,10 @@ export function classifyRemoteBotFailure(
         ...(scope ? { reauthorizeScope: scope } : {}),
         title: t('bot access not granted'),
         cause: t(
-          'Sign in again, and check “Allow this client to use my bot” on the confirmation page.',
+          'Sign in again, and check “Allow this client to use my bot” on the Hub confirmation page.',
         ),
         action: t(
-          'Or configure a direct member Bearer token (format: Bearer <token>) for headers.Authorization in {path}, then retry.',
+          'Or configure a direct member Bearer token (format: Bearer <token>) for Hub headers.Authorization in {path}, then retry. Disconnecting removes manual headers; add them again after reconnecting.',
           { path: settingsPath },
         ),
       };
@@ -460,9 +442,9 @@ export function classifyRemoteBotFailure(
       kind: 'oauth-forbidden',
       retryable: false,
       title: t('direct member token required'),
-      cause: t('The server refused the OAuth sign-in token for my bot API.'),
+      cause: t('Hub refused the OAuth sign-in token for my bot API.'),
       action: t(
-        'Add a direct member Bearer Authorization header (format: Bearer <token>) for the MCP server in {path}, then retry.',
+        'Add a direct member Bearer Authorization header (format: Bearer <token>) for Hub in {path}, then retry. Disconnecting removes manual headers; add them again after reconnecting.',
         { path: settingsPath },
       ),
     };
@@ -479,9 +461,9 @@ export function classifyRemoteBotFailure(
     return {
       kind: 'local-credential',
       retryable: false,
-      title: t('authorization secret missing'),
+      title: t('Hub authorization secret missing'),
       cause: t(
-        'The MCP Authorization header references missing secret {name}.',
+        'The Hub Authorization header references missing secret {name}.',
         { name: '${' + unsetSecretMatch[1] + '}' },
       ),
       action: t(
@@ -496,22 +478,22 @@ export function classifyRemoteBotFailure(
       retryable: false,
       ...(ctx?.hasAuthorizationHeader
         ? {
-            title: t('invalid authorization header'),
+            title: t('invalid Hub authorization header'),
             cause: t(
-              'The MCP Authorization header is missing a valid Bearer prefix or token.',
+              'The Hub Authorization header is missing a valid Bearer prefix or token.',
             ),
             action: t(
-              'Update headers.Authorization in {path} using Bearer <token> format, then retry.',
+              'Update Hub headers.Authorization in {path} using Bearer <token> format, then retry.',
               { path: settingsPath },
             ),
           }
         : {
-            title: t('server sign-in required'),
+            title: t('Hub sign-in required'),
             cause: t(
-              'The MCP server connection is missing a valid local sign-in credential.',
+              'Hub connection is missing a valid local sign-in credential.',
             ),
             action: t(
-              'Sign in to the MCP server in Settings -> MCP servers or add a direct member Bearer token (format: Bearer <token>) in {path}, then retry.',
+              'Sign in to Hub in Settings -> Extensions or add a direct member Bearer token (format: Bearer <token>) in {path}, then retry.',
               { path: settingsPath },
             ),
           }),
@@ -529,7 +511,7 @@ export function classifyRemoteBotFailure(
         'Remote bot connections require an https:// address or a loopback http:// address.',
       ),
       action: t(
-        'Update the server URL to https:// in Settings -> MCP servers or {path}, then retry.',
+        'Update the Hub URL to https:// in Settings -> Extensions or {path}, then retry.',
         { path: settingsPath },
       ),
     };
@@ -556,7 +538,7 @@ export function classifyRemoteBotFailure(
       kind: 'transient',
       retryable: true,
       title: t('remote bot disconnected'),
-      cause: t('Cannot reach the remote bot endpoint right now.'),
+      cause: t('Cannot reach the Hub bot endpoint right now.'),
       action: t('Circle will retry automatically with backoff, or retry now.'),
     };
   }
@@ -577,9 +559,7 @@ export function classifyRemoteBotFailure(
       kind: 'other',
       retryable: false,
       title: t('remote bot resource not found'),
-      cause: t(
-        'The server could not find the requested bot conversation or file.',
-      ),
+      cause: t('Hub could not find the requested bot conversation or file.'),
       action: t('Start a new bot conversation or retry.'),
       ...(detail || message ? { detail: detail ?? message } : {}),
     };
@@ -601,9 +581,7 @@ export function classifyRemoteBotFailure(
       kind: 'other',
       retryable: false,
       title: t('attachment integrity check failed'),
-      cause: t(
-        'The server rejected the message because the attachment check failed.',
-      ),
+      cause: t('Hub rejected the message because the attachment check failed.'),
       action: t('Remove and attach the file again, then retry.'),
       ...(detail || message ? { detail: detail ?? message } : {}),
     };
@@ -619,7 +597,7 @@ export function classifyRemoteBotFailure(
       retryable: false,
       title: t('invalid remote bot request'),
       cause: t(
-        'The server rejected the bot request because its parameters or size are invalid.',
+        'Hub rejected the bot request because its parameters or size are invalid.',
       ),
       action: t('Check the message or attachment limits and retry.'),
       ...(detail || message ? { detail: detail ?? message } : {}),
@@ -629,8 +607,8 @@ export function classifyRemoteBotFailure(
     kind: 'other',
     retryable: false,
     title: t('remote bot request failed'),
-    cause: t('The server returned an unexpected error for my bot.'),
-    action: t('Check the MCP server connection and retry.'),
+    cause: t('Hub returned an unexpected error for my bot.'),
+    action: t('Check the Hub connection and retry.'),
     ...(detail || message ? { detail: detail ?? message } : {}),
   };
 }

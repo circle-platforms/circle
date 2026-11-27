@@ -1200,6 +1200,8 @@ export class LiveRuntime implements RuntimePort {
         'dismiss-whats-new': 'dismiss-whats-new',
         'link-opened': 'link-opened',
         'remote-bot': 'remote-bot',
+        'hub-connect': 'hub-connect',
+        'hub-disconnect': 'hub-disconnect',
         'discover-models': 'discover-models',
         'launch-options': 'launch-options',
         'trust-workspace': 'trust',
@@ -1232,7 +1234,14 @@ export class LiveRuntime implements RuntimePort {
       }
       const name = names[kind];
       if (!name) throw Error(t('{kind} is not connected yet', { kind }));
-      return this.native(name, payload, sessionId, kind !== 'remote-bot');
+      return this.native(
+        name,
+        payload,
+        sessionId,
+        kind !== 'remote-bot' &&
+          kind !== 'hub-connect' &&
+          kind !== 'hub-disconnect',
+      );
     };
     const result = operation();
     if (
@@ -1246,6 +1255,8 @@ export class LiveRuntime implements RuntimePort {
         'revoke-external-file-grant',
         'run-in-terminal',
         'remote-bot',
+        'hub-connect',
+        'hub-disconnect',
       ].includes(kind)
     )
       void result.catch((error) => this.report(error, sessionId));

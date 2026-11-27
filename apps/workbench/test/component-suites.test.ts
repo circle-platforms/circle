@@ -99,6 +99,7 @@ test('the component gate preserves prior journeys and includes each native regre
           'extension-feedback-ui.mjs',
           'conversation-reading-anchor-ui.mjs',
           'github-plugin-ui.mjs',
+          'hub-extension-ui.mjs',
           'knowledge-sync-ui.mjs',
           'command-terminal-handoff-ui.mjs',
           'github-permissions-ui.mjs',
@@ -174,6 +175,7 @@ test('the component gate preserves prior journeys and includes each native regre
     'extension-feedback-ui.mjs',
     'conversation-reading-anchor-ui.mjs',
     'github-plugin-ui.mjs',
+    'hub-extension-ui.mjs',
     'knowledge-sync-ui.mjs',
     'command-terminal-handoff-ui.mjs',
     'github-permissions-ui.mjs',
@@ -208,7 +210,7 @@ test('the component gate preserves prior journeys and includes each native regre
     'remote-bot-chat-ui.mjs',
   ])
     assert.equal(COMPONENT_SUITES.filter((item) => item === name).length, 1);
-  assert.equal(new Set(COMPONENT_SUITES).size, 77);
+  assert.equal(new Set(COMPONENT_SUITES).size, 78);
 });
 
 test('safe file undo remains a required component journey', () => {

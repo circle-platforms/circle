@@ -139,7 +139,7 @@ test('skill_install takes the token of the Hub entry signed in from the extensio
   // Not signed in yet: it says where to sign in, and asks the Hub nothing
   await assert.rejects(
     install().run(args, context),
-    /还没有登录[\s\S]*设置 → MCP 服务器[\s\S]*\/mcp/,
+    /还没有登录[\s\S]*设置 → 扩展[\s\S]*\/mcp/,
   );
   assert.deepEqual(sent, []);
   // Signed in: the token its sign-in keeps goes to the Hub's local tools

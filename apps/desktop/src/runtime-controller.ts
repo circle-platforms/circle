@@ -119,6 +119,14 @@ import {
   type CircleSettings,
   VARIABLE_NAME,
 } from '../../../src/settings.js';
+import {
+  addHub,
+  findHub,
+  HUB_SERVER,
+  hubEndpoint,
+  keepHubPlaceholders,
+  removeHub,
+} from '../../../src/hub_connection.js';
 import { revokeAuthorization } from '../../../src/mcp_auth.js';
 import {
   discoverCustomCommands,
@@ -754,6 +762,9 @@ export class RuntimeController {
       saveSettingsChange(this.home, (saved) => {
         Object.assign(saved, trustFolder(saved, workspace));
       });
+    // The Hub extension's entry names the placeholders a Hub's skills use; one connected before it did gets them
+    if (keepHubPlaceholders(settings))
+      saveSettingsChange(this.home, keepHubPlaceholders);
     try {
       this.active = this.runtime(workspace, saved?.sessionId);
     } catch (error) {
@@ -1048,6 +1059,20 @@ export class RuntimeController {
     }
   }
   private synchronizeSharedSettings(settings: CircleSettings): void {
+    // The Hub extension applies as soon as its switch is saved, as GitHub's does: its page needs no reload
+    const hub = settings.extensions.hub?.enabled === true;
+    for (const owner of [
+      ...this.runtimes.values(),
+      ...this.taskRuntimes.values(),
+    ]) {
+      if ((owner.options.settings.extensions.hub?.enabled === true) === hub)
+        continue;
+      owner.options.settings.extensions.hub = {
+        ...owner.options.settings.extensions.hub,
+        enabled: hub,
+      };
+      void owner.setBundledExtensionEnabled('hub', hub).catch(() => {});
+    }
     if (settings.extensions.github?.enabled !== true) {
       this.githubLeases.clear();
       this.githubProviderLifetime.abort();
@@ -6415,6 +6440,7 @@ export class RuntimeController {
       }
       case 'save-settings': {
         const data = p.settings as Record<string, unknown>;
+        let hubSwitched = false;
         const settings = saveSettingsChange(this.home, (settings) => {
           if (!data || typeof data !== 'object' || Array.isArray(data))
             throw Error('invalid settings');
@@ -6543,10 +6569,15 @@ export class RuntimeController {
                 ...(flag(row.enabled) ? {} : { enabled: false }),
               };
             }
+            // The Hub's entry is the Hub page's, which the servers page does not list
+            const hub = mcpServer(settings.mcpServers, HUB_SERVER);
+            if (hub && !Object.hasOwn(servers, HUB_SERVER))
+              servers[HUB_SERVER] = hub;
             settings.mcpServers = servers;
           }
           if (p.extensions !== undefined) {
             if (!Array.isArray(p.extensions)) throw Error('invalid extensions');
+            const hubBefore = settings.extensions.hub?.enabled === true;
             for (const row of p.extensions as {
               name: string;
               enabled: boolean;
@@ -6555,9 +6586,32 @@ export class RuntimeController {
                 ...settings.extensions[row.name],
                 enabled: flag(row.enabled),
               };
+            // The Hub extension's switch is its connection's: the MCP entry it keeps goes off and on with it, so a
+            // Hub that is off is not connected anywhere (the MCP servers page does not list that entry)
+            const hub = settings.extensions.hub?.enabled === true;
+            if (hub !== hubBefore) {
+              const entry = mcpServer(settings.mcpServers, HUB_SERVER);
+              if (entry && (entry.enabled !== false) !== hub) {
+                hubSwitched = true;
+                settings.mcpServers = {
+                  ...settings.mcpServers,
+                  [HUB_SERVER]: { ...entry, enabled: hub },
+                };
+              }
+              // Switched on, an entry connected with an earlier version gets the placeholders a Hub's skills use
+              if (keepHubPlaceholders(settings)) hubSwitched = true;
+            }
           }
         });
         this.synchronizeSharedSettings(settings);
+        // As connecting from the Hub's page does: the runtime reads its settings again and connects or drops the
+        // entry. An untrusted workspace loads nothing, and during a turn the reload is refused; until one runs, the
+        // Hub's card says a reload is required.
+        if (hubSwitched) {
+          if (isFolderTrusted(settings, runtime.options.workspace))
+            await runtime.reloadIntegrations().catch(() => {});
+          await this.reloadOtherRuntimes(runtime);
+        }
         if (data.defaultEffort !== undefined)
           this.applySharedEffort(settings.default_thinking);
         if (data.variables !== undefined)
@@ -7154,6 +7208,34 @@ export class RuntimeController {
         if (this.openRequest?.id === text(p.id, 'link', 100))
           this.openRequest = undefined;
         return {};
+      case 'hub-connect': {
+        // The Hub extension: the address a person typed becomes the Hub's MCP entry, and connecting it starts its
+        // sign-in, by device code where the Hub offers it.
+        if (
+          !isFolderTrusted(loadSettings(this.home), runtime.options.workspace)
+        )
+          throw Error('trust the workspace first');
+        const endpoint = await findHub(text(p.address, 'hub address', 2048));
+        const previous = hubEndpoint(loadSettings(this.home));
+        // Another Hub's sign-in is not this one's
+        if (previous && previous !== endpoint)
+          await revokeAuthorization(this.home, new URL(previous).href);
+        saveSettingsChange(this.home, (settings) => addHub(settings, endpoint));
+        // The runtime reads its settings again and connects the entry
+        await runtime.reloadIntegrations();
+        await this.reloadOtherRuntimes(runtime);
+        return { endpoint };
+      }
+      case 'hub-disconnect': {
+        const endpoint = hubEndpoint(loadSettings(this.home));
+        const revoked = endpoint
+          ? await revokeAuthorization(this.home, new URL(endpoint).href)
+          : false;
+        saveSettingsChange(this.home, removeHub);
+        await runtime.reloadIntegrations();
+        await this.reloadOtherRuntimes(runtime);
+        return { revoked };
+      }
       case 'launch-options':
         throw Error(
           'desktop launch options must be supplied when starting the application; use session controls for model, effort and plan mode',

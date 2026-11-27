@@ -5,15 +5,17 @@ import { useEffect, useRef, useState } from 'react';
 import { useRuntime } from '../app/context';
 import { useStableCallback } from '../app/stable-callback';
 import { MessageView } from '../components/MessageView';
-import { Button, CopyButton, DeviceCode, FileChip } from '../components/common';
+import { Button, FileChip } from '../components/common';
+import { HubSignInButtons, HubSignInGuidance } from '../components/HubSignIn';
 import { t, useLocale } from '../i18n';
 import {
+  HUB_SERVER,
   botIdentityKey,
   classifyRemoteBotFailure,
   deliveryText,
-  findRemoteBotServer,
+  findHubConnection,
   formatRemoteBotNotice,
-  isRemoteBotConnected,
+  isHubConnected,
   mergeDeliveryStates,
   nextBotRetryDelay,
   translateBotTransferError,
@@ -30,7 +32,7 @@ function errorMessage(reason: unknown, fallback: string) {
 export function RemoteBotLink() {
   useLocale();
   const { snapshot } = useRuntime();
-  return isRemoteBotConnected(snapshot) ? (
+  return isHubConnected(snapshot) ? (
     <Link className="workspace-trust" to="/page/remote-bot">
       {t('my bot')}
     </Link>
@@ -49,31 +51,23 @@ function DisconnectedPanel({
   onRetry: () => void;
 }) {
   const [openError, setOpenError] = useState('');
-  const httpsSignIn = signIn?.url.startsWith('https://') ?? false;
   return (
     <div className="empty-state" data-bot-error-kind="disconnected">
       <h2>{t('remote bot disconnected')}</h2>
       {signIn ? (
-        <>
-          <p role="status">{t('sign in on the server’s page')}</p>
-          <p className="muted small">
-            {t(
-              'Check “Allow this client to use my bot” on the confirmation page.',
-            )}
-          </p>
-          {signIn.code && (
-            <DeviceCode
-              prompt={t('then enter this code there')}
-              code={signIn.code}
-            />
+        <HubSignInGuidance
+          signIn={signIn}
+          statusRole="status"
+          hint={t(
+            'Check “Allow this client to use my bot” on the Hub confirmation page.',
           )}
-        </>
+        />
       ) : (
         <>
-          <p role="status">{t('The MCP server is not connected right now.')}</p>
+          <p role="status">{t('Hub is not connected right now.')}</p>
           <p className="muted small">
             {t(
-              'Check your MCP server connection in Settings -> MCP servers, or retry reconnecting.',
+              'Check your Hub connection in Settings -> Extensions, or retry reconnecting.',
             )}
           </p>
         </>
@@ -86,24 +80,7 @@ function DisconnectedPanel({
       )}
       <span className="empty-state-actions">
         {signIn && (
-          <>
-            <Button
-              className="primary"
-              type="button"
-              disabled={!httpsSignIn || !desktopHost()?.openExternal}
-              onClick={async () => {
-                setOpenError('');
-                try {
-                  await desktopHost()?.openExternal?.(signIn.url);
-                } catch (reason) {
-                  setOpenError(String(reason));
-                }
-              }}
-            >
-              {t('open the page')}
-            </Button>
-            <CopyButton text={signIn.url} label={t('copy link')} />
-          </>
+          <HubSignInButtons signIn={signIn} onOpenError={setOpenError} />
         )}
         <Button type="button" disabled={reconnecting} onClick={onRetry}>
           {t('retry')}
@@ -116,13 +93,12 @@ function DisconnectedPanel({
 export function RemoteBotChat() {
   useLocale();
   const { snapshot, runtime } = useRuntime();
-  const connection = findRemoteBotServer(snapshot);
+  const connection = findHubConnection(snapshot);
   const [reconnecting, setReconnecting] = useState(false);
   return connection ? (
     <Chat
       key={connection.url}
-      serverName={connection.name}
-      connected={isRemoteBotConnected(snapshot) && !connection.signIn}
+      connected={isHubConnected(snapshot) && !connection.signIn}
       connectionStatus={connection.status}
       connectionError={connection.error}
       signIn={connection.signIn}
@@ -144,7 +120,6 @@ export function RemoteBotChat() {
 }
 
 function Chat({
-  serverName,
   request,
   connected,
   connectionStatus,
@@ -153,7 +128,6 @@ function Chat({
   hasAuthorizationHeader,
   settingsPath,
 }: {
-  serverName: string;
   connected: boolean;
   connectionStatus: string;
   connectionError?: string;
@@ -322,7 +296,7 @@ function Chat({
           void Promise.resolve(
             connectionStatus === 'reload required'
               ? request('reload')
-              : request('mcp.reload-server', { name: serverName }),
+              : request('mcp.reload-server', { name: HUB_SERVER }),
           )
             .catch(() => request('reload'))
             .catch(() => {})
@@ -356,7 +330,7 @@ function Chat({
                 setReconnecting(true);
                 void Promise.resolve(
                   request('mcp.reauthorize-server', {
-                    name: serverName,
+                    name: HUB_SERVER,
                     ...(view.reauthorizeScope
                       ? { scope: view.reauthorizeScope }
                       : {}),

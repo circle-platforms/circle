@@ -14,7 +14,7 @@ import {
   classifyRemoteBotFailure,
   deliveryText,
   formatRemoteBotNotice,
-  isRemoteBotConnected,
+  isHubConnected,
   mcpDisplayStatus,
   mergeDeliveryStates,
   nextBotRetryDelay,
@@ -23,10 +23,10 @@ import {
   translateBotTransferError,
 } from '../src/model/remote-bot.ts';
 
-test('isRemoteBotConnected matches a connected HTTP MCP entry', () => {
-  assert.equal(isRemoteBotConnected({ mcp: [] }), false);
+test('isHubConnected matches only a connected Hub entry', () => {
+  assert.equal(isHubConnected({ mcp: [] }), false);
   assert.equal(
-    isRemoteBotConnected({
+    isHubConnected({
       mcp: [
         {
           id: 'hub',
@@ -44,11 +44,11 @@ test('isRemoteBotConnected matches a connected HTTP MCP entry', () => {
     false,
   );
   assert.equal(
-    isRemoteBotConnected({
+    isHubConnected({
       mcp: [
         {
-          id: 'remote',
-          name: 'work-server',
+          id: 'hub',
+          name: 'Hub',
           url: 'https://127.0.0.1:7420/mcp',
           transport: 'streamable_http',
           command: '',
@@ -63,7 +63,7 @@ test('isRemoteBotConnected matches a connected HTTP MCP entry', () => {
   );
   // C3-S4: live /mcp stays visible during re-authorization or failed re-sign-in, while connect-time re-auth (mcpConnected: false) stays hidden.
   assert.equal(
-    isRemoteBotConnected({
+    isHubConnected({
       mcp: [
         {
           id: 'hub',
@@ -87,7 +87,7 @@ test('isRemoteBotConnected matches a connected HTTP MCP entry', () => {
     'connected',
   ] as const) {
     assert.equal(
-      isRemoteBotConnected({
+      isHubConnected({
         mcp: [
           {
             id: 'hub',
@@ -338,13 +338,16 @@ test('classifyRemoteBotFailure maps distinct titles, causes, actions, and retrya
       assert.equal(forbiddenWithPath.title, 'bot access not granted');
       assert.equal(
         forbiddenWithPath.cause,
-        'Sign in again, and check “Allow this client to use my bot” on the confirmation page.',
+        'Sign in again, and check “Allow this client to use my bot” on the Hub confirmation page.',
       );
-      assert.match(forbiddenWithPath.action, /headers\.Authorization/);
+      assert.match(
+        forbiddenWithPath.action,
+        /Disconnecting removes manual headers; add them again after reconnecting\./,
+      );
       assert.equal(forbiddenWithHeader.title, 'direct member token required');
       assert.equal(
         forbiddenWithHeader.cause,
-        'The server refused the OAuth sign-in token for my bot API.',
+        'Hub refused the OAuth sign-in token for my bot API.',
       );
       assert.match(
         forbiddenWithHeader.action,
@@ -354,7 +357,10 @@ test('classifyRemoteBotFailure maps distinct titles, causes, actions, and retrya
         makeErr(403, 'BOT_CLIENT_FORBIDDEN', 'console credential rejected'),
         { settingsPath: customSettingsPath },
       );
-      assert.match(forbiddenConsoleEn.action, /headers\.Authorization/);
+      assert.match(
+        forbiddenConsoleEn.action,
+        /Disconnecting removes manual headers; add them again after reconnecting\./,
+      );
     }
 
     // 401 with hasAuthorizationHeader gives settings.json token-update instructions instead of Settings -> Extensions.
@@ -418,48 +424,48 @@ test('classifyRemoteBotFailure maps distinct titles, causes, actions, and retrya
       assert.equal(authWithForbiddenCode.title, '机器人登录已过期');
       assert.equal(
         authWithForbiddenCode.cause,
-        '服务器拒绝了当前凭据，可能已过期或被撤销。',
+        'Hub 拒绝了当前凭据，可能已过期或被撤销。',
       );
       assert.equal(
         authWithForbiddenCode.action,
-        '请在 设置 -> MCP 服务器 中重新登录后再重试。',
+        '请在 设置 -> 扩展 中重新登录 Hub 后再重试。',
       );
       assert.equal(authFixedHeader.title, '机器人登录已过期');
       assert.equal(
         authFixedHeader.cause,
-        '服务器拒绝了当前凭据，可能已过期或被撤销。',
+        'Hub 拒绝了当前凭据，可能已过期或被撤销。',
       );
       assert.equal(
         authFixedHeader.action,
-        `请更新 ${customSettingsPath} 中该 MCP 服务器的直接成员 Bearer 令牌（格式：Bearer <令牌>），然后再重试。`,
+        `请更新 ${customSettingsPath} 中 Hub 的直接成员 Bearer 令牌（格式：Bearer <令牌>），然后再重试。`,
       );
 
       assert.equal(forbidden.title, '未授予机器人访问权限');
       assert.equal(
         forbidden.cause,
-        '重新登录，并在确认页勾选「允许这个客户端使用我的机器人」。',
+        '重新登录，并在 Hub 的确认页勾选「允许这个客户端使用我的机器人」。',
       );
       assert.equal(
         forbidden.action,
-        '也可以在 <应用数据文件夹>/runtime-home/settings.json 的 headers.Authorization 中填入成员直接访问令牌（格式：Bearer <令牌>），然后再重试。',
+        '也可以在 <应用数据文件夹>/runtime-home/settings.json 的 Hub 配置 headers.Authorization 中填入成员直接访问令牌（格式：Bearer <令牌>），然后再重试。断开连接会移除手工添加的请求头，重新连接后需要再次添加。',
       );
       assert.equal(forbiddenWithPath.title, '未授予机器人访问权限');
       assert.equal(
         forbiddenWithPath.cause,
-        '重新登录，并在确认页勾选「允许这个客户端使用我的机器人」。',
+        '重新登录，并在 Hub 的确认页勾选「允许这个客户端使用我的机器人」。',
       );
       assert.equal(
         forbiddenWithPath.action,
-        `也可以在 ${customSettingsPath} 的 headers.Authorization 中填入成员直接访问令牌（格式：Bearer <令牌>），然后再重试。`,
+        `也可以在 ${customSettingsPath} 的 Hub 配置 headers.Authorization 中填入成员直接访问令牌（格式：Bearer <令牌>），然后再重试。断开连接会移除手工添加的请求头，重新连接后需要再次添加。`,
       );
       assert.equal(forbiddenWithHeader.title, '需要使用直接成员令牌');
       assert.equal(
         forbiddenWithHeader.cause,
-        '服务器拒绝了 OAuth 登录令牌对机器人接口的访问。',
+        'Hub 拒绝了 OAuth 登录令牌对机器人接口的访问。',
       );
       assert.equal(
         forbiddenWithHeader.action,
-        `请先在 ${customSettingsPath} 的 MCP 服务器配置 headers.Authorization 中填入成员直接访问令牌（格式：Bearer <令牌>），然后再重试。`,
+        `请先在 ${customSettingsPath} 的 Hub 配置 headers.Authorization 中填入成员直接访问令牌（格式：Bearer <令牌>），然后再重试。断开连接会移除手工添加的请求头，重新连接后需要再次添加。`,
       );
 
       const forbiddenConsole = classifyRemoteBotFailure(
@@ -475,11 +481,11 @@ test('classifyRemoteBotFailure maps distinct titles, causes, actions, and retrya
       assert.equal(forbiddenConsole.title, '不能使用控制台凭据');
       assert.equal(
         forbiddenConsole.cause,
-        '服务器拒绝了控制台会话凭据对机器人接口的访问。',
+        'Hub 拒绝了控制台会话凭据对机器人接口的访问。',
       );
       assert.equal(
         forbiddenConsole.action,
-        `请先在 ${customSettingsPath} 的 headers.Authorization 中填入直接成员 Bearer 令牌（格式：Bearer <令牌>），然后再重试。`,
+        `请先在 ${customSettingsPath} 的 Hub 配置 headers.Authorization 中填入直接成员 Bearer 令牌（格式：Bearer <令牌>），然后再重试。断开连接会移除手工添加的请求头，重新连接后需要再次添加。`,
       );
 
       const forbiddenOrigin = classifyRemoteBotFailure(
@@ -490,11 +496,11 @@ test('classifyRemoteBotFailure maps distinct titles, causes, actions, and retrya
       assert.equal(forbiddenOrigin.title, '请求 Host 或 Origin 被拒绝');
       assert.equal(
         forbiddenOrigin.cause,
-        '服务器拒绝了当前请求的 Host 或 Origin 请求头。',
+        'Hub 拒绝了当前请求的 Host 或 Origin 请求头。',
       );
       assert.equal(
         forbiddenOrigin.action,
-        '请在 设置 -> MCP 服务器 中检查服务器地址或确认服务器允许的 Host/Origin 配置后再重试。',
+        '请在 设置 -> 扩展 中检查 Hub 地址或确认 Hub 允许的 Host/Origin 配置后再重试。',
       );
 
       const versionMismatch = classifyRemoteBotFailure(
@@ -504,7 +510,7 @@ test('classifyRemoteBotFailure maps distinct titles, causes, actions, and retrya
       assert.equal(versionMismatch.title, '需要更新 Circle');
       assert.equal(
         versionMismatch.cause,
-        '服务器拒绝了当前 Circle 版本的机器人连接。',
+        'Hub 拒绝了当前 Circle 版本的机器人连接。',
       );
       assert.equal(versionMismatch.action, '请更新 Circle 桌面版后重新连接。');
 
@@ -515,7 +521,7 @@ test('classifyRemoteBotFailure maps distinct titles, causes, actions, and retrya
       assert.equal(versionInvalid.title, '客户端版本无效');
       assert.equal(
         versionInvalid.cause,
-        '服务器无法识别当前 Circle 客户端版本头。',
+        'Hub 无法识别当前 Circle 客户端版本头。',
       );
       assert.equal(
         versionInvalid.action,
@@ -527,8 +533,8 @@ test('classifyRemoteBotFailure maps distinct titles, causes, actions, and retrya
       );
       assert.equal(disabled.kind, 'disabled');
       assert.equal(disabled.title, '我的机器人已停用');
-      assert.equal(disabled.cause, '服务器管理员已停用机器人功能。');
-      assert.equal(disabled.action, '请联系服务器管理员启用后再重试。');
+      assert.equal(disabled.cause, 'Hub 管理员已停用机器人功能。');
+      assert.equal(disabled.action, '请联系 Hub 管理员启用后再重试。');
 
       const busy = classifyRemoteBotFailure(makeErr(429, 'BOT_BUSY', 'busy'));
       assert.equal(busy.kind, 'transient');
@@ -544,7 +550,7 @@ test('classifyRemoteBotFailure maps distinct titles, causes, actions, and retrya
       );
       assert.equal(transient.kind, 'transient');
       assert.equal(transient.title, '机器人连接中断');
-      assert.equal(transient.cause, '暂时无法连接到远程机器人接口。');
+      assert.equal(transient.cause, '暂时无法连接到 Hub 机器人接口。');
       assert.equal(
         transient.action,
         'Circle 将按退避间隔自动重试，也可以立即手动重试。',
@@ -566,7 +572,7 @@ test('classifyRemoteBotFailure maps distinct titles, causes, actions, and retrya
       );
       assert.equal(notFound.kind, 'other');
       assert.equal(notFound.title, '未找到机器人目标资源');
-      assert.equal(notFound.cause, '服务器未找到请求的机器人对话或文件。');
+      assert.equal(notFound.cause, 'Hub 未找到请求的机器人对话或文件。');
       assert.equal(notFound.action, '请新建机器人对话后重试。');
 
       const conflict = classifyRemoteBotFailure(
@@ -581,7 +587,7 @@ test('classifyRemoteBotFailure maps distinct titles, causes, actions, and retrya
       assert.equal(conflict.action, '请刷新机器人对话后重新发送请求。');
 
       assert.equal(integrity.title, '附件完整性校验失败');
-      assert.equal(integrity.cause, '附件校验未通过，服务器拒绝了该消息。');
+      assert.equal(integrity.cause, '附件校验未通过，Hub 拒绝了该消息。');
       assert.equal(integrity.action, '请移除并重新附加该文件后再试。');
 
       const invalidReq = classifyRemoteBotFailure(
@@ -591,7 +597,7 @@ test('classifyRemoteBotFailure maps distinct titles, causes, actions, and retrya
       assert.equal(invalidReq.title, '机器人请求无效');
       assert.equal(
         invalidReq.cause,
-        '请求参数或内容长度不符合要求，已被服务器拒绝。',
+        '请求参数或内容长度不符合要求，已被 Hub 拒绝。',
       );
       assert.equal(invalidReq.action, '请检查消息内容或附件限制后再重试。');
 
@@ -600,8 +606,8 @@ test('classifyRemoteBotFailure maps distinct titles, causes, actions, and retrya
       );
       assert.equal(otherErr.kind, 'other');
       assert.equal(otherErr.title, '机器人请求失败');
-      assert.equal(otherErr.cause, '服务器返回了未预期的机器人错误。');
-      assert.equal(otherErr.action, '请检查 MCP 服务器连接状态后再重试。');
+      assert.equal(otherErr.cause, 'Hub 返回了未预期的机器人错误。');
+      assert.equal(otherErr.action, '请检查 Hub 连接状态后再重试。');
 
       const localMissingSecret = classifyRemoteBotFailure(
         makeErr(
@@ -613,10 +619,10 @@ test('classifyRemoteBotFailure maps distinct titles, causes, actions, and retrya
       );
       assert.equal(localMissingSecret.kind, 'local-credential');
       assert.equal(localMissingSecret.retryable, false);
-      assert.equal(localMissingSecret.title, '缺少授权密钥');
+      assert.equal(localMissingSecret.title, '缺少 Hub 授权密钥');
       assert.equal(
         localMissingSecret.cause,
-        'MCP Authorization 请求头引用了未设置的密钥 ${HUB_TOKEN}。',
+        'Hub 的 Authorization 请求头引用了未设置的密钥 ${HUB_TOKEN}。',
       );
       assert.equal(
         localMissingSecret.action,
@@ -629,14 +635,14 @@ test('classifyRemoteBotFailure maps distinct titles, causes, actions, and retrya
       );
       assert.equal(localBadBearer.kind, 'local-credential');
       assert.equal(localBadBearer.retryable, false);
-      assert.equal(localBadBearer.title, '授权请求头格式无效');
+      assert.equal(localBadBearer.title, 'Hub 授权请求头格式无效');
       assert.equal(
         localBadBearer.cause,
-        'MCP Authorization 请求头缺少有效的 Bearer 前缀或令牌。',
+        'Hub 的 Authorization 请求头缺少有效的 Bearer 前缀或令牌。',
       );
       assert.equal(
         localBadBearer.action,
-        `请在 ${customSettingsPath} 中将 headers.Authorization 修改为 Bearer <令牌> 格式后再重试。`,
+        `请在 ${customSettingsPath} 中将 Hub 的 headers.Authorization 修改为 Bearer <令牌> 格式后再重试。`,
       );
 
       const localMissingLogin = classifyRemoteBotFailure(
@@ -645,14 +651,14 @@ test('classifyRemoteBotFailure maps distinct titles, causes, actions, and retrya
       );
       assert.equal(localMissingLogin.kind, 'local-credential');
       assert.equal(localMissingLogin.retryable, false);
-      assert.equal(localMissingLogin.title, '需要登录服务器');
+      assert.equal(localMissingLogin.title, '需要登录 Hub');
       assert.equal(
         localMissingLogin.cause,
-        '当前 MCP 服务器连接缺少有效的本地登录凭据。',
+        '当前 Hub 连接缺少有效的本地登录凭据。',
       );
       assert.equal(
         localMissingLogin.action,
-        `请在 设置 -> MCP 服务器 中登录该服务器，或在 ${customSettingsPath} 中填入直接成员 Bearer 令牌（格式：Bearer <令牌>）后再重试。`,
+        `请在 设置 -> 扩展 中登录 Hub，或在 ${customSettingsPath} 中填入直接成员 Bearer 令牌（格式：Bearer <令牌>）后再重试。`,
       );
 
       const localHttps = classifyRemoteBotFailure(
@@ -672,7 +678,7 @@ test('classifyRemoteBotFailure maps distinct titles, causes, actions, and retrya
       );
       assert.equal(
         localHttps.action,
-        `请在 设置 -> MCP 服务器 或 ${customSettingsPath} 中将服务器地址改为 https:// 后再重试。`,
+        `请在 设置 -> 扩展 或 ${customSettingsPath} 中将 Hub 地址改为 https:// 后再重试。`,
       );
     }
   }
@@ -770,7 +776,7 @@ test('S11/S12: translateBotTransferError localizes transfer errors, HTTP metadat
       }),
       'fallback',
     ),
-    '重新登录并在确认页勾选「允许这个客户端使用我的机器人」，或在 settings.json 的对应服务器 headers.Authorization 中填入成员直接访问令牌后再重试',
+    '重新登录并在 Hub 的确认页勾选「允许这个客户端使用我的机器人」，或在 settings.json 的 Hub 配置 headers.Authorization 中填入成员直接访问令牌后再重试',
   );
   assert.equal(
     translateBotTransferError(
@@ -823,7 +829,7 @@ test('S11/S12: translateBotTransferError localizes transfer errors, HTTP metadat
   );
   assert.equal(
     translateBotTransferError(new Error('MCP sign-in is required'), 'fallback'),
-    '需要先完成 MCP 服务器授权登录，或配置格式正确的 Bearer 令牌',
+    '需要先完成 Hub 授权登录，或配置格式正确的 Bearer 令牌',
   );
   assert.equal(
     translateBotTransferError(

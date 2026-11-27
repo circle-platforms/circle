@@ -348,17 +348,17 @@ try {
             assert.match(body, /未授予机器人访问权限/);
             assert.match(
               body,
-              /重新登录，并在确认页勾选「允许这个客户端使用我的机器人」。/,
+              /重新登录，并在 Hub 的确认页勾选「允许这个客户端使用我的机器人」。/,
             );
             assert.match(
               body,
-              /也可以在 \/tmp\/circle-ui\/runtime-home\/settings\.json 的 headers\.Authorization/,
+              /也可以在 \/tmp\/circle-ui\/runtime-home\/settings\.json 的 Hub 配置 headers\.Authorization/,
             );
           } else {
             assert.match(body, /bot access not granted/);
             assert.match(
               body,
-              /Sign in again, and check “Allow this client to use my bot” on the confirmation page\./,
+              /Sign in again, and check “Allow this client to use my bot” on the Hub confirmation page\./,
             );
           }
           await page.evaluate(() =>
@@ -384,7 +384,7 @@ try {
           language === 'zh-CN'
         ) {
           assert.match(body, /机器人登录已过期/);
-          assert.match(body, /请在 设置 -> MCP 服务器 中重新登录后再重试/);
+          assert.match(body, /请在 设置 -> 扩展 中重新登录 Hub 后再重试/);
         }
         if (failure.errorCode === 'BOT_DISABLED' && language === 'zh-CN') {
           assert.match(body, /我的机器人已停用/);
@@ -509,8 +509,8 @@ try {
       assert.ok(
         signInText.includes(
           language === 'zh-CN'
-            ? '请在确认页勾选「允许这个客户端使用我的机器人」。'
-            : 'Check “Allow this client to use my bot” on the confirmation page.',
+            ? '请在 Hub 的确认页勾选「允许这个客户端使用我的机器人」。'
+            : 'Check “Allow this client to use my bot” on the Hub confirmation page.',
         ),
         signInText,
       );
@@ -531,20 +531,17 @@ try {
       assert.match(disconnectedText, /ECONNREFUSED/);
       if (language === 'zh-CN') {
         assert.equal(disconnectedTitle, '机器人连接中断');
-        assert.equal(disconnectedCause, '当前未连接到 MCP 服务器。');
+        assert.equal(disconnectedCause, '当前未连接到 Hub。');
         assert.match(
           disconnectedText,
-          /请在 设置 -> MCP 服务器 中检查服务器连接状态，或点击重试重新连接。/,
+          /请在 设置 -> 扩展 中检查 Hub 连接状态，或点击重试重新连接。/,
         );
       } else {
         assert.equal(disconnectedTitle, 'remote bot disconnected');
-        assert.equal(
-          disconnectedCause,
-          'The MCP server is not connected right now.',
-        );
+        assert.equal(disconnectedCause, 'Hub is not connected right now.');
         assert.match(
           disconnectedText,
-          /Check your MCP server connection in Settings -> MCP servers, or retry reconnecting\./,
+          /Check your Hub connection in Settings -> Extensions, or retry reconnecting\./,
         );
       }
       await disconnectedPanel
