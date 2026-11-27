@@ -95,7 +95,7 @@ export function CertificateTrustPrompt({
         <dt>{t('SHA-256 fingerprint')}</dt>
         <dd>
           <code className="hub-cert-fingerprint" tabIndex={0}>
-            {certificate.fingerprint}
+            {certificate.fingerprint256 || certificate.fingerprint}
           </code>
         </dd>
         <dt>{t('Certificate subject')}</dt>

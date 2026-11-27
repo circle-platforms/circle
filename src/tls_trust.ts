@@ -526,7 +526,7 @@ export function formatCertificatePrompt(
     `issued to: ${challenge.subject}`,
     `issued by: ${challenge.issuer}`,
     `valid until: ${challenge.validTo}`,
-    `fingerprint: ${challenge.fingerprint}`,
+    `sha256: ${challenge.fingerprint256 || challenge.fingerprint}`,
     ...(!challenge.privateHost
       ? ['scope: public address (session-only trust, never saved to disk)']
       : []),

@@ -532,6 +532,9 @@ export class ExtensionAPI {
                 append: (message) => context.append(mask.text(String(message))),
                 sendUserMessage: (message) =>
                   context.sendUserMessage(mask.text(String(message))),
+                ...(context.confirmCertificate
+                  ? { confirmCertificate: context.confirmCertificate }
+                  : {}),
               });
             } catch (error) {
               throw this.masked(error);

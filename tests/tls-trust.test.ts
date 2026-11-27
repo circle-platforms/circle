@@ -7,13 +7,14 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { createServer as createHttpsServer } from 'node:https';
 import { once } from 'node:events';
 import { join } from 'node:path';
-import { cleanup, scratch } from './helpers.js';
+import { cleanup, scratch, until } from './helpers.js';
 import { AuthorizedServer } from './fixtures/knowledge-sync/authorized-server.js';
 import type { ExtensionAPI, McpServerState } from '../src/extensions.js';
 import { register as registerHubExtension } from '../src/extensions/hub/extension.js';
 import { findHub, HUB_SERVER } from '../src/hub_connection.js';
 import { mcpSyncHttp } from '../src/knowledge/connection.js';
 import { installPack, resolveServer } from '../src/local_skills.js';
+import { McpAuthProvider } from '../src/mcp_auth.js';
 import {
   backgroundMcpConnection,
   buildMcpConnections,
@@ -23,11 +24,15 @@ import {
 import { discoverServer } from '../src/server_resolution.js';
 import {
   defaultSettings,
+  loadSettings,
+  saveSettings,
   trustFolder,
   type CircleSettings,
 } from '../src/settings.js';
+import { ScriptedModel } from '../src/testing.js';
 import {
   certificateSha256Base64,
+  formatCertificatePrompt,
   isCertificateTrusted,
   normalizeTlsHost,
   tlsAwareFetch,
@@ -35,6 +40,7 @@ import {
   trustedCertificatesPath,
   untrustedCertificateOf,
 } from '../src/tls_trust.js';
+import { SessionApp } from '../src/tui/session_app.js';
 
 const OPENSSL = spawnSync('openssl', ['version'], { encoding: 'utf8' });
 const skip =
@@ -401,5 +407,178 @@ test(
       signal: controller.signal,
     });
     assert.equal(syncState.mode, 'hub');
+  },
+);
+
+test(
+  'formatCertificatePrompt renders colon-hex SHA-256 fingerprint matching Hub display rather than base64 key',
+  { skip },
+  async (t) => {
+    const root = scratch(t, 'circle-tls-prompt-format-');
+    const certsDir = join(root, 'certs');
+    await mkdir(certsDir, { recursive: true });
+    const certInfo = makeSelfSignedCert(certsDir, '127.0.0.1-prompt');
+    const expectedHex = new X509Certificate(certInfo.cert).fingerprint256;
+    const prompt = formatCertificatePrompt({
+      url: 'https://192.0.2.20:7420/',
+      host: '192.0.2.20:7420',
+      fingerprint: certInfo.fingerprint,
+      fingerprint256: expectedHex,
+      subject: 'CN=192.0.2.20-prompt',
+      issuer: 'CN=192.0.2.20-prompt',
+      validTo: 'Jan  1 00:00:00 2030 GMT',
+      privateHost: true,
+      reason: 'self-signed certificate',
+    });
+    assert.ok(
+      prompt.includes(expectedHex),
+      `expected hex in prompt: ${prompt}`,
+    );
+    assert.equal(prompt.includes(certInfo.fingerprint), false);
+  },
+);
+
+test(
+  '/hub over untrusted HTTPS prompts once with hex SHA-256 fingerprint before any credential, skips repeat on same cert, and re-prompts on cert rotation',
+  { skip },
+  async (t) => {
+    const root = scratch(t, 'circle-tls-session-app-');
+    const home = join(root, 'home');
+    const workspace = join(root, 'workspace');
+    const certsDir = join(root, 'certs');
+    await Promise.all([
+      mkdir(home, { recursive: true }),
+      mkdir(join(workspace, '.git'), { recursive: true }),
+      mkdir(certsDir, { recursive: true }),
+    ]);
+    const cert1 = makeSelfSignedCert(certsDir, '127.0.0.1-one');
+    const cert2 = makeSelfSignedCert(certsDir, '127.0.0.1-two');
+    const cert1Hex = new X509Certificate(cert1.cert).fingerprint256;
+    const cert2Hex = new X509Certificate(cert2.cert).fingerprint256;
+    const TOKEN = 'synthetic-session-app-tls-token';
+
+    const peer = new AuthorizedServer(join(root, 'peer'));
+    peer.token = TOKEN;
+    peer.peer.token = TOKEN;
+    const seenRequests: { path: string; auth?: string }[] = [];
+    const server = createHttpsServer(
+      { key: cert1.key, cert: cert1.cert },
+      (req, res) => {
+        const url = new URL(req.url ?? '/', 'https://127.0.0.1');
+        seenRequests.push({
+          path: url.pathname,
+          ...(req.headers.authorization
+            ? { auth: String(req.headers.authorization) }
+            : {}),
+        });
+        peer.server.emit('request', req, res);
+      },
+    );
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const addr = server.address();
+    assert.ok(addr && typeof addr === 'object');
+    const origin = `https://127.0.0.1:${addr.port}`;
+    peer.origin = origin;
+    peer.peer.origin = origin;
+
+    const settings = trustFolder(defaultSettings(), workspace);
+    settings.extensions = { ...settings.extensions, hub: { enabled: true } };
+    saveSettings(settings, home);
+    new McpAuthProvider(home, `${origin}/mcp`, 0).saveTokens({
+      access_token: TOKEN,
+      token_type: 'Bearer',
+    });
+
+    const app = new SessionApp(workspace, home, settings);
+    const ui = app as unknown as {
+      screen: { render: () => void };
+      off?: () => void;
+      offSignals?: () => void;
+      flashTimer?: ReturnType<typeof setTimeout>;
+      input: { close: () => void };
+      views: Map<unknown, { interactions: { close: () => void } }>;
+      handle: (ev: { type: string; key: string; char: string }) => void;
+    };
+    ui.screen.render = () => {};
+    await app.attach({
+      workspace,
+      home,
+      settings,
+      model: new ScriptedModel([]),
+      headless: false,
+      integrations: true,
+      openUrl: async () => {},
+    });
+    cleanup(t, async () => {
+      ui.off?.();
+      ui.offSignals?.();
+      if (ui.flashTimer) clearTimeout(ui.flashTimer);
+      ui.input.close();
+      for (const view of ui.views.values()) view.interactions.close();
+      await app.runtime?.close();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      await peer.close();
+    });
+
+    const credentialOrMcp = (since: number) =>
+      seenRequests
+        .slice(since)
+        .filter((r) => Boolean(r.auth) || r.path.startsWith('/mcp'));
+
+    // 1. Declining untrusted cert sends zero credentials and shows hex fingerprint in prompt & notice.
+    const pendingReject = app.submit(`/hub ${origin}`);
+    await until(() => app.state.dialog?.title === 'certificate');
+    assert.equal(credentialOrMcp(0).length, 0);
+    assert.ok(app.state.dialog?.body.includes(cert1Hex));
+    assert.equal(app.state.dialog?.body.includes(cert1.fingerprint), false);
+    assert.equal(app.state.dialog?.options.includes('allow once'), true);
+    ui.handle({ type: 'key', key: 'escape', char: '' });
+    await pendingReject;
+    assert.equal(credentialOrMcp(0).length, 0);
+    assert.equal(loadSettings(home).mcpServers?.Hub, undefined);
+    assert.ok((app.state.notices.at(-1) ?? '').includes(cert1Hex));
+
+    // 2. Confirming cert once connects Hub immediately; repeating /hub on same cert asks no card.
+    const pendingConfirm = app.submit(`/hub ${origin}`);
+    await until(() => app.state.dialog?.title === 'certificate');
+    assert.equal(credentialOrMcp(0).length, 0);
+    ui.handle({ type: 'key', key: 'enter', char: '' });
+    await pendingConfirm;
+    await until(() => Boolean(app.runtime?.mcp.isConnected(HUB_SERVER)));
+    assert.ok(credentialOrMcp(0).length > 0);
+
+    const markSame = seenRequests.length;
+    await app.submit(`/hub ${origin}`);
+    assert.equal(app.state.dialog, undefined);
+    assert.equal(app.runtime?.mcp.isConnected(HUB_SERVER), true);
+    assert.ok(seenRequests.length > markSame);
+
+    // 3. Rotating server cert sends 0 credentials on /mcp reconnect, and /hub prompts for new cert2 only.
+    server.setSecureContext({ key: cert2.key, cert: cert2.cert });
+    server.closeAllConnections();
+    const markRotate = seenRequests.length;
+    await app.submit(`/mcp reconnect ${HUB_SERVER}`);
+    assert.deepEqual(credentialOrMcp(markRotate), []);
+
+    const pendingNewReject = app.submit(`/hub ${origin}`);
+    const currentDialog = () => app.state.dialog;
+    await until(() => currentDialog()?.title === 'certificate');
+    assert.ok(currentDialog()?.body.includes(cert2Hex));
+    assert.equal(currentDialog()?.body.includes(cert1Hex), false);
+    assert.deepEqual(credentialOrMcp(markRotate), []);
+    ui.handle({ type: 'key', key: 'escape', char: '' });
+    await pendingNewReject;
+    assert.deepEqual(credentialOrMcp(markRotate), []);
+
+    const pendingNewConfirm = app.submit(`/hub ${origin}`);
+    await until(() => currentDialog()?.title === 'certificate');
+    ui.handle({ type: 'key', key: 'enter', char: '' });
+    await pendingNewConfirm;
+    await until(
+      () =>
+        credentialOrMcp(markRotate).length > 0 &&
+        Boolean(app.runtime?.mcp.isConnected(HUB_SERVER)),
+    );
   },
 );

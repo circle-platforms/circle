@@ -40,7 +40,7 @@ export function register(api: ExtensionAPI) {
             const decision = await context.confirmCertificate(cert, api.signal);
             if (decision === 'reject') {
               context.append(
-                `Cancelled Hub connection: untrusted certificate for ${cert.host} (${cert.fingerprint}).`,
+                `Cancelled Hub connection: untrusted certificate for ${cert.host} (${cert.fingerprint256 || cert.fingerprint}).`,
               );
               return;
             }

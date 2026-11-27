@@ -277,7 +277,7 @@ try {
           )
           .waitFor();
         await hub
-          .getByText('SHA256:syntheticHashBase64ForTest1234567890abcdef', {
+          .getByText('AA:BB:CC:DD', {
             exact: true,
           })
           .waitFor();
