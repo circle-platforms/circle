@@ -170,6 +170,62 @@ try {
           ),
           [{ name: 'mcp-reload-server', payload: { name: 'Hub' } }],
         );
+        // 401 on plugin-login account: shows 'sign-in required' chip and prefills username for password-only re-login
+        await page.evaluate(() =>
+          window.hubExtensionFixture.loginRequired('alice'),
+        );
+        await hub
+          .getByRole('status')
+          .getByText(label('sign-in required', '需要登录'), { exact: true })
+          .waitFor();
+        assert.equal(
+          await hub
+            .getByRole('textbox', {
+              name: label('user name', '用户名'),
+              exact: true,
+            })
+            .inputValue(),
+          'alice',
+        );
+        // Active conversation keeps messages and composer draft intact across inline 401 re-login
+        await open('/');
+        const composer = page.locator('.composer textarea');
+        await composer.waitFor();
+        await composer.fill('keep this draft message');
+        await page.evaluate(() =>
+          window.hubExtensionFixture.loginRequired('alice'),
+        );
+        const banner = page.locator('.hub-relogin-banner');
+        await banner.waitFor();
+        assert.equal(
+          await banner
+            .getByRole('textbox', {
+              name: label('user name', '用户名'),
+              exact: true,
+            })
+            .inputValue(),
+          'alice',
+        );
+        await banner
+          .getByLabel(label('password', '密码'), { exact: true })
+          .fill('fresh-secret');
+        await banner
+          .getByRole('button', {
+            name: label('sign in', '登录'),
+            exact: true,
+          })
+          .click();
+        await banner.waitFor({ state: 'detached' });
+        assert.equal(await composer.inputValue(), 'keep this draft message');
+        assert.equal(
+          await page.evaluate(() =>
+            window.hubExtensionFixture.commands.some(
+              (c) => c.name === 'new-session',
+            ),
+          ),
+          false,
+        );
+        await open('/page/extensions?plugin=hub');
         await page.evaluate(() =>
           window.hubExtensionFixture.liveSignInFailed(),
         );
@@ -321,6 +377,82 @@ try {
         );
         await page.evaluate(() => window.hubExtensionFixture.removeHub());
         await address.waitFor();
+        // Direct account login fields on the same card: missing password validates locally, bad password clears
+        // password without saving, and must_change_password falls back to browser OAuth.
+        await address.fill('192.0.2.10');
+        const usernameInput = hub.getByRole('textbox', {
+          name: label('user name', '用户名'),
+          exact: true,
+        });
+        const passwordInput = hub.getByLabel(label('password', '密码'), {
+          exact: true,
+        });
+        await usernameInput.waitFor();
+        assert.equal(await passwordInput.getAttribute('type'), 'password');
+        await usernameInput.fill('alice');
+        await hub
+          .getByRole('button', { name: label('connect', '连接'), exact: true })
+          .click();
+        await hub
+          .getByRole('alert')
+          .getByText(
+            label(
+              'Enter both Hub user name and password, or leave both empty to sign in in the browser.',
+              '请输入 Hub 用户名和密码，或留空并在浏览器网页中登录。',
+            ),
+            { exact: true },
+          )
+          .waitFor();
+        await passwordInput.fill('bad-pass');
+        await hub
+          .getByRole('button', { name: label('connect', '连接'), exact: true })
+          .click();
+        await hub
+          .getByRole('alert')
+          .getByText('用户名或密码错误', { exact: true })
+          .waitFor();
+        assert.equal(await passwordInput.inputValue(), '');
+        await passwordInput.fill('init-secret');
+        await hub
+          .getByRole('button', { name: label('connect', '连接'), exact: true })
+          .click();
+        await hub
+          .getByText(
+            label(
+              'You must change your initial password on the Hub page before connecting.',
+              '初次登录前需先在 Hub 网页修改初始密码。',
+            ),
+            { exact: true },
+          )
+          .waitFor();
+        await hub
+          .getByRole('status')
+          .getByText(label('waiting for sign-in', '等待登录中'), {
+            exact: true,
+          })
+          .waitFor();
+        const logins = await page.evaluate(() =>
+          window.hubExtensionFixture.commands.filter(
+            (command) => command.name === 'hub-login',
+          ),
+        );
+        assert.deepEqual(
+          logins.map((command) => command.payload),
+          [
+            {
+              address: '192.0.2.10',
+              username: 'alice',
+              password: 'bad-pass',
+            },
+            {
+              address: '192.0.2.10',
+              username: 'alice',
+              password: 'init-secret',
+            },
+          ],
+        );
+        await page.evaluate(() => window.hubExtensionFixture.removeHub());
+        await address.fill('192.0.2.10');
         await page.screenshot({
           path: join(output, `${name}-hub-address.png`),
         });

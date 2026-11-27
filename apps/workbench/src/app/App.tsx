@@ -1,4 +1,5 @@
 import { RemoteBotChat } from '../features/RemoteBotChat';
+import { HubReloginForm } from '../components/HubSignIn';
 import {
   findHubConnection,
   isHubConnected,
@@ -1885,6 +1886,27 @@ export function App() {
                 onClose={() => setMovingSession(undefined)}
               />
             )}
+            {(() => {
+              const hubConnection =
+                runtime.mode === 'live' &&
+                !settingsSection &&
+                page !== 'extensions' &&
+                page !== 'remote-bot'
+                  ? findHubConnection(snapshot)
+                  : undefined;
+              return hubConnection?.loginRequired && !hubConnection.signIn ? (
+                <div
+                  className="hub-relogin-banner"
+                  role="region"
+                  aria-label={t('Hub connection')}
+                >
+                  <HubReloginForm
+                    username={hubConnection.loginRequired.username}
+                    address={hubConnection.url}
+                  />
+                </div>
+              ) : null;
+            })()}
             <div
               className={
                 whole ? 'workspace-content whole' : 'workspace-content'

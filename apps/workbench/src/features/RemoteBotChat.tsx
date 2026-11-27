@@ -9,6 +9,7 @@ import { MessageView } from '../components/MessageView';
 import { Button, FileChip } from '../components/common';
 import {
   CertificateTrustPrompt,
+  HubReloginForm,
   HubSignInButtons,
   HubSignInGuidance,
 } from '../components/HubSignIn';
@@ -49,6 +50,8 @@ function DisconnectedPanel({
   signIn,
   certificate,
   onTrustCertificate,
+  loginRequired,
+  address,
   reconnecting,
   onRetry,
 }: {
@@ -56,6 +59,8 @@ function DisconnectedPanel({
   signIn?: { url: string; code?: string };
   certificate?: CertificateChallenge;
   onTrustCertificate?: (permanent: boolean) => void;
+  loginRequired?: { username: string };
+  address?: string;
   reconnecting: boolean;
   onRetry: () => void;
 }) {
@@ -78,6 +83,12 @@ function DisconnectedPanel({
           connectAfterTrust={false}
           onTrust={onTrustCertificate}
         />
+      ) : loginRequired ? (
+        <HubReloginForm
+          username={loginRequired.username}
+          address={address}
+          onSuccess={onRetry}
+        />
       ) : (
         <>
           <p role="status">{t('Hub is not connected right now.')}</p>
@@ -88,7 +99,7 @@ function DisconnectedPanel({
           </p>
         </>
       )}
-      {detail && !signIn && !certificate && (
+      {detail && !signIn && !certificate && !loginRequired && (
         <p className="muted small">{detail}</p>
       )}
       {openError && (
@@ -100,9 +111,11 @@ function DisconnectedPanel({
         {signIn && (
           <HubSignInButtons signIn={signIn} onOpenError={setOpenError} />
         )}
-        <Button type="button" disabled={reconnecting} onClick={onRetry}>
-          {t('retry')}
-        </Button>
+        {!loginRequired && (
+          <Button type="button" disabled={reconnecting} onClick={onRetry}>
+            {t('retry')}
+          </Button>
+        )}
       </span>
     </div>
   );
@@ -116,11 +129,18 @@ export function RemoteBotChat() {
   return connection ? (
     <Chat
       key={connection.url}
-      connected={isHubConnected(snapshot) && !connection.signIn}
+      connected={
+        isHubConnected(snapshot) &&
+        !connection.signIn &&
+        !connection.certificate &&
+        !connection.loginRequired
+      }
       connectionStatus={connection.status}
       connectionError={connection.error}
       signIn={connection.signIn}
       certificate={connection.certificate}
+      loginRequired={connection.loginRequired}
+      address={connection.url}
       hasAuthorizationHeader={connection.hasAuthorizationHeader}
       settingsPath={connection.settingsPath}
       request={runtime.request}
@@ -145,6 +165,8 @@ function Chat({
   connectionError,
   signIn,
   certificate,
+  loginRequired,
+  address,
   hasAuthorizationHeader,
   settingsPath,
 }: {
@@ -153,6 +175,8 @@ function Chat({
   connectionError?: string;
   signIn?: { url: string; code?: string };
   certificate?: CertificateChallenge;
+  loginRequired?: { username: string };
+  address?: string;
   hasAuthorizationHeader?: boolean;
   settingsPath?: string;
   request: ReturnType<typeof useRuntime>['runtime']['request'];
@@ -332,6 +356,8 @@ function Chat({
               }
             : undefined
         }
+        loginRequired={loginRequired}
+        address={address}
         reconnecting={reconnecting}
         onRetry={() => {
           setReconnecting(true);
@@ -362,6 +388,13 @@ function Chat({
         <p role="status">{view.cause}</p>
         <p className="muted small">{view.action}</p>
         {view.detail && <p className="muted small">{view.detail}</p>}
+        {view.kind === 'auth' && loginRequired && (
+          <HubReloginForm
+            username={loginRequired.username}
+            address={address}
+            onSuccess={() => setEpoch((n) => n + 1)}
+          />
+        )}
         <span className="empty-state-actions">
           {view.canReauthorize && (
             <Button

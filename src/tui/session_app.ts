@@ -166,6 +166,8 @@ import { KnowledgeService } from '../knowledge/service.js';
 import { knowledgeLamp, knowledgeSyncNotice } from './knowledge_view.js';
 import { PROTOCOLS } from '../protocols.js';
 import { JobWake, unsaidNotices, waitingSentence } from '../job_wake.js';
+import { HUB_SERVER, loginToHub } from '../hub_connection.js';
+import { forgetAuthorization, savePluginLoginTokens } from '../mcp_auth.js';
 export { VERSION } from '../version.js';
 interface DialogPending {
   complete: (answer: unknown) => void;
@@ -198,6 +200,8 @@ interface SessionView {
   handoffDialog?: NonNullable<ScreenState['dialog']>;
   // The last turn ended with an error, not a stop; the next turn clears it.
   failed?: boolean;
+  hubReloginKey?: string;
+  hubReloginRunning?: boolean;
 }
 export class SessionApp {
   private view!: SessionView;
@@ -1406,6 +1410,7 @@ export class SessionApp {
     } finally {
       this.connecting = false;
     }
+    this.maybePromptHubRelogin(this.view);
     if (runtime.viewOnly)
       this.notice(
         `Open in another terminal · view only · circle --fork ${runtime.session.id} copies it here`,
@@ -1503,6 +1508,11 @@ export class SessionApp {
       },
       ...this.cardHooks(view),
       onExtensionStatus: () => this.inView(view, () => this.requestRender()),
+      onMcpStatus: () =>
+        this.inView(view, () => {
+          this.requestRender();
+          this.maybePromptHubRelogin(view);
+        }),
       onStoreBusy: () => {
         this.state.storeWait = true;
         this.repaint();
@@ -1877,6 +1887,7 @@ export class SessionApp {
     }
     this.view = this.views.get(runtime)!;
     this.selectedView = this.view;
+    this.maybePromptHubRelogin(this.view);
     if (old && old !== runtime.session.id) this.previousSession = old;
     this.commandList = undefined;
     this.subagentCache = undefined;
@@ -2118,6 +2129,91 @@ export class SessionApp {
       this.inView(view, () => this.flash('Collected · not shown'));
     } finally {
       view.secretReady = undefined;
+    }
+  }
+  private maybePromptHubRelogin(view: SessionView): void {
+    const runtime = view.runtime;
+    if (this.ended || !runtime || runtime.isClosing) return;
+    const row = runtime.mcp.status.find((item) => item.name === HUB_SERVER);
+    const username = row?.loginRequired?.username;
+    if (!row || !username) {
+      view.hubReloginKey = undefined;
+      return;
+    }
+    const key = `${row.connection}|${username}`;
+    if (view.hubReloginRunning || view.hubReloginKey === key) return;
+    view.hubReloginKey = key;
+    view.hubReloginRunning = true;
+    const ac = new AbortController();
+    void view.interactions
+      .run(
+        () =>
+          this.inView(view, () =>
+            this.promptHubRelogin(view, row.connection, username, ac.signal),
+          ),
+        ac.signal,
+      )
+      .catch(() => {})
+      .finally(() => {
+        view.hubReloginRunning = false;
+      });
+  }
+  private async promptHubRelogin(
+    view: SessionView,
+    connectionUrl: string,
+    username: string,
+    signal: AbortSignal,
+  ): Promise<void> {
+    const runtime = view.runtime;
+    if (!runtime || runtime.isClosing || signal.aborted) return;
+    let origin = connectionUrl;
+    try {
+      origin = new URL(connectionUrl).origin;
+    } catch {
+      // Keep original connection label when non-URL.
+    }
+    this.addNotice(
+      `Hub sign-in expired (HTTP 401) for ${username}. Enter your password to reconnect in place without losing this session.`,
+    );
+    const password = await this.showCard(
+      new SecretCard(
+        `Hub sign-in required (HTTP 401)\nUser name: ${username} (prefilled)\nHub: ${origin}\nEnter password:`,
+        true,
+      ),
+      signal,
+    );
+    if (!password) {
+      this.addNotice(
+        'Hub re-login cancelled. Use /hub login to sign in again when ready.',
+      );
+      return;
+    }
+    try {
+      const outcome = await loginToHub({
+        addressOrEndpoint: connectionUrl,
+        username,
+        password,
+        signal,
+      });
+      const serverKey = new URL(outcome.endpoint).href;
+      if (outcome.kind === 'must_change_password') {
+        forgetAuthorization(this.home, serverKey);
+        await runtime.reloadMcpServer(HUB_SERVER);
+        this.addNotice(
+          `${outcome.message} Opening browser sign-in to change your password…`,
+        );
+        return;
+      }
+      savePluginLoginTokens(this.home, serverKey, outcome.session);
+      await runtime.reloadMcpServer(HUB_SERVER);
+      view.hubReloginKey = undefined;
+      this.addNotice(
+        `Hub reconnected as ${outcome.session.username}. Session preserved.`,
+      );
+    } catch (error) {
+      this.addNotice(
+        `Hub re-login failed: ${error instanceof Error ? error.message : String(error)}. Run /hub login to try again.`,
+      );
     }
   }
   private askChoice(

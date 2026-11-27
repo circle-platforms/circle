@@ -80,6 +80,7 @@ export type RuntimeCommandName =
   | 'remote-bot-native-file'
   | 'remote-bot'
   | 'hub-connect'
+  | 'hub-login'
   | 'hub-disconnect'
   | 'trust-certificate';
 
@@ -219,6 +220,7 @@ export const runtimeCommands = new Set<RuntimeCommandName>([
   'remote-bot-native-file',
   'remote-bot',
   'hub-connect',
+  'hub-login',
   'hub-disconnect',
   'trust-certificate',
 ]);

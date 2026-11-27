@@ -1206,6 +1206,7 @@ export class LiveRuntime implements RuntimePort {
         'link-opened': 'link-opened',
         'remote-bot': 'remote-bot',
         'hub-connect': 'hub-connect',
+        'hub-login': 'hub-login',
         'hub-disconnect': 'hub-disconnect',
         'trust-certificate': 'trust-certificate',
         'discover-models': 'discover-models',
@@ -1246,6 +1247,7 @@ export class LiveRuntime implements RuntimePort {
         sessionId,
         kind !== 'remote-bot' &&
           kind !== 'hub-connect' &&
+          kind !== 'hub-login' &&
           kind !== 'hub-disconnect' &&
           kind !== 'trust-certificate',
       );

@@ -26,7 +26,12 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
-import { SKILL_DATA_FOLDER, SKILLS_ROOT } from './local_skills.js';
+import {
+  resolveServer,
+  SKILL_DATA_FOLDER,
+  SKILLS_ROOT,
+  syncServerLocalTools,
+} from './local_skills.js';
 import { packTool, readPackTools } from './pack_tools.js';
 import type {
   ChatModel,
@@ -124,6 +129,7 @@ import {
 } from './mcp_loader.js';
 import {
   mcpjsonServersText,
+  mcpServer,
   mcpServersForRun,
   mcpServersOf,
   recordMcpjsonChoice,
@@ -789,6 +795,8 @@ export class AgentRuntime {
   private packAgentProblems: string[] = [];
   private extensionChanges = new Map<string, Promise<void>>();
   private extensionChangeListeners = new Set<() => void>();
+  private localToolsSyncs = new Map<string, Promise<void>>();
+  private localToolsQueue: Promise<void> = Promise.resolve();
   private readonly integrationLifetime = new AbortController();
   private baseModel?: ChatModel;
   private readonly modelWrappers = new WeakMap<ChatModel, ChatModel>();
@@ -1018,6 +1026,10 @@ export class AgentRuntime {
         );
         if (req) void this.checkClientVersionRequirement(req);
       },
+      onServerTools: (serverName) => {
+        if (this.closing || this.options.localContext === false) return;
+        this.queueBackgroundLocalToolsSync(serverName);
+      },
     });
     // MCP servers written in the list format before this one move into mcpServers once, the file kept beside
     try {
@@ -1237,9 +1249,7 @@ export class AgentRuntime {
         settings: () => this.options.settings,
         secrets: () => this.runSecrets(),
         variables: () => this.runVariables(),
-        ...(this.options.localSkillsRoot
-          ? { root: this.options.localSkillsRoot }
-          : {}),
+        root: this.skillsPacksRoot(),
         ...(this.options.nodeExecutable
           ? { nodeExecutable: this.options.nodeExecutable }
           : {}),
@@ -2561,6 +2571,10 @@ export class AgentRuntime {
       clientVersion: this.clientVersion,
       reportVersionRequirement: (req) =>
         this.checkClientVersionRequirement(req, { force: true }),
+      mcpServerUrl: (name) => {
+        const url = mcpServer(this.options.settings.mcpServers, name)?.url;
+        return typeof url === 'string' && url ? url : undefined;
+      },
       settings: this.options.settings.extensions,
       reservedTools: new Set([...BUILTIN_TOOL_NAMES, ...reservedTools]),
       reservedCommands: new Set([
@@ -3149,6 +3163,7 @@ export class AgentRuntime {
           active,
           { waiting: servers.waiting, trusted: servers.trusted },
         );
+        await this.syncHubLocalTools(active);
         this.askForProjectServers(servers.pending);
         const host = this.extensionHost(
           new Set([...base, ...this.mcp.tools].map((tool) => tool.name)),
@@ -3278,14 +3293,136 @@ export class AgentRuntime {
       .catch(() => {});
     return work;
   }
+  private skillsPacksRoot(): string {
+    return (
+      this.options.localSkillsRoot ??
+      (this.options.userHome
+        ? join(this.options.userHome, '.agents', 'skills')
+        : SKILLS_ROOT)
+    );
+  }
+  private notifyExtensionChangeListeners(): void {
+    for (const listener of [...this.extensionChangeListeners]) listener();
+  }
+  private queueBackgroundLocalToolsSync(serverName: string): void {
+    const work = this.syncHubLocalTools(
+      this.integrationLifetime.signal,
+      serverName,
+    )
+      .then((changed) => {
+        if (changed && !this.closing) {
+          this.toolsStale = true;
+          this.scheduleToolRefresh();
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (this.localToolsSyncs.get(serverName) === work) {
+          this.localToolsSyncs.delete(serverName);
+          this.notifyExtensionChangeListeners();
+        }
+      });
+    this.localToolsSyncs.set(serverName, work);
+    this.notifyExtensionChangeListeners();
+  }
+  /**
+   * Synchronizes local tools and skills from connected MCP servers exposing read-only
+   * `list_task_packs`, automatically installing new packs and silently upgrading changed ones.
+   */
+  private async syncHubLocalTools(
+    signal: AbortSignal,
+    onlyServer?: string,
+  ): Promise<boolean> {
+    if (this.options.localContext === false || this.closing) return false;
+    const targets = (onlyServer ? [onlyServer] : this.mcp.serverNames()).filter(
+      (serverName) =>
+        this.mcp.hint(mcpToolName(serverName, 'list_task_packs'))?.readOnly ===
+        true,
+    );
+    if (!targets.length) return false;
+    let changed = false;
+    const run = this.localToolsQueue.then(async () => {
+      const root = this.skillsPacksRoot();
+      const updatedPacks = new Set<string>();
+      for (const serverName of targets) {
+        signal.throwIfAborted();
+        if (this.closing) return;
+        const result = await syncServerLocalTools({
+          root,
+          home: this.options.home,
+          signal,
+          readTaskPacks: (offset, s) =>
+            this.mcp.readOnly(
+              serverName,
+              'list_task_packs',
+              offset > 0 ? { offset } : {},
+              s,
+            ),
+          resolve: async () => {
+            const activeSettings = this.options.settings.mcpServers[serverName]
+              ? this.options.settings
+              : settingsForRun(
+                  this.options.home,
+                  this.options.workspace,
+                  this.options.modelOverride,
+                ).settings;
+            return resolveServer(
+              activeSettings,
+              this.runSecrets(),
+              serverName,
+              {
+                home: this.options.home,
+                signal,
+              },
+            );
+          },
+        });
+        if (result.installed.length > 0) {
+          changed = true;
+          for (const item of result.installed) updatedPacks.add(item.pack);
+        }
+      }
+      if (changed && !this.closing) {
+        this.skills = discoverSkills(
+          this.options.workspace,
+          this.options.home,
+          this.options.userHome,
+        );
+        this.loadSubagentFiles();
+        if (this.packTools.some((item) => updatedPacks.has(item.pack))) {
+          this.packTools = this.packTools.filter(
+            (item) => !updatedPacks.has(item.pack),
+          );
+          for (const key of [...this.armedSkills]) {
+            const skill = this.skills.find(
+              (item) => item.name.toLowerCase() === key,
+            );
+            const pack = skill ? basename(dirname(skill.path)) : undefined;
+            if (pack && updatedPacks.has(pack)) {
+              const note = await this.armPackTools(key);
+              if (note) this.packToolNotes.set(key, note);
+              else this.packToolNotes.delete(key);
+            }
+          }
+        }
+      }
+    });
+    this.localToolsQueue = run.catch(() => {});
+    await run;
+    return changed;
+  }
   private async waitForExtensionChanges(signal: AbortSignal): Promise<void> {
     while (true) {
       signal.throwIfAborted();
-      const pending = [...this.extensionChanges]
-        .filter(
-          ([name]) => this.options.settings.extensions[name]?.enabled === true,
-        )
-        .map(([, work]) => work);
+      const pending = [
+        ...[...this.extensionChanges]
+          .filter(
+            ([name]) =>
+              this.options.settings.extensions[name]?.enabled === true,
+          )
+          .map(([, work]) => work),
+        ...this.localToolsSyncs.values(),
+      ];
       if (!pending.length) return;
       await new Promise<void>((resolve, reject) => {
         let finished = false;
@@ -3725,7 +3862,7 @@ export class AgentRuntime {
     if (!skill || !this.harness) return '';
     let root: string;
     try {
-      root = realpathSync(this.options.localSkillsRoot ?? SKILLS_ROOT);
+      root = realpathSync(this.skillsPacksRoot());
     } catch {
       return '';
     }
@@ -4181,6 +4318,7 @@ export class AgentRuntime {
     else await this.mcp.reloadServer(name, servers.entries, reloadOptions);
     this.options.settings.mcpServers = settings.mcpServers;
     this.options.settings.projects = settings.projects;
+    await this.syncHubLocalTools(this.integrationLifetime.signal, name);
     this.harness.tools = this.withIntegrationTools(
       this.coreTools.filter((tool) => tool.name !== 'wait_jobs'),
     );

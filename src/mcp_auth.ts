@@ -36,6 +36,14 @@ export const MCP_AUTH_FILE = 'mcp-auth.json';
 /** How long Circle waits for the browser to come back from a server's authorization page. */
 export const AUTHORIZATION_WAIT_MS = 10 * 60 * 1000;
 
+export interface PluginLoginAccount {
+  username: string;
+  userId?: string;
+  tokenId?: string;
+  label?: string;
+  authMode: 'plugin-login';
+}
+
 interface Kept {
   client?: OAuthClientInformationMixed;
   tokens?: OAuthTokens;
@@ -47,6 +55,7 @@ interface Kept {
   expires_at?: number;
   direct_fingerprint?: string;
   direct_id?: string;
+  login?: PluginLoginAccount;
 }
 
 export interface BearerChallenge {
@@ -247,6 +256,75 @@ function change(
 export const keptFor = (home: string, server: string): Kept =>
   loadAll(home)[server] ?? {};
 
+export function pluginLoginAccount(
+  home: string,
+  server: string,
+): PluginLoginAccount | undefined {
+  const login = keptFor(home, server).login;
+  return login?.authMode === 'plugin-login' && login.username
+    ? login
+    : undefined;
+}
+
+export function savePluginLoginTokens(
+  home: string,
+  server: string,
+  session: {
+    token: string;
+    username: string;
+    userId?: string;
+    tokenId?: string;
+    expiresAt?: string;
+    label?: string;
+  },
+): void {
+  const parsedExpires = session.expiresAt ? Date.parse(session.expiresAt) : NaN;
+  const expiresAt = Number.isFinite(parsedExpires) ? parsedExpires : undefined;
+  const expiresIn =
+    expiresAt !== undefined
+      ? Math.max(1, Math.floor((expiresAt - Date.now()) / 1000))
+      : undefined;
+  const tokens: OAuthTokens = {
+    access_token: session.token,
+    token_type: 'Bearer',
+    ...(expiresIn !== undefined ? { expires_in: expiresIn } : {}),
+  };
+  change(home, server, (kept) => ({
+    ...kept,
+    tokens,
+    grant_id: randomUUID(),
+    expires_at: expiresAt,
+    login: {
+      username: session.username,
+      ...(session.userId ? { userId: session.userId } : {}),
+      ...(session.tokenId ? { tokenId: session.tokenId } : {}),
+      ...(session.label ? { label: session.label } : {}),
+      authMode: 'plugin-login',
+    },
+  }));
+}
+
+export function clearPluginLoginTokens(
+  home: string,
+  server: string,
+): PluginLoginAccount | undefined {
+  let preserved: PluginLoginAccount | undefined;
+  change(home, server, (kept) => {
+    preserved =
+      kept.login?.authMode === 'plugin-login' && kept.login.username
+        ? kept.login
+        : undefined;
+    if (!kept.tokens && !kept.grant_id && !kept.expires_at) return kept;
+    return {
+      ...kept,
+      tokens: undefined,
+      grant_id: undefined,
+      expires_at: undefined,
+    };
+  });
+  return preserved;
+}
+
 /** Forgets a server's authorization: the next connection signs in again. */
 export function forgetAuthorization(home: string, server: string): void {
   change(home, server, () => ({}));
@@ -349,6 +427,7 @@ export class McpAuthProvider implements OAuthClientProvider {
   #challengeScope?: string;
   #insufficientScope?: BearerChallenge;
   #requiredScope?: string;
+  #unauthorized = false;
   constructor(
     readonly home: string,
     readonly server: string,
@@ -356,6 +435,11 @@ export class McpAuthProvider implements OAuthClientProvider {
     requiredScope?: string,
   ) {
     this.#requiredScope = requiredScope;
+  }
+  takeUnauthorized(): boolean {
+    const unauthorized = this.#unauthorized;
+    this.#unauthorized = false;
+    return unauthorized;
   }
   authorizationScope(): string | undefined {
     return (
@@ -428,23 +512,31 @@ export class McpAuthProvider implements OAuthClientProvider {
       this.#insufficientScope = undefined;
       this.#requiredScope = undefined;
     }
-    change(this.home, this.server, (kept) => ({
-      ...kept,
-      tokens,
-      grant_id:
-        !interactive && kept.tokens?.access_token === tokens.access_token
-          ? (kept.grant_id ?? randomUUID())
-          : randomUUID(),
-      expires_at:
+    change(this.home, this.server, (kept) => {
+      const sameToken =
+        !interactive && kept.tokens?.access_token === tokens.access_token;
+      const computedExpiry =
         tokens.expires_in === undefined
           ? undefined
-          : Date.now() + tokens.expires_in * 1000,
-    }));
+          : Date.now() + tokens.expires_in * 1000;
+      return {
+        ...kept,
+        tokens,
+        login: sameToken ? kept.login : undefined,
+        grant_id: sameToken ? (kept.grant_id ?? randomUUID()) : randomUUID(),
+        expires_at: computedExpiry,
+      };
+    });
   }
   redirectToAuthorization(url: URL): void {
     if (this.#refreshFailed) throw new McpLoginRequired();
     this.#refreshGrant = undefined;
     const kept = keptFor(this.home, this.server);
+    if (kept.login?.authMode === 'plugin-login' && kept.login.username) {
+      this.#unauthorized = true;
+      this.authorizationUrl = undefined;
+      throw new McpLoginRequired();
+    }
     const selected = mergeScopes(
       url.searchParams.get('scope') ||
         selectAuthorizationScope({
@@ -561,6 +653,14 @@ export class McpAuthProvider implements OAuthClientProvider {
           isResourceChallengeTarget(url, this.server, asMeta)
         ) {
           if (response.status === 401) {
+            this.#unauthorized = true;
+            const kept = keptFor(this.home, this.server);
+            if (
+              kept.login?.authMode === 'plugin-login' &&
+              kept.login.username
+            ) {
+              throw new McpLoginRequired();
+            }
             const challenge = parseBearerChallenge(
               response.headers.get('www-authenticate'),
             );
@@ -572,6 +672,8 @@ export class McpAuthProvider implements OAuthClientProvider {
             if (challenge.error === 'insufficient_scope') {
               this.#insufficientScope = challenge;
             }
+          } else if (response.ok) {
+            this.#unauthorized = false;
           }
         }
         return response;

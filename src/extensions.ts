@@ -38,6 +38,12 @@ import {
 } from './secret_prompt.js';
 import type { CircleVersionRequirement } from './circle_version_gate.js';
 import {
+  forgetAuthorization,
+  pluginLoginAccount,
+  savePluginLoginTokens,
+  type PluginLoginAccount,
+} from './mcp_auth.js';
+import {
   tlsAwareFetch,
   type UntrustedCertificateChallenge,
 } from './tls_trust.js';
@@ -157,6 +163,7 @@ export interface ExtensionServices {
   saveMcpServer?: ExtensionHostOptions['saveMcpServer'];
   clientVersion?: string;
   reportVersionRequirement?: ExtensionHostOptions['reportVersionRequirement'];
+  mcpServerUrl?: (name: string) => string | undefined;
 }
 /** Where an MCP server saved by an extension stands once Circle connected it again. */
 export interface McpServerState {
@@ -329,6 +336,33 @@ export class ExtensionAPI {
   }
   async reportVersionRequirement(req: CircleVersionRequirement): Promise<void> {
     await this.services?.reportVersionRequirement?.(req);
+  }
+  pluginLoginAccount(serverUrl: string): PluginLoginAccount | undefined {
+    const home = this.services?.home;
+    return home ? pluginLoginAccount(home, serverUrl) : undefined;
+  }
+  savePluginLoginGrant(
+    serverUrl: string,
+    grant: {
+      token: string;
+      username: string;
+      userId?: string;
+      tokenId?: string;
+      expiresAt?: string;
+      label?: string;
+    },
+  ): void {
+    const home = this.services?.home;
+    if (!home) throw new ExtensionError('this interface has no home folder');
+    savePluginLoginTokens(home, serverUrl, grant);
+  }
+  clearPluginLoginGrant(serverUrl: string): void {
+    const home = this.services?.home;
+    if (!home) return;
+    forgetAuthorization(home, new URL(serverUrl).href);
+  }
+  mcpServerUrl(name: string): string | undefined {
+    return this.services?.mcpServerUrl?.(name);
   }
   /** Open a web address in the browser: the system's, from the terminal or the application. */
   async openUrl(url: string): Promise<void> {
@@ -653,6 +687,7 @@ export interface ExtensionHostOptions {
   reportVersionRequirement?: (
     req: CircleVersionRequirement,
   ) => void | Promise<void>;
+  mcpServerUrl?: (name: string) => string | undefined;
 }
 /**
  * The entry Circle shipped for a bundled extension, not a link to something else. The
@@ -848,6 +883,7 @@ export class ExtensionHost {
           saveMcpServer: this.options.saveMcpServer,
           clientVersion: this.options.clientVersion,
           reportVersionRequirement: this.options.reportVersionRequirement,
+          mcpServerUrl: this.options.mcpServerUrl,
           signal: AbortSignal.any([
             this.controller.signal,
             scope.controller.signal,

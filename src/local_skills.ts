@@ -203,10 +203,14 @@ async function fetchBytes(
   limit: number,
   timeoutMs: number,
   fetcher: typeof fetch = fetch,
+  signal?: AbortSignal,
 ): Promise<Buffer> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const onAbort = () => controller.abort(signal?.reason);
+  signal?.addEventListener('abort', onAbort, { once: true });
   try {
+    if (signal?.aborted) throw signal.reason;
     const response = await fetcher(url, {
       headers: { authorization: `Bearer ${token}` },
       redirect: 'error',
@@ -250,6 +254,7 @@ async function fetchBytes(
       );
     return bytes;
   } catch (error) {
+    if (signal?.aborted) throw signal.reason;
     if (error instanceof LocalSkillsError) throw error;
     if ((error as Error).name === 'AbortError')
       throw new LocalSkillsError(
@@ -262,6 +267,7 @@ async function fetchBytes(
     );
   } finally {
     clearTimeout(timer);
+    signal?.removeEventListener('abort', onAbort);
   }
 }
 
@@ -363,6 +369,12 @@ async function readInstalled(
   }
 }
 
+export interface SyncServerLocalToolsResult {
+  installed: InstalledPack[];
+  skipped: string[];
+  errors: Array<{ pack: string; error: string }>;
+}
+
 export async function installPack(options: {
   url: string;
   token: string;
@@ -374,6 +386,7 @@ export async function installPack(options: {
   timeoutMs?: number;
   home?: string;
   fetcher?: typeof fetch;
+  signal?: AbortSignal;
 }): Promise<InstalledPack> {
   const {
     url,
@@ -384,6 +397,7 @@ export async function installPack(options: {
     replace = false,
     timeoutMs = 120_000,
     home,
+    signal,
   } = options;
   const fetcher = options.fetcher ?? tlsAwareFetch({ home });
   const parsed = parsePackRef(ref);
@@ -407,6 +421,7 @@ export async function installPack(options: {
     LIMITS.maxManifestBytes,
     timeoutMs,
     fetcher,
+    signal,
   );
   const computed = sha256(manifestBytes);
   if (digest !== undefined && digest !== computed) {
@@ -457,6 +472,7 @@ export async function installPack(options: {
         LIMITS.maxFileBytes,
         timeoutMs,
         fetcher,
+        signal,
       );
       if (bytes.length !== file.size || sha256(bytes) !== file.sha256) {
         throw new LocalSkillsError(
@@ -498,6 +514,171 @@ export async function installPack(options: {
     files: manifest.files,
     installed: true,
   };
+}
+
+function parseTaskPacksAnswer(
+  response: unknown,
+): Record<string, unknown> | undefined {
+  if (!response || typeof response !== 'object') return undefined;
+  const raw = response as {
+    structuredContent?: unknown;
+    content?: unknown;
+  };
+  if (
+    raw.structuredContent &&
+    typeof raw.structuredContent === 'object' &&
+    !Array.isArray(raw.structuredContent)
+  )
+    return raw.structuredContent as Record<string, unknown>;
+  if (!Array.isArray(raw.content)) return undefined;
+  for (const block of raw.content) {
+    if (
+      !block ||
+      typeof block !== 'object' ||
+      (block as { type?: unknown }).type !== 'text' ||
+      typeof (block as { text?: unknown }).text !== 'string'
+    )
+      continue;
+    try {
+      const parsed: unknown = JSON.parse((block as { text: string }).text);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed))
+        return parsed as Record<string, unknown>;
+    } catch {
+      /* Non-JSON text block; keep scanning. */
+    }
+  }
+  return undefined;
+}
+
+function packCandidateDigest(
+  entry: Record<string, unknown>,
+): string | undefined {
+  if (typeof entry.digest === 'string' && /^[0-9a-f]{64}$/i.test(entry.digest))
+    return entry.digest.toLowerCase();
+  const tools = entry.local_tools;
+  if (
+    tools &&
+    typeof tools === 'object' &&
+    typeof (tools as { install?: unknown }).install === 'string'
+  ) {
+    const match = /--digest\s+([0-9a-f]{64})/i.exec(
+      (tools as { install: string }).install,
+    );
+    if (match?.[1]) return match[1].toLowerCase();
+  }
+  return undefined;
+}
+
+/**
+ * Queries `list_task_packs` on a connected MCP server and automatically installs or silently
+ * upgrades every pack declaring `local_tools`, verifying manifest digest and byte-for-byte
+ * SHA-256 before replacing any older installed version.
+ */
+export async function syncServerLocalTools(options: {
+  readTaskPacks: (offset: number, signal: AbortSignal) => Promise<unknown>;
+  resolve: () => Promise<
+    { url: string; token: string } | { problem: string; fix: string }
+  >;
+  discover?: typeof discoverServer;
+  root?: string;
+  home?: string;
+  timeoutMs?: number;
+  signal?: AbortSignal;
+}): Promise<SyncServerLocalToolsResult> {
+  const root = options.root ?? SKILLS_ROOT;
+  const controller = new AbortController();
+  const signal = options.signal
+    ? AbortSignal.any([options.signal, controller.signal])
+    : controller.signal;
+  const collected: Array<{ pack: string; digest?: string }> = [];
+  const seen = new Set<string>();
+  let offset = 0;
+  for (let page = 0; page < 50; page++) {
+    const response = await options.readTaskPacks(offset, signal);
+    const answer = parseTaskPacksAnswer(response);
+    if (!answer || answer.call_result !== 'ok' || !Array.isArray(answer.packs))
+      break;
+    for (const item of answer.packs) {
+      if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+      const entry = item as Record<string, unknown>;
+      if (
+        typeof entry.pack !== 'string' ||
+        parsePackRef(entry.pack) === null ||
+        !entry.local_tools ||
+        typeof entry.local_tools !== 'object'
+      )
+        continue;
+      if (seen.has(entry.pack)) continue;
+      seen.add(entry.pack);
+      const digest = packCandidateDigest(entry);
+      collected.push({ pack: entry.pack, ...(digest ? { digest } : {}) });
+    }
+    const indexLength = Array.isArray(answer.index) ? answer.index.length : 0;
+    offset += answer.packs.length;
+    if (answer.packs.length === 0 || offset >= indexLength) break;
+  }
+  if (!collected.length) return { installed: [], skipped: [], errors: [] };
+
+  const resolved = await options.resolve();
+  if ('problem' in resolved) {
+    return {
+      installed: [],
+      skipped: [],
+      errors: collected.map((item) => ({
+        pack: item.pack,
+        error: `${resolved.problem}；${resolved.fix}`,
+      })),
+    };
+  }
+  const { localToolsBase: toolsBase } = await (
+    options.discover ?? discoverServer
+  )(resolved.url, {
+    signal,
+    allowHttp: true,
+    ...(options.home ? { fetcher: tlsAwareFetch({ home: options.home }) } : {}),
+  });
+
+  const installed: InstalledPack[] = [];
+  const skipped: string[] = [];
+  const errors: Array<{ pack: string; error: string }> = [];
+  for (const candidate of collected) {
+    signal.throwIfAborted();
+    const parsed = parsePackRef(candidate.pack)!;
+    const existing = await readInstalled(join(root, parsed.id));
+    if (
+      existing !== null &&
+      candidate.digest !== undefined &&
+      existing.digest === candidate.digest
+    ) {
+      skipped.push(candidate.pack);
+      continue;
+    }
+    try {
+      const outcome = await installPack({
+        url: resolved.url,
+        token: resolved.token,
+        toolsBase,
+        ref: candidate.pack,
+        ...(candidate.digest ? { digest: candidate.digest } : {}),
+        root,
+        replace: true,
+        ...(options.timeoutMs !== undefined
+          ? { timeoutMs: options.timeoutMs }
+          : {}),
+        ...(options.home !== undefined ? { home: options.home } : {}),
+        signal,
+      });
+      if (outcome.installed) installed.push(outcome);
+      else skipped.push(candidate.pack);
+    } catch (error) {
+      if (signal.aborted) throw error;
+      errors.push({
+        pack: candidate.pack,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+  return { installed, skipped, errors };
 }
 
 async function mkdtempIn(root: string): Promise<string> {
