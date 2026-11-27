@@ -534,7 +534,10 @@ test('classifyRemoteBotFailure maps distinct titles, causes, actions, and retrya
       assert.equal(disabled.kind, 'disabled');
       assert.equal(disabled.title, '我的机器人已停用');
       assert.equal(disabled.cause, 'Hub 管理员已停用机器人功能。');
-      assert.equal(disabled.action, '请联系 Hub 管理员启用后再重试。');
+      assert.equal(
+        disabled.action,
+        '请联系 Hub 管理员在 Hub「Bot 管理」页面启用后再重试。',
+      );
 
       const busy = classifyRemoteBotFailure(makeErr(429, 'BOT_BUSY', 'busy'));
       assert.equal(busy.kind, 'transient');
@@ -710,6 +713,7 @@ test('R1/S2: formatRemoteBotNotice translates all 24 notice codes and English fa
       'host restarted; previous request outcome unknown',
     ],
     ['bot_not_enabled', 'bot model is not enabled'],
+    ['model_quota_exceeded', 'model quota or balance exhausted'],
     ['model_invalid_question', 'model did not provide a valid question'],
     ['model_credentials_blocked', 'model reply contained credentials'],
     ['model_empty_reply', 'model returned an empty reply'],
@@ -723,6 +727,8 @@ test('R1/S2: formatRemoteBotNotice translates all 24 notice codes and English fa
     ['attachment_unavailable', 'attachment could not be read'],
     ['message_not_processed', 'message was not processed; you can resend it'],
     ['reply_interrupted', 'model reply interrupted; outcome unknown'],
+    ['approval_granted', 'approval granted'],
+    ['approval_rejected', 'approval rejected'],
   ] as const;
 
   setLanguage('zh-CN');
@@ -733,6 +739,14 @@ test('R1/S2: formatRemoteBotNotice translates all 24 notice codes and English fa
     assert.notEqual(byCode, fallback);
     assert.notEqual(byCode, 'custom raw text');
   }
+  assert.match(
+    formatRemoteBotNotice('model_quota_exceeded', 'raw'),
+    /Hub 管理员/,
+  );
+  assert.match(
+    formatRemoteBotNotice('model_auth_failed', 'raw'),
+    /Hub 管理员/,
+  );
   assert.equal(
     formatRemoteBotNotice(undefined, 'unrecognized notice'),
     'unrecognized notice',

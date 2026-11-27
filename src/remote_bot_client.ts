@@ -180,6 +180,9 @@ export async function remoteBotRequest(
     ![
       'discover',
       'history',
+      'list',
+      'search',
+      'switch',
       'send',
       'stop',
       'new',

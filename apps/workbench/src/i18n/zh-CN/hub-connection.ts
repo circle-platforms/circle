@@ -55,8 +55,8 @@ export const hubConnection: Record<string, string> = {
   'my bot is disabled': '我的机器人已停用',
   'Your Hub administrator has disabled my bot access.':
     'Hub 管理员已停用机器人功能。',
-  'Ask your Hub administrator to enable it, then retry.':
-    '请联系 Hub 管理员启用后再重试。',
+  'Ask your Hub administrator to enable it on the Hub "Bot 管理" page, then retry.':
+    '请联系 Hub 管理员在 Hub「Bot 管理」页面启用后再重试。',
   'bot access not granted': '未授予机器人访问权限',
   'Check “Allow this client to use my bot” on the Hub confirmation page.':
     '请在 Hub 的确认页勾选「允许这个客户端使用我的机器人」。',
@@ -200,13 +200,18 @@ export const hubConnection: Record<string, string> = {
     '宿主服务在排队期间重启，消息未执行',
   'host restarted; previous request outcome unknown':
     '宿主服务已重启，上一请求结果未知',
-  'bot model is not enabled': '机器人模型未启用',
+  'bot model is not enabled': '机器人模型未启用，请联系 Hub 管理员在「Bot 管理」页面启用',
+  'model quota or balance exhausted; please contact your Hub administrator':
+    '机器人模型额度已用完，请联系 Hub 管理员充值或更新模型连接',
   'model did not provide a valid question': '模型未提供有效的提问内容',
   'model reply contained credentials': '模型回复包含凭据，已拦截',
   'model returned an empty reply': '模型返回了空回复',
-  'model endpoint rejected credentials': '模型端点拒绝了凭据',
-  'model id is unavailable': '模型 ID 不可用',
-  'endpoint or model not found': '未找到模型或端点',
+  'model endpoint rejected credentials; please contact your Hub administrator':
+    '模型端点拒绝了凭据，请联系 Hub 管理员检查配置',
+  'model id is unavailable; please contact your Hub administrator':
+    '模型 ID 不可用，请联系 Hub 管理员检查配置',
+  'endpoint or model not found; please contact your Hub administrator':
+    '未找到模型或端点，请联系 Hub 管理员检查配置',
   'model endpoint unreachable or timed out': '无法连接模型端点或请求超时',
   'model did not return a valid reply': '模型未返回有效回复',
   'invalid attachment digest': '附件摘要无效',
@@ -214,6 +219,28 @@ export const hubConnection: Record<string, string> = {
   'message was not processed; you can resend it':
     '本条消息未被处理，可以重新发送',
   'model reply interrupted; outcome unknown': '模型回复已中断，结果未知',
+  'approval required before continuing': '需要手动审批后才能继续执行',
+  'approval granted': '已同意该操作',
+  'approval rejected': '已拒绝该操作',
+  'queued waiting for an execution slot': '正在排队等待执行',
+  'approval: auto': '自动审批',
+  'approval: manual': '手动审批',
+  'hide conversations': '收起全部对话',
+  conversations: '全部对话',
+  'Open your personal Hub bot': '打开个人 Hub 机器人',
+  'search by keyword or mind map': '按关键词或脑图搜索',
+  'mind map name': '脑图文件名',
+  search: '搜索',
+  clear: '清除',
+  'no matching bot conversations': '没有匹配的机器人会话',
+  current: '当前',
+  'queued · position {n}': '排队中 · 第 {n} 位',
+  'pending approval': '待审批操作',
+  'approve once': '同意',
+  'always approve': '始终同意',
+  reject: '拒绝',
+  deliverables: '交付产物',
+  'step: {step}': '当前步骤：{step}',
   'Verify the certificate before connecting.': '连接前请先核对证书指纹。',
   'Certificate host': '证书主机',
   'Certificate subject': '证书主体',

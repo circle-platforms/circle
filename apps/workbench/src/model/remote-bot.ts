@@ -1,4 +1,18 @@
-import type { ChatFile } from '../../../../src/remote_bot_protocol.ts';
+import type {
+  BotApprovalDecision,
+  BotApprovalMode,
+  BotConversationSummary,
+  BotDeliverable,
+  ChatFile,
+  PendingBotApproval,
+} from '../../../../src/remote_bot_protocol.ts';
+export type {
+  BotApprovalDecision,
+  BotApprovalMode,
+  BotConversationSummary,
+  BotDeliverable,
+  PendingBotApproval,
+};
 import { t } from '../i18n/index.ts';
 import type { McpServer, Message, WorkbenchSnapshot } from './types.ts';
 
@@ -58,12 +72,21 @@ const REMOTE_BOT_NOTICE_LABELS: Readonly<Record<string, () => string>> = {
   host_restarted_interrupted: () =>
     t('host restarted; previous request outcome unknown'),
   bot_not_enabled: () => t('bot model is not enabled'),
+  model_quota_exceeded: () =>
+    t(
+      'model quota or balance exhausted; please contact your Hub administrator',
+    ),
   model_invalid_question: () => t('model did not provide a valid question'),
   model_credentials_blocked: () => t('model reply contained credentials'),
   model_empty_reply: () => t('model returned an empty reply'),
-  model_auth_failed: () => t('model endpoint rejected credentials'),
-  model_id_unavailable: () => t('model id is unavailable'),
-  model_not_found: () => t('endpoint or model not found'),
+  model_auth_failed: () =>
+    t(
+      'model endpoint rejected credentials; please contact your Hub administrator',
+    ),
+  model_id_unavailable: () =>
+    t('model id is unavailable; please contact your Hub administrator'),
+  model_not_found: () =>
+    t('endpoint or model not found; please contact your Hub administrator'),
   model_unreachable: () => t('model endpoint unreachable or timed out'),
   model_invalid_reply: () => t('model did not return a valid reply'),
   attachment_integrity_failed: () => t('attachment integrity check failed'),
@@ -72,6 +95,10 @@ const REMOTE_BOT_NOTICE_LABELS: Readonly<Record<string, () => string>> = {
   message_not_processed: () =>
     t('message was not processed; you can resend it'),
   reply_interrupted: () => t('model reply interrupted; outcome unknown'),
+  approval_required: () => t('approval required before continuing'),
+  approval_granted: () => t('approval granted'),
+  approval_rejected: () => t('approval rejected'),
+  queued_position: () => t('queued waiting for an execution slot'),
 };
 
 const REMOTE_BOT_NOTICE_FALLBACKS: Readonly<Record<string, string>> = {
@@ -88,6 +115,7 @@ const REMOTE_BOT_NOTICE_FALLBACKS: Readonly<Record<string, string>> = {
   'host restarted; previous request outcome unknown':
     'host_restarted_interrupted',
   'bot model is not enabled': 'bot_not_enabled',
+  'model quota or balance exhausted': 'model_quota_exceeded',
   'model did not provide a valid question': 'model_invalid_question',
   'model reply contained credentials': 'model_credentials_blocked',
   'model returned an empty reply': 'model_empty_reply',
@@ -101,6 +129,8 @@ const REMOTE_BOT_NOTICE_FALLBACKS: Readonly<Record<string, string>> = {
   'attachment could not be read': 'attachment_unavailable',
   'message was not processed; you can resend it': 'message_not_processed',
   'model reply interrupted; outcome unknown': 'reply_interrupted',
+  'approval granted': 'approval_granted',
+  'approval rejected': 'approval_rejected',
 };
 
 export function formatRemoteBotNotice(
@@ -128,12 +158,25 @@ export interface BotDiscovery {
 }
 
 export interface BotHistory {
-  queued?: { request: string; at: string; text: string }[];
+  mode?: BotApprovalMode;
+  approvals?: PendingBotApproval[];
+  deliverables?: BotDeliverable[];
+  queued?: {
+    request: string;
+    at: string;
+    text: string;
+    queue_position?: number;
+  }[];
   fileDeliveries?: { id: string; slot: number; state: string }[];
   question?: string | null;
   events: RemoteEvent[];
   deliveries?: { id: string; state: string }[];
-  active: { request: string; draft: string } | null;
+  active: {
+    request: string;
+    draft: string;
+    activeStep?: string | null;
+    completedSteps?: string[];
+  } | null;
 }
 
 export function findHubConnection(
@@ -376,7 +419,9 @@ export function classifyRemoteBotFailure(
       retryable: false,
       title: t('my bot is disabled'),
       cause: t('Your Hub administrator has disabled my bot access.'),
-      action: t('Ask your Hub administrator to enable it, then retry.'),
+      action: t(
+        'Ask your Hub administrator to enable it on the Hub "Bot 管理" page, then retry.',
+      ),
     };
   }
   if (status === 401) {

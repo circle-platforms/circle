@@ -13,6 +13,7 @@ import { panelQuestion, QUESTION_SCHEMA } from './questions.js';
 import type {
   BotApprovalDecision,
   BotApprovalMode,
+  BotConversationSummary,
   BotDeliverable,
   BotMemberMcpServer,
   ChatFile,
@@ -72,6 +73,15 @@ export interface RemoteBotOptions {
 
 export type ChatOperation =
   | { action: 'discover' }
+  | { action: 'list' }
+  | {
+      action: 'search';
+      query?: string;
+      after?: string;
+      before?: string;
+      mindmap?: string;
+    }
+  | { action: 'switch'; conversation: string }
   | { action: 'history'; conversation: string; after: number }
   | {
       action: 'send';
@@ -486,7 +496,22 @@ export class RemoteBot {
         created_at TEXT NOT NULL,
         PRIMARY KEY(owner, sha256, rel_path)
       );
+      CREATE TABLE IF NOT EXISTS conversation_meta(
+        conversation TEXT PRIMARY KEY REFERENCES conversation(id),
+        title TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        mindmaps TEXT NOT NULL DEFAULT '[]'
+      );
     `);
+    this.db
+      .exec(`INSERT OR IGNORE INTO conversation_meta(conversation,title,created_at,updated_at,mindmaps)
+      SELECT c.id,
+        COALESCE((SELECT substr(trim(e.text),1,120) FROM event e WHERE e.conversation=c.id AND e.role='user' ORDER BY e.cursor LIMIT 1), ''),
+        COALESCE((SELECT min(e.at) FROM event e WHERE e.conversation=c.id), strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+        COALESCE((SELECT max(e.at) FROM event e WHERE e.conversation=c.id), strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+        '[]'
+      FROM conversation c`);
     const eventColumns = new Set(
       (
         this.db.prepare('PRAGMA table_info(event)').all() as Array<{
@@ -586,12 +611,18 @@ export class RemoteBot {
     if (existing)
       return { id: String(existing.id), current: String(existing.current) };
     const id = randomUUID(),
-      current = randomUUID();
+      current = randomUUID(),
+      now = new Date().toISOString();
     this.tx(() => {
       this.db.prepare('INSERT INTO bot VALUES(?,?,?)').run(owner, id, current);
       this.db
         .prepare('INSERT INTO conversation VALUES(?,?,?)')
         .run(current, owner, 'default');
+      this.db
+        .prepare(
+          "INSERT OR IGNORE INTO conversation_meta(conversation,title,created_at,updated_at,mindmaps) VALUES(?,'',?,?,'[]')",
+        )
+        .run(current, now, now);
     });
     return { id, current };
   }
@@ -611,19 +642,35 @@ export class RemoteBot {
       throw new Error(`invalid notice code: ${code}`);
     }
     const id = randomUUID();
+    const at = new Date().toISOString();
     this.db
       .prepare(
         'INSERT INTO event(conversation,id,request,role,code,text,at) VALUES(?,?,?,?,?,?,?)',
       )
-      .run(
-        conversation,
-        id,
-        request,
-        role,
-        code ?? null,
-        text,
-        new Date().toISOString(),
-      );
+      .run(conversation, id, request, role, code ?? null, text, at);
+    if (role === 'user' || role === 'assistant') {
+      const existingMeta = this.db
+        .prepare(
+          'SELECT title,mindmaps FROM conversation_meta WHERE conversation=?',
+        )
+        .get(conversation) as { title?: string; mindmaps?: string } | undefined;
+      let nextTitle = existingMeta?.title ?? '';
+      if (!nextTitle && role === 'user' && text.trim()) {
+        nextTitle = text.trim().replace(/\s+/g, ' ').slice(0, 120);
+      }
+      const existingMaps = existingMeta?.mindmaps
+        ? (JSON.parse(existingMeta.mindmaps) as string[])
+        : [];
+      const newMaps = files
+        .map((f) => f.name)
+        .filter((name) => /\.(?:km|xmind|mm|mindmap)$/i.test(name));
+      const mergedMaps = [...new Set([...existingMaps, ...newMaps])];
+      this.db
+        .prepare(
+          'INSERT INTO conversation_meta(conversation,title,created_at,updated_at,mindmaps) VALUES(?,?,?,?,?) ON CONFLICT(conversation) DO UPDATE SET title=excluded.title,updated_at=excluded.updated_at,mindmaps=excluded.mindmaps',
+        )
+        .run(conversation, nextTitle, at, at, JSON.stringify(mergedMaps));
+    }
     if (role === 'user')
       this.db
         .prepare('DELETE FROM queued WHERE conversation=? AND request=?')
@@ -862,13 +909,130 @@ export class RemoteBot {
       .get(owner, request);
     if (previous) return { conversation: String(previous.id) };
     const id = randomUUID();
+    const now = new Date().toISOString();
     this.tx(() => {
       this.db
         .prepare('INSERT INTO conversation VALUES(?,?,?)')
         .run(id, owner, request);
+      this.db
+        .prepare(
+          "INSERT OR IGNORE INTO conversation_meta(conversation,title,created_at,updated_at,mindmaps) VALUES(?,'',?,?,'[]')",
+        )
+        .run(id, now, now);
       this.db.prepare('UPDATE bot SET current=? WHERE owner=?').run(id, owner);
     });
     return { conversation: id };
+  }
+
+  private listConversations(owner: string): BotConversationSummary[] {
+    const rows = this.db
+      .prepare(
+        `SELECT c.id,
+          COALESCE(m.title, '') AS title,
+          COALESCE(m.created_at, '') AS created_at,
+          COALESCE(m.updated_at, '') AS updated_at,
+          COALESCE(m.mindmaps, '[]') AS mindmaps,
+          (SELECT count(*) FROM event e WHERE e.conversation=c.id) AS msg_count,
+          (SELECT e.text FROM event e WHERE e.conversation=c.id AND e.role IN ('user','assistant') ORDER BY e.cursor DESC LIMIT 1) AS last_text
+        FROM conversation c
+        LEFT JOIN conversation_meta m ON m.conversation=c.id
+        WHERE c.owner=?
+        ORDER BY updated_at DESC, c.rowid DESC`,
+      )
+      .all(owner) as Array<Record<string, unknown>>;
+    return rows.map((row) => {
+      const id = String(row.id);
+      const mindmaps = JSON.parse(String(row.mindmaps || '[]')) as string[];
+      const lastText =
+        typeof row.last_text === 'string' ? row.last_text : undefined;
+      return {
+        id,
+        title:
+          String(row.title || '') || lastText?.slice(0, 80) || id.slice(0, 8),
+        createdAt: String(row.created_at || ''),
+        updatedAt: String(row.updated_at || ''),
+        messageCount: Number(row.msg_count ?? 0),
+        active: this.active.has(id),
+        ...(lastText !== undefined ? { lastText } : {}),
+        ...(mindmaps.length ? { mindmapNames: mindmaps } : {}),
+      };
+    });
+  }
+
+  private searchConversations(
+    owner: string,
+    op: Extract<ChatOperation, { action: 'search' }>,
+  ): BotConversationSummary[] {
+    const all = this.listConversations(owner);
+    const q = op.query?.trim().toLowerCase() ?? '';
+    const mapQuery = op.mindmap?.trim().toLowerCase() ?? '';
+    const afterMs = op.after ? Date.parse(op.after) : Number.NaN;
+    const beforeMs = op.before ? Date.parse(op.before) : Number.NaN;
+    return all.filter((item) => {
+      const ts = item.updatedAt ? Date.parse(item.updatedAt) : Number.NaN;
+      if (Number.isFinite(afterMs) && (!Number.isFinite(ts) || ts < afterMs)) {
+        return false;
+      }
+      if (
+        Number.isFinite(beforeMs) &&
+        (!Number.isFinite(ts) || ts > beforeMs)
+      ) {
+        return false;
+      }
+      if (mapQuery) {
+        const maps = (item.mindmapNames ?? []).map((m) => m.toLowerCase());
+        const fileRows = this.db
+          .prepare(
+            'SELECT a.files FROM attachments a JOIN event e ON e.id=a.id WHERE e.conversation=?',
+          )
+          .all(item.id) as Array<{ files: string }>;
+        const attachedNames = fileRows.flatMap((r) =>
+          (JSON.parse(r.files) as ChatFile[]).map((f) => f.name.toLowerCase()),
+        );
+        if (
+          !maps.some((m) => m.includes(mapQuery)) &&
+          !attachedNames.some((n) => n.includes(mapQuery)) &&
+          !item.title.toLowerCase().includes(mapQuery)
+        ) {
+          return false;
+        }
+      }
+      if (q) {
+        const hay = [
+          item.title,
+          item.lastText ?? '',
+          ...(item.mindmapNames ?? []),
+        ]
+          .join('\n')
+          .toLowerCase();
+        if (hay.includes(q)) return true;
+        const matchedEvent = this.db
+          .prepare(
+            'SELECT 1 FROM event WHERE conversation=? AND instr(lower(text), ?) > 0 LIMIT 1',
+          )
+          .get(item.id, q);
+        if (!matchedEvent) return false;
+      }
+      return true;
+    });
+  }
+
+  private switchConversation(owner: string, conversation: string) {
+    if (
+      !this.db
+        .prepare('SELECT 1 FROM conversation WHERE owner=? AND id=?')
+        .get(owner, conversation)
+    ) {
+      throw new BotError(
+        404,
+        'conversation_not_found',
+        'conversation not found',
+      );
+    }
+    this.db
+      .prepare('UPDATE bot SET current=? WHERE owner=?')
+      .run(conversation, owner);
+    return { current: conversation };
   }
 
   private conversationMode(conversation: string): BotApprovalMode {
@@ -1790,6 +1954,33 @@ export class RemoteBot {
   ): { id: string; current: string; version: string };
   run(
     owner: string,
+    op: Extract<ChatOperation, { action: 'list' }>,
+    config?: RemoteModel | null,
+    route?: ChatRoute,
+    promoted?: boolean,
+    configVersion?: number,
+    memberMcp?: Record<string, BotMemberMcpServer>,
+  ): { current: string; conversations: BotConversationSummary[] };
+  run(
+    owner: string,
+    op: Extract<ChatOperation, { action: 'search' }>,
+    config?: RemoteModel | null,
+    route?: ChatRoute,
+    promoted?: boolean,
+    configVersion?: number,
+    memberMcp?: Record<string, BotMemberMcpServer>,
+  ): { conversations: BotConversationSummary[] };
+  run(
+    owner: string,
+    op: Extract<ChatOperation, { action: 'switch' }>,
+    config?: RemoteModel | null,
+    route?: ChatRoute,
+    promoted?: boolean,
+    configVersion?: number,
+    memberMcp?: Record<string, BotMemberMcpServer>,
+  ): { current: string };
+  run(
+    owner: string,
     op: Extract<ChatOperation, { action: 'new' }>,
     config?: RemoteModel | null,
     route?: ChatRoute,
@@ -1886,6 +2077,18 @@ export class RemoteBot {
       this.#applyConfig(config, configVersion);
     const bot = this.ensureBot(owner);
     if (op.action === 'discover') return { ...bot, version: VERSION };
+    if (op.action === 'list') {
+      return {
+        current: bot.current,
+        conversations: this.listConversations(owner),
+      };
+    }
+    if (op.action === 'search') {
+      return { conversations: this.searchConversations(owner, op) };
+    }
+    if (op.action === 'switch') {
+      return this.switchConversation(owner, op.conversation);
+    }
     if (op.action === 'new') return this.newConversation(owner, op.request);
     if (op.action === 'deliverables') {
       if (op.conversation) {
