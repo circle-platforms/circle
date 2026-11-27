@@ -36,6 +36,11 @@ import {
   pollAnswer,
   type SecretRequest,
 } from './secret_prompt.js';
+import {
+  pluginLoginAccount,
+  savePluginLoginTokens,
+  type PluginLoginAccount,
+} from './mcp_auth.js';
 
 export class ToolError extends Error {}
 export { ExtensionError };
@@ -146,6 +151,7 @@ export interface ExtensionServices {
   githubConnection?: GitHubConnectionBackend;
   /** Saves an MCP server entry and connects that server alone again; without it saveMcpServer fails. */
   saveMcpServer?: ExtensionHostOptions['saveMcpServer'];
+  mcpServerUrl?: (name: string) => string | undefined;
 }
 /** Where an MCP server saved by an extension stands once Circle connected it again. */
 export interface McpServerState {
@@ -310,6 +316,28 @@ export class ExtensionAPI {
           }
         : structuredClone(entry);
     return save(name, resolvedEntry);
+  }
+  pluginLoginAccount(serverUrl: string): PluginLoginAccount | undefined {
+    const home = this.services?.home;
+    return home ? pluginLoginAccount(home, serverUrl) : undefined;
+  }
+  savePluginLoginGrant(
+    serverUrl: string,
+    grant: {
+      token: string;
+      username: string;
+      userId?: string;
+      tokenId?: string;
+      expiresAt?: string;
+      label?: string;
+    },
+  ): void {
+    const home = this.services?.home;
+    if (!home) throw new ExtensionError('this interface has no home folder');
+    savePluginLoginTokens(home, serverUrl, grant);
+  }
+  mcpServerUrl(name: string): string | undefined {
+    return this.services?.mcpServerUrl?.(name);
   }
   /** Open a web address in the browser: the system's, from the terminal or the application. */
   async openUrl(url: string): Promise<void> {
@@ -627,6 +655,7 @@ export interface ExtensionHostOptions {
       | Record<string, unknown>
       | ((settings: CircleSettings) => Record<string, unknown>),
   ) => Promise<McpServerState>;
+  mcpServerUrl?: (name: string) => string | undefined;
 }
 /**
  * The entry Circle shipped for a bundled extension, not a link to something else. The
@@ -820,6 +849,7 @@ export class ExtensionHost {
           openUrl: this.options.openUrl,
           onTools: this.options.onTools,
           saveMcpServer: this.options.saveMcpServer,
+          mcpServerUrl: this.options.mcpServerUrl,
           signal: AbortSignal.any([
             this.controller.signal,
             scope.controller.signal,

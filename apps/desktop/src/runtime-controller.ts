@@ -125,9 +125,14 @@ import {
   HUB_SERVER,
   hubEndpoint,
   keepHubPlaceholders,
+  loginToHub,
   removeHub,
 } from '../../../src/hub_connection.js';
-import { revokeAuthorization } from '../../../src/mcp_auth.js';
+import {
+  clearPluginLoginTokens,
+  revokeAuthorization,
+  savePluginLoginTokens,
+} from '../../../src/mcp_auth.js';
 import {
   discoverCustomCommands,
   substituteArguments,
@@ -7225,6 +7230,62 @@ export class RuntimeController {
         await runtime.reloadIntegrations();
         await this.reloadOtherRuntimes(runtime);
         return { endpoint };
+      }
+      case 'hub-login': {
+        if (
+          !isFolderTrusted(loadSettings(this.home), runtime.options.workspace)
+        )
+          throw Error('trust the workspace first');
+        const rawAddress =
+          typeof p.address === 'string' ? p.address.trim() : '';
+        const previous = hubEndpoint(loadSettings(this.home));
+        const targetAddress = rawAddress || previous || '';
+        if (!targetAddress) throw Error('type the IP address of your Hub');
+        const username = text(p.username, 'user name', 512);
+        const password = text(p.password, 'password', 2048);
+        const outcome = await loginToHub({
+          addressOrEndpoint: targetAddress,
+          username,
+          password,
+        });
+        const endpoint = outcome.endpoint;
+        const serverKey = new URL(endpoint).href;
+        if (previous && previous !== endpoint)
+          await revokeAuthorization(this.home, new URL(previous).href);
+        if (outcome.kind === 'must_change_password') {
+          clearPluginLoginTokens(this.home, serverKey);
+          saveSettingsChange(this.home, (settings) =>
+            addHub(settings, endpoint),
+          );
+          if (previous === endpoint) await runtime.reloadMcpServer(HUB_SERVER);
+          else await runtime.reloadIntegrations();
+          await this.reloadOtherRuntimes(runtime);
+          const status = runtime.mcp.status.find(
+            (item) => item.name === HUB_SERVER,
+          );
+          return {
+            endpoint,
+            mustChangePassword: true,
+            message: outcome.message,
+            ...(status?.authorize
+              ? {
+                  signIn: {
+                    url: status.authorize,
+                    ...(status.code ? { code: status.code } : {}),
+                  },
+                }
+              : {}),
+          };
+        }
+        savePluginLoginTokens(this.home, serverKey, outcome.session);
+        saveSettingsChange(this.home, (settings) => addHub(settings, endpoint));
+        if (previous === endpoint) await runtime.reloadMcpServer(HUB_SERVER);
+        else await runtime.reloadIntegrations();
+        await this.reloadOtherRuntimes(runtime);
+        return {
+          endpoint,
+          username: outcome.session.username,
+        };
       }
       case 'hub-disconnect': {
         const endpoint = hubEndpoint(loadSettings(this.home));

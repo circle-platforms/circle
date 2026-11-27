@@ -122,6 +122,7 @@ import {
 } from './mcp_loader.js';
 import {
   mcpjsonServersText,
+  mcpServer,
   mcpServersForRun,
   mcpServersOf,
   recordMcpjsonChoice,
@@ -2539,6 +2540,10 @@ export class AgentRuntime {
       },
       openUrl: this.options.openUrl,
       saveMcpServer: (name, entry) => this.saveMcpServer(name, entry),
+      mcpServerUrl: (name) => {
+        const url = mcpServer(this.options.settings.mcpServers, name)?.url;
+        return typeof url === 'string' && url ? url : undefined;
+      },
       settings: this.options.settings.extensions,
       reservedTools: new Set([...BUILTIN_TOOL_NAMES, ...reservedTools]),
       reservedCommands: new Set([

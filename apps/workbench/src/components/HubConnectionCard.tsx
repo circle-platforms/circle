@@ -71,6 +71,13 @@ export function hubErrorText(message: string): string {
       'type the Hub address without a path',
       () => t('type the Hub address without a path'),
     ],
+    [
+      'You must change your initial password on the Hub page before connecting.',
+      () =>
+        t(
+          'You must change your initial password on the Hub page before connecting.',
+        ),
+    ],
   ];
   return known.find(([english]) => message.includes(english))?.[1]() ?? message;
 }
@@ -99,6 +106,9 @@ export function HubConnectionCard({
 }) {
   const { snapshot, runtime } = useRuntime();
   const [address, setAddress] = useState('');
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
+  const [mustChangeNotice, setMustChangeNotice] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const extension = snapshot.extensions.find(
@@ -116,25 +126,64 @@ export function HubConnectionCard({
   useEffect(() => {
     if (present) setError('');
   }, [present]);
+  useEffect(() => {
+    if (row?.status === 'connected') setMustChangeNotice('');
+  }, [row?.status]);
   const chip = connectionChip(row);
   async function run(kind: string, payload: Record<string, unknown> = {}) {
     setBusy(true);
     setError('');
     try {
-      await runtime.request(kind, payload);
-      return true;
+      const reply = await runtime.request(kind, payload);
+      return { ok: true as const, reply };
     } catch (reason) {
       setError(
         hubErrorText(reason instanceof Error ? reason.message : String(reason)),
       );
-      return false;
+      return { ok: false as const };
     } finally {
       setBusy(false);
     }
   }
   async function connect(event: FormEvent) {
     event.preventDefault();
-    if (await run('hub-connect', { address })) setAddress('');
+    setMustChangeNotice('');
+    const user = username.trim();
+    const pass = password;
+    if (!user && !pass) {
+      const result = await run('hub-connect', { address });
+      if (result.ok) setAddress('');
+      return;
+    }
+    if (!user || !pass) {
+      setError(
+        t(
+          'Enter both Hub user name and password, or leave both empty to sign in in the browser.',
+        ),
+      );
+      return;
+    }
+    const result = await run('hub-login', {
+      address,
+      username: user,
+      password: pass,
+    });
+    setPassword('');
+    if (result.ok) {
+      setAddress('');
+      setUsername('');
+      const data = result.reply as
+        { mustChangePassword?: boolean; message?: string } | undefined;
+      if (data?.mustChangePassword) {
+        setMustChangeNotice(
+          data.message
+            ? hubErrorText(data.message)
+            : t(
+                'You must change your initial password on the Hub page before connecting.',
+              ),
+        );
+      }
+    }
   }
   return (
     <section
@@ -186,6 +235,32 @@ export function HubConnectionCard({
                 {busy ? t('connecting…') : t('connect')}
               </Button>
             </div>
+            <div className="hub-credentials-row">
+              <div className="hub-field">
+                <label htmlFor="hub-username">{t('user name')}</label>
+                <input
+                  id="hub-username"
+                  value={username}
+                  onChange={(event) => setUsername(event.target.value)}
+                  autoComplete="username"
+                  spellCheck={false}
+                  maxLength={512}
+                  disabled={busy}
+                />
+              </div>
+              <div className="hub-field">
+                <label htmlFor="hub-password">{t('password')}</label>
+                <input
+                  id="hub-password"
+                  type="password"
+                  value={password}
+                  onChange={(event) => setPassword(event.target.value)}
+                  autoComplete="current-password"
+                  maxLength={2048}
+                  disabled={busy}
+                />
+              </div>
+            </div>
           </form>
         )}
         {row && (
@@ -198,6 +273,11 @@ export function HubConnectionCard({
                   '{n} tool available',
                   '{n} tools available',
                 )}
+          </p>
+        )}
+        {mustChangeNotice && (
+          <p className="hub-status" role="note">
+            {mustChangeNotice}
           </p>
         )}
         {available && signIn && (
@@ -242,7 +322,10 @@ export function HubConnectionCard({
             <Button
               className="hub-disconnect"
               disabled={busy}
-              onClick={() => void run('hub-disconnect')}
+              onClick={() => {
+                setMustChangeNotice('');
+                void run('hub-disconnect');
+              }}
             >
               {t('disconnect')}
             </Button>

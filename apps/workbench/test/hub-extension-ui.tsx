@@ -107,6 +107,56 @@ const host = {
         error:
           'no Circle Hub answers at https://192.0.2.10, http://192.0.2.10, https://192.0.2.10:7420 or http://192.0.2.10:7420',
       };
+    if (command.name === 'hub-login') {
+      const payload = (command.payload ?? {}) as {
+        username?: string;
+        password?: string;
+      };
+      if (payload.password === 'bad-pass') {
+        return {
+          id: command.id,
+          ok: false,
+          error: '用户名或密码错误',
+        };
+      }
+      if (payload.password === 'init-secret') {
+        snapshot.mcp = [
+          {
+            ...hub,
+            status: 'not connected',
+            tools: [],
+            signIn: {
+              url: 'http://192.0.2.10:7420/oauth/authorize',
+            },
+          },
+          other,
+        ];
+        emit();
+        return {
+          id: command.id,
+          ok: true,
+          data: {
+            endpoint: 'http://192.0.2.10:7420/mcp',
+            mustChangePassword: true,
+            message:
+              'You must change your initial password on the Hub page before connecting.',
+            signIn: {
+              url: 'http://192.0.2.10:7420/oauth/authorize',
+            },
+          },
+        };
+      }
+      snapshot.mcp = [hub, other];
+      emit();
+      return {
+        id: command.id,
+        ok: true,
+        data: {
+          endpoint: 'http://192.0.2.10:7420/mcp',
+          username: payload.username,
+        },
+      };
+    }
     return { id: command.id, ok: true };
   },
 } as unknown as DesktopBridge;

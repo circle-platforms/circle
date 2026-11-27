@@ -36,6 +36,10 @@ export const hubConnection: Record<string, string> = {
     '用户名和密码在 Hub 的网页上填写，不写进地址',
   'a Hub address has no query or fragment': 'Hub 地址不带查询参数或片段',
   'type the Hub address without a path': 'Hub 地址不带路径',
+  'Enter both Hub user name and password, or leave both empty to sign in in the browser.':
+    '请输入 Hub 用户名和密码，或留空并在浏览器网页中登录。',
+  'You must change your initial password on the Hub page before connecting.':
+    '初次登录前需先在 Hub 网页修改初始密码。',
   'Circle update required': '需要更新 Circle',
   'Hub rejected this Circle version for my bot.':
     'Hub 拒绝了当前 Circle 版本的机器人连接。',

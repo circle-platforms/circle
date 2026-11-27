@@ -2,8 +2,169 @@
 // MCP server entry named HUB_SERVER, and its sign-in is the MCP authorization of any server (mcp_loader.ts), by device
 // code where the Hub offers it. This only finds the Hub's MCP endpoint from what a person typed, and writes, or removes,
 // that entry. No address is built in: there is none until a person types one.
+import { hostname } from 'node:os';
 import type { CircleSettings } from './settings.js';
 import { mcpServer } from './mcp_config.js';
+
+export type HubLoginFailureCode =
+  'invalid_credentials' | 'account_disabled' | 'rate_limited' | 'login_failed';
+
+export class HubLoginError extends Error {
+  constructor(
+    readonly code: HubLoginFailureCode,
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+    this.name = 'HubLoginError';
+  }
+}
+
+export type HubLoginOutcome =
+  | {
+      kind: 'authenticated';
+      endpoint: string;
+      origin: string;
+      session: {
+        token: string;
+        tokenId?: string;
+        username: string;
+        userId?: string;
+        expiresAt?: string;
+        label?: string;
+      };
+    }
+  | {
+      kind: 'must_change_password';
+      endpoint: string;
+      origin: string;
+      message: string;
+    };
+
+export function defaultHubDeviceLabel(): string {
+  const host = (hostname().split('.')[0] ?? '').slice(0, 60);
+  return host ? `Circle on ${host}` : 'Circle';
+}
+
+function stringField(
+  obj: Record<string, unknown> | undefined,
+  key: string,
+): string | undefined {
+  const val = obj?.[key];
+  return typeof val === 'string' && val.trim() ? val.trim() : undefined;
+}
+
+export async function loginToHub(options: {
+  addressOrEndpoint: string;
+  username: string;
+  password: string;
+  label?: string;
+  fetcher?: typeof fetch;
+  signal?: AbortSignal;
+}): Promise<HubLoginOutcome> {
+  const fetcher = options.fetcher ?? fetch;
+  const username = options.username.trim();
+  if (!username)
+    throw new HubLoginError(
+      'invalid_credentials',
+      400,
+      'Enter your user name.',
+    );
+  if (!options.password)
+    throw new HubLoginError('invalid_credentials', 400, 'Enter your password.');
+  let endpoint: string;
+  const raw = options.addressOrEndpoint.trim();
+  if (/^https?:\/\/[^/?#]+\/mcp\/?$/i.test(raw)) {
+    endpoint = new URL(raw).href;
+  } else {
+    endpoint = await findHub(raw, fetcher, options.signal);
+  }
+  const origin = new URL(endpoint).origin;
+  const loginUrl = new URL('/api/circle-login/v1', origin).href;
+  const label = options.label?.trim() || defaultHubDeviceLabel();
+  const response = await fetcher(loginUrl, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      username,
+      password: options.password,
+      label,
+    }),
+    redirect: 'error',
+    signal: options.signal ?? AbortSignal.timeout(FIND_TIMEOUT_MS),
+  });
+  let body: Record<string, unknown> | undefined;
+  try {
+    const parsed: unknown = await response.json();
+    if (isPlainObject(parsed)) body = parsed;
+  } catch {
+    body = undefined;
+  }
+  if (response.ok) {
+    const token = stringField(body, 'token');
+    if (!token)
+      throw new HubLoginError(
+        'login_failed',
+        response.status,
+        'Hub login response did not return a token.',
+      );
+    return {
+      kind: 'authenticated',
+      endpoint,
+      origin,
+      session: {
+        token,
+        tokenId: stringField(body, 'token_id'),
+        username: stringField(body, 'username') ?? username,
+        userId: stringField(body, 'user_id'),
+        expiresAt: stringField(body, 'expires_at'),
+        label,
+      },
+    };
+  }
+  const errorCode = stringField(body, 'error');
+  const message = stringField(body, 'message');
+  if (
+    response.status === 403 &&
+    (errorCode === 'must_change_password' ||
+      body?.must_change_password === true)
+  ) {
+    return {
+      kind: 'must_change_password',
+      endpoint,
+      origin,
+      message:
+        message ||
+        'You must change your initial password on the Hub page before connecting.',
+    };
+  }
+  if (response.status === 403 && errorCode === 'account_disabled') {
+    throw new HubLoginError(
+      'account_disabled',
+      403,
+      message || '无权限：这个账号已停用。请联系管理员。',
+    );
+  }
+  if (response.status === 401) {
+    throw new HubLoginError(
+      'invalid_credentials',
+      401,
+      message || 'Invalid Hub user name or password.',
+    );
+  }
+  if (response.status === 429) {
+    throw new HubLoginError(
+      'rate_limited',
+      429,
+      message || 'Too many failed sign-in attempts. Wait and try again.',
+    );
+  }
+  throw new HubLoginError(
+    'login_failed',
+    response.status,
+    message || `Hub login failed (HTTP ${response.status}).`,
+  );
+}
 
 /** The name of the MCP server entry the Hub extension keeps. */
 export const HUB_SERVER = 'Hub';

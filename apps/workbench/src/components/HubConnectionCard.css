@@ -66,6 +66,22 @@
   flex: 1 1 240px;
   min-width: 0;
 }
+.hub-credentials-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 8px;
+  margin-top: 4px;
+}
+.hub-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.hub-field > label {
+  font-size: var(--ui-small);
+  color: var(--secondary);
+}
 .hub-actions {
   display: flex;
   align-items: center;

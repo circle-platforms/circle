@@ -262,6 +262,81 @@ try {
           connect.map((command) => command.payload),
           [{ address: '192.0.2.10' }],
         );
+        // Direct account login fields on the same card: missing password validates locally, bad password clears
+        // password without saving, and must_change_password falls back to browser OAuth.
+        const usernameInput = hub.getByRole('textbox', {
+          name: label('user name', '用户名'),
+          exact: true,
+        });
+        const passwordInput = hub.getByLabel(label('password', '密码'), {
+          exact: true,
+        });
+        await usernameInput.waitFor();
+        assert.equal(await passwordInput.getAttribute('type'), 'password');
+        await usernameInput.fill('alice');
+        await hub
+          .getByRole('button', { name: label('connect', '连接'), exact: true })
+          .click();
+        await hub
+          .getByRole('alert')
+          .getByText(
+            label(
+              'Enter both Hub user name and password, or leave both empty to sign in in the browser.',
+              '请输入 Hub 用户名和密码，或留空并在浏览器网页中登录。',
+            ),
+            { exact: true },
+          )
+          .waitFor();
+        await passwordInput.fill('bad-pass');
+        await hub
+          .getByRole('button', { name: label('connect', '连接'), exact: true })
+          .click();
+        await hub
+          .getByRole('alert')
+          .getByText('用户名或密码错误', { exact: true })
+          .waitFor();
+        assert.equal(await passwordInput.inputValue(), '');
+        await passwordInput.fill('init-secret');
+        await hub
+          .getByRole('button', { name: label('connect', '连接'), exact: true })
+          .click();
+        await hub
+          .getByText(
+            label(
+              'You must change your initial password on the Hub page before connecting.',
+              '初次登录前需先在 Hub 网页修改初始密码。',
+            ),
+            { exact: true },
+          )
+          .waitFor();
+        await hub
+          .getByRole('status')
+          .getByText(label('waiting for sign-in', '等待登录中'), {
+            exact: true,
+          })
+          .waitFor();
+        const logins = await page.evaluate(() =>
+          window.hubExtensionFixture.commands.filter(
+            (command) => command.name === 'hub-login',
+          ),
+        );
+        assert.deepEqual(
+          logins.map((command) => command.payload),
+          [
+            {
+              address: '192.0.2.10',
+              username: 'alice',
+              password: 'bad-pass',
+            },
+            {
+              address: '192.0.2.10',
+              username: 'alice',
+              password: 'init-secret',
+            },
+          ],
+        );
+        await page.evaluate(() => window.hubExtensionFixture.removeHub());
+        await address.fill('192.0.2.10');
         await page.screenshot({
           path: join(output, `${name}-hub-address.png`),
         });
