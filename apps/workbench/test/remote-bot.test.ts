@@ -743,10 +743,7 @@ test('R1/S2: formatRemoteBotNotice translates all 24 notice codes and English fa
     formatRemoteBotNotice('model_quota_exceeded', 'raw'),
     /Hub 管理员/,
   );
-  assert.match(
-    formatRemoteBotNotice('model_auth_failed', 'raw'),
-    /Hub 管理员/,
-  );
+  assert.match(formatRemoteBotNotice('model_auth_failed', 'raw'), /Hub 管理员/);
   assert.equal(
     formatRemoteBotNotice(undefined, 'unrecognized notice'),
     'unrecognized notice',

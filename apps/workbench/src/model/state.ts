@@ -738,8 +738,7 @@ export class PreviewRuntime implements RuntimePort {
         notice:
           'the editor bridge is the terminal’s · run /bridge start in circle',
       };
-    if (name === 'bot' || name === 'remote-bot')
-      return { page: 'remote-bot' };
+    if (name === 'bot' || name === 'remote-bot') return { page: 'remote-bot' };
     if (name === 'knowledge') return { page: 'knowledge' };
     if (name === 'memory') {
       if (

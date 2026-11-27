@@ -200,7 +200,8 @@ export const hubConnection: Record<string, string> = {
     '宿主服务在排队期间重启，消息未执行',
   'host restarted; previous request outcome unknown':
     '宿主服务已重启，上一请求结果未知',
-  'bot model is not enabled': '机器人模型未启用，请联系 Hub 管理员在「Bot 管理」页面启用',
+  'bot model is not enabled':
+    '机器人模型未启用，请联系 Hub 管理员在「Bot 管理」页面启用',
   'model quota or balance exhausted; please contact your Hub administrator':
     '机器人模型额度已用完，请联系 Hub 管理员充值或更新模型连接',
   'model did not provide a valid question': '模型未提供有效的提问内容',

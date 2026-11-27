@@ -58,14 +58,12 @@ test('/bot slash command inspects, sends, lists history, creates conversation, a
       return;
     }
     if (req.headers.authorization !== 'Bearer tui-bot-token') {
-      res
-        .writeHead(401, { 'content-type': 'application/json' })
-        .end(
-          JSON.stringify({
-            code: 'BOT_UNAUTHENTICATED',
-            message: 'sign in again',
-          }),
-        );
+      res.writeHead(401, { 'content-type': 'application/json' }).end(
+        JSON.stringify({
+          code: 'BOT_UNAUTHENTICATED',
+          message: 'sign in again',
+        }),
+      );
       return;
     }
     const op = JSON.parse(body) as Parameters<RemoteBot['run']>[1];

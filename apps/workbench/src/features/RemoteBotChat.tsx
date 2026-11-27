@@ -196,7 +196,9 @@ function Chat({
   const [approvals, setApprovals] = useState<PendingBotApproval[]>([]);
   const [deliverables, setDeliverables] = useState<BotDeliverable[]>([]);
   const [showList, setShowList] = useState(false);
-  const [conversations, setConversations] = useState<BotConversationSummary[]>([]);
+  const [conversations, setConversations] = useState<BotConversationSummary[]>(
+    [],
+  );
   const [searchQuery, setSearchQuery] = useState('');
   const [searchMindmap, setSearchMindmap] = useState('');
   const [files, setFiles] = useState<ChatFile[]>([]);
@@ -345,7 +347,10 @@ function Chat({
     }
   }
 
-  async function loadConversationList(query = searchQuery, mindmap = searchMindmap) {
+  async function loadConversationList(
+    query = searchQuery,
+    mindmap = searchMindmap,
+  ) {
     if (!bot) return;
     setError('');
     try {
@@ -770,7 +775,9 @@ function Chat({
                 id: active.request,
                 at: '',
                 role: 'assistant',
-                text: active.draft || t('step: {step}', { step: active.activeStep ?? '' }),
+                text:
+                  active.draft ||
+                  t('step: {step}', { step: active.activeStep ?? '' }),
                 parentId: null,
               }}
               footer={
