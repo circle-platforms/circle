@@ -21,7 +21,11 @@ import { saveSecret } from '../src/secrets.js';
 import { defaultSettings, saveSettings, trustFolder } from '../src/settings.js';
 import { ScriptedModel } from '../src/testing.js';
 import type { Message } from '../src/types.js';
-import { discoverSkills, loadSkillBody } from '../src/skills.js';
+import {
+  discoverSkills,
+  loadSkillBody,
+  validateAgentSkillDir,
+} from '../src/skills.js';
 import { cleanup, scratch, until } from './helpers.js';
 
 const sha = (text: string) => createHash('sha256').update(text).digest('hex');
@@ -674,4 +678,127 @@ test("a subagent that loads a pack's skill can call the pack's tools from its ne
     String(toolResult('peek')),
     /declares tools this subagent does not have: example-pack_convert/,
   );
+});
+
+test('CRLF line endings and UTF-8 BOM in SKILL.md and tools.json work alongside Windows-style args, CIRCLE_SKILL_DIR, and secret redaction', async (t) => {
+  const root = realpathSync(scratch(t));
+  const home = join(root, 'home');
+  const userHome = join(root, 'user');
+  const workspace = join(root, 'project');
+  mkdirSync(home);
+  mkdirSync(workspace);
+  const packs = join(userHome, '.agents', 'skills');
+  mkdirSync(packs, { recursive: true });
+  const toolsJsonCrlfBom =
+    '\uFEFF' +
+    JSON.stringify(
+      {
+        version: 1,
+        tools: [
+          {
+            ...CONVERT,
+            stdin: 'json',
+          },
+        ],
+      },
+      null,
+      2,
+    ).replaceAll('\n', '\r\n') +
+    '\r\n';
+  const skillCrlfBom =
+    '\uFEFF---\r\nname: example-pack\r\ndescription: Converts files with CRLF.\r\n---\r\n\r\nBase=${CIRCLE_SKILL_DIR}\r\n';
+  const agentSkillDir = join(userHome, '.agents', 'skills', 'crlf-skill');
+  mkdirSync(join(agentSkillDir, 'references'), { recursive: true });
+  writeFileSync(
+    join(agentSkillDir, 'SKILL.md'),
+    '\uFEFF---\r\nname: crlf-skill\r\ndescription: Skill with BOM and CRLF.\r\n---\r\n\r\nUse references/guide.md\r\n',
+  );
+  writeFileSync(join(agentSkillDir, 'references', 'guide.md'), 'guide\r\n');
+  assert.deepEqual(validateAgentSkillDir(agentSkillDir), {
+    ok: true,
+    errors: [],
+  });
+
+  const packDir = installPack(packs, 'example-pack', {
+    'SKILL.md': skillCrlfBom,
+    'tools.json': toolsJsonCrlfBom,
+    'tools/convert.mjs': `import { readFileSync } from 'node:fs';\r\nconsole.log(JSON.stringify({ argv: process.argv.slice(2), stdin: readFileSync(0, 'utf8'), dir: process.env.CIRCLE_SKILL_DIR, tok: process.env.HUB_TOKEN }));\r\n`,
+  });
+
+  const catalog = discoverSkills(workspace, home, userHome, false);
+  const loadedBody = loadSkillBody('example-pack', catalog);
+  assert.match(loadedBody, /Base=.*example-pack/);
+  assert.doesNotMatch(loadedBody, /\$\{CIRCLE_SKILL_DIR\}/);
+
+  const parsed = parsePackTools(toolsJsonCrlfBom, [
+    'SKILL.md',
+    'tools.json',
+    'tools/convert.mjs',
+  ]);
+  assert.equal(parsed.length, 1);
+  assert.equal(parsed[0]?.stdin, 'json');
+
+  saveSecret(home, 'HUB_TOKEN', 'win-secret-token');
+  const model = new ScriptedModel([
+    {
+      message: {
+        id: 'c1',
+        role: 'assistant',
+        content: '',
+        tool_calls: [
+          { id: 'load', name: 'skill', args: { name: 'example-pack' } },
+          {
+            id: 'call',
+            name: 'example-pack_convert',
+            args: {
+              in: 'C:\\Work\\Sub Folder\\case.txt',
+              format: 'pdf',
+              title: 'Line1\r\nLine2',
+            },
+          },
+        ],
+      },
+    },
+    { message: { id: 'done', role: 'assistant', content: 'ok' } },
+  ]);
+  const runtime = new AgentRuntime({
+    workspace,
+    home,
+    userHome,
+    localSkillsRoot: packs,
+    settings: defaultSettings(),
+    model,
+    headless: true,
+  });
+  cleanup(t, () => runtime.close());
+  await runtime.initialize();
+  runtime.setMode('auto');
+  await runtime.harness.run('run windows pack check');
+
+  const toolMsg = String(
+    model.requests.at(-1)!.messages.find((m) => m.tool_call_id === 'call')
+      ?.content ?? '',
+  );
+  assert.ok(!toolMsg.includes('win-secret-token'));
+  assert.match(toolMsg, /%HUB_TOKEN%/);
+  const firstLine = JSON.parse(toolMsg.split('\n')[0]!) as {
+    argv: string[];
+    stdin: string;
+    dir: string;
+    tok: string;
+  };
+  assert.deepEqual(firstLine.argv, [
+    '--in',
+    'C:\\Work\\Sub Folder\\case.txt',
+    '--format',
+    'pdf',
+    '--title',
+    'Line1\r\nLine2',
+  ]);
+  assert.equal(
+    JSON.parse(firstLine.stdin).in,
+    'C:\\Work\\Sub Folder\\case.txt',
+  );
+  assert.equal(firstLine.dir, canonicalPath(packDir));
+  assert.equal(firstLine.tok, '%HUB_TOKEN%');
 });

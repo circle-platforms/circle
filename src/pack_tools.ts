@@ -170,7 +170,7 @@ export function parsePackTools(
 ): PackToolDeclaration[] {
   let value: unknown;
   try {
-    value = JSON.parse(text);
+    value = JSON.parse(text.replace(/^\uFEFF/, ''));
   } catch {
     throw new Error(`${PACK_TOOLS_FILE} is not JSON`);
   }

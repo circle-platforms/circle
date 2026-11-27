@@ -13,7 +13,15 @@ import {
 } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { StringDecoder } from 'node:string_decoder';
-import { delimiter, dirname, join, relative, sep } from 'node:path';
+import {
+  delimiter,
+  dirname,
+  join,
+  posix,
+  relative,
+  sep,
+  win32,
+} from 'node:path';
 import { type CircleSettings } from './settings.js';
 import { McpLoginRequired } from './mcp_auth.js';
 import { backgroundMcpConnection, buildMcpConnections } from './mcp_loader.js';
@@ -779,46 +787,61 @@ export async function verifyInstalled(
   };
 }
 
-const SCRIPT_ENV =
-  process.platform === 'win32'
-    ? [
-        'PATH',
-        'PATHEXT',
-        'SYSTEMROOT',
-        'WINDIR',
-        'COMSPEC',
-        'TEMP',
-        'TMP',
-        'USERPROFILE',
-        'APPDATA',
-        'LOCALAPPDATA',
-      ]
-    : ['PATH', 'HOME', 'TMPDIR'];
-function scriptEnvironment(nodeExecutable?: string): NodeJS.ProcessEnv {
+export const WIN32_SCRIPT_ENV = [
+  'PATH',
+  'PATHEXT',
+  'SYSTEMROOT',
+  'SYSTEMDRIVE',
+  'WINDIR',
+  'COMSPEC',
+  'TEMP',
+  'TMP',
+  'USERPROFILE',
+  'HOMEDRIVE',
+  'HOMEPATH',
+  'APPDATA',
+  'LOCALAPPDATA',
+  'PROGRAMDATA',
+  'PROGRAMFILES',
+  'PROGRAMFILES(X86)',
+  'COMMONPROGRAMFILES',
+  'COMMONPROGRAMFILES(X86)',
+] as const;
+export const POSIX_SCRIPT_ENV = ['PATH', 'HOME', 'TMPDIR'] as const;
+
+export function scriptEnvironment(
+  nodeExecutable?: string,
+  sourceEnv: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+): NodeJS.ProcessEnv {
+  const allowed = platform === 'win32' ? WIN32_SCRIPT_ENV : POSIX_SCRIPT_ENV;
+  const pathApi = platform === 'win32' ? win32 : posix;
   const env: NodeJS.ProcessEnv = {};
   let pathKey = 'PATH';
-  for (const name of SCRIPT_ENV) {
+  for (const name of allowed) {
     // Windows names environment variables case-insensitively.
-    const key = Object.keys(process.env).find(
+    const key = Object.keys(sourceEnv).find(
       (item) => item.toUpperCase() === name,
     );
-    if (key !== undefined && process.env[key] !== undefined) {
-      env[key] = process.env[key];
+    if (key !== undefined && sourceEnv[key] !== undefined) {
+      env[key] = sourceEnv[key];
       if (name === 'PATH') pathKey = key;
     }
   }
   if (nodeExecutable) {
-    const nodeDir = dirname(nodeExecutable);
+    const nodeDir = pathApi.dirname(nodeExecutable);
     const current = env[pathKey] ?? '';
-    const first = current.split(delimiter)[0] ?? '';
+    const first = current.split(pathApi.delimiter)[0] ?? '';
     const same =
-      process.platform === 'win32'
+      platform === 'win32'
         ? first.toLowerCase() === nodeDir.toLowerCase()
         : first === nodeDir;
     if (!same)
-      env[pathKey] = current ? `${nodeDir}${delimiter}${current}` : nodeDir;
+      env[pathKey] = current
+        ? `${nodeDir}${pathApi.delimiter}${current}`
+        : nodeDir;
   }
-  if (process.platform !== 'win32') {
+  if (platform !== 'win32') {
     env.HOME ??= '';
     env.TMPDIR ??= '/tmp';
   }
@@ -968,10 +991,19 @@ for (const name of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(name, () => child
 child.on('error', (error) => { process.stderr.write(\`skill_run spawn failed (\${process.execPath}): \${error.message}\\n\`); process.exit(127); });
 child.on('exit', (code, signal) => process.exit(code ?? (signal ? 1 : 0)));
 `;
-function quoteForShell(value: string): string {
-  return process.platform === 'win32'
-    ? `"${value}"`
-    : `'${value.replaceAll("'", `'\\''`)}'`;
+export function quoteForShell(
+  value: string,
+  platform: NodeJS.Platform = process.platform,
+): string {
+  if (platform === 'win32') {
+    if (/["\r\n\0]/.test(value))
+      throw new LocalSkillsError(
+        '脚本命令路径包含不支持的引号或换行符',
+        '确认 Circle 与系统临时目录路径不包含引号或换行符',
+      );
+    return `"${value}"`;
+  }
+  return `'${value.replaceAll("'", `'\\''`)}'`;
 }
 export interface PreparedScriptCommand {
   command: string;
@@ -981,6 +1013,7 @@ export interface PreparedScriptCommand {
 }
 export async function prepareScriptCommand(
   prepared: PreparedRun,
+  platform: NodeJS.Platform = process.platform,
 ): Promise<PreparedScriptCommand> {
   const folder = await mkdtemp(join(tmpdir(), 'circle-script-'));
   const runPath = join(folder, 'run.mjs');
@@ -1002,7 +1035,7 @@ export async function prepareScriptCommand(
   }
   return {
     command: [prepared.nodeExecutable, runPath, specPath]
-      .map(quoteForShell)
+      .map((item) => quoteForShell(item, platform))
       .join(' '),
     specPath,
     nodeExecutable: prepared.nodeExecutable,
