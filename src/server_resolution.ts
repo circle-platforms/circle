@@ -1,6 +1,7 @@
 import { parseStrictJson } from './knowledge/strict-json.js';
 import { validateAnswer } from './knowledge/protocol.js';
 import { parseMinCircleVersion } from './circle_version_gate.js';
+import { untrustedCertificateOf } from './tls_trust.js';
 
 export const SYNC_V1_TEMPLATE_PREFIX = '/api/sync/v1';
 export const DISCOVERY_PATH = '/.well-known/knowledge-sync';
@@ -194,8 +195,9 @@ export async function discoverServer(
       cache: 'no-store',
       signal,
     });
-  } catch {
+  } catch (error) {
     options.signal?.throwIfAborted();
+    if (untrustedCertificateOf(error)) throw error;
     throw new DiscoveryError('discovery document unavailable', true);
   }
   if (response.status === 404 || response.status === 410) {

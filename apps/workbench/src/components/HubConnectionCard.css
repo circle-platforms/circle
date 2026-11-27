@@ -94,3 +94,36 @@
   overflow-wrap: anywhere;
   margin: 8px 0 0;
 }
+.hub-cert {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--accent);
+  border-radius: 6px;
+  background: var(--bg);
+  font-size: var(--ui-small);
+}
+.hub-cert-title {
+  margin: 0;
+  font-weight: 600;
+}
+.hub-cert-facts {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 6px 12px;
+  margin: 0;
+  min-width: 0;
+}
+.hub-cert-facts dt {
+  color: var(--secondary);
+}
+.hub-cert-facts dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.hub-cert-fingerprint {
+  word-break: break-all;
+}

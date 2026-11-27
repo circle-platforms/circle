@@ -38,6 +38,11 @@ import {
 import { QuietJsonSchemaValidator } from './schema_formats.js';
 import { WebSocketClientTransport } from './mcp_websocket.js';
 import {
+  tlsAwareFetch,
+  untrustedCertificateOf,
+  type UntrustedCertificateChallenge,
+} from './tls_trust.js';
+import {
   negotiationSetting,
   programKey,
   rememberedEra,
@@ -145,6 +150,8 @@ export interface McpStatus {
   authorize?: string;
   /** During a device sign-in, the code to type on that page. */
   code?: string;
+  /** Untrusted HTTPS certificate encountered while connecting. */
+  certificate?: UntrustedCertificateChallenge;
   /** Where its entry is written. */
   scope?: McpScope;
   /** What in its entry may not be what was meant, such as a `${VAR}` that is not set; never a value. */
@@ -672,7 +679,10 @@ export function traceparent(): string {
  * own: a configured header of either name is never sent (buildMcpConnections leaves them
  * out already).
  */
-function requestFetch(sessionId?: () => string | undefined): FetchLike {
+function requestFetch(
+  sessionId?: () => string | undefined,
+  baseFetch: FetchLike = fetch,
+): FetchLike {
   return (url, init) => {
     const headers = new Headers(init?.headers);
     headers.delete('Circle-Session-Id');
@@ -685,7 +695,7 @@ function requestFetch(sessionId?: () => string | undefined): FetchLike {
     if (session) headers.set('Circle-Session-Id', session);
     if (call?.agentId) headers.set('Circle-Agent-Id', call.agentId);
     if (call) headers.set('traceparent', call.traceparent);
-    const sent = fetch(url, { ...init, headers });
+    const sent = baseFetch(url, { ...init, headers });
     // The attempt of the moment: a stream of an earlier attempt that ends late does not end this one
     const lost = call?.lost;
     const id = lost ? callId(init) : undefined;
@@ -1598,6 +1608,9 @@ export class McpManager {
     readonly callTimeout?: number,
     private readonly services: McpServices = {},
   ) {}
+  private get tlsFetch(): FetchLike {
+    return tlsAwareFetch({ home: this.services.home }) as FetchLike;
+  }
   /**
    * The idle limit of a call: five minutes for a server reached over the network and thirty for a program, unless
    * CIRCLE_MCP_TOOL_IDLE_TIMEOUT says otherwise (0: none). A server's own `timeout` is the least it can be.
@@ -2274,7 +2287,7 @@ export class McpManager {
         connection,
         filled,
         this.workspace,
-        requestFetch(this.services.sessionId),
+        requestFetch(this.services.sessionId, this.tlsFetch),
         provider,
       );
       if (transport instanceof StdioClientTransport)
@@ -2346,9 +2359,13 @@ export class McpManager {
         if (client.getProtocolEra() === 'modern') this.listenForChanges(server);
       }
       state.tools = registered.map((tool) => tool.name);
+      delete state.certificate;
       this.reauthServers.delete(connection.name);
       return { state, server, tools: registered, said };
     } catch (error) {
+      const cert = untrustedCertificateOf(error);
+      if (cert) state.certificate = cert;
+      else delete state.certificate;
       if (
         !signal?.aborted &&
         provider &&
@@ -2493,13 +2510,14 @@ export class McpManager {
           device,
           clientId,
           resource,
-          fetch,
+          this.tlsFetch,
           lifetime,
           this.now,
           provider.authorizationScope(),
         ).catch((error: unknown) => {
           // A server that gives no device code is signed in to in the browser instead
           if (lifetime.aborted) throw error;
+          if (untrustedCertificateOf(error)) throw error;
           return undefined;
         });
         if (authorization) {
@@ -2521,7 +2539,7 @@ export class McpManager {
             clientId,
             resource,
             authorization,
-            fetch,
+            this.tlsFetch,
             lifetime,
           );
           // The sign-in under way makes these the tokens of a new grant
@@ -2546,7 +2564,7 @@ export class McpManager {
         connection,
         { headers: {}, filled: new Map(), missing: [], url: provider.server },
         this.workspace,
-        requestFetch(this.services.sessionId),
+        requestFetch(this.services.sessionId, this.tlsFetch),
         provider,
       ) as StreamableHTTPClientTransport | SSEClientTransport;
       try {
@@ -2563,6 +2581,9 @@ export class McpManager {
         if (lifetime.aborted) return;
         const current =
           this.status.find((item) => item.name === connection.name) ?? state;
+        const cert = untrustedCertificateOf(error);
+        if (cert) current.certificate = cert;
+        else delete current.certificate;
         current.error = `sign-in failed: ${error instanceof Error ? error.message : String(error)}`;
         delete current.authorize;
         delete current.code;
@@ -3516,19 +3537,22 @@ export class McpManager {
             };
             this.status.push(state);
           }
+          delete state.certificate;
           try {
             await auth(provider, {
               serverUrl: new URL(target.server),
               scope: provider.authorizationScope(),
               forceReauthorization: true,
               fetchFn: provider.authorizedFetch(
-                requestFetch(this.services.sessionId),
+                requestFetch(this.services.sessionId, this.tlsFetch),
                 this.lifetime.signal,
               ),
             });
           } catch (error) {
             if (!provider.authorizationUrl) {
               this.requiredScopes.delete(target.server);
+              const untrusted = untrustedCertificateOf(error);
+              if (untrusted) state.certificate = untrusted;
               state.error = hideFilled(target.resolved.filled)(
                 failureText(error),
               );

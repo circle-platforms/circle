@@ -30,6 +30,7 @@ import {
   writePrivateJson,
   withPrivateJsonLock,
 } from './settings.js';
+import { tlsAwareFetch } from './tls_trust.js';
 
 export const MCP_AUTH_FILE = 'mcp-auth.json';
 /** How long Circle waits for the browser to come back from a server's authorization page. */
@@ -259,7 +260,7 @@ export function forgetAuthorization(home: string, server: string): void {
 export async function revokeAuthorization(
   home: string,
   server: string,
-  fetcher: FetchLike = fetch,
+  fetcher: FetchLike = tlsAwareFetch({ home }) as FetchLike,
 ): Promise<boolean> {
   const kept = keptFor(home, server);
   const endpoint = (
@@ -533,7 +534,7 @@ export class McpAuthProvider implements OAuthClientProvider {
   }
   /** SDK transports and the background client share this single refresh boundary. */
   authorizedFetch(
-    fetcher: FetchLike = fetch,
+    fetcher: FetchLike = tlsAwareFetch({ home: this.home }) as FetchLike,
     lifetime?: AbortSignal,
   ): FetchLike {
     return async (url, init) => {
@@ -688,7 +689,10 @@ export class McpAuthProvider implements OAuthClientProvider {
       clientInformation: client,
       refreshToken: kept.tokens.refresh_token,
       resource,
-      fetchFn: this.authorizedFetch(fetch, signal),
+      fetchFn: this.authorizedFetch(
+        tlsAwareFetch({ home: this.home }) as FetchLike,
+        signal,
+      ),
     });
     signal.throwIfAborted();
     kept = keptFor(this.home, this.server);

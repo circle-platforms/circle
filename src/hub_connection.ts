@@ -5,6 +5,7 @@
 import type { CircleSettings } from './settings.js';
 import { mcpServer } from './mcp_config.js';
 import { parseMinCircleVersion } from './circle_version_gate.js';
+import { untrustedCertificateOf } from './tls_trust.js';
 
 export interface HubDiscoveryInfo {
   endpoint: string;
@@ -81,12 +82,18 @@ async function json(
   fetcher: typeof fetch,
   signal: AbortSignal,
 ): Promise<Record<string, unknown> | undefined> {
-  const response = await fetcher(url, {
-    headers: { accept: 'application/json' },
-    redirect: 'error',
-    signal,
-  }).catch(() => undefined);
-  if (!response?.ok) return undefined;
+  let response: Response;
+  try {
+    response = await fetcher(url, {
+      headers: { accept: 'application/json' },
+      redirect: 'error',
+      signal,
+    });
+  } catch (error) {
+    if (untrustedCertificateOf(error)) throw error;
+    return undefined;
+  }
+  if (!response.ok) return undefined;
   const body: unknown = await response.json().catch(() => undefined);
   return body && typeof body === 'object' && !Array.isArray(body)
     ? (body as Record<string, unknown>)
@@ -136,12 +143,22 @@ export async function findHubWithDiscovery(
   signal: AbortSignal = AbortSignal.timeout(FIND_TIMEOUT_MS),
 ): Promise<HubDiscoveryInfo> {
   const candidates = hubCandidates(typed);
-  const answers = candidates.map((origin) => hubAt(origin, fetcher, signal));
+  const answers = candidates.map((origin) =>
+    hubAt(origin, fetcher, signal).then(
+      (found) => ({ found, error: undefined as unknown }),
+      (error: unknown) => ({ found: undefined, error }),
+    ),
+  );
+  let certError: unknown;
   for (const answer of answers) {
-    const found = await answer;
-    if (found) return found;
+    const result = await answer;
+    if (result.found) return result.found;
+    if (result.error && untrustedCertificateOf(result.error) && !certError) {
+      certError = result.error;
+    }
   }
   signal.throwIfAborted();
+  if (certError) throw certError;
   const origins = candidates.map((url) => url.origin);
   throw new HubAddressError(
     `no Circle Hub answers at ${origins.length > 1 ? origins.slice(0, -1).join(', ') + ' or ' + origins.at(-1) : origins[0]}`,

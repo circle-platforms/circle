@@ -166,13 +166,50 @@ const host = {
       return { id: command.id, ok: true };
     }
     // No Hub answers at the address typed: what findHub says when every candidate is silent
-    if (command.name === 'hub-connect')
+    if (command.name === 'hub-connect') {
+      if (command.payload.address === 'https://192.0.2.20:7420') {
+        const trusted = commands.some(
+          (entry) =>
+            entry.name === 'trust-certificate' &&
+            entry.payload.host === '192.0.2.20:7420' &&
+            entry.payload.fingerprint ===
+              'SHA256:syntheticHashBase64ForTest1234567890abcdef',
+        );
+        if (!trusted) {
+          return {
+            id: command.id,
+            ok: false,
+            errorCode: 'UNTRUSTED_CERTIFICATE',
+            errorCertificate: {
+              url: 'https://192.0.2.20:7420/',
+              host: '192.0.2.20:7420',
+              fingerprint: 'SHA256:syntheticHashBase64ForTest1234567890abcdef',
+              fingerprint256: 'AA:BB:CC:DD',
+              subject: 'CN=192.0.2.20',
+              issuer: 'CN=192.0.2.20',
+              validTo: 'Jan  1 00:00:00 2030 GMT',
+              privateHost: true,
+              reason: 'self-signed certificate',
+            },
+            error:
+              'TLS certificate for 192.0.2.20:7420 is not trusted (SHA256:syntheticHashBase64ForTest1234567890abcdef)',
+          };
+        }
+        snapshot.mcp = [{ ...hub, url: 'https://192.0.2.20:7420/mcp' }, other];
+        emit();
+        return {
+          id: command.id,
+          ok: true,
+          data: { endpoint: 'https://192.0.2.20:7420/mcp' },
+        };
+      }
       return {
         id: command.id,
         ok: false,
         error:
           'no Circle Hub answers at https://192.0.2.10, http://192.0.2.10, https://192.0.2.10:7420 or http://192.0.2.10:7420',
       };
+    }
     return { id: command.id, ok: true };
   },
 } as unknown as DesktopBridge;

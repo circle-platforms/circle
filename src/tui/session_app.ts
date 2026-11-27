@@ -53,6 +53,11 @@ import {
 } from '../connection_models.js';
 import { PROVIDER_PRESETS } from '../providers.js';
 import { SetupCard, SetupFlow } from './setup_flow.js';
+import {
+  formatCertificatePrompt,
+  trustCertificate,
+  type UntrustedCertificateChallenge,
+} from '../tls_trust.js';
 import { InputParser, type InputEvent } from '../ink/parse_keypress.js';
 import { ThemeWatch } from '../ink/theme_watch.js';
 import { palette } from '../ink/theme.js';
@@ -3813,7 +3818,31 @@ export class SessionApp {
             .filter((message) => message.role === 'assistant' && message.usage)
             .at(-1)?.id ?? '';
       },
+      confirmCertificate: (challenge, signal) =>
+        this.inView(owner, () => this.confirmTlsCertificate(challenge, signal)),
     };
+  }
+  /** Prompts once for an untrusted HTTPS certificate and stores trust for this host. */
+  private async confirmTlsCertificate(
+    challenge: UntrustedCertificateChallenge,
+    signal?: AbortSignal,
+  ): Promise<'once' | 'always' | 'reject'> {
+    const always = 'always trust this certificate on this host';
+    const choice = await this.askChoice(
+      'certificate',
+      formatCertificatePrompt(challenge),
+      ['allow once', ...(challenge.privateHost ? [always] : []), 'reject'],
+      signal ?? new AbortController().signal,
+    );
+    if (choice !== 'allow once' && choice !== always) return 'reject';
+    const permanent = choice === always;
+    trustCertificate(
+      this.home,
+      challenge.host,
+      challenge.fingerprint,
+      permanent,
+    );
+    return permanent ? 'always' : 'once';
   }
   // The screen before a turn, which /undo goes back to. The turn's own message is saved
   // before the turn starts, so it is left out.

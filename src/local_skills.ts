@@ -23,7 +23,8 @@ import {
   mcpServer,
   WITHHELD_VARIABLES,
 } from './mcp_config.js';
-import { serverBaseUrl } from './server_resolution.js';
+import { discoverServer, serverBaseUrl } from './server_resolution.js';
+import { tlsAwareFetch } from './tls_trust.js';
 import { expandVariables, redactSecrets } from './secrets.js';
 import { assertNoCaseCollisions, isSafePackPath } from './pack_files.js';
 import { visibleLine } from './visible_text.js';
@@ -201,11 +202,12 @@ async function fetchBytes(
   token: string,
   limit: number,
   timeoutMs: number,
+  fetcher: typeof fetch = fetch,
 ): Promise<Buffer> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const response = await fetch(url, {
+    const response = await fetcher(url, {
       headers: { authorization: `Bearer ${token}` },
       redirect: 'error',
       signal: controller.signal,
@@ -370,6 +372,8 @@ export async function installPack(options: {
   root?: string;
   replace?: boolean;
   timeoutMs?: number;
+  home?: string;
+  fetcher?: typeof fetch;
 }): Promise<InstalledPack> {
   const {
     url,
@@ -379,7 +383,9 @@ export async function installPack(options: {
     root = SKILLS_ROOT,
     replace = false,
     timeoutMs = 120_000,
+    home,
   } = options;
+  const fetcher = options.fetcher ?? tlsAwareFetch({ home });
   const parsed = parsePackRef(ref);
   if (parsed === null)
     throw new LocalSkillsError(
@@ -400,6 +406,7 @@ export async function installPack(options: {
     token,
     LIMITS.maxManifestBytes,
     timeoutMs,
+    fetcher,
   );
   const computed = sha256(manifestBytes);
   if (digest !== undefined && digest !== computed) {
@@ -449,6 +456,7 @@ export async function installPack(options: {
         token,
         LIMITS.maxFileBytes,
         timeoutMs,
+        fetcher,
       );
       if (bytes.length !== file.size || sha256(bytes) !== file.sha256) {
         throw new LocalSkillsError(

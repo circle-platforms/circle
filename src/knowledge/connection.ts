@@ -28,12 +28,19 @@ import {
   mcpOperation,
   type ServerDiscovery,
 } from '../server_resolution.js';
+import { tlsAwareFetch } from '../tls_trust.js';
 
 /** Reuses the selected MCP grant; a rejected Bearer gets at most one shared refresh, never a login. */
 export function mcpSyncHttp(
   port: McpBearerConnection,
-  onDiscovery?: (discovery: ServerDiscovery) => void,
+  onDiscoveryOrHome?: ((discovery: ServerDiscovery) => void) | string,
+  home?: string,
 ): SyncHttp {
+  const onDiscovery =
+    typeof onDiscoveryOrHome === 'function' ? onDiscoveryOrHome : undefined;
+  const resolvedHome =
+    typeof onDiscoveryOrHome === 'string' ? onDiscoveryOrHome : home;
+  const tlsFetch = tlsAwareFetch({ home: resolvedHome });
   const fetcher: typeof fetch = async (input, init) => {
     try {
       port.assertActive();
@@ -43,7 +50,7 @@ export function mcpSyncHttp(
         headers: { 'content-type': 'application/json' },
       });
     }
-    const response = await fetch(input, init);
+    const response = await tlsFetch(input, init);
     try {
       port.assertActive();
     } catch {
@@ -75,7 +82,7 @@ export function mcpSyncHttp(
     await response.body?.cancel();
     const headers = new Headers(init?.headers);
     headers.set('authorization', `Bearer ${token}`);
-    const retried = await fetch(input, { ...init, headers });
+    const retried = await tlsFetch(input, { ...init, headers });
     try {
       port.assertActive();
       return retried;
@@ -98,7 +105,10 @@ export function mcpSyncHttp(
     },
     fetcher,
     async (signal) => {
-      const resolved = await discoverServer(port.server, { signal });
+      const resolved = await discoverServer(port.server, {
+        signal,
+        fetcher: tlsFetch,
+      });
       onDiscovery?.(resolved);
       return resolved;
     },
@@ -236,6 +246,7 @@ export class KnowledgeConnection {
     this.http = mcpSyncHttp(
       { ...port, assertActive: assertCurrent },
       this.onDiscovery,
+      this.home,
     );
     this.client = new KnowledgeSync(this.home, this.http, {
       binding: port.binding,

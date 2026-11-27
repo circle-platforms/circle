@@ -86,6 +86,7 @@ import {
   removeMemory,
 } from '../memory_write.js';
 import { readPrompt } from '../system_prompt.js';
+import type { UntrustedCertificateChallenge } from '../tls_trust.js';
 import { formatHotkeys } from './hotkeys_text.js';
 import { BUILTIN_SLASH, variableCopy } from './slash_commands.js';
 import type { ScreenSnapshot, UndoHistory } from './undo_history.js';
@@ -159,6 +160,10 @@ export interface CommandHost {
   clearContextMeter(): void;
   // A value typed on a masked card, never in the input box; null when cancelled.
   secretValue(body: string): Promise<string | null>;
+  confirmCertificate?(
+    challenge: UntrustedCertificateChallenge,
+    signal?: AbortSignal,
+  ): Promise<'once' | 'always' | 'reject'>;
 }
 type Handler = (host: CommandHost, args: string) => Promise<void> | void;
 
@@ -353,6 +358,9 @@ export async function runCommand(
         sendUserMessage: (message) => {
           void host.send(message).catch((error) => host.fail(error));
         },
+        ...(host.confirmCertificate
+          ? { confirmCertificate: host.confirmCertificate }
+          : {}),
       });
     } catch (error) {
       host.fail(`/${name} failed: ${reason(error)}`);

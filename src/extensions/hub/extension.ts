@@ -8,6 +8,7 @@ import {
   formatVersionRequirementMessage,
   requirementFromDiscovery,
 } from '../../circle_version_gate.js';
+import { untrustedCertificateOf } from '../../tls_trust.js';
 // The Hub extension: given a Hub's address, it finds the Hub's MCP endpoint and saves the MCP entry named Hub
 // (src/hub_connection.ts), in the desktop from its page and in the terminal from /hub. The sign-in is the MCP
 // authorization of any server. No Hub address is built in.
@@ -36,17 +37,31 @@ export function register(api: ExtensionAPI) {
         context.append(HUB_HINT);
         return;
       }
-      let endpoint: string;
+      let endpoint = '';
       let minCircleVersion: string | undefined;
-      try {
-        const found = await findHubWithDiscovery(typed);
-        endpoint = found.endpoint;
-        minCircleVersion = found.minCircleVersion;
-      } catch (error) {
-        context.append(
-          `No Circle Hub found at ${typed}: ${error instanceof Error ? error.message : String(error)}`,
-        );
-        return;
+      for (;;) {
+        try {
+          const found = await findHubWithDiscovery(typed, api.tlsFetch);
+          endpoint = found.endpoint;
+          minCircleVersion = found.minCircleVersion;
+          break;
+        } catch (error) {
+          const cert = untrustedCertificateOf(error);
+          if (cert && context.confirmCertificate) {
+            const decision = await context.confirmCertificate(cert, api.signal);
+            if (decision === 'reject') {
+              context.append(
+                `Cancelled Hub connection: untrusted certificate for ${cert.host} (${cert.fingerprint256 || cert.fingerprint}).`,
+              );
+              return;
+            }
+            continue;
+          }
+          context.append(
+            `No Circle Hub found at ${typed}: ${error instanceof Error ? error.message : String(error)}`,
+          );
+          return;
+        }
       }
       const savedState = await api.saveMcpServer(HUB_SERVER, (settings) =>
         hubEntryFor(settings, endpoint),

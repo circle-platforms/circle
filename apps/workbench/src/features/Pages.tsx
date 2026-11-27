@@ -38,6 +38,7 @@ import {
 import { BUILTIN_SLASH } from '../../../../src/tui/slash_commands';
 import { slashText } from '../model/slash-text';
 import { useRuntime } from '../app/context';
+import { CertificateTrustPrompt } from '../components/HubSignIn';
 import {
   COMMAND_UI,
   currentSession,
@@ -987,6 +988,22 @@ export function McpPage() {
                 [t('status')]: mcpDisplayStatus(server),
               }}
             />
+            {server.certificate && (
+              <CertificateTrustPrompt
+                certificate={server.certificate}
+                busy={false}
+                connectAfterTrust={false}
+                onTrust={(permanent) => {
+                  const cert = server.certificate!;
+                  void runtime.request('trust-certificate', {
+                    host: cert.host,
+                    fingerprint: cert.fingerprint,
+                    permanent,
+                    server: server.name,
+                  });
+                }}
+              />
+            )}
             <div className="inline-actions">
               <Button
                 onClick={() => {
