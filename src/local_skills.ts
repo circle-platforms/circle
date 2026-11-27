@@ -928,6 +928,14 @@ export async function prepareRun(
   const values = { ...variables, ...secrets };
   const data = dataRoot === undefined ? undefined : join(dataRoot, pack);
   if (data !== undefined) await mkdir(data, { recursive: true, mode: 0o700 });
+  const resolvedEnv = Object.fromEntries(
+    Object.entries(extraEnv).map(([name, value]) => [
+      name,
+      expand && typeof value === 'string'
+        ? expandVariables(value, values)
+        : value,
+    ]),
+  );
   return {
     pack,
     script,
@@ -939,7 +947,7 @@ export async function prepareRun(
     env: {
       ...scriptEnvironment(nodeExecutable),
       ...variables,
-      ...extraEnv,
+      ...resolvedEnv,
       CIRCLE_SKILL_DIR: resolvedPackDir,
       ...(data === undefined ? {} : { CIRCLE_SKILL_DATA: data }),
     },

@@ -15,6 +15,7 @@ import type { ScriptedModel } from '../src/testing.js';
 import {
   emptyUsage,
   type Message,
+  type ModelRequest,
   type ModelResponse,
   type Tool,
 } from '../src/types.js';
@@ -152,7 +153,7 @@ test('disallowedTools takes tools out of what a subagent is offered, after tools
   const nopush = toolsOf(model, 'no push');
   assert.ok(nopush.includes('read_file') && nopush.includes('task'));
   assert.ok(!nopush.includes('execute') && !nopush.includes('write_file'));
-  assert.deepEqual(toolsOf(model, 'narrow'), ['read_file', 'grep']);
+  assert.deepEqual(toolsOf(model, 'narrow'), ['grep', 'read_file']);
 });
 
 test('permissionMode decides a subagent’s calls under a manual conversation, and the conversation’s auto holds whatever it says', async (t) => {
@@ -339,15 +340,15 @@ test('a subagent is told once how many requests it has left, with a fifth of its
   assert.deepEqual(reminders('brief'), []);
 });
 
-test('sessionPrompt: false gives a subagent its own prompt with where it runs and the variables, and not what the conversation is told', async (t) => {
+test('named role subagents isolate to their own prompt and variables by default, while sessionPrompt: true opts into the conversation prompt', async (t) => {
   const paths = folders(t);
+  agent(join(paths.home, 'agents'), 'narrow', '', 'You only count lines.');
   agent(
     join(paths.home, 'agents'),
-    'narrow',
-    'sessionPrompt: false\n',
-    'You only count lines.',
+    'wide',
+    'sessionPrompt: true\n',
+    'You do anything.',
   );
-  agent(join(paths.home, 'agents'), 'wide', '', 'You do anything.');
   const model = modelByAsker({
     go: [
       reply('', [
@@ -449,7 +450,7 @@ test('mcpServers gives a subagent the tools of a configured server beside its ow
   const runtime = runtimeFor(t, paths, model, { settings });
   await runtime.initialize();
   await runtime.harness.run('go');
-  assert.deepEqual(toolsOf(model, 'read it'), ['read_file', 'mcp__stub__echo']);
+  assert.deepEqual(toolsOf(model, 'read it'), ['mcp__stub__echo', 'read_file']);
   const { agents: listed, problems } = runtime.inspectSubagents();
   assert.deepEqual(listed.find((item) => item.name === 'reader')?.mcpServers, [
     'stub',
@@ -677,9 +678,9 @@ test("the mcp__ forms find a server's tools by the server's name, whatever its t
   assert.deepEqual(stubTools('no echo'), ['mcp__stub__ping']);
   assert.ok(toolsOf(model, 'local only').includes('read_file'));
   assert.deepEqual(toolsOf(model, 'only stub'), [
-    'read_file',
     'mcp__stub__echo',
     'mcp__stub__ping',
+    'read_file',
   ]);
   assert.ok(
     runtime
@@ -707,7 +708,7 @@ test('a frontmatter whose closing line says more still gives the subagent its ke
   const first = model.requests.find((request) => askedBy(request, 'read it'))!;
   assert.deepEqual(
     first.tools.map((tool) => tool.name),
-    ['read_file', 'grep'],
+    ['grep', 'read_file'],
   );
   assert.match(first.system, /^You read\./);
   assert.match(first.system, /Read-only mode: inspect and plan/);
@@ -835,7 +836,7 @@ test('a subagent started by a dontAsk subagent works in its own mode, or the con
   assert.deepEqual(asked, ['card']);
 });
 
-test('a subagent starts with the skills the one that started it has loaded, after those its definition names, and not a sibling’s', async (t) => {
+test('named role subagents receive only their definition skills by default, isolated from caller and sibling skills', async (t) => {
   const paths = folders(t);
   for (const [name, text] of [
     ['workflow', 'Follow workflow checklist.'],
@@ -877,15 +878,10 @@ test('a subagent starts with the skills the one that started it has loaded, afte
   const has = (users: string[], text: string): boolean =>
     users.some((item) => item.includes(text));
   const first = usersOf('first child task');
-  assert.ok(has(first, 'Follow workflow checklist.'), 'the loaded skill');
   assert.ok(has(first, 'Verify edge cases before reporting.'), 'its own');
+  assert.ok(!has(first, 'Follow workflow checklist.'), 'no caller skill dump');
   assert.ok(
     first.findIndex((item) => item.includes('Verify edge cases')) <
-      first.findIndex((item) => item.includes('Follow workflow checklist.')),
-    'the definition names come first',
-  );
-  assert.ok(
-    first.findIndex((item) => item.includes('Follow workflow checklist.')) <
       first.indexOf('first child task'),
     'before its task',
   );
@@ -895,14 +891,14 @@ test('a subagent starts with the skills the one that started it has loaded, afte
     'Verify edge cases before reporting.',
     'Internal child guideline.',
   ])
-    assert.ok(has(grandchild, text), `a subagent's subagent has: ${text}`);
+    assert.ok(!has(grandchild, text), `isolated grandchild excludes: ${text}`);
   const second = usersOf('second sibling task');
-  assert.ok(has(second, 'Follow workflow checklist.'), 'the loaded skill');
+  assert.ok(!has(second, 'Follow workflow checklist.'), 'no caller skill dump');
   assert.ok(!has(second, 'Internal child guideline.'), 'not a sibling’s');
   assert.ok(!has(second, 'Verify edge cases before reporting.'), 'not theirs');
 });
 
-test('a skill loaded before a resume still reaches a subagent after another is loaded', async (t) => {
+test('a skill loaded before a resume reaches only sessionPrompt: true subagents while named roles stay isolated', async (t) => {
   const paths = folders(t);
   for (const [name, text] of [
     ['early', 'Follow the early checklist.'],
@@ -915,6 +911,7 @@ test('a skill loaded before a resume still reaches a subagent after another is l
       `---\nname: ${name}\ndescription: Skill ${name}\n---\n${text}\n`,
     );
   }
+  agent(join(paths.home, 'agents'), 'optin', 'sessionPrompt: true\n');
   const before = new AgentRuntime({
     home: paths.home,
     workspace: paths.workspace,
@@ -935,26 +932,35 @@ test('a skill loaded before a resume still reaches a subagent after another is l
   const model = modelByAsker({
     again: [
       reply('', [{ id: 'load-late', name: 'skill', args: { name: 'late' } }]),
-      reply('', [task('t', 'child after resume', 'explore')]),
+      reply('', [
+        task('t1', 'optin after resume', 'optin'),
+        task('t2', 'isolated after resume', 'explore'),
+      ]),
       reply('done'),
     ],
-    'child after resume': [reply('ok')],
+    'optin after resume': [reply('ok')],
+    'isolated after resume': [reply('ok')],
   });
   const runtime = runtimeFor(t, paths, model);
   await runtime.switchSession(earlier);
   await runtime.harness.run('again');
-  const users = model.requests
-    .find((request) => askedBy(request, 'child after resume'))!
-    .messages.filter((message) => message.role === 'user')
-    .map((message) => message.content);
+  const users = (key: string) =>
+    model.requests
+      .find((request) => askedBy(request, key))!
+      .messages.filter((message) => message.role === 'user')
+      .map((message) => message.content);
+  const optinUsers = users('optin after resume');
+  const isolatedUsers = users('isolated after resume');
   for (const text of [
     'Follow the early checklist.',
     'Follow the late checklist.',
-  ])
+  ]) {
     assert.ok(
-      users.some((item) => item.includes(text)),
+      optinUsers.some((item) => item.includes(text)),
       text,
     );
+    assert.ok(!isolatedUsers.some((item) => item.includes(text)), text);
+  }
 });
 
 test('subagents receive active plan file path, deny rules, and guard hook boundaries while bare runs omit them', async (t) => {
@@ -1107,4 +1113,56 @@ test('a subagent is told the deny rules that judge its own tools: the browser, a
   assert.match(surfer, /browser matching "blocked\.example\.test"/);
   assert.match(surfer, /mcp__stub matching "\*"/);
   assert.doesNotMatch(surfer, /git push|device-only/);
+});
+
+test('named role subagents isolate prompts and preserve a byte-stable sorted-tools -> system -> messages caching prefix across turns', async (t) => {
+  const paths = folders(t);
+  const dir = join(paths.home, 'skills', 'caller-only');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(
+    join(dir, 'SKILL.md'),
+    '---\nname: caller-only\ndescription: Main caller skill.\n---\nSecret caller instruction.\n',
+  );
+  agent(
+    join(paths.home, 'agents'),
+    'auditor',
+    'tools: grep, read_file\n',
+    'You audit files cleanly.',
+  );
+  const model = modelByAsker({
+    go: [
+      reply('', [{ id: 'sk', name: 'skill', args: { name: 'caller-only' } }]),
+      reply('', [task('a', 'audit round', 'auditor')]),
+      reply('done'),
+    ],
+    'audit round': [
+      reply('', [{ id: 'g1', name: 'grep', args: { pattern: 'x' } }]),
+      reply('audited'),
+    ],
+  });
+  const runtime = runtimeFor(t, paths, model);
+  await runtime.harness.run('go');
+  const turns = model.requests.filter((request) =>
+    askedBy(request, 'audit round'),
+  );
+  assert.equal(turns.length, 2);
+  const [first, second] = turns as [ModelRequest, ModelRequest];
+  assert.ok(first.system.startsWith('You audit files cleanly.\n'));
+  assert.ok(!first.system.includes('# Tone and style'));
+  assert.ok(
+    !first.messages.some((m) =>
+      m.content.includes('Secret caller instruction.'),
+    ),
+  );
+  assert.deepEqual(
+    first.tools.map((t) => t.name),
+    ['grep', 'read_file'],
+  );
+  assert.equal(JSON.stringify(first.tools), JSON.stringify(second.tools));
+  assert.equal(first.system, second.system);
+  assert.ok(second.messages.length > first.messages.length);
+  assert.equal(
+    JSON.stringify(first.messages),
+    JSON.stringify(second.messages.slice(0, first.messages.length)),
+  );
 });

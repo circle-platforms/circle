@@ -315,3 +315,11 @@ export function addUsage(target: Usage, source: Usage): void {
       target[key] = (target[key] ?? 0) + source[key]!;
   }
 }
+/** Deterministically orders tool definitions by name so request prefixes stay cache-stable. */
+export function sortTools<T extends { name: string }>(
+  tools: readonly T[],
+): T[] {
+  return [...tools].sort((a, b) =>
+    a.name < b.name ? -1 : a.name > b.name ? 1 : 0,
+  );
+}

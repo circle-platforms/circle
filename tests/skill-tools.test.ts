@@ -1,5 +1,11 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  writeFileSync,
+} from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { AgentRuntime, type InteractionContext } from '../src/runtime.js';
@@ -13,6 +19,7 @@ import {
   discoverSkills,
   parseFrontmatter,
   splitToolList,
+  validateAgentSkillDir,
   type SkillInfo,
 } from '../src/skills.js';
 import { defaultSettings } from '../src/settings.js';
@@ -859,4 +866,29 @@ test('a skill file’s fields are listed by the runtime against the tools it has
   assert.deepEqual(tools.problems, [
     'mixed names tools that do not exist in allowed-tools: nothing_here · not applied',
   ]);
+});
+
+test('built-in skills satisfy the Agent Skills directory specification and validator rejects violations', (t) => {
+  const builtinRoot = join(import.meta.dirname, '..', 'src', 'builtin_skills');
+  const dirs = readdirSync(builtinRoot, { withFileTypes: true }).filter((d) =>
+    d.isDirectory(),
+  );
+  assert.ok(dirs.length > 0);
+  for (const entry of dirs) {
+    const check = validateAgentSkillDir(join(builtinRoot, entry.name));
+    assert.equal(check.ok, true, `${entry.name}: ${check.errors.join('; ')}`);
+  }
+  const bad = join(scratch(t), 'bad-skill');
+  mkdirSync(join(bad, 'scripts', 'nested', 'too-deep'), { recursive: true });
+  writeFileSync(
+    join(bad, 'SKILL.md'),
+    `---\nname: other-name\n---\n${Array.from({ length: 505 }, () => 'line').join('\n')}\n`,
+  );
+  const result = validateAgentSkillDir(bad);
+  assert.equal(result.ok, false);
+  const combined = result.errors.join('\n');
+  assert.match(combined, /exceeds 500 lines/);
+  assert.match(combined, /must match directory/);
+  assert.match(combined, /missing required description/);
+  assert.match(combined, /exceeds one level/);
 });

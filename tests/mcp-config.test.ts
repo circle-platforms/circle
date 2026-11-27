@@ -162,6 +162,7 @@ test('converting the old list keeps the later of two servers of one name and the
       command: 'second',
       enabled: false,
       max_file_bytes: 16,
+      trust_annotations: false,
     },
     h: {
       type: 'sse',
@@ -170,8 +171,7 @@ test('converting the old list keeps the later of two servers of one name and the
     },
   });
   assert.match(notes.join('\n'), /two servers were named twin/);
-  // What a server says of its tools no longer decides whether a call asks
-  assert.match(notes.join('\n'), /twin: trust_annotations was left out/);
+  assert.doesNotMatch(notes.join('\n'), /trust_annotations/);
 });
 
 test('references fill in from the environment, then saved secrets, then the default; an empty variable is set', () => {

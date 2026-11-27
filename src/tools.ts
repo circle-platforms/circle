@@ -644,15 +644,16 @@ export function buildTools(sandbox: Sandbox, hooks: ToolHooks = {}): Tool[] {
         {
           pack: text('Installed pack id (folder under the skills root)'),
           script: text(
-            'Script path relative to the pack, for example tools/fetch-run.ts',
+            'Script path relative to the pack, for example tools/download-run.ts',
           ),
           args: {
             type: 'array',
             items: { type: 'string' },
-            description: 'Arguments; %NAME% placeholders expand at execution',
+            description:
+              'Arguments; %NAME% or ${NAME} placeholders expand at execution',
           },
           stdin: text(
-            'Standard input; %NAME% placeholders expand at execution',
+            'Standard input; %NAME% or ${NAME} placeholders expand at execution',
           ),
           timeout: integer(
             'Seconds the script may run before it is ended, at most 600; without it, a run still going after 120 seconds goes on as a background job',

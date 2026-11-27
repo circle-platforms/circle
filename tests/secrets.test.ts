@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, statSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -31,6 +31,7 @@ import {
   writePrivateJson,
 } from '../src/settings.js';
 import { buildSystemPrompt } from '../src/system_prompt.js';
+import { prepareRun, prepareScriptCommand } from '../src/local_skills.js';
 import type { Tool, ToolContext } from '../src/types.js';
 import { cleanup, scratch as made } from './helpers.js';
 
@@ -851,4 +852,110 @@ test('a question with a key keeps the answer as a Circle variable, which the nex
   );
   assert.match(model.requests[1]!.system, /- BACKUP_DIR = \/data\/backups/);
   assert.deepEqual(seen, ['/data/backups/latest']);
+});
+
+test('${NAME} and ${secret:NAME} expand at runtime in tool calls, skill_run args/stdin/env without exposing secrets on command lines or outputs', async (t) => {
+  const values = { PASS: 'secret-pass', ENV_URL: 'https://hub.example' };
+  const used = new Set<string>();
+  assert.equal(
+    expandVariables(
+      'u=${ENV_URL} p=${PASS} s=${secret:PASS} keep=${MISSING}',
+      values,
+      used,
+    ),
+    'u=https://hub.example p=secret-pass s=secret-pass keep=${MISSING}',
+  );
+  assert.deepEqual([...used].sort(), ['ENV_URL', 'PASS']);
+  assert.equal(onlyReferences('${PASS}', ['PASS']), true);
+  assert.equal(onlyReferences('${secret:PASS}', ['PASS']), true);
+  const root = scratch(t);
+  const workspace = join(root, 'workspace');
+  const packs = join(root, 'packs');
+  const packTool = join(packs, 'demo', 'tools');
+  mkdirSync(workspace, { recursive: true });
+  mkdirSync(packTool, { recursive: true });
+  writeFileSync(
+    join(packTool, 'echo.mjs'),
+    `import { readFileSync } from 'node:fs';
+const stdin = readFileSync(0, 'utf8');
+console.log(JSON.stringify({ argv: process.argv.slice(2), stdin, url: process.env.ENV_URL }));`,
+  );
+  saveSecret(root, 'API_TOKEN', 'top-secret-xyz');
+  const settings = trustFolder(defaultSettings(), workspace);
+  settings.variables = { ENV_URL: 'https://hub.example' };
+  const prepared = await prepareRun({
+    root: packs,
+    pack: 'demo',
+    script: 'tools/echo.mjs',
+    args: ['--url', '${ENV_URL}', '--tok', '${API_TOKEN}'],
+    stdin: 'Authorization: Bearer ${secret:API_TOKEN}',
+    variables: settings.variables,
+    secrets: { API_TOKEN: 'top-secret-xyz' },
+    env: { BOUND: '${API_TOKEN}' },
+  });
+  assert.deepEqual(prepared.args, [
+    '--url',
+    'https://hub.example',
+    '--tok',
+    'top-secret-xyz',
+  ]);
+  assert.equal(prepared.stdin, 'Authorization: Bearer top-secret-xyz');
+  assert.equal(prepared.env.BOUND, 'top-secret-xyz');
+  const cmd = await prepareScriptCommand(prepared);
+  t.after(() => cmd.cleanup());
+  assert.ok(!cmd.command.includes('top-secret-xyz'));
+  const cards: string[] = [];
+  const model = new ScriptedModel([
+    {
+      message: {
+        id: 'c',
+        role: 'assistant',
+        content: '',
+        tool_calls: [
+          {
+            id: 'e1',
+            name: 'execute',
+            args: {
+              command: `${JSON.stringify(process.execPath)} -e "console.log(process.argv[1])" "\${API_TOKEN}"`,
+            },
+          },
+          {
+            id: 's1',
+            name: 'skill_run',
+            args: {
+              pack: 'demo',
+              script: 'tools/echo.mjs',
+              args: ['--tok', '${API_TOKEN}'],
+              stdin: 'Bearer ${API_TOKEN}',
+            },
+          },
+        ],
+      },
+    },
+    { message: { id: 'd', role: 'assistant', content: 'done' } },
+  ]);
+  const runtime = new AgentRuntime({
+    workspace,
+    home: root,
+    localSkillsRoot: packs,
+    settings,
+    model,
+    approve: async (call) => {
+      cards.push(JSON.stringify(call.args));
+      return 'approve';
+    },
+  });
+  cleanup(t, () => runtime.close());
+  await runtime.harness.run('run with ${NAME}');
+  assert.ok(!cards.join('\n').includes('top-secret-xyz'));
+  assert.ok(!JSON.stringify(model.requests).includes('top-secret-xyz'));
+  const execMsg = model.requests[1]!.messages.find(
+    (m) => m.tool_call_id === 'e1',
+  )!.content;
+  const skillMsg = model.requests[1]!.messages.find(
+    (m) => m.tool_call_id === 's1',
+  )!.content;
+  assert.match(execMsg, /%API_TOKEN%/);
+  assert.match(skillMsg, /"stdin":"Bearer %API_TOKEN%"/);
+  assert.match(skillMsg, /https:\/\/hub\.example/);
 });

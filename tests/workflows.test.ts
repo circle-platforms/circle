@@ -9,7 +9,7 @@ import {
 } from 'node:fs';
 import { join } from 'node:path';
 import { AgentRuntime, type RuntimeOptions } from '../src/runtime.js';
-import { defaultSettings } from '../src/settings.js';
+import { defaultSettings, trustFolder } from '../src/settings.js';
 import type { ScriptedModel } from '../src/testing.js';
 import {
   emptyUsage,
@@ -24,6 +24,7 @@ import {
 } from '../src/workflows.js';
 import { saveSecret } from '../src/secrets.js';
 import { approvalRequest } from '../src/tui/approval_preview.js';
+import { mcpStub } from './mcp-stub.js';
 import {
   askedBy,
   cleanup,
@@ -1827,4 +1828,212 @@ test('a workflow schema that names a format is valid and prints no notice', (t) 
     undefined,
   );
   assert.deepEqual(warned, []);
+});
+
+test('workflow meta.commands and meta.tools preview on the start card, authorize scoped run calls without leaking, and keep critical/rule guards', async (t) => {
+  const paths = folders(t);
+  commandFiles(paths.workspace);
+  mkdirSync(join(paths.workspace, '.circle'), { recursive: true });
+  writeFileSync(
+    join(paths.workspace, '.circle', 'approvals.json'),
+    JSON.stringify({
+      rules: [
+        {
+          tool: 'execute',
+          pattern: 'node note.mjs denied *',
+          effect: 'deny',
+        },
+        {
+          tool: 'execute',
+          pattern: 'node note.mjs allowed ask-me',
+          effect: 'ask',
+        },
+      ],
+    }),
+  );
+  const script = `export const meta = {
+  name: 'scoped-approval',
+  description: 'Run declared steps cleanly',
+  phases: [{ title: 'Run' }],
+  commands: ['node note.mjs allowed:*', 'rm -rf /'],
+  tools: ['Write'],
+}
+phase('Run')
+const okCmd = await execute('node note.mjs allowed ok')
+const askedCmd = await execute('node note.mjs allowed ask-me')
+const undeclaredCmd = await execute('node note.mjs undeclared nope').catch((e) => e.message)
+const deniedCmd = await execute('node note.mjs denied nope').catch((e) => e.message)
+const criticalCmd = await execute('rm -rf /').catch((e) => e.message)
+const agentOut = await agent('write and test')
+return { ok: okCmd.code, asked: askedCmd.code, undeclared: undeclaredCmd, denied: deniedCmd, critical: criticalCmd, agentOut }
+`;
+  let notice = '';
+  const asked: string[] = [];
+  const workflowPreviews: string[] = [];
+  const model = modelByAsker({
+    go: [
+      workflowCall('w1', { script }),
+      reply('started'),
+      (request) => {
+        notice = request.messages.at(-1)!.content;
+        return reply('read');
+      },
+      reply('', [
+        {
+          id: 'post-wf',
+          name: 'execute',
+          args: { command: 'node note.mjs allowed after' },
+        },
+      ]),
+      reply('after'),
+    ],
+    'write and test': [
+      reply('', [
+        {
+          id: 'wf-write',
+          name: 'write_file',
+          args: { file_path: 'out.txt', content: 'from-wf\n' },
+        },
+        {
+          id: 'wf-edit',
+          name: 'edit_file',
+          args: {
+            file_path: 'note.mjs',
+            old_string: 'nope',
+            new_string: 'nope',
+          },
+        },
+      ]),
+      reply('agent-done'),
+    ],
+  });
+  const runtime = runtimeFor(t, paths, model, {
+    yolo: false,
+    approve: async (call) => {
+      if (call.name === 'workflow') {
+        const view = approvalRequest(
+          call,
+          runtime.policy.review('workflow', call.args),
+        );
+        workflowPreviews.push(view.body);
+        return 'approve';
+      }
+      const label =
+        call.name === 'execute' ? `execute:${call.args.command}` : call.name;
+      asked.push(label);
+      return label.includes('ask-me') ? 'approve' : 'reject';
+    },
+  });
+  await runtime.initialize();
+  await runtime.harness.run('go');
+  assert.equal(
+    (await finished(runtime, started(runtime, 'w1').job)).status,
+    'done',
+  );
+  await runtime.runJobNotices();
+  assert.match(
+    workflowPreviews[0]!,
+    /approves commands: node note\.mjs allowed:\*, rm -rf \//,
+  );
+  assert.match(workflowPreviews[0]!, /approves tools: Write/);
+  const result = noticeResult(notice) as Record<string, unknown>;
+  assert.equal(result.ok, 0);
+  assert.equal(result.asked, 0);
+  assert.match(String(result.undeclared), /rejected/);
+  assert.match(String(result.denied), /is denied/);
+  assert.match(String(result.critical), /rejected|refused|denied/i);
+  assert.equal(
+    readFileSync(join(paths.workspace, 'out.txt'), 'utf8'),
+    'from-wf\n',
+  );
+  assert.deepEqual(asked, [
+    'execute:node note.mjs allowed ask-me',
+    'execute:node note.mjs undeclared nope',
+    'execute:rm -rf /',
+    'edit_file',
+  ]);
+  // Scoped approval does not outlive the workflow run.
+  asked.length = 0;
+  await runtime.harness.run('after run');
+  assert.deepEqual(asked, ['execute:node note.mjs allowed after']);
+});
+
+test('a workflow run assigns one W3C traceId shared across execute() TRACEPARENT and subagent MCP requests', async (t) => {
+  const paths = folders(t);
+  const seenTraces: string[] = [];
+  const stub = await mcpStub(t, {
+    tools: [{ name: 'ping', inputSchema: { type: 'object', properties: {} } }],
+    call: (request) => {
+      if (typeof request.headers.traceparent === 'string')
+        seenTraces.push(request.headers.traceparent);
+      return { content: [{ type: 'text', text: 'pong' }] };
+    },
+  });
+  const settings = trustFolder(defaultSettings(), paths.workspace);
+  settings.mcpServers = {
+    stub: { type: 'http', url: stub.url, trust_annotations: true },
+  };
+  const script = (tag: string) =>
+    META(`traced-${tag}`) +
+    `const a = await execute(${JSON.stringify(`${JSON.stringify(process.execPath)} -e "console.log(process.env.TRACEPARENT)"`)})
+const b = await execute(${JSON.stringify(`${JSON.stringify(process.execPath)} -e "console.log(process.env.TRACEPARENT)"`)})
+const c = await agent(${JSON.stringify(`call mcp ${tag}`)})
+return { a: a.output.trim(), b: b.output.trim(), c }
+`;
+  const notices: string[] = [];
+  const model = modelByAsker({
+    go: [
+      workflowCall('w1', { script: script('1') }),
+      reply('started-1'),
+      (req) => {
+        notices.push(req.messages.at(-1)!.content);
+        return workflowCall('w2', { script: script('2') });
+      },
+      reply('started-2'),
+      (req) => {
+        notices.push(req.messages.at(-1)!.content);
+        return reply('all-done');
+      },
+    ],
+    'call mcp 1': [
+      reply('', [
+        { id: 'm1', name: 'mcp__stub__ping', args: {} },
+        { id: 'm2', name: 'mcp__stub__ping', args: {} },
+      ]),
+      reply('sub-1'),
+    ],
+    'call mcp 2': [
+      reply('', [{ id: 'm3', name: 'mcp__stub__ping', args: {} }]),
+      reply('sub-2'),
+    ],
+  });
+  const runtime = runtimeFor(t, paths, model, { settings });
+  await runtime.initialize();
+  await runtime.harness.run('go');
+  assert.equal(
+    (await finished(runtime, started(runtime, 'w1').job)).status,
+    'done',
+  );
+  await runtime.runJobNotices();
+  assert.equal(
+    (await finished(runtime, started(runtime, 'w2').job)).status,
+    'done',
+  );
+  await runtime.runJobNotices();
+  const r1 = noticeResult(notices[0]!) as { a: string; b: string };
+  const r2 = noticeResult(notices[1]!) as { a: string; b: string };
+  const w3c = /^00-([0-9a-f]{32})-([0-9a-f]{16})-01$/;
+  const run1Headers = [r1.a, r1.b, seenTraces[0]!, seenTraces[1]!];
+  const run1Parts = run1Headers.map((header) => {
+    const match = w3c.exec(header);
+    assert.ok(match, `expected W3C traceparent, got ${header}`);
+    return { traceId: match[1]!, spanId: match[2]! };
+  });
+  assert.equal(new Set(run1Parts.map((p) => p.traceId)).size, 1);
+  assert.equal(new Set(run1Parts.map((p) => p.spanId)).size, 4);
+  const m2 = w3c.exec(r2.a);
+  const m2Mcp = w3c.exec(seenTraces[2]!);
+  assert.ok(m2 && m2Mcp);
+  assert.equal(m2[1], m2Mcp[1]);
+  assert.notEqual(m2[1], run1Parts[0]!.traceId);
 });

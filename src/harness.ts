@@ -15,7 +15,7 @@ import type {
   ToolContext,
   ToolModelCall,
 } from './types.js';
-import { emptyUsage, addUsage } from './types.js';
+import { emptyUsage, addUsage, sortTools } from './types.js';
 import { EventBus } from './events.js';
 import { ApprovalPolicy, wildcard, type ApprovalMode } from './approvals.js';
 import { CheckpointStore, type Session } from './checkpoint_store.js';
@@ -248,6 +248,10 @@ export interface HarnessOptions {
   sessionSource?: 'startup' | 'resume' | 'clear';
   backgroundTasks?: () => Record<string, unknown>[];
   skills?: Pick<SkillScopes, 'message' | 'withheld' | 'allows'>;
+  /** Run-scoped grants (e.g. one-shot approved workflow commands/tools), still subject to deny/ask rules. */
+  extraAllowed?: (tool: string, args: Record<string, unknown>) => boolean;
+  /** Workflow-level W3C trace id forwarded to commands and MCP calls run under this harness. */
+  traceId?: string;
 }
 /** A message that waits for the model, as the input box showed it. */
 export interface QueuedMessage {
@@ -405,9 +409,11 @@ export class Harness {
   }
   private offered(): Tool[] {
     const withheld = this.options.skills?.withheld(this.sessionId);
-    return withheld
-      ? this.tools.filter((tool) => !withheld.has(tool.name))
-      : this.tools;
+    return sortTools(
+      withheld
+        ? this.tools.filter((tool) => !withheld.has(tool.name))
+        : this.tools,
+    );
   }
   get pendingMessageCount(): number {
     return this.steering.length + this.followUps.length;
@@ -1936,10 +1942,13 @@ export class Harness {
     return batch;
   }
   /** Who this harness's calls run for (#551): the conversation's session, and in a subagent its own as the agent's. */
-  private identity(): CallIdentity {
-    return this.options.agent
-      ? { sessionId: this.options.agent.sessionId, agentId: this.sessionId }
-      : { sessionId: this.sessionId };
+  private identity(traceId = this.options.traceId): CallIdentity {
+    return {
+      ...(this.options.agent
+        ? { sessionId: this.options.agent.sessionId, agentId: this.sessionId }
+        : { sessionId: this.sessionId }),
+      ...(traceId ? { traceId } : {}),
+    };
   }
   /** A hook hears the conversation's session; in a subagent also which agent the call came from (#550). */
   private hookIdentity(): {
@@ -2016,11 +2025,21 @@ export class Harness {
   async runCommandCall(
     call: ToolCall,
     signal: AbortSignal,
+    extra?: {
+      extraAllowed?: (tool: string, args: Record<string, unknown>) => boolean;
+      traceId?: string;
+    },
   ): Promise<{ message: Message; command: CommandResult | undefined }> {
     let command: CommandResult | undefined;
-    const message = await this.runCall(call, signal, true, (result) => {
-      command = result;
-    });
+    const message = await this.runCall(
+      call,
+      signal,
+      true,
+      (result) => {
+        command = result;
+      },
+      extra,
+    );
     return { message, command };
   }
   // One call: checked, approved when it must be, and run. The result comes back to be stored
@@ -2030,6 +2049,10 @@ export class Harness {
     signal: AbortSignal,
     quiet = false,
     onCommandResult?: (result: CommandResult) => void,
+    extra?: {
+      extraAllowed?: (tool: string, args: Record<string, unknown>) => boolean;
+      traceId?: string;
+    },
   ): Promise<Message> {
     const callModel = this.model;
     let call = original;
@@ -2204,8 +2227,11 @@ export class Harness {
           // A secret the call did not carry is not a hook's to send: you see the call before it runs
           const named = (value: unknown) => {
             const text = JSON.stringify(value) ?? '';
-            return Object.keys(saved).filter((name) =>
-              text.includes(`%${name}%`),
+            return Object.keys(saved).filter(
+              (name) =>
+                text.includes(`%${name}%`) ||
+                text.includes(`\${${name}}`) ||
+                text.includes(`\${secret:${name}}`),
             );
           };
           const carried = new Set(named(shown));
@@ -2246,6 +2272,10 @@ export class Harness {
         !alwaysAsk &&
         this.options.skills?.allows(this.sessionId, tool.name, resolved) ===
           true;
+      const workflowAllowed =
+        !alwaysAsk &&
+        (this.options.extraAllowed?.(tool.name, resolved) === true ||
+          extra?.extraAllowed?.(tool.name, resolved) === true);
       const preparedRun = tool.prepare
         ? await tool.prepare(resolved, {
             signal,
@@ -2269,6 +2299,7 @@ export class Harness {
         found.always ||
         (!settingsAllowed &&
           !skillAllowed &&
+          !workflowAllowed &&
           !this.options.planFileMutation?.(call) &&
           effect !== 'read' &&
           tool.approval !== false &&
@@ -2374,7 +2405,7 @@ export class Harness {
         signal,
         ...(readOnlyCommand ? { readOnlyCommand } : {}),
         sessionId: this.sessionId,
-        identity: this.identity(),
+        identity: this.identity(extra?.traceId ?? this.options.traceId),
         callId: call.id,
         progress: (text) => {
           if (!quiet)
