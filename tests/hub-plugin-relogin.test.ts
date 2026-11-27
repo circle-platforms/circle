@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -8,7 +8,10 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { AgentRuntime } from '../src/runtime.js';
 import { SessionApp } from '../src/tui/session_app.js';
 import { keptFor, mcpAuthPath } from '../src/mcp_auth.js';
-import { PLUGIN_LOGIN_REQUIRED } from '../src/mcp_loader.js';
+import {
+  PLUGIN_LOGIN_REQUIRED,
+  REAUTHORIZATION_REQUIRED,
+} from '../src/mcp_loader.js';
 import {
   defaultSettings,
   loadSettings,
@@ -515,4 +518,314 @@ test('SessionApp connect-time 401 prompts password-only SecretCard with prefille
       (m) => m.role === 'assistant' && m.content === 'tui resumed ok',
     ),
   );
+});
+
+test('browser OAuth 401 sets REAUTHORIZATION_REQUIRED in /mcp and /mcp reconnect re-authenticates without losing session (with and without refresh_token)', async (t) => {
+  for (const withRefreshToken of [false, true] as const) {
+    let origin = '';
+    const activeTokens = new Set<string>();
+    const activeRefreshTokens = new Set<string>();
+    const challenges = new Map<
+      string,
+      { challenge: string; redirect: string }
+    >();
+    const openedUrls: string[] = [];
+    let followBrowser = true;
+    let issued = 0;
+
+    const server = createServer(async (req, res) => {
+      const chunks: Buffer[] = [];
+      for await (const chunk of req) chunks.push(chunk as Buffer);
+      const body = Buffer.concat(chunks).toString('utf8');
+      const url = new URL(req.url ?? '/', origin || 'http://127.0.0.1');
+      const json = (status: number, payload: unknown, headers = {}) =>
+        res
+          .writeHead(status, { 'content-type': 'application/json', ...headers })
+          .end(JSON.stringify(payload));
+
+      if (url.pathname === '/.well-known/knowledge-sync') {
+        return json(200, {
+          schema: 'knowledge-sync-discovery@1',
+          issuer: origin,
+          sync: {
+            versions: [
+              {
+                version: 'v1',
+                base_url: `${origin}/api/sync/v1`,
+                capabilities: ['snapshot'],
+              },
+            ],
+          },
+          authorization: {
+            resource: `${origin}/mcp`,
+            resource_metadata: `${origin}/.well-known/oauth-protected-resource/mcp`,
+            bearer_methods_supported: ['header'],
+          },
+          local_tools: { base_url: `${origin}/local-tools` },
+          mcp: { endpoint: `${origin}/mcp`, capabilities: {} },
+        });
+      }
+      if (url.pathname === '/.well-known/oauth-protected-resource/mcp') {
+        return json(200, {
+          resource: `${origin}/mcp`,
+          authorization_servers: [origin],
+          bearer_methods_supported: ['header'],
+        });
+      }
+      if (url.pathname === '/.well-known/oauth-authorization-server') {
+        return json(200, {
+          issuer: origin,
+          authorization_endpoint: `${origin}/oauth/authorize`,
+          token_endpoint: `${origin}/oauth/token`,
+          registration_endpoint: `${origin}/oauth/register`,
+          response_types_supported: ['code'],
+          code_challenge_methods_supported: ['S256'],
+          grant_types_supported: withRefreshToken
+            ? ['authorization_code', 'refresh_token']
+            : ['authorization_code'],
+          token_endpoint_auth_methods_supported: ['none'],
+        });
+      }
+      if (url.pathname === '/oauth/register') {
+        const meta = JSON.parse(body) as Record<string, unknown>;
+        return json(201, {
+          ...meta,
+          client_id: 'circle-oauth-relogin',
+          token_endpoint_auth_method: 'none',
+        });
+      }
+      if (url.pathname === '/oauth/authorize') {
+        const redirect = url.searchParams.get('redirect_uri')!;
+        const code = `code-${++issued}`;
+        challenges.set(code, {
+          challenge: url.searchParams.get('code_challenge')!,
+          redirect,
+        });
+        const back = new URL(redirect);
+        back.searchParams.set('code', code);
+        back.searchParams.set('state', url.searchParams.get('state') ?? '');
+        back.searchParams.set('iss', origin);
+        res.writeHead(302, { location: back.href }).end();
+        return;
+      }
+      if (url.pathname === '/oauth/token') {
+        const form = new URLSearchParams(body);
+        if (form.get('grant_type') === 'refresh_token') {
+          const refresh = form.get('refresh_token') ?? '';
+          if (!activeRefreshTokens.has(refresh)) {
+            return json(400, { error: 'invalid_grant' });
+          }
+          const nextAccess = `oauth-tok-${++issued}`;
+          const nextRefresh = `oauth-ref-${++issued}`;
+          activeTokens.add(nextAccess);
+          activeRefreshTokens.add(nextRefresh);
+          return json(200, {
+            access_token: nextAccess,
+            refresh_token: nextRefresh,
+            token_type: 'Bearer',
+            expires_in: 3600,
+          });
+        }
+        const entry = challenges.get(form.get('code') ?? '');
+        const verifier = form.get('code_verifier') ?? '';
+        if (
+          !entry ||
+          createHash('sha256').update(verifier).digest('base64url') !==
+            entry.challenge ||
+          form.get('redirect_uri') !== entry.redirect
+        ) {
+          return json(400, { error: 'invalid_grant' });
+        }
+        challenges.delete(form.get('code')!);
+        const access = `oauth-tok-${++issued}`;
+        const refresh = withRefreshToken ? `oauth-ref-${++issued}` : undefined;
+        activeTokens.add(access);
+        if (refresh) activeRefreshTokens.add(refresh);
+        return json(200, {
+          access_token: access,
+          ...(refresh ? { refresh_token: refresh } : {}),
+          token_type: 'Bearer',
+          expires_in: 3600,
+        });
+      }
+      if (url.pathname === '/mcp') {
+        const authHeader = req.headers.authorization ?? '';
+        const bearer = authHeader.startsWith('Bearer ')
+          ? authHeader.slice(7).trim()
+          : '';
+        if (!bearer || !activeTokens.has(bearer)) {
+          res
+            .writeHead(401, {
+              'www-authenticate': `Bearer resource_metadata="${origin}/.well-known/oauth-protected-resource/mcp"`,
+            })
+            .end();
+          return;
+        }
+        if (req.method === 'GET' || req.method === 'DELETE') {
+          res.writeHead(req.method === 'DELETE' ? 200 : 405).end();
+          return;
+        }
+        const rpc = JSON.parse(body) as { id?: unknown; method?: string };
+        if (rpc.method === 'notifications/initialized') {
+          res.writeHead(202).end();
+          return;
+        }
+        const result =
+          rpc.method === 'initialize'
+            ? {
+                protocolVersion: '2025-03-26',
+                capabilities: { tools: {} },
+                serverInfo: { name: 'hub', version: '0.1.0' },
+              }
+            : rpc.method === 'tools/list'
+              ? {
+                  tools: [
+                    {
+                      name: 'get_nodes',
+                      description: 'nodes',
+                      inputSchema: { type: 'object', properties: {} },
+                      annotations: { readOnlyHint: true },
+                    },
+                  ],
+                }
+              : {
+                  content: [{ type: 'text', text: `ok:${bearer}` }],
+                };
+        return json(200, { jsonrpc: '2.0', id: rpc.id, result });
+      }
+      res.writeHead(404).end();
+    });
+
+    await new Promise<void>((resolve) => {
+      server.listen(0, '127.0.0.1', () => {
+        const addr = server.address();
+        if (!addr || typeof addr === 'string') throw Error('bad addr');
+        origin = `http://127.0.0.1:${addr.port}`;
+        resolve();
+      });
+    });
+    cleanup(t, () => {
+      server.closeAllConnections?.();
+      return new Promise<void>((resolve) => server.close(() => resolve()));
+    });
+
+    const root = scratch(t);
+    const home = join(root, 'home');
+    const workspace = join(root, 'workspace');
+    mkdirSync(home, { recursive: true });
+    mkdirSync(workspace, { recursive: true });
+    const settings = trustFolder(defaultSettings(), workspace);
+    settings.default_mode = 'auto';
+    settings.extensions = { ...settings.extensions, hub: { enabled: true } };
+    saveSettings(settings, home);
+
+    let statusEvents = 0;
+    const model = new ScriptedModel([
+      {
+        message: {
+          id: 'm1',
+          role: 'assistant',
+          content: '',
+          tool_calls: [{ id: 'tc-1', name: 'mcp__Hub__get_nodes', args: {} }],
+        },
+      },
+      { message: { id: 'm2', role: 'assistant', content: 'first ok' } },
+      {
+        message: {
+          id: 'm3',
+          role: 'assistant',
+          content: '',
+          tool_calls: [{ id: 'tc-2', name: 'mcp__Hub__get_nodes', args: {} }],
+        },
+      },
+      { message: { id: 'm4', role: 'assistant', content: 'after 401' } },
+      {
+        message: {
+          id: 'm5',
+          role: 'assistant',
+          content: '',
+          tool_calls: [{ id: 'tc-3', name: 'mcp__Hub__get_nodes', args: {} }],
+        },
+      },
+      { message: { id: 'm6', role: 'assistant', content: 'resumed ok' } },
+    ]);
+
+    const runtime = new AgentRuntime({
+      workspace,
+      home,
+      settings,
+      model,
+      approve: async () => 'approve',
+      onMcpStatus: () => {
+        statusEvents++;
+      },
+      openUrl: async (target) => {
+        openedUrls.push(target);
+        if (!followBrowser) return;
+        await fetch(target, { redirect: 'follow' });
+      },
+    });
+    cleanup(t, () => runtime.close());
+    await runtime.initialize();
+    await runtime.extensions
+      .commands()
+      .get('hub')!
+      .handler(origin, {
+        workspace,
+        toast: () => {},
+        append: () => {},
+        sendUserMessage: () => {},
+      });
+
+    await until(
+      () =>
+        runtime.mcp.isConnected('Hub') &&
+        runtime.harness.tools.some(
+          (tool) => tool.name === 'mcp__Hub__get_nodes',
+        ),
+    );
+    await runtime.harness.run('first call');
+    const sessionId = runtime.session.id;
+
+    // Revoke browser OAuth sign-in on Hub (both access and refresh tokens).
+    followBrowser = false;
+    activeTokens.clear();
+    activeRefreshTokens.clear();
+    const eventsBefore401 = statusEvents;
+
+    await runtime.harness.run('second call after revoke');
+    assert.equal(runtime.session.id, sessionId);
+    assert.ok(statusEvents > eventsBefore401, 'onMcpStatus notifies on 401');
+
+    const lastTool = runtime.harness.messages
+      .filter((message) => message.role === 'tool')
+      .at(-1);
+    assert.equal(lastTool?.status, 'error');
+    assert.match(String(lastTool?.content ?? ''), /sign in again/i);
+    assert.match(runtime.mcp.describe(), /re-authorization required/i);
+    const status401 = runtime.mcp.status.find((item) => item.name === 'Hub');
+    assert.equal(status401?.error, REAUTHORIZATION_REQUIRED);
+    assert.equal(status401?.authorize, undefined);
+    assert.equal(status401?.loginRequired, undefined);
+
+    // Reconnect opens second browser OAuth page; after sign-in, same session resumes cleanly.
+    followBrowser = true;
+    await runtime.reloadMcpServer('Hub');
+    await until(
+      () =>
+        runtime.mcp.isConnected('Hub') &&
+        runtime.mcp.status.find((item) => item.name === 'Hub')?.error === '',
+    );
+    assert.ok(openedUrls.length >= 2);
+    await runtime.harness.run('third call after reconnect');
+    assert.equal(runtime.session.id, sessionId);
+    const resumedTool = runtime.harness.messages
+      .filter((message) => message.role === 'tool')
+      .at(-1);
+    assert.equal(resumedTool?.status, 'success');
+    assert.equal(String(resumedTool?.content ?? ''), 'ok:%HUB_TOKEN%');
+    const latestToken =
+      keptFor(home, `${origin}/mcp`).tokens?.access_token ?? '';
+    assert.ok(activeTokens.has(latestToken), 'latest token active on Hub');
+  }
 });
