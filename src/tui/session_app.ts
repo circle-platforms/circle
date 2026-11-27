@@ -4084,6 +4084,31 @@ export class SessionApp {
       );
     }
   }
+  private maybeResumePausedTurn(): boolean {
+    const runtime = this.runtime;
+    if (
+      this.ended ||
+      this.settingUp ||
+      this.connectionBusy() ||
+      !runtime ||
+      !runtime.canResumePausedTurn()
+    )
+      return false;
+    let errorReported = false;
+    const off = runtime.bus.subscribe((event) => {
+      if (event.kind === 'run_error' && !event.tags.subagent)
+        errorReported = true;
+    });
+    this.notice('Resuming paused turn');
+    void runtime
+      .resumePausedTurn()
+      .catch((error) => {
+        if (!errorReported && !this.ended && !runtime.isClosing)
+          this.fail(error);
+      })
+      .finally(() => off());
+    return true;
+  }
   // The commands that open SessionApp's own lists and dialogs.
   private async ownCommand(name: string, args: string): Promise<void> {
     const runtime = this.runtime;
@@ -4101,6 +4126,7 @@ export class SessionApp {
         );
         this.notice(line);
         this.flash(`${line} (alt+d in /models saves it)`, 4000);
+        this.maybeResumePausedTurn();
       };
       if (args.trim()) {
         const model = args.trim();
@@ -4176,6 +4202,7 @@ export class SessionApp {
                 });
                 this.state.picker = undefined;
                 this.notice(`Model → ${item.key} · saved as the default`);
+                this.maybeResumePausedTurn();
               },
               tab: (item) => {
                 if (!item) return;
@@ -4234,12 +4261,19 @@ export class SessionApp {
       if (this.ended || runtime.isClosing) return;
       this.inView(view, () => {
         this.settings = structuredClone(runtime.options.settings);
-        runtime.setModel(this.settings.auth.model);
+        if (
+          runtime.pausedTurn &&
+          runtime.usesGatewayModel &&
+          isReady(this.settings)
+        )
+          runtime.refreshConnection(this.settings);
+        else runtime.setModel(this.settings.auth.model);
         if (this.theme.mode !== this.settings.theme) {
           this.theme.mode = this.settings.theme;
           this.theme.apply();
         }
         this.notice('Reloaded settings and the model');
+        this.maybeResumePausedTurn();
       });
       this.repaint();
       return;
@@ -4333,6 +4367,7 @@ export class SessionApp {
               ? `Signed in with ChatGPT · model ${this.settings.auth.model}`
               : `Signed in to ${endpointName(this.settings.auth.base_url)} · model ${this.settings.auth.model}`,
           );
+          this.maybeResumePausedTurn();
         } else if (flow.step === 'probing') {
           this.picker(
             title(),

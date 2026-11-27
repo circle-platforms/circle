@@ -4829,6 +4829,17 @@ export class RuntimeController {
       request,
     );
   }
+  private maybeResumePausedTurn(runtime: AgentRuntime | undefined): boolean {
+    if (
+      !runtime ||
+      this.closing ||
+      runtime.isClosing ||
+      !runtime.canResumePausedTurn()
+    )
+      return false;
+    this.track(runtime.resumePausedTurn(), runtime);
+    return true;
+  }
   private track(
     task: Promise<unknown>,
     runtime = this.active,
@@ -6200,6 +6211,7 @@ export class RuntimeController {
           });
           runtime.options.settings.auth.model = settings.auth.model;
         }
+        this.maybeResumePausedTurn(runtime);
         return {};
       }
       case 'set-effort': {
@@ -6292,6 +6304,7 @@ export class RuntimeController {
             enabled_models: [...settings.enabled_models],
           });
         }
+        this.maybeResumePausedTurn(this.runtimes.get(this.selectedSessionId));
         return {};
       }
       case 'probe-connection': {
@@ -6451,6 +6464,7 @@ export class RuntimeController {
             enabled_models: [...settings.enabled_models],
           });
         }
+        this.maybeResumePausedTurn(this.runtimes.get(this.selectedSessionId));
         return {};
       }
       case 'logout': {
@@ -6713,8 +6727,17 @@ export class RuntimeController {
         )
           throw Error('trust the workspace first');
         await runtime.reloadIntegrations();
-        if (!this.options.model && isReady(runtime.options.settings))
-          runtime.setModel(runtime.options.settings.auth.model);
+        if (!this.options.model && isReady(runtime.options.settings)) {
+          if (runtime.pausedTurn && runtime.usesGatewayModel)
+            runtime.refreshConnection(runtime.options.settings);
+          else runtime.setModel(runtime.options.settings.auth.model);
+        }
+        this.maybeResumePausedTurn(runtime);
+        return {};
+      }
+      case 'resume-paused-turn': {
+        if (!this.maybeResumePausedTurn(runtime))
+          throw Error('no paused turn to resume');
         return {};
       }
       case 'answer': {

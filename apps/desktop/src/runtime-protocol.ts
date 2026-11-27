@@ -82,7 +82,8 @@ export type RuntimeCommandName =
   | 'hub-connect'
   | 'hub-login'
   | 'hub-disconnect'
-  | 'trust-certificate';
+  | 'trust-certificate'
+  | 'resume-paused-turn';
 
 export interface RuntimeCommand {
   id: string;
@@ -223,6 +224,7 @@ export const runtimeCommands = new Set<RuntimeCommandName>([
   'hub-login',
   'hub-disconnect',
   'trust-certificate',
+  'resume-paused-turn',
 ]);
 
 // A message carries its pictures and PDFs as base64, up to 20 MiB each in the core: room for

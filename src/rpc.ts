@@ -223,6 +223,14 @@ export async function runRpc(
             String(command.modelId || command.model || '').trim(),
           );
           response({ model: runtime.harness.model.model });
+          if (runtime.canResumePausedTurn())
+            running = runtime
+              .resumePausedTurn()
+              .then(
+                () => {},
+                () => {},
+              )
+              .finally(() => send({ type: 'agent_settled' }));
         } else if (type === 'set_thinking_level') {
           runtime.setThinkingLevel(
             String(command.level || '')

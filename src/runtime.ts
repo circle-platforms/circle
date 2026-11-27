@@ -218,7 +218,14 @@ import {
   UsageCostTotals,
   type CostSummary,
 } from './pricing.js';
-import { addUsage, emptyUsage, sortTools } from './types.js';
+import { addUsage, emptyUsage, sortTools, type Usage } from './types.js';
+import {
+  canAutoResumePausedTurn,
+  classifyRecoverableModelPause,
+  type ModelPauseReason,
+  type ModelPauseState,
+} from './model_pause.js';
+export type { ModelPauseReason, ModelPauseState };
 import {
   VisionService,
   visionConnection,
@@ -605,6 +612,7 @@ function uniqueSkillNames(names: string[]): string[] {
     });
 }
 export class AgentRuntime {
+  private readonly pausedTurns = new Map<string, ModelPauseState>();
   private readonly searches = new WebSearchService();
   private readonly vision = new VisionService();
   private readonly searchConnections = new WeakMap<
@@ -1192,6 +1200,41 @@ export class AgentRuntime {
         if (user) this.fileRewind.beginTurn(user.id);
       } else if (event.kind === 'run_end' || event.kind === 'run_error')
         this.fileRewind.endTurn();
+    });
+    this.bus.subscribe((event) => {
+      if (event.tags.subagent) return;
+      const sessionId =
+        typeof event.tags.session_id === 'string' && event.tags.session_id
+          ? event.tags.session_id
+          : this.session.id;
+      if (event.kind === 'run_start' || event.kind === 'run_end') {
+        this.pausedTurns.delete(sessionId);
+        return;
+      }
+      if (event.kind !== 'run_error') return;
+      this.pausedTurns.delete(sessionId);
+      if (event.payload.interrupted || event.payload.completion_failure) return;
+      const status =
+        typeof event.payload.status === 'number'
+          ? event.payload.status
+          : undefined;
+      const pause = classifyRecoverableModelPause(
+        String(event.payload.message ?? ''),
+        status,
+      );
+      if (!pause) return;
+      const head = this.store.get(sessionId)?.head ?? null;
+      const candidate: ModelPauseState = {
+        sessionId,
+        head,
+        reason: pause.reason,
+        message: String(event.payload.message ?? ''),
+        ...(pause.status !== undefined ? { status: pause.status } : {}),
+        model: this.harness.model.model,
+        pausedAt: Date.now(),
+      };
+      if (canAutoResumePausedTurn(this.store, candidate, sessionId))
+        this.pausedTurns.set(sessionId, candidate);
     });
   }
   private wrapModel(model: ChatModel): ChatModel {
@@ -4548,6 +4591,40 @@ export class AgentRuntime {
     if (!wanted || this.harness.planMode || this.mode === wanted) return;
     this.setMode(wanted);
   }
+  get usesGatewayModel(): boolean {
+    return this.baseModel instanceof GatewayModel;
+  }
+  get pausedTurn(): ModelPauseState | undefined {
+    const pause = this.pausedTurns.get(this.session.id);
+    return canAutoResumePausedTurn(this.store, pause, this.session.id, {
+      viewOnly: this.viewOnly,
+      closing: this.closing,
+    })
+      ? pause
+      : undefined;
+  }
+  canResumePausedTurn(): boolean {
+    return canAutoResumePausedTurn(
+      this.store,
+      this.pausedTurns.get(this.session.id),
+      this.session.id,
+      {
+        viewOnly: this.viewOnly,
+        busy: this.busy,
+        closing: this.closing,
+      },
+    );
+  }
+  clearPausedTurn(sessionId = this.session.id): void {
+    this.pausedTurns.delete(sessionId);
+  }
+  async resumePausedTurn(): Promise<{ answer: string; usage: Usage }> {
+    this.requireIdleSession();
+    if (!this.canResumePausedTurn())
+      throw new Error('no paused turn to resume');
+    this.pausedTurns.delete(this.session.id);
+    return await this.harness.run();
+  }
   setModel(model: string): void {
     if (this.busy) throw new Error('a turn is running');
     if (!model.trim()) throw new Error('model ID is required');
@@ -4996,6 +5073,8 @@ export class AgentRuntime {
   async cancel(
     options: { keepQueue?: boolean; compactionOperationId?: string } = {},
   ): Promise<void> {
+    if (!options.compactionOperationId)
+      this.pausedTurns.delete(this.session.id);
     if (options.compactionOperationId) {
       const snapshot = this.compaction;
       if (
@@ -5308,6 +5387,7 @@ It is input, not a decision: it answers no approval card, changes no mode and ad
     if (this.closingPromise) return this.closingPromise;
     this.deleting = true;
     this.closing = true;
+    this.pausedTurns.delete(this.session.id);
     this.closingPromise = this.closeResources(false, true);
     try {
       await this.closingPromise;
