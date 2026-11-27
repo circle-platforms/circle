@@ -12,7 +12,39 @@ export {
   normalizeSyncText,
 } from './canonical.js';
 export { validateSync, SYNC_LIMITS, SYNC_PROTOCOL } from './protocol.js';
-export { knowledgeTokens } from './search.js';
+export {
+  knowledgeTokens,
+  lexicalTermFrequencies,
+  bm25LexicalScore,
+  normalizeBm25Score,
+} from './search.js';
+export {
+  KnowledgeRagIndex,
+  LocalDeterministicEmbeddingProvider,
+  OpenAICompatibleEmbeddingProvider,
+  RagAccessError,
+  assertDocumentReadable,
+  authorizeSpaceDocument,
+  chunkKnowledgeDocument,
+  cosineSimilarity,
+  l2Normalize,
+  normalizeKnowledgeSpace,
+  stripInlineReferenceMarkers,
+  type ChunkOptions,
+  type EmbeddingProvider,
+  type KnowledgeChunk,
+  type KnowledgeSpaceKind,
+  type OpenAICompatibleEmbeddingOptions,
+  type RagDocumentInput,
+  type RagProvenanceGrade,
+  type RagReferenceForm,
+  type RagSearchHit,
+  type RagSearchOptions,
+  type RagSerializedState,
+  type RagSourceReference,
+  type RagViewerContext,
+  type RawKnowledgeSpaceKind,
+} from './rag.js';
 export {
   validateGraph,
   findLowestCommonAncestor,
