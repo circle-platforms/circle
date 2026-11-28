@@ -41,7 +41,7 @@ export interface ProbePaths {
   skills: string;
 }
 export type ProbeAnswer =
-  { ok: true; value: string } | { ok: false; code: string };
+  { ok: true; value: unknown } | { ok: false; code: string };
 export type ProbeResult = Record<
   keyof Omit<ProbePaths, 'skills'>,
   ProbeAnswer

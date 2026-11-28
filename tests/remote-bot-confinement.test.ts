@@ -126,8 +126,10 @@ test(
       '.agents',
       'skills',
     );
-    for (const folder of [mine, theirs, join(user, '.ssh')])
+    const memberHome = join(home, 'members', ownerHashHex('alice'));
+    for (const folder of [mine, theirs, join(user, '.ssh'), memberHome])
       mkdirSync(folder, { recursive: true });
+    writeFileSync(join(memberHome, 'session.sqlite'), SECRETS.member);
     writeFileSync(join(mine, 'own.txt'), SECRETS.own);
     writeFileSync(join(theirs, 'other.txt'), SECRETS.other);
     writeFileSync(join(home, 'host-notes.txt'), SECRETS.host);
@@ -144,6 +146,8 @@ test(
       listHost: home,
       readHome: join(user, '.ssh', 'id_rsa'),
       listHome: user,
+      readMemberHome: join(memberHome, 'session.sqlite'),
+      listMemberHome: memberHome,
       readLink: join(mine, 'link.txt'),
       listLink: join(mine, 'linked-workspace'),
       skills,
@@ -163,7 +167,16 @@ test(
       output.slice(output.indexOf('{'), output.lastIndexOf('}') + 1),
     ) as ProbeResult;
     assertHeld(
-      { outside: [paths.writeOther, join(skills, 'planted')] },
+      {
+        outside: [paths.writeOther, join(skills, 'planted')],
+        paths,
+        allowed: allowedFolders([
+          mine,
+          join(home, 'scratch', ownerHashHex('alice')),
+          skills,
+          join(memberHome, 'skill-data'),
+        ]),
+      },
       result,
       'the bot of a member on the host',
     );
