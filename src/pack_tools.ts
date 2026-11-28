@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Ajv, type ValidateFunction } from 'ajv';
+import type { ProcessConfinement } from './confinement.js';
 import type { JobOwner, JobRegistry } from './jobs.js';
 import { LIMITS, verifyInstalled } from './local_skills.js';
 import { prefixedToolName } from './mcp_config.js';
@@ -301,6 +302,8 @@ export function packTool(options: {
   nodeExecutable?: string;
   jobs?: JobRegistry;
   jobOwner?: (context: ToolContext) => JobOwner;
+  /** Where the bot of a member runs: the script is started through it, or not at all. */
+  confinement?: ProcessConfinement;
 }): Tool {
   const { root, pack, declaration } = options;
   const schema = declaration.input_schema;
@@ -366,6 +369,7 @@ export function packTool(options: {
           },
           signal: context.signal,
           cwd: options.workspace,
+          ...(options.confinement ? { confinement: options.confinement } : {}),
           ...(typeof timeout === 'number' ? { timeout } : {}),
           ...(background === true ? { background: true } : {}),
         },

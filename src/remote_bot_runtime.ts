@@ -12,6 +12,13 @@ import { basename, join, relative, resolve, sep } from 'node:path';
 import type { ApprovalDecision } from './harness.js';
 import { HUB_SERVER } from './hub_connection.js';
 import { GatewayModel } from './model.js';
+import {
+  MemberConfinement,
+  type ConfinementStatus,
+  type ProcessConfinement,
+} from './confinement.js';
+import { runOutput, type OutputRunner } from './ink/clipboard.js';
+import { SKILL_DATA_FOLDER } from './local_skills.js';
 import { onboardingTools } from './onboarding_tools.js';
 import { botServerUrl } from './remote_bot_client.js';
 import type {
@@ -23,6 +30,7 @@ import type {
   ChatFile,
 } from './remote_bot_protocol.js';
 import { defaultRunOptions } from './run_options.js';
+import { canScreenshot } from './screenshot.js';
 import { AgentRuntime } from './runtime.js';
 import { defaultSettings } from './settings.js';
 import { TrustedHostKeys } from './terminal/hostkeys.js';
@@ -37,6 +45,8 @@ import type { ChatModel, Message, ToolCall } from './types.js';
 export interface MemberWorkspacePaths {
   ownerHash: string;
   memberHome: string;
+  /** A folder of his own for what his commands keep beside the workspace: their HOME and TMPDIR. */
+  scratch: string;
   workspace: string;
   uploadsDir: string;
   deliverablesDir: string;
@@ -64,6 +74,8 @@ export interface BotStepControl {
   notes?: string[];
   /** The approval mode of the conversation changes while a turn runs: the member's setting takes effect at once. */
   watchMode?(listener: (mode: BotApprovalMode) => void): () => void;
+  /** A process of the bot was refused because this machine cannot confine it: what to tell the member. */
+  commandsRefused?(reason: string): void;
 }
 
 const SHA256_RE = /^[a-f0-9]{64}$/;
@@ -87,15 +99,18 @@ export async function memberWorkspacePaths(
 ): Promise<MemberWorkspacePaths> {
   const hash = ownerHashHex(owner);
   const memberHome = join(home, 'members', hash);
+  const scratch = join(home, 'scratch', hash);
   const workspace = named ?? join(home, 'workspaces', hash);
   const uploadsDir = join(workspace, 'uploads');
   const deliverablesDir = join(workspace, 'deliverables');
   await mkdir(memberHome, { recursive: true, mode: 0o700 });
+  await mkdir(scratch, { recursive: true, mode: 0o700 });
   await mkdir(uploadsDir, { recursive: true, mode: 0o700 });
   await mkdir(deliverablesDir, { recursive: true, mode: 0o700 });
   return {
     ownerHash: hash,
     memberHome,
+    scratch,
     workspace,
     uploadsDir,
     deliverablesDir,
@@ -227,6 +242,8 @@ export interface WorkspaceRuntimeOptions {
   onToken: (text: string) => void;
   stepControl: BotStepControl;
   modelOverride?: ChatModel;
+  /** Whether this machine confines what a bot starts, as confinementStatus finds out; a test gives its own answer. */
+  confinementStatus?: () => ConfinementStatus;
 }
 
 /** What a tool is called in words a person reads: an MCP tool is `tool (server)`, any other by its name. */
@@ -298,6 +315,29 @@ function approvalSummary(call: ToolCall): string {
           : '')
       : `${stepLabel(call.name)} ${JSON.stringify(args)}`;
   return text.length > 300 ? text.slice(0, 297) + '...' : text;
+}
+
+/**
+ * The programs a screenshot runs, started through the confinement of the member's bot: a program that cannot be
+ * started is one that "could not be started", as the screenshot says of it.
+ */
+function confinedOutput(confinement: ProcessConfinement): OutputRunner {
+  return async (command, args, options) => {
+    try {
+      const confined = confinement.wrap({
+        file: command,
+        args,
+        env: options.env ?? {},
+      });
+      return await runOutput(confined.file, confined.args, {
+        ...options,
+        env: confined.env,
+        cwd: confined.cwd,
+      });
+    } catch {
+      return { code: null, stdout: Buffer.alloc(0) };
+    }
+  };
 }
 
 /** Runs one bot turn through Circle's AgentRuntime inside the member's isolated workspace. */
@@ -403,10 +443,37 @@ export async function runBotWorkspaceTurn(
       tool: call.name,
       args: call.args,
     });
+  // Everything this bot starts (a command, a script of a pack, a hook, a language server) is held by the operating
+  // system to this member's own folders: his workspace, a scratch folder, and what a program needs to run, with the
+  // skills and pack tools he uses. Where the system cannot, nothing is started and he is told why (src/confinement.ts)
+  const skillsRoot = join(paths.memberHome, '.agents', 'skills');
+  const skillData = join(paths.memberHome, SKILL_DATA_FOLDER);
+  await mkdir(skillsRoot, { recursive: true, mode: 0o700 });
+  await mkdir(skillData, { recursive: true, mode: 0o700 });
+  const confinement = new MemberConfinement(
+    {
+      workspace: paths.workspace,
+      scratch: paths.scratch,
+      readable: [skillsRoot],
+      writable: [skillData],
+    },
+    options.confinementStatus,
+  );
+  confinement.onRefused = control.commandsRefused?.bind(control);
   runtime = new AgentRuntime({
     workspace: paths.workspace,
     home: paths.memberHome,
     userHome: paths.memberHome,
+    localSkillsRoot: skillsRoot,
+    confinement,
+    // The screen is the Hub machine's, not the member's: where his own Circle would offer a screenshot the bot's is
+    // offered too, and what it starts is held like any other process of the bot, so that it takes none
+    screenshot: canScreenshot() ? { run: confinedOutput(confinement) } : false,
+    // Nor does the bot open a page on the Hub's machine
+    openUrl: () =>
+      Promise.reject(
+        new Error('a page cannot be opened on the machine a bot runs on'),
+      ),
     settings,
     model,
     headless: false,
@@ -455,8 +522,6 @@ export async function runBotWorkspaceTurn(
       return (await decide(call, approvalSummary(call))) as ApprovalDecision;
     },
   });
-  // Every path a tool names is held to this member's own workspace
-  runtime.sandbox.confined = true;
   runtime.setMode(control.mode === 'manual' ? 'manual' : 'auto');
   const unwatchMode = control.watchMode?.((mode) => runtime.setMode(mode));
 

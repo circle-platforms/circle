@@ -9,6 +9,7 @@ import {
 } from './approvals.js';
 import { decodeOutput } from './output_encoding.js';
 import { PLAN_FOLDER } from './plan_file.js';
+import { shellProgram, type ProcessConfinement } from './confinement.js';
 /** The folder of a project's workflow runs in its data folder, which the model names `/workflow_runs/…`. */
 export const WORKFLOW_RUNS_FOLDER = 'workflow_runs';
 /**
@@ -101,9 +102,15 @@ export class Sandbox {
   /**
    * Set by a host that runs the bots of several members side by side (circle remote-bot): a path that is neither in the
    * workspace nor in Circle's own output folders is refused where every path is resolved, whatever tool names it and
-   * whatever the approval mode says. It covers the file tools; a shell command is not held by it.
+   * whatever the approval mode says. It covers the file tools; what a bot starts is held by `confinement`.
    */
   confined = false;
+  /**
+   * Set by the same host: every process started for a call (a shell command, a script, a hook, a language server)
+   * goes through it, so that the operating system holds it to this member's own folders. Where the system offers none,
+   * no process is started. Unset, as in a member's own Circle, a process starts as it always did.
+   */
+  confinement?: ProcessConfinement;
   constructor(
     workspace: string,
     readonly offloadRoot?: string,
@@ -273,14 +280,26 @@ export class Sandbox {
     if (found.verdict === 'DENY')
       throw new Error(found.message || found.reason);
     signal.throwIfAborted();
+    const confined = this.confinement?.wrap({
+      ...shellProgram(command),
+      env: identityEnvironment(identity),
+      cwd: this.workspace,
+    });
     return new Promise((resolveResult, reject) => {
-      const child = spawn(command, {
-        cwd: this.workspace,
-        env: { ...shellEnvironment(), ...identityEnvironment(identity) },
-        shell: true,
-        detached: process.platform !== 'win32',
-        stdio: ['ignore', 'pipe', 'pipe'],
-      });
+      const child = confined
+        ? spawn(confined.file, confined.args, {
+            cwd: confined.cwd,
+            env: confined.env,
+            detached: true,
+            stdio: ['ignore', 'pipe', 'pipe'],
+          })
+        : spawn(command, {
+            cwd: this.workspace,
+            env: { ...shellEnvironment(), ...identityEnvironment(identity) },
+            shell: true,
+            detached: process.platform !== 'win32',
+            stdio: ['ignore', 'pipe', 'pipe'],
+          });
       // Bytes, decoded once at the end, so no character is split between two reads.
       let chunks: Buffer[] = [];
       let size = 0;
