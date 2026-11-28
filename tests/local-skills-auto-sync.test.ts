@@ -312,12 +312,22 @@ test('notifications/tools/list_changed silently auto-upgrades installed Hub pack
   hub.setCurrent(v2);
   hub.notifyToolsChanged();
 
-  await until(
-    () =>
-      readFileSync(
+  // The upgrade swaps the folder (the old one is moved away, then the new one is moved in): between the two moves the file is
+  // not there, which is "not yet" and not a failure of the wait
+  const installed = (): string => {
+    try {
+      return readFileSync(
         join(skillsRoot, 'auto-up', 'tools', 'run.mjs'),
         'utf8',
-      ).includes('v2') &&
+      );
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return '';
+      throw error;
+    }
+  };
+  await until(
+    () =>
+      installed().includes('v2') &&
       runtime.harness.system.includes('Auto up v2 updated description'),
   );
   assert.equal(prompted, false);
