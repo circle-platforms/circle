@@ -2,6 +2,7 @@ import type { ExtensionAPI, McpServerState } from '../../extensions.js';
 import {
   findHubWithDiscovery,
   HUB_SERVER,
+  hubComponentEntries,
   hubComponentName,
   hubComponentsAt,
   hubEntryFor,
@@ -49,24 +50,34 @@ function listing(info: HubDiscoveryInfo): HubComponents {
 
 /**
  * Follows what the Hub lists, when the extension loads: the entries of its components are brought in line with its
- * discovery document, as when it is connected, but without a word and without touching the Hub's own entry. It does
- * nothing when the Hub does not answer as the Hub the entry is, or while a turn runs; the next load tries again.
+ * discovery document, as when it is connected, but without a word and without touching the Hub's own entry. A Hub
+ * that does not answer as the Hub the entry is, a turn that runs, or an interface that cannot change servers leave
+ * everything as it was; the next load tries again. Nothing it does can fail the loading of the extension.
  */
 async function followListedComponents(api: ExtensionAPI): Promise<void> {
   try {
     const endpoint = api.mcpServerUrl(HUB_SERVER);
     if (!endpoint) return;
-    const read = await hubComponentsAt(
-      endpoint,
-      api.tlsFetch,
-      AbortSignal.any([api.signal, AbortSignal.timeout(10_000)]),
-    );
-    if (!read) return;
-    await api.changeMcpServers((settings) => {
-      syncHubComponents(settings, endpoint, read.components);
-    });
+    const work = (async (): Promise<void> => {
+      try {
+        const read = await hubComponentsAt(
+          endpoint,
+          api.tlsFetch,
+          AbortSignal.any([api.signal, AbortSignal.timeout(10_000)]),
+        );
+        if (!read) return;
+        await api.changeMcpServers((settings) => {
+          syncHubComponents(settings, endpoint, read.components);
+        });
+      } catch {
+        // Not answering, or a turn is running: nothing was changed
+      }
+    })();
+    // Circle waits for it when it closes the extension
+    api.background(work);
+    await work;
   } catch {
-    // Not answering, or a turn is running: nothing was changed
+    // An interface without these: nothing to follow
   }
 }
 
@@ -124,15 +135,35 @@ export function register(api: ExtensionAPI) {
           await api.reportVersionRequirement(requirement);
         }
       };
+      /** Saves and connects the Hub's entry, and says whether the entries of components were kept beside it. */
+      const saveHub = async (
+        endpoint: string,
+      ): Promise<{ state: McpServerState; had: boolean }> => {
+        const seen = { had: false };
+        const state = await api.saveMcpServer(HUB_SERVER, (settings) => {
+          seen.had = Object.keys(hubComponentEntries(settings)).length > 0;
+          return hubEntryFor(settings, endpoint);
+        });
+        return { state, had: seen.had };
+      };
       /**
        * The components the Hub lists, brought in as entries that sign in as the Hub's: added or changed ones are
        * connected, ones it stopped listing are taken away, one it lists that is not on its own origin is left out. A
-       * person is told what happened to each, once.
+       * person is told what happened to each, once. `had`: entries of components were kept; a Hub that lists none
+       * then is as it always was, and nothing is saved or said.
        */
       const bringComponents = async (
         endpoint: string,
         listed: HubComponents,
+        had: boolean,
       ): Promise<void> => {
+        if (!listed.components.length && !had) {
+          if (listed.leftOut.length)
+            context.append(
+              `Hub components left out: ${listed.leftOut.join('; ')}.`,
+            );
+          return;
+        }
         const titles = new Map(
           listed.components.map((component: HubComponent) => [
             hubComponentName(component.id),
@@ -243,28 +274,17 @@ export function register(api: ExtensionAPI) {
           context.append(
             `${outcome.message} Opening browser sign-in to change your password…`,
           );
-          context.append(
-            stateLine(
-              await api.saveMcpServer(HUB_SERVER, (settings) =>
-                hubEntryFor(settings, outcome.endpoint),
-              ),
-              outcome.endpoint,
-            ),
-          );
-          if (listed) await bringComponents(outcome.endpoint, listed);
+          const saved = await saveHub(outcome.endpoint);
+          context.append(stateLine(saved.state, outcome.endpoint));
+          if (listed)
+            await bringComponents(outcome.endpoint, listed, saved.had);
           await checkVersion(outcome.endpoint, minCircleVersion);
           return;
         }
         api.savePluginLoginGrant(outcome.endpoint, outcome.session);
-        context.append(
-          stateLine(
-            await api.saveMcpServer(HUB_SERVER, (settings) =>
-              hubEntryFor(settings, outcome.endpoint),
-            ),
-            outcome.endpoint,
-          ),
-        );
-        if (listed) await bringComponents(outcome.endpoint, listed);
+        const saved = await saveHub(outcome.endpoint);
+        context.append(stateLine(saved.state, outcome.endpoint));
+        if (listed) await bringComponents(outcome.endpoint, listed, saved.had);
         await checkVersion(outcome.endpoint, minCircleVersion);
         return;
       }
@@ -272,14 +292,12 @@ export function register(api: ExtensionAPI) {
       if (!found) return;
       const endpoint = found.endpoint;
       const minCircleVersion = found.minCircleVersion;
-      const savedState = await api.saveMcpServer(HUB_SERVER, (settings) =>
-        hubEntryFor(settings, endpoint),
-      );
-      context.append(stateLine(savedState, endpoint));
-      await bringComponents(endpoint, listing(found));
+      const saved = await saveHub(endpoint);
+      context.append(stateLine(saved.state, endpoint));
+      await bringComponents(endpoint, listing(found), saved.had);
       await checkVersion(endpoint, minCircleVersion);
     },
   );
   // A Hub that was connected before, or that lists a component since, is followed without a command
-  api.background(followListedComponents(api));
+  void followListedComponents(api);
 }
