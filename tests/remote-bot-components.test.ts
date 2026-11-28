@@ -339,6 +339,86 @@ test("a Hub whose list of components cannot be read in time or in size, or is no
   }
 });
 
+test('a Hub whose list of components cannot be read is told to him too, once for the request, with a code of its own: the tools of the components are not in this request and the request sent again later may bring them back', async (t) => {
+  const NOTICE =
+    "the tools of the Hub's components are not available for this request; sending the request again later may bring them back";
+  const unreadable = async (kind: 'redirect' | 'oversize' | 'stuck') => {
+    const hub = await hubStub(t, { components: [BED] });
+    hub.valid.add('cbd_alice');
+    if (kind === 'redirect')
+      hub.redirect = (path) =>
+        path === '/.well-known/knowledge-sync'
+          ? { status: 302, location: hub.mcpUrl }
+          : undefined;
+    else if (kind === 'oversize')
+      hub.rawComponents = Array.from({ length: 5000 }, (_, index) => ({
+        id: 'c' + index,
+        title: 'x'.repeat(48),
+        endpoint: `${hub.origin}/components/c${index}/mcp`,
+      }));
+    else {
+      let release!: () => void;
+      const stuck = new Promise<void>((resolve) => (release = resolve));
+      cleanup(t, () => release());
+      hub.holdDiscovery = () => stuck;
+    }
+    return hub;
+  };
+  for (const kind of ['redirect', 'oversize', 'stuck'] as const) {
+    const hub = await unreadable(kind);
+    const turn = bot(t, [says('went on'), says('and on')], {
+      hubReadMs: kind === 'stuck' ? 50 : undefined,
+    });
+    turn.send('alice', 'go', { hub: { url: hub.mcpUrl, token: 'cbd_alice' } });
+    await turn.answered('alice', 'went on');
+    const told = () =>
+      turn
+        .history('alice')
+        .events.filter((e) => e.code === 'hub_components_unavailable');
+    assert.deepEqual(
+      told().map((e) => [e.role, e.text]),
+      [['notice', NOTICE]],
+      kind + ': he is told, once',
+    );
+    // The model was told as before, and the notice has no credential or address in it
+    assert.match(
+      turn.model.requests[0]!.system ?? '',
+      /The Hub's components \(the services it hosts itself\) are not available in this request/,
+    );
+    assert.equal(told()[0]!.text.includes(hub.origin), false);
+    // The next request that cannot read the list is told on its own
+    turn.send('alice', 'again', {
+      hub: { url: hub.mcpUrl, token: 'cbd_alice' },
+    });
+    await turn.answered('alice', 'and on');
+    assert.equal(told().length, 2, kind + ': once for each request');
+  }
+  // Nothing to tell where the list was read: with components, and with none
+  for (const components of [[BED], []]) {
+    const hub = await hubStub(t, { components });
+    hub.valid.add('cbd_alice');
+    const turn = bot(t, [says('read fine')]);
+    turn.send('alice', 'go', { hub: { url: hub.mcpUrl, token: 'cbd_alice' } });
+    await turn.answered('alice', 'read fine');
+    assert.deepEqual(
+      turn
+        .history('alice')
+        .events.filter((e) => e.code === 'hub_components_unavailable'),
+      [],
+    );
+  }
+  // No Hub at all is no list that could not be read
+  const alone = bot(t, [says('no hub')]);
+  alone.send('alice', 'go');
+  await alone.answered('alice', 'no hub');
+  assert.equal(
+    alone
+      .history('alice')
+      .events.some((e) => e.code === 'hub_components_unavailable'),
+    false,
+  );
+});
+
 test("a stop that comes while the Hub's list of components is being read ends the turn there: the model is never asked", async (t) => {
   const hub = await hubStub(t, { components: [BED] });
   hub.valid.add('cbd_alice');

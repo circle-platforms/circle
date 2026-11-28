@@ -25,6 +25,12 @@ import {
 import { transferHubFile } from './hub-client.ts';
 import type { DeliveryItem } from './protocol.ts';
 import {
+  hostKeySummary,
+  mcpEntrySummary,
+  secretHostSummary,
+  secretsSentence,
+} from '../../src/remote_bot_approval.ts';
+import {
   loginUrl,
   WeComApiError,
   WeComApplication,
@@ -5063,4 +5069,199 @@ test('S19: WeCom approval prompts, interactive decision replies, quota/step noti
     await adapter.close();
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test('S19: what the bot host asks is said in Chinese, with the tool, the command, the names and the addresses exactly as they came', () => {
+  const conversation = '5f1d1f3e-3b0a-4c1e-8a5d-0a1b2c3d4e51';
+  const asked = (tool: string, summary: string) =>
+    formatChannelNotice(
+      'approval_required',
+      `approval required for ${tool}: ${summary} [approval_id=appr-1; conversation=${conversation}]`,
+    );
+  const options =
+    '\n请直接回复：\n1. 同意（本次）\n2. 始终同意（本会话）\n3. 拒绝';
+  const cases: [string, string, string][] = [
+    [
+      'execute',
+      'run printf %s %JUMP_PW% > out.txt (save it)' +
+        secretsSentence(['JUMP_PW']),
+      '运行命令 printf %s %JUMP_PW% > out.txt (save it)；会带入已保存的密钥 JUMP_PW，每次都会询问',
+    ],
+    ['execute', 'run ls -la /tmp', '运行命令 ls -la /tmp'],
+    [
+      'mcp__own__send',
+      'send (own) {"text":"pw=%JUMP_PW%"}' +
+        secretsSentence(['JUMP_PW', 'OTHER_PW']),
+      'send (own) {"text":"pw=%JUMP_PW%"}；会带入已保存的密钥 JUMP_PW, OTHER_PW，每次都会询问',
+    ],
+    [
+      'execute',
+      'run ls' +
+        secretsSentence(Array.from({ length: 10 }, (_, i) => 'SECRET_' + i)),
+      '运行命令 ls；会带入已保存的密钥 SECRET_0, SECRET_1, SECRET_2, SECRET_3, SECRET_4, SECRET_5, SECRET_6, SECRET_7 及另外 2 个，每次都会询问',
+    ],
+    [
+      'terminal_connect',
+      hostKeySummary('ssh-ed25519', 'SHA256:abc', '192.0.2.10:22'),
+      '信任 192.0.2.10:22 的 ssh-ed25519 主机密钥 SHA256:abc',
+    ],
+    [
+      'terminal_connect',
+      hostKeySummary('', 'SHA256:abc', '192.0.2.10:22'),
+      '信任 192.0.2.10:22 的主机密钥 SHA256:abc',
+    ],
+    [
+      'terminal_send',
+      secretHostSummary(['DEVICE_PASS'], '192.0.2.20:23'),
+      '在 192.0.2.20:23 上使用已保存的密码 DEVICE_PASS；同意会保留，只对这个密码和这台设备有效',
+    ],
+    [
+      'terminal_send',
+      secretHostSummary(['A_PW', 'B_PW'], '192.0.2.20:23'),
+      '在 192.0.2.20:23 上使用已保存的密码 A_PW, B_PW；同意会保留，只对其中每个密码和这台设备有效',
+    ],
+    [
+      'mcp_connect',
+      mcpEntrySummary('docs', {
+        type: 'http',
+        url: 'https://192.0.2.30/mcp',
+        headers: { Authorization: 'Bearer ${secret:JUMP_PW}' },
+      }),
+      '连接 MCP 服务器 "docs"（来自 .mcp.json）：将连接 https://192.0.2.30/mcp [headers Authorization: Bearer ${secret:JUMP_PW}]；同意前不会连接；同意会保留，只对这一份完全相同的定义有效',
+    ],
+    [
+      'mcp_connect',
+      mcpEntrySummary('tools', { command: 'npx', args: ['-y', 'pkg@1'] }),
+      '连接 MCP 服务器 "tools"（来自 .mcp.json）：将运行 npx -y pkg@1；同意前不会连接；同意会保留，只对这一份完全相同的定义有效',
+    ],
+    // Words of an older host, or of a tool that has none of its own, are shown as they came
+    ['read_file', 'read_file {"path":"a.txt"}', 'read_file {"path":"a.txt"}'],
+    [
+      'terminal_connect',
+      'trust the key of the device',
+      'trust the key of the device',
+    ],
+  ];
+  for (const [tool, summary, chinese] of cases)
+    assert.equal(
+      asked(tool, summary),
+      `需要审批后才能继续使用工具「${tool}」：${chinese}${options}`,
+    );
+  // What the model wrote is not read as the host's words: a command that spells one of the sentences stays a command
+  const fake = secretHostSummary(['DEVICE_PASS'], '192.0.2.20:23');
+  assert.equal(
+    asked('execute', 'run ' + fake),
+    `需要审批后才能继续使用工具「execute」：运行命令 ${fake}${options}`,
+  );
+  // A command of several lines, as commands often are, is still an approval he can answer
+  assert.equal(
+    asked('execute', 'run printf a\nprintf b'),
+    `需要审批后才能继续使用工具「execute」：运行命令 printf a\nprintf b${options}`,
+  );
+});
+
+test('S19: a question about a command of several lines is stored with its approval id and conversation, and his reply decides it', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'wecom-s19-multiline-'));
+  const sent: string[] = [];
+  const posted: Record<string, unknown>[] = [];
+  const emitter = new EventEmitter();
+  const sdk = Object.assign(emitter, {
+    connect() {
+      emitter.emit('authenticated');
+    },
+    disconnect() {},
+    async sendMessage(_to: string, body: { markdown?: { content?: string } }) {
+      sent.push(body.markdown?.content ?? '');
+      return { headers: { req_id: `req-${sent.length}` }, errcode: 0 };
+    },
+  });
+  const queue: DeliveryItem[] = [];
+  const adapter = new ChannelSession(
+    dir,
+    () => sdk as unknown as WSClient,
+    async (input, init) => {
+      const url = new URL(String(input));
+      if (url.hostname === 'qyapi.weixin.qq.com') {
+        if (url.pathname.endsWith('/gettoken'))
+          return Response.json({
+            errcode: 0,
+            access_token: 'tok',
+            expires_in: 7200,
+          });
+        const id = JSON.parse(String(init?.body)).open_userid_list[0];
+        return Response.json({
+          errcode: 0,
+          userid_list: [{ open_userid: id, userid: 'u-' + id }],
+        });
+      }
+      const op = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      if (op.action === 'next')
+        return Response.json({ delivery: queue.shift() ?? null });
+      if (op.action === 'receipt') return Response.json({});
+      posted.push(op);
+      return op.action === 'inbound'
+        ? Response.json({ request: 'req-ok' })
+        : Response.json({});
+    },
+    () => 1_000_000,
+  );
+  try {
+    adapter.configure(channel, identity);
+    const text =
+      'approval required for execute: run printf a\nprintf b (two lines) [approval_id=appr-ml; conversation=5f1d1f3e-3b0a-4c1e-8a5d-0a1b2c3d4e51]';
+    const intent = makeDeliveryIntent(text);
+    queue.push({
+      subject: 'u-peer-a',
+      receipt: '55555555-5555-4555-8555-555555555555',
+      role: 'notice',
+      code: 'approval_required',
+      text,
+      sha256: intent.sha256,
+      size: intent.size,
+      file: null,
+      intent,
+    });
+    await adapter.flush();
+    assert.match(
+      sent.at(-1) ?? '',
+      /运行命令 printf a\nprintf b \(two lines\)\n请直接回复/,
+    );
+    sdk.emit('message', {
+      body: {
+        chattype: 'single',
+        aibotid: 'bot',
+        from: { userid: 'peer-a' },
+        msgtype: 'text',
+        msgid: 'ml-reply',
+        text: { content: '1' },
+      },
+    });
+    await adapter.flush();
+    assert.deepEqual(posted.at(-1), {
+      action: 'decide',
+      subject: 'u-peer-a',
+      platformId: 'ml-reply',
+      conversation: '5f1d1f3e-3b0a-4c1e-8a5d-0a1b2c3d4e51',
+      interactionId: 'appr-ml',
+      decision: 'allow_once',
+    });
+  } finally {
+    await adapter.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("S19: the notice that the tools of the Hub's components are not in this request is said in Chinese, from its code", () => {
+  assert.equal(
+    formatChannelNotice(
+      'hub_components_unavailable',
+      "the tools of the Hub's components are not available for this request; sending the request again later may bring them back",
+    ),
+    '这次请求里机器人用不了 Hub 组件的工具。稍后重新发送请求，可能就能用上了。',
+  );
+  // The code decides, whatever the text
+  assert.equal(
+    formatChannelNotice('hub_components_unavailable', 'anything'),
+    '这次请求里机器人用不了 Hub 组件的工具。稍后重新发送请求，可能就能用上了。',
+  );
 });

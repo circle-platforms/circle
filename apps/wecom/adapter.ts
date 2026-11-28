@@ -23,6 +23,7 @@ import {
   postHub,
   transferHubFile,
 } from './hub-client.ts';
+import { approvalSummaryInChinese } from './approval-text.ts';
 import {
   WeComApiError,
   WeComApplication,
@@ -109,6 +110,8 @@ const CHANNEL_NOTICE_MESSAGES: Record<string, string> = {
   queued_position: '请求已进入排队队列，请稍候。',
   hub_tools_unavailable:
     'Hub 给出的工具地址不能使用，这次请求里机器人用不了 Hub 的工具。请联系管理员检查 Hub 的地址配置。',
+  hub_components_unavailable:
+    '这次请求里机器人用不了 Hub 组件的工具。稍后重新发送请求，可能就能用上了。',
   commands_unavailable:
     '机器人宿主所在的系统无法为机器人启动的程序提供沙箱隔离，这次请求里的命令都没有执行。请联系管理员检查。',
 };
@@ -159,9 +162,10 @@ const LEGACY_ENGLISH_NOTICE_TEXTS: Record<string, string> = {
     CHANNEL_NOTICE_MESSAGES.message_not_processed!,
 };
 
-// The host writes the approval and the conversation it waits in: the Hub takes the member's answer for both
+// The host writes the approval and the conversation it waits in: the Hub takes the member's answer for both. What is asked can run over
+// several lines (a command often does), which the first line of it does not end: the approval id is at the end
 const APPROVAL_PROMPT_RE =
-  /^approval required for ([^:\n]+):\s*(.*?)\s*\[approval_id=([^\];]+)(?:;\s*conversation=([^\]]+))?\]\s*$/;
+  /^approval required for ([^:\n]+):\s*(.*?)\s*\[approval_id=([^\];]+)(?:;\s*conversation=([^\]]+))?\]\s*$/s;
 // The steps whose call ended well come after the step it is at, and after them those whose call failed or was refused
 const REPLY_STOPPED_RE =
   /^reply stopped(?:\s+at step "([^"]+)")?(?:;\s*completed:\s*(.+?))?(?:;\s*failed:\s*(.+))?$/;
@@ -248,7 +252,7 @@ export function formatChannelNotice(
   if (code === 'approval_required') {
     const parsed = parseApprovalPrompt(trimmed);
     if (parsed) {
-      return `需要审批后才能继续使用工具「${parsed.toolName}」：${parsed.summary}\n请直接回复：\n1. 同意（本次）\n2. 始终同意（本会话）\n3. 拒绝`;
+      return `需要审批后才能继续使用工具「${parsed.toolName}」：${approvalSummaryInChinese(parsed.toolName, parsed.summary)}\n请直接回复：\n1. 同意（本次）\n2. 始终同意（本会话）\n3. 拒绝`;
     }
     return CHANNEL_NOTICE_MESSAGES.approval_required!;
   }

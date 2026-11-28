@@ -445,6 +445,22 @@ export class TerminalSessions {
     void own.queue.then(dispose, dispose);
     this.options.onChange(conversation);
   }
+  /**
+   * The device a console of this conversation sits on, by its id or its name, and how it is reached; none when this conversation
+   * has no such console.
+   */
+  target(
+    conversation: string,
+    name: string,
+  ): { transport: TerminalKind; target: string } | undefined {
+    const sessions = this.conversations.get(conversation)?.sessions;
+    const session =
+      sessions?.get(name) ??
+      [...(sessions?.values() ?? [])].find((one) => one.name === name);
+    return session
+      ? { transport: session.transport, target: session.target }
+      : undefined;
+  }
   /** A terminal's state line, as `terminal_sessions` lists it. */
   describe(conversation: string, id: string): string | undefined {
     const session = this.session(conversation, id);

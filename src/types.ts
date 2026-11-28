@@ -141,11 +141,18 @@ export interface Tool {
   /** False keeps the tool from subagents: it belongs to the conversation the user sees. */
   subagents?: boolean;
   /**
-   * The tool types into a device console, the one place a saved secret's value goes in without a question of its own when the
-   * host asks about every other (HarnessOptions.askBeforeSecrets): a console asks the person for the host key of a device it
-   * has not met, and what it types goes to that device only.
+   * The tool types into a device console, the one place a saved secret's value goes in without a question of the harness's own when
+   * the host asks about every other (HarnessOptions.askBeforeSecrets): a console asks the person for the host key of a device it has
+   * not met, and what it types goes to that device only. The tool answers for the device itself: a console that has no host key to
+   * trust (Telnet) is typed a saved secret only after the person agreed to that secret on that device.
    */
   deviceConsole?: boolean;
+  /**
+   * For a tool marked `deviceConsole`: the arguments it types into the console. A secret named in any other argument (a host to
+   * connect to, a login name) goes somewhere else than the console and asks like any other call that puts one in. Every argument
+   * when it says nothing.
+   */
+  consoleInput?: readonly string[];
   /**
    * For a tool that expands saved secrets itself, and has `variables` set to false for that: the names, among `known`, of the
    * secrets a call with these arguments puts in, so that the host that asks about every call that puts one in finds them.

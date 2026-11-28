@@ -1,6 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { setLanguage } from '../src/i18n/index.ts';
+import {
+  hostKeySummary,
+  mcpEntrySummary,
+  secretHostSummary,
+  secretsSentence,
+} from '../../../src/remote_bot_approval.ts';
 import { createFixtures } from '../src/preview/fixtures.ts';
 import { LiveRuntime } from '../src/model/live.ts';
 import type { DesktopBridge } from '../../desktop/src/contracts.ts';
@@ -14,6 +20,7 @@ import {
   botIdentityKey,
   classifyRemoteBotFailure,
   deliveryText,
+  formatApprovalSummary,
   formatRemoteBotNotice,
   isHubConnected,
   mcpDisplayStatus,
@@ -1172,4 +1179,103 @@ test('C24a: shouldOpenInitialConnectionModal ignores disconnected or non-connect
     }),
     false,
   );
+});
+
+test('formatApprovalSummary says the fixed words of what the bot host asks in the language of the interface, and keeps the tool, the command, the names and the addresses exactly as they are', (t) => {
+  t.after(() => setLanguage('en'));
+  const asked: [string, string, string][] = [
+    [
+      'execute',
+      'run printf %s %JUMP_PW% > out.txt (save it)' +
+        secretsSentence(['JUMP_PW']),
+      '运行命令 printf %s %JUMP_PW% > out.txt (save it)；会带入已保存的密钥 JUMP_PW，每次都会询问',
+    ],
+    ['execute', 'run ls -la /tmp', '运行命令 ls -la /tmp'],
+    [
+      'mcp__own__send',
+      'send (own) {"text":"pw=%JUMP_PW%"}' +
+        secretsSentence(['JUMP_PW', 'OTHER_PW']),
+      'send (own) {"text":"pw=%JUMP_PW%"}；会带入已保存的密钥 JUMP_PW, OTHER_PW，每次都会询问',
+    ],
+    [
+      'execute',
+      'run ls' +
+        secretsSentence(Array.from({ length: 10 }, (_, i) => 'SECRET_' + i)),
+      '运行命令 ls；会带入已保存的密钥 SECRET_0, SECRET_1, SECRET_2, SECRET_3, SECRET_4, SECRET_5, SECRET_6, SECRET_7 及另外 2 个，每次都会询问',
+    ],
+    [
+      'terminal_connect',
+      hostKeySummary('ssh-ed25519', 'SHA256:abc', '192.0.2.10:22'),
+      '信任 192.0.2.10:22 的 ssh-ed25519 主机密钥 SHA256:abc',
+    ],
+    [
+      'terminal_connect',
+      hostKeySummary('', 'SHA256:abc', '192.0.2.10:22'),
+      '信任 192.0.2.10:22 的主机密钥 SHA256:abc',
+    ],
+    [
+      'terminal_send',
+      secretHostSummary(['DEVICE_PASS'], '192.0.2.20:23'),
+      '在 192.0.2.20:23 上使用已保存的密码 DEVICE_PASS；同意会保留，只对这个密码和这台设备有效',
+    ],
+    [
+      'terminal_send',
+      secretHostSummary(['A_PW', 'B_PW'], '192.0.2.20:23'),
+      '在 192.0.2.20:23 上使用已保存的密码 A_PW, B_PW；同意会保留，只对其中每个密码和这台设备有效',
+    ],
+    [
+      'mcp_connect',
+      mcpEntrySummary('docs', {
+        type: 'http',
+        url: 'https://192.0.2.30/mcp',
+        headers: { Authorization: 'Bearer ${secret:JUMP_PW}' },
+      }),
+      '连接 MCP 服务器 "docs"（来自 .mcp.json）：将连接 https://192.0.2.30/mcp [headers Authorization: Bearer ${secret:JUMP_PW}]；同意前不会连接；同意会保留，只对这一份完全相同的定义有效',
+    ],
+    [
+      'mcp_connect',
+      mcpEntrySummary('tools', { command: 'npx', args: ['-y', 'pkg@1'] }),
+      '连接 MCP 服务器 "tools"（来自 .mcp.json）：将运行 npx -y pkg@1；同意前不会连接；同意会保留，只对这一份完全相同的定义有效',
+    ],
+  ];
+  // In English it is what the host wrote, to the letter
+  setLanguage('en');
+  for (const [tool, summary] of asked)
+    assert.equal(formatApprovalSummary(tool, summary), summary);
+  setLanguage('zh-CN');
+  for (const [tool, summary, chinese] of asked)
+    assert.equal(formatApprovalSummary(tool, summary), chinese);
+  // What it does not know, an older host's words and a call with nothing of the host's in it, is shown as it came
+  for (const [tool, summary] of [
+    ['read_file', 'read_file {"path":"a.txt"}'],
+    ['terminal_connect', 'trust the key of the device'],
+    ['execute', 'execute something else'],
+    ['mcp_connect', 'connect the server'],
+  ] as const)
+    assert.equal(formatApprovalSummary(tool, summary), summary);
+  // The tool's name is not the interface's to change, and what the model wrote is not read as the host's words
+  const fake = secretHostSummary(['DEVICE_PASS'], '192.0.2.20:23');
+  assert.equal(
+    formatApprovalSummary('execute', 'run ' + fake),
+    '运行命令 ' + fake,
+  );
+  assert.equal(formatApprovalSummary('execute', fake), fake);
+});
+
+test("formatRemoteBotNotice says in the language of the interface that the tools of the Hub's components are not available for this request and that sending it again later may bring them back", (t) => {
+  t.after(() => setLanguage('en'));
+  const raw =
+    "the tools of the Hub's components are not available for this request; sending the request again later may bring them back";
+  setLanguage('zh-CN');
+  assert.equal(
+    formatRemoteBotNotice('hub_components_unavailable', raw),
+    '这次请求里机器人用不了 Hub 组件的工具；稍后重新发送请求，可能就能用上了',
+  );
+  // The code decides: another text of it is the same notice, and the English text without the code is not a known one
+  assert.equal(
+    formatRemoteBotNotice('hub_components_unavailable', 'something else'),
+    '这次请求里机器人用不了 Hub 组件的工具；稍后重新发送请求，可能就能用上了',
+  );
+  setLanguage('en');
+  assert.equal(formatRemoteBotNotice('hub_components_unavailable', 'x'), raw);
 });

@@ -13,6 +13,10 @@ export type {
   BotDeliverable,
   PendingBotApproval,
 };
+import {
+  parseApprovalSummary,
+  type ApprovalSecrets,
+} from '../../../../src/remote_bot_approval.ts';
 import { t } from '../i18n/index.ts';
 import type { McpServer, Message, WorkbenchSnapshot } from './types.ts';
 
@@ -103,6 +107,10 @@ const REMOTE_BOT_NOTICE_LABELS: Readonly<Record<string, () => string>> = {
   hub_tools_unavailable: () =>
     t(
       "the Hub's tools are not available for this request; please contact your Hub administrator",
+    ),
+  hub_components_unavailable: () =>
+    t(
+      "the tools of the Hub's components are not available for this request; sending the request again later may bring them back",
     ),
   commands_unavailable: () =>
     t(
@@ -197,6 +205,99 @@ export function formatRemoteBotNotice(
     return REMOTE_BOT_NOTICE_LABELS[mappedCode]!();
   }
   return fallbackText;
+}
+
+/** Two parts of what the host asked, joined as the interface language joins clauses. */
+const joined = (first: string, then: string): string =>
+  t('{first}; {then}', { first, then });
+
+/** The secrets a card says a call puts in, in the language of the interface; the names stay as they are. */
+function secretsClause(secrets: ApprovalSecrets): string {
+  const list =
+    secrets.more > 0
+      ? t('{names} and {n} more', {
+          names: secrets.names.join(', '),
+          n: secrets.more,
+        })
+      : secrets.names.join(', ');
+  return secrets.names.length + secrets.more > 1
+    ? t('puts your saved secrets {names} in, and asks every time', {
+        names: list,
+      })
+    : t('puts your saved secret {names} in, and asks every time', {
+        names: list,
+      });
+}
+
+/**
+ * What the host asked, in the language of the interface. The host writes each question in English, and its fixed words are the only
+ * ones that change here: the tool's name, the command or the call as the model wrote it, a secret's name, a device's address and a
+ * server's name stay exactly as they are. Words it does not know, those of an older host, are shown as they came.
+ */
+export function formatApprovalSummary(
+  toolName: string,
+  summary: string,
+): string {
+  const parts = parseApprovalSummary(toolName, summary);
+  if (!parts) return summary;
+  if (parts.kind === 'host_key')
+    return parts.keyType
+      ? t('trust the {type} host key {fingerprint} of {host}', {
+          type: parts.keyType,
+          fingerprint: parts.fingerprint,
+          host: parts.host,
+        })
+      : t('trust the host key {fingerprint} of {host}', {
+          fingerprint: parts.fingerprint,
+          host: parts.host,
+        });
+  if (parts.kind === 'secret_host') {
+    const names = parts.names.join(', ');
+    return parts.names.length > 1
+      ? joined(
+          t('use the saved passwords {names} on {host}', {
+            names,
+            host: parts.host,
+          }),
+          t('your yes is kept for each of them on this host'),
+        )
+      : joined(
+          t('use the saved password {names} on {host}', {
+            names,
+            host: parts.host,
+          }),
+          t('your yes is kept for this password on this host'),
+        );
+  }
+  if (parts.kind === 'mcp_entry') {
+    const named = { name: JSON.stringify(parts.name), details: parts.details };
+    const lead =
+      parts.verb === 'run'
+        ? t(
+            'connect the MCP server {name} from .mcp.json: it would run {details}',
+            named,
+          )
+        : parts.verb === 'reach'
+          ? t(
+              'connect the MCP server {name} from .mcp.json: it would reach {details}',
+              named,
+            )
+          : t(
+              'connect the MCP server {name} from .mcp.json: it would use {details}',
+              named,
+            );
+    return joined(
+      lead,
+      t(
+        'not connected until you agree, and your yes is kept for exactly this definition',
+      ),
+    );
+  }
+  const body =
+    parts.kind === 'run'
+      ? t('run {command}', { command: parts.text })
+      : parts.text;
+  return parts.secrets ? joined(body, secretsClause(parts.secrets)) : body;
 }
 
 export interface BotDiscovery {

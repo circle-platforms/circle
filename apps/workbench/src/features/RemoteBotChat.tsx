@@ -21,6 +21,7 @@ import {
   answeredDecision,
   deliveryText,
   findHubConnection,
+  formatApprovalSummary,
   formatRemoteBotNotice,
   isHubConnected,
   mergeDeliveryStates,
@@ -723,7 +724,8 @@ function Chat({
               <div key={card.id} className="bot-approval-card" role="region">
                 <strong>{t('pending approval')}</strong>
                 <p>
-                  {card.toolName}: {card.summary}
+                  {card.toolName}:{' '}
+                  {formatApprovalSummary(card.toolName, card.summary)}
                 </p>
                 {given !== undefined && (
                   <p className="bot-approval-answered">

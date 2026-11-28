@@ -554,3 +554,98 @@ test('terminal_profile_save asks like a write and routes the save', async (t) =>
   assert.equal(requests[0]!.args.password_secret, 'DEV_85_PASS');
   assert.equal(requests[0]!.args.host, '172.16.6.85:22');
 });
+
+test('where the host asks about secrets, a saved password is typed into a Telnet console only on a device the person agreed to for it, and an SSH console needs no question of the tool', async (t) => {
+  const root = scratch(t);
+  saveSecret(root, 'DEV_PASS', 'hunter-super-secret');
+  const sent: string[] = [];
+  const consoles: Record<
+    string,
+    { transport: 'ssh' | 'telnet'; target: string }
+  > = {
+    t1: { transport: 'ssh', target: 'sw1.lan:22' },
+    t2: { transport: 'telnet', target: 'core.lan:23' },
+  };
+  const port: TerminalPort = {
+    async request(_session, action, args) {
+      if (action === 'send')
+        sent.push(String(args.session) + ':' + String(args.text));
+      return {
+        text: 'ok',
+        host: consoles[String(args.session)]?.target,
+        session: String(args.session),
+      };
+    },
+    target: (_conversation, session) => consoles[session],
+  };
+  const model = new ScriptedModel([
+    step('a', 'terminal_send', { session: 't1', text: '%DEV_PASS%' }),
+    step('b', 'terminal_send', { session: 't2', text: '%DEV_PASS%' }),
+    step('c', 'terminal_send', { session: 't2', text: 'show clock' }),
+    step('d', 'terminal_send', { session: 't2', text: '%DEV_PASS%' }),
+    step('e', 'terminal_send', { session: 't9', text: '%DEV_PASS%' }),
+    { message: { id: 'done', role: 'assistant', content: 'done' } },
+  ]);
+  const agreed = new Set<string>();
+  const asked: [string[], string][] = [];
+  const answers = [false, true];
+  const runtime = new AgentRuntime({
+    workspace: root,
+    home: root,
+    settings: trustFolder(defaultSettings(), root),
+    model,
+    askBeforeSecrets: true,
+    extraTools: terminalTools(port, {
+      secretHosts: {
+        agreed: (name, host) => agreed.has(name + '@' + host),
+        ask: async (names, host) => {
+          asked.push([[...names], host]);
+          const yes = answers.shift() ?? false;
+          if (yes) for (const name of names) agreed.add(name + '@' + host);
+          return yes;
+        },
+      },
+    }),
+    approve: async () => 'approve',
+  });
+  cleanup(t, () => runtime.close());
+  runtime.setMode('auto');
+  await runtime.harness.run('use the consoles');
+  // The SSH console took it with no question; the Telnet one asked, was refused (nothing typed), asked again after the line
+  // that names no secret, was agreed to, and then took it; a console that is not there is not the tool's to answer for
+  assert.deepEqual(asked, [
+    [['DEV_PASS'], 'core.lan:23'],
+    [['DEV_PASS'], 'core.lan:23'],
+  ]);
+  assert.deepEqual(sent, [
+    't1:hunter-super-secret',
+    't2:show clock',
+    't2:hunter-super-secret',
+    't9:hunter-super-secret',
+  ]);
+  const results = model.requests
+    .at(-1)!
+    .messages.filter((message) => message.role === 'tool')
+    .map((message) => String(message.content));
+  assert.match(
+    results[1]!,
+    /did not agree to use the saved password DEV_PASS on core\.lan:23; nothing was sent/,
+  );
+  assert.equal(
+    JSON.stringify(model.requests).includes('hunter-super-secret'),
+    false,
+  );
+});
+
+test('a host that asks where a saved password goes needs a port that tells which device a console is', () => {
+  assert.throws(
+    () =>
+      terminalTools(
+        { request: async () => ({ text: 'ok' }) },
+        {
+          secretHosts: { agreed: () => true, ask: async () => true },
+        },
+      ),
+    /tells which device a console is/,
+  );
+});

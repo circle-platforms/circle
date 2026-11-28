@@ -589,6 +589,8 @@ export class RemoteBot {
       resolve: (decision: BotApprovalDecision) => void;
     }
   >();
+  /** The questions still open that a request may ask again (BotApprovalOptions.key), by conversation and key: the answer to one is the answer to each. */
+  private openQuestions = new Map<string, Promise<BotApprovalDecision>>();
   private active = new Map<
     string,
     {
@@ -654,7 +656,8 @@ export class RemoteBot {
         status TEXT NOT NULL DEFAULT 'pending',
         decision TEXT,
         decided_at TEXT,
-        created_at TEXT NOT NULL
+        created_at TEXT NOT NULL,
+        blocking INTEGER NOT NULL DEFAULT 1
       );
       CREATE TABLE IF NOT EXISTS deliverable(
         owner TEXT NOT NULL,
@@ -708,6 +711,18 @@ export class RemoteBot {
     );
     if (!eventColumns.has('code')) {
       this.db.exec('ALTER TABLE event ADD COLUMN code TEXT');
+    }
+    const approvalColumns = new Set(
+      (
+        this.db.prepare('PRAGMA table_info(approval)').all() as Array<{
+          name: string;
+        }>
+      ).map((col) => col.name),
+    );
+    if (!approvalColumns.has('blocking')) {
+      this.db.exec(
+        'ALTER TABLE approval ADD COLUMN blocking INTEGER NOT NULL DEFAULT 1',
+      );
     }
     const deliverableColumns = new Set(
       (
@@ -2092,10 +2107,11 @@ export class RemoteBot {
       ) {
         continue;
       }
+      // A question the turn did not wait for does not hold the queue
       if (
         this.db
           .prepare(
-            "SELECT 1 FROM approval WHERE conversation=? AND status='pending'",
+            "SELECT 1 FROM approval WHERE conversation=? AND status='pending' AND blocking=1",
           )
           .get(conv)
       ) {
@@ -2251,6 +2267,7 @@ export class RemoteBot {
     let tail = '';
     let modelInvoked = false;
     let refusedOnce = false;
+    let componentsOnce = false;
     running.done = Promise.all([
       mkdir(memberHome, { recursive: true, mode: 0o700 }),
       (async () => {
@@ -2361,7 +2378,12 @@ export class RemoteBot {
               route,
             );
           },
-          requestApproval: (toolName, summary, payload) => {
+          requestApproval: (toolName, summary, payload, options) => {
+            // The same question, still open in this conversation, is not asked twice: this request waits on the same answer
+            const open = options?.key
+              ? this.openQuestions.get(conversation + '\n' + options.key)
+              : undefined;
+            if (open) return open;
             const approvalId = randomUUID();
             const createdAt = new Date().toISOString();
             const argsPreview = maskKey(
@@ -2372,7 +2394,7 @@ export class RemoteBot {
             this.tx(() => {
               this.db
                 .prepare(
-                  'INSERT INTO approval(id,conversation,request,tool_name,summary,payload,status,created_at) VALUES(?,?,?,?,?,?,?,?)',
+                  'INSERT INTO approval(id,conversation,request,tool_name,summary,payload,status,created_at,blocking) VALUES(?,?,?,?,?,?,?,?,?)',
                 )
                 .run(
                   approvalId,
@@ -2383,6 +2405,7 @@ export class RemoteBot {
                   argsPreview,
                   'pending',
                   createdAt,
+                  options?.blocking === false ? 0 : 1,
                 );
               const noticeReq = this.nextNoticeRequestKey(
                 conversation,
@@ -2400,29 +2423,41 @@ export class RemoteBot {
                 'approval_required',
               );
             });
-            return new Promise<BotApprovalDecision>((resolve, reject) => {
-              const onAbort = () => {
-                this.pendingApprovals.delete(approvalId);
-                this.db
-                  .prepare(
-                    "UPDATE approval SET status='rejected',decision='reject',decided_at=? WHERE id=? AND status='pending'",
-                  )
-                  .run(new Date().toISOString(), approvalId);
-                reject(signal.reason ?? new Error('aborted'));
+            const decided = new Promise<BotApprovalDecision>(
+              (resolve, reject) => {
+                const onAbort = () => {
+                  this.pendingApprovals.delete(approvalId);
+                  this.db
+                    .prepare(
+                      "UPDATE approval SET status='rejected',decision='reject',decided_at=? WHERE id=? AND status='pending'",
+                    )
+                    .run(new Date().toISOString(), approvalId);
+                  reject(signal.reason ?? new Error('aborted'));
+                };
+                if (signal.aborted) {
+                  onAbort();
+                  return;
+                }
+                signal.addEventListener('abort', onAbort, { once: true });
+                this.pendingApprovals.set(approvalId, {
+                  conversation,
+                  resolve: (decision) => {
+                    signal.removeEventListener('abort', onAbort);
+                    resolve(decision);
+                  },
+                });
+              },
+            );
+            if (options?.key) {
+              const key = conversation + '\n' + options.key;
+              this.openQuestions.set(key, decided);
+              const closed = () => {
+                if (this.openQuestions.get(key) === decided)
+                  this.openQuestions.delete(key);
               };
-              if (signal.aborted) {
-                onAbort();
-                return;
-              }
-              signal.addEventListener('abort', onAbort, { once: true });
-              this.pendingApprovals.set(approvalId, {
-                conversation,
-                resolve: (decision) => {
-                  signal.removeEventListener('abort', onAbort);
-                  resolve(decision);
-                },
-              });
-            });
+              decided.then(closed, closed);
+            }
+            return decided;
           },
           recordDeliverables: (deliverables) => {
             this.deliver(owner, conversation, request, route, deliverables);
@@ -2449,6 +2484,23 @@ export class RemoteBot {
               undefined,
               undefined,
               'commands_unavailable',
+            );
+          },
+          // The member is told, once for the request, that the tools of the Hub's components are out of this request: its list of
+          // them could not be read. Nothing he did is wrong, and the same request sent again later may find them
+          componentsUnavailable: () => {
+            if (componentsOnce) return;
+            componentsOnce = true;
+            this.append(
+              conversation,
+              this.nextNoticeRequestKey(conversation, `${request}:components`),
+              'notice',
+              "the tools of the Hub's components are not available for this request; sending the request again later may bring them back",
+              route,
+              [],
+              undefined,
+              undefined,
+              'hub_components_unavailable',
             );
           },
           secrets: this.memberSecrets.viewFor(owner),
@@ -2701,10 +2753,11 @@ export class RemoteBot {
               !HOST_STEPS.includes(running.activeStep)),
           firstMs: this.progressFirstMs,
           everyMs: this.progressEveryMs,
+          // Only what the request waits for: a question it goes on without is not why it is quiet
           waitingForHim:
             this.db
               .prepare(
-                "SELECT 1 FROM approval WHERE conversation=? AND status='pending'",
+                "SELECT 1 FROM approval WHERE conversation=? AND status='pending' AND blocking=1",
               )
               .get(conversation) !== undefined,
           untaken:

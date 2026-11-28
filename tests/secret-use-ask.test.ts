@@ -77,6 +77,17 @@ function tools(ran: Ran[]): Record<string, Tool> {
     }),
     // Types into a device console: the one place a saved secret goes in without a question of its own
     console: make('console', { effect: 'write', deviceConsole: true }),
+    // The same, and it says which argument it types: a secret named in another one goes elsewhere (the host it connects to)
+    typing: make('typing', {
+      effect: 'write',
+      deviceConsole: true,
+      consoleInput: ['text'],
+      parameters: {
+        type: 'object',
+        properties: { text: { type: 'string' }, host: { type: 'string' } },
+        required: ['text'],
+      },
+    }),
   };
 }
 
@@ -313,6 +324,33 @@ test('a device console is asked about nothing beyond what it asks: the secret go
   await auto.runtime.harness.run('type it');
   assert.deepEqual(auto.cards, []);
   assert.deepEqual(auto.ran, [{ tool: 'console', text: VALUE }]);
+});
+
+test('a device console that says what it types asks about a secret named in any other argument, as every other call does', async (t) => {
+  const s = scene(
+    t,
+    [
+      calls('a', ['typing', { text: '%JUMP_PW%' }]),
+      calls('b', [
+        'typing',
+        { text: 'login', host: '%JUMP_PW%.devices.example' },
+      ]),
+      calls('c', ['typing', { text: '${OTHER_PW}', host: 'sw1.lan' }]),
+      says('done'),
+    ],
+    { answers: ['reject'] },
+  );
+  await s.runtime.harness.run('log in');
+  // What it types asks nothing here; the host it would reach with the password in its name asks, and what he refuses does not run
+  assert.deepEqual(
+    s.cards.map((card) => [card.name, card.secrets_used]),
+    [['typing', ['JUMP_PW']]],
+  );
+  assert.deepEqual(s.ran, [
+    { tool: 'typing', text: VALUE },
+    { tool: 'typing', text: 'another-value-of-his' },
+  ]);
+  assert.equal(JSON.stringify(s.cards).includes(VALUE), false);
 });
 
 test('in his own Circle, which does not set the option, nothing changes: a secret goes in wherever a tool names one, with no card in automatic mode', async (t) => {

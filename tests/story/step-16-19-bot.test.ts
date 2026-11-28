@@ -2360,6 +2360,13 @@ test(
       /不同意|拒绝/,
       'the question offers him no way to say no: ' + asked.text,
     );
+    // What the bot asks is said in Chinese; the command and what the model said of it are its own words, as they came
+    assert.match(
+      asked.text,
+      /运行命令 echo ran > ran\.txt \(write a marker\)/,
+      'the fixed words of the question are not in Chinese: ' + asked.text,
+    );
+    assert.doesNotMatch(asked.text, /\brun echo\b/);
     assert.equal(
       commandRan(scene),
       false,

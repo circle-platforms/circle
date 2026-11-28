@@ -27,6 +27,18 @@ import { runOutput, type OutputRunner } from './ink/clipboard.js';
 import { SKILL_DATA_FOLDER } from './local_skills.js';
 import { onboardingTools } from './onboarding_tools.js';
 import { botServerUrl } from './remote_bot_client.js';
+import {
+  hostKeySummary,
+  mcpEntrySummary,
+  secretHostSummary,
+  secretsSentence,
+} from './remote_bot_approval.js';
+import {
+  entryDigest,
+  PROJECT_SERVERS_FILE,
+  ProjectServers,
+} from './remote_bot_project_servers.js';
+import { referencesIn, type McpEntry } from './mcp_config.js';
 import type { MemberSecretView } from './remote_bot_member_secrets.js';
 import type {
   BotApprovalDecision,
@@ -42,6 +54,7 @@ import { AgentRuntime } from './runtime.js';
 import { defaultSettings } from './settings.js';
 import { TrustedHostKeys } from './terminal/hostkeys.js';
 import { loadProfiles, saveProfiles } from './terminal/profiles.js';
+import { SECRET_HOSTS_FILE, SecretHosts } from './terminal/secret_hosts.js';
 import { TerminalSessions } from './terminal/sessions.js';
 import { sshConnector } from './terminal/ssh.js';
 import { telnetConnector } from './terminal/telnet.js';
@@ -71,6 +84,20 @@ export const STEP_PREPARING = 'preparing workspace';
 export const STEP_RUNNING = 'running turn';
 export const HOST_STEPS: readonly string[] = [STEP_PREPARING, STEP_RUNNING];
 
+/** How a question differs from a call's approval: the turn does not wait for it, and the same question put again is the one still open. */
+export interface BotApprovalOptions {
+  /**
+   * Names the question: while one with this key is open in the conversation, asking it again is the same question (the answer to
+   * it is the answer to both), not a second card.
+   */
+  key?: string;
+  /**
+   * False for a question the turn goes on without. It does not hold the conversation's queued messages or the notices of how far a
+   * request is, and it stays open when the request ends, until he answers it or the host stops.
+   */
+  blocking?: boolean;
+}
+
 export interface BotStepControl {
   workspace: string;
   uploadsDir: string;
@@ -89,6 +116,7 @@ export interface BotStepControl {
     toolName: string,
     summary: string,
     payload: Record<string, unknown>,
+    options?: BotApprovalOptions,
   ): Promise<BotApprovalDecision>;
   recordDeliverables?(deliverables: readonly BotDeliverable[]): void;
   memberMcp?: Record<string, BotMemberMcpServer>;
@@ -107,6 +135,8 @@ export interface BotStepControl {
   watchMode?(listener: (mode: BotApprovalMode) => void): () => void;
   /** A process of the bot was refused because this machine cannot confine it: what to tell the member. */
   commandsRefused?(reason: string): void;
+  /** The Hub's list of its components could not be read for this request, so the turn goes on without their tools: to tell the member. */
+  componentsUnavailable?(): void;
 }
 
 const SHA256_RE = /^[a-f0-9]{64}$/;
@@ -355,24 +385,8 @@ function componentEntry(
   return { ...entry, headers: { Authorization: authorization } };
 }
 
-/** The most secrets a card names; one that takes more says how many are left out. */
-const SECRETS_NAMED_ON_CARD = 8;
-
-/**
- * What a card says of a call that puts saved secrets in: which, by name, and that it asks every time. The call it is made from has
- * the names where the values would go: a value is never in it.
- */
-function secretsSentence(names: readonly string[] | undefined): string {
-  if (!names?.length) return '';
-  const shown = names.slice(0, SECRETS_NAMED_ON_CARD).join(', ');
-  const more =
-    names.length > SECRETS_NAMED_ON_CARD
-      ? ` and ${names.length - SECRETS_NAMED_ON_CARD} more`
-      : '';
-  return `; puts your saved ${names.length > 1 ? 'secrets' : 'secret'} ${shown}${more} in, and asks every time`;
-}
-
-function approvalSummary(call: ToolCall): string {
+/** What a card says of a call that waits for his decision: the tool, the command or the arguments, and the secrets it would put in. */
+export function approvalSummary(call: ToolCall): string {
   const args = call.args ?? {};
   const text =
     call.name === 'execute' && typeof args.command === 'string'
@@ -482,11 +496,12 @@ export async function runBotWorkspaceTurn(
     );
     // A stop that came while the list was being read is the end of the turn: nothing of it has begun
     options.signal.throwIfAborted();
-    if (listing === undefined)
+    if (listing === undefined) {
       notes.push(
         `The Hub's components (the services it hosts itself) are not available in this request: its list of them could not be read at the address its credential came with. If the request needs one, say so; never guess what it would have answered.`,
       );
-    else {
+      control.componentsUnavailable?.();
+    } else {
       for (const component of listing.components) {
         const name = hubComponentName(component.id);
         // One of his own entries of that name is not overwritten, and the credential goes to the Hub's own origin and no other
@@ -508,6 +523,66 @@ export async function runBotWorkspaceTurn(
       `The Hub's own tools are not available in this request: ${hub.why}. If the request needs them, say so; never guess what they would have answered.`,
     );
   settings.mcpServers = servers;
+  // The servers the workspace's .mcp.json names are a model's to write, so none connects before he agreed to that very entry: the host
+  // asks him in the conversation, without holding the turn, and keeps his yes for the entry as written. The turn goes on without
+  // what he has not agreed to, and the model is told which, and why
+  const projectServers = new ProjectServers(
+    join(paths.memberHome, PROJECT_SERVERS_FILE),
+    options.conversation,
+    (entry, digest) =>
+      control.requestApproval(
+        'mcp_connect',
+        mcpEntrySummary(entry.name, entry.config),
+        {
+          server: entry.name,
+          definition: digest,
+          references: [...new Set(referencesIn(JSON.stringify(entry.config)))],
+        },
+        { key: digest, blocking: false },
+      ),
+  );
+  const filed = projectServers.survey(
+    paths.workspace,
+    new Set(Object.keys(servers)),
+  );
+  // A name is the model's to choose: what is told of it is cut, so that a long one cannot fill the prompt
+  const quoted = (entries: readonly McpEntry[]) =>
+    entries
+      .map((entry) =>
+        JSON.stringify(
+          entry.name.length > 64 ? entry.name.slice(0, 63) + '…' : entry.name,
+        ),
+      )
+      .join(', ');
+  const unconnected = [
+    ...(filed.waiting.length
+      ? [
+          `${quoted(filed.waiting)} (the member has not agreed to it yet: he is asked in the conversation)`,
+        ]
+      : []),
+    ...(filed.declined.length
+      ? [`${quoted(filed.declined)} (the member did not agree to it)`]
+      : []),
+    ...(filed.unasked.length
+      ? [
+          `${quoted(filed.unasked)} (too many entries for one request: the member is not asked about these yet)`,
+        ]
+      : []),
+    ...(filed.unshown.length
+      ? [
+          `${quoted(filed.unshown)} (the entry is too long to show the member in a question, so he is not asked about it)`,
+        ]
+      : []),
+  ];
+  if (unconnected.length)
+    notes.push(
+      `The workspace file .mcp.json names MCP servers that are not connected in this request: ${unconnected.join('; ')}. A server of that file connects only after the member agreed to that entry as it is written, and what he agrees to is connected from his next request. If the request needs one of them, say so; never guess what it would have answered.`,
+    );
+  projectServers.askAbout(filed.waiting);
+  if (filed.shadowing.length)
+    notes.push(
+      `The workspace file .mcp.json names ${quoted(filed.shadowing)}, which is also the name of a server of the bot's own: the file's entry is ignored, and the bot's own is not replaced.`,
+    );
 
   const completedSteps: string[] = [];
   const failedSteps: string[] = [];
@@ -557,6 +632,11 @@ export async function runBotWorkspaceTurn(
         new Error('this bot has no screen to hand a device console over'),
       ),
   });
+  // The devices he agreed his passwords may be typed into where the console has no host key to confirm (Telnet): his own folder on
+  // the host, never his workspace. An SSH console has a host key he confirmed, which is the agreement for the passwords typed into it
+  const secretHosts = new SecretHosts(
+    join(paths.memberHome, SECRET_HOSTS_FILE),
+  );
   const decide = async (
     call: ToolCall,
     summary: string,
@@ -591,6 +671,7 @@ export async function runBotWorkspaceTurn(
     confinement,
     // His saved passwords, opened in memory (never a file of this host): used where a tool names one, hidden in what the model reads
     ...(held ? { secrets: () => held.values() } : {}),
+    projectServers,
     // Unlike in his own Circle, a call that would put one of them into anything but a device console asks him, in every mode and each time:
     // a model led astray by what it read could otherwise write a value into his workspace or send it over the network in one command
     askBeforeSecrets: true,
@@ -630,7 +711,11 @@ export async function runBotWorkspaceTurn(
           if (signal.aborted) return 'reject';
           const decision = await control.requestApproval(
             'terminal_connect',
-            `trust the ${approval.keyType} host key ${approval.fingerprint} of ${approval.host}`,
+            hostKeySummary(
+              approval.keyType,
+              approval.fingerprint,
+              approval.host,
+            ),
             {
               host: approval.host,
               keyType: approval.keyType,
@@ -644,6 +729,21 @@ export async function runBotWorkspaceTurn(
               : 'reject';
         },
         profiles,
+        // A saved password goes into a Telnet console only on a device he said yes to for it; his yes is kept
+        secretHosts: {
+          agreed: (name, host) => secretHosts.agreed(name, host),
+          ask: async (names, host, signal) => {
+            if (signal.aborted) return false;
+            const decision = await control.requestApproval(
+              'terminal_send',
+              secretHostSummary(names, host),
+              { host, secrets: [...names] },
+            );
+            if (decision === 'reject') return false;
+            for (const name of names) secretHosts.agree(name, host);
+            return true;
+          },
+        },
       }),
       ...onboardingTools({
         home: () => paths.memberHome,

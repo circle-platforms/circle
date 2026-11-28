@@ -29,6 +29,7 @@ import {
   expandVariables,
   redactSecrets,
   secretRedactor,
+  secretsNamedOutside,
   written,
   type Redactor,
 } from './secrets.js';
@@ -161,10 +162,11 @@ export interface HarnessOptions {
   /** The saved secrets, read for each call: variables whose values the model never sees. */
   secrets?: () => Record<string, string>;
   /**
-   * Set by the bot host (circle remote-bot): a call that would put a saved secret's value into anything but a device console
-   * (a command, a script's arguments or standard input, a tool's arguments) always asks a person, in every approval mode and
-   * each time, and no rule, setting, hook or earlier answer answers for it. A device console is not asked about beyond what it
-   * asks. Unset, as in a person's own Circle, a secret goes in wherever a tool names one.
+   * Set by the bot host (circle remote-bot): a call that would put a saved secret's value into anything but what a device console
+   * types (a command, a script's arguments or standard input, a tool's arguments, a console tool's other arguments) always asks a
+   * person, in every approval mode and each time, and no rule, setting, hook or earlier answer answers for it. What a device console
+   * types is not asked about here: the tool answers for the device. Unset, as in a person's own Circle, a secret goes in wherever a
+   * tool names one.
    */
   askBeforeSecrets?: boolean;
   /**
@@ -2156,12 +2158,15 @@ export class Harness {
         const usedSecrets = [...used].filter((name) =>
           Object.hasOwn(secrets, name),
         );
-        // What asks, where the host asks about secrets, is a call that takes any, a device console aside. A tool that expands
-        // secrets itself (it has no values put in for it above) says which its call takes
-        const asking =
-          this.options.askBeforeSecrets === true && tool.deviceConsole !== true;
+        // What asks, where the host asks about secrets, is a call that takes any, what a device console types aside: the tool
+        // answers for the device that goes to. A secret named in another argument of it goes elsewhere and asks. A tool that
+        // expands secrets itself (it has no values put in for it above) says which its call takes
+        const asking = this.options.askBeforeSecrets === true;
+        const console = tool.deviceConsole === true;
         const saved =
-          asking && tool.secretsUsed ? this.options.secrets?.() : undefined;
+          asking && !console && tool.secretsUsed
+            ? this.options.secrets?.()
+            : undefined;
         const named =
           saved === undefined
             ? []
@@ -2169,7 +2174,14 @@ export class Harness {
                 raw,
                 Object.keys(saved).filter((name) => saved[name]!.length > 0),
               );
-        const putIn = [...new Set([...usedSecrets, ...named])];
+        const elsewhere = console
+          ? secretsNamedOutside(
+              raw,
+              tool.consoleInput ?? Object.keys(raw),
+              usedSecrets,
+            )
+          : usedSecrets;
+        const putIn = [...new Set([...elsewhere, ...named])];
         const secretsAsk = asking && putIn.length > 0;
         // What this call does, which can be more than what the tool does: a read that sends
         // a local file or a secret's value elsewhere asks, and read-only mode refuses it
