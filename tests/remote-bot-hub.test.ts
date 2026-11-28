@@ -737,3 +737,251 @@ test('a model that never answers does not hold the limit forever: a stop ends it
     label: 'idle again',
   });
 });
+
+// ---- the Hub renews the credential of a member while a request of his is queued or running ---------------------------------------
+
+test('working names the members who have a request queued or running, and one a restart cut off only once it is under way again', async (t) => {
+  const home = scratch(t, 'hub-working-');
+  const stuck = gate();
+  cleanup(t, () => stuck.open());
+  const first = new RemoteBot(home, async (_h, _c, _m, signal) => {
+    await stuck.wait(signal);
+    signal.throwIfAborted();
+    return 'unreachable';
+  });
+  const run1 = runner(first);
+  const conversations: Record<string, string> = {};
+  for (const owner of ['alice', 'bob']) {
+    conversations[owner] = discover(run1, owner).current;
+    assert.deepEqual(
+      first.working().includes(owner),
+      false,
+      'a member with no request is not named',
+    );
+  }
+  run1('alice', {
+    action: 'send',
+    conversation: conversations.alice,
+    request: randomUUID(),
+    text: 'compile for alice',
+  });
+  run1('bob', {
+    action: 'send',
+    conversation: conversations.bob,
+    request: randomUUID(),
+    text: 'compile for bob',
+  });
+  assert.deepEqual(first.working(), ['alice', 'bob']);
+  await first.close();
+
+  // The host starts again under a limit of one run. What it cut off waits for a call of each member, which brings his
+  // credential: it has none to renew until then
+  const release = gate();
+  cleanup(t, () => release.open());
+  const second = new RemoteBot(
+    home,
+    async (_h, _c, _m, signal) => {
+      await release.wait(signal);
+      return 'done';
+    },
+    { maxConcurrentRuns: 1, workspaceRuntime: true },
+  );
+  cleanup(t, () => second.close());
+  second.configure(config, 1, true);
+  assert.deepEqual(second.working(), []);
+  const hub = { url: 'http://127.0.0.1:1/mcp', token: 'cbd_member' };
+  second.noteContext('alice', { hub });
+  assert.deepEqual(second.working(), ['alice'], 'alice runs');
+  second.noteContext('bob', { hub });
+  assert.deepEqual(
+    second.working(),
+    ['alice', 'bob'],
+    'bob waits for a place under the limit: his request is queued',
+  );
+  // A message sent while the limit is reached waits in the queue, and its member is named too
+  const run2 = runner(second);
+  const carol = discover(run2, 'carol').current;
+  run2('carol', {
+    action: 'send',
+    conversation: carol,
+    request: randomUUID(),
+    text: 'compile for carol',
+  });
+  assert.deepEqual(second.working(), ['alice', 'bob', 'carol']);
+  // When they are all done, nobody is
+  release.open();
+  await until(() => second.working().length === 0, {
+    label: 'the requests to end',
+  });
+});
+
+test('a renewal takes the place of the credential he brought, for the address it came with, while a request of his is queued or running', async (t) => {
+  const midway = gate();
+  cleanup(t, () => midway.open());
+  const seen: { token: string; started: unknown }[] = [];
+  const home = scratch(t, 'hub-renew-');
+  const bot = new RemoteBot(
+    home,
+    async (_h, _c, messages, signal, _t, _test, control) => {
+      seen.push({ token: control!.hubToken!(), started: { ...control!.hub } });
+      if (messages.at(-1)!.content === 'long') await midway.wait(signal);
+      seen.push({ token: control!.hubToken!(), started: { ...control!.hub } });
+      return 'done';
+    },
+    { maxConcurrentRuns: 1 },
+  );
+  cleanup(t, () => bot.close());
+  const run = runner(bot);
+  const { current } = discover(run, 'alice');
+  const address = { url: 'http://127.0.0.1:1/mcp' };
+  const send = (text: string, context?: Parameters<RemoteBot['run']>[6]) =>
+    bot.run(
+      'alice',
+      { action: 'send', conversation: current, request: randomUUID(), text },
+      config,
+      undefined,
+      false,
+      1,
+      context,
+    );
+  assert.equal(bot.renew('alice', 'cbd_early'), false, 'nothing runs yet');
+  send('long', { hub: { ...address, token: 'cbd_one' } });
+  await until(() => seen.length === 1, { label: 'the request to run' });
+  // The second message waits behind the first: it is queued, and his credential is renewed for it too
+  send('short');
+  assert.equal(
+    bot.renew('bob', 'cbd_other'),
+    false,
+    'a member with no request has no credential renewed',
+  );
+  assert.equal(bot.renew('alice', 'cbd_two'), true);
+  assert.equal(
+    bot.db.prepare('SELECT count(*) AS n FROM bot WHERE owner=?').get('bob')!.n,
+    0,
+    'a renewal for one who never was here makes nothing of him',
+  );
+  midway.open();
+  await until(() => seen.length === 4, { label: 'both requests to run' });
+  assert.deepEqual(
+    seen.map((one) => one.token),
+    ['cbd_one', 'cbd_two', 'cbd_two', 'cbd_two'],
+    'the request that ran goes on with the new one, and the one that waited starts with it',
+  );
+  // What a request started with stays what it started with: the address, and the credential it was given then
+  assert.deepEqual(seen[0]!.started, { ...address, token: 'cbd_one' });
+  assert.deepEqual(seen[1]!.started, { ...address, token: 'cbd_one' });
+  assert.deepEqual(seen[2]!.started, { ...address, token: 'cbd_two' });
+  await until(() => bot.working().length === 0, {
+    label: 'the requests to end',
+  });
+  assert.equal(
+    bot.renew('alice', 'cbd_late'),
+    false,
+    'his chain ends with his request',
+  );
+});
+
+test('a renewal is taken only for the address his last call brought, and one that credential may not go to, or none, is not', async (t) => {
+  const midway = gate();
+  cleanup(t, () => midway.open());
+  const home = scratch(t, 'hub-renew-refused-');
+  const seen: string[] = [];
+  const bot = new RemoteBot(
+    home,
+    async (_h, _c, _m, signal, _t, _test, control) => {
+      seen.push(control!.hubToken?.() ?? 'no credential');
+      await midway.wait(signal);
+      seen.push(control!.hubToken?.() ?? 'no credential');
+      return 'done';
+    },
+  );
+  cleanup(t, () => bot.close());
+  const run = runner(bot);
+  const send = (owner: string, context?: Parameters<RemoteBot['run']>[6]) =>
+    bot.run(
+      owner,
+      {
+        action: 'send',
+        conversation: discover(run, owner).current,
+        request: randomUUID(),
+        text: 'compile',
+      },
+      config,
+      undefined,
+      false,
+      1,
+      context,
+    );
+  send('nothing');
+  send('no-address', { hub: { token: 'cbd_a' } });
+  send('plain-http', { hub: { url: 'http://192.0.2.7/mcp', token: 'cbd_b' } });
+  send('user-info', {
+    hub: { url: 'https://user:secret@192.0.2.7/mcp', token: 'cbd_c' },
+  });
+  send('sound', { hub: { url: 'http://127.0.0.1:1/mcp', token: 'cbd_d' } });
+  await until(() => seen.length === 5, { label: 'the requests to run' });
+  assert.deepEqual(bot.working().sort(), [
+    'no-address',
+    'nothing',
+    'plain-http',
+    'sound',
+    'user-info',
+  ]);
+  for (const owner of ['nothing', 'no-address', 'plain-http', 'user-info'])
+    assert.equal(bot.renew(owner, 'cbd_new'), false, owner);
+  assert.equal(bot.renew('sound', 'cbd_new'), true);
+  midway.open();
+  await until(() => seen.length === 10, { label: 'the requests to go on' });
+  assert.deepEqual(
+    seen.slice(5).sort(),
+    ['cbd_a', 'cbd_b', 'cbd_c', 'cbd_new', 'no credential'],
+    'only the one that was taken has the new credential',
+  );
+});
+
+test('a call of his at another address does not move a request that runs, and no credential of his goes to an address it did not come with', async (t) => {
+  const midway = gate();
+  cleanup(t, () => midway.open());
+  const home = scratch(t, 'hub-renew-moved-');
+  const seen: string[] = [];
+  const bot = new RemoteBot(
+    home,
+    async (_h, _c, _m, signal, _t, _test, control) => {
+      seen.push(control!.hubToken!());
+      await midway.wait(signal);
+      seen.push(control!.hubToken!());
+      return 'done';
+    },
+  );
+  cleanup(t, () => bot.close());
+  const run = runner(bot);
+  const { current } = discover(run, 'alice');
+  bot.run(
+    'alice',
+    {
+      action: 'send',
+      conversation: current,
+      request: randomUUID(),
+      text: 'compile',
+    },
+    config,
+    undefined,
+    false,
+    1,
+    { hub: { url: 'http://127.0.0.1:1/mcp', token: 'cbd_a1' } },
+  );
+  await until(() => seen.length === 1, { label: 'the request to run' });
+  assert.equal(bot.renew('alice', 'cbd_a2'), true);
+  // His next call comes by another address of the Hub, as one from his chat platform may: the renewals that follow are for it
+  bot.noteContext('alice', {
+    hub: { url: 'http://127.0.0.1:2/mcp', token: 'cbd_b1' },
+  });
+  assert.equal(bot.renew('alice', 'cbd_b2'), true);
+  midway.open();
+  await until(() => seen.length === 2, { label: 'the request to go on' });
+  assert.deepEqual(
+    seen,
+    ['cbd_a1', 'cbd_a2'],
+    'it has the latest it was given for its own address, and nothing that came with the other',
+  );
+});

@@ -49,7 +49,10 @@ export interface BotMemberMcpServer {
 export interface BotHubAccess {
   /** The Hub's MCP endpoint. Without it the credential is never sent anywhere. */
   url?: string;
-  /** The delegated credential; it expires, and the Hub gives a new one with each call of the member. */
+  /**
+   * The delegated credential. It expires: the Hub gives a new one with each call of the member, and renews it, with no call
+   * of his, while a request of his is queued or running (the host keeps the address; a renewal brings the token alone).
+   */
   token: string;
   /** The SHA-256 of the Hub's own certificate, when the Hub serves HTTPS with one. */
   certificateSha256?: string;

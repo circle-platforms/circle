@@ -17,6 +17,7 @@ import {
   stepLabel,
 } from '../src/remote_bot_runtime.js';
 import { ScriptedModel } from '../src/testing.js';
+import { mcpStub } from './mcp-stub.js';
 import { emptyUsage } from '../src/types.js';
 import { cleanup, cleanupServer, scratch, until } from './helpers.js';
 
@@ -829,4 +830,110 @@ test('the bot goes on from the conversation, and has the tools of his own Circle
     'execute',
   ])
     assert.ok(names.includes(name), name + ' is offered');
+});
+
+test('a request that runs on past the credential it started with goes on as the member with the one the Hub renewed, and nothing of it is written', async (t) => {
+  const hub = await stubHub(t);
+  const turn = bot(t, [
+    calls('a', ['mcp__Hub__read_plm', {}]),
+    calls('b', ['mcp__Hub__slow', {}]),
+    calls('c', ['mcp__Hub__read_plm', {}]),
+    says('compiled'),
+  ]);
+  const context = { hub: { url: hub.url, token: 'cbd_first' } };
+  turn.send('alice', 'compile', context);
+  await until(() => hub.reached.slow, {
+    timeout: 20_000,
+    label: 'the slow step of the Hub to be under way',
+  });
+  // The member is away and the Hub renews his credential, twice, while the step is under way: no frame of his comes
+  const renewed = 'cbd_' + randomUUID().replaceAll('-', '');
+  assert.equal(
+    turn.host.renew('alice', 'cbd_' + randomUUID().replaceAll('-', '')),
+    true,
+  );
+  assert.equal(turn.host.renew('alice', renewed), true);
+  hub.release();
+  await turn.answered('alice', 'compiled');
+  const calls3 = hub.shown.filter((row) => row.method === 'tools/call');
+  assert.deepEqual(
+    calls3.map((row) => row.authorization),
+    ['Bearer cbd_first', 'Bearer cbd_first', 'Bearer ' + renewed],
+    'the call made after the renewal is the first that carries it; one that was under way keeps what it was sent with',
+  );
+  assert.match(
+    JSON.stringify(turn.model.requests.at(-1)!.messages),
+    new RegExp('answered for Bearer ' + renewed),
+    'the Hub answered it as the member the renewed credential stands for',
+  );
+  // Nothing the host wrote holds a credential, the renewed one included
+  turn.host.db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+  const holding: string[] = [];
+  const walk = (dir: string) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const path = join(dir, entry.name);
+      if (entry.isDirectory()) walk(path);
+      else if (entry.isFile()) {
+        const bytes = readFileSync(path);
+        if (bytes.includes(renewed) || bytes.includes('cbd_first'))
+          holding.push(path);
+      }
+    }
+  };
+  walk(turn.home);
+  assert.deepEqual(holding, []);
+});
+
+test('a call of his that brings a new credential for the address a request runs at reaches that request too, as a renewal does', async (t) => {
+  // The Hub takes only the credential of the moment: the one this request started with ran out while a call of the Hub was held
+  let accepted = 'cbd_first';
+  let held!: () => void;
+  const resume = new Promise<void>((resolve) => (held = resolve));
+  cleanup(t, () => held());
+  const stub = await mcpStub(t, {
+    tools: [
+      {
+        name: 'read_plm',
+        inputSchema: { type: 'object', properties: {} },
+        annotations: { readOnlyHint: true },
+      },
+    ],
+    refuse: (request) =>
+      request.headers.authorization === 'Bearer ' + accepted
+        ? undefined
+        : { status: 401, body: '{"error":"unauthorized"}' },
+    hold: (request) =>
+      request.message?.method === 'tools/call' && stubCalls() === 2
+        ? resume
+        : undefined,
+  });
+  const stubCalls = () => stub.calls().length;
+  const turn = bot(t, [
+    calls('a', ['mcp__Hub__read_plm', {}]),
+    calls('b', ['mcp__Hub__read_plm', {}]),
+    calls('c', ['mcp__Hub__read_plm', {}]),
+    says('compiled'),
+  ]);
+  turn.send('alice', 'compile', { hub: { url: stub.url, token: 'cbd_first' } });
+  await until(() => stubCalls() === 2, {
+    timeout: 20_000,
+    label: 'the second call of the Hub to be held',
+  });
+  accepted = 'cbd_second';
+  // He opens his window on a computer: the Hub gives the host the credential it has now, for the address the request runs at
+  turn.host.run(
+    'alice',
+    { action: 'queue_status' },
+    undefined,
+    undefined,
+    false,
+    undefined,
+    { hub: { url: stub.url, token: 'cbd_second' } },
+  );
+  held();
+  await turn.answered('alice', 'compiled');
+  assert.deepEqual(
+    stub.calls().map((request) => request.headers.authorization),
+    ['Bearer cbd_first', 'Bearer cbd_first', 'Bearer cbd_second'],
+  );
 });
