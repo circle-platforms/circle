@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { test } from 'node:test';
+import { Sandbox } from '../src/sandbox.js';
+import { scratch } from './helpers.js';
 
 test('Windows cancellation waits for the original tree termination after shell close and escalation', () => {
   // Isolate builtin mocks and platform changes from the other test workers.
@@ -53,4 +57,62 @@ test('Windows cancellation waits for the original tree termination after shell c
       },
     ),
   );
+});
+
+test('a confined sandbox keeps every path a tool names inside its workspace and the folders Circle writes its own output in', (t) => {
+  const root = scratch(t, 'circle-confined-');
+  const workspace = join(root, 'mine');
+  const other = join(root, 'theirs');
+  const output = join(root, 'output');
+  for (const folder of [workspace, other, output]) mkdirSync(folder);
+  writeFileSync(join(other, 'secret.txt'), 'not yours');
+  // A file link needs a privilege on Windows; a folder link there is a junction
+  const links = ['folder/secret.txt'];
+  symlinkSync(
+    other,
+    join(workspace, 'folder'),
+    process.platform === 'win32' ? 'junction' : 'dir',
+  );
+  if (process.platform !== 'win32') {
+    symlinkSync(join(other, 'secret.txt'), join(workspace, 'link.txt'));
+    links.push('link.txt');
+  }
+
+  const open = new Sandbox(workspace, output);
+  assert.equal(
+    open.resolvePath(join(other, 'secret.txt')).endsWith('secret.txt'),
+    true,
+  );
+
+  const sandbox = new Sandbox(workspace, output);
+  sandbox.confined = true;
+  assert.equal(
+    sandbox.resolvePath('notes.txt'),
+    join(sandbox.workspace, 'notes.txt'),
+  );
+  assert.equal(
+    sandbox.resolvePath(join(workspace, 'deep', 'notes.txt')),
+    join(sandbox.workspace, 'deep', 'notes.txt'),
+  );
+  // Circle's own output folders are where its own tools keep what they made
+  assert.doesNotThrow(() => sandbox.resolvePath('large_tool_results/a.txt'));
+  for (const refused of [
+    join(other, 'secret.txt'),
+    other,
+    '/etc/hosts',
+    '~/.circle',
+    // a link inside the workspace does not lead out of it
+    ...links,
+  ])
+    assert.throws(
+      () => sandbox.resolvePath(refused),
+      /outside the workspace/,
+      refused,
+    );
+  // A path with .. is refused as it always was, and what it names is not let through by being named without it
+  assert.throws(
+    () => sandbox.resolvePath('../theirs/secret.txt'),
+    /Path traversal not allowed/,
+  );
+  assert.equal(sandbox.isInside('notes.txt'), true);
 });

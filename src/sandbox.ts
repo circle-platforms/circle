@@ -88,8 +88,22 @@ const OUTPUT_BYTES = 8_000_000;
 function resolvedTarget(path: string): string {
   return canonicalPath(path);
 }
+/** Whether `path` is `root` or inside it, both already resolved. */
+function within(root: string, path: string): boolean {
+  const rel = relative(root, path);
+  return (
+    rel === '' ||
+    (rel !== '..' && !rel.startsWith('..' + sep) && !isAbsolute(rel))
+  );
+}
 export class Sandbox {
   readonly workspace: string;
+  /**
+   * Set by a host that runs the bots of several members side by side (circle remote-bot): a path that is neither in the
+   * workspace nor in Circle's own output folders is refused where every path is resolved, whatever tool names it and
+   * whatever the approval mode says. It covers the file tools; a shell command is not held by it.
+   */
+  confined = false;
   constructor(
     workspace: string,
     readonly offloadRoot?: string,
@@ -126,7 +140,16 @@ export class Sandbox {
       full = isHostAbsolutePath(raw)
         ? resolve(expandUser(raw))
         : resolve(this.workspace, virtual);
-    return resolvedTarget(full);
+    const target = resolvedTarget(full);
+    if (
+      this.confined &&
+      !within(this.workspace, target) &&
+      !(this.offloadRoot && within(resolvedTarget(this.offloadRoot), target))
+    )
+      throw new Error(
+        `Denied: ${raw} is outside the workspace, and this bot works only in its own member's workspace`,
+      );
+    return target;
   }
   /**
    * Set by a runtime whose file tools keep to the workspace (the desktop's): the other
