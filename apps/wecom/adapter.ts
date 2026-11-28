@@ -231,6 +231,14 @@ function parseWeComApprovalReply(
   return undefined;
 }
 
+// The host's own words for where a turn is before and between its tools; a tool's own name is shown as it is
+const HOST_STEP_NAMES: Record<string, string> = {
+  'preparing workspace': '准备工作区',
+  'running turn': '生成回答',
+};
+const hostStepName = (step: string): string =>
+  Object.hasOwn(HOST_STEP_NAMES, step) ? HOST_STEP_NAMES[step]! : step;
+
 export function formatChannelNotice(
   code: string | undefined,
   fallbackText: string,
@@ -261,7 +269,7 @@ export function formatChannelNotice(
     const match = trimmed.match(REPLY_STOPPED_RE);
     if (match && (match[1] || match[2])) {
       const parts: string[] = [];
-      if (match[1]) parts.push(`停在步骤「${match[1]}」`);
+      if (match[1]) parts.push(`停在步骤「${hostStepName(match[1])}」`);
       if (match[2]) parts.push(`已完成：${match[2]}`);
       return `已停止回复（${parts.join('，')}）。`;
     }
@@ -271,7 +279,7 @@ export function formatChannelNotice(
     const match = trimmed.match(REPLY_PROGRESS_RE);
     if (match && (match[1] || match[2])) {
       const parts: string[] = [];
-      if (match[1]) parts.push(`当前步骤「${match[1]}」`);
+      if (match[1]) parts.push(`当前步骤「${hostStepName(match[1])}」`);
       if (match[2]) parts.push(`已完成：${match[2]}`);
       return `仍在处理（${parts.join('，')}）。`;
     }

@@ -150,6 +150,14 @@ const REPLY_STOPPED_DETAIL =
 const REPLY_PROGRESS_DETAIL =
   /^reply in progress(?: at step "(.+?)")?(?:; completed: (.+))?$/;
 
+// The host's own words for where a turn is before and between its tools; a tool's own name is shown as it is
+const HOST_STEP_LABELS: Readonly<Record<string, () => string>> = {
+  'preparing workspace': () => t('preparing workspace'),
+  'running turn': () => t('running turn'),
+};
+const hostStepLabel = (step: string): string =>
+  Object.hasOwn(HOST_STEP_LABELS, step) ? HOST_STEP_LABELS[step]!() : step;
+
 export function formatRemoteBotNotice(
   code: string | undefined,
   fallbackText: string,
@@ -159,7 +167,9 @@ export function formatRemoteBotNotice(
     if (detail && (detail[1] || detail[2]))
       return [
         t('reply stopped'),
-        ...(detail[1] ? [t('at step {step}', { step: detail[1] })] : []),
+        ...(detail[1]
+          ? [t('at step {step}', { step: hostStepLabel(detail[1]) })]
+          : []),
         ...(detail[2] ? [t('completed: {steps}', { steps: detail[2] })] : []),
       ].join(' · ');
   }
@@ -168,7 +178,9 @@ export function formatRemoteBotNotice(
     if (detail && (detail[1] || detail[2]))
       return [
         t('reply in progress'),
-        ...(detail[1] ? [t('step: {step}', { step: detail[1] })] : []),
+        ...(detail[1]
+          ? [t('step: {step}', { step: hostStepLabel(detail[1]) })]
+          : []),
         ...(detail[2] ? [t('completed: {steps}', { steps: detail[2] })] : []),
       ].join(' · ');
   }

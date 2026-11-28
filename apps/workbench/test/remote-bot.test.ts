@@ -847,6 +847,32 @@ test('formatRemoteBotNotice says in the language of the interface that the tools
     );
 });
 
+test("formatRemoteBotNotice names the host's own steps in the language of the interface and leaves a tool's name as it is", (t) => {
+  t.after(() => setLanguage('en'));
+  setLanguage('zh-CN');
+  assert.equal(
+    formatRemoteBotNotice(
+      'reply_progress',
+      'reply in progress at step "running turn"',
+    ),
+    '正在处理 · 当前步骤：正在生成回答',
+  );
+  assert.match(
+    formatRemoteBotNotice(
+      'reply_stopped',
+      'reply stopped at step "preparing workspace"',
+    ),
+    /准备工作区/,
+  );
+  assert.match(
+    formatRemoteBotNotice(
+      'reply_progress',
+      'reply in progress at step "start_run (Hub)"',
+    ),
+    /start_run \(Hub\)/,
+  );
+});
+
 test('S11/S12: translateBotTransferError localizes transfer errors, HTTP metadata, and partial batches', (t) => {
   t.after(() => setLanguage('en'));
   setLanguage('zh-CN');

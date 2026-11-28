@@ -1597,7 +1597,7 @@ test('formatChannelNotice says in Chinese how far a request is, with the step it
       'reply_progress',
       'reply in progress at step "running turn"',
     ),
-    '仍在处理（当前步骤「running turn」）。',
+    '仍在处理（当前步骤「生成回答」）。',
   );
   // With no step to name, and with words the host did not write in this form, no English reaches the member
   for (const raw of ['reply in progress', 'still going', ''])
@@ -1605,6 +1605,30 @@ test('formatChannelNotice says in Chinese how far a request is, with the step it
       formatChannelNotice('reply_progress', raw),
       '仍在处理，请稍候。',
     );
+});
+
+test("formatChannelNotice names the host's own steps in Chinese and leaves a tool's name as it is", () => {
+  assert.equal(
+    formatChannelNotice(
+      'reply_progress',
+      'reply in progress at step "running turn"',
+    ),
+    '仍在处理（当前步骤「生成回答」）。',
+  );
+  assert.equal(
+    formatChannelNotice(
+      'reply_stopped',
+      'reply stopped at step "preparing workspace"',
+    ),
+    '已停止回复（停在步骤「准备工作区」）。',
+  );
+  assert.equal(
+    formatChannelNotice(
+      'reply_progress',
+      'reply in progress at step "start_run (Hub)"; completed: get_nodes (Hub)',
+    ),
+    '仍在处理（当前步骤「start_run (Hub)」，已完成：get_nodes (Hub)）。',
+  );
 });
 
 test('R1: formatChannelNotice translates all 23 host notice codes after verifyDeliveryIntent passes and aborts tampered notices', async () => {

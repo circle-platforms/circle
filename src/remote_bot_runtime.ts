@@ -52,6 +52,14 @@ export interface MemberWorkspacePaths {
   deliverablesDir: string;
 }
 
+/**
+ * The host's own words for where a turn is before and between its tools. They name nothing the member asked for, so a
+ * notice of how far a request is waits for a step of the request's own before it is sent early.
+ */
+export const STEP_PREPARING = 'preparing workspace';
+export const STEP_RUNNING = 'running turn';
+export const HOST_STEPS: readonly string[] = [STEP_PREPARING, STEP_RUNNING];
+
 export interface BotStepControl {
   workspace: string;
   uploadsDir: string;
@@ -397,7 +405,7 @@ export async function runBotWorkspaceTurn(
   const report = () =>
     control.reportStep([...running.values()].at(-1) ?? null, completedSteps);
   report();
-  let activeStep: string | null = 'preparing workspace';
+  let activeStep: string | null = STEP_PREPARING;
   control.reportStep(activeStep, completedSteps);
 
   const model =
@@ -564,7 +572,7 @@ export async function runBotWorkspaceTurn(
 
   try {
     if (seed.length) runtime.store.append(runtime.session.id, seed);
-    activeStep = 'running turn';
+    activeStep = STEP_RUNNING;
     control.reportStep(activeStep, completedSteps);
     let result: Awaited<ReturnType<typeof runtime.harness.run>> | undefined;
     try {

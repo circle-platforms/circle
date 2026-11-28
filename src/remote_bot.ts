@@ -33,6 +33,7 @@ import type {
 import type { ConfinementStatus } from './confinement.js';
 import {
   checkHub,
+  HOST_STEPS,
   materializeMemberUploads,
   runBotWorkspaceTurn,
   type BotStepControl,
@@ -397,22 +398,32 @@ export interface ProgressState {
   waitingForHim: boolean;
   /** The last such notice has not been taken to his account yet: another would only pile up behind it. */
   untaken: boolean;
+  /**
+   * There is a step of the request's own to name: a tool under way or done. Without one the first notice waits the whole
+   * interval, so that an answer that only takes the model a while is not announced after a few seconds. Taken as true
+   * when it is not given.
+   */
+  named?: boolean;
 }
 
 /**
  * Whether to tell a member how far his request is, or when to look again. The first notice is due when the request has
- * run `firstMs` with nothing told to him, so that a quick request sends none; each next one `everyMs` after the last
- * thing told to him, so that there is at most one in that time. It is then due even when the step has not changed: a
- * step that runs for an hour and says nothing looks like a hang. None while an approval of his waits, and none while
- * the last one is still on its way.
+ * run `firstMs` with nothing told to him and is at a step of its own, so that a quick request sends none and an answer
+ * that only takes the model a while is not announced; with no step of its own to name, the first is due after the whole
+ * `everyMs`, and the host looks again every `firstMs` meanwhile. Each next one is due `everyMs` after the last thing
+ * told to him, so that there is at most one in that time. It is then due even when the step has not changed: a step that
+ * runs for an hour and says nothing looks like a hang. None while an approval of his waits, and none while the last one
+ * is still on its way.
  */
 export function progressStep(
   state: ProgressState,
 ): { tell: true } | { tell: false; again: number } {
-  const wait = state.sent === 0 ? state.firstMs : state.everyMs;
-  if (state.waitingForHim) return { tell: false, again: wait };
+  const look = state.sent === 0 ? state.firstMs : state.everyMs;
+  if (state.waitingForHim) return { tell: false, again: look };
+  const wait =
+    state.sent === 0 && state.named !== false ? state.firstMs : state.everyMs;
   const since = state.now - Math.max(state.startedAt, state.toldAt ?? 0);
-  if (since < wait) return { tell: false, again: wait - since };
+  if (since < wait) return { tell: false, again: Math.min(look, wait - since) };
   if (state.untaken) return { tell: false, again: state.everyMs };
   return { tell: true };
 }
@@ -2495,6 +2506,10 @@ export class RemoteBot {
           startedAt,
           ...(Number.isNaN(toldAt) ? {} : { toldAt }),
           sent,
+          named:
+            running.completedSteps.length > 0 ||
+            (running.activeStep !== null &&
+              !HOST_STEPS.includes(running.activeStep)),
           firstMs: this.progressFirstMs,
           everyMs: this.progressEveryMs,
           waitingForHim:

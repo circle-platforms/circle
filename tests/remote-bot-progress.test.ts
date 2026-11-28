@@ -200,6 +200,18 @@ test('progressStep: the first notice is due after a few seconds with nothing tol
     progressStep(state({ sent: 1, toldAt: 5_000, now: 65_000 })),
     { tell: true },
   );
+  // With no step of its own to name the first one waits the whole interval, and the host looks again meanwhile
+  assert.deepEqual(progressStep(state({ now: 5_000, named: false })), {
+    tell: false,
+    again: 5_000,
+  });
+  assert.deepEqual(progressStep(state({ now: 58_000, named: false })), {
+    tell: false,
+    again: 2_000,
+  });
+  assert.deepEqual(progressStep(state({ now: 60_000, named: false })), {
+    tell: true,
+  });
   // None while an approval of his waits, however long the request has run
   assert.deepEqual(progressStep(state({ now: 600_000, waitingForHim: true })), {
     tell: false,
@@ -428,14 +440,45 @@ test('a notice that has not been taken to his account is not followed by another
   assert.equal(s.told('alice').length, 2);
 });
 
-test('a request that reports no step is still said to be in progress, with no step named', async (t) => {
+test('a request that reports no step of its own is not announced after the first span: after the whole interval it is said to be in progress, with no step named', async (t) => {
   const s = scene(t, async () => 'finished');
   s.say('alice', 'compile', route('account-alice'));
   await settles(() => s.history('alice').active !== null, 'the request to run');
   s.tick(FIRST);
+  assert.deepEqual(s.told('alice'), []);
+  s.tick(EVERY - FIRST - 1);
+  assert.deepEqual(s.told('alice'), []);
+  s.tick(1);
   assert.deepEqual(
     s.told('alice').map((event) => event.text),
     ['reply in progress'],
+  );
+});
+
+test("a request that is only at the host's own step is not announced after the first span; once a step of its own begins it is told at the next look", async (t) => {
+  const tool = gate();
+  const s = scene(t, async (_text, control, signal) => {
+    control.reportStep('running turn', []);
+    await tool.wait(signal);
+    control.reportStep('start_run (Hub)', []);
+    return 'finished';
+  });
+  s.say('alice', 'compile', route('account-alice'));
+  await settles(
+    () => s.history('alice').active?.activeStep === 'running turn',
+    'the turn to run',
+  );
+  s.tick(FIRST);
+  assert.deepEqual(s.told('alice'), []);
+  tool.open();
+  await settles(
+    () => s.history('alice').active?.activeStep === 'start_run (Hub)',
+    'the step of its own',
+  );
+  s.tick(FIRST);
+  assert.deepEqual(
+    s.told('alice').map((event) => event.text),
+    ['reply in progress at step "start_run (Hub)"'],
   );
 });
 

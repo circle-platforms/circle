@@ -197,6 +197,7 @@ export const hubConnection: Record<string, string> = {
   'message cannot contain bot credentials': '消息中不能包含机器人凭据',
   'reply stopped': '已停止回复',
   'reply in progress': '正在处理',
+  'running turn': '正在生成回答',
   'at step {step}': '停在步骤 {step}',
   'completed: {steps}': '已完成：{steps}',
   'host restarted while queued; message runs again':
