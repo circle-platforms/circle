@@ -201,27 +201,39 @@ export async function prepareMemberSecrets(
   );
   const waiting =
     state.failedAt !== undefined && now() - state.failedAt < SYNC_RETRY_MS;
+  // One try at a time: a call that comes while one is under way waits for it
+  const attempt = (): Promise<void> => {
+    if (!state.running) {
+      const running = state;
+      running.running = matchCopies(home, request, now)
+        .then(
+          () => {
+            running.synced = current;
+            delete running.failedAt;
+          },
+          () => {
+            running.failedAt = now();
+          },
+        )
+        .finally(() => {
+          delete running.running;
+        });
+    }
+    return state.running!;
+  };
   if (
-    !state.running &&
     action !== 'discover' &&
     (action === 'send' || (state.synced !== current && !waiting))
   ) {
-    const running = state;
-    running.running = matchCopies(home, request, now)
-      .then(
-        () => {
-          running.synced = current;
-          delete running.failedAt;
-        },
-        () => {
-          running.failedAt = now();
-        },
-      )
-      .finally(() => {
-        delete running.running;
-      });
+    await attempt();
+    // A try that was already under way began with the store as it was then: a message he sends is made after one that has seen it
+    if (
+      action === 'send' &&
+      state.synced !== current &&
+      state.failedAt === undefined
+    )
+      await attempt();
   }
-  await state.running;
   const key = readMemberSecretKey(home);
   return key ? encodeMemberSecretKey(key) : undefined;
 }

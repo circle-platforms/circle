@@ -36,7 +36,7 @@ import {
 } from '../src/remote_bot_secrets.js';
 import { removeSecret, saveSecret } from '../src/secrets.js';
 import { defaultSettings, saveSettings } from '../src/settings.js';
-import { cleanupServer, scratch } from './helpers.js';
+import { cleanupServer, scratch, until } from './helpers.js';
 
 const PASSWORD = 'sw1pass-never-shown-to-the-model';
 const SERVER = 'http://127.0.0.1:9/mcp';
@@ -47,6 +47,7 @@ function memoryHub() {
   const copies = new Map<string, SealedSecret>();
   const seen: { method: string; name?: string; body?: unknown }[] = [];
   let failing: Error | undefined;
+  let holding: Promise<void> | undefined;
   const request: HubRequest = async (method, path, body) => {
     const name = path.startsWith(MEMBER_SECRETS_PATH + '/')
       ? decodeURIComponent(path.slice(MEMBER_SECRETS_PATH.length + 1))
@@ -57,7 +58,10 @@ function memoryHub() {
       ...(body === undefined ? {} : { body }),
     });
     if (failing) throw failing;
-    if (method === 'GET') return { secrets: [...copies.values()] };
+    if (method === 'GET') {
+      await holding;
+      return { secrets: [...copies.values()] };
+    }
     if (method === 'PUT') {
       assert.ok(isSealedSecret(body), "a sealed copy in the Hub's shape");
       copies.set(body.name, body);
@@ -72,6 +76,8 @@ function memoryHub() {
     seen,
     request,
     fail: (error: Error | undefined) => void (failing = error),
+    /** Reading the copies waits for this. */
+    hold: (until: Promise<void> | undefined) => void (holding = until),
     /** What was asked of the Hub since the last time, and forgotten. */
     asked: () =>
       seen
@@ -314,6 +320,30 @@ test('a try that fails costs the call nothing, a poll does not try again for a w
   hub.fail(undefined);
   await prepareMemberSecrets(port(home), 'history', hub.request, options);
   assert.deepEqual(hub.asked(), ['GET', 'PUT JUMP_PASS']);
+});
+
+test('a message he sends waits for a try that began before he changed a secret, and the copies match what he saved when it goes', async (t) => {
+  forgetMemberSecretSyncs();
+  const home = scratch(t, 'rbs-');
+  const hub = memoryHub();
+  saveSecret(home, 'DEVICE_PASS', PASSWORD);
+  let release!: () => void;
+  hub.hold(new Promise<void>((resolve) => (release = resolve)));
+  // A poll makes the copies match, and waits on the Hub; he changes the secret meanwhile, and sends his message
+  const poll = prepareMemberSecrets(port(home), 'history', hub.request);
+  await until(() => hub.seen.length > 0, {
+    timeout: 5000,
+    label: 'the try to reach the Hub',
+  });
+  saveSecret(home, 'DEVICE_PASS', 'a-new-password');
+  const message = prepareMemberSecrets(port(home), 'send', hub.request);
+  release();
+  await Promise.all([poll, message]);
+  assert.equal(
+    openMemberSecret(hub.copies.get('DEVICE_PASS')!, keyOf(home)),
+    'a-new-password',
+    'the Hub holds what he saved last, not what the try that was under way read',
+  );
 });
 
 test('calls that come together make the copies match once, and a connection that is not of a Circle home sends nothing', async (t) => {
