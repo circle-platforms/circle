@@ -1462,8 +1462,18 @@ export function onboardingTools(options: OnboardingToolsOptions): Tool[] {
             description:
               'What you saw yourself and report: shown as your claim, it never counts as a read by the scan',
           },
-          ignore_users: { type: 'array', items: { type: 'string' } },
-          ignore_processes: { type: 'array', items: { type: 'string' } },
+          ignore_users: {
+            type: 'array',
+            items: { type: 'string' },
+            description:
+              "Users you would leave out of the scan. They are listed all the same, marked as asked to leave out, and still count as others' activity: only the person's word lets onboarding go on. The console's own login is told apart by the console, not by this.",
+          },
+          ignore_processes: {
+            type: 'array',
+            items: { type: 'string' },
+            description:
+              "Program names you would leave out of the scan. They are listed all the same, marked as asked to leave out, and still count as others' activity.",
+          },
           confirmed: {
             type: 'boolean',
             description:

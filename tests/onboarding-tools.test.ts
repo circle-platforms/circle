@@ -336,14 +336,16 @@ function jumpHost(
     respond: (line) =>
       line.startsWith('ps ')
         ? processes
-        : line === 'who'
-          ? ['operator pts/0 2026-11-28 10:00 (192.0.2.5)']
+        : line === 'who' || line === 'who am i'
+          ? [OWN_LOGIN]
           : undefined,
     ...extra,
   });
 }
 
-const OWN = '  310 operator sshd sshd: operator';
+// The login the console itself made, as the jump host lists it and as the console names it when asked
+const OWN_LOGIN = 'operator pts/0 2026-11-28 10:00 (192.0.2.5)';
+const OWN = '  310 operator sshd sshd: operator@pts/0';
 const OTHERS = '4242 someone-else test-runner test-runner --suite nightly';
 
 test("foreign_activity_scan reads the whole listing through this conversation's console, not the last twenty lines of it", async (t) => {
@@ -358,19 +360,31 @@ test("foreign_activity_scan reads the whole listing through this conversation's 
   const answer = await json('foreign_activity_scan', {
     endpoint: JUMP,
     terminal_session: 't1',
-    ignore_users: ['operator'],
   });
   assert.equal(answer.report.looked, true);
+  // The whole listing is told, the other system's program near its top and the forty lines under it, and only the login the
+  // console itself made is left out of what counts
+  assert.equal(answer.report.activities.length, 41);
   assert.deepEqual(
-    answer.report.activities.map((one: { user: string }) => one.user),
+    answer.report.activities
+      .filter((one: { user: string }) => one.user !== 'operator')
+      .map((one: { user: string }) => one.user),
     ['someone-else'],
+  );
+  assert.deepEqual(
+    answer.report.own.map((one: { kind: string }) => one.kind),
+    ['session'],
   );
   assert.equal(answer.gate.proceed, false);
   assert.equal(answer.gate.requires_confirmation, true);
   // Every request names the conversation, and the console only in its arguments
   assert.ok(consoles.requests.every((one) => one.conversation === 's1'));
   assert.ok(consoles.requests.every((one) => one.args.session === 't1'));
-  assert.deepEqual(consoles.typed, ['ps -eo pid=,user=,comm=,args=', 'who']);
+  assert.deepEqual(consoles.typed, [
+    'ps -eo pid=,user=,comm=,args=',
+    'who',
+    'who am i',
+  ]);
   // It stopped for him: the step is not done and nobody agreed
   const record = loadOnboardingCheckpoint(JUMP, home);
   assert.deepEqual(record?.completed_steps, []);
@@ -384,7 +398,6 @@ test('foreign_activity_scan: a read that found nobody completes the step and rec
   const none = await clean.json('foreign_activity_scan', {
     endpoint: JUMP,
     terminal_session: 't1',
-    ignore_users: ['operator'],
   });
   assert.equal(none.report.looked, true);
   assert.equal(none.report.detected, false);
@@ -398,11 +411,7 @@ test('foreign_activity_scan: a read that found nobody completes the step and rec
   // recorded; the same call without it stops
   const busy = setup(t);
   jumpHost(busy.consoles, [OWN, OTHERS]);
-  const args = {
-    endpoint: JUMP,
-    terminal_session: 't1',
-    ignore_users: ['operator'],
-  };
+  const args = { endpoint: JUMP, terminal_session: 't1' };
   assert.equal(
     (await busy.json('foreign_activity_scan', args)).gate.proceed,
     false,
@@ -576,7 +585,6 @@ test("onboarding_checkpoint: the scan step and the person's agreement are record
   await json('foreign_activity_scan', {
     endpoint: JUMP,
     terminal_session: 't1',
-    ignore_users: ['operator'],
   });
   const loaded = await json('onboarding_checkpoint', {
     action: 'load',
@@ -1084,7 +1092,11 @@ test('/terminals foreign reads through the console of this conversation that sit
     consoles.requests.every((one) => one.conversation === conversation),
   );
   assert.ok(consoles.requests.every((one) => one.args.session === 't2'));
-  assert.deepEqual(consoles.typed, ['ps -eo pid=,user=,comm=,args=', 'who']);
+  assert.deepEqual(consoles.typed, [
+    'ps -eo pid=,user=,comm=,args=',
+    'who',
+    'who am i',
+  ]);
   // A command that only looks leaves no record of how far onboarding got
   assert.equal(loadOnboardingCheckpoint(JUMP, home), undefined);
 });
@@ -1097,7 +1109,6 @@ test('a read tells what a command printed on a console whose screen is full, and
   const found = await full.json('foreign_activity_scan', {
     endpoint: JUMP,
     terminal_session: 't1',
-    ignore_users: ['operator'],
   });
   assert.equal(found.report.looked, true);
   assert.deepEqual(
@@ -1160,7 +1171,6 @@ test('foreign_activity_scan reads only the console that sits on the endpoint it 
   const same = await bare.json('foreign_activity_scan', {
     endpoint: '192.0.2.50',
     terminal_session: 't1',
-    ignore_users: ['operator'],
   });
   assert.equal(same.report.looked, true);
   assert.equal(same.gate.proceed, true);
@@ -1171,7 +1181,6 @@ test('foreign_activity_scan reads only the console that sits on the endpoint it 
   const taken = await url.json('foreign_activity_scan', {
     endpoint: 'https://bed.example:8443',
     terminal_session: 't1',
-    ignore_users: ['operator'],
   });
   assert.equal(taken.report.looked, true);
 });
@@ -1490,4 +1499,140 @@ test('env_precheck with no device to read lists the residual check as not known,
   const left = await s.json('env_precheck', { bed_id: 'bed-1' });
   assert.equal(finding(left, 'residual_config'), undefined);
   assert.equal(left.report.ready, true);
+});
+
+// ---- foreign_activity_scan: what a call asks to leave out is told, and counts --------------------------------------------------
+
+test('foreign_activity_scan lists what a call asks to leave out, marks it, and does not let onboarding go on without his word', async (t) => {
+  const s = setup(t);
+  jumpHost(s.consoles, [OWN, OTHERS]);
+  const asked = {
+    endpoint: JUMP,
+    terminal_session: 't1',
+    ignore_users: ['operator', 'someone-else'],
+    ignore_processes: ['test-runner'],
+  };
+  const answer = await s.json('foreign_activity_scan', asked);
+  assert.equal(answer.report.looked, true);
+  assert.equal(answer.report.detected, true);
+  assert.deepEqual(
+    answer.report.activities.map(
+      (one: { user: string; asked_to_leave_out?: boolean }) => [
+        one.user,
+        one.asked_to_leave_out,
+      ],
+    ),
+    [['someone-else', true]],
+  );
+  assert.match(answer.report.disclosure_zh, /test-runner/);
+  assert.match(answer.report.disclosure_zh, /这次调用要求略去它/);
+  assert.equal(answer.gate.proceed, false);
+  assert.equal(answer.gate.requires_confirmation, true);
+  // The step is not done and nobody agreed
+  const stopped = loadOnboardingCheckpoint(JUMP, s.home);
+  assert.deepEqual(stopped?.completed_steps, []);
+  assert.equal(stopped?.foreign_activity_confirmed, false);
+  // Only his word (the card a call that says confirmed raises) lets it go on, whatever the call left out
+  const agreed = await s.json('foreign_activity_scan', {
+    ...asked,
+    confirmed: true,
+  });
+  assert.equal(agreed.gate.proceed, true);
+  const done = loadOnboardingCheckpoint(JUMP, s.home);
+  assert.deepEqual(done?.completed_steps, ['foreign_scan']);
+  assert.equal(done?.foreign_activity_confirmed, true);
+});
+
+test("foreign_activity_scan counts as the console's own only the login the console names, and tells the rest", async (t) => {
+  // Two logins of one account, and the console says which of them it is: the other is told, and it counts
+  const shared = setup(t);
+  shared.consoles.open({
+    conversation: 's1',
+    id: 't1',
+    name: 'jump-host',
+    host: JUMP,
+    respond: (line) =>
+      line.startsWith('ps ')
+        ? [
+            OWN,
+            '  420 operator sshd sshd: operator@pts/1',
+            '  431 operator worker worker --queue nightly',
+          ]
+        : line === 'who am i'
+          ? [OWN_LOGIN]
+          : line === 'who'
+            ? [OWN_LOGIN, 'operator pts/1 2026-11-28 10:05 (192.0.2.90)']
+            : undefined,
+  });
+  const answer = await shared.json('foreign_activity_scan', {
+    endpoint: JUMP,
+    terminal_session: 't1',
+    ignore_users: ['operator'],
+  });
+  assert.deepEqual(
+    answer.report.activities.map((one: { summary: string }) => one.summary),
+    [
+      'sshd (PID 420, 用户 operator)',
+      'worker (PID 431, 用户 operator)',
+      '登录会话 operator (pts/1)',
+    ],
+  );
+  assert.deepEqual(
+    answer.report.own.map((one: { summary: string }) => one.summary),
+    ['sshd (PID 310, 用户 operator)', '登录会话 operator (pts/0)'],
+  );
+  assert.equal(answer.gate.proceed, false);
+
+  // A console that cannot say which login is its own: none is taken as its own, and the answer says so
+  const mute = setup(t);
+  mute.consoles.open({
+    conversation: 's1',
+    id: 't1',
+    name: 'jump-host',
+    host: JUMP,
+    respond: (line) =>
+      line.startsWith('ps ') ? [OWN] : line === 'who' ? [OWN_LOGIN] : undefined,
+  });
+  const unsure = await mute.json('foreign_activity_scan', {
+    endpoint: JUMP,
+    terminal_session: 't1',
+    ignore_users: ['operator'],
+  });
+  assert.equal(unsure.report.looked, true);
+  assert.deepEqual(unsure.report.own, []);
+  assert.deepEqual(
+    unsure.report.activities.map((one: { summary: string }) => one.summary),
+    ['sshd (PID 310, 用户 operator)', '登录会话 operator (pts/0)'],
+  );
+  assert.match(unsure.report.disclosure_zh, /没能读出这个终端自己是哪一个登录/);
+  assert.equal(unsure.gate.proceed, false);
+  assert.deepEqual(
+    loadOnboardingCheckpoint(JUMP, mute.home)?.completed_steps,
+    [],
+  );
+});
+
+test('foreign_activity_scan types nothing to ask a console which login is its own when no listing shows a login, and nothing before a refused probe', async (t) => {
+  const s = setup(t);
+  jumpHost(s.consoles, [OTHERS]);
+  const answer = await s.json('foreign_activity_scan', {
+    endpoint: JUMP,
+    terminal_session: 't1',
+    probes: ['ps -eo pid=,user=,comm=,args='],
+  });
+  assert.equal(answer.report.looked, true);
+  assert.deepEqual(s.consoles.typed, ['ps -eo pid=,user=,comm=,args=']);
+  assert.equal(answer.gate.proceed, false);
+
+  const refused = setup(t);
+  jumpHost(refused.consoles, [OWN, OTHERS]);
+  await assert.rejects(
+    refused.run('foreign_activity_scan', {
+      endpoint: JUMP,
+      terminal_session: 't1',
+      probes: ['kill 4242'],
+    }),
+    /non-read-only/,
+  );
+  assert.deepEqual(refused.consoles.typed, []);
 });

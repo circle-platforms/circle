@@ -10,6 +10,17 @@ export interface ForeignActivityItem {
   pid?: number;
   user?: string;
   detail: string;
+  /**
+   * The call asked the scan to leave this out. It is listed all the same and still counts as another system's activity: what
+   * a call asks to leave out is never taken from what the person is told or from what decides whether onboarding goes on.
+   */
+  asked_to_leave_out?: true;
+}
+
+/** The login a console made, as the console itself names it: the user, and the terminal the login sits on. */
+export interface OwnLogin {
+  user: string;
+  tty: string;
 }
 
 export interface ForeignActivityReport {
@@ -17,6 +28,11 @@ export interface ForeignActivityReport {
   endpoint: string;
   detected: boolean;
   activities: ForeignActivityItem[];
+  /**
+   * What the console itself showed to be this conversation's own: the login it made, which it names when asked. Told to the
+   * person, and not counted as another system's.
+   */
+  own: ForeignActivityItem[];
   requires_confirmation: boolean;
   read_only: true;
   /**
@@ -37,6 +53,10 @@ export interface ForeignActivityScanInput {
   /** What a model reports it saw: a claim, never a read, so it cannot make a scan count as looked. */
   observed?: readonly ForeignActivityItem[];
   secrets?: Record<string, string>;
+  /**
+   * Names a call asks the scan to leave out. They only mark: what they name is listed all the same, and it still counts as
+   * another system's activity. Only the console says which login is the conversation's own.
+   */
   ignoreUsers?: readonly string[];
   ignoreProcesses?: readonly string[];
   /** The call's own signal: a read that fails because the call was stopped is a stop, not an unread environment. */
@@ -48,6 +68,12 @@ export const DEFAULT_FOREIGN_SCAN_PROBES: readonly string[] = [
   'who',
 ];
 
+/**
+ * The line the scan types to learn which login the console itself made: the console answers for itself with the one login it
+ * stands on. It is typed only when a listing shows a login that could be that one.
+ */
+export const OWN_LOGIN_PROBE = 'who am i';
+
 const MUTATING_OR_UNSAFE_CMD =
   /(?:^|[;&|]\s*)(?:kill|pkill|killall|rm|mv|cp|chmod|chown|systemctl|service|docker|podman|tee|sed|awk|reboot|shutdown)\b|[><`$\r\n\0]/i;
 
@@ -56,6 +82,9 @@ const ALLOWED_PROBE_HEAD = /^(?:ps|who|w|last|ls|lsof|pgrep|ss|netstat)\b/;
 // A line of `who`, `w` or `last`: the user, then the terminal the login sits on. Anything else a console shows around the
 // listing (its banner, its prompt, the echo of the line typed) has no terminal there and is not a login.
 const LOGIN_LINE = /^(\S+)\s+((?:pts\/|tty|console|:\d)\S*)\s+(.+)$/;
+
+// The process of a login's session as sshd titles it: `sshd: user@pts/0` (`sshd-session` in newer releases)
+const SSHD_SESSION = /^sshd(?:-session)?: ([^@\s]+)@(\S+)/;
 
 /** Verifies a foreign-activity probe command is strictly read-only. */
 export function isReadOnlyForeignScanCommand(command: string): boolean {
@@ -68,23 +97,28 @@ function sanitizeText(text: string, secrets: Record<string, string>): string {
   return redactSecrets(text, secrets).replace(/\s+/g, ' ').trim();
 }
 
-/** Parses `ps -eo pid=,user=,comm=,args=` output lines into structured activity items. */
-export function parseForeignProcessOutput(
+/** One line of a listing, and the login it stands for where it names one. */
+interface Listed {
+  item: ForeignActivityItem;
+  login?: OwnLogin;
+}
+
+function parseListing(
   output: string,
   options: {
     secrets?: Record<string, string>;
     ignoreUsers?: readonly string[];
     ignoreProcesses?: readonly string[];
-  } = {},
-): ForeignActivityItem[] {
+  },
+): Listed[] {
   const secrets = options.secrets ?? {};
-  const ignoredUsers = new Set(
+  const askedUsers = new Set(
     (options.ignoreUsers ?? []).map((u) => u.trim().toLowerCase()),
   );
-  const ignoredProcs = new Set(
+  const askedProcs = new Set(
     (options.ignoreProcesses ?? []).map((p) => p.trim().toLowerCase()),
   );
-  const items: ForeignActivityItem[] = [];
+  const listed: Listed[] = [];
   for (const rawLine of output.split(/\r?\n/)) {
     const line = rawLine.trim();
     if (!line) continue;
@@ -94,45 +128,87 @@ export function parseForeignProcessOutput(
       const user = sanitizeText(psMatch[2]!, secrets);
       const comm = sanitizeText(psMatch[3]!, secrets);
       const args = sanitizeText(psMatch[4] ?? comm, secrets);
-      if (
-        ignoredUsers.has(user.toLowerCase()) ||
-        ignoredProcs.has(comm.toLowerCase()) ||
-        /\bps\b/.test(comm)
-      ) {
-        continue;
-      }
+      // The scan's own listing is a process of the scan, not of another system
+      if (/\bps\b/.test(comm)) continue;
       const isGateway = /gateway|compile|runner|apv/i.test(`${comm} ${args}`);
-      items.push({
-        kind: isGateway ? 'gateway' : 'process',
-        summary: `${comm} (PID ${pid}, 用户 ${user})`,
-        pid,
-        user,
-        detail: args,
+      const session = /^sshd(?:-session)?$/.test(comm)
+        ? SSHD_SESSION.exec(args)
+        : null;
+      const asked =
+        askedUsers.has(user.toLowerCase()) ||
+        askedProcs.has(comm.toLowerCase());
+      listed.push({
+        item: {
+          kind: isGateway ? 'gateway' : 'process',
+          summary: `${comm} (PID ${pid}, 用户 ${user})`,
+          pid,
+          user,
+          detail: args,
+          ...(asked ? { asked_to_leave_out: true as const } : {}),
+        },
+        ...(session ? { login: { user: session[1]!, tty: session[2]! } } : {}),
       });
       continue;
     }
     const whoMatch = LOGIN_LINE.exec(line);
     if (whoMatch) {
       const user = sanitizeText(whoMatch[1]!, secrets);
-      if (ignoredUsers.has(user.toLowerCase())) continue;
-      items.push({
-        kind: 'session',
-        summary: `登录会话 ${user} (${sanitizeText(whoMatch[2]!, secrets)})`,
-        user,
-        detail: sanitizeText(whoMatch[3]!, secrets),
+      const tty = sanitizeText(whoMatch[2]!, secrets);
+      listed.push({
+        item: {
+          kind: 'session',
+          summary: `登录会话 ${user} (${tty})`,
+          user,
+          detail: sanitizeText(whoMatch[3]!, secrets),
+          ...(askedUsers.has(user.toLowerCase())
+            ? { asked_to_leave_out: true as const }
+            : {}),
+        },
+        login: { user, tty },
       });
     }
   }
-  return items;
+  return listed;
 }
+
+/**
+ * Parses `ps -eo pid=,user=,comm=,args=` and `who` output lines into structured activity items. Nothing is left out because a
+ * call asked: a user or a program it names is marked `asked_to_leave_out` and listed. Only the scan's own `ps` is not listed.
+ */
+export function parseForeignProcessOutput(
+  output: string,
+  options: {
+    secrets?: Record<string, string>;
+    ignoreUsers?: readonly string[];
+    ignoreProcesses?: readonly string[];
+  } = {},
+): ForeignActivityItem[] {
+  return parseListing(output, options).map((one) => one.item);
+}
+
+/** The login a console names for itself: the one login line of its answer, or none (no line, or every login: not its own). */
+export function parseOwnLogin(output: string): OwnLogin | undefined {
+  const logins: OwnLogin[] = [];
+  for (const line of output.split(/\r?\n/)) {
+    const match = LOGIN_LINE.exec(line.trim());
+    if (match) logins.push({ user: match[1]!, tty: match[2]! });
+  }
+  return logins.length === 1 ? logins[0] : undefined;
+}
+
+/** The mark a line carries that a call asked to leave out. */
+const LEFT_OUT_MARK = '（这次调用要求略去它，这里照样列出）';
 
 function buildDisclosureZh(
   endpoint: string,
   activities: readonly ForeignActivityItem[],
+  own: readonly ForeignActivityItem[],
   unread: string,
+  ownUnknown: boolean,
 ): string {
   const lines = activities.map(
-    (item) => `- [${item.kind}] ${item.summary}：${item.detail}`,
+    (item) =>
+      `- [${item.kind}] ${item.summary}：${item.detail}${item.asked_to_leave_out ? LEFT_OUT_MARK : ''}`,
   );
   if (unread) {
     // Not looked at is not known: no finding, and no "none found", is said of what runs there
@@ -144,19 +220,61 @@ function buildDisclosureZh(
         : []),
     ].join('\n');
   }
+  const ownLines = own.length
+    ? [
+        `没有算作别人的：Circle 自己这个终端连上去的登录（终端自己说的）——${own
+          .map((item) => item.summary)
+          .join('；')}。`,
+      ]
+    : [];
   if (!activities.length) {
-    return `已在 ${endpoint} 完成只读检查，未发现其他正在运行的进程、会话或占用锁。`;
+    return [
+      `已在 ${endpoint} 完成只读检查，未发现其他正在运行的进程、会话或占用锁。`,
+      ...ownLines,
+    ].join('\n');
   }
+  const asked = activities.filter((item) => item.asked_to_leave_out).length;
   return [
     `现成环境 ${endpoint} 上发现其他系统或用户仍在运行，未触动任何他人进程、会话或锁；请确认是否继续接入：`,
     ...lines,
+    ...(asked
+      ? [
+          `其中 ${asked} 项是这次调用要求略去的：略去了他就看不到它们，所以照样列出，也照样算作别人在用，仍然等他决定。`,
+        ]
+      : []),
+    ...ownLines,
+    ...(ownUnknown && activities.some((item) => item.kind === 'session')
+      ? [
+          `没能读出这个终端自己是哪一个登录（${OWN_LOGIN_PROBE} 没有答出一行登录记录），所以上面的登录会话里可能有 Circle 自己的那一个，由他判断。`,
+        ]
+      : []),
   ].join('\n');
+}
+
+/** A listing read again shows what an earlier one showed: each activity is told once. */
+function once(items: readonly ForeignActivityItem[]): ForeignActivityItem[] {
+  const told = new Set<string>();
+  return items.filter((item) => {
+    const key = JSON.stringify([
+      item.kind,
+      item.summary,
+      item.detail,
+      item.user,
+    ]);
+    if (told.has(key)) return false;
+    told.add(key);
+    return true;
+  });
 }
 
 /**
  * Runs a strictly read-only pre-onboarding scan for foreign processes, user
  * sessions, locks, or active gateways on an existing jump host/environment and
  * formats a verbatim non-secret disclosure for explicit user confirmation.
+ *
+ * The scan tells everything it saw. Only what the console itself shows to be the conversation's own is not counted: the
+ * login the console made, which it names when asked, and the scan's own listing. What a call asks to leave out is marked and
+ * listed, and it counts.
  */
 export async function foreignActivityScan(
   input: ForeignActivityScanInput,
@@ -165,9 +283,9 @@ export async function foreignActivityScan(
   const endpoint = sanitizeText(input.endpoint, secrets);
   if (!endpoint) throw new Error('foreignActivityScan requires an endpoint');
 
-  const activities: ForeignActivityItem[] = [];
+  const claimed: ForeignActivityItem[] = [];
   for (const item of input.observed ?? []) {
-    activities.push({
+    claimed.push({
       kind: item.kind,
       summary: sanitizeText(item.summary, secrets),
       ...(item.pid !== undefined ? { pid: item.pid } : {}),
@@ -178,6 +296,9 @@ export async function foreignActivityScan(
 
   // What stops Circle from having looked, in words; empty once a console has answered
   let unread = '';
+  const listed: Listed[] = [];
+  let ownLogin: OwnLogin | undefined;
+  let ownAsked = false;
   if (input.runReadOnly) {
     const probes = input.probes ?? DEFAULT_FOREIGN_SCAN_PROBES;
     // Every line is checked before one is typed: a refused line leaves the environment untouched
@@ -200,8 +321,8 @@ export async function foreignActivityScan(
         break;
       }
       if (output.trim()) answered++;
-      activities.push(
-        ...parseForeignProcessOutput(output, {
+      listed.push(
+        ...parseListing(output, {
           secrets,
           ignoreUsers: input.ignoreUsers,
           ignoreProcesses: input.ignoreProcesses,
@@ -212,30 +333,36 @@ export async function foreignActivityScan(
       unread = probes.length
         ? '终端对探测命令没有返回任何内容'
         : '没有给探测命令';
+    // The console says which login is its own, and only when the listing shows a login that could be it
+    if (!unread && listed.some((one) => one.login)) {
+      ownAsked = true;
+      try {
+        ownLogin = parseOwnLogin(await input.runReadOnly(OWN_LOGIN_PROBE));
+      } catch (error) {
+        if (input.signal?.aborted) throw error;
+      }
+    }
   } else {
     unread = input.unreadReason ?? '没有给出可以用来读取这套环境的终端';
   }
 
   const looked = unread === '';
-  // A listing read again shows what an earlier one showed: each activity is told once
-  const told = new Set<string>();
-  const distinct = activities.filter((item) => {
-    const key = JSON.stringify([
-      item.kind,
-      item.summary,
-      item.detail,
-      item.user,
-    ]);
-    if (told.has(key)) return false;
-    told.add(key);
-    return true;
-  });
+  const isOwn = (one: Listed): boolean =>
+    ownLogin !== undefined &&
+    one.login?.user === ownLogin.user &&
+    one.login.tty === ownLogin.tty;
+  const own = once(listed.filter(isOwn).map((one) => one.item));
+  const distinct = once([
+    ...claimed,
+    ...listed.filter((one) => !isOwn(one)).map((one) => one.item),
+  ]);
   const detected = distinct.length > 0;
   return {
     schema: FOREIGN_ACTIVITY_SCHEMA,
     endpoint,
     detected,
     activities: distinct,
+    own,
     // Only what Circle read can ask the person to decide; a claim nobody read asks him nothing yet
     requires_confirmation: looked && detected,
     read_only: true,
@@ -243,7 +370,9 @@ export async function foreignActivityScan(
     disclosure_zh: buildDisclosureZh(
       endpoint,
       distinct,
+      own,
       sanitizeText(unread, secrets),
+      ownAsked && ownLogin === undefined,
     ),
   };
 }

@@ -208,10 +208,13 @@ test('S11-3: a scan that looked at nothing records no step and no agreement, wha
 test('S11-3: a scan that looked and found nobody completes the step, and the record does not say anybody agreed to anything', async (t) => {
   const home = scratch(t);
   const endpoint = '192.0.2.61:22';
+  // What runs is the login the console itself made: the console names it, and a call has no say in whose it is
   const clean = await foreignActivityScan({
     endpoint,
-    ignoreUsers: ['operator'],
-    runReadOnly: async () => '  310 operator sshd sshd: operator',
+    runReadOnly: async (command) =>
+      command.startsWith('ps ')
+        ? '  310 operator sshd sshd: operator@pts/0'
+        : 'operator pts/0 2026-11-27 10:00 (192.0.2.80)',
   });
   assert.equal(clean.looked, true);
   assert.equal(clean.detected, false);
