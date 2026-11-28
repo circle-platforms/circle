@@ -55,6 +55,7 @@ import { PROVIDER_PRESETS } from '../providers.js';
 import { SetupCard, SetupFlow } from './setup_flow.js';
 import {
   formatCertificatePrompt,
+  tlsAwareFetch,
   trustCertificate,
   type UntrustedCertificateChallenge,
 } from '../tls_trust.js';
@@ -167,7 +168,12 @@ import { KnowledgeService } from '../knowledge/service.js';
 import { knowledgeLamp, knowledgeSyncNotice } from './knowledge_view.js';
 import { PROTOCOLS } from '../protocols.js';
 import { JobWake, unsaidNotices, waitingSentence } from '../job_wake.js';
-import { HUB_SERVER, loginToHub } from '../hub_connection.js';
+import {
+  HUB_SERVER,
+  hubComponentsAt,
+  loginToHub,
+  syncHubComponents,
+} from '../hub_connection.js';
 import { forgetAuthorization, savePluginLoginTokens } from '../mcp_auth.js';
 export { VERSION } from '../version.js';
 interface DialogPending {
@@ -2224,11 +2230,25 @@ export class SessionApp {
         return;
       }
       savePluginLoginTokens(this.home, serverKey, outcome.session);
+      // What the Hub lists now: the entries of its components follow, as when it was connected
+      const listed = await hubComponentsAt(
+        serverKey,
+        tlsAwareFetch({ home: this.home }),
+        signal,
+      );
+      if (listed)
+        saveSettingsChange(this.home, (saved) => {
+          syncHubComponents(saved, serverKey, listed.components);
+        });
       await runtime.reloadMcpServer(HUB_SERVER);
       view.hubReloginKey = undefined;
       this.addNotice(
         `Hub reconnected as ${outcome.session.username}. Session preserved.`,
       );
+      if (listed?.leftOut.length)
+        this.addNotice(
+          `Hub components left out: ${listed.leftOut.join('; ')}.`,
+        );
     } catch (error) {
       this.addNotice(
         `Hub re-login failed: ${error instanceof Error ? error.message : String(error)}. Run /hub login to try again.`,
