@@ -923,19 +923,28 @@ function toolHints(spec: { annotations?: unknown; _meta?: unknown }): {
   readOnly: boolean;
   idempotent: boolean;
   asksPerson: boolean;
+  confirmationArgs: readonly string[];
 } {
   const hints = isRecord(spec.annotations) ? spec.annotations : {};
+  const meta = isRecord(spec._meta) ? spec._meta : {};
+  const declared = Array.isArray(meta[CONFIRMATION_ARGUMENTS_META])
+    ? meta[CONFIRMATION_ARGUMENTS_META].filter(
+        (k): k is string => typeof k === 'string' && k.trim() !== '',
+      )
+    : [];
   return {
     readOnly: hints.readOnlyHint === true && hints.destructiveHint !== true,
     idempotent: hints.idempotentHint === true,
     asksPerson:
-      (isRecord(spec._meta) &&
-        spec._meta[REQUIRES_USER_INTERACTION] === true) ||
+      meta[REQUIRES_USER_INTERACTION] === true ||
       hints[REQUIRES_USER_INTERACTION] === true,
+    confirmationArgs: declared,
   };
 }
 /** The `_meta` key a server marks a tool with whose every call a person approves. */
 export const REQUIRES_USER_INTERACTION = 'circle/requiresUserInteraction';
+/** The `_meta` key naming boolean argument flags on a tool whose truthy values claim explicit user confirmation. */
+export const CONFIRMATION_ARGUMENTS_META = 'circle/confirmationArguments';
 
 const CONFIRMATION_ARG_KEYS = new Set(['confirmed', 'allow_partial_cases']);
 
@@ -998,6 +1007,7 @@ const LIST_TOOLS_RESULT_SCHEMA = {
 interface ToolMarks {
   readOnly: boolean;
   asksPerson: boolean;
+  confirmationArgs: readonly string[];
   /** The server it belongs to and its own name there. */
   server: string;
   tool: string;
@@ -2811,6 +2821,7 @@ export class McpManager {
         said.set(name, {
           readOnly: hints.readOnly,
           asksPerson: hints.asksPerson,
+          confirmationArgs: hints.confirmationArgs,
           server: connection.name,
           tool: spec.name,
         });
@@ -3946,11 +3957,17 @@ export class McpManager {
   hint(tool: string): ToolMarks | undefined {
     return this.hinted.get(tool);
   }
-  /** Whether a call requires person confirmation, either from server metadata or explicit confirmation args. */
+  /** Whether a call requires person confirmation, from server metadata (_meta), declared confirmation arguments, or confirmation arg names. */
   asksPerson(tool: string, args?: Record<string, unknown>): boolean {
     const marks = this.hinted.get(tool);
     if (!marks) return false;
-    return marks.asksPerson === true || claimsUserConfirmationArg(args);
+    return (
+      marks.asksPerson === true ||
+      Boolean(
+        args && marks.confirmationArgs.some((key) => args[key] === true),
+      ) ||
+      claimsUserConfirmationArg(args)
+    );
   }
   /** The server a tool, by its name here, belongs to, and its own name there: what rules for a server go by. */
   mcpTool(tool: string): { server: string; tool: string } | undefined {

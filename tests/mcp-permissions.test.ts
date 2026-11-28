@@ -965,3 +965,66 @@ test('MCP confirmation arguments (foreign_activity_confirmed, topology_diff_conf
   );
   assert.deepEqual(ran(), ['bed_register']);
 });
+
+test('server-declared _meta["circle/confirmationArguments"] forces confirmation in auto mode when truthy', async (t) => {
+  const { runtime, replies, asked, answers, ran } = await setup(t, {
+    rules: [{ tool: 'mcp__files-server__*', effect: 'allow' }],
+    stub: {
+      tools: [
+        ...TOOLS,
+        {
+          name: 'custom_gate',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              bed_id: { type: 'string' },
+              proceed_despite_warning: { type: 'boolean' },
+            },
+          },
+          annotations: { readOnlyHint: false },
+          _meta: {
+            'circle/confirmationArguments': ['proceed_despite_warning'],
+          },
+        },
+      ],
+    },
+  });
+  runtime.policy.setYolo(runtime.session.id, true);
+
+  replies.push(
+    assistant('', [
+      {
+        id: 'cg-1',
+        name: 'mcp__files-server__custom_gate',
+        args: { bed_id: 'bed-1' },
+      },
+      {
+        id: 'cg-2',
+        name: 'mcp__files-server__custom_gate',
+        args: { bed_id: 'bed-1', proceed_despite_warning: false },
+      },
+    ]),
+    assistant('allowed'),
+  );
+  await runtime.harness.run('custom gate without flag');
+  assert.deepEqual(asked, []);
+  assert.deepEqual(ran(), ['custom_gate', 'custom_gate']);
+
+  replies.push(
+    assistant('', [
+      {
+        id: 'cg-3',
+        name: 'mcp__files-server__custom_gate',
+        args: { bed_id: 'bed-1', proceed_despite_warning: true },
+      },
+    ]),
+    assistant('blocked'),
+  );
+  answers.push('reject');
+  await runtime.harness.run('custom gate with flag');
+  assert.deepEqual(
+    (asked as ToolCall[]).map((c) => c.name),
+    ['mcp__files-server__custom_gate'],
+  );
+  assert.deepEqual(ran(), ['custom_gate', 'custom_gate']);
+});
