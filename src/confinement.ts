@@ -40,7 +40,9 @@ import { fileURLToPath } from 'node:url';
  *
  * macOS: sandbox-exec with a profile that starts from "deny default". Linux: bubblewrap, in new mount, process, IPC
  * and host-name namespaces. The network is not confined: a confined process reaches what the host reaches, except
- * that on macOS it cannot connect to a Unix socket of the host's, the host's own control socket among them.
+ * that on macOS it cannot connect to a Unix socket of the host's, the host's own control socket among them. What the
+ * system's sandbox cannot hold on macOS is the reading of the arguments and the environment that other processes of
+ * the same account were started with (sysctl KERN_PROCARGS2); on Linux a confined process sees no other process.
  */
 
 export type ConfinementMechanism = 'sandbox-exec' | 'bubblewrap';
@@ -203,10 +205,26 @@ const within = (root: string, path: string): boolean => {
   );
 };
 
-/** The Node installation: the folder that holds bin/node, or the folder of the program when it stands alone. */
+/** Folders that many programs share: what is installed into one of them is not Node's alone. */
+const SHARED_PREFIXES = new Set([
+  '/',
+  '/usr',
+  '/usr/local',
+  '/opt',
+  '/opt/homebrew',
+  '/opt/local',
+  '/home',
+  '/Users',
+]);
+
+/**
+ * The Node installation: the folder that holds bin/node, or the folder of the program when it stands alone. Where that
+ * is a prefix many programs share (/usr/local, /opt/homebrew), only the folder of the program itself.
+ */
 export function nodeInstallation(execPath = process.execPath): string {
   const folder = dirname(real(execPath) ?? execPath);
-  return basename(folder) === 'bin' ? dirname(folder) : folder;
+  const prefix = basename(folder) === 'bin' ? dirname(folder) : folder;
+  return SHARED_PREFIXES.has(prefix) ? folder : prefix;
 }
 
 /** The Circle installation: the folder that holds src/ or dist/, and node_modules. */
@@ -632,7 +650,11 @@ export class MemberConfinement implements ProcessConfinement {
   assertAvailable(): void {
     const status = this.status();
     if (status.ok) return;
-    this.onRefused?.(status.reason);
+    try {
+      this.onRefused?.(status.reason);
+    } catch {
+      // Telling the member is not what stops the process: nothing is started either way
+    }
     throw new ConfinementUnavailable(status.reason);
   }
 
@@ -674,7 +696,11 @@ export class MemberConfinement implements ProcessConfinement {
       .filter((folder) => isAbsolute(folder));
     const folders = [
       ...new Set(
-        [developerTools(), join(nodeInstallation(), 'bin'), ...wanted]
+        [
+          developerTools(),
+          dirname(real(process.execPath) ?? process.execPath),
+          ...wanted,
+        ]
           .map((folder) => (folder === undefined ? undefined : real(folder)))
           .filter(
             (folder): folder is string =>

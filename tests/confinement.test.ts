@@ -390,6 +390,14 @@ test('the installations that programs run from are found from the program and th
     '/usr/local/lib/node',
   );
   assert.equal(nodeInstallation('/opt/tools/node'), '/opt/tools');
+  // Where the prefix is one that many programs share, the folder of the program and not the prefix
+  assert.equal(nodeInstallation('/usr/local/bin/node'), '/usr/local/bin');
+  assert.equal(nodeInstallation('/opt/homebrew/bin/node'), '/opt/homebrew/bin');
+  assert.equal(nodeInstallation('/usr/bin/node'), '/usr/bin');
+  assert.equal(
+    nodeInstallation('/opt/homebrew/Cellar/node/24.1.0/bin/node'),
+    '/opt/homebrew/Cellar/node/24.1.0',
+  );
   assert.equal(
     circleInstallation('/srv/circle/src/confinement.ts'),
     '/srv/circle',
