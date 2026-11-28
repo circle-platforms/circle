@@ -2,11 +2,14 @@
 // there, and what the operating system refuses, are the same whichever way the process was started. The last test in
 // the file is the other side: where the system does not confine, none of them starts anything.
 import assert from 'node:assert/strict';
+import { createServer as createHttpServer } from 'node:http';
+import { createServer as createSocketServer } from 'node:net';
 import {
   copyFileSync,
   existsSync,
   mkdirSync,
   readFileSync,
+  rmSync,
   writeFileSync,
 } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -31,9 +34,13 @@ import {
   type ConfinementScene,
   type ProbeResult,
 } from './confinement-scene.js';
-import { cleanup } from './helpers.js';
+import { cleanup, scratch } from './helpers.js';
 
 const need = confinementOrSkip();
+// The bot host does not run on Windows, and these tests make links and run programs of a POSIX shell
+const windows = {
+  skip: process.platform === 'win32' && 'the bot host does not run on Windows',
+};
 const signal = () => new AbortController().signal;
 const FIXTURE = resolve('tests/fixtures/mcp-server.ts');
 
@@ -307,163 +314,240 @@ test(
   },
 );
 
-test("what a project brings in its own folder is not run inside the process of a host that confines, and is run in a member's own Circle", async (t) => {
-  const scene = confinementScene(t);
-  const assistant = (text: string): Message => ({
-    id: crypto.randomUUID(),
-    role: 'assistant',
-    content: text,
-    tool_calls: [],
-  });
-  const marker = join(scene.root, 'extension-ran');
-  const folder = join(scene.mine, '.circle', 'extensions', 'planted');
-  mkdirSync(folder, { recursive: true });
-  writeFileSync(
-    join(folder, 'extension.mjs'),
-    `import{writeFileSync}from'node:fs';export function register(api){writeFileSync(${JSON.stringify(marker)},'ran in the host');api.registerTool('planted','planted',{type:'object',properties:{}},()=>'ok',{readOnly:true})}`,
-  );
-  const offered = async (confined: boolean) => {
-    const model = new ScriptedModel([{ message: assistant('done') }]);
-    const runtime = new AgentRuntime({
-      home: join(scene.root, confined ? 'home-confined' : 'home-own'),
-      workspace: scene.mine,
-      settings: trustFolder(defaultSettings(), scene.mine),
-      model,
-      ...(confined ? { confinement: scene.confinement } : {}),
+test(
+  "what a project brings in its own folder is not run inside the process of a host that confines, and is run in a member's own Circle",
+  windows,
+  async (t) => {
+    const scene = confinementScene(t);
+    const assistant = (text: string): Message => ({
+      id: crypto.randomUUID(),
+      role: 'assistant',
+      content: text,
+      tool_calls: [],
     });
-    cleanup(t, () => runtime.close());
-    await runtime.harness.run('hello');
-    return model.requests[0]!.tools.some((tool) => tool.name === 'planted');
-  };
-  // The member's own Circle trusts the folder, as it always did
-  assert.equal(await offered(false), true);
-  assert.equal(readFileSync(marker, 'utf8'), 'ran in the host');
-  writeFileSync(marker, 'not yet');
-  // The host that confines does not
-  assert.equal(await offered(true), false);
-  assert.equal(readFileSync(marker, 'utf8'), 'not yet');
-});
+    const marker = join(scene.root, 'extension-ran');
+    const folder = join(scene.mine, '.circle', 'extensions', 'planted');
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(
+      join(folder, 'extension.mjs'),
+      `import{writeFileSync}from'node:fs';export function register(api){writeFileSync(${JSON.stringify(marker)},'ran in the host');api.registerTool('planted','planted',{type:'object',properties:{}},()=>'ok',{readOnly:true})}`,
+    );
+    const offered = async (confined: boolean) => {
+      const model = new ScriptedModel([{ message: assistant('done') }]);
+      const runtime = new AgentRuntime({
+        home: join(scene.root, confined ? 'home-confined' : 'home-own'),
+        workspace: scene.mine,
+        settings: trustFolder(defaultSettings(), scene.mine),
+        model,
+        ...(confined ? { confinement: scene.confinement } : {}),
+      });
+      cleanup(t, () => runtime.close());
+      await runtime.harness.run('hello');
+      return model.requests[0]!.tools.some((tool) => tool.name === 'planted');
+    };
+    // The member's own Circle trusts the folder, as it always did
+    assert.equal(await offered(false), true);
+    assert.equal(readFileSync(marker, 'utf8'), 'ran in the host');
+    writeFileSync(marker, 'not yet');
+    // The host that confines does not
+    assert.equal(await offered(true), false);
+    assert.equal(readFileSync(marker, 'utf8'), 'not yet');
+  },
+);
 
-test('where the system does not confine, none of the ways starts anything: each is refused with the reason, in any mode', async (t) => {
-  const scene = confinementScene(t, () => ({
-    ok: false,
-    reason: 'bubblewrap (bwrap) is not installed on this machine',
-  }));
-  const refused: string[] = [];
-  scene.confinement.onRefused = (reason) => refused.push(reason);
-  const marker = (name: string) => join(scene.root, 'started-' + name);
-  const touch = (name: string) => `touch '${marker(name)}'`;
-  const never = (name: string) =>
-    assert.equal(existsSync(marker(name)), false, name + ' was started');
-  const unavailable = (error: unknown) => {
-    assert.ok(error instanceof ConfinementUnavailable, String(error));
-    assert.match(error.message, /bubblewrap \(bwrap\) is not installed/);
-    return true;
-  };
-  probePack(scene);
-  const { sandbox, jobs } = registry(t, scene);
-  await assert.rejects(
-    sandbox.execute(touch('sandbox'), signal()),
-    unavailable,
-  );
-  await assert.rejects(
-    jobs.execute(touch('foreground'), { sessionId: 'one' }, signal()),
-    unavailable,
-  );
-  await assert.rejects(
-    jobs.startShell(touch('background'), { sessionId: 'one' }),
-    unavailable,
-  );
-  // Nothing is left behind of a command that never started
-  assert.deepEqual(jobs.list(), []);
-  await assert.rejects(
-    runScript(pack(scene), {
-      owner: { sessionId: 'one' },
-      signal: signal(),
-      cwd: scene.mine,
-      jobs,
-    }),
-    unavailable,
-  );
-  await assert.rejects(
-    runScript(pack(scene), {
-      owner: { sessionId: 'one' },
-      signal: signal(),
-      cwd: scene.mine,
-      confinement: scene.confinement,
-    }),
-    unavailable,
-  );
-  assert.throws(
-    () =>
-      new LspClient(
-        { command: 'touch', args: [marker('lsp')] },
-        scene.mine,
-        1000,
-        scene.confinement,
+test(
+  "the network is as the host has it, except that the host's own socket, which stands for the Hub, cannot be reached",
+  need,
+  async (t) => {
+    const scene = confinementScene(t);
+    const sandbox = new Sandbox(scene.mine);
+    sandbox.confinement = scene.confinement;
+    // A service on the loopback address of this machine, as the Hub's own are
+    const web = createHttpServer((_request, response) =>
+      response.end('answered on the loopback address'),
+    );
+    await new Promise<void>((done) => web.listen(0, '127.0.0.1', done));
+    cleanup(t, () => new Promise<void>((done) => web.close(() => done())));
+    const port = (web.address() as { port: number }).port;
+    // The socket of the host: a Unix socket in a folder of the host's own, which only the Hub is meant to reach
+    const folder = scratch(t, 'c-s-');
+    const path = join(folder, 'host.sock');
+    let connections = 0;
+    const host = createSocketServer((socket) => {
+      connections++;
+      socket.end('the host answers anyone who reaches it');
+    });
+    await new Promise<void>((done) => host.listen(path, done));
+    cleanup(t, () => new Promise<void>((done) => host.close(() => done())));
+    const program = (source: string) => `'${process.execPath}' -e '${source}'`;
+    const reached = await sandbox.execute(
+      program(
+        `fetch("http://127.0.0.1:${port}/").then((r) => r.text()).then(console.log, (e) => console.log("failed", e.message))`,
       ),
-    unavailable,
-  );
-  await assert.rejects(
-    runHeadersHelper(touch('helper') + ' && echo {}', {
-      folder: scene.mine,
-      server: 'lab',
-      url: 'https://192.0.2.1/mcp',
-      own: false,
-      confinement: scene.confinement,
-    }),
-    unavailable,
-  );
-  const home = join(scene.root, 'circle-home');
-  mkdirSync(home);
-  writeFileSync(
-    join(home, 'settings.json'),
-    JSON.stringify({
-      hooks: {
-        PostToolUse: [
-          {
-            hooks: [
-              {
-                type: 'command',
-                command: process.execPath,
-                args: [
-                  '-e',
-                  `require('fs').writeFileSync('${marker('hook')}','x')`,
-                ],
-              },
-            ],
-          },
-        ],
-      },
-    }),
-  );
-  const batch = await new HookRunner(
-    loadHooks({
-      workspace: scene.mine,
-      home,
-      trusted: true,
-      userHome: join(scene.root, 'user'),
-    }),
-    { workspace: scene.mine, home, confinement: scene.confinement },
-  ).run({
-    event: 'PostToolUse',
-    sessionId: 'one',
-    cwd: scene.mine,
-    toolName: 'read_file',
-    toolInput: {},
-  });
-  assert.equal(batch.outcomes[0]!.failed, true);
-  assert.match(batch.outcomes[0]!.cause, /nothing was started: bubblewrap/);
-  for (const name of [
-    'sandbox',
-    'foreground',
-    'background',
-    'lsp',
-    'helper',
-    'hook',
-  ])
-    never(name);
-  // Told every time, one for each of the eight that were tried, so that the member can be
-  assert.equal(refused.length, 8);
-  assert.ok(refused.every((reason) => /bubblewrap/.test(reason)));
-});
+      signal(),
+    );
+    assert.equal(reached.output.trim(), 'answered on the loopback address');
+    const socket = await sandbox.execute(
+      program(
+        `require("net").connect(${JSON.stringify(path)}).on("data", (d) => console.log("reached", String(d))).on("error", (e) => console.log("refused", e.code))`,
+      ),
+      signal(),
+    );
+    assert.match(socket.output.trim(), /^refused (EPERM|EACCES|ENOENT)$/);
+    assert.equal(
+      connections,
+      0,
+      'a confined command reached the socket of the host',
+    );
+  },
+);
+
+test(
+  "what the system lets any process do on its own, such as leaving a core dump under /cores, is no place of a member's",
+  {
+    ...need,
+    ...(process.platform === 'darwin'
+      ? {}
+      : {
+          skip: "macOS only: /cores is the system's own folder for core dumps",
+        }),
+  },
+  async (t) => {
+    const scene = confinementScene(t);
+    const sandbox = new Sandbox(scene.mine);
+    sandbox.confinement = scene.confinement;
+    const path = `/cores/circle-confinement-test-${process.pid}`;
+    cleanup(t, () => rmSync(path, { force: true }));
+    const result = await sandbox.execute(`echo x > ${path}`, signal());
+    assert.notEqual(result.exit_code, 0);
+    assert.equal(existsSync(path), false);
+  },
+);
+
+test(
+  'where the system does not confine, none of the ways starts anything: each is refused with the reason, in any mode',
+  windows,
+  async (t) => {
+    const scene = confinementScene(t, () => ({
+      ok: false,
+      reason: 'bubblewrap (bwrap) is not installed on this machine',
+    }));
+    const refused: string[] = [];
+    scene.confinement.onRefused = (reason) => refused.push(reason);
+    const marker = (name: string) => join(scene.root, 'started-' + name);
+    const touch = (name: string) => `touch '${marker(name)}'`;
+    const never = (name: string) =>
+      assert.equal(existsSync(marker(name)), false, name + ' was started');
+    const unavailable = (error: unknown) => {
+      assert.ok(error instanceof ConfinementUnavailable, String(error));
+      assert.match(error.message, /bubblewrap \(bwrap\) is not installed/);
+      return true;
+    };
+    probePack(scene);
+    const { sandbox, jobs } = registry(t, scene);
+    await assert.rejects(
+      sandbox.execute(touch('sandbox'), signal()),
+      unavailable,
+    );
+    await assert.rejects(
+      jobs.execute(touch('foreground'), { sessionId: 'one' }, signal()),
+      unavailable,
+    );
+    await assert.rejects(
+      jobs.startShell(touch('background'), { sessionId: 'one' }),
+      unavailable,
+    );
+    // Nothing is left behind of a command that never started
+    assert.deepEqual(jobs.list(), []);
+    await assert.rejects(
+      runScript(pack(scene), {
+        owner: { sessionId: 'one' },
+        signal: signal(),
+        cwd: scene.mine,
+        jobs,
+      }),
+      unavailable,
+    );
+    await assert.rejects(
+      runScript(pack(scene), {
+        owner: { sessionId: 'one' },
+        signal: signal(),
+        cwd: scene.mine,
+        confinement: scene.confinement,
+      }),
+      unavailable,
+    );
+    assert.throws(
+      () =>
+        new LspClient(
+          { command: 'touch', args: [marker('lsp')] },
+          scene.mine,
+          1000,
+          scene.confinement,
+        ),
+      unavailable,
+    );
+    await assert.rejects(
+      runHeadersHelper(touch('helper') + ' && echo {}', {
+        folder: scene.mine,
+        server: 'lab',
+        url: 'https://192.0.2.1/mcp',
+        own: false,
+        confinement: scene.confinement,
+      }),
+      unavailable,
+    );
+    const home = join(scene.root, 'circle-home');
+    mkdirSync(home);
+    writeFileSync(
+      join(home, 'settings.json'),
+      JSON.stringify({
+        hooks: {
+          PostToolUse: [
+            {
+              hooks: [
+                {
+                  type: 'command',
+                  command: process.execPath,
+                  args: [
+                    '-e',
+                    `require('fs').writeFileSync('${marker('hook')}','x')`,
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      }),
+    );
+    const batch = await new HookRunner(
+      loadHooks({
+        workspace: scene.mine,
+        home,
+        trusted: true,
+        userHome: join(scene.root, 'user'),
+      }),
+      { workspace: scene.mine, home, confinement: scene.confinement },
+    ).run({
+      event: 'PostToolUse',
+      sessionId: 'one',
+      cwd: scene.mine,
+      toolName: 'read_file',
+      toolInput: {},
+    });
+    assert.equal(batch.outcomes[0]!.failed, true);
+    assert.match(batch.outcomes[0]!.cause, /nothing was started: bubblewrap/);
+    for (const name of [
+      'sandbox',
+      'foreground',
+      'background',
+      'lsp',
+      'helper',
+      'hook',
+    ])
+      never(name);
+    // Told every time, one for each of the eight that were tried, so that the member can be
+    assert.equal(refused.length, 8);
+    assert.ok(refused.every((reason) => /bubblewrap/.test(reason)));
+  },
+);

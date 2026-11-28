@@ -200,7 +200,9 @@ test('the macOS profile denies by default and allows only what the policy lists;
   assert.ok(!profile.includes('(subpath "/")'));
   assert.match(profile, /\(allow network-outbound \(remote ip\)\)/);
   // Writing: the workspace, the scratch folder and the data a pack keeps; and the one file handed over as output
-  const writes = profile.split('\n').filter((line) => /file-write/.test(line));
+  const writes = profile
+    .split('\n')
+    .filter((line) => /^\(allow .*file-write/.test(line));
   assert.equal(writes.length, 2);
   assert.match(
     writes[0]!,
@@ -210,6 +212,8 @@ test('the macOS profile denies by default and allows only what the policy lists;
     writes[1]!,
     /^\(allow file-read-metadata file-write-data \(literal \(param "S\d+"\)\)\)$/,
   );
+  // What the system's own baseline lets any process write, a core dump under /cores, is no place of his
+  assert.ok(profile.includes('(deny file-write-create (subpath "/cores"))'));
 });
 
 test('sandbox-exec is given its parameters, then the profile, then the program as it was', () => {

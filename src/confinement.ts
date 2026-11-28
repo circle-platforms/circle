@@ -357,6 +357,8 @@ export function seatbeltProfile(
     '(deny default)',
     // Apple's own baseline for any process: dyld, libsystem, logging, the system's files
     '(import "system.sb")',
+    // ... which lets any process create a file under /cores for its core dump: not a place of a member's
+    '(deny file-write-create (subpath "/cores"))',
     '(allow process-fork)',
     '(allow process-exec ' + subpaths(folders) + ')',
     '(allow file-map-executable ' + subpaths(folders) + ')',
