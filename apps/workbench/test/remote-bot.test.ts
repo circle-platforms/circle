@@ -706,7 +706,7 @@ test('R1/S2: formatRemoteBotNotice translates all 24 notice codes and English fa
     ['reply_stopped', 'reply stopped'],
     [
       'host_restarted_queued',
-      'host restarted while queued; message not executed',
+      'host restarted while queued; message runs again',
     ],
     [
       'host_restarted_interrupted',
@@ -755,6 +755,29 @@ test('R1/S2: formatRemoteBotNotice translates all 24 notice codes and English fa
   assert.equal(
     formatRemoteBotNotice('reply_interrupted', 'raw'),
     '模型回复已中断，结果未知',
+  );
+  // A stop that says where it stopped keeps what it says: the step, and what was already done
+  const stopped =
+    'reply stopped at step "start_run (Hub)"; completed: get_nodes (Hub), write_file';
+  assert.equal(
+    formatRemoteBotNotice('reply_stopped', stopped),
+    '已停止回复 · 停在步骤 start_run (Hub) · 已完成：get_nodes (Hub), write_file',
+  );
+  assert.equal(
+    formatRemoteBotNotice(
+      'reply_stopped',
+      'reply stopped; completed: get_nodes (Hub)',
+    ),
+    '已停止回复 · 已完成：get_nodes (Hub)',
+  );
+  assert.equal(
+    formatRemoteBotNotice('reply_stopped', 'reply stopped'),
+    '已停止回复',
+  );
+  setLanguage('en');
+  assert.equal(
+    formatRemoteBotNotice('reply_stopped', stopped),
+    'reply stopped · at step start_run (Hub) · completed: get_nodes (Hub), write_file',
   );
 });
 

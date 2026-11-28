@@ -196,10 +196,12 @@ export const hubConnection: Record<string, string> = {
     '机器人模型已停用，已中止当前回复',
   'message cannot contain bot credentials': '消息中不能包含机器人凭据',
   'reply stopped': '已停止回复',
-  'host restarted while queued; message not executed':
-    '宿主服务在排队期间重启，消息未执行',
+  'at step {step}': '停在步骤 {step}',
+  'completed: {steps}': '已完成：{steps}',
+  'host restarted while queued; message runs again':
+    '宿主服务在排队期间重启，消息会重新执行',
   'host restarted; previous request outcome unknown':
-    '宿主服务已重启，上一请求结果未知',
+    '宿主服务已重启，上一请求结果未知，机器人会接着处理',
   'bot model is not enabled':
     '机器人模型未启用，请联系 Hub 管理员在「Bot 管理」页面启用',
   'model quota or balance exhausted; please contact your Hub administrator':

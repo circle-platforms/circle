@@ -68,7 +68,7 @@ const REMOTE_BOT_NOTICE_LABELS: Readonly<Record<string, () => string>> = {
   credential_blocked: () => t('message cannot contain bot credentials'),
   reply_stopped: () => t('reply stopped'),
   host_restarted_queued: () =>
-    t('host restarted while queued; message not executed'),
+    t('host restarted while queued; message runs again'),
   host_restarted_interrupted: () =>
     t('host restarted; previous request outcome unknown'),
   bot_not_enabled: () => t('bot model is not enabled'),
@@ -111,7 +111,7 @@ const REMOTE_BOT_NOTICE_FALLBACKS: Readonly<Record<string, string>> = {
   'bot model was disabled; active reply stopped': 'bot_disabled_aborted',
   'message cannot contain bot credentials': 'credential_blocked',
   'reply stopped': 'reply_stopped',
-  'host restarted while queued; message not executed': 'host_restarted_queued',
+  'host restarted while queued; message runs again': 'host_restarted_queued',
   'host restarted; previous request outcome unknown':
     'host_restarted_interrupted',
   'bot model is not enabled': 'bot_not_enabled',
@@ -133,10 +133,23 @@ const REMOTE_BOT_NOTICE_FALLBACKS: Readonly<Record<string, string>> = {
   'approval rejected': 'approval_rejected',
 };
 
+// What the host says of a stop beyond the fact: the step it stopped at and the ones that were done
+const REPLY_STOPPED_DETAIL =
+  /^reply stopped(?: at step "(.+?)")?(?:; completed: (.+))?$/;
+
 export function formatRemoteBotNotice(
   code: string | undefined,
   fallbackText: string,
 ): string {
+  if (code === 'reply_stopped') {
+    const detail = REPLY_STOPPED_DETAIL.exec(fallbackText.trim());
+    if (detail && (detail[1] || detail[2]))
+      return [
+        t('reply stopped'),
+        ...(detail[1] ? [t('at step {step}', { step: detail[1] })] : []),
+        ...(detail[2] ? [t('completed: {steps}', { steps: detail[2] })] : []),
+      ].join(' · ');
+  }
   if (code && Object.hasOwn(REMOTE_BOT_NOTICE_LABELS, code)) {
     return REMOTE_BOT_NOTICE_LABELS[code]!();
   }

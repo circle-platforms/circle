@@ -217,6 +217,9 @@ function Chat({
     | undefined
   >(undefined);
   const nextConversation = useRef<string | undefined>(undefined);
+  // The conversation he opened from the list in this window. The Hub's contract has no operation that moves the bot's own
+  // current conversation, so what he opened is this window's: it is read, and written to, by its own id
+  const opened = useRef<string | undefined>(undefined);
   const invoke = useStableCallback((value: Record<string, unknown>) =>
     request('remote-bot', value),
   );
@@ -235,7 +238,8 @@ function Chat({
     async function read() {
       let nextDelay: number | undefined = 1000;
       try {
-        const current = (await invoke({ action: 'discover' })) as BotDiscovery;
+        const found = (await invoke({ action: 'discover' })) as BotDiscovery;
+        const current = { ...found, current: opened.current ?? found.current };
         if (closed) return;
         const key = botIdentityKey(current);
         if (identity.current !== key) {
@@ -332,6 +336,8 @@ function Chat({
         nextConversation.current ??= crypto.randomUUID();
         await invoke({ ...base, request: nextConversation.current });
         nextConversation.current = undefined;
+        // A new conversation is the bot's current one, and this window shows it
+        opened.current = undefined;
       } else if (active) {
         await invoke({
           ...base,
@@ -414,23 +420,11 @@ function Chat({
     }
   }
 
-  async function switchConversation(conversationId: string) {
+  function switchConversation(conversationId: string) {
     if (!bot || sending) return;
-    setSending(true);
-    setError('');
-    try {
-      await invoke({
-        action: 'switch',
-        conversation: conversationId,
-        binding: bot.binding,
-      });
-      setShowList(false);
-      setEpoch((n) => n + 1);
-    } catch (reason) {
-      setError(errorMessage(reason, t('remote bot disconnected')));
-    } finally {
-      setSending(false);
-    }
+    opened.current = conversationId;
+    setShowList(false);
+    setEpoch((n) => n + 1);
   }
 
   if (!connected)
@@ -609,7 +603,7 @@ function Chat({
                   <button
                     type="button"
                     disabled={item.id === bot?.current}
-                    onClick={() => void switchConversation(item.id)}
+                    onClick={() => switchConversation(item.id)}
                   >
                     <span>{item.title}</span>
                     {item.id === bot?.current && (
