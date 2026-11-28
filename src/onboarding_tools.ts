@@ -586,16 +586,16 @@ function checkClearingLines(
 }
 
 /**
- * Whether a console that sits on `host:port` is the one of this device: by the saved profile of the device (the one its
- * configuration names, or the one called as the device is) and the address the environment lists for it. Undefined when
- * neither is known, which is not a yes.
+ * Whether a console that sits on `host:port` is the one of this device, by the saved profile of the device (the one its
+ * configuration names, or the one called as the device is) and the address the environment lists for it. `known` are the
+ * addresses the device is known by; with none, `same` is undefined, which is not a yes.
  */
-function isConsoleOf(
+function consoleOfDevice(
   device: string,
   host: string,
   devices: readonly DeviceCheckConfig[] | undefined,
   profiles: TerminalProfile[],
-): boolean | undefined {
+): { known: string[]; same: boolean | undefined } {
   const config = devices?.find(
     (one) => one.name.toLowerCase() === device.toLowerCase(),
   );
@@ -607,9 +607,13 @@ function isConsoleOf(
     ...(profile ? [profileTarget(profile)] : []),
     ...(config?.managementIp ? [config.managementIp.toLowerCase()] : []),
   ];
-  if (!known.length) return undefined;
   const bare = host.replace(/:\d+$/, '');
-  return known.some((one) => one === host || one === bare);
+  return {
+    known,
+    same: known.length
+      ? known.some((one) => one === host || one === bare)
+      : undefined,
+  };
 }
 
 /** What is wrong with a line that only reads, or undefined: one line, and none of the words that can change a device. */
@@ -723,19 +727,32 @@ export async function runOnboardingResidualCleanup(
           (error instanceof Error ? error.message : String(error)),
       );
     }
+    const ties = host
+      ? [...new Set(shown.map((one) => one.device))].map((device) => ({
+          device,
+          ...consoleOfDevice(device, host, devices, profiles),
+        }))
+      : [];
     const mine = new Set(
-      host
-        ? shown
-            .filter((one) => isConsoleOf(one.device, host, devices, profiles))
-            .map((one) => one.device.toLowerCase())
-        : [],
+      ties.filter((one) => one.same).map((one) => one.device.toLowerCase()),
     );
     if (!mine.size) {
-      const why =
-        '终端 ' +
-        terminalSession +
-        (host ? '（' + host + '）' : '') +
-        ' 不能确定是清单里哪台设备的终端（没有存着对得上的设备地址）';
+      const why = host
+        ? '终端 ' +
+          terminalSession +
+          '（' +
+          host +
+          '）不是清单里这些设备的终端：' +
+          ties
+            .map((one) =>
+              one.known.length
+                ? one.device + ' 在 ' + one.known.join(' 或 ')
+                : one.device + '（没有存着它的地址，不能确定）',
+            )
+            .join('；')
+        : '终端 ' +
+          terminalSession +
+          ' 没有说它连的是哪个地址，不能确定它是不是清单里设备的终端';
       for (const one of checked.accepted)
         refused.push({
           command: one.command,
@@ -762,6 +779,7 @@ export async function runOnboardingResidualCleanup(
         });
     }
     note(items, 'not_sent', '没有一条对得上它的命令发到设备上');
+    if (!sendable.length) return [];
 
     // The first read, before anything is typed: what the device shows now. Without a read to compare with, a line missing
     // afterwards would prove nothing, and a device that cannot be read is not one to type to blind.

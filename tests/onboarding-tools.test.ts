@@ -874,7 +874,8 @@ test('env_residual_cleanup types to a console only when it is the console of the
   );
   assert.deepEqual(other.consoles.typed, []);
   assert.deepEqual(config, ['hostname router-a', LOOPBACK]);
-  assert.match(wrong.not_cleared[0].reason, /不能确定是清单里哪台设备的终端/);
+  assert.match(wrong.not_cleared[0].reason, /不是清单里这些设备的终端/);
+  assert.match(wrong.not_cleared[0].reason, /router-a 在 192\.0\.2\.11:22/);
   assert.match(wrong.refused[0].reason, /192\.0\.2\.99:22/);
 
   // A device with no saved profile and no address cannot be told from any console: nothing is typed
@@ -886,6 +887,10 @@ test('env_residual_cleanup types to a console only when it is the console of the
   );
   assert.deepEqual(nameless.consoles.typed, []);
   assert.equal(unknown.not_cleared[0].state, 'not_sent');
+  assert.match(
+    unknown.not_cleared[0].reason,
+    /router-x（没有存着它的地址，不能确定）/,
+  );
 
   // The environment's own list of devices can say where a device is
   const listed = setup(t);
@@ -1165,4 +1170,29 @@ test('foreign_activity_scan reads only the console that sits on the endpoint it 
     ignore_users: ['operator'],
   });
   assert.equal(taken.report.looked, true);
+});
+
+test('env_residual_cleanup reads and types nothing when no line is for the device the console is', async (t) => {
+  const s = setup(t, {
+    profiles: [
+      ['router-a', '192.0.2.11'],
+      ['router-b', '192.0.2.12'],
+    ],
+  });
+  router(s.consoles, 'router-a', '192.0.2.11:22', ['hostname router-a']);
+  const answer = await s.json(
+    'env_residual_cleanup',
+    clearing(
+      {
+        cleanup_commands: ['no ' + LOOPBACK],
+        verify_command: 'show running-config',
+      },
+      [LOOPBACK],
+      'router-b',
+    ),
+  );
+  assert.deepEqual(s.consoles.typed, []);
+  assert.deepEqual(answer.cleared, []);
+  assert.equal(answer.not_cleared[0].state, 'not_sent');
+  assert.match(answer.refused[0].reason, /router-b/);
 });
