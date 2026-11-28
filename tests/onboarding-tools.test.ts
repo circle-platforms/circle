@@ -2528,6 +2528,21 @@ test('env_precheck: a line Circle cannot class as a view line for its console is
     /没有对应的查看命令可核对，不当成干净/,
   );
   assert.equal(answer.report.ready, false);
+  // A condition that the line itself holds proves nothing (its own echo meets it): not typed either
+  const vacuous = await s.json('env_precheck', {
+    bed_id: 'bed-1',
+    reads: [
+      {
+        item: 'framework_mirror',
+        terminal_session: 't1',
+        command: 'ls /opt/runner',
+        expect: '/opt/runner',
+      },
+    ],
+  });
+  assert.equal(vacuous.reads[0].typed, false);
+  assert.match(vacuous.reads[0].why, /就写在这一行里/);
+  assert.deepEqual(s.consoles.typed, []);
   // The same lines that only read are typed
   const reads = await s.json('env_precheck', {
     bed_id: 'bed-1',

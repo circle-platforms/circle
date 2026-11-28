@@ -305,6 +305,16 @@ async function readOne(
         '终端 ' + session + ' 连的是 ' + host + '，不是跳板机 ' + ctx.jumpHost,
       );
   }
+  // A condition the line itself already holds is met by the echo of the line, and proves nothing of what it reads
+  if (
+    request.expect &&
+    collapse(request.command).includes(collapse(request.expect))
+  )
+    return notTyped(
+      '要读出的内容「' +
+        redact(request.expect) +
+        '」就写在这一行里，设备回显这一行它就在了，证明不了什么：要换成只有读出的内容里才有的文字',
+    );
   // Circle's own rules say whether the line only reads, for the kind of console it is typed to
   const verdict = device
     ? classifyDeviceLine(request.command, profile?.destructiveWords ?? [])
