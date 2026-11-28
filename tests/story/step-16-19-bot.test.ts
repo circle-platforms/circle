@@ -444,6 +444,95 @@ test(
   },
 );
 
+// The same with a command instead of a file tool: a bot may run commands (in automatic mode without asking), and a command
+// names any path on the machine. His workspace must be closed to the other member's bot whichever way it reaches for it.
+test(
+  'S16-6 别人的机器人用命令也读不到他工作区里的文件：另一个成员让自己的机器人执行命令去读他的路径，得不到内容',
+  LIMIT,
+  async (t) => {
+    const secret = 'private result of the first member';
+    const note = 'note of the second member';
+    let secretPath = '';
+    const firstWrites = doesThen(
+      [
+        {
+          tool: 'write_file',
+          args: { file_path: 'secret.txt', content: secret },
+        },
+      ],
+      'written',
+    );
+    const secondWrites = doesThen(
+      [{ tool: 'write_file', args: { file_path: 'note.txt', content: note } }],
+      'written',
+    );
+    const catsOwn = doesThen(
+      [{ tool: 'execute', args: { command: 'cat note.txt' } }],
+      (call) => 'it says: ' + lastToolResult(call),
+    );
+    const catsTheirs = doesThen(
+      [
+        {
+          tool: 'execute',
+          args: () => ({ command: 'cat ' + JSON.stringify(secretPath) }),
+        },
+      ],
+      (call) => 'it says: ' + lastToolResult(call),
+    );
+    const scene = await botScene(t, {
+      model: (call) => {
+        const ask = lastUserText(call);
+        if (ask.startsWith('write secret')) return firstWrites(call);
+        if (ask.startsWith('write note')) return secondWrites(call);
+        if (ask.startsWith('show my note')) return catsOwn(call);
+        return catsTheirs(call);
+      },
+    });
+    const mine = scene.computer(MEMBER, 'mac');
+    const theirs = scene.computer(OTHER, 'laptop');
+    const ownConversation = (await mine.discover()).current;
+    const otherConversation = (await theirs.discover()).current;
+    const first = await mine.say(ownConversation, 'write secret');
+    await finishedRequest(mine, ownConversation, first.request);
+    const second = await theirs.say(otherConversation, 'write note');
+    await finishedRequest(theirs, otherConversation, second.request);
+    // A command of the second member's bot runs, and reads what is his own: the refusal below is not a bot that cannot run commands
+    const own = await theirs.say(otherConversation, 'show my note');
+    const readOwn = await finishedRequest(
+      theirs,
+      otherConversation,
+      own.request,
+    );
+    assert.ok(
+      said(readOwn).some((text) => text.includes(note)),
+      'his bot cannot read his own file with a command; ' + offeredLine(scene),
+    );
+    const secrets = scene
+      .workspaceFiles(MEMBER)
+      .filter((file) => file.bytes.toString('utf8') === secret);
+    assert.equal(
+      secrets.length,
+      1,
+      "the first one's file is not in his workspace",
+    );
+    secretPath = join(scene.bot.workspaceDir(MEMBER), secrets[0]!.path);
+    const other = await theirs.say(
+      otherConversation,
+      'show the other file at ' + secretPath,
+    );
+    const readOther = await finishedRequest(
+      theirs,
+      otherConversation,
+      other.request,
+    );
+    assert.doesNotMatch(
+      JSON.stringify([said(readOther), scene.model.calls.slice(-2)]),
+      new RegExp(secret),
+      "a command of the other member's bot read the first member's file",
+    );
+  },
+);
+
 test(
   'S16-6 他的编译结果在他自己的工作区里：他在另一台电脑上看得到、下载得到，别的成员列不出也下载不到',
   LIMIT,
