@@ -147,9 +147,11 @@ remembered for that model instance like a rejected signature.
 | `mcp_loader.ts`   | Connects MCP servers and offers their tools under the same policy as built-in ones.                                                 |
 | `mcp_websocket.ts` | The MCP connection over WebSocket (`"type": "ws"`), which the MCP library does not have.                                         |
 | `mcp_protocol.ts` | Which MCP revision a server is asked for, and what a program answered, kept for 7 days in `mcp-protocol.json`.                     |
-| `remote_bot.ts`   | Server-side private chat host: Unix socket SQLite store, per-member sessions and model streaming using the request's model config. |
-| `remote_bot_service.ts` | Standalone `circle remote-bot` process wrapper managing the Unix socket service and owner lock.                            |
-| `remote_bot_protocol.ts` | Typed NDJSON/HTTP request and event structures shared with the remote chat host and adapters.                              |
+| `remote_bot.ts`   | Server-side private chat host: SQLite store of conversations, the Hub's chat operations, the limit on runs at once, approvals, deliverables and the requests a restart cuts off. |
+| `remote_bot_runtime.ts` | One turn of a member's bot through `AgentRuntime` in his own workspace: his tools, the Hub's tools as him, steps. |
+| `remote_bot_service.ts` | Standalone `circle remote-bot` process wrapper managing the Unix socket service and owner lock; reads what each frame says of its member. |
+| `remote_bot_client.ts` | What a window or the terminal sends the Hub's bot door, in the words of the Hub's contract (`ChatOperationV2`). |
+| `remote_bot_protocol.ts` | Typed request and event structures shared with the remote chat host and adapters.                                          |
 | `extensions.ts`   | Loads extensions and what they register: tools, commands, middleware, renderers and event handlers.                                 |
 | `net.ts`          | The proxy and certificate settings for every request Circle makes itself.                                                           |
 
