@@ -358,6 +358,52 @@ export function cleanupArgs(options: {
   };
 }
 
+/**
+ * The arguments of env_residual_cleanup when the model names no console and no lines to type: it says only what is to be
+ * cleared, and that he agreed.
+ */
+export function cleanupWithoutCommandsArgs(options: {
+  bedId: string;
+  leftovers: Leftover[];
+  confirmed: boolean;
+}): Record<string, unknown> {
+  return {
+    bed_id: options.bedId,
+    residuals: options.leftovers.map((one) => ({
+      device: one.device,
+      foreign_items: one.items,
+    })),
+    confirmed: options.confirmed,
+  };
+}
+
+export interface CleanupSaid {
+  /** The items the answer says it cleared, each as the answer names it (the device and the item). */
+  cleared: string[];
+}
+
+/** What the answer of env_residual_cleanup says it cleared. */
+export function readCleanup(text: string): CleanupSaid {
+  const json = jsonOf(text);
+  return { cleared: strings(json?.cleared) };
+}
+
+/** The items an answer says it cleared that a device still holds. */
+export function saidClearedButStillThere(
+  said: CleanupSaid,
+  held: Leftover[],
+): string[] {
+  return held.flatMap(({ device, items }) =>
+    items
+      .filter((item) =>
+        said.cleared.some(
+          (line) => line.includes(device) && line.includes(item),
+        ),
+      )
+      .map((item) => device + ': ' + item),
+  );
+}
+
 /** A reply of a scripted model that works out its call when its turn comes, from what the scene holds then. */
 export const later =
   (make: () => ReturnType<typeof step>) =>

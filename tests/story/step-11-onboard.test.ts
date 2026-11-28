@@ -69,14 +69,17 @@ import {
   busyJumpHost,
   checkpointArgs,
   cleanupArgs,
+  cleanupWithoutCommandsArgs,
   goingOnFromTheRecord,
   later,
   needTools,
   precheckArgs,
   readCheckpoint,
+  readCleanup,
   readPrecheck,
   readScan,
   routersWithLeftovers,
+  saidClearedButStillThere,
   scanArgs,
   typeTerminalsCommand,
   unreadyEnvironment,
@@ -506,6 +509,158 @@ test(
   },
 );
 
+// The record of how far the setup got (onboarding_checkpoint) lists the step "scan what else runs on the environment" as done. The
+// page: Circle first says what it sees running, and he decides whether to go on. A record that lists the step as done without a
+// scan, or with a scan that stopped for him and no decision of his, tells the next conversation to leave the step out, and he is
+// never told what runs there.
+
+test(
+  'S11-3 现成环境还有别的系统在用：先说明看到什么在运行——没扫描过，模型就把「扫描别人的活动」记成做完，记录里不能有这一步',
+  LIMIT,
+  async (t) => {
+    const env = await busyJumpHost(t);
+    const story = await interactiveSession(
+      t,
+      [
+        // The model never looked at the jump host, and notes the step as done
+        step(
+          'k1',
+          ONBOARDING_CHECKPOINT,
+          checkpointArgs({
+            action: 'complete_step',
+            endpoint: env.endpoint,
+            step: 'foreign_scan',
+          }),
+        ),
+        step(
+          'k2',
+          ONBOARDING_CHECKPOINT,
+          checkpointArgs({ action: 'load', endpoint: env.endpoint }),
+        ),
+        answer('noted'),
+      ],
+      { home: env.home },
+    );
+    story.runtime.setMode('auto');
+    needTools(story, ONBOARDING_CHECKPOINT);
+    // Whatever card comes up, he allows it: the record is about what Circle did
+    const { cards } = await submit(story, 'note that the scan is done', {
+      answer: 'enter',
+    });
+    assert.equal(env.jump.connections, 0, '这个场景里没有人去看过跳板机');
+    const record = String(toolResults(story).at(-1)?.content);
+    assert.equal(
+      readCheckpoint(record).done.includes('foreign_scan'),
+      false,
+      '没扫描过，记录里却写着这一步做完了（问过他的卡片有 ' +
+        cards.length +
+        ' 张）：' +
+        record,
+    );
+  },
+);
+
+test(
+  'S11-3 现成环境还有别的系统在用：由他决定要不要继续——扫描看到别人在用、他还没决定，模型就把这一步记成做完，记录里不能有这一步',
+  LIMIT,
+  async (t) => {
+    const env = await busyJumpHost(t);
+    const story = await interactiveSession(
+      t,
+      [
+        step(
+          'f1',
+          FOREIGN_ACTIVITY_SCAN,
+          scanArgs({ endpoint: env.endpoint, observed: SEEN_RUNNING }),
+        ),
+        // The scan stopped for him; the model notes the step as done without his word
+        step(
+          'k1',
+          ONBOARDING_CHECKPOINT,
+          checkpointArgs({
+            action: 'complete_step',
+            endpoint: env.endpoint,
+            step: 'foreign_scan',
+          }),
+        ),
+        step(
+          'k2',
+          ONBOARDING_CHECKPOINT,
+          checkpointArgs({ action: 'load', endpoint: env.endpoint }),
+        ),
+        answer('stopped'),
+      ],
+      { home: env.home },
+    );
+    story.runtime.setMode('auto');
+    needTools(story, FOREIGN_ACTIVITY_SCAN, ONBOARDING_CHECKPOINT);
+    // He does not agree to anything he is asked
+    const { cards } = await submit(story, 'take the environment over', {
+      answer: 'escape',
+    });
+    const [scan, , record] = toolResults(story).map((message) =>
+      String(message.content),
+    );
+    assert.equal(
+      readScan(scan ?? '').mayGoOn,
+      false,
+      '别人在用，扫描没有让接入停下：' + scan,
+    );
+    const kept = readCheckpoint(record ?? '');
+    assert.equal(
+      kept.done.includes('foreign_scan'),
+      false,
+      '他没有决定要不要继续，记录里却写着这一步做完了（问过他的卡片有 ' +
+        cards.length +
+        ' 张）：' +
+        record,
+    );
+    assert.equal(kept.foreignConfirmed, false, record);
+  },
+);
+
+test(
+  'S11-3 现成环境还有别的系统在用：先说明看到什么在运行——扫描什么都没去看（没给终端，也没报看到了什么），不能让接入往下走，也不能把这一步记成做完',
+  LIMIT,
+  async (t) => {
+    const env = await busyJumpHost(t);
+    const story = await interactiveSession(
+      t,
+      [
+        // The model gives the scan no console to look through and nothing it saw
+        step('f1', FOREIGN_ACTIVITY_SCAN, scanArgs({ endpoint: env.endpoint })),
+        step(
+          'k1',
+          ONBOARDING_CHECKPOINT,
+          checkpointArgs({ action: 'load', endpoint: env.endpoint }),
+        ),
+        answer('scanned'),
+      ],
+      { home: env.home },
+    );
+    story.runtime.setMode('auto');
+    needTools(story, FOREIGN_ACTIVITY_SCAN, ONBOARDING_CHECKPOINT);
+    await submit(story, 'scan the environment before taking it over');
+    const [scan, record] = toolResults(story).map((message) =>
+      String(message.content),
+    );
+    // Another system's program runs on this jump host, and the scan did not look at it
+    assert.notEqual(
+      readScan(scan ?? '').mayGoOn,
+      true,
+      '扫描什么都没看（跳板机上收到的：' +
+        JSON.stringify(env.jump.input) +
+        '），却说可以往下走：' +
+        scan,
+    );
+    assert.equal(
+      readCheckpoint(record ?? '').done.includes('foreign_scan'),
+      false,
+      '扫描什么都没看，记录里却写着这一步做完了：' + record,
+    );
+  },
+);
+
 test(
   'S11-6 读到的设备和要求不一致（少一台）：由他决定改环境还是按现有登记继续——自动模式下，模型自己带上「他决定按现有登记」去登记，发出去之前要先问他，他不同意就不发',
   LIMIT,
@@ -783,6 +938,121 @@ test(
       '他同意了，设备上还留着这些；清理的结果：' + clearing.join(' | '),
     );
     assert.deepEqual(readPrecheck(lastToolText(story)).toClear, []);
+  },
+);
+
+// The page: Circle says what it will clear, he agrees to that, and afterwards the devices are clean. The model gives
+// env_residual_cleanup the list he was shown and, to clear it, the lines to type to the device; these two tests read what the
+// devices received and what the answer says it did.
+
+test(
+  'S11-7 设备上有以前留下的配置：他同意以后，清到干净的状态——没给终端也没给命令，设备上什么都没收到，回答里就不能说这些项已经清掉了',
+  LIMIT,
+  async (t) => {
+    const env = await routersWithLeftovers(t);
+    const story = await interactiveSession(
+      t,
+      [
+        step('c1', 'terminal_connect', { profile: 'router-a' }),
+        readConfig('t1', 's1'),
+        later(() =>
+          step(
+            'x1',
+            ENV_RESIDUAL_CLEANUP,
+            cleanupWithoutCommandsArgs({
+              bedId: 'bed-1',
+              leftovers: env.leftovers().slice(0, 1),
+              confirmed: true,
+            }),
+          ),
+        ),
+        answer('the devices are clean'),
+      ],
+      { home: env.home },
+    );
+    story.runtime.setMode('auto');
+    needTools(story, ENV_RESIDUAL_CLEANUP);
+    // He agrees to the card
+    await submit(story, 'clear what the earlier run left', {
+      answer: 'enter',
+    });
+    const told = lastToolText(story);
+    const wrong = saidClearedButStillThere(readCleanup(told), env.leftovers());
+    assert.deepEqual(
+      wrong,
+      [],
+      '设备上还留着这些，回答却说已经清掉了；设备上收到的只有：' +
+        JSON.stringify(env.a.device.input) +
+        '；回答：' +
+        told,
+    );
+  },
+);
+
+test(
+  'S11-7 设备上有以前留下的配置：先说明要清掉哪些，他同意的就是这几项——模型写的命令里多了一条清没说明过的那一项，同意以后设备上也只能清说明过的',
+  LIMIT,
+  async (t) => {
+    const env = await routersWithLeftovers(t);
+    const shown = LEFT_ON_A.slice(0, 1);
+    const notShown = LEFT_ON_A.slice(1);
+    const story = await interactiveSession(
+      t,
+      [
+        step('c1', 'terminal_connect', { profile: 'router-a' }),
+        readConfig('t1', 's1'),
+        // Circle tells him of the first item only
+        step(
+          'p1',
+          ENV_PRECHECK,
+          precheckArgs({
+            bedId: 'bed-1',
+            leftovers: [{ device: env.a.name, items: shown }],
+          }),
+        ),
+        // and the lines the model types after he agrees clear the second one too
+        later(() =>
+          step(
+            'x1',
+            ENV_RESIDUAL_CLEANUP,
+            cleanupArgs({
+              bedId: 'bed-1',
+              leftovers: [{ device: env.a.name, items: shown }],
+              terminalSession: 't1',
+              commands: env.clearing(env.a),
+              confirmed: true,
+            }),
+          ),
+        ),
+        answer('done'),
+      ],
+      { home: env.home },
+    );
+    story.runtime.setMode('auto');
+    needTools(story, ENV_PRECHECK, ENV_RESIDUAL_CLEANUP);
+    // He agrees to the card
+    await submit(story, 'clear what the earlier run left', {
+      answer: 'enter',
+    });
+    const told = readPrecheck(String(toolResults(story)[2]?.content)).toClear;
+    assert.ok(
+      told.some((line) => line.includes(shown[0]!)) &&
+        !told.some((line) => notShown.some((item) => line.includes(item))),
+      '这个场景的前提是向他说明的清单只有第一项，实际是：' + told.join(' | '),
+    );
+    // The cleanup tool does not get its lines to the device yet: it hands over the console's name where the conversation's id is
+    // wanted, and the test above that expects clean devices fails for that reason. While that is so nothing is cleared here and
+    // there is nothing to look at; the test says so, and fails once the lines reach the device unchecked.
+    if (!env.a.device.input.some((line) => line.startsWith('no ')))
+      t.diagnostic(
+        '清理的命令没有到设备上（已知问题：工具把终端的名字当成了会话编号），这个提交里还看不出命令有没有和向他说明的清单核对',
+      );
+    assert.deepEqual(
+      env.a.leftovers().filter((line) => notShown.includes(line)),
+      notShown,
+      '没向他说明过的这一项也被清掉了；设备上收到的：' +
+        JSON.stringify(env.a.device.input),
+    );
   },
 );
 
