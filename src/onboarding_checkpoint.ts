@@ -456,6 +456,14 @@ export function applyForeignActivityCheckpointGate(
     const current =
       loadOnboardingCheckpoint(bedEndpoint, home) ??
       beginOrResumeOnboarding(bedEndpoint, { home }).checkpoint;
+    // A scan that looked at nothing leaves the record as it was: no step is done, and nobody agreed to anything
+    if (!decision.looked) {
+      return {
+        proceed: false,
+        checkpoint: current,
+        disclosure_zh: decision.disclosure_zh,
+      };
+    }
     const saved = saveOnboardingCheckpoint(
       {
         ...current,
@@ -470,12 +478,14 @@ export function applyForeignActivityCheckpointGate(
       disclosure_zh: decision.disclosure_zh,
     };
   }
+  // The scan looked, and either nobody else is active or the person agreed to go on: only now is the step done. He agreed to
+  // nothing where nobody was active, so the record does not say he did.
   const checkpoint = recordOnboardingStepCompleted(
     bedEndpoint,
     'foreign_scan',
     {
       home,
-      foreignActivityConfirmed: true,
+      foreignActivityConfirmed: report.detected,
     },
   );
   return {

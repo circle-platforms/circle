@@ -4,6 +4,7 @@ import {
   executeResidualCleanup,
   formatEnvPrecheckReport,
   PRECHECK_LAYERS,
+  residualItemLine,
   runEnvPrecheck,
   type AutoFixCandidateInput,
   type AutoFixCheckSpec,
@@ -35,16 +36,22 @@ import {
   type OnboardingStep,
   type RulesIdentity,
 } from './onboarding_checkpoint.js';
-import { redactSecrets } from './secrets.js';
+import { redactSecrets, standsIn } from './secrets.js';
 import { readJson } from './settings.js';
 import { loadToolPrompt } from './system_prompt.js';
 import { TrustedHostKeys } from './terminal/hostkeys.js';
 import {
+  findProfile,
   loadProfiles,
+  parseTarget,
   profileTarget,
   type TerminalProfile,
 } from './terminal/profiles.js';
-import type { TerminalPort } from './terminal/tools.js';
+import { isLocalTerminal, type TerminalResult } from './terminal/protocol.js';
+import {
+  GENERIC_DESTRUCTIVE_WORDS,
+  type TerminalPort,
+} from './terminal/tools.js';
 import type { Tool, ToolContext } from './types.js';
 
 export interface OnboardingToolsOptions {
@@ -243,19 +250,181 @@ function parsePerCaseSkips(raw: unknown): PerCaseSkipEntry[] {
   return out;
 }
 
-async function runTerminalCommand(
+/** The headings a terminal result puts over what the device printed, and over the prompt it waits at. */
+const OUTPUT_HEADING = '\n### Output\n';
+const PROMPT_HEADING = '\n### Prompt\n';
+const NEXT_HEADING = /\n### /;
+// A terminal_read answers with at most this many of the last lines of the screen
+const SCREEN_LINES = 2000;
+// The lines two reads of a screen that slid must share before they are taken for the same screen
+const MIN_OVERLAP = 20;
+// How long a read waits for a device to rest, how long at most, and how many times it looks again before it says it could
+// not tell: a device that stays silent for CONSOLE_LOOKS * CONSOLE_QUIET_MS is not at its prompt yet, and one that never
+// rests ends the read after CONSOLE_PATIENCE_MS
+const CONSOLE_QUIET_MS = 1000;
+const CONSOLE_PATIENCE_MS = 15000;
+const CONSOLE_LOOKS = 10;
+
+/**
+ * Types one line to a console of this conversation. The conversation is the first argument of the port, the console's own
+ * name (t1) goes in the arguments: the port keeps its consoles by conversation, and a name where the conversation belongs
+ * finds none.
+ */
+async function typeToConsole(
   terminal: TerminalPort,
-  session: string,
+  conversation: string,
+  name: string,
   command: string,
   signal: AbortSignal,
-): Promise<string> {
-  const sent = await terminal.request(
-    session,
+): Promise<TerminalResult> {
+  return terminal.request(
+    conversation,
     'send',
-    { session, text: command, enter: true },
+    { session: name, text: command, enter: true },
     signal,
   );
-  return sent.text;
+}
+
+interface Screen {
+  lines: string[];
+  prompt: string;
+}
+
+/** The lines and the prompt of a terminal_read answer; undefined for an answer that shows no screen (the person holds the console). */
+function screenOf(result: TerminalResult): Screen | undefined {
+  const text = '\n' + result.text;
+  const at = text.indexOf(OUTPUT_HEADING);
+  const promptAt = text.indexOf(PROMPT_HEADING, at);
+  if (at < 0 || promptAt < 0) return undefined;
+  const body = text.slice(at + OUTPUT_HEADING.length, promptAt);
+  const rest = text.slice(promptAt + PROMPT_HEADING.length);
+  const end = rest.search(NEXT_HEADING);
+  const prompt = (end < 0 ? rest : rest.slice(0, end)).trimEnd();
+  return {
+    lines: body === '(nothing on the screen yet)' ? [] : body.split('\n'),
+    prompt: prompt === '(no text at the cursor)' ? '' : prompt,
+  };
+}
+
+const collapse = (text: string): string => text.replace(/\s+/g, ' ').trim();
+
+/**
+ * The lines a screen gained: its last lines of `before` (the prompt line on top, which the command then filled in) and all
+ * that came after. A screen that holds only so many lines drops its oldest as new ones come, so `after` starts `shift` lines
+ * later; it is found by laying `after` over `before` until every line they share is the same, and is told only when one
+ * does. Undefined when none does (the screen was cleared, or more came than it holds).
+ */
+function linesSince(
+  before: readonly string[],
+  after: readonly string[],
+): string[] | undefined {
+  for (let shift = 0; shift < before.length; shift++) {
+    const prompt = before.length - 1 - shift;
+    // A screen that slid has to match over many lines, or the match proves nothing
+    if (shift > 0 && prompt < MIN_OVERLAP) return undefined;
+    if (after.length <= prompt) continue;
+    let same = true;
+    for (let at = 0; at < prompt && same; at++)
+      same = after[at] === before[at + shift];
+    if (same) return after.slice(prompt);
+  }
+  return undefined;
+}
+
+/**
+ * Types a line to a console and returns what the console printed for it, or says why that cannot be told. A send shows only
+ * the last twenty lines of the screen, and a long listing runs past them, so the answer is told from the whole screen read
+ * before and after: the lines the device added behind its prompt. It is told only where it is whole: the device is back at
+ * the prompt it stood at, and the screen still holds everything since. Anything else is not known, never an empty answer.
+ */
+async function readThroughConsole(
+  terminal: TerminalPort,
+  conversation: string,
+  name: string,
+  command: string,
+  signal: AbortSignal,
+): Promise<{ printed: string[] } | { unknown: string }> {
+  const ask = (
+    action: 'read' | 'send' | 'wait',
+    args: Record<string, unknown>,
+  ) =>
+    terminal.request(conversation, action, { session: name, ...args }, signal);
+  const before = screenOf(await ask('read', { lines: SCREEN_LINES }));
+  if (!before?.prompt || before.lines.at(-1)?.trimEnd() !== before.prompt)
+    return { unknown: '读之前看不出设备停在哪个提示符上' };
+  await ask('send', { text: command, enter: true });
+  // The device may print for a while: wait until it rests, and look again until it is back at its prompt
+  let after: Screen | undefined;
+  for (let look = 0; look < CONSOLE_LOOKS; look++) {
+    const waited = await ask('wait', {
+      idle_ms: CONSOLE_QUIET_MS,
+      timeout_ms: CONSOLE_PATIENCE_MS,
+    });
+    after = screenOf(await ask('read', { lines: SCREEN_LINES }));
+    if (!after || after.prompt === before.prompt) break;
+    // A device that does not rest within the patience given is not going to: no point in waiting that long again
+    if (/still going after/.test(waited.text)) break;
+  }
+  if (!after) return { unknown: '读不到设备的屏幕' };
+  if (after.prompt !== before.prompt)
+    return {
+      unknown:
+        '命令发出去以后设备没有回到原来的提示符（输出没打完，或者停在翻页上，或者提示符每次都在变），读到的不完整',
+    };
+  const fresh = linesSince(before.lines, after.lines);
+  const echoed = fresh?.[0]?.trimEnd() ?? '';
+  if (
+    !fresh ||
+    fresh.length < 2 ||
+    !echoed.startsWith(before.prompt) ||
+    fresh.at(-1)?.trimEnd() !== after.prompt
+  )
+    return {
+      unknown:
+        '屏幕上没有看到这条命令的完整输出（屏幕被清过，或者输出多得把前面的内容挤出了屏幕的 ' +
+        SCREEN_LINES +
+        ' 行记录；重新连一个这台设备的终端再读）',
+    };
+  // The device echoes what was typed behind its prompt; one that does not echo prints the first line of its answer there
+  const first = collapse(echoed.slice(before.prompt.length));
+  const printed = [
+    ...(first && first !== collapse(command) ? [first] : []),
+    ...fresh.slice(1, -1),
+  ];
+  if (!printed.length) return { unknown: '这条命令没有打出任何内容' };
+  return { printed };
+}
+
+/** The `host:port` an endpoint written as an address names, for ssh and for telnet; none for anything else, such as a URL. */
+function endpointTargets(endpoint: string): string[] {
+  return (['ssh', 'telnet'] as const).flatMap((transport) => {
+    const parsed = parseTarget(transport, endpoint);
+    return parsed ? [parsed.target] : [];
+  });
+}
+
+/**
+ * The console of a conversation that is connected to `endpoint` (`host:port`, or a host alone for the default port of
+ * ssh or telnet), ready and not held by the person: where a scan of that environment reads. Undefined when there is none.
+ */
+export function consoleForEndpoint(
+  consoles: readonly {
+    id: string;
+    target: string;
+    state: string;
+    held: unknown;
+    transport: string;
+  }[],
+  endpoint: string,
+): string | undefined {
+  const wanted = new Set(endpointTargets(endpoint));
+  return consoles.find(
+    (one) =>
+      one.state === 'ready' &&
+      !one.held &&
+      one.transport !== 'local' &&
+      wanted.has(one.target.toLowerCase()),
+  )?.id;
 }
 
 export async function runOnboardingPrecheck(
@@ -331,6 +500,133 @@ export async function runOnboardingPrecheck(
   };
 }
 
+/** What became of an item he was shown that was not cleared, and why: still there, not known, or never typed to the device. */
+export interface ItemOutcome {
+  /** The item as the precheck listed it: the device, then the item. */
+  item: string;
+  state: 'still_there' | 'unknown' | 'not_sent';
+  reason: string;
+}
+
+/** A line the model wrote that was not typed to the device, and why. */
+export interface RefusedCommand {
+  command: string;
+  reason: string;
+}
+
+const CONTROL = /[\x00-\x1f\x7f]/;
+
+/** An item he was shown: the device it is on and what it is, as the precheck listed them. */
+interface ShownItem {
+  device: string;
+  item: string;
+  line: string;
+}
+
+function shownItems(
+  residuals: readonly ResidualDeviceObservation[],
+  secrets: Record<string, string>,
+): ShownItem[] {
+  const seen = new Set<string>();
+  const shown: ShownItem[] = [];
+  for (const obs of residuals) {
+    for (const raw of [
+      ...(obs.knownLedgerItems ?? []),
+      ...(obs.foreignItems ?? []),
+    ]) {
+      const item = collapse(raw);
+      const line = residualItemLine(obs.device, raw, secrets);
+      if (!item || !line || seen.has(line)) continue;
+      seen.add(line);
+      shown.push({ device: obs.device, item, line });
+    }
+  }
+  return shown;
+}
+
+// A line that clears one item he was shown: a one-word verb, then the item exactly as it was listed, and nothing else.
+const CLEARING_LINE = /^([A-Za-z][A-Za-z-]*) (.+)$/;
+
+/**
+ * What the model may type after he agrees is what he was shown, so each line it wrote is checked against the listed items:
+ * the one that clears a listed item is kept, any other (an item he was not told of, a restart, a line with two commands in
+ * it) is refused before it can reach a device.
+ */
+function checkClearingLines(
+  commands: readonly string[],
+  shown: readonly ShownItem[],
+): {
+  accepted: { command: string; entries: ShownItem[] }[];
+  refused: RefusedCommand[];
+} {
+  const accepted: { command: string; entries: ShownItem[] }[] = [];
+  const refused: RefusedCommand[] = [];
+  for (const raw of commands) {
+    const command = collapse(raw);
+    if (CONTROL.test(raw.trim())) {
+      refused.push({
+        command,
+        reason: '一行里不能带换行或控制字符，只能是一条命令',
+      });
+      continue;
+    }
+    const parts = CLEARING_LINE.exec(command);
+    const entries = parts ? shown.filter((one) => one.item === parts[2]) : [];
+    if (!entries.length) {
+      refused.push({
+        command,
+        reason:
+          '这一行清的不是向他说明过的哪一项（要写成「一个动词 + 说明过的那一项」），没有发到设备上',
+      });
+      continue;
+    }
+    accepted.push({ command, entries });
+  }
+  return { accepted, refused };
+}
+
+/**
+ * Whether a console that sits on `host:port` is the one of this device, by the saved profile of the device (the one its
+ * configuration names, or the one called as the device is) and the address the environment lists for it. `known` are the
+ * addresses the device is known by; with none, `same` is undefined, which is not a yes.
+ */
+function consoleOfDevice(
+  device: string,
+  host: string,
+  devices: readonly DeviceCheckConfig[] | undefined,
+  profiles: TerminalProfile[],
+): { known: string[]; same: boolean | undefined } {
+  const config = devices?.find(
+    (one) => one.name.toLowerCase() === device.toLowerCase(),
+  );
+  const profile =
+    (config?.profileName
+      ? findProfile(profiles, config.profileName)
+      : undefined) ?? findProfile(profiles, device);
+  const known = [
+    ...(profile ? [profileTarget(profile)] : []),
+    ...(config?.managementIp ? [config.managementIp.toLowerCase()] : []),
+  ];
+  const bare = host.replace(/:\d+$/, '');
+  return {
+    known,
+    same: known.length
+      ? known.some((one) => one === host || one === bare)
+      : undefined,
+  };
+}
+
+/** What is wrong with a line that only reads, or undefined: one line, and none of the words that can change a device. */
+function readLineProblem(command: string): string | undefined {
+  if (CONTROL.test(command))
+    return '一行里不能带换行或控制字符，只能是一条命令';
+  const lower = collapse(command).toLowerCase();
+  const word = GENERIC_DESTRUCTIVE_WORDS.find((one) => standsIn(lower, one));
+  return word
+    ? '读设备的命令里不能带「' + word + '」这类会改设备状态的词'
+    : undefined;
+}
+
 export async function runOnboardingResidualCleanup(
   options: OnboardingToolsOptions,
   args: Record<string, unknown>,
@@ -338,6 +634,8 @@ export async function runOnboardingResidualCleanup(
 ): Promise<{
   summary: string;
   cleared: string[];
+  not_cleared: ItemOutcome[];
+  refused: RefusedCommand[];
   report: EnvironmentPrecheckReport;
 }> {
   const secrets = options.secrets();
@@ -370,26 +668,268 @@ export async function runOnboardingResidualCleanup(
           typeof cmd === 'string' && cmd.trim().length > 0,
       )
     : [];
+  const verifyCommand =
+    typeof args.verify_command === 'string' ? args.verify_command.trim() : '';
+
+  // What he was shown is what may be typed: the lines are checked against the listed items before anything is sent
+  const shown = shownItems(residuals, secrets);
+  const checked = checkClearingLines(cleanupCommands, shown);
+  const refused: RefusedCommand[] = [...checked.refused];
+  const outcomes = new Map<string, Omit<ItemOutcome, 'item'>>();
+  const note = (
+    lines: Iterable<string>,
+    state: ItemOutcome['state'],
+    reason: string,
+  ): void => {
+    for (const line of lines) outcomes.set(line, { state, reason });
+  };
+
+  /** Types the checked lines to the console, reads the device again, and returns the items that read no longer shows. */
+  const clearThroughConsole = async (
+    items: readonly string[],
+  ): Promise<string[]> => {
+    const nothingSent = (why: string): string[] => {
+      note(items, 'not_sent', why + '，设备上什么都没收到');
+      return [];
+    };
+    const terminal = options.terminal;
+    if (!cleanupCommands.length) return nothingSent('没有给清理命令');
+    if (!terminalSession)
+      return nothingSent('没有给 terminal_session（要清的那台设备的终端）');
+    if (isLocalTerminal(terminalSession))
+      return nothingSent('那是你自己的终端标签页，不是设备的终端');
+    if (!terminal) return nothingSent('这个界面里没有设备终端');
+    if (!checked.accepted.length)
+      return nothingSent('没有一条命令对得上向他说明过的清单');
+    const verifyProblem = verifyCommand
+      ? readLineProblem(verifyCommand)
+      : undefined;
+    if (verifyProblem)
+      return nothingSent('verify_command 不行：' + verifyProblem);
+
+    // Which device the console is: lines meant for one device never go to the console of another
+    let host: string | undefined;
+    try {
+      host = (
+        await terminal.request(
+          context.sessionId,
+          'read',
+          { session: terminalSession, lines: 1 },
+          context.signal,
+        )
+      ).host?.toLowerCase();
+    } catch (error) {
+      if (context.signal.aborted) throw error;
+      return nothingSent(
+        '终端 ' +
+          terminalSession +
+          ' 用不了：' +
+          (error instanceof Error ? error.message : String(error)),
+      );
+    }
+    const ties = host
+      ? [...new Set(shown.map((one) => one.device))].map((device) => ({
+          device,
+          ...consoleOfDevice(device, host, devices, profiles),
+        }))
+      : [];
+    const mine = new Set(
+      ties.filter((one) => one.same).map((one) => one.device.toLowerCase()),
+    );
+    if (!mine.size) {
+      const why = host
+        ? '终端 ' +
+          terminalSession +
+          '（' +
+          host +
+          '）不是清单里这些设备的终端：' +
+          ties
+            .map((one) =>
+              one.known.length
+                ? one.device + ' 在 ' + one.known.join(' 或 ')
+                : one.device + '（没有存着它的地址，不能确定）',
+            )
+            .join('；')
+        : '终端 ' +
+          terminalSession +
+          ' 没有说它连的是哪个地址，不能确定它是不是清单里设备的终端';
+      for (const one of checked.accepted)
+        refused.push({
+          command: one.command,
+          reason: why + '，没有发到设备上',
+        });
+      return nothingSent(why);
+    }
+
+    const sendable: { command: string; entry: ShownItem }[] = [];
+    for (const one of checked.accepted) {
+      const entry = one.entries.find((e) => mine.has(e.device.toLowerCase()));
+      if (entry) sendable.push({ command: one.command, entry });
+      else
+        refused.push({
+          command: one.command,
+          reason:
+            '这一项在 ' +
+            one.entries.map((e) => e.device).join('、') +
+            ' 上，而终端 ' +
+            terminalSession +
+            ' 是 ' +
+            [...mine].join('、') +
+            ' 的，没有发到设备上',
+        });
+    }
+    note(items, 'not_sent', '没有一条对得上它的命令发到设备上');
+    if (!sendable.length) return [];
+
+    // The first read, before anything is typed: what the device shows now. Without a read to compare with, a line missing
+    // afterwards would prove nothing, and a device that cannot be read is not one to type to blind.
+    const readDevice = async (): Promise<Set<string> | string> => {
+      try {
+        const read = await readThroughConsole(
+          terminal,
+          context.sessionId,
+          terminalSession,
+          verifyCommand,
+          context.signal,
+        );
+        return 'unknown' in read
+          ? read.unknown
+          : new Set(read.printed.map(collapse));
+      } catch (error) {
+        if (context.signal.aborted) throw error;
+        return error instanceof Error ? error.message : String(error);
+      }
+    };
+    let before: Set<string> | undefined;
+    if (verifyCommand) {
+      const first = await readDevice();
+      if (typeof first === 'string')
+        return nothingSent(
+          '清理之前没能读到设备现在有什么（' + first + '），先不往设备上打命令',
+        );
+      before = first;
+    }
+
+    const typed: ShownItem[] = [];
+    for (const [index, one] of sendable.entries()) {
+      try {
+        await typeToConsole(
+          terminal,
+          context.sessionId,
+          terminalSession,
+          one.command,
+          context.signal,
+        );
+      } catch (error) {
+        if (context.signal.aborted) throw error;
+        const why = error instanceof Error ? error.message : String(error);
+        // What was typed before stays unread; this one may or may not have gone in; the rest were never typed
+        note(
+          [one.entry.line],
+          'unknown',
+          '发这一条命令时出错（' + why + '），不知道有没有打进去',
+        );
+        for (const rest of sendable.slice(index + 1))
+          note(
+            [rest.entry.line],
+            'not_sent',
+            '前面一条命令出错，这一条没有发（' + why + '）',
+          );
+        break;
+      }
+      typed.push(one.entry);
+    }
+    if (!before) {
+      note(
+        typed.map((one) => one.line),
+        'unknown',
+        '命令发出去了，但没有给 verify_command，清理之后没有再读设备，不知道清掉了没有',
+      );
+      return [];
+    }
+    if (!typed.length) return [];
+
+    // The second read: cleared is what it showed before and no longer shows
+    const second = await readDevice();
+    if (typeof second === 'string') {
+      note(
+        typed.map((one) => one.line),
+        'unknown',
+        '命令发出去了，但清理之后再读设备没有读全：' + second,
+      );
+      return [];
+    }
+    const cleared: string[] = [];
+    for (const one of typed) {
+      if (!before.has(one.item))
+        note(
+          [one.line],
+          'unknown',
+          '命令发出去了，但第一次读设备就没有看到这一行，再读也说明不了它清掉没有',
+        );
+      else if (second.has(one.item))
+        note([one.line], 'still_there', '命令发出去了，再读设备它还在');
+      else cleared.push(one.line);
+    }
+    return cleared;
+  };
 
   try {
-    const plan = await executeResidualCleanup(report, async () => {
-      if (terminalSession && cleanupCommands.length > 0) {
-        if (!options.terminal) {
-          throw new Error('ENV_PRECHECK_NO_TERMINAL_PORT');
-        }
-        for (const cmd of cleanupCommands) {
-          await runTerminalCommand(
-            options.terminal,
-            terminalSession,
-            cmd,
-            context.signal,
-          );
-        }
-      }
-    });
+    const plan = await executeResidualCleanup(report, clearThroughConsole);
+    const cleared = new Set(plan.cleared);
+    const clean = (text: string): string => redactSecrets(text, secrets);
+    const notCleared: ItemOutcome[] = plan.itemsToClear
+      .filter((item) => !cleared.has(item))
+      .map((item) => ({
+        item,
+        ...(outcomes.get(item) ?? {
+          state: 'not_sent' as const,
+          reason: '设备上什么都没收到',
+        }),
+      }));
+    const refusedClean = refused.map((one) => ({
+      command: clean(one.command),
+      reason: one.reason,
+    }));
+    const said: Record<ItemOutcome['state'], string> = {
+      still_there: '还在',
+      unknown: '不知道',
+      not_sent: '没有清',
+    };
+    const summary = [
+      formatEnvPrecheckReport(report),
+      ...(plan.itemsToClear.length
+        ? [
+            '清理结果：',
+            ...plan.cleared.map(
+              (item) => '- 已清掉（清理后再读设备已经没有）：' + item,
+            ),
+            ...notCleared.map(
+              (one) =>
+                '- ' +
+                said[one.state] +
+                '：' +
+                one.item +
+                '（' +
+                one.reason +
+                '）',
+            ),
+          ]
+        : []),
+      ...(refusedClean.length
+        ? [
+            '没有发到设备上的命令：',
+            ...refusedClean.map(
+              (one) => '- ' + one.command + '（' + one.reason + '）',
+            ),
+          ]
+        : []),
+    ].join('\n');
     return {
-      summary: formatEnvPrecheckReport(report),
+      summary,
       cleared: plan.cleared,
+      not_cleared: notCleared,
+      refused: refusedClean,
       report,
     };
   } catch (error) {
@@ -401,6 +941,8 @@ export async function runOnboardingForeignScan(
   options: OnboardingToolsOptions,
   args: Record<string, unknown>,
   context: ToolContext,
+  /** What to say, where a person typed the command, when there is no console to read through. */
+  noConsoleReason?: string,
 ): Promise<{
   report: Awaited<ReturnType<typeof foreignActivityScan>>;
   gate: ReturnType<typeof gateForeignActivity>;
@@ -450,24 +992,69 @@ export async function runOnboardingForeignScan(
     }
   }
 
+  // Circle reads through a console of this conversation that the model names; without one nothing is looked at, and what the
+  // model says it saw stays its own claim
+  let unreadReason: string | undefined;
+  let runReadOnly: ((command: string) => Promise<string>) | undefined;
+  const terminal = options.terminal;
+  if (!terminalSession)
+    unreadReason =
+      noConsoleReason ??
+      '没有给 terminal_session：要用对话里已经连上这套环境的终端来读（先 terminal_connect，再把它的编号给扫描）';
+  else if (isLocalTerminal(terminalSession))
+    unreadReason = '那是你自己的终端标签页，不是这套环境的设备终端';
+  else if (!terminal) unreadReason = '这个界面里没有设备终端';
+  else {
+    // Which environment the console is on: a read of another one says nothing of this one. An endpoint that is no plain
+    // address (a URL) cannot be compared with a console, and is taken as the model gave it.
+    try {
+      const host = (
+        await terminal.request(
+          context.sessionId,
+          'read',
+          { session: terminalSession, lines: 1 },
+          context.signal,
+        )
+      ).host?.toLowerCase();
+      const wanted = endpointTargets(endpoint);
+      if (host && wanted.length && !wanted.includes(host))
+        unreadReason =
+          '终端 ' +
+          terminalSession +
+          ' 连的是 ' +
+          host +
+          '，不是 ' +
+          endpoint +
+          '：要读这套环境，得用连着它的那个终端';
+    } catch (error) {
+      if (context.signal.aborted) throw error;
+      unreadReason =
+        '读取时出错：' +
+        (error instanceof Error ? error.message : String(error));
+    }
+    if (!unreadReason)
+      runReadOnly = async (command) => {
+        const read = await readThroughConsole(
+          terminal,
+          context.sessionId,
+          terminalSession,
+          command,
+          context.signal,
+        );
+        if ('unknown' in read) throw new Error(read.unknown);
+        return read.printed.join('\n');
+      };
+  }
+
   const report = await foreignActivityScan({
     endpoint,
     ...(probes ? { probes } : {}),
     ...(observed.length ? { observed } : {}),
     ...(ignoreUsers ? { ignoreUsers } : {}),
     ...(ignoreProcesses ? { ignoreProcesses } : {}),
-    ...(terminalSession && options.terminal
-      ? {
-          runReadOnly: (command) =>
-            runTerminalCommand(
-              options.terminal!,
-              terminalSession,
-              command,
-              context.signal,
-            ),
-        }
-      : {}),
+    ...(runReadOnly ? { runReadOnly } : { unreadReason }),
     secrets,
+    signal: context.signal,
   });
 
   const confirmed = args.confirmed === true;
@@ -599,12 +1186,20 @@ export function runOnboardingCheckpointAction(
               : {}),
           }
         : undefined;
+    // The scan step and the person's agreement to go on beside others are recorded by what happened, never by what the model
+    // says: only foreign_activity_scan writes them, after a terminal answered and, where others are active, after the
+    // person approved the call that carries confirmed: true
+    if (step === 'foreign_scan')
+      throw new Error(
+        'foreign_scan is recorded by foreign_activity_scan itself, not here: it is done only when a scan read the environment through a terminal (give it terminal_session) and, where others are active, the person approved a scan call with confirmed: true',
+      );
+    if (typeof args.foreign_activity_confirmed === 'boolean')
+      throw new Error(
+        'foreign_activity_confirmed is recorded by foreign_activity_scan when the person approves a scan call with confirmed: true, not by complete_step',
+      );
     const checkpoint = recordOnboardingStepCompleted(endpoint, step, {
       home,
       ...(rulesIdentity ? { rulesIdentity } : {}),
-      ...(typeof args.foreign_activity_confirmed === 'boolean'
-        ? { foreignActivityConfirmed: args.foreign_activity_confirmed }
-        : {}),
     });
     return {
       contract: toOnboardingCheckpointContract(checkpoint),
@@ -725,12 +1320,18 @@ export function onboardingTools(options: OnboardingToolsOptions): Tool[] {
           terminal_session: {
             type: 'string',
             description:
-              'Optional active terminal session id for cleanup commands',
+              "The console of the device to clear, such as t1: it must be that device's own console. Without one nothing is typed.",
           },
           cleanup_commands: {
             type: 'array',
             items: { type: 'string' },
-            description: 'Optional cleanup commands to send after approval',
+            description:
+              'The lines to type after approval, one per listed item: a one-word verb, then the item exactly as listed in residuals. Any other line is refused and never typed.',
+          },
+          verify_command: {
+            type: 'string',
+            description:
+              'A read-only line that prints what the device holds, such as its configuration. It is typed after the cleanup lines, and an item is reported as cleared only when this second read no longer shows it. Without it nothing is reported as cleared.',
           },
         },
       },
@@ -762,7 +1363,7 @@ export function onboardingTools(options: OnboardingToolsOptions): Tool[] {
           terminal_session: {
             type: 'string',
             description:
-              'Optional active terminal session id to run read-only probes',
+              'The console of this conversation, such as t1, that is connected to the environment: the scan reads through it. Without one nothing is looked at and the scan says so.',
           },
           probes: {
             type: 'array',
@@ -773,6 +1374,8 @@ export function onboardingTools(options: OnboardingToolsOptions): Tool[] {
           observed: {
             type: 'array',
             items: { type: 'object' },
+            description:
+              'What you saw yourself and report: shown as your claim, it never counts as a read by the scan',
           },
           ignore_users: { type: 'array', items: { type: 'string' } },
           ignore_processes: { type: 'array', items: { type: 'string' } },
@@ -815,7 +1418,11 @@ export function onboardingTools(options: OnboardingToolsOptions): Tool[] {
             enum: ONBOARDING_STEPS.slice(0, -1),
           },
           rules_identity: { type: 'object' },
-          foreign_activity_confirmed: { type: 'boolean' },
+          foreign_activity_confirmed: {
+            type: 'boolean',
+            description:
+              'Refused: the agreement to go on beside others is recorded by foreign_activity_scan, not by this tool',
+          },
           device: { type: 'string' },
           status: { type: 'string', enum: [...DEVICE_STATUSES] },
           target: { type: 'string' },

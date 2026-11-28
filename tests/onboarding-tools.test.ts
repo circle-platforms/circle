@@ -7,7 +7,10 @@ import {
   ONBOARDING_CHECKPOINT_SCHEMA,
   loadOnboardingCheckpoint,
 } from '../src/onboarding_checkpoint.js';
-import { onboardingTools } from '../src/onboarding_tools.js';
+import {
+  consoleForEndpoint,
+  onboardingTools,
+} from '../src/onboarding_tools.js';
 import { saveSecret } from '../src/secrets.js';
 import { defaultSettings, saveSettings, trustFolder } from '../src/settings.js';
 import { saveProfiles } from '../src/terminal/profiles.js';
@@ -15,6 +18,7 @@ import type { TerminalPort } from '../src/terminal/tools.js';
 import { ScriptedModel } from '../src/testing.js';
 import { SessionApp } from '../src/tui/session_app.js';
 import { emptyUsage, type ToolCall } from '../src/types.js';
+import { FakeConsoles } from './console-port.js';
 import { cleanup, scratch } from './helpers.js';
 
 const SECRET_VAL = 'top-secret-jump-password';
@@ -46,22 +50,19 @@ test('onboardingTools wire env_precheck, env_residual_cleanup, foreign_activity_
     },
   ]);
 
-  const terminalSent: string[] = [];
-  const terminalPort: TerminalPort = {
-    async request(_sessionId, action, args) {
-      if (action === 'send') {
-        const cmd = String(args.text ?? '');
-        terminalSent.push(cmd);
-        if (cmd.startsWith('ps ')) {
-          return {
-            text: `4201 alice python3 python3 runner.py --pass=${SECRET_VAL}`,
-          };
-        }
-        return { text: 'ok' };
-      }
-      return { text: 'ok' };
-    },
-  };
+  // The jump host's console of conversation s1, as the terminal manager keeps it
+  const consoles = new FakeConsoles();
+  consoles.open({
+    conversation: 's1',
+    id: 't1',
+    name: 'jump-host',
+    host: '192.0.2.50:22',
+    respond: (line) =>
+      line.startsWith('ps ')
+        ? [`4201 alice python3 python3 runner.py --pass=${SECRET_VAL}`]
+        : undefined,
+  });
+  const terminalPort: TerminalPort = consoles;
 
   const tools = onboardingTools({
     home: () => home,
@@ -108,7 +109,7 @@ test('onboardingTools wire env_precheck, env_residual_cleanup, foreign_activity_
   assert.equal(precheckParsed.report.ready, false);
   assert.equal(precheckParsed.report.residual_cleanup.detected, true);
   assert.equal(precheckParsed.report.residual_cleanup.user_confirmed, false);
-  assert.equal(terminalSent.length, 0);
+  assert.equal(consoles.typed.length, 0);
 
   // 2. Unconfirmed residual cleanup refuses without sending device commands.
   await assert.rejects(
@@ -124,7 +125,7 @@ test('onboardingTools wire env_precheck, env_residual_cleanup, foreign_activity_
     ),
     /ENV_PRECHECK_CLEANUP_UNCONFIRMED/,
   );
-  assert.equal(terminalSent.length, 0);
+  assert.equal(consoles.typed.length, 0);
 
   // 3. Read-only foreign_activity_scan probes terminal session, redacts secret, and persists unconfirmed checkpoint.
   const scanRaw = await byName.foreign_activity_scan!.run(
@@ -249,4 +250,949 @@ test('onboardingTools wire env_precheck, env_residual_cleanup, foreign_activity_
   const joined = app.state.notices.join('\n');
   assert.match(joined, /环境预检查（bed-wired）/);
   assert.match(joined, /192\.0\.2\.50:22/);
+});
+
+// ---- what Circle does with the consoles: the scan, the record of how far onboarding got, the clearing --------------------------
+
+const ABORT = new AbortController().signal;
+
+interface Setup {
+  home: string;
+  consoles: FakeConsoles;
+  run: (
+    name: string,
+    args: Record<string, unknown>,
+    context?: { sessionId?: string; signal?: AbortSignal },
+  ) => Promise<string>;
+  json: (
+    name: string,
+    args: Record<string, unknown>,
+    context?: { sessionId?: string; signal?: AbortSignal },
+  ) => Promise<any>;
+}
+
+/** Circle's four tools over the consoles of conversation s1; the saved profiles are the devices a person has. */
+function setup(
+  t: Parameters<typeof scratch>[0],
+  options: {
+    profiles?: [name: string, host: string][];
+    withoutTerminals?: boolean;
+    secrets?: Record<string, string>;
+  } = {},
+): Setup {
+  const home = scratch(t);
+  saveProfiles(
+    join(home, 'terminal-sessions.json'),
+    (options.profiles ?? []).map(([name, host]) => ({
+      name,
+      transport: 'ssh' as const,
+      host,
+      port: 22,
+      user: 'operator',
+      passwordSecret: 'DEVICE_PASS',
+      cols: 80,
+      rows: 24,
+    })),
+  );
+  const consoles = new FakeConsoles();
+  const tools = Object.fromEntries(
+    onboardingTools({
+      home: () => home,
+      secrets: () => options.secrets ?? {},
+      ...(options.withoutTerminals ? {} : { terminal: consoles }),
+    }).map((tool) => [tool.name, tool]),
+  );
+  const run: Setup['run'] = (name, args, context = {}) =>
+    tools[name]!.run(args, {
+      sessionId: context.sessionId ?? 's1',
+      signal: context.signal ?? ABORT,
+    });
+  return {
+    home,
+    consoles,
+    run,
+    json: async (name, args, context) =>
+      JSON.parse(await run(name, args, context)),
+  };
+}
+
+const JUMP = '192.0.2.50:22';
+
+/** A jump host that lists these processes, and who is logged in. */
+function jumpHost(
+  consoles: FakeConsoles,
+  processes: string[],
+  extra: Partial<Parameters<FakeConsoles['open']>[0]> = {},
+) {
+  return consoles.open({
+    conversation: 's1',
+    id: 't1',
+    name: 'jump-host',
+    host: JUMP,
+    respond: (line) =>
+      line.startsWith('ps ')
+        ? processes
+        : line === 'who'
+          ? ['operator pts/0 2026-11-28 10:00 (192.0.2.5)']
+          : undefined,
+    ...extra,
+  });
+}
+
+const OWN = '  310 operator sshd sshd: operator';
+const OTHERS = '4242 someone-else test-runner test-runner --suite nightly';
+
+test("foreign_activity_scan reads the whole listing through this conversation's console, not the last twenty lines of it", async (t) => {
+  const { consoles, json, home } = setup(t);
+  // The other system's program is near the top of a listing that runs far past what a send shows
+  const listing = Array.from(
+    { length: 40 },
+    (_, n) => String(500 + n) + ' operator worker-' + n + ' worker-' + n,
+  );
+  listing.splice(3, 0, OTHERS);
+  jumpHost(consoles, listing);
+  const answer = await json('foreign_activity_scan', {
+    endpoint: JUMP,
+    terminal_session: 't1',
+    ignore_users: ['operator'],
+  });
+  assert.equal(answer.report.looked, true);
+  assert.deepEqual(
+    answer.report.activities.map((one: { user: string }) => one.user),
+    ['someone-else'],
+  );
+  assert.equal(answer.gate.proceed, false);
+  assert.equal(answer.gate.requires_confirmation, true);
+  // Every request names the conversation, and the console only in its arguments
+  assert.ok(consoles.requests.every((one) => one.conversation === 's1'));
+  assert.ok(consoles.requests.every((one) => one.args.session === 't1'));
+  assert.deepEqual(consoles.typed, ['ps -eo pid=,user=,comm=,args=', 'who']);
+  // It stopped for him: the step is not done and nobody agreed
+  const record = loadOnboardingCheckpoint(JUMP, home);
+  assert.deepEqual(record?.completed_steps, []);
+  assert.equal(record?.foreign_activity_confirmed, false);
+  assert.equal(record?.current_step, 'foreign_scan');
+});
+
+test('foreign_activity_scan: a read that found nobody completes the step and records no agreement, one that found others needs his word', async (t) => {
+  const clean = setup(t);
+  jumpHost(clean.consoles, [OWN]);
+  const none = await clean.json('foreign_activity_scan', {
+    endpoint: JUMP,
+    terminal_session: 't1',
+    ignore_users: ['operator'],
+  });
+  assert.equal(none.report.looked, true);
+  assert.equal(none.report.detected, false);
+  assert.match(none.report.disclosure_zh, /未发现其他正在运行的进程/);
+  assert.equal(none.gate.proceed, true);
+  const kept = loadOnboardingCheckpoint(JUMP, clean.home);
+  assert.deepEqual(kept?.completed_steps, ['foreign_scan']);
+  assert.equal(kept?.foreign_activity_confirmed, false);
+
+  // Others are running: with his word (the card a call that says confirmed always raises) the step is done and the agreement is
+  // recorded; the same call without it stops
+  const busy = setup(t);
+  jumpHost(busy.consoles, [OWN, OTHERS]);
+  const args = {
+    endpoint: JUMP,
+    terminal_session: 't1',
+    ignore_users: ['operator'],
+  };
+  assert.equal(
+    (await busy.json('foreign_activity_scan', args)).gate.proceed,
+    false,
+  );
+  assert.deepEqual(
+    loadOnboardingCheckpoint(JUMP, busy.home)?.completed_steps,
+    [],
+  );
+  const agreed = await busy.json('foreign_activity_scan', {
+    ...args,
+    confirmed: true,
+  });
+  assert.equal(agreed.gate.proceed, true);
+  const done = loadOnboardingCheckpoint(JUMP, busy.home);
+  assert.deepEqual(done?.completed_steps, ['foreign_scan']);
+  assert.equal(done?.foreign_activity_confirmed, true);
+});
+
+test('foreign_activity_scan: no read, no step and no clean answer, whatever is passed along', async (t) => {
+  const cases: [
+    name: string,
+    args: Record<string, unknown>,
+    prepare?: (s: Setup) => void,
+    context?: { sessionId: string },
+    expected?: RegExp,
+  ][] = [
+    ['no terminal_session', {}, undefined, undefined, /terminal_session/],
+    [
+      "a tab of the person's own",
+      { terminal_session: 'local:abc' },
+      undefined,
+      undefined,
+      /标签页/,
+    ],
+    [
+      'a console that is not in the conversation',
+      { terminal_session: 't9' },
+      (s) => void jumpHost(s.consoles, [OWN]),
+      undefined,
+      /no terminal t9/,
+    ],
+    [
+      'a conversation that has no console yet',
+      { terminal_session: 't1' },
+      (s) => void jumpHost(s.consoles, [OWN]),
+      { sessionId: 's2' },
+      /no terminal yet/,
+    ],
+    [
+      'a device that stops at a pager',
+      { terminal_session: 't1' },
+      (s) =>
+        void jumpHost(s.consoles, [OWN], {
+          pager: (line) => line.startsWith('ps '),
+        }),
+      undefined,
+      /提示符/,
+    ],
+    [
+      'a console the person holds',
+      { terminal_session: 't1' },
+      (s) => void jumpHost(s.consoles, [OWN], { held: true }),
+      undefined,
+      /读取时出错/,
+    ],
+  ];
+  for (const [name, extra, prepare, context, expected] of cases) {
+    for (const confirmed of [false, true]) {
+      const s = setup(t);
+      prepare?.(s);
+      const answer = await s.json(
+        'foreign_activity_scan',
+        { endpoint: JUMP, ignore_users: ['operator'], confirmed, ...extra },
+        context,
+      );
+      assert.equal(answer.report.looked, false, name);
+      assert.equal(answer.gate.proceed, false, name);
+      assert.equal(answer.gate.looked, false, name);
+      assert.match(answer.report.disclosure_zh, expected ?? /没有读到/, name);
+      assert.doesNotMatch(answer.report.disclosure_zh, /未发现/, name);
+      assert.deepEqual(answer.checkpoint.completed_steps, [], name);
+      assert.equal(answer.checkpoint.foreign_activity_confirmed, false, name);
+    }
+  }
+  // No console in this host at all
+  const bare = setup(t, { withoutTerminals: true });
+  const none = await bare.json('foreign_activity_scan', {
+    endpoint: JUMP,
+    terminal_session: 't1',
+  });
+  assert.equal(none.report.looked, false);
+  assert.match(none.report.disclosure_zh, /没有设备终端/);
+  // And what the person's own tab was asked is nothing: it was never typed to
+  const tab = setup(t);
+  jumpHost(tab.consoles, [OWN]);
+  await tab.run('foreign_activity_scan', {
+    endpoint: JUMP,
+    terminal_session: 'local:abc',
+  });
+  assert.deepEqual(tab.consoles.requests, []);
+});
+
+test('foreign_activity_scan: what the model says it saw, without a console to read, is shown as its claim and counts for nothing', async (t) => {
+  const { consoles, json, home } = setup(t);
+  jumpHost(consoles, [OWN]);
+  const claimed = {
+    endpoint: JUMP,
+    observed: [
+      {
+        kind: 'process',
+        summary: 'test-runner (PID 4242)',
+        detail: 'test-runner --suite nightly',
+        user: 'someone-else',
+        pid: 4242,
+      },
+    ],
+  };
+  for (const confirmed of [false, true]) {
+    const answer = await json('foreign_activity_scan', {
+      ...claimed,
+      confirmed,
+    });
+    assert.equal(answer.report.looked, false);
+    assert.equal(answer.gate.proceed, false);
+    assert.match(answer.report.disclosure_zh, /test-runner/);
+    assert.match(answer.report.disclosure_zh, /不完整/);
+  }
+  assert.deepEqual(consoles.requests, []);
+  assert.deepEqual(loadOnboardingCheckpoint(JUMP, home)?.completed_steps, []);
+});
+
+test('foreign_activity_scan: a call that was stopped is a stop, not an environment nobody read', async (t) => {
+  const { consoles, run } = setup(t);
+  jumpHost(consoles, [OWN]);
+  const stop = new AbortController();
+  stop.abort(new Error('the call was stopped'));
+  await assert.rejects(
+    run(
+      'foreign_activity_scan',
+      { endpoint: JUMP, terminal_session: 't1' },
+      { signal: stop.signal },
+    ),
+    /the call was stopped/,
+  );
+});
+
+test("onboarding_checkpoint: the scan step and the person's agreement are recorded by the scan, not on the model's word", async (t) => {
+  const { run, json, consoles, home } = setup(t);
+  const note = (extra: Record<string, unknown>) =>
+    run('onboarding_checkpoint', {
+      action: 'complete_step',
+      bed_endpoint: JUMP,
+      ...extra,
+    });
+  await assert.rejects(
+    note({ step: 'foreign_scan' }),
+    /foreign_scan is recorded by foreign_activity_scan/,
+  );
+  for (const flag of [true, false])
+    await assert.rejects(
+      note({ step: 'jump_connect', foreign_activity_confirmed: flag }),
+      /foreign_activity_confirmed is recorded by foreign_activity_scan/,
+    );
+  // Nothing was recorded, not even a record to hold it
+  assert.equal(loadOnboardingCheckpoint(JUMP, home), undefined);
+  // The other steps are noted as before
+  const jump = JSON.parse(await note({ step: 'jump_connect' }));
+  assert.deepEqual(jump.contract.completed_steps, ['jump_connect']);
+  // After a scan that read a clean environment, the record lists the step, and the model still cannot write it again
+  jumpHost(consoles, [OWN]);
+  await json('foreign_activity_scan', {
+    endpoint: JUMP,
+    terminal_session: 't1',
+    ignore_users: ['operator'],
+  });
+  const loaded = await json('onboarding_checkpoint', {
+    action: 'load',
+    bed_endpoint: JUMP,
+  });
+  assert.deepEqual(loaded.contract.completed_steps, [
+    'jump_connect',
+    'foreign_scan',
+  ]);
+  await assert.rejects(
+    note({ step: 'foreign_scan' }),
+    /recorded by foreign_activity_scan/,
+  );
+});
+
+test('consoleForEndpoint finds the ready console of the conversation that sits on the endpoint', () => {
+  const console_ = (
+    id: string,
+    target: string,
+    extra: Partial<{ state: string; held: unknown; transport: string }> = {},
+  ) => ({
+    id,
+    target,
+    state: 'ready',
+    held: undefined,
+    transport: 'ssh',
+    ...extra,
+  });
+  assert.equal(
+    consoleForEndpoint(
+      [console_('t1', '192.0.2.9:22'), console_('t2', '192.0.2.50:22')],
+      '192.0.2.50:22',
+    ),
+    't2',
+  );
+  // A host alone is the default port of ssh, or of telnet
+  assert.equal(
+    consoleForEndpoint([console_('t1', '192.0.2.50:22')], '192.0.2.50'),
+    't1',
+  );
+  assert.equal(
+    consoleForEndpoint(
+      [console_('t1', '192.0.2.50:23', { transport: 'telnet' })],
+      '192.0.2.50',
+    ),
+    't1',
+  );
+  // Not the one that is closed, held by the person, or one of the person's own tabs; none is none
+  assert.equal(
+    consoleForEndpoint(
+      [
+        console_('t1', '192.0.2.50:22', { state: 'closed' }),
+        console_('t2', '192.0.2.50:22', { held: 'attach' }),
+        console_('local:1', '192.0.2.50:22', { transport: 'local' }),
+      ],
+      '192.0.2.50:22',
+    ),
+    undefined,
+  );
+  assert.equal(consoleForEndpoint([], '192.0.2.50:22'), undefined);
+  assert.equal(
+    consoleForEndpoint([console_('t1', '192.0.2.50:22')], 'bed://x/y'),
+    undefined,
+  );
+});
+
+// ---- env_residual_cleanup: what is typed to a device is what he was shown, and cleared is what a second read no longer shows ----
+
+/** A router console that holds this configuration, takes "no <line>" to remove one (except where it is stubborn) and prints it for show. */
+function router(
+  consoles: FakeConsoles,
+  name: string,
+  host: string,
+  config: string[],
+  options: { id?: string; stubborn?: string[]; echo?: boolean } = {},
+) {
+  return consoles.open({
+    conversation: 's1',
+    id: options.id ?? 't1',
+    name,
+    host,
+    ...(options.echo === undefined ? {} : { echo: options.echo }),
+    respond: (line) => {
+      if (line === 'show running-config') return [...config];
+      const undo = /^no (.+)$/.exec(line);
+      if (!undo) return ['% Invalid input'];
+      const at = config.indexOf(undo[1]!);
+      if (at >= 0 && !options.stubborn?.includes(undo[1]!))
+        config.splice(at, 1);
+      return [];
+    },
+  });
+}
+
+const LOOPBACK = 'interface loopback9';
+const ROUTE = 'ip route 192.0.2.128/25 192.0.2.1';
+
+function clearing(
+  extra: Record<string, unknown>,
+  items = [LOOPBACK],
+  device = 'router-a',
+): Record<string, unknown> {
+  return {
+    bed_id: 'bed-1',
+    residuals: [{ device, foreign_items: items }],
+    confirmed: true,
+    terminal_session: 't1',
+    ...extra,
+  };
+}
+
+test('env_residual_cleanup types only the lines that clear what he was shown, refuses the rest before they are typed, and says so', async (t) => {
+  const s = setup(t, { profiles: [['router-a', '192.0.2.11']] });
+  const config = ['hostname router-a', LOOPBACK, ROUTE];
+  router(s.consoles, 'router-a', '192.0.2.11:22', config);
+  const answer = await s.json(
+    'env_residual_cleanup',
+    clearing({
+      cleanup_commands: [
+        'no ' + LOOPBACK,
+        // an item he was not told of
+        'no ' + ROUTE,
+        // not an item at all
+        'reload',
+        'erase startup-config',
+        // two commands in one line, however it is written
+        'no ' + LOOPBACK + '; reload',
+        'no ' + LOOPBACK + '\nreload',
+      ],
+    }),
+  );
+  assert.deepEqual(s.consoles.typed, ['no ' + LOOPBACK]);
+  assert.deepEqual(config, ['hostname router-a', ROUTE]);
+  assert.deepEqual(
+    answer.refused.map((one: { command: string }) => one.command),
+    [
+      'no ' + ROUTE,
+      'reload',
+      'erase startup-config',
+      'no ' + LOOPBACK + '; reload',
+      'no ' + LOOPBACK + ' reload',
+    ],
+  );
+  for (const one of answer.refused)
+    assert.match(one.reason, /没有发到设备上|只能是一条命令/);
+  // He is told which of them were refused, in the answer itself
+  assert.match(answer.summary, /没有发到设备上的命令/);
+  assert.match(answer.summary, /reload/);
+  // Nothing was read back, so nothing is reported as cleared: it was typed, and whether it worked is not known
+  assert.deepEqual(answer.cleared, []);
+  assert.deepEqual(
+    answer.not_cleared.map((one: { item: string; state: string }) => [
+      one.item,
+      one.state,
+    ]),
+    [['router-a: ' + LOOPBACK, 'unknown']],
+  );
+  assert.match(answer.not_cleared[0].reason, /verify_command/);
+});
+
+test('env_residual_cleanup reports as cleared only what a second read no longer shows', async (t) => {
+  const s = setup(t, { profiles: [['router-a', '192.0.2.11']] });
+  const config = ['hostname router-a', LOOPBACK, ROUTE];
+  router(s.consoles, 'router-a', '192.0.2.11:22', config, {
+    stubborn: [ROUTE],
+  });
+  const answer = await s.json(
+    'env_residual_cleanup',
+    clearing(
+      {
+        cleanup_commands: ['no ' + LOOPBACK, 'no ' + ROUTE, 'no vlan 77'],
+        verify_command: 'show running-config',
+      },
+      // vlan 77 is something he was told of that the device never showed
+      [LOOPBACK, ROUTE, 'vlan 77'],
+    ),
+  );
+  // The device is read before anything is typed to it, and read again afterwards
+  assert.deepEqual(s.consoles.typed, [
+    'show running-config',
+    'no ' + LOOPBACK,
+    'no ' + ROUTE,
+    'no vlan 77',
+    'show running-config',
+  ]);
+  assert.deepEqual(answer.cleared, ['router-a: ' + LOOPBACK]);
+  const others = Object.fromEntries(
+    answer.not_cleared.map((one: { item: string; state: string }) => [
+      one.item,
+      one.state,
+    ]),
+  );
+  assert.deepEqual(others, {
+    ['router-a: ' + ROUTE]: 'still_there',
+    'router-a: vlan 77': 'unknown',
+  });
+  assert.match(answer.summary, /已清掉.*interface loopback9/);
+  assert.equal(
+    answer.summary.match(/已清掉/g)?.length,
+    1,
+    'only the one that is gone is called cleared',
+  );
+});
+
+test('env_residual_cleanup says it does not know when the second read cannot be told, and never types to a device it cannot read first', async (t) => {
+  // A device that does not echo prints its answer where the prompt was: the read is still whole
+  const quiet = setup(t, { profiles: [['router-a', '192.0.2.11']] });
+  const config = ['hostname router-a', LOOPBACK];
+  router(quiet.consoles, 'router-a', '192.0.2.11:22', config, { echo: false });
+  const told = await quiet.json(
+    'env_residual_cleanup',
+    clearing({
+      cleanup_commands: ['no ' + LOOPBACK],
+      verify_command: 'show running-config',
+    }),
+  );
+  assert.deepEqual(told.cleared, ['router-a: ' + LOOPBACK]);
+
+  // A device that stops at a pager when it shows its configuration: the first read is not whole, and nothing is typed
+  const pager = setup(t, { profiles: [['router-a', '192.0.2.11']] });
+  const held = pager.consoles.open({
+    conversation: 's1',
+    id: 't1',
+    name: 'router-a',
+    host: '192.0.2.11:22',
+    pager: (line) => line === 'show running-config',
+    respond: (line) =>
+      line === 'show running-config' ? ['hostname router-a', LOOPBACK] : [],
+  });
+  const none = await pager.json(
+    'env_residual_cleanup',
+    clearing({
+      cleanup_commands: ['no ' + LOOPBACK],
+      verify_command: 'show running-config',
+    }),
+  );
+  assert.deepEqual(held.input, ['show running-config']);
+  assert.deepEqual(none.cleared, []);
+  assert.equal(none.not_cleared[0].state, 'not_sent');
+  assert.match(none.not_cleared[0].reason, /先不往设备上打命令/);
+
+  // A read line that can change a device is refused before anything is typed
+  const risky = setup(t, { profiles: [['router-a', '192.0.2.11']] });
+  router(risky.consoles, 'router-a', '192.0.2.11:22', [LOOPBACK]);
+  const refused = await risky.json(
+    'env_residual_cleanup',
+    clearing({
+      cleanup_commands: ['no ' + LOOPBACK],
+      verify_command: 'reload',
+    }),
+  );
+  assert.deepEqual(risky.consoles.typed, []);
+  assert.match(refused.not_cleared[0].reason, /verify_command 不行/);
+});
+
+test('env_residual_cleanup types to a console only when it is the console of the device the items are on', async (t) => {
+  // Two devices were listed; the console is router-a's: router-b's item is not typed to it
+  const both = setup(t, {
+    profiles: [
+      ['router-a', '192.0.2.11'],
+      ['router-b', '192.0.2.12'],
+    ],
+  });
+  const a = ['hostname router-a', LOOPBACK];
+  const b = ['hostname router-b', LOOPBACK];
+  router(both.consoles, 'router-a', '192.0.2.11:22', a);
+  const answer = await both.json('env_residual_cleanup', {
+    bed_id: 'bed-1',
+    residuals: [
+      { device: 'router-a', foreign_items: [LOOPBACK] },
+      { device: 'router-b', foreign_items: [LOOPBACK] },
+    ],
+    confirmed: true,
+    terminal_session: 't1',
+    cleanup_commands: ['no ' + LOOPBACK],
+  });
+  // The same line names an item of both devices: it goes to the device the console is, and only once
+  assert.deepEqual(both.consoles.typed, ['no ' + LOOPBACK]);
+  assert.deepEqual(a, ['hostname router-a']);
+  assert.deepEqual(b, ['hostname router-b', LOOPBACK]);
+  const states = Object.fromEntries(
+    answer.not_cleared.map((one: { item: string; state: string }) => [
+      one.item,
+      one.state,
+    ]),
+  );
+  assert.deepEqual(states, {
+    ['router-a: ' + LOOPBACK]: 'unknown',
+    ['router-b: ' + LOOPBACK]: 'not_sent',
+  });
+
+  // The console sits on another address than the device's: nothing is typed
+  const other = setup(t, { profiles: [['router-a', '192.0.2.11']] });
+  const config = ['hostname router-a', LOOPBACK];
+  router(other.consoles, 'router-a', '192.0.2.99:22', config);
+  const wrong = await other.json(
+    'env_residual_cleanup',
+    clearing({ cleanup_commands: ['no ' + LOOPBACK] }),
+  );
+  assert.deepEqual(other.consoles.typed, []);
+  assert.deepEqual(config, ['hostname router-a', LOOPBACK]);
+  assert.match(wrong.not_cleared[0].reason, /不是清单里这些设备的终端/);
+  assert.match(wrong.not_cleared[0].reason, /router-a 在 192\.0\.2\.11:22/);
+  assert.match(wrong.refused[0].reason, /192\.0\.2\.99:22/);
+
+  // A device with no saved profile and no address cannot be told from any console: nothing is typed
+  const nameless = setup(t);
+  router(nameless.consoles, 'router-x', '192.0.2.77:22', [LOOPBACK]);
+  const unknown = await nameless.json(
+    'env_residual_cleanup',
+    clearing({ cleanup_commands: ['no ' + LOOPBACK] }, [LOOPBACK], 'router-x'),
+  );
+  assert.deepEqual(nameless.consoles.typed, []);
+  assert.equal(unknown.not_cleared[0].state, 'not_sent');
+  assert.match(
+    unknown.not_cleared[0].reason,
+    /router-x（没有存着它的地址，不能确定）/,
+  );
+
+  // The environment's own list of devices can say where a device is
+  const listed = setup(t);
+  const cfg = ['hostname router-x', LOOPBACK];
+  router(listed.consoles, 'router-x', '192.0.2.77:22', cfg);
+  await listed.json('env_residual_cleanup', {
+    ...clearing(
+      { cleanup_commands: ['no ' + LOOPBACK] },
+      [LOOPBACK],
+      'router-x',
+    ),
+    devices: [{ name: 'router-x', management_ip: '192.0.2.77' }],
+  });
+  assert.deepEqual(cfg, ['hostname router-x']);
+});
+
+test('env_residual_cleanup types nothing without a console of the device, lines to type, or a console in this host, and says so', async (t) => {
+  const cases: [
+    string,
+    Record<string, unknown>,
+    RegExp,
+    Partial<Parameters<typeof setup>[1]>,
+  ][] = [
+    ['no lines', { terminal_session: 't1' }, /没有给清理命令/, {}],
+    [
+      'no console named',
+      { terminal_session: undefined, cleanup_commands: ['no ' + LOOPBACK] },
+      /没有给 terminal_session/,
+      {},
+    ],
+    [
+      'a tab of his own',
+      { terminal_session: 'local:abc', cleanup_commands: ['no ' + LOOPBACK] },
+      /你自己的终端标签页/,
+      {},
+    ],
+    [
+      'no console in this host',
+      { cleanup_commands: ['no ' + LOOPBACK] },
+      /没有设备终端/,
+      { withoutTerminals: true },
+    ],
+    [
+      'no line that fits what he was shown',
+      { cleanup_commands: ['no ' + ROUTE] },
+      /没有一条命令对得上/,
+      {},
+    ],
+    [
+      'a console that is not there',
+      { terminal_session: 't9', cleanup_commands: ['no ' + LOOPBACK] },
+      /no terminal t9/,
+      {},
+    ],
+  ];
+  for (const [name, extra, expected, setupOptions] of cases) {
+    const s = setup(t, {
+      profiles: [['router-a', '192.0.2.11']],
+      ...setupOptions,
+    });
+    const config = ['hostname router-a', LOOPBACK];
+    router(s.consoles, 'router-a', '192.0.2.11:22', config);
+    const answer = await s.json('env_residual_cleanup', clearing(extra));
+    assert.deepEqual(s.consoles.typed, [], name);
+    assert.deepEqual(config, ['hostname router-a', LOOPBACK], name);
+    assert.deepEqual(answer.cleared, [], name);
+    assert.equal(answer.not_cleared[0].state, 'not_sent', name);
+    assert.match(answer.not_cleared[0].reason, expected, name);
+    assert.match(answer.not_cleared[0].reason, /设备上什么都没收到/, name);
+  }
+});
+
+test('env_residual_cleanup types no further once a line fails, and says what became of each item', async (t) => {
+  const s = setup(t, { profiles: [['router-a', '192.0.2.11']] });
+  const config = ['hostname router-a', LOOPBACK, ROUTE, 'vlan 77'];
+  const device = router(s.consoles, 'router-a', '192.0.2.11:22', config);
+  device.spec.breaks = (line) => line === 'no ' + ROUTE;
+  const answer = await s.json(
+    'env_residual_cleanup',
+    clearing(
+      {
+        cleanup_commands: ['no ' + LOOPBACK, 'no ' + ROUTE, 'no vlan 77'],
+      },
+      [LOOPBACK, ROUTE, 'vlan 77'],
+    ),
+  );
+  assert.deepEqual(s.consoles.typed, ['no ' + LOOPBACK]);
+  assert.deepEqual(config, ['hostname router-a', ROUTE, 'vlan 77']);
+  assert.deepEqual(answer.cleared, []);
+  const states = Object.fromEntries(
+    answer.not_cleared.map((one: { item: string; state: string }) => [
+      one.item,
+      one.state,
+    ]),
+  );
+  // The first went in and was not read back; the one that failed may or may not have gone in; the last was never typed
+  assert.deepEqual(states, {
+    ['router-a: ' + LOOPBACK]: 'unknown',
+    ['router-a: ' + ROUTE]: 'unknown',
+    'router-a: vlan 77': 'not_sent',
+  });
+});
+
+test('env_residual_cleanup still refuses what he has not confirmed, and keeps secret values out of its answer', async (t) => {
+  const secret = 'pw-never-shown-9341';
+  const s = setup(t, {
+    profiles: [['router-a', '192.0.2.11']],
+    secrets: { DEVICE_PASS: secret },
+  });
+  const config = ['hostname router-a', LOOPBACK];
+  router(s.consoles, 'router-a', '192.0.2.11:22', config);
+  // Not confirmed: nothing is typed
+  await assert.rejects(
+    s.run('env_residual_cleanup', {
+      ...clearing({ cleanup_commands: ['no ' + LOOPBACK] }),
+      confirmed: false,
+    }),
+    /ENV_PRECHECK_CLEANUP_UNCONFIRMED/,
+  );
+  assert.deepEqual(s.consoles.typed, []);
+  // A line that carries a secret's value is refused, and the value is not in what the answer says
+  const answer = await s.run(
+    'env_residual_cleanup',
+    clearing({ cleanup_commands: ['no password ' + secret] }),
+  );
+  assert.equal(answer.includes(secret), false);
+  assert.match(answer, /%DEVICE_PASS%/);
+  assert.deepEqual(s.consoles.typed, []);
+});
+
+test('/terminals foreign reads through the console of this conversation that sits on the endpoint, and without one says it looked at nothing', async (t) => {
+  // The same person at his own session, once with a console connected to the endpoint and once without
+  const home = scratch(t);
+  const workspace = scratch(t);
+  const settings = trustFolder(defaultSettings(), workspace);
+  const app = new SessionApp(workspace, home, settings);
+  const ui = app as unknown as {
+    screen: { render: () => void };
+    off?: () => void;
+    offSignals?: () => void;
+    flashTimer?: ReturnType<typeof setTimeout>;
+    input: { close: () => void };
+    views: Map<string, { interactions: { close: () => void } }>;
+    sessions?: { close: () => Promise<void> };
+    browsers: Map<string, { close: () => Promise<void> }>;
+  };
+  ui.screen.render = () => {};
+  await app.attach({
+    workspace,
+    home,
+    settings,
+    model: new ScriptedModel([]),
+    headless: false,
+  });
+  cleanup(t, async () => {
+    ui.off?.();
+    ui.offSignals?.();
+    if (ui.flashTimer) clearTimeout(ui.flashTimer);
+    ui.input.close();
+    for (const view of ui.views.values()) view.interactions.close();
+    await (ui.sessions?.close() ?? app.runtime?.close());
+    await Promise.all([...ui.browsers.values()].map((b) => b.close()));
+  });
+  const conversation = app.runtime!.session.id;
+  const consoles = new FakeConsoles();
+  const ui_ = app as unknown as { terminals: Map<unknown, unknown> };
+  ui_.terminals.set(app.runtime, consoles);
+  // A console of another environment is not the one: nothing is read, and it says so
+  jumpHost(consoles, [OWN, OTHERS], {
+    conversation,
+    host: '192.0.2.99:22',
+  });
+  await app.submit('/terminals foreign ' + JUMP);
+  const unread = app.state.notices.join('\n');
+  assert.match(unread, /没有读到 192\.0\.2\.50:22/);
+  assert.match(unread, /这个对话里没有已连接到 192\.0\.2\.50:22 的终端/);
+  assert.doesNotMatch(unread, /未发现/);
+  assert.equal(consoles.requests.length, 0);
+  // The console connected to the endpoint is read, and what runs there beside the person's own login is told
+  jumpHost(consoles, [OWN, OTHERS], { conversation, id: 't2' });
+  const before = app.state.notices.length;
+  await app.submit('/terminals foreign ' + JUMP);
+  const told = app.state.notices.slice(before).join('\n');
+  assert.match(told, /someone-else/);
+  assert.match(told, /test-runner/);
+  assert.ok(
+    consoles.requests.every((one) => one.conversation === conversation),
+  );
+  assert.ok(consoles.requests.every((one) => one.args.session === 't2'));
+  assert.deepEqual(consoles.typed, ['ps -eo pid=,user=,comm=,args=', 'who']);
+  // A command that only looks leaves no record of how far onboarding got
+  assert.equal(loadOnboardingCheckpoint(JUMP, home), undefined);
+});
+
+test('a read tells what a command printed on a console whose screen is full, and says it cannot tell when the screen was cleared or overrun', async (t) => {
+  // A console that has printed far more than its screen remembers: every read shows the last 2000 lines
+  const history = Array.from({ length: 2100 }, (_, n) => 'earlier line ' + n);
+  const full = setup(t);
+  jumpHost(full.consoles, [OWN, OTHERS], { screen: history });
+  const found = await full.json('foreign_activity_scan', {
+    endpoint: JUMP,
+    terminal_session: 't1',
+    ignore_users: ['operator'],
+  });
+  assert.equal(found.report.looked, true);
+  assert.deepEqual(
+    found.report.activities.map((one: { user: string }) => one.user),
+    ['someone-else'],
+  );
+
+  // The same console, but it clears its screen when it is asked to list: what it printed cannot be told from what was there
+  const cleared = setup(t);
+  jumpHost(cleared.consoles, [OWN], {
+    screen: history,
+    clears: (line) => line.startsWith('ps '),
+  });
+  const unknown = await cleared.json('foreign_activity_scan', {
+    endpoint: JUMP,
+    terminal_session: 't1',
+  });
+  assert.equal(unknown.report.looked, false);
+  assert.match(unknown.report.disclosure_zh, /屏幕被清过/);
+
+  // A listing longer than the screen remembers pushes everything before it out
+  const overrun = setup(t);
+  jumpHost(
+    overrun.consoles,
+    Array.from(
+      { length: 2100 },
+      (_, n) => String(900 + n) + ' operator job job',
+    ),
+    { screen: history },
+  );
+  const lost = await overrun.json('foreign_activity_scan', {
+    endpoint: JUMP,
+    terminal_session: 't1',
+    ignore_users: ['operator'],
+  });
+  assert.equal(lost.report.looked, false);
+  assert.equal(lost.gate.proceed, false);
+});
+
+test('foreign_activity_scan reads only the console that sits on the endpoint it is asked about', async (t) => {
+  // A console on another address says nothing of this environment: it is not read, and not typed to
+  const wrong = setup(t);
+  jumpHost(wrong.consoles, [OWN], { host: '192.0.2.99:22' });
+  const answer = await wrong.json('foreign_activity_scan', {
+    endpoint: JUMP,
+    terminal_session: 't1',
+  });
+  assert.equal(answer.report.looked, false);
+  assert.equal(answer.gate.proceed, false);
+  assert.match(
+    answer.report.disclosure_zh,
+    /连的是 192\.0\.2\.99:22，不是 192\.0\.2\.50:22/,
+  );
+  assert.deepEqual(wrong.consoles.typed, []);
+  assert.deepEqual(answer.checkpoint.completed_steps, []);
+
+  // A host alone is the default port, in any case
+  const bare = setup(t);
+  jumpHost(bare.consoles, [OWN]);
+  const same = await bare.json('foreign_activity_scan', {
+    endpoint: '192.0.2.50',
+    terminal_session: 't1',
+    ignore_users: ['operator'],
+  });
+  assert.equal(same.report.looked, true);
+  assert.equal(same.gate.proceed, true);
+
+  // An endpoint that is no plain address, such as a URL, cannot be compared with a console and is taken as given
+  const url = setup(t);
+  jumpHost(url.consoles, [OWN]);
+  const taken = await url.json('foreign_activity_scan', {
+    endpoint: 'https://bed.example:8443',
+    terminal_session: 't1',
+    ignore_users: ['operator'],
+  });
+  assert.equal(taken.report.looked, true);
+});
+
+test('env_residual_cleanup reads and types nothing when no line is for the device the console is', async (t) => {
+  const s = setup(t, {
+    profiles: [
+      ['router-a', '192.0.2.11'],
+      ['router-b', '192.0.2.12'],
+    ],
+  });
+  router(s.consoles, 'router-a', '192.0.2.11:22', ['hostname router-a']);
+  const answer = await s.json(
+    'env_residual_cleanup',
+    clearing(
+      {
+        cleanup_commands: ['no ' + LOOPBACK],
+        verify_command: 'show running-config',
+      },
+      [LOOPBACK],
+      'router-b',
+    ),
+  );
+  assert.deepEqual(s.consoles.typed, []);
+  assert.deepEqual(answer.cleared, []);
+  assert.equal(answer.not_cleared[0].state, 'not_sent');
+  assert.match(answer.refused[0].reason, /router-b/);
 });

@@ -39,18 +39,12 @@ test('11-5 / S11-10: onboarding-checkpoint@1 resumes in a brand new session by b
     recordOnboardingStepCompleted(endpoint, 'jump_connect', { home });
   }
 
+  // A scan that read the environment through a console and found another user's program running
   const scanReport = await foreignActivityScan({
     endpoint,
-    observed: [
-      {
-        kind: 'process',
-        summary: 'alice python3 (PID 4201)',
-        pid: 4201,
-        user: 'alice',
-        detail: 'python3 runner.py',
-      },
-    ],
+    runReadOnly: async () => '4201 alice python3 python3 runner.py',
   });
+  assert.equal(scanReport.looked, true);
   const blocked = applyForeignActivityCheckpointGate(endpoint, scanReport, {
     home,
     confirmed: false,
@@ -166,4 +160,63 @@ test('11-5 / S11-10: onboarding-checkpoint@1 resumes in a brand new session by b
     'schema',
   ]);
   assert.equal(calls.filter((step) => step === 'jump_connect').length, 1);
+});
+
+test('S11-3: a scan that looked at nothing records no step and no agreement, whatever the person said', async (t) => {
+  const home = scratch(t);
+  const endpoint = '192.0.2.60:22';
+  const unread = await foreignActivityScan({
+    endpoint,
+    observed: [
+      {
+        kind: 'process',
+        summary: 'alice python3 (PID 4201)',
+        pid: 4201,
+        user: 'alice',
+        detail: 'python3 runner.py',
+      },
+    ],
+  });
+  assert.equal(unread.looked, false);
+  for (const confirmed of [false, true]) {
+    const applied = applyForeignActivityCheckpointGate(endpoint, unread, {
+      home,
+      confirmed,
+    });
+    assert.equal(applied.proceed, false);
+    assert.deepEqual(applied.checkpoint.completed_steps, []);
+    assert.equal(applied.checkpoint.foreign_activity_confirmed, false);
+    // Nothing was looked at, so the record is not moved on to the scan step either
+    assert.equal(applied.checkpoint.current_step, 'jump_connect');
+    assert.match(applied.disclosure_zh, /没有读到/);
+  }
+  assert.deepEqual(
+    loadOnboardingCheckpoint(endpoint, home)?.completed_steps,
+    [],
+  );
+
+  // A record that is further on is left as it is
+  recordOnboardingStepCompleted(endpoint, 'jump_connect', { home });
+  const later = applyForeignActivityCheckpointGate(endpoint, unread, {
+    home,
+    confirmed: true,
+  });
+  assert.equal(later.checkpoint.current_step, 'foreign_scan');
+  assert.deepEqual(later.checkpoint.completed_steps, ['jump_connect']);
+});
+
+test('S11-3: a scan that looked and found nobody completes the step, and the record does not say anybody agreed to anything', async (t) => {
+  const home = scratch(t);
+  const endpoint = '192.0.2.61:22';
+  const clean = await foreignActivityScan({
+    endpoint,
+    ignoreUsers: ['operator'],
+    runReadOnly: async () => '  310 operator sshd sshd: operator',
+  });
+  assert.equal(clean.looked, true);
+  assert.equal(clean.detected, false);
+  const applied = applyForeignActivityCheckpointGate(endpoint, clean, { home });
+  assert.equal(applied.proceed, true);
+  assert.deepEqual(applied.checkpoint.completed_steps, ['foreign_scan']);
+  assert.equal(applied.checkpoint.foreign_activity_confirmed, false);
 });

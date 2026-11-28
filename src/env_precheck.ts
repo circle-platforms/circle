@@ -193,6 +193,15 @@ function safeEvidence(text: string, secrets: Record<string, string>): string {
     .slice(0, 1000);
 }
 
+/** One residual item as the precheck lists it and as a cleanup's answer names it: the device, then the item. */
+export function residualItemLine(
+  device: string,
+  item: string,
+  secrets: Record<string, string> = {},
+): string {
+  return safeEvidence(`${device}: ${item}`, secrets);
+}
+
 /** Rule #5 guard: every `auto_fix` finding must resolve to a registered action in `AUTO_FIX_REGISTRY`. */
 export function assertAutoFixBindings(
   findings: readonly EnvPrecheckFinding[],
@@ -466,11 +475,11 @@ export async function runEnvPrecheck(
       const observations = await input.checkResiduals();
       for (const obs of observations) {
         for (const item of obs.knownLedgerItems ?? []) {
-          const safe = safeEvidence(`${obs.device}: ${item}`, secrets);
+          const safe = residualItemLine(obs.device, item, secrets);
           if (safe) knownLedger.push(safe);
         }
         for (const item of obs.foreignItems ?? []) {
-          const safe = safeEvidence(`${obs.device}: ${item}`, secrets);
+          const safe = residualItemLine(obs.device, item, secrets);
           if (safe) foreignItems.push(safe);
         }
       }
@@ -548,10 +557,13 @@ export interface ResidualCleanupPlan {
 /**
  * Executes explicit residual cleanup ONLY after the precheck report has listed
  * all residual items across devices and the user explicitly confirmed cleanup.
+ * `clearFn` says which of the listed items it cleared, and only those are
+ * reported as cleared: a clearing that sent nothing, or whose effect nobody read
+ * back, reports nothing, and the rest stays unknown rather than done.
  */
 export async function executeResidualCleanup(
   report: EnvironmentPrecheckReport,
-  clearFn: (items: readonly string[]) => Promise<void>,
+  clearFn: (items: readonly string[]) => Promise<readonly string[]>,
 ): Promise<ResidualCleanupPlan> {
   const {
     detected,
@@ -568,8 +580,11 @@ export async function executeResidualCleanup(
       'ENV_PRECHECK_CLEANUP_UNCONFIRMED: 清理设备残留配置前必须先完整披露清单并取得使用者确认',
     );
   }
-  await clearFn(itemsToClear);
-  return { itemsToClear, cleared: itemsToClear };
+  const cleared = await clearFn(itemsToClear);
+  return {
+    itemsToClear,
+    cleared: itemsToClear.filter((item) => cleared.includes(item)),
+  };
 }
 
 /** Formats precheck findings using only the single Chinese display table (`Rule #8`). */

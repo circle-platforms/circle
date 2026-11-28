@@ -10,6 +10,7 @@ import {
   PRECHECK_ITEM_TITLES,
   PRECHECK_REMEDIATION_KINDS,
   PRECHECK_SEVERITIES,
+  residualItemLine,
   runEnvPrecheck,
 } from '../src/env_precheck.js';
 
@@ -207,6 +208,7 @@ test('11-3 residual cleanup: collects all devices at once and refuses cleanup un
   await assert.rejects(
     executeResidualCleanup(unconfirmed, async () => {
       cleaned++;
+      return [];
     }),
     /ENV_PRECHECK_CLEANUP_UNCONFIRMED/,
   );
@@ -238,12 +240,55 @@ test('11-3 residual cleanup: collects all devices at once and refuses cleanup un
     ],
     residualUserConfirmed: true,
   });
-  const receipt = await executeResidualCleanup(confirmed, async () => {
+  // The function reports as cleared what the clearing says it cleared, so a clearing that says all of it reports all of it
+  const receipt = await executeResidualCleanup(confirmed, async (items) => {
     cleaned++;
+    return items;
   });
   assert.equal(cleaned, 1);
   assert.deepEqual(receipt.cleared, [
     'dut-1: vlan 100',
     'dut-2: acl external-99',
+  ]);
+});
+
+test('11-3 residual cleanup: reports as cleared only the listed items the clearing says it cleared', async () => {
+  const report = await runEnvPrecheck({
+    bed_id: 'bed-residual',
+    checkResiduals: async () => [
+      { device: 'dut-1', knownLedgerItems: ['vlan 100'] },
+      { device: 'dut-2', foreignItems: ['acl external-99'] },
+    ],
+    residualUserConfirmed: true,
+  });
+  const listed = ['dut-1: vlan 100', 'dut-2: acl external-99'];
+
+  // A clearing that cleared nothing, or that did not read the device back, reports nothing: the items stay listed, not done
+  const none = await executeResidualCleanup(report, async () => []);
+  assert.deepEqual(none.itemsToClear, listed);
+  assert.deepEqual(none.cleared, []);
+
+  // One of two: only that one, and a line that was never listed cannot be reported by the clearing
+  const one = await executeResidualCleanup(report, async () => [
+    'dut-2: acl external-99',
+    'dut-3: vlan 7',
+  ]);
+  assert.deepEqual(one.cleared, ['dut-2: acl external-99']);
+});
+
+test('11-3 residual cleanup: the line a cleanup names an item by is the line the precheck lists it by', async () => {
+  const report = await runEnvPrecheck({
+    bed_id: 'bed-residual',
+    checkResiduals: async () => [
+      {
+        device: 'dut-1',
+        foreignItems: ['  ip route   192.0.2.0/24 192.0.2.1 '],
+      },
+    ],
+    residualUserConfirmed: true,
+    secrets: {},
+  });
+  assert.deepEqual(report.residual_cleanup.foreign_items_to_clear, [
+    residualItemLine('dut-1', 'ip route 192.0.2.0/24 192.0.2.1'),
   ]);
 });
