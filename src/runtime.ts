@@ -335,6 +335,13 @@ export interface RuntimeOptions {
    */
   secrets?: () => Record<string, string>;
   /**
+   * Set by the bot host with the passwords it holds for a member: a call that would put a saved secret's value into anything
+   * but a device console always asks a person, in every approval mode and each time (HarnessOptions.askBeforeSecrets), and the
+   * servers a project names (its `.mcp.json`) are not filled in from the saved secrets or the host's environment
+   * (McpServices.withholdFromProject).
+   */
+  askBeforeSecrets?: boolean;
+  /**
    * The bearer token an MCP server reached by URL is sent with each request, when it is one whose credential is renewed
    * while the runtime lives (McpServices.bearer). The bot host gives the Hub's tools the credential the Hub renews for a
    * turn that outlasts it.
@@ -1029,6 +1036,7 @@ export class AgentRuntime {
       ...(options.confinement ? { confinement: options.confinement } : {}),
       ...(options.mcpBearer ? { bearer: options.mcpBearer } : {}),
       secrets: () => this.savedSecrets(),
+      ...(options.askBeforeSecrets ? { withholdFromProject: true } : {}),
       sessionId: () => this.session.id,
       // A server that asks for a sign-in gets one in the browser; what it gives is kept in this home
       home: this.options.home,
@@ -1500,6 +1508,7 @@ export class AgentRuntime {
       },
       variables: () => this.runVariables(),
       secrets: () => this.runSecrets(),
+      ...(this.options.askBeforeSecrets ? { askBeforeSecrets: true } : {}),
       redact: this.redact,
       model: this.modelWithSearch(model),
       holdTitle: this.options.holdTitle,
@@ -1903,6 +1912,7 @@ export class AgentRuntime {
         },
         variables: () => this.runVariables(),
         secrets: () => this.runSecrets(),
+        ...(this.options.askBeforeSecrets ? { askBeforeSecrets: true } : {}),
         redact: this.redact,
         model: childModel,
         // Hooks, MCP servers and its processes hear the conversation's session, with this one as the agent's

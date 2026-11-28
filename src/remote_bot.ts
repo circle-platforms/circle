@@ -94,6 +94,8 @@ export interface RemoteBotOptions {
   progressFirstMs?: number;
   /** How long after a notice of how far it is the next may follow while the request runs. About a minute by default. */
   progressEveryMs?: number;
+  /** How long reading the Hub's list of its components may take before a turn goes on without them, in milliseconds; ten seconds by default. */
+  hubReadMs?: number;
 }
 
 export type ChatOperation =
@@ -431,14 +433,34 @@ export function progressStep(
 }
 
 /**
- * How far a request is, in the form of the stop notice, which the messaging adapter and the window read with one
- * pattern: the step it is at, and the steps that are done.
+ * What the notices of a request say of where it is, after their first words: the step it is at, the steps whose call
+ * ended well, and then the steps whose call did not (an error, a refusal), each part there only when it has something to
+ * say. The messaging adapter and the window read it with one pattern.
  */
+function whereText(
+  activeStep: string | null,
+  completedSteps: readonly string[],
+  failedSteps: readonly string[],
+): string {
+  return `${activeStep ? ` at step "${activeStep}"` : ''}${completedSteps.length ? `; completed: ${completedSteps.join(', ')}` : ''}${failedSteps.length ? `; failed: ${failedSteps.join(', ')}` : ''}`;
+}
+
+/** How far a request is, in the form of the stop notice: the step it is at, the steps that are done and those that failed. */
 export function progressText(
   activeStep: string | null,
   completedSteps: readonly string[],
+  failedSteps: readonly string[] = [],
 ): string {
-  return `reply in progress${activeStep ? ` at step "${activeStep}"` : ''}${completedSteps.length ? `; completed: ${completedSteps.join(', ')}` : ''}`;
+  return `reply in progress${whereText(activeStep, completedSteps, failedSteps)}`;
+}
+
+/** What the stop notice says: where the request was when the member said stop, in the form of progressText. */
+export function stoppedText(
+  activeStep: string | null,
+  completedSteps: readonly string[],
+  failedSteps: readonly string[] = [],
+): string {
+  return `reply stopped${whereText(activeStep, completedSteps, failedSteps)}`;
 }
 
 export async function attachFiles(
@@ -575,11 +597,17 @@ export class RemoteBot {
       abort: AbortController;
       draft: string;
       activeStep: string | null;
+      /** The steps whose call ended well, and the ones whose call failed or was refused: the second list is kept in memory only. */
       completedSteps: string[];
+      failedSteps: string[];
       done: Promise<void>;
       disabled?: boolean;
       /** Where the request was when the member said stop: the notice tells that, not where it ended up while it wound down. */
-      stopped?: { activeStep: string | null; completedSteps: string[] };
+      stopped?: {
+        activeStep: string | null;
+        completedSteps: string[];
+        failedSteps: string[];
+      };
     }
   >();
 
@@ -2152,10 +2180,15 @@ export class RemoteBot {
       draft: string;
       activeStep: string | null;
       completedSteps: string[];
+      failedSteps: string[];
       done: Promise<void>;
       disabled?: boolean;
       /** Where the request was when the member said stop: the notice tells that, not where it ended up while it wound down. */
-      stopped?: { activeStep: string | null; completedSteps: string[] };
+      stopped?: {
+        activeStep: string | null;
+        completedSteps: string[];
+        failedSteps: string[];
+      };
     } = {
       owner,
       request,
@@ -2163,6 +2196,7 @@ export class RemoteBot {
       draft: '',
       activeStep: null,
       completedSteps: [],
+      failedSteps: [],
       done: Promise.resolve(),
     };
     this.active.set(conversation, running);
@@ -2293,11 +2327,13 @@ export class RemoteBot {
           uploadsDir,
           deliverablesDir,
           mode: this.conversationMode(conversation),
-          reportStep: (activeStep, completedSteps) => {
+          reportStep: (activeStep, completedSteps, failedSteps) => {
             running.activeStep = activeStep;
             if (completedSteps) {
               running.completedSteps = [...before.completed, ...completedSteps];
             }
+            // What failed or was refused is told in the notices and is not kept: only what was done is kept over a restart
+            if (failedSteps) running.failedSteps = [...failedSteps];
             this.saveProgress(
               conversation,
               request,
@@ -2433,6 +2469,9 @@ export class RemoteBot {
               ...(this.options.confinementStatus
                 ? { confinementStatus: this.options.confinementStatus }
                 : {}),
+              ...(this.options.hubReadMs !== undefined
+                ? { hubReadMs: this.options.hubReadMs }
+                : {}),
             })
           : this.complete(
               memberHome,
@@ -2480,10 +2519,11 @@ export class RemoteBot {
         // now, so that the next start finds it unanswered
         if (this.stopping && !running.disabled) return;
         const where = running.stopped ?? running;
-        const stopProgress =
-          where.activeStep !== null || where.completedSteps.length > 0
-            ? `reply stopped${where.activeStep ? ` at step "${where.activeStep}"` : ''}${where.completedSteps.length ? `; completed: ${where.completedSteps.join(', ')}` : ''}`
-            : 'reply stopped';
+        const stopProgress = stoppedText(
+          where.activeStep,
+          where.completedSteps,
+          where.failedSteps,
+        );
         const notice = running.disabled
           ? {
               code: 'bot_disabled_aborted',
@@ -2595,6 +2635,7 @@ export class RemoteBot {
       abort: AbortController;
       activeStep: string | null;
       completedSteps: readonly string[];
+      failedSteps: readonly string[];
     },
     route: ChatRoute | undefined,
   ): () => void {
@@ -2636,6 +2677,7 @@ export class RemoteBot {
           sent,
           named:
             running.completedSteps.length > 0 ||
+            running.failedSteps.length > 0 ||
             (running.activeStep !== null &&
               !HOST_STEPS.includes(running.activeStep)),
           firstMs: this.progressFirstMs,
@@ -2663,7 +2705,11 @@ export class RemoteBot {
           conversation,
           last,
           'notice',
-          progressText(running.activeStep, running.completedSteps),
+          progressText(
+            running.activeStep,
+            running.completedSteps,
+            running.failedSteps,
+          ),
           route,
           [],
           undefined,
@@ -3279,6 +3325,7 @@ export class RemoteBot {
         job.stopped ??= {
           activeStep: job.activeStep,
           completedSteps: [...job.completedSteps],
+          failedSteps: [...job.failedSteps],
         };
         job.abort.abort();
         return { stopping: true, ...(progress ?? {}) };

@@ -161,6 +161,13 @@ export interface HarnessOptions {
   /** The saved secrets, read for each call: variables whose values the model never sees. */
   secrets?: () => Record<string, string>;
   /**
+   * Set by the bot host (circle remote-bot): a call that would put a saved secret's value into anything but a device console
+   * (a command, a script's arguments or standard input, a tool's arguments) always asks a person, in every approval mode and
+   * each time, and no rule, setting, hook or earlier answer answers for it. A device console is not asked about beyond what it
+   * asks. Unset, as in a person's own Circle, a secret goes in wherever a tool names one.
+   */
+  askBeforeSecrets?: boolean;
+  /**
    * Hides secrets' values in text the model reads, given the values a call used. One shared
    * with the runtime's background jobs knows every value a secret had.
    */
@@ -2149,6 +2156,21 @@ export class Harness {
         const usedSecrets = [...used].filter((name) =>
           Object.hasOwn(secrets, name),
         );
+        // What asks, where the host asks about secrets, is a call that takes any, a device console aside. A tool that expands
+        // secrets itself (it has no values put in for it above) says which its call takes
+        const asking =
+          this.options.askBeforeSecrets === true && tool.deviceConsole !== true;
+        const saved =
+          asking && tool.secretsUsed ? this.options.secrets?.() : undefined;
+        const named =
+          saved === undefined
+            ? []
+            : tool.secretsUsed!(
+                raw,
+                Object.keys(saved).filter((name) => saved[name]!.length > 0),
+              );
+        const putIn = [...new Set([...usedSecrets, ...named])];
+        const secretsAsk = asking && putIn.length > 0;
         // What this call does, which can be more than what the tool does: a read that sends
         // a local file or a secret's value elsewhere asks, and read-only mode refuses it
         const effect = tool.callEffect?.(resolved, usedSecrets) ?? tool.effect;
@@ -2174,6 +2196,8 @@ export class Harness {
           plain,
           resolved,
           usedSecrets,
+          secretsAsk,
+          putIn,
           effect,
           paths,
           found: review,
@@ -2252,8 +2276,18 @@ export class Harness {
           changedLine = hookChangedLine(by, changed, checked.plain);
         }
       }
-      const { tool, used, raw, resolved, usedSecrets, effect, paths, found } =
-        checked;
+      const {
+        tool,
+        used,
+        raw,
+        resolved,
+        usedSecrets,
+        secretsAsk,
+        putIn,
+        effect,
+        paths,
+        found,
+      } = checked;
       call = checked.call;
       hookArgs = resolved;
       hookPaths = paths;
@@ -2273,6 +2307,7 @@ export class Harness {
       // A first write to one of the person's terminal tabs asks as well, in every mode
       const alwaysAsk =
         secretAdded ||
+        secretsAsk ||
         tool.personApproval === true ||
         tool.personConfirmation?.(resolved) === true ||
         found.verdict === 'ASK_FORCED' ||
@@ -2306,6 +2341,7 @@ export class Harness {
         };
       const wouldAsk =
         secretAdded ||
+        secretsAsk ||
         tool.personApproval === true ||
         tool.personConfirmation?.(resolved) === true ||
         // An ask rule, a critical delete: asked in every mode, whatever allows the call otherwise
@@ -2375,18 +2411,29 @@ export class Harness {
                   ? 'not run: in read-only mode a workflow starts only with your approval or a rule that allows it'
                   : 'not run: needs --yolo or approval',
             );
-          const decision = await this.options.approve(call, signal);
+          // The card of a call that puts a secret in says which: their names, never a value
+          const decision = await this.options.approve(
+            secretsAsk ? { ...call, secrets_used: putIn } : call,
+            signal,
+          );
           if (call.hook_reason)
             hookLine = `${HOOK_ASKED_LINE} ${call.hook_reason}`;
           signal.throwIfAborted();
           const reason =
             typeof decision === 'string' ? '' : decision.message.trim();
+          const answer =
+            typeof decision === 'string' ? decision : decision.decision;
+          // What puts a secret in asks every time: "for the rest of the conversation" is taken as this once, and keeps no rule
+          const kept =
+            secretsAsk && (answer === 'always' || answer === 'prefix')
+              ? 'approve'
+              : answer;
           if (
             !this.options.policy.remember(
               this.options.approvalSessionId ?? this.sessionId,
               call.name,
               call.args,
-              typeof decision === 'string' ? decision : decision.decision,
+              kept,
             )
           )
             throw new Error(

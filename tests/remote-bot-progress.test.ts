@@ -7,6 +7,7 @@ import {
   progressStep,
   progressText,
   RemoteBot,
+  stoppedText,
   type ChatRoute,
   type ProgressState,
   type RemoteBotOptions,
@@ -570,4 +571,101 @@ test('a request that was cut off by two restarts goes on after the second, whate
       'how far it is, after restart ' + restart,
     );
   }
+});
+
+test('progressText and stoppedText put the steps that failed or were refused after those that are done, in a part of their own', () => {
+  assert.equal(
+    progressText(
+      'start_run (Hub)',
+      ['get_nodes (Hub)'],
+      ['write_file', 'read_file'],
+    ),
+    'reply in progress at step "start_run (Hub)"; completed: get_nodes (Hub); failed: write_file, read_file',
+  );
+  assert.equal(
+    progressText(null, [], ['read_file']),
+    'reply in progress; failed: read_file',
+  );
+  assert.equal(
+    stoppedText('start_run (Hub)', ['get_nodes (Hub)'], ['read_file']),
+    'reply stopped at step "start_run (Hub)"; completed: get_nodes (Hub); failed: read_file',
+  );
+  assert.equal(
+    stoppedText('running turn', [], []),
+    'reply stopped at step "running turn"',
+  );
+  // Where nothing failed the notices are what they were
+  assert.equal(
+    stoppedText('start_run (Hub)', ['get_nodes (Hub)', 'write_file']),
+    'reply stopped at step "start_run (Hub)"; completed: get_nodes (Hub), write_file',
+  );
+  assert.equal(stoppedText(null, []), 'reply stopped');
+});
+
+test('the notice of how far a request is lists the steps that failed apart from those that are done, a stop says it in the same form, and what a client reads of the request keeps its shape', async (t) => {
+  const s = scene(t, async (_text, control) => {
+    control.reportStep('start_run (Hub)', ['get_nodes (Hub)'], ['write_file']);
+    return 'finished';
+  });
+  const request = s.say('alice', 'compile', route('account-alice'));
+  await settles(
+    () => s.history('alice').active?.activeStep === 'start_run (Hub)',
+    'alice to be at a step',
+  );
+  s.tick(FIRST);
+  assert.deepEqual(
+    s.told('alice').map((event) => event.text),
+    [
+      'reply in progress at step "start_run (Hub)"; completed: get_nodes (Hub); failed: write_file',
+    ],
+  );
+  // What a client reads is as it was: the steps that were done, and no field for the others
+  const active = s.history('alice').active as Record<string, unknown>;
+  assert.deepEqual(active.completedSteps, ['get_nodes (Hub)']);
+  assert.deepEqual(Object.keys(active).sort(), [
+    'activeStep',
+    'completedSteps',
+    'draft',
+    'request',
+  ]);
+  // A stop answers as it did, and its notice says what the notice of how far it was says
+  assert.deepEqual(
+    s.host.run('alice', {
+      action: 'stop',
+      conversation: s.conversation('alice'),
+      request,
+    }),
+    {
+      stopping: true,
+      activeStep: 'start_run (Hub)',
+      completedSteps: ['get_nodes (Hub)'],
+    },
+  );
+  await settles(
+    () =>
+      s.history('alice').events.some((event) => event.code === 'reply_stopped'),
+    'the stop notice',
+  );
+  assert.equal(
+    s.history('alice').events.find((event) => event.code === 'reply_stopped')!
+      .text,
+    'reply stopped at step "start_run (Hub)"; completed: get_nodes (Hub); failed: write_file',
+  );
+});
+
+test('a request that has only failed steps to name is told after the first span, as one that has done steps is', async (t) => {
+  let reported!: () => void;
+  const hasReported = new Promise<void>((resolve) => (reported = resolve));
+  const s = scene(t, async (_text, control) => {
+    control.reportStep(null, [], ['read_file']);
+    reported();
+    return 'finished';
+  });
+  s.say('alice', 'compile', route('account-alice'));
+  await hasReported;
+  s.tick(FIRST);
+  assert.deepEqual(
+    s.told('alice').map((event) => event.text),
+    ['reply in progress; failed: read_file'],
+  );
 });

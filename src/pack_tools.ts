@@ -9,7 +9,7 @@ import { prefixedToolName } from './mcp_config.js';
 import { isSafePackPath } from './pack_files.js';
 import { identityEnvironment } from './sandbox.js';
 import { runScript } from './script_runs.js';
-import { expandVariables } from './secrets.js';
+import { expandVariables, secretsNamedIn } from './secrets.js';
 import type { Tool, ToolContext } from './types.js';
 
 export const PACK_TOOLS_FILE = 'tools.json';
@@ -320,6 +320,9 @@ export function packTool(options: {
     effect: 'execute',
     // Keep %NAME% literals unexpanded in the harness so secrets expand only in declared env slots.
     variables: false,
+    // The secrets its call takes are those its declared environment names: the harness is told, for the host that asks about them
+    secretsUsed: (_args, known) =>
+      secretsNamedIn(Object.values(declaration.env), known),
     run: async (args, context) => {
       const { timeout, background, ...input } = args;
       const variables = options.variables();

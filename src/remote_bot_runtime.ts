@@ -10,7 +10,13 @@ import {
 } from 'node:fs/promises';
 import { basename, join, relative, resolve, sep } from 'node:path';
 import type { ApprovalDecision } from './harness.js';
-import { HUB_SERVER } from './hub_connection.js';
+import {
+  HUB_SERVER,
+  hubComponentEntry,
+  hubComponentName,
+  hubComponentsAt,
+  type HubComponent,
+} from './hub_connection.js';
 import { GatewayModel } from './model.js';
 import {
   MemberConfinement,
@@ -40,7 +46,11 @@ import { TerminalSessions } from './terminal/sessions.js';
 import { sshConnector } from './terminal/ssh.js';
 import { telnetConnector } from './terminal/telnet.js';
 import { terminalTools } from './terminal/tools.js';
-import { normalizeTlsHost, trustCertificate } from './tls_trust.js';
+import {
+  normalizeTlsHost,
+  tlsAwareFetch,
+  trustCertificate,
+} from './tls_trust.js';
 import type { ChatModel, Message, ToolCall } from './types.js';
 
 export interface MemberWorkspacePaths {
@@ -66,9 +76,14 @@ export interface BotStepControl {
   uploadsDir: string;
   deliverablesDir: string;
   mode: BotApprovalMode;
+  /**
+   * Where the turn is: the step under way, the steps whose call ended well, and the steps whose call ended otherwise (an error,
+   * a refusal), which are not done and are told apart.
+   */
   reportStep(
     activeStep: string | null,
     completedSteps?: readonly string[],
+    failedSteps?: readonly string[],
   ): void;
   requestApproval(
     toolName: string,
@@ -243,6 +258,9 @@ export async function resolveMemberDeliverableFile(
   };
 }
 
+/** How long reading the Hub's list of its components may take before the turn goes on without them. */
+export const HUB_COMPONENTS_READ_MS = 10_000;
+
 export interface WorkspaceRuntimeOptions {
   home: string;
   owner: string;
@@ -260,6 +278,8 @@ export interface WorkspaceRuntimeOptions {
   modelOverride?: ChatModel;
   /** Whether this machine confines what a bot starts, as confinementStatus finds out; a test gives its own answer. */
   confinementStatus?: () => ConfinementStatus;
+  /** How long reading the Hub's list of its components may take, in milliseconds; HUB_COMPONENTS_READ_MS unless a test gives another. */
+  hubReadMs?: number;
 }
 
 /** What a tool is called in words a person reads: an MCP tool is `tool (server)`, any other by its name. */
@@ -321,6 +341,37 @@ export function checkHub(hub: BotHubAccess | undefined): {
       };
 }
 
+/**
+ * The entry of one component the Hub hosts, for a turn of a member's bot: what his own Circle keeps for it (hubComponentEntry:
+ * an ordinary HTTP entry whose read-only tools run as reads), with the credential the Hub gave the host in the place of the
+ * sign-in his Circle lends it, as the entry of the bot for the Hub has it. A credential the Hub renews meanwhile is read again
+ * for every request (McpServices.bearer) and takes the place of this one.
+ */
+function componentEntry(
+  component: HubComponent,
+  authorization: string,
+): Record<string, unknown> {
+  const { sign_in_of: _lent, ...entry } = hubComponentEntry(component);
+  return { ...entry, headers: { Authorization: authorization } };
+}
+
+/** The most secrets a card names; one that takes more says how many are left out. */
+const SECRETS_NAMED_ON_CARD = 8;
+
+/**
+ * What a card says of a call that puts saved secrets in: which, by name, and that it asks every time. The call it is made from has
+ * the names where the values would go: a value is never in it.
+ */
+function secretsSentence(names: readonly string[] | undefined): string {
+  if (!names?.length) return '';
+  const shown = names.slice(0, SECRETS_NAMED_ON_CARD).join(', ');
+  const more =
+    names.length > SECRETS_NAMED_ON_CARD
+      ? ` and ${names.length - SECRETS_NAMED_ON_CARD} more`
+      : '';
+  return `; puts your saved ${names.length > 1 ? 'secrets' : 'secret'} ${shown}${more} in, and asks every time`;
+}
+
 function approvalSummary(call: ToolCall): string {
   const args = call.args ?? {};
   const text =
@@ -330,7 +381,13 @@ function approvalSummary(call: ToolCall): string {
           ? ` (${args.description})`
           : '')
       : `${stepLabel(call.name)} ${JSON.stringify(args)}`;
-  return text.length > 300 ? text.slice(0, 297) + '...' : text;
+  // The sentence about the secrets is the part a person needs most: what is cut to fit is the call, never it
+  const secrets = secretsSentence(call.secrets_used);
+  const room = 300 - secrets.length;
+  return (
+    (text.length > room ? text.slice(0, Math.max(0, room - 3)) + '...' : text) +
+    secrets
+  );
 }
 
 /**
@@ -397,6 +454,8 @@ export async function runBotWorkspaceTurn(
     notes.push(
       `The member also saved these secrets in his own Circle, which you know only by name: ${unopened.map(({ name }) => name).join(', ')}. This request cannot open them at the moment; a tool that names one says why. Never guess what one holds.`,
     );
+  // The entries that stand for the components the Hub hosts: sent the credential the Hub renews, as the entry of the Hub itself is
+  const componentServers = new Set<string>();
   if (hub.url && control.hub) {
     if (hub.pin && hub.url.protocol === 'https:')
       trustCertificate(
@@ -405,13 +464,45 @@ export async function runBotWorkspaceTurn(
         hub.pin,
         false,
       );
+    const authorization = `Bearer ${control.hubToken?.() ?? control.hub.token}`;
     servers[HUB_SERVER] = {
       type: 'http',
       url: hub.url.href,
-      headers: {
-        Authorization: `Bearer ${control.hubToken?.() ?? control.hub.token}`,
-      },
+      headers: { Authorization: authorization },
     };
+    // The components are what the Hub's discovery document lists at the address its frame gave: read as his own Circle reads it,
+    // under the certificate the Hub's own entry is pinned to, within a time and a size. The credential goes to no request of it
+    const listing = await hubComponentsAt(
+      hub.url.href,
+      tlsAwareFetch({ home: paths.memberHome }),
+      AbortSignal.any([
+        options.signal,
+        AbortSignal.timeout(options.hubReadMs ?? HUB_COMPONENTS_READ_MS),
+      ]),
+    );
+    // A stop that came while the list was being read is the end of the turn: nothing of it has begun
+    options.signal.throwIfAborted();
+    if (listing === undefined)
+      notes.push(
+        `The Hub's components (the services it hosts itself) are not available in this request: its list of them could not be read at the address its credential came with. If the request needs one, say so; never guess what it would have answered.`,
+      );
+    else {
+      for (const component of listing.components) {
+        const name = hubComponentName(component.id);
+        // One of his own entries of that name is not overwritten, and the credential goes to the Hub's own origin and no other
+        if (
+          Object.hasOwn(servers, name) ||
+          new URL(component.endpoint).origin !== hub.url.origin
+        )
+          continue;
+        servers[name] = componentEntry(component, authorization);
+        componentServers.add(name);
+      }
+      if (listing.leftOut.length)
+        notes.push(
+          `The Hub lists components that this request leaves out: ${listing.leftOut.join('; ')}. If the request needs one of them, say so; never guess what it would have answered.`,
+        );
+    }
   } else if (hub.why)
     notes.push(
       `The Hub's own tools are not available in this request: ${hub.why}. If the request needs them, say so; never guess what they would have answered.`,
@@ -419,12 +510,17 @@ export async function runBotWorkspaceTurn(
   settings.mcpServers = servers;
 
   const completedSteps: string[] = [];
+  const failedSteps: string[] = [];
   const running = new Map<string, string>();
   const report = () =>
-    control.reportStep([...running.values()].at(-1) ?? null, completedSteps);
+    control.reportStep(
+      [...running.values()].at(-1) ?? null,
+      completedSteps,
+      failedSteps,
+    );
   report();
   let activeStep: string | null = STEP_PREPARING;
-  control.reportStep(activeStep, completedSteps);
+  control.reportStep(activeStep, completedSteps, failedSteps);
 
   const model =
     options.modelOverride ??
@@ -468,6 +564,7 @@ export async function runBotWorkspaceTurn(
     control.requestApproval(call.name, summary, {
       tool: call.name,
       args: call.args,
+      ...(call.secrets_used?.length ? { secrets: call.secrets_used } : {}),
     });
   // Everything this bot starts (a command, a script of a pack, a hook, a language server) is held by the operating
   // system to this member's own folders: his workspace, a scratch folder, and what a program needs to run, with the
@@ -494,6 +591,9 @@ export async function runBotWorkspaceTurn(
     confinement,
     // His saved passwords, opened in memory (never a file of this host): used where a tool names one, hidden in what the model reads
     ...(held ? { secrets: () => held.values() } : {}),
+    // Unlike in his own Circle, a call that would put one of them into anything but a device console asks him, in every mode and each time:
+    // a model led astray by what it read could otherwise write a value into his workspace or send it over the network in one command
+    askBeforeSecrets: true,
     // The screen is the Hub machine's, not the member's: where his own Circle would offer a screenshot the bot's is
     // offered too, and what it starts is held like any other process of the bot, so that it takes none
     screenshot: canScreenshot() ? { run: confinedOutput(confinement) } : false,
@@ -508,7 +608,9 @@ export async function runBotWorkspaceTurn(
     ...(hub.url && control.hubToken
       ? {
           mcpBearer: (server: string) =>
-            server === HUB_SERVER ? control.hubToken!() : undefined,
+            server === HUB_SERVER || componentServers.has(server)
+              ? control.hubToken!()
+              : undefined,
         }
       : {}),
     headless: false,
@@ -560,8 +662,15 @@ export async function runBotWorkspaceTurn(
   runtime.setMode(control.mode === 'manual' ? 'manual' : 'auto');
   const unwatchMode = control.watchMode?.((mode) => runtime.setMode(mode));
 
+  // The calls the model made, by id: one that was refused before it started (by him, a rule or a hook) was never under way
+  const named = new Map<string, string>();
   const unsubscribe = runtime.bus.subscribe((event) => {
-    if (event.kind === 'tool_start') {
+    if (event.kind === 'tool_call') {
+      named.set(
+        String(event.payload.id),
+        stepLabel(String(event.payload.name ?? event.payload.tool ?? 'tool')),
+      );
+    } else if (event.kind === 'tool_start') {
       running.set(
         String(event.payload.id),
         stepLabel(String(event.payload.name ?? event.payload.tool ?? 'tool')),
@@ -571,9 +680,12 @@ export async function runBotWorkspaceTurn(
       // A step that ended because the turn was stopped did not finish: it is where the request was cut off
       if (options.signal.aborted) return;
       const id = String(event.payload.id);
-      const label = running.get(id);
+      const done = event.payload.status === 'success';
+      // A step is done when its call ended well; one that ended in an error, or was refused, is told apart from those
+      const label = running.get(id) ?? (done ? undefined : named.get(id));
       running.delete(id);
-      if (label) completedSteps.push(label);
+      named.delete(id);
+      if (label) (done ? completedSteps : failedSteps).push(label);
       report();
     } else if (event.kind === 'llm_token') {
       if (
@@ -600,7 +712,7 @@ export async function runBotWorkspaceTurn(
   try {
     if (seed.length) runtime.store.append(runtime.session.id, seed);
     activeStep = STEP_RUNNING;
-    control.reportStep(activeStep, completedSteps);
+    control.reportStep(activeStep, completedSteps, failedSteps);
     let result: Awaited<ReturnType<typeof runtime.harness.run>> | undefined;
     try {
       result = prompting
@@ -620,7 +732,7 @@ export async function runBotWorkspaceTurn(
         control.recordDeliverables(deliverables);
     }
     options.signal.throwIfAborted();
-    control.reportStep(null, completedSteps);
+    control.reportStep(null, completedSteps, failedSteps);
     return result.answer || 'completed';
   } finally {
     options.signal.removeEventListener('abort', onAbort);

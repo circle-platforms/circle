@@ -201,6 +201,7 @@ export const hubConnection: Record<string, string> = {
   'running turn': '正在生成回答',
   'at step {step}': '停在步骤 {step}',
   'completed: {steps}': '已完成：{steps}',
+  'failed: {steps}': '未成功：{steps}',
   'host restarted while queued; message runs again':
     '宿主服务在排队期间重启，消息会重新执行',
   'host restarted; previous request outcome unknown':

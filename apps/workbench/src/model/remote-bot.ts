@@ -143,12 +143,12 @@ const REMOTE_BOT_NOTICE_FALLBACKS: Readonly<Record<string, string>> = {
   'approval rejected': 'approval_rejected',
 };
 
-// What the host says of a stop beyond the fact: the step it stopped at and the ones that were done
+// What the host says of a stop beyond the fact: the step it stopped at, the ones that were done, and the ones that failed or were refused
 const REPLY_STOPPED_DETAIL =
-  /^reply stopped(?: at step "(.+?)")?(?:; completed: (.+))?$/;
-// What the host says of a request that runs, in the same form: the step it is at and the ones that were done
+  /^reply stopped(?: at step "(.+?)")?(?:; completed: (.+?))?(?:; failed: (.+))?$/;
+// What the host says of a request that runs, in the same form: the step it is at, the ones that were done and the ones that were not
 const REPLY_PROGRESS_DETAIL =
-  /^reply in progress(?: at step "(.+?)")?(?:; completed: (.+))?$/;
+  /^reply in progress(?: at step "(.+?)")?(?:; completed: (.+?))?(?:; failed: (.+))?$/;
 
 // The host's own words for where a turn is before and between its tools; a tool's own name is shown as it is
 const HOST_STEP_LABELS: Readonly<Record<string, () => string>> = {
@@ -164,24 +164,26 @@ export function formatRemoteBotNotice(
 ): string {
   if (code === 'reply_stopped') {
     const detail = REPLY_STOPPED_DETAIL.exec(fallbackText.trim());
-    if (detail && (detail[1] || detail[2]))
+    if (detail && (detail[1] || detail[2] || detail[3]))
       return [
         t('reply stopped'),
         ...(detail[1]
           ? [t('at step {step}', { step: hostStepLabel(detail[1]) })]
           : []),
         ...(detail[2] ? [t('completed: {steps}', { steps: detail[2] })] : []),
+        ...(detail[3] ? [t('failed: {steps}', { steps: detail[3] })] : []),
       ].join(' · ');
   }
   if (code === 'reply_progress') {
     const detail = REPLY_PROGRESS_DETAIL.exec(fallbackText.trim());
-    if (detail && (detail[1] || detail[2]))
+    if (detail && (detail[1] || detail[2] || detail[3]))
       return [
         t('reply in progress'),
         ...(detail[1]
           ? [t('step: {step}', { step: hostStepLabel(detail[1]) })]
           : []),
         ...(detail[2] ? [t('completed: {steps}', { steps: detail[2] })] : []),
+        ...(detail[3] ? [t('failed: {steps}', { steps: detail[3] })] : []),
       ].join(' · ');
   }
   if (code && Object.hasOwn(REMOTE_BOT_NOTICE_LABELS, code)) {
