@@ -10,6 +10,7 @@ import type {
   RuntimeUpdate,
 } from '../../desktop/src/runtime-protocol.ts';
 import {
+  answeredDecision,
   botIdentityKey,
   classifyRemoteBotFailure,
   deliveryText,
@@ -159,6 +160,31 @@ test('C4-S2: mcpDisplayStatus aligns MCP page and Hub card status for live, wait
   assert.equal(
     mcpDisplayStatus({ ...base, status: 'reload required' }),
     'reload required',
+  );
+});
+
+test('answeredDecision gives the choice he already made on an approval the bot has not taken, and nothing for another approval or an answer the page does not offer', () => {
+  const answer = { interaction_id: 'approval-1', decision: 'allow_once' };
+  assert.equal(answeredDecision(answer, 'approval-1'), 'approve');
+  assert.equal(
+    answeredDecision({ ...answer, decision: 'allow_session' }, 'approval-1'),
+    'always',
+  );
+  assert.equal(
+    answeredDecision({ ...answer, decision: 'deny' }, 'approval-1'),
+    'reject',
+  );
+  assert.equal(answeredDecision(answer, 'approval-2'), undefined);
+  assert.equal(answeredDecision(null, 'approval-1'), undefined);
+  assert.equal(answeredDecision(undefined, 'approval-1'), undefined);
+  // The answer to a question, or a word the contract does not have, is no choice of this card
+  assert.equal(
+    answeredDecision({ ...answer, decision: 'answer' }, 'approval-1'),
+    undefined,
+  );
+  assert.equal(
+    answeredDecision({ ...answer, decision: 'constructor' }, 'approval-1'),
+    undefined,
   );
 });
 

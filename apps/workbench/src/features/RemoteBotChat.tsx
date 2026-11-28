@@ -18,6 +18,7 @@ import {
   HUB_SERVER,
   botIdentityKey,
   classifyRemoteBotFailure,
+  answeredDecision,
   deliveryText,
   findHubConnection,
   formatRemoteBotNotice,
@@ -31,6 +32,7 @@ import {
   type BotDeliverable,
   type BotDiscovery,
   type BotHistory,
+  type BotPendingAnswer,
   type PendingBotApproval,
   type RemoteBotFailure,
   type RemoteEvent,
@@ -38,6 +40,12 @@ import {
 
 function errorMessage(reason: unknown, fallback: string) {
   return translateBotTransferError(reason, fallback);
+}
+
+/** The words of a choice on an approval, as its button says them. */
+function choiceLabel(choice: BotApprovalDecision): string {
+  if (choice === 'approve') return t('approve once');
+  return choice === 'always' ? t('always approve') : t('reject');
 }
 
 export function RemoteBotLink() {
@@ -194,6 +202,9 @@ function Chat({
   const [active, setActive] = useState<BotHistory['active']>(null);
   const [mode, setMode] = useState<BotApprovalMode>('auto');
   const [approvals, setApprovals] = useState<PendingBotApproval[]>([]);
+  const [pendingAnswer, setPendingAnswer] = useState<BotPendingAnswer | null>(
+    null,
+  );
   const [deliverables, setDeliverables] = useState<BotDeliverable[]>([]);
   const [showList, setShowList] = useState(false);
   const [conversations, setConversations] = useState<BotConversationSummary[]>(
@@ -264,6 +275,7 @@ function Chat({
         setDelivery(mergeDeliveryStates(history));
         setMode(history.mode === 'manual' ? 'manual' : 'auto');
         setApprovals(history.approvals ?? []);
+        setPendingAnswer(history.pending_answer ?? null);
         setDeliverables(history.deliverables ?? []);
         if (history.events.length) {
           cursor.current = history.events[history.events.length - 1]!.cursor;
@@ -702,38 +714,52 @@ function Chat({
               showThinking={false}
             />
           ))}
-          {pendingApprovals.map((card) => (
-            <div key={card.id} className="bot-approval-card" role="region">
-              <strong>{t('pending approval')}</strong>
-              <p>
-                {card.toolName}: {card.summary}
-              </p>
-              <div className="bot-approval-actions">
-                <Button
-                  type="button"
-                  className="primary"
-                  disabled={sending}
-                  onClick={() => void decideApproval(card.id, 'approve')}
-                >
-                  {t('approve once')}
-                </Button>
-                <Button
-                  type="button"
-                  disabled={sending}
-                  onClick={() => void decideApproval(card.id, 'always')}
-                >
-                  {t('always approve')}
-                </Button>
-                <Button
-                  type="button"
-                  disabled={sending}
-                  onClick={() => void decideApproval(card.id, 'reject')}
-                >
-                  {t('reject')}
-                </Button>
+          {pendingApprovals.map((card) => {
+            // An answer of his that the bot has not taken yet: the Hub takes the same one again and refuses another
+            const given = answeredDecision(pendingAnswer, card.id);
+            const offered = (choice: BotApprovalDecision) =>
+              given === undefined || given === choice;
+            return (
+              <div key={card.id} className="bot-approval-card" role="region">
+                <strong>{t('pending approval')}</strong>
+                <p>
+                  {card.toolName}: {card.summary}
+                </p>
+                {given !== undefined && (
+                  <p className="bot-approval-answered">
+                    {t(
+                      'your answer ({answer}) is on record, and the bot has not received it yet. choose it again to send it.',
+                      { answer: choiceLabel(given) },
+                    )}
+                  </p>
+                )}
+                <div className="bot-approval-actions">
+                  <Button
+                    type="button"
+                    className="primary"
+                    disabled={sending || !offered('approve')}
+                    onClick={() => void decideApproval(card.id, 'approve')}
+                  >
+                    {t('approve once')}
+                  </Button>
+                  <Button
+                    type="button"
+                    disabled={sending || !offered('always')}
+                    onClick={() => void decideApproval(card.id, 'always')}
+                  >
+                    {t('always approve')}
+                  </Button>
+                  <Button
+                    type="button"
+                    disabled={sending || !offered('reject')}
+                    onClick={() => void decideApproval(card.id, 'reject')}
+                  >
+                    {t('reject')}
+                  </Button>
+                </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
           {deliverables.length > 0 && (
             <div className="bot-deliverables-bar">
               <span>{t('deliverables')}:</span>

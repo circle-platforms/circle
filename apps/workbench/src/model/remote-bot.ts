@@ -206,9 +206,16 @@ export interface BotDiscovery {
   name?: string;
 }
 
+/** His answer to the question a conversation waits on, which the Hub has on record and the bot has not taken yet. */
+export interface BotPendingAnswer {
+  interaction_id: string;
+  decision: string;
+}
+
 export interface BotHistory {
   mode?: BotApprovalMode;
   approvals?: PendingBotApproval[];
+  pending_answer?: BotPendingAnswer | null;
   deliverables?: BotDeliverable[];
   queued?: {
     request: string;
@@ -226,6 +233,28 @@ export interface BotHistory {
     activeStep?: string | null;
     completedSteps?: string[];
   } | null;
+}
+
+/** What the Hub's contract calls a decision on an approval, as the choice this page offers for it. */
+const OFFERED_DECISIONS: Readonly<Record<string, BotApprovalDecision>> = {
+  allow_once: 'approve',
+  allow_session: 'always',
+  deny: 'reject',
+};
+
+/**
+ * The choice he already made on this approval when the Hub has it on record and the bot has not taken it: the Hub takes
+ * the same choice again and refuses another one, so the page offers only that. Nothing when no answer of his waits for
+ * this approval.
+ */
+export function answeredDecision(
+  answer: BotPendingAnswer | null | undefined,
+  approvalId: string,
+): BotApprovalDecision | undefined {
+  if (!answer || answer.interaction_id !== approvalId) return undefined;
+  return Object.hasOwn(OFFERED_DECISIONS, answer.decision)
+    ? OFFERED_DECISIONS[answer.decision]
+    : undefined;
 }
 
 export function findHubConnection(

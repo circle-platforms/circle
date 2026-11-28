@@ -247,6 +247,8 @@ export const hubConnection: Record<string, string> = {
   current: '当前',
   'queued · position {n}': '排队中 · 第 {n} 位',
   'pending approval': '待审批操作',
+  'your answer ({answer}) is on record, and the bot has not received it yet. choose it again to send it.':
+    '答案（{answer}）已记下，机器人还没有收到。请再选一次同一个答案。',
   'approve once': '同意',
   'always approve': '始终同意',
   reject: '拒绝',
