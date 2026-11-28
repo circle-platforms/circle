@@ -136,6 +136,7 @@ import {
   mcpServer,
   mcpServersForRun,
   mcpServersOf,
+  type ProjectServerGate,
   recordMcpjsonChoice,
   type McpEntry,
 } from './mcp_config.js';
@@ -341,6 +342,14 @@ export interface RuntimeOptions {
    * (McpServices.withholdFromProject).
    */
   askBeforeSecrets?: boolean;
+  /**
+   * Set by the bot host: the servers of the project's `.mcp.json`, a file the model can write, connect only after the member
+   * agreed to that entry as written, which the host asks him in the conversation and keeps (ProjectServerGate); an entry of the
+   * file never takes the place of one of the host's own (the Hub's, a component's). Unset, as in a person's own Circle, they wait
+   * for the person's approval in a session that can ask, by name, and connect when it cannot. The host asks; a server he agrees to
+   * is connected from the request that follows, as every request starts its own runtime.
+   */
+  projectServers?: ProjectServerGate;
   /**
    * The bearer token an MCP server reached by URL is sent with each request, when it is one whose credential is renewed
    * while the runtime lives (McpServices.bearer). The bot host gives the Hub's tools the credential the Hub renews for a
@@ -4323,6 +4332,7 @@ export class AgentRuntime {
       settings,
       trusted,
       interactive: this.mcpInteractive,
+      ...this.projectGate(),
     });
     const row = (entry: McpEntry, approval: 'pending' | 'declined') => ({
       name: entry.name,
@@ -4378,6 +4388,11 @@ export class AgentRuntime {
   /** Whether a server of the project's `.mcp.json` asks for the person's approval before it connects. */
   private get mcpInteractive(): boolean {
     return Boolean(this.options.question) && !this.options.headless;
+  }
+  /** What the host that keeps the member's yes for each entry of the project's `.mcp.json` says of them, for mcpServersForRun. */
+  private projectGate(): { agreed?: (entry: McpEntry) => boolean } {
+    const gate = this.options.projectServers;
+    return gate ? { agreed: (entry) => gate.agreed(entry) } : {};
   }
   private askingForServers?: Promise<void>;
   /**
@@ -4549,6 +4564,7 @@ export class AgentRuntime {
         settings,
         trusted: servers.trusted,
         interactive: true,
+        ...this.projectGate(),
       }).pending.find((item) => item.name === name);
       if (entry && this.mcpInteractive) {
         this.askForProjectServers([entry], true);

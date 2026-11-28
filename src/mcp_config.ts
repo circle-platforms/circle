@@ -448,6 +448,16 @@ const names = (value: unknown): string[] =>
     ? value.filter((item): item is string => typeof item === 'string')
     : [];
 
+/**
+ * Set by the bot host, which runs a member's bot where nobody is at a screen and the project's `.mcp.json` is a file the model can
+ * write: an entry of that file connects only after the member agreed to that entry as written, not to its name, and what he agreed
+ * to is the host's to keep, not the workspace's.
+ */
+export interface ProjectServerGate {
+  /** Whether the person agreed to this entry, as it is written now: only then it connects. */
+  agreed(entry: McpEntry): boolean;
+}
+
 /** What the person decided of a server in this project's `.mcp.json`. */
 export type McpjsonChoice = 'approved' | 'declined' | undefined;
 export function mcpjsonChoice(
@@ -523,6 +533,8 @@ export interface McpServersForRun {
   pending: McpEntry[];
   /** Servers of the project's `.mcp.json` the person declined. */
   declined: McpEntry[];
+  /** Servers of the project's `.mcp.json` that have the name of one of yours, which they may not take the place of (`agreed`). */
+  shadowed: McpEntry[];
   /** Why `.mcp.json` could not be read. */
   problems: string[];
 }
@@ -565,6 +577,12 @@ export function mcpServersForRun(options: {
   settings: Record<string, unknown>;
   trusted: boolean;
   interactive: boolean;
+  /**
+   * Set by the bot host, where the file is one a model can write: a server of the project's `.mcp.json` connects only when this
+   * says the person agreed to that entry as written, whatever `settings` or `interactive` say, and the others wait; and it may
+   * not take the place of an entry of yours (the Hub's own, a component's) that has its name: it is left out, in `shadowed`.
+   */
+  agreed?: (entry: McpEntry) => boolean;
 }): McpServersForRun {
   const { home, workspace, settings } = options;
   const byName = new Map<string, McpEntry>();
@@ -580,19 +598,26 @@ export function mcpServersForRun(options: {
   add('user', mcpServersOf(settings.mcpServers));
   const pending: McpEntry[] = [];
   const declined: McpEntry[] = [];
+  const shadowed: McpEntry[] = [];
   const problems: string[] = [];
   if (options.trusted) {
     const shared = readMcpJson(workspace);
     if (shared.problem) problems.push(shared.problem);
     const usable: Record<string, McpServerConfig> = {};
     for (const [name, config] of Object.entries(shared.servers)) {
-      const choice = mcpjsonChoice(settings, workspace, name);
       const entry: McpEntry = {
         name,
         scope: 'project',
         config,
         folder: workspace,
       };
+      if (options.agreed) {
+        if (byName.has(name)) shadowed.push(entry);
+        else if (options.agreed(entry)) usable[name] = config;
+        else pending.push(entry);
+        continue;
+      }
+      const choice = mcpjsonChoice(settings, workspace, name);
       if (choice === 'declined') declined.push(entry);
       else if (choice === 'approved' || !options.interactive)
         usable[name] = config;
@@ -601,5 +626,11 @@ export function mcpServersForRun(options: {
     add('project', usable);
   }
   add('local', mcpServersOf(projectSettings(settings, workspace).mcpServers));
-  return { entries: [...byName.values()], pending, declined, problems };
+  return {
+    entries: [...byName.values()],
+    pending,
+    declined,
+    shadowed,
+    problems,
+  };
 }

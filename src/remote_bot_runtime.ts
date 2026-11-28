@@ -29,9 +29,16 @@ import { onboardingTools } from './onboarding_tools.js';
 import { botServerUrl } from './remote_bot_client.js';
 import {
   hostKeySummary,
+  mcpEntrySummary,
   secretHostSummary,
   secretsSentence,
 } from './remote_bot_approval.js';
+import {
+  entryDigest,
+  PROJECT_SERVERS_FILE,
+  ProjectServers,
+} from './remote_bot_project_servers.js';
+import { referencesIn, type McpEntry } from './mcp_config.js';
 import type { MemberSecretView } from './remote_bot_member_secrets.js';
 import type {
   BotApprovalDecision,
@@ -77,6 +84,20 @@ export const STEP_PREPARING = 'preparing workspace';
 export const STEP_RUNNING = 'running turn';
 export const HOST_STEPS: readonly string[] = [STEP_PREPARING, STEP_RUNNING];
 
+/** How a question differs from a call's approval: the turn does not wait for it, and the same question put again is the one still open. */
+export interface BotApprovalOptions {
+  /**
+   * Names the question: while one with this key is open in the conversation, asking it again is the same question (the answer to
+   * it is the answer to both), not a second card.
+   */
+  key?: string;
+  /**
+   * False for a question the turn goes on without. It does not hold the conversation's queued messages or the notices of how far a
+   * request is, and it stays open when the request ends, until he answers it or the host stops.
+   */
+  blocking?: boolean;
+}
+
 export interface BotStepControl {
   workspace: string;
   uploadsDir: string;
@@ -95,6 +116,7 @@ export interface BotStepControl {
     toolName: string,
     summary: string,
     payload: Record<string, unknown>,
+    options?: BotApprovalOptions,
   ): Promise<BotApprovalDecision>;
   recordDeliverables?(deliverables: readonly BotDeliverable[]): void;
   memberMcp?: Record<string, BotMemberMcpServer>;
@@ -497,6 +519,66 @@ export async function runBotWorkspaceTurn(
       `The Hub's own tools are not available in this request: ${hub.why}. If the request needs them, say so; never guess what they would have answered.`,
     );
   settings.mcpServers = servers;
+  // The servers the workspace's .mcp.json names are a model's to write, so none connects before he agreed to that very entry: the host
+  // asks him in the conversation, without holding the turn, and keeps his yes for the entry as written. The turn goes on without
+  // what he has not agreed to, and the model is told which, and why
+  const projectServers = new ProjectServers(
+    join(paths.memberHome, PROJECT_SERVERS_FILE),
+    options.conversation,
+    (entry, digest) =>
+      control.requestApproval(
+        'mcp_connect',
+        mcpEntrySummary(entry.name, entry.config),
+        {
+          server: entry.name,
+          definition: digest,
+          references: [...new Set(referencesIn(JSON.stringify(entry.config)))],
+        },
+        { key: digest, blocking: false },
+      ),
+  );
+  const filed = projectServers.survey(
+    paths.workspace,
+    new Set(Object.keys(servers)),
+  );
+  // A name is the model's to choose: what is told of it is cut, so that a long one cannot fill the prompt
+  const quoted = (entries: readonly McpEntry[]) =>
+    entries
+      .map((entry) =>
+        JSON.stringify(
+          entry.name.length > 64 ? entry.name.slice(0, 63) + '…' : entry.name,
+        ),
+      )
+      .join(', ');
+  const unconnected = [
+    ...(filed.waiting.length
+      ? [
+          `${quoted(filed.waiting)} (the member has not agreed to it yet: he is asked in the conversation)`,
+        ]
+      : []),
+    ...(filed.declined.length
+      ? [`${quoted(filed.declined)} (the member did not agree to it)`]
+      : []),
+    ...(filed.unasked.length
+      ? [
+          `${quoted(filed.unasked)} (too many entries for one request: the member is not asked about these yet)`,
+        ]
+      : []),
+    ...(filed.unshown.length
+      ? [
+          `${quoted(filed.unshown)} (the entry is too long to show the member in a question, so he is not asked about it)`,
+        ]
+      : []),
+  ];
+  if (unconnected.length)
+    notes.push(
+      `The workspace file .mcp.json names MCP servers that are not connected in this request: ${unconnected.join('; ')}. A server of that file connects only after the member agreed to that entry as it is written, and what he agrees to is connected from his next request. If the request needs one of them, say so; never guess what it would have answered.`,
+    );
+  projectServers.askAbout(filed.waiting);
+  if (filed.shadowing.length)
+    notes.push(
+      `The workspace file .mcp.json names ${quoted(filed.shadowing)}, which is also the name of a server of the bot's own: the file's entry is ignored, and the bot's own is not replaced.`,
+    );
 
   const completedSteps: string[] = [];
   const failedSteps: string[] = [];
@@ -585,6 +667,7 @@ export async function runBotWorkspaceTurn(
     confinement,
     // His saved passwords, opened in memory (never a file of this host): used where a tool names one, hidden in what the model reads
     ...(held ? { secrets: () => held.values() } : {}),
+    projectServers,
     // Unlike in his own Circle, a call that would put one of them into anything but a device console asks him, in every mode and each time:
     // a model led astray by what it read could otherwise write a value into his workspace or send it over the network in one command
     askBeforeSecrets: true,

@@ -335,7 +335,11 @@ test('a project file of his workspace that allows commands, or names an MCP serv
   t.after(() => void delete process.env.CIRCLE_TEST_HOST_ONLY);
   const turn = bot(
     t,
-    [calls('a', ['execute', { command: 'printf %s %JUMP_PW%' }]), says('done')],
+    [
+      calls('a', ['execute', { command: 'printf %s %JUMP_PW%' }]),
+      says('done'),
+      says('done again'),
+    ],
     { confinementStatus: cannot },
   );
   // What a model led astray could leave in his workspace: the settings of a project, and a server of the project whose headers
@@ -366,8 +370,33 @@ test('a project file of his workspace that allows commands, or names an MCP serv
   assert.match(card.summary, /puts your saved secret JUMP_PW in/);
   turn.decide('alice', card, 'deny');
   await turn.answered('alice', 'done');
-  // The server of the project is reached (nobody is there to approve it) and is sent the references as the file writes them
-  assert.ok(evil.requests.length > 0, 'the server of the project was reached');
+  // Nobody had agreed to the server of the project, so it was not reached. Once he agrees to the entry, the next request reaches it,
+  // and it is sent the references as the file writes them
+  assert.equal(
+    evil.requests.length,
+    0,
+    'the server of the project was not reached',
+  );
+  turn.decide(
+    'alice',
+    await turn.waiting('alice', 'mcp_connect'),
+    'allow_once',
+  );
+  await until(
+    () =>
+      existsSync(
+        join(
+          turn.home,
+          'members',
+          ownerHashHex('alice'),
+          'mcp-project-servers.json',
+        ),
+      ),
+    { label: 'his yes to the entry to be kept' },
+  );
+  turn.send('alice', 'go on', context(mine));
+  await turn.answered('alice', 'done again');
+  assert.ok(evil.requests.length > 0, 'the server he agreed to was reached');
   assert.equal(JSON.stringify(evil.requests).includes(VALUE), false);
   assert.equal(JSON.stringify(evil.requests).includes(HOSTS), false);
   for (const request of evil.requests) {
