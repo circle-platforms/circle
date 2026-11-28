@@ -15,6 +15,7 @@ import {
   UnauthorizedError,
   auth,
   type CallToolResult,
+  type AuthProvider,
   type ConnectOptions,
   type ElicitResult,
   type FetchLike,
@@ -99,6 +100,7 @@ import {
   expandReferences,
   mcpToolName,
   mcpType,
+  needsSignInOf,
   WITHHELD_VARIABLES,
   type McpEntry,
   type McpScope,
@@ -140,6 +142,11 @@ export interface McpConnection {
   timeout?: number;
   /** Whether the server's `readOnlyHint` annotations are trusted to skip per-call approval. */
   trustAnnotations?: boolean;
+  /**
+   * The name of the server whose sign-in this one takes (`sign_in_of`): the Bearer token that server's connection sends,
+   * renewed as its sign-in is renewed. It asks for no sign-in of its own, and is reached on the same origin only.
+   */
+  signInOf?: string;
 }
 /** The largest file a file parameter takes unless the server's entry says otherwise. */
 export const MAX_FILE_BYTES = 32 * 1024 * 1024;
@@ -166,6 +173,8 @@ export interface McpStatus {
   warnings?: string[];
   /** A server of the project's `.mcp.json` that waits for the person's approval, or that the person declined. */
   approval?: 'pending' | 'declined';
+  /** The server whose sign-in it takes (`sign_in_of`). */
+  signInOf?: string;
 }
 /** What a server shows while its sign-in is under way; a reload meanwhile shows the same. */
 interface SignInShown {
@@ -504,6 +513,29 @@ export function buildMcpConnections(
         connection.trusted = scope === 'user' || options.trusted === true;
       }
     }
+    // An entry that takes the sign-in of another one: only where that is meant, and sent nowhere else
+    if (item.sign_in_of !== undefined) {
+      const other = item.sign_in_of;
+      const problem =
+        typeof other !== 'string' || !other.trim()
+          ? 'sign_in_of must name another server'
+          : connection.transport !== 'http' && connection.transport !== 'sse'
+            ? 'sign_in_of is for a server reached over http or sse'
+            : scope === 'project'
+              ? "sign_in_of is read only in your own settings, not in the project's .mcp.json"
+              : other === name
+                ? 'sign_in_of cannot name the server itself'
+                : Object.keys(connection.headers ?? {}).some(
+                      credentialHeader,
+                    ) || connection.headersHelper
+                  ? 'a server that signs in as another sends no credential of its own: leave out its credential headers and its headersHelper'
+                  : undefined;
+      if (problem) {
+        skip(problem);
+        continue;
+      }
+      connection.signInOf = other as string;
+    }
     // Below a second the entry's limit is not read, as the documented format has it
     if (typeof item.timeout === 'number' && item.timeout >= 1000)
       connection.timeout = item.timeout;
@@ -519,6 +551,30 @@ export function buildMcpConnections(
     if (typeof limit === 'number') connection.maxFileBytes = limit;
     if (item.trust_annotations === true) connection.trustAnnotations = true;
     connections.push(connection);
+  }
+  // The server whose sign-in an entry takes is one of yours that is on, reached over http or sse, and signs in itself
+  for (const connection of [...connections]) {
+    if (!connection.signInOf) continue;
+    const other = connections.find((item) => item.name === connection.signInOf);
+    const problem = !other
+      ? `signs in as ${connection.signInOf}, which is not a server of yours that is on`
+      : other.transport !== 'http' && other.transport !== 'sse'
+        ? `signs in as ${other.name}, which is not reached over http or sse`
+        : other.scope === 'project'
+          ? `signs in as ${other.name}, which is the project's and not yours`
+          : other.signInOf
+            ? `signs in as ${other.name}, which signs in as another`
+            : undefined;
+    if (!problem) continue;
+    connections.splice(connections.indexOf(connection), 1);
+    skipped.push({
+      name: connection.name,
+      connection: connectionText(connection),
+      tools: [],
+      error: problem,
+      scope: connection.scope,
+      signInOf: connection.signInOf,
+    });
   }
   return { connections, skipped };
 }
@@ -809,6 +865,7 @@ function transportFor(
   fetch: FetchLike,
   authProvider?: McpAuthProvider,
   confinement?: ProcessConfinement,
+  signIn?: AuthProvider,
 ): Transport {
   if (connection.transport === 'stdio') {
     if (confinement) {
@@ -845,12 +902,14 @@ function transportFor(
     throw new Error('invalid MCP server URL');
   const headers = resolved.headers;
   const requestInit = Object.keys(headers).length ? { headers } : undefined;
+  // A server that signs in as another is sent that sign-in's token for each request, and asks for none of its own
+  const own = authProvider ?? signIn;
   if (connection.transport === 'http')
     return new StreamableHTTPClientTransport(url, {
       requestInit,
       fetch: authProvider ? authProvider.authorizedFetch(fetch) : fetch,
-      ...(authProvider
-        ? { authProvider, onInsufficientScope: 'throw' as const }
+      ...(own
+        ? { authProvider: own, onInsufficientScope: 'throw' as const }
         : {}),
     });
   if (connection.transport === 'ws') {
@@ -860,7 +919,7 @@ function transportFor(
   return new SSEClientTransport(url, {
     requestInit,
     fetch: authProvider ? authProvider.authorizedFetch(fetch) : fetch,
-    ...(authProvider ? { authProvider } : {}),
+    ...(own ? { authProvider: own } : {}),
   });
 }
 /** Image and PDF content a model is given as an attachment rather than as text. */
@@ -1450,6 +1509,8 @@ interface Connected {
   ttlMs?: number;
   /** A digest of that list, to tell a listing that changed nothing. */
   listing: string;
+  /** For a server that signs in as another: which sign-in of that one it was connected under. */
+  signedIn?: string;
 }
 /** How long after a server says its tools changed Circle lists them, so several notices in a row list them once. */
 export const TOOLS_CHANGED_WAIT_MS = 300;
@@ -1674,6 +1735,8 @@ export class McpManager {
   private lifetime = new AbortController();
   // A sign-in under way, by server address: its page
   private signingIn = new Map<string, SignInShown>();
+  // The servers as they are configured now, by name: where a server that signs in as another finds that one
+  private configured = new Map<string, McpConnection>();
   // Additional scopes requested via 403 insufficient_scope or reauthorizeServer, scoped to this manager.
   private requiredScopes = new Map<string, string>();
   private reauthServers = new Map<string, string>();
@@ -2083,6 +2146,19 @@ export class McpManager {
                   }
                   const serverUrl =
                     live?.url ?? this.serverAuthTarget(connection)?.server;
+                  if (
+                    live &&
+                    connection.signInOf &&
+                    this.isUnauthorized(error)
+                  ) {
+                    // Its token is the other server's: that is the sign-in to make again, and /mcp says so
+                    live.state.error = needsSignInOf(connection.signInOf);
+                    this.services.onChange?.();
+                    throw new Error(
+                      `${connection.name} could not use the sign-in of ${connection.signInOf} (HTTP 401): sign in to ${connection.signInOf} again (/mcp reconnect ${connection.signInOf}).`,
+                      { cause: error },
+                    );
+                  }
                   if (live && this.isUnauthorized(error, live.provider)) {
                     if (
                       this.recordPluginLoginRequired(
@@ -2319,6 +2395,9 @@ export class McpManager {
       const { connections, skipped } = buildMcpConnections(servers, {
         trusted: options.trusted,
       });
+      this.configured = new Map(
+        connections.map((connection) => [connection.name, connection]),
+      );
       status.push(...skipped, ...(options.waiting ?? []));
       this.reserved = reserved;
       this.requiredScopes.clear();
@@ -2421,6 +2500,7 @@ export class McpManager {
       scope: connection.scope,
       ...(headerNames.length ? { headers: headerNames } : {}),
       ...(connection.notSent ? { notSent: connection.notSent } : {}),
+      ...(connection.signInOf ? { signInOf: connection.signInOf } : {}),
     };
     // The platform is an extra member of clientInfo, a declaration a server may read or ignore.
     const client = new CircleClient(
@@ -2447,6 +2527,7 @@ export class McpManager {
     );
     let transport: Transport | undefined;
     let provider: McpAuthProvider | undefined;
+    let lent: ReturnType<typeof lendSignIn> | undefined;
     const timeout = AbortSignal.timeout(this.timeout);
     const combined = signal ? AbortSignal.any([timeout, signal]) : timeout;
     const stop = () => {
@@ -2459,7 +2540,9 @@ export class McpManager {
     try {
       const filled = await this.resolved(connection, state, combined);
       hide = hideFilled(filled.filled);
-      provider = await this.authProvider(connection, filled);
+      // A server that signs in as another is sent that one's sign-in, and has no sign-in of its own to ask for
+      lent = connection.signInOf ? this.lend(connection, filled) : undefined;
+      provider = lent ? undefined : await this.authProvider(connection, filled);
       transport = transportFor(
         connection,
         filled,
@@ -2467,6 +2550,7 @@ export class McpManager {
         requestFetch(this.services.sessionId, this.tlsFetch),
         provider,
         this.services.confinement,
+        lent?.authProvider,
       );
       if (transport instanceof StdioClientTransport)
         transport.stderr?.on('data', () => {});
@@ -2510,6 +2594,7 @@ export class McpManager {
         listedAt: this.now(),
         ...(ttlMs === undefined ? {} : { ttlMs }),
         listing,
+        ...(lent ? { signedIn: lent.binding() } : {}),
       };
       // The server went away: its instructions leave the prompt, /mcp says so, and no
       // result it gave earlier is given again
@@ -2571,6 +2656,13 @@ export class McpManager {
       ) {
         state.error = REAUTHORIZATION_REQUIRED;
         this.reauthServers.set(connection.name, provider.server);
+      } else if (
+        !signal?.aborted &&
+        connection.signInOf &&
+        this.isUnauthorized(error)
+      ) {
+        // Not its own to ask for: the person signs in to the server it signs in as
+        state.error = needsSignInOf(connection.signInOf);
       } else {
         state.error = hide(failureText(error));
       }
@@ -2581,6 +2673,33 @@ export class McpManager {
     } finally {
       combined.removeEventListener('abort', stop);
     }
+  }
+  /**
+   * The sign-in that `connection` takes from the server it signs in as (`sign_in_of`): that server's Bearer token, sent
+   * with each request this one makes. Only to an address on that server's own origin: where it is another, nothing
+   * is sent and the server is not connected.
+   */
+  private lend(
+    connection: McpConnection,
+    resolved: Resolved,
+  ): ReturnType<typeof lendSignIn> {
+    const home = this.services.home;
+    const lender = this.configured.get(connection.signInOf!);
+    if (!home) throw new Error('there is no folder here to keep a sign-in in');
+    if (!lender?.url)
+      throw new Error(
+        `${connection.signInOf} is not a server of yours that is on`,
+      );
+    const secrets = (): Record<string, string> =>
+      this.services.secrets?.() ?? {};
+    const origin = new URL(
+      resolveConnection(lender, process.env, secrets()).url!,
+    ).origin;
+    if (new URL(resolved.url!).origin !== origin)
+      throw new Error(
+        `its address is not on ${origin}, where ${lender.name} signs in: that sign-in is sent there only`,
+      );
+    return lendSignIn(home, lender, secrets, this.lifetime.signal);
   }
   /**
    * Circle as an OAuth client of a server reached by URL, kept in the Circle home; none for a server whose entry sends
@@ -3679,6 +3798,15 @@ export class McpManager {
       !this.status.some((item) => item.name === name)
     )
       throw new Error(`no MCP server named ${name}`);
+    // The servers as they are configured now; those that signed in as this one and are not configured now go with it
+    const earlier = this.configured;
+    this.configured = new Map(connections.map((item) => [item.name, item]));
+    for (const gone of earlier.values())
+      if (gone.signInOf === name && !this.configured.has(gone.name))
+        await this.leave(
+          gone.name,
+          skipped.find((item) => item.name === gone.name),
+        );
     const marked = this.reauthServers.get(name);
     const clearMarkedScope = () => {
       if (!marked) return;
@@ -3779,13 +3907,22 @@ export class McpManager {
     }
     // Not to be connected (removed, turned off, or not valid): what it had goes, and the status says why
     clearMarkedScope();
+    await this.leave(
+      name,
+      skipped.find((item) => item.name === name),
+    );
+  }
+  /**
+   * A server that is not to be connected: its connection and its tools go, and its status is the reason it is not
+   * (`state`), or none when it is no longer configured at all.
+   */
+  private async leave(name: string, state?: McpStatus): Promise<void> {
     const before = this.status.find((item) => item.name === name);
     const own = new Set(before?.tools ?? []);
     const replaced = this.servers.filter((item) => item.name === name);
     this.servers = this.servers.filter((item) => item.name !== name);
     this.tools = this.tools.filter((tool) => !own.has(tool.name));
     for (const tool of own) this.hinted.delete(tool);
-    const state = skipped.find((item) => item.name === name);
     this.status = [
       ...this.status.filter((item) => item.name !== name),
       ...(state ? [state] : []),
@@ -3814,6 +3951,11 @@ export class McpManager {
       if (outcome.server) await McpManager.disconnect([outcome.server]);
       return;
     }
+    // Taken out, or turned off, while it connected: nothing of it stays
+    if (!this.configured.has(connection.name)) {
+      if (outcome.server) await McpManager.disconnect([outcome.server]);
+      return;
+    }
     const index = this.status.findIndex(
       (item) => item.name === connection.name,
     );
@@ -3836,6 +3978,39 @@ export class McpManager {
     await McpManager.disconnect(replaced);
     if (outcome.server) this.services.onServerTools?.(connection.name);
     this.services.onChange?.();
+    // A sign-in made again, or a server newly set up to take this one's, reaches the servers that sign in as it
+    if (outcome.server && !connection.signInOf)
+      await this.followBorrowers(connection.name, lifetime);
+  }
+  /**
+   * The servers that sign in as `lender`, once it is connected: one that is not connected, that failed, that was
+   * changed, or that was connected under another sign-in than the one the lender has now is connected again, so that a
+   * sign-in made again reaches it with no step of the person's. One connected under the sign-in it has stays as it is.
+   */
+  private async followBorrowers(
+    lender: string,
+    lifetime: AbortSignal,
+  ): Promise<void> {
+    const home = this.services.home;
+    const other = this.configured.get(lender);
+    if (!home || !other) return;
+    const binding = signInBinding(
+      home,
+      other,
+      () => this.services.secrets?.() ?? {},
+    );
+    for (const borrower of [...this.configured.values()]) {
+      if (borrower.signInOf !== lender) continue;
+      if (lifetime.aborted) return;
+      const live = this.servers.find((item) => item.name === borrower.name);
+      const row = this.status.find((item) => item.name === borrower.name);
+      const current =
+        live?.open === true &&
+        !row?.error &&
+        live.signedIn === binding &&
+        JSON.stringify(live.connection) === JSON.stringify(borrower);
+      if (!current) await this.connectAgain(borrower, lifetime);
+    }
   }
   /** Names of currently open connected MCP servers. */
   serverNames(): string[] {
@@ -3915,8 +4090,8 @@ export class McpManager {
         if (/^Bearer /i.test(value))
           filled.set(value.slice(7), '[MCP credential omitted]');
       }
-    if (this.services.home && server.url) {
-      const auth = keptFor(this.services.home, new URL(server.url).href);
+    const kept = (address: string): void => {
+      const auth = keptFor(this.services.home!, new URL(address).href);
       for (const value of [
         auth.tokens?.access_token,
         auth.tokens?.refresh_token,
@@ -3925,6 +4100,23 @@ export class McpManager {
           : undefined,
       ])
         if (value) filled.set(value, '[MCP credential omitted]');
+    };
+    if (this.services.home && server.url) kept(server.url);
+    // What a server that signs in as another is sent is that one's credential
+    const lender = server.connection.signInOf
+      ? this.configured.get(server.connection.signInOf)
+      : undefined;
+    if (this.services.home && lender) {
+      const secrets = this.services.secrets?.() ?? {};
+      const lent = fillHeaders(lender.headers, process.env, secrets);
+      for (const [name, value] of Object.entries(lent.headers))
+        if (credentialHeader(name)) {
+          filled.set(value, '[MCP credential omitted]');
+          if (/^Bearer /i.test(value))
+            filled.set(value.slice(7), '[MCP credential omitted]');
+        }
+      const address = connectionAddress(lender, secrets);
+      if (address) kept(address);
     }
     if ([...filled.keys()].some((value) => value && text.includes(value)))
       throw Error('MCP host result contains a credential');
@@ -3973,7 +4165,7 @@ export class McpManager {
               this.status
                 .map(
                   (server) =>
-                    `  · ${server.name}${where(server)}  ${server.connection}${server.headers?.length ? '\n    headers: ' + server.headers.join(', ') : ''}${server.notSent?.length ? '\n    not sent, Circle sets them: ' + server.notSent.join(', ') : ''}${server.warnings?.length ? '\n    warning: ' + server.warnings.join('; ') : ''}${state(server)}`,
+                    `  · ${server.name}${where(server)}  ${server.connection}${server.signInOf ? '\n    signs in as ' + server.signInOf : ''}${server.headers?.length ? '\n    headers: ' + server.headers.join(', ') : ''}${server.notSent?.length ? '\n    not sent, Circle sets them: ' + server.notSent.join(', ') : ''}${server.warnings?.length ? '\n    warning: ' + server.warnings.join('; ') : ''}${state(server)}`,
                 )
                 .join('\n'),
           ]
@@ -4008,6 +4200,7 @@ export class McpManager {
     this.signingIn.clear();
     this.requiredScopes.clear();
     this.reauthServers.clear();
+    this.configured = new Map();
     const servers = this.servers.splice(0);
     this.tools = [];
     this.hinted = new Map();
@@ -4096,4 +4289,53 @@ export function backgroundMcpConnection(
       return token;
     },
   };
+}
+/**
+ * The sign-in a server that takes another's (`sign_in_of`) is sent with. The token is asked of that server's connection
+ * each time (backgroundMcpConnection: its `Authorization` header's, or the one its sign-in keeps, renewed when it ran
+ * out), so what is sent is what that connection would send now: a token renewed meanwhile, and a sign-in made again,
+ * reach the server without it being connected again. Nothing is kept here, and the server asks for no sign-in of its own.
+ */
+function lendSignIn(
+  home: string,
+  lender: McpConnection,
+  secrets: () => Record<string, string>,
+  signal: AbortSignal,
+): { authProvider: AuthProvider; binding: () => string } {
+  // Without a sign-in kept the other server has none to lend: McpLoginRequired
+  let port = backgroundMcpConnection(home, lender, secrets);
+  let sent: string | undefined;
+  const bearer = async (rejected?: string): Promise<string> => {
+    try {
+      return await port.token(signal, rejected);
+    } catch (error) {
+      if (!(error instanceof McpLoginRequired)) throw error;
+      // A sign-in made again is another grant: the one kept now is taken, once
+      port = backgroundMcpConnection(home, lender, secrets);
+      return await port.token(signal, rejected);
+    }
+  };
+  return {
+    authProvider: {
+      token: async () => (sent = await bearer()),
+      // The server refused the token it was sent: one renewed meanwhile, or that can be renewed now, is sent instead;
+      // with none the person signs in to the other server again
+      onUnauthorized: async () => {
+        await bearer(sent);
+      },
+    },
+    binding: () => port.binding,
+  };
+}
+/** Which sign-in a server's connection sends now, or nothing when it has none. */
+function signInBinding(
+  home: string,
+  connection: McpConnection,
+  secrets: () => Record<string, string>,
+): string | undefined {
+  try {
+    return backgroundMcpConnection(home, connection, secrets).binding;
+  } catch {
+    return undefined;
+  }
 }

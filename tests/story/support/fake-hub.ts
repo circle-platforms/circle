@@ -203,6 +203,12 @@ export interface FakeHub {
   sentCredentialsOrCalls(since?: number): HubRequest[];
   /** The lowest Circle the Hub's discovery document says it needs (min_circle_version); none when unset. */
   minCircleVersion: string | undefined;
+  /**
+   * The components its discovery document lists (`components`), as the Hub's does; none while this is empty, and the
+   * document has no such member then. Change it to change what the Hub lists. Only the document lists them: the stand-in
+   * does not serve a component's endpoint.
+   */
+  components: FakeHubComponent[];
   /** The accounts that can sign in, by user name. */
   accounts: Map<string, HubAccount>;
   addAccount(
@@ -223,6 +229,13 @@ export interface FakeHub {
   }): void;
 }
 
+/** A component the discovery document lists: the address of its MCP endpoint is the Hub's own unless a test gives another. */
+export interface FakeHubComponent {
+  id: string;
+  title: string;
+  endpoint?: string;
+}
+
 export interface FakeHubOptions {
   /** Give the Hub the bot's side too: the member's chat operations, his file area, the credential the bot host acts with. */
   bot?: FakeHubBotOptions;
@@ -232,6 +245,8 @@ export interface FakeHubOptions {
   packs?: PublishedPack[];
   /** The lowest Circle the Hub needs, as its discovery document says (MAJOR.MINOR.PATCH). */
   minCircleVersion?: string;
+  /** Components its discovery document lists from the start; absent, it lists none, as before. */
+  components?: FakeHubComponent[];
   /** Answer 429 to the tries at signing in from this many tries on. */
   rateLimitLoginsAfter?: number;
 }
@@ -276,6 +291,7 @@ export async function fakeHub(
         );
     },
     minCircleVersion: options.minCircleVersion,
+    components: [...(options.components ?? [])],
     accounts: new Map(),
     addAccount(username, password, extraOptions = {}) {
       hub.accounts.set(username, {
@@ -375,6 +391,17 @@ export async function fakeHub(
         local_tools: { base_url: hub.origin + '/local-tools' },
         ...(hub.minCircleVersion
           ? { min_circle_version: hub.minCircleVersion }
+          : {}),
+        ...(hub.components.length
+          ? {
+              components: hub.components.map((component) => ({
+                id: component.id,
+                title: component.title,
+                endpoint:
+                  component.endpoint ??
+                  `${hub.origin}/components/${component.id}/mcp`,
+              })),
+            }
           : {}),
         mcp: { endpoint: hub.origin + '/mcp', capabilities: {} },
       });

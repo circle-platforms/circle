@@ -161,6 +161,8 @@ export interface ExtensionServices {
   githubConnection?: GitHubConnectionBackend;
   /** Saves an MCP server entry and connects that server alone again; without it saveMcpServer fails. */
   saveMcpServer?: ExtensionHostOptions['saveMcpServer'];
+  /** Changes MCP server entries in one step and connects again what changed; without it changeMcpServers fails. */
+  changeMcpServers?: ExtensionHostOptions['changeMcpServers'];
   clientVersion?: string;
   reportVersionRequirement?: ExtensionHostOptions['reportVersionRequirement'];
   mcpServerUrl?: (name: string) => string | undefined;
@@ -333,6 +335,24 @@ export class ExtensionAPI {
           }
         : structuredClone(entry);
     return save(name, resolvedEntry);
+  }
+  /**
+   * Changes your settings.json's `mcpServers` in one step, as `change` says: it gets the settings and may add, replace or
+   * take out servers in `settings.mcpServers`. Each server it added or replaced is connected again and each it took out
+   * is closed, as `saveMcpServer` does for one; the other servers are left as they are, and when it changes no server
+   * nothing is saved or reconnected. `change` is first asked on a copy of the settings, so it may run twice and should look
+   * at the settings it is given only. Resolves to where each server it added or replaced stands. Between turns, as from a
+   * command.
+   */
+  async changeMcpServers(
+    change: (settings: CircleSettings) => void,
+  ): Promise<McpServerState[]> {
+    const apply = this.services?.changeMcpServers;
+    if (!apply)
+      throw new ExtensionError('this interface cannot change MCP servers');
+    if (typeof change !== 'function')
+      throw new ExtensionError('changeMcpServers takes a function');
+    return apply(change);
   }
   async reportVersionRequirement(req: CircleVersionRequirement): Promise<void> {
     await this.services?.reportVersionRequirement?.(req);
@@ -683,6 +703,10 @@ export interface ExtensionHostOptions {
       | Record<string, unknown>
       | ((settings: CircleSettings) => Record<string, unknown>),
   ) => Promise<McpServerState>;
+  /** Changes the MCP server entries in settings.json in one step and connects again what changed. */
+  changeMcpServers?: (
+    change: (settings: CircleSettings) => void,
+  ) => Promise<McpServerState[]>;
   clientVersion?: string;
   reportVersionRequirement?: (
     req: CircleVersionRequirement,
@@ -881,6 +905,7 @@ export class ExtensionHost {
           openUrl: this.options.openUrl,
           onTools: this.options.onTools,
           saveMcpServer: this.options.saveMcpServer,
+          changeMcpServers: this.options.changeMcpServers,
           clientVersion: this.options.clientVersion,
           reportVersionRequirement: this.options.reportVersionRequirement,
           mcpServerUrl: this.options.mcpServerUrl,

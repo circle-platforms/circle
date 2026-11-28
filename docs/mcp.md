@@ -51,6 +51,7 @@ A server reached over the network:
 | `max_file_bytes` | Only Circle reads it: the largest file a [file parameter](#files-a-tool-takes) of the server's tools sends, in bytes: 33554432 (32 MiB) unless set. A value that is not a whole number of bytes, 1 or more, stops that server, and `/mcp` says why. |
 | `placeholders` | Only Circle reads it, and only in your own `mcpServers`: names under which an entry reached over HTTP gives tool calls its address and token as `%NAME%` placeholders: `url` names a plain variable holding the endpoint, `token` a secret holding the Bearer token its connection sends (its `Authorization` header's, or else the one its sign-in keeps), such as `{ "url": "DOCS_URL", "token": "DOCS_TOKEN" }`. A kept token with an expiry is given only until it expires: the placeholder does not refresh it, the connection does when it next reaches the server (one of its tools, or `/mcp reconnect`), and until then the name stays as written. See [Secrets by name](security.md#secrets-by-name). |
 | `trust_annotations` | Only Circle reads it (default `false`): when `true` for a trusted server, tools whose MCP `annotations` declare `readOnlyHint: true` and not `destructiveHint: true` (and without `circle/requiresUserInteraction` or local file uploads) are treated as read-only so `manual` and `accept-edits` skip per-call approval; deny/ask rules still apply. Untrusted servers' annotations are ignored. |
+| `sign_in_of` | Only Circle reads it, and only in your own `mcpServers` (not in a project's `.mcp.json`): the name of another server of yours, reached over `http` or `sse`, whose sign-in this one takes. Circle sends this server the Bearer token that other server's connection sends (its `Authorization` header's, or else the one its sign-in keeps), read again for each request, so a token renewed meanwhile and a sign-in made again are the ones sent; the server asks for no sign-in of its own and keeps none. Its `url` must be on the same origin as the other server's: where it is not, nothing is sent and it is not connected, and a redirect to another origin is not followed. It sends no credential header and no `headersHelper` of its own, and the server it signs in as signs in by itself. See [Signing in as another server](#signing-in-as-another-server). |
 
 An entry of a `type` Circle does not know, or `"type": "sdk"`, is listed by `/mcp` with the reason and not connected.
 
@@ -112,6 +113,23 @@ A server whose authorization server offers the device code (RFC 8628: a `device_
 The registration and the tokens are kept per server in `mcp-auth.json` in Circle's home, readable by you only, so the next start connects without a sign-in. A server that stops taking its token on connection is signed in to again at that connection; when a resource request or connection receives `403` with `WWW-Authenticate: Bearer error="insufficient_scope"`, `/mcp` marks the server `re-authorization required` in memory while keeping the stored tokens and any live connection so concurrent calls finish and callers receive the error. Running `/mcp reconnect <name>` (or clicking **reconnect** on the desktop's MCP page) starts one sign-in asking for the additional scope and replaces the stored tokens only when that sign-in succeeds; when that sign-in ends, whether it succeeds or fails, the remembered scope is cleared, and starting Circle again leaves none in `mcp-auth.json`, so later sign-ins and reconnects behave normally unless the server answers `403` again. An entry whose `headers` send a credential, such as `Authorization` or a header whose name looks secret, is never signed in to: its header is used as written.
 
 The MCP library checks the browser sign-in on Circle's behalf: a code the browser brings back with an `iss` that is not the issuer of the server's sign-in service is not exchanged (RFC 9207), nor is one without `iss` from a service that says it sends one, and tokens are asked for only over `https`, or at `localhost`, `127.0.0.1` or `::1`, so a browser sign-in to a service on plain `http` elsewhere, such as another machine on your network, fails. A redirect of a request the library makes, to a server or to its sign-in service, is followed only within the same origin; any other fails that request. The device code sign-in makes its requests itself and follows no redirect.
+
+### Signing in as another server
+
+Several servers of one origin can share one sign-in, as the components a Hub hosts share the Hub's (see [the Hub extension](extensions.md#an-interface-in-the-desktop-application)). Give each of them `sign_in_of` with the name of the server that signs in:
+
+```json
+"mcpServers": {
+  "Hub": { "type": "http", "url": "https://hub.example.com/mcp" },
+  "Hub-environments": {
+    "type": "http",
+    "url": "https://hub.example.com/components/environments/mcp",
+    "sign_in_of": "Hub"
+  }
+}
+```
+
+The second sends the token the first sends, whichever way it was signed in (the browser, a device code, a user name and a password, or an `Authorization` header), and has no sign-in, no registration and no tokens of its own in `mcp-auth.json`. When the first renews its token, or you sign in to it again, the second has the new one with the next request; when you sign out of the first, the second has no token to send. Connecting the first again (a reload, `/mcp reconnect Hub`, or a sign-in that just finished) connects the servers that sign in as it as well, those that are not connected, that failed, were changed, or were connected under another sign-in. One that is connected under the sign-in it has is left as it is, and one that you turned off with `"enabled": false` stays off. A server whose `sign_in_of` names a server that is not there, is off, or signs in as another is not connected, and `/mcp` says why. When the token is refused and cannot be renewed, `/mcp` says `needs the sign-in of Hub` and a call says to sign in to Hub again; the second server never starts a sign-in itself.
 
 ## What you get
 

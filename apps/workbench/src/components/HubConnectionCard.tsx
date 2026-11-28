@@ -41,6 +41,15 @@ export function connectionChip(row: McpServer | undefined): {
   }
 }
 
+/** What the core said of the components the Hub listed and it left out (hub-connect, hub-login): one line each. */
+function leftOutOf(reply: unknown): string[] {
+  const lines = (reply as { componentsLeftOut?: unknown } | undefined)
+    ?.componentsLeftOut;
+  return Array.isArray(lines)
+    ? lines.filter((line): line is string => typeof line === 'string')
+    : [];
+}
+
 /** The Hub's address as a person reads it: the origin of its MCP endpoint. */
 function hubAddress(url: string): string {
   try {
@@ -68,6 +77,8 @@ export function HubConnectionCard({
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [mustChangeNotice, setMustChangeNotice] = useState('');
+  // The components the Hub listed that were left out, told once after connecting
+  const [leftOut, setLeftOut] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [pendingCert, setPendingCert] = useState<{
@@ -96,6 +107,9 @@ export function HubConnectionCard({
   useEffect(() => {
     if (row?.status === 'connected') setMustChangeNotice('');
   }, [row?.status]);
+  useEffect(() => {
+    if (!present) setLeftOut([]);
+  }, [present]);
   const chip = connectionChip(row);
   async function run(kind: string, payload: Record<string, unknown> = {}) {
     setBusy(true);
@@ -127,11 +141,15 @@ export function HubConnectionCard({
     event.preventDefault();
     setPendingCert(null);
     setMustChangeNotice('');
+    setLeftOut([]);
     const user = username.trim();
     const pass = password;
     if (!user && !pass) {
       const result = await run('hub-connect', { address });
-      if (result.ok) setAddress('');
+      if (result.ok) {
+        setAddress('');
+        setLeftOut(leftOutOf(result.reply));
+      }
       return;
     }
     if (!user || !pass) {
@@ -153,6 +171,7 @@ export function HubConnectionCard({
       setUsername('');
       const data = result.reply as
         { mustChangePassword?: boolean; message?: string } | undefined;
+      setLeftOut(leftOutOf(result.reply));
       if (data?.mustChangePassword) {
         setMustChangeNotice(
           data.message
@@ -187,8 +206,11 @@ export function HubConnectionCard({
         reload: false,
       });
       setPendingCert(null);
-      await runtime.request('hub-connect', { address: targetAddress });
+      const reply = await runtime.request('hub-connect', {
+        address: targetAddress,
+      });
       setAddress('');
+      setLeftOut(leftOutOf(reply));
     } catch (reason) {
       const retryCert =
         reason && typeof reason === 'object' && 'certificate' in reason
@@ -300,6 +322,11 @@ export function HubConnectionCard({
         {mustChangeNotice && (
           <p className="hub-status" role="note">
             {mustChangeNotice}
+          </p>
+        )}
+        {leftOut.length > 0 && (
+          <p className="hub-status" role="note">
+            {t('Hub components left out: {list}', { list: leftOut.join('; ') })}
           </p>
         )}
         {available && signIn && (

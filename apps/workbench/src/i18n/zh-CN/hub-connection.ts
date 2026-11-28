@@ -18,6 +18,7 @@ export const hubConnection: Record<string, string> = {
     '填写 Hub 的 IP 地址。Circle 随后打开 Hub 的网页，在网页上用 Hub 的用户名和密码登录。',
   'hub IP address': 'Hub 的 IP 地址',
   'Hub at {address}': 'Hub：{address}',
+  'Hub components left out: {list}': 'Hub 列出但没有采用的组件：{list}',
   '{n} tool available': '{n} 个工具可用',
   '{n} tools available': '{n} 个工具可用',
   'waiting for sign-in': '等待登录中',
