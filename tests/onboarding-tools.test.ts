@@ -13,6 +13,7 @@ import {
 } from '../src/onboarding_tools.js';
 import { saveSecret } from '../src/secrets.js';
 import { defaultSettings, saveSettings, trustFolder } from '../src/settings.js';
+import { TrustedHostKeys } from '../src/terminal/hostkeys.js';
 import { saveProfiles } from '../src/terminal/profiles.js';
 import type { TerminalPort } from '../src/terminal/tools.js';
 import { ScriptedModel } from '../src/testing.js';
@@ -250,6 +251,9 @@ test('onboardingTools wire env_precheck, env_residual_cleanup, foreign_activity_
   const joined = app.state.notices.join('\n');
   assert.match(joined, /环境预检查（bed-wired）/);
   assert.match(joined, /192\.0\.2\.50:22/);
+  // The person's own form follows the same rules: nobody trusted the jump host's key, and it lists that and says nothing else
+  assert.match(joined, /\[严重问题 \| jump-host\].*缺少：主机密钥指纹确认。/);
+  assert.doesNotMatch(joined, /\[未知/);
 });
 
 // ---- what Circle does with the consoles: the scan, the record of how far onboarding got, the clearing --------------------------
@@ -332,14 +336,16 @@ function jumpHost(
     respond: (line) =>
       line.startsWith('ps ')
         ? processes
-        : line === 'who'
-          ? ['operator pts/0 2026-11-28 10:00 (192.0.2.5)']
+        : line === 'who' || line === 'who am i'
+          ? [OWN_LOGIN]
           : undefined,
     ...extra,
   });
 }
 
-const OWN = '  310 operator sshd sshd: operator';
+// The login the console itself made, as the jump host lists it and as the console names it when asked
+const OWN_LOGIN = 'operator pts/0 2026-11-28 10:00 (192.0.2.5)';
+const OWN = '  310 operator sshd sshd: operator@pts/0';
 const OTHERS = '4242 someone-else test-runner test-runner --suite nightly';
 
 test("foreign_activity_scan reads the whole listing through this conversation's console, not the last twenty lines of it", async (t) => {
@@ -354,19 +360,31 @@ test("foreign_activity_scan reads the whole listing through this conversation's 
   const answer = await json('foreign_activity_scan', {
     endpoint: JUMP,
     terminal_session: 't1',
-    ignore_users: ['operator'],
   });
   assert.equal(answer.report.looked, true);
+  // The whole listing is told, the other system's program near its top and the forty lines under it, and only the login the
+  // console itself made is left out of what counts
+  assert.equal(answer.report.activities.length, 41);
   assert.deepEqual(
-    answer.report.activities.map((one: { user: string }) => one.user),
+    answer.report.activities
+      .filter((one: { user: string }) => one.user !== 'operator')
+      .map((one: { user: string }) => one.user),
     ['someone-else'],
+  );
+  assert.deepEqual(
+    answer.report.own.map((one: { kind: string }) => one.kind),
+    ['session'],
   );
   assert.equal(answer.gate.proceed, false);
   assert.equal(answer.gate.requires_confirmation, true);
   // Every request names the conversation, and the console only in its arguments
   assert.ok(consoles.requests.every((one) => one.conversation === 's1'));
   assert.ok(consoles.requests.every((one) => one.args.session === 't1'));
-  assert.deepEqual(consoles.typed, ['ps -eo pid=,user=,comm=,args=', 'who']);
+  assert.deepEqual(consoles.typed, [
+    'ps -eo pid=,user=,comm=,args=',
+    'who',
+    'who am i',
+  ]);
   // It stopped for him: the step is not done and nobody agreed
   const record = loadOnboardingCheckpoint(JUMP, home);
   assert.deepEqual(record?.completed_steps, []);
@@ -380,7 +398,6 @@ test('foreign_activity_scan: a read that found nobody completes the step and rec
   const none = await clean.json('foreign_activity_scan', {
     endpoint: JUMP,
     terminal_session: 't1',
-    ignore_users: ['operator'],
   });
   assert.equal(none.report.looked, true);
   assert.equal(none.report.detected, false);
@@ -394,11 +411,7 @@ test('foreign_activity_scan: a read that found nobody completes the step and rec
   // recorded; the same call without it stops
   const busy = setup(t);
   jumpHost(busy.consoles, [OWN, OTHERS]);
-  const args = {
-    endpoint: JUMP,
-    terminal_session: 't1',
-    ignore_users: ['operator'],
-  };
+  const args = { endpoint: JUMP, terminal_session: 't1' };
   assert.equal(
     (await busy.json('foreign_activity_scan', args)).gate.proceed,
     false,
@@ -572,7 +585,6 @@ test("onboarding_checkpoint: the scan step and the person's agreement are record
   await json('foreign_activity_scan', {
     endpoint: JUMP,
     terminal_session: 't1',
-    ignore_users: ['operator'],
   });
   const loaded = await json('onboarding_checkpoint', {
     action: 'load',
@@ -1080,7 +1092,11 @@ test('/terminals foreign reads through the console of this conversation that sit
     consoles.requests.every((one) => one.conversation === conversation),
   );
   assert.ok(consoles.requests.every((one) => one.args.session === 't2'));
-  assert.deepEqual(consoles.typed, ['ps -eo pid=,user=,comm=,args=', 'who']);
+  assert.deepEqual(consoles.typed, [
+    'ps -eo pid=,user=,comm=,args=',
+    'who',
+    'who am i',
+  ]);
   // A command that only looks leaves no record of how far onboarding got
   assert.equal(loadOnboardingCheckpoint(JUMP, home), undefined);
 });
@@ -1093,7 +1109,6 @@ test('a read tells what a command printed on a console whose screen is full, and
   const found = await full.json('foreign_activity_scan', {
     endpoint: JUMP,
     terminal_session: 't1',
-    ignore_users: ['operator'],
   });
   assert.equal(found.report.looked, true);
   assert.deepEqual(
@@ -1156,7 +1171,6 @@ test('foreign_activity_scan reads only the console that sits on the endpoint it 
   const same = await bare.json('foreign_activity_scan', {
     endpoint: '192.0.2.50',
     terminal_session: 't1',
-    ignore_users: ['operator'],
   });
   assert.equal(same.report.looked, true);
   assert.equal(same.gate.proceed, true);
@@ -1167,7 +1181,6 @@ test('foreign_activity_scan reads only the console that sits on the endpoint it 
   const taken = await url.json('foreign_activity_scan', {
     endpoint: 'https://bed.example:8443',
     terminal_session: 't1',
-    ignore_users: ['operator'],
   });
   assert.equal(taken.report.looked, true);
 });
@@ -1195,4 +1208,431 @@ test('env_residual_cleanup reads and types nothing when no line is for the devic
   assert.deepEqual(answer.cleared, []);
   assert.equal(answer.not_cleared[0].state, 'not_sent');
   assert.match(answer.refused[0].reason, /router-b/);
+});
+
+// ---- env_precheck: it says only what Circle read, and a call that only says it changes nothing -----------------------------
+
+interface Finding {
+  key: string;
+  device?: string;
+  severity: string;
+  not_read?: boolean;
+  evidence: string;
+  next_action: string;
+}
+
+/** The jump host and two routers, saved with a login: the person's environment. */
+const ENVIRONMENT: [name: string, host: string][] = [
+  ['jump-host', '127.0.0.1'],
+  ['router-a', '192.0.2.11'],
+  ['router-b', '192.0.2.12'],
+];
+
+/** He trusts the jump host's key when he connects to it: Circle's own record holds it from then on. */
+function trustJumpHostKey(home: string): void {
+  new TrustedHostKeys(join(home, 'terminal-host-keys.json')).add(
+    '127.0.0.1:22',
+    'SHA256:synthetic-fingerprint',
+    'ssh-ed25519',
+  );
+}
+
+const finding = (
+  answer: { report: { findings: Finding[] } },
+  key: string,
+  device?: string,
+): Finding | undefined =>
+  answer.report.findings.find(
+    (one) => one.key === key && (device === undefined || one.device === device),
+  );
+
+test("env_precheck takes the jump host's host key from Circle's own record of trusted keys, never from the call", async (t) => {
+  const s = setup(t, { profiles: [['jump-host', '127.0.0.1']] });
+  for (const claimed of [true, false]) {
+    const before = await s.json('env_precheck', {
+      bed_id: 'bed-1',
+      jump_host: { host_key_trusted: claimed },
+    });
+    const key = finding(before, 'jumphost')!;
+    assert.equal(key.severity, '严重问题');
+    assert.match(key.evidence, /主机密钥指纹确认/);
+    assert.equal(before.report.ready, false);
+    assert.match(
+      before.summary,
+      /\[严重问题 \| jump-host\] 跳板机凭据与主机密钥：跳板机本地检查缺少：主机密钥指纹确认/,
+    );
+    // The call said it, and the answer says that this was not counted
+    assert.equal(
+      /调用里写了「主机密钥已确认」，不算/.test(key.evidence),
+      claimed,
+    );
+    assert.match(key.next_action, /terminal_connect/);
+  }
+  // He trusts the key when he connects: the same call with no claim at all now finds it, and a claim of "not trusted" is no
+  // reading either
+  trustJumpHostKey(s.home);
+  for (const jump_host of [undefined, { host_key_trusted: false }]) {
+    const after = await s.json('env_precheck', {
+      bed_id: 'bed-1',
+      ...(jump_host ? { jump_host } : {}),
+    });
+    assert.equal(finding(after, 'jumphost')!.severity, '正常');
+    assert.equal(after.report.ready, true);
+  }
+});
+
+test('env_precheck reads the record of trusted keys it was given, which a desktop keeps beside its data and not in the runtime home', async (t) => {
+  const home = scratch(t);
+  const data = scratch(t);
+  saveProfiles(join(home, 'terminal-sessions.json'), [
+    {
+      name: 'jump-host',
+      transport: 'ssh',
+      host: '127.0.0.1',
+      port: 22,
+      user: 'operator',
+      passwordSecret: 'DEVICE_PASS',
+      cols: 80,
+      rows: 24,
+    },
+  ]);
+  const precheck = onboardingTools({
+    home: () => home,
+    secrets: () => ({}),
+    hostkeys: () => new TrustedHostKeys(join(data, 'terminal-host-keys.json')),
+  }).find((tool) => tool.name === 'env_precheck')!;
+  const ask = async () =>
+    JSON.parse(
+      await precheck.run(
+        { bed_id: 'bed-1' },
+        { sessionId: 's1', signal: ABORT },
+      ),
+    );
+  assert.equal(finding(await ask(), 'jumphost')!.severity, '严重问题');
+  trustJumpHostKey(data);
+  assert.equal(finding(await ask(), 'jumphost')!.severity, '正常');
+});
+
+test('env_precheck lists what a call only says as not known, with what is missing, and the check is not ready', async (t) => {
+  const s = setup(t, { profiles: ENVIRONMENT });
+  trustJumpHostKey(s.home);
+  const plain = await s.json('env_precheck', { bed_id: 'bed-1' });
+  assert.equal(plain.report.ready, true);
+  // Nobody was asked about these: they stay out of the check, and the serial channel is the warning it always was
+  for (const key of ['framework_mirror', 'excel_contract', 'result_channel'])
+    assert.equal(finding(plain, key), undefined, key);
+  assert.equal(finding(plain, 'serial_reset_channel')!.severity, '警告');
+  assert.equal(finding(plain, 'serial_reset_channel')!.not_read, undefined);
+
+  const said = await s.json('env_precheck', {
+    bed_id: 'bed-1',
+    auto_fix_checks: [
+      {
+        key: 'framework_mirror',
+        ok: true,
+        evidence: 'the mirror of the runner source is complete',
+      },
+      { key: 'excel_contract', ok: false, evidence: 'the contract is stale' },
+      { key: 'something_else', ok: true, evidence: 'not an item of the check' },
+    ],
+    result_channel: {
+      export_path_reachable: true,
+      status_query_reachable: true,
+    },
+    serial_reset_configured: true,
+  });
+  const claimed = [
+    'framework_mirror',
+    'excel_contract',
+    'result_channel',
+    'serial_reset_channel',
+  ];
+  for (const key of claimed) {
+    const one = finding(said, key)!;
+    assert.equal(one.not_read, true, key);
+    assert.notEqual(one.severity, '正常', key);
+    assert.match(one.evidence, /^没有人读过/, key);
+    assert.match(one.evidence, /只是调用的说法/, key);
+    assert.notEqual(one.next_action, '无需处理', key);
+  }
+  // The call's own sentence is shown as the call's, and the item it is about is not shown as fine
+  assert.match(
+    finding(said, 'framework_mirror')!.evidence,
+    /调用里写的是「没问题：the mirror of the runner source is complete」/,
+  );
+  assert.match(
+    finding(said, 'excel_contract')!.evidence,
+    /有问题：the contract is stale/,
+  );
+  assert.equal(finding(said, 'something_else'), undefined);
+  assert.equal(said.report.ready, false);
+  // Told as not known in the lines he reads, one for each, and never as fine
+  assert.equal(
+    said.summary
+      .split('\n')
+      .filter((line: string) => line.startsWith('- [未知')).length,
+    4,
+  );
+  assert.match(said.summary, /尚有阻断项/);
+  assert.doesNotMatch(said.summary, /可继续/);
+  const fine = said.report.findings.filter(
+    (one: Finding) => one.severity === '正常',
+  );
+  assert.deepEqual(
+    fine.filter((one: Finding) => claimed.includes(one.key)),
+    [],
+  );
+  // The items Circle did read are as they were
+  assert.equal(finding(said, 'jumphost')!.severity, '正常');
+  assert.equal(finding(said, 'device_env', 'router-a')!.severity, '正常');
+});
+
+test('env_precheck does not read the devices for check_residuals: a device counts as read only where a reading names it', async (t) => {
+  const s = setup(t, { profiles: ENVIRONMENT });
+  trustJumpHostKey(s.home);
+  const residual = (answer: { report: { findings: Finding[] } }) =>
+    answer.report.findings.filter((one) => one.key === 'residual_config');
+
+  // Asked for, with nothing read: every device is listed as not known, none as fine, and the check is not ready
+  const none = await s.json('env_precheck', {
+    bed_id: 'bed-1',
+    check_residuals: true,
+  });
+  assert.deepEqual(
+    residual(none).map((one) => [one.device, one.severity, one.not_read]),
+    [
+      ['router-a', '严重问题', true],
+      ['router-b', '严重问题', true],
+    ],
+  );
+  for (const one of residual(none)) {
+    assert.match(
+      one.evidence,
+      /没有人读过设备 router-[ab] 上有没有以前留下的配置/,
+    );
+    assert.match(one.next_action, /residuals/);
+  }
+  assert.equal(none.report.ready, false);
+  assert.match(none.summary, /\[未知 \| router-a\]/);
+  assert.match(none.summary, /\[未知 \| router-b\]/);
+
+  // One device read and clean, the other not read: the read one is fine, the other is still not known
+  const half = await s.json('env_precheck', {
+    bed_id: 'bed-1',
+    check_residuals: true,
+    residuals: [{ device: 'ROUTER-A', foreign_items: [] }],
+  });
+  assert.deepEqual(
+    residual(half).map((one) => [one.device, one.severity, one.not_read]),
+    [
+      [undefined, '正常', undefined],
+      ['router-b', '严重问题', true],
+    ],
+  );
+  assert.match(residual(half)[0]!.evidence, /ROUTER-A/);
+  assert.equal(half.report.ready, false);
+
+  // An entry that names the device and lists nothing, not even an empty list (or lists under a name the check does not know),
+  // says nothing of what the device holds
+  const bare = await s.json('env_precheck', {
+    bed_id: 'bed-1',
+    residuals: [
+      { device: 'router-a' },
+      { device: 'router-b', items: [] },
+      { device: 'router-z' },
+    ],
+  });
+  assert.deepEqual(
+    residual(bare).map((one) => [one.device, one.severity, one.not_read]),
+    [
+      ['router-a', '严重问题', true],
+      ['router-b', '严重问题', true],
+      ['router-z', '严重问题', true],
+    ],
+  );
+  assert.equal(bare.report.ready, false);
+
+  // Both named, nothing on them: the item is fine, and the compile may start
+  const clean = await s.json('env_precheck', {
+    bed_id: 'bed-1',
+    residuals: [
+      { device: 'router-a', foreign_items: [] },
+      { device: 'router-b', known_ledger_items: [] },
+    ],
+  });
+  assert.deepEqual(
+    residual(clean).map((one) => [one.severity, one.not_read]),
+    [['正常', undefined]],
+  );
+  assert.match(residual(clean)[0]!.evidence, /router-a、router-b/);
+  assert.equal(clean.report.ready, true);
+
+  // What a device was read to hold is disclosed, and waits for him
+  const held = await s.json('env_precheck', {
+    bed_id: 'bed-1',
+    residuals: [
+      { device: 'router-a', foreign_items: ['interface loopback9'] },
+      { device: 'router-b', foreign_items: [] },
+    ],
+  });
+  assert.equal(held.report.residual_cleanup.detected, true);
+  assert.deepEqual(held.report.residual_cleanup.foreign_items_to_clear, [
+    'router-a: interface loopback9',
+  ]);
+  assert.equal(held.report.ready, false);
+});
+
+test('env_precheck with no device to read lists the residual check as not known, and without the ask leaves it out', async (t) => {
+  const s = setup(t, { profiles: [['jump-host', '127.0.0.1']] });
+  trustJumpHostKey(s.home);
+  const asked = await s.json('env_precheck', {
+    bed_id: 'bed-1',
+    check_residuals: true,
+  });
+  const items = asked.report.findings.filter(
+    (one: Finding) => one.key === 'residual_config',
+  );
+  assert.equal(items.length, 1);
+  assert.equal(items[0].not_read, true);
+  assert.equal(items[0].device, undefined);
+  assert.equal(asked.report.ready, false);
+  const left = await s.json('env_precheck', { bed_id: 'bed-1' });
+  assert.equal(finding(left, 'residual_config'), undefined);
+  assert.equal(left.report.ready, true);
+});
+
+// ---- foreign_activity_scan: what a call asks to leave out is told, and counts --------------------------------------------------
+
+test('foreign_activity_scan lists what a call asks to leave out, marks it, and does not let onboarding go on without his word', async (t) => {
+  const s = setup(t);
+  jumpHost(s.consoles, [OWN, OTHERS]);
+  const asked = {
+    endpoint: JUMP,
+    terminal_session: 't1',
+    ignore_users: ['operator', 'someone-else'],
+    ignore_processes: ['test-runner'],
+  };
+  const answer = await s.json('foreign_activity_scan', asked);
+  assert.equal(answer.report.looked, true);
+  assert.equal(answer.report.detected, true);
+  assert.deepEqual(
+    answer.report.activities.map(
+      (one: { user: string; asked_to_leave_out?: boolean }) => [
+        one.user,
+        one.asked_to_leave_out,
+      ],
+    ),
+    [['someone-else', true]],
+  );
+  assert.match(answer.report.disclosure_zh, /test-runner/);
+  assert.match(answer.report.disclosure_zh, /这次调用要求略去它/);
+  assert.equal(answer.gate.proceed, false);
+  assert.equal(answer.gate.requires_confirmation, true);
+  // The step is not done and nobody agreed
+  const stopped = loadOnboardingCheckpoint(JUMP, s.home);
+  assert.deepEqual(stopped?.completed_steps, []);
+  assert.equal(stopped?.foreign_activity_confirmed, false);
+  // Only his word (the card a call that says confirmed raises) lets it go on, whatever the call left out
+  const agreed = await s.json('foreign_activity_scan', {
+    ...asked,
+    confirmed: true,
+  });
+  assert.equal(agreed.gate.proceed, true);
+  const done = loadOnboardingCheckpoint(JUMP, s.home);
+  assert.deepEqual(done?.completed_steps, ['foreign_scan']);
+  assert.equal(done?.foreign_activity_confirmed, true);
+});
+
+test("foreign_activity_scan counts as the console's own only the login the console names, and tells the rest", async (t) => {
+  // Two logins of one account, and the console says which of them it is: the other is told, and it counts
+  const shared = setup(t);
+  shared.consoles.open({
+    conversation: 's1',
+    id: 't1',
+    name: 'jump-host',
+    host: JUMP,
+    respond: (line) =>
+      line.startsWith('ps ')
+        ? [
+            OWN,
+            '  420 operator sshd sshd: operator@pts/1',
+            '  431 operator worker worker --queue nightly',
+          ]
+        : line === 'who am i'
+          ? [OWN_LOGIN]
+          : line === 'who'
+            ? [OWN_LOGIN, 'operator pts/1 2026-11-28 10:05 (192.0.2.90)']
+            : undefined,
+  });
+  const answer = await shared.json('foreign_activity_scan', {
+    endpoint: JUMP,
+    terminal_session: 't1',
+    ignore_users: ['operator'],
+  });
+  assert.deepEqual(
+    answer.report.activities.map((one: { summary: string }) => one.summary),
+    [
+      'sshd (PID 420, 用户 operator)',
+      'worker (PID 431, 用户 operator)',
+      '登录会话 operator (pts/1)',
+    ],
+  );
+  assert.deepEqual(
+    answer.report.own.map((one: { summary: string }) => one.summary),
+    ['sshd (PID 310, 用户 operator)', '登录会话 operator (pts/0)'],
+  );
+  assert.equal(answer.gate.proceed, false);
+
+  // A console that cannot say which login is its own: none is taken as its own, and the answer says so
+  const mute = setup(t);
+  mute.consoles.open({
+    conversation: 's1',
+    id: 't1',
+    name: 'jump-host',
+    host: JUMP,
+    respond: (line) =>
+      line.startsWith('ps ') ? [OWN] : line === 'who' ? [OWN_LOGIN] : undefined,
+  });
+  const unsure = await mute.json('foreign_activity_scan', {
+    endpoint: JUMP,
+    terminal_session: 't1',
+    ignore_users: ['operator'],
+  });
+  assert.equal(unsure.report.looked, true);
+  assert.deepEqual(unsure.report.own, []);
+  assert.deepEqual(
+    unsure.report.activities.map((one: { summary: string }) => one.summary),
+    ['sshd (PID 310, 用户 operator)', '登录会话 operator (pts/0)'],
+  );
+  assert.match(unsure.report.disclosure_zh, /没能读出这个终端自己是哪一个登录/);
+  assert.equal(unsure.gate.proceed, false);
+  assert.deepEqual(
+    loadOnboardingCheckpoint(JUMP, mute.home)?.completed_steps,
+    [],
+  );
+});
+
+test('foreign_activity_scan types nothing to ask a console which login is its own when no listing shows a login, and nothing before a refused probe', async (t) => {
+  const s = setup(t);
+  jumpHost(s.consoles, [OTHERS]);
+  const answer = await s.json('foreign_activity_scan', {
+    endpoint: JUMP,
+    terminal_session: 't1',
+    probes: ['ps -eo pid=,user=,comm=,args='],
+  });
+  assert.equal(answer.report.looked, true);
+  assert.deepEqual(s.consoles.typed, ['ps -eo pid=,user=,comm=,args=']);
+  assert.equal(answer.gate.proceed, false);
+
+  const refused = setup(t);
+  jumpHost(refused.consoles, [OWN, OTHERS]);
+  await assert.rejects(
+    refused.run('foreign_activity_scan', {
+      endpoint: JUMP,
+      terminal_session: 't1',
+      probes: ['kill 4242'],
+    }),
+    /non-read-only/,
+  );
+  assert.deepEqual(refused.consoles.typed, []);
 });

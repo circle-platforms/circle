@@ -176,6 +176,7 @@ import {
   type TerminalPort,
 } from '../../../src/terminal/tools.js';
 import { onboardingTools } from '../../../src/onboarding_tools.js';
+import { TrustedHostKeys } from '../../../src/terminal/hostkeys.js';
 import {
   isLocalTerminal,
   type TerminalHostKeyApproval,
@@ -2720,6 +2721,15 @@ export class RuntimeController {
           ...onboardingTools({
             home: () => this.home,
             secrets: () => loadSecrets(this.home),
+            // The keys the person trusted when he connected are kept where the terminal panel keeps them, in the
+            // application's data folder: the environment check reads that record, not one in home
+            hostkeys: () =>
+              new TrustedHostKeys(
+                join(
+                  this.options.dataFolder ?? this.home,
+                  'terminal-host-keys.json',
+                ),
+              ),
             ...(this.options.terminal
               ? { terminal: this.terminalTabs.port(this.options.terminal) }
               : {}),

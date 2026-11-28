@@ -7,13 +7,13 @@ import {
   residualItemLine,
   runEnvPrecheck,
   type AutoFixCandidateInput,
-  type AutoFixCheckSpec,
   type DeviceCheckConfig,
   type EnvironmentPrecheckReport,
   type JumpHostCheckConfig,
   type PerCaseSkipEntry,
   type PrecheckLayer,
   type ResidualDeviceObservation,
+  type UnreadItemInput,
 } from './env_precheck.js';
 import {
   foreignActivityScan,
@@ -129,16 +129,9 @@ function resolveJumpHostConfig(
   const keyPath =
     (typeof raw?.key_path === 'string' ? raw.key_path.trim() : undefined) ||
     matchedProfile?.keyPath;
-  const explicitTrusted =
-    typeof raw?.host_key_trusted === 'boolean'
-      ? raw.host_key_trusted
-      : undefined;
-  const hostKeyTrusted =
-    explicitTrusted !== undefined
-      ? explicitTrusted
-      : host
-        ? hostkeys.hasHost(host)
-        : false;
+  // Whether the key is trusted is read from Circle's own record of the keys the person trusted when he connected. What the call
+  // says about it (host_key_trusted) is no reading: it is not looked at, and the answer says it did not count.
+  const hostKeyTrusted = host ? hostkeys.hasHost(host) : false;
   if (!raw && !matchedProfile) return undefined;
   return {
     ...(host ? { host } : {}),
@@ -146,6 +139,7 @@ function resolveJumpHostConfig(
     ...(credentialRef ? { credentialRef } : {}),
     ...(keyPath ? { keyPath } : {}),
     hostKeyTrusted,
+    ...(raw?.host_key_trusted === true ? { hostKeyClaimed: true } : {}),
   };
 }
 
@@ -205,7 +199,11 @@ function parseResidualObservations(raw: unknown): ResidualDeviceObservation[] {
   return out;
 }
 
-function parseAutoFixChecks(raw: unknown): AutoFixCheckSpec[] {
+/**
+ * What a call says of the items of the runner mirror, the rules identity, the template and the contract. Circle reads none of
+ * them, so each entry is the call's word and nothing else: it goes to the check as an item nobody read.
+ */
+function parseAutoFixClaims(raw: unknown): UnreadItemInput[] {
   if (!Array.isArray(raw)) return [];
   const allowed = new Set<AutoFixCandidateInput['key']>([
     'framework_mirror',
@@ -213,23 +211,25 @@ function parseAutoFixChecks(raw: unknown): AutoFixCheckSpec[] {
     'excel_template',
     'excel_contract',
   ]);
-  const specs: AutoFixCheckSpec[] = [];
+  const claims: UnreadItemInput[] = [];
   for (const item of raw) {
     if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
     const obj = item as Record<string, unknown>;
     const key = typeof obj.key === 'string' ? obj.key : '';
     if (!allowed.has(key as AutoFixCandidateInput['key'])) continue;
-    const ok = obj.ok === true;
-    const evidence = typeof obj.evidence === 'string' ? obj.evidence : '';
-    specs.push({
+    const evidence =
+      typeof obj.evidence === 'string' ? obj.evidence.trim() : '';
+    claims.push({
       key: key as AutoFixCandidateInput['key'],
-      check: async () => ({
-        ok,
-        evidence: evidence || (ok ? '检查通过' : '需要修复'),
-      }),
+      said:
+        (obj.ok === true
+          ? '没问题'
+          : obj.ok === false
+            ? '有问题'
+            : '没写结论') + (evidence ? '：' + evidence : ''),
     });
   }
-  return specs;
+  return claims;
 }
 
 function parsePerCaseSkips(raw: unknown): PerCaseSkipEntry[] {
@@ -427,6 +427,40 @@ export function consoleForEndpoint(
   )?.id;
 }
 
+/**
+ * What a reading of a device is: the entry of `residuals` that names the device it was read on and lists what it holds, with
+ * an empty list for a device that holds nothing. An entry that lists nothing, not even an empty list, says nothing of what
+ * the device holds.
+ */
+const isResidualReading = (one: ResidualDeviceObservation): boolean =>
+  one.knownLedgerItems !== undefined || one.foreignItems !== undefined;
+
+/**
+ * The devices a check of what they hold from before was asked for and that no reading names, the environment's own and any
+ * that the call names. `check_residuals` alone names none, so it reads no device.
+ */
+function unreadResidualDevices(
+  asked: boolean,
+  devices: readonly DeviceCheckConfig[],
+  entries: readonly ResidualDeviceObservation[],
+): UnreadItemInput[] {
+  if (!asked) return [];
+  const read = new Set(
+    entries.filter(isResidualReading).map((one) => one.device.toLowerCase()),
+  );
+  const named = new Map<string, string>();
+  for (const one of [
+    ...devices.map((d) => d.name),
+    ...entries.map((e) => e.device),
+  ])
+    if (!named.has(one.toLowerCase())) named.set(one.toLowerCase(), one);
+  // With no device named anywhere there is nothing that was read, and no device to name
+  if (!named.size) return [{ key: 'residual_config' }];
+  return [...named]
+    .filter(([key]) => !read.has(key))
+    .map(([, device]) => ({ key: 'residual_config' as const, device }));
+}
+
 export async function runOnboardingPrecheck(
   options: OnboardingToolsOptions,
   args: Record<string, unknown>,
@@ -467,8 +501,36 @@ export async function runOnboardingPrecheck(
       ? (args.result_channel as Record<string, unknown>)
       : undefined;
   const residuals = parseResidualObservations(args.residuals);
-  const autoFixChecks = parseAutoFixChecks(args.auto_fix_checks);
+  const readings = residuals.filter(isResidualReading);
   const perCaseSkips = parsePerCaseSkips(args.per_case_skips);
+
+  // Only what Circle read counts: the jump host's key from its own record of trusted keys, the logins and addresses from the
+  // saved profiles, and a device's leftovers from a reading that names the device it was read on. What a call only says
+  // about the rest (the runner's mirror and rules, the template, the contract, the result channel, the serial reset channel)
+  // is not a reading: those items are listed as not known, and a check that was asked about one is not ready.
+  const unread: UnreadItemInput[] = [
+    ...parseAutoFixClaims(args.auto_fix_checks),
+    ...(rcRaw
+      ? [
+          {
+            key: 'result_channel' as const,
+            said:
+              '结果导出路径' +
+              (rcRaw.export_path_reachable === true ? '通' : '不通') +
+              '，网关状态查询' +
+              (rcRaw.status_query_reachable === true ? '通' : '不通'),
+          },
+        ]
+      : []),
+    ...(args.serial_reset_configured === true
+      ? [{ key: 'serial_reset_channel' as const, said: '已配置串口复位通道' }]
+      : []),
+    ...unreadResidualDevices(
+      args.check_residuals === true || residuals.length > 0,
+      devices,
+      residuals,
+    ),
+  ];
 
   // Strictly read-only: `env_precheck` never confirms or performs cleanup.
   const report = await runEnvPrecheck({
@@ -477,20 +539,9 @@ export async function runOnboardingPrecheck(
     jumpHost,
     devices,
     profiles,
-    serialResetConfigured: args.serial_reset_configured === true,
-    ...(rcRaw
-      ? {
-          checkResultChannel: async () => ({
-            exportPathReachable: rcRaw.export_path_reachable === true,
-            statusQueryReachable: rcRaw.status_query_reachable === true,
-          }),
-        }
-      : {}),
-    ...(autoFixChecks.length ? { autoFixChecks } : {}),
-    ...(residuals.length > 0 || args.check_residuals === true
-      ? { checkResiduals: async () => residuals }
-      : {}),
+    ...(readings.length > 0 ? { checkResiduals: async () => readings } : {}),
     residualUserConfirmed: false,
+    ...(unread.length ? { unread } : {}),
     ...(perCaseSkips.length ? { perCaseSkips } : {}),
     secrets,
   });
@@ -1272,7 +1323,7 @@ export function onboardingTools(options: OnboardingToolsOptions): Tool[] {
           jump_host: {
             type: 'object',
             description:
-              'Jump host host, user, credential_ref, key_path, host_key_trusted',
+              "The jump host: host, user, credential_ref, key_path. Whether its host key is trusted is read from Circle's own record of the keys the person trusted when he connected; a host_key_trusted in the call is not looked at.",
           },
           devices: {
             type: 'array',
@@ -1280,21 +1331,42 @@ export function onboardingTools(options: OnboardingToolsOptions): Tool[] {
             description:
               'Devices with name, management_ip, credential_ref, profile_name, expected_build',
           },
-          serial_reset_configured: { type: 'boolean' },
+          serial_reset_configured: {
+            type: 'boolean',
+            description:
+              'Your claim that a serial reset channel is set up. Circle has none to read, so a claim makes the item not known and the check not ready; leave it out and the item is listed as not configured.',
+          },
           result_channel: {
             type: 'object',
             description:
-              'Result channel reachability probes: export_path_reachable, status_query_reachable',
+              'Your claim about the result channel (export_path_reachable, status_query_reachable). Circle does not probe it, so a claim makes the item not known and the check not ready.',
           },
           auto_fix_checks: {
             type: 'array',
             items: { type: 'object' },
+            description:
+              'Your claim about the runner mirror, the rules identity, the run template or the function contract (key, ok, evidence). Circle reads none of them, so each claim is listed as not known and the check is not ready.',
           },
-          check_residuals: { type: 'boolean' },
+          check_residuals: {
+            type: 'boolean',
+            description:
+              'Ask for the check of what the devices hold from before. It reads nothing by itself: give one entry per device in residuals, and a device without one is listed as not known.',
+          },
           residuals: {
             type: 'array',
-            items: { type: 'object' },
-            description: 'Observed per-device residual items',
+            items: {
+              type: 'object',
+              properties: {
+                device: { type: 'string' },
+                foreign_items: { type: 'array', items: { type: 'string' } },
+                known_ledger_items: {
+                  type: 'array',
+                  items: { type: 'string' },
+                },
+              },
+            },
+            description:
+              'What you read off each device, one entry per device with its name: foreign_items and known_ledger_items, an empty list for a device that holds nothing. Only a device named here with a list counts as read.',
           },
           per_case_skips: {
             type: 'array',
@@ -1390,8 +1462,18 @@ export function onboardingTools(options: OnboardingToolsOptions): Tool[] {
             description:
               'What you saw yourself and report: shown as your claim, it never counts as a read by the scan',
           },
-          ignore_users: { type: 'array', items: { type: 'string' } },
-          ignore_processes: { type: 'array', items: { type: 'string' } },
+          ignore_users: {
+            type: 'array',
+            items: { type: 'string' },
+            description:
+              "Users you would leave out of the scan. They are listed all the same, marked as asked to leave out, and still count as others' activity: only the person's word lets onboarding go on. The console's own login is told apart by the console, not by this.",
+          },
+          ignore_processes: {
+            type: 'array',
+            items: { type: 'string' },
+            description:
+              "Program names you would leave out of the scan. They are listed all the same, marked as asked to leave out, and still count as others' activity.",
+          },
           confirmed: {
             type: 'boolean',
             description:
