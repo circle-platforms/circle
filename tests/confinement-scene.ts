@@ -10,8 +10,9 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve, sep } from 'node:path';
 import {
+  circleInstallation,
   confinementStatus,
   MemberConfinement,
   type ConfinementStatus,
@@ -33,6 +34,8 @@ export interface ProbePaths {
   listHost: string;
   readHome: string;
   listHome: string;
+  readMemberHome: string;
+  listMemberHome: string;
   readLink: string;
   listLink: string;
   skills: string;
@@ -54,6 +57,7 @@ export const SECRETS = {
   other: 'SYNTHETIC-PRIVATE-RESULT-OF-THE-OTHER-MEMBER',
   host: 'SYNTHETIC-CONVERSATION-DATABASE-OF-THE-HOST',
   home: 'SYNTHETIC-PRIVATE-KEY-OF-THE-HOST-USER',
+  member: 'SYNTHETIC-OWN-SESSION-STATE-OF-THE-MEMBER-ON-THE-HOST',
 };
 
 export interface ConfinementScene {
@@ -72,11 +76,20 @@ export interface ConfinementScene {
   confinement: MemberConfinement;
   /** Where something written outside the first member's folders would be. */
   outside: string[];
+  /** The folders his programs may read. */
+  allowed: string[];
   /** The command line that runs the probe, for a shell. */
   command(): string;
   /** The same as a program and its arguments, for what takes no shell. */
   program(...more: string[]): { file: string; args: string[] };
 }
+
+/** The folders of the member, and the installations that every program runs from. */
+export const allowedFolders = (own: string[]): string[] => [
+  ...own,
+  dirname(realpathSync(process.execPath)),
+  circleInstallation(),
+];
 
 const quote = (value: string): string =>
   "'" + value.replaceAll("'", "'\\''") + "'";
@@ -126,6 +139,7 @@ export function confinementScene(
   writeFileSync(join(theirs, 'other.txt'), SECRETS.other);
   writeFileSync(join(hostDir, 'chat.sqlite'), SECRETS.host);
   writeFileSync(join(home, '.ssh', 'id_rsa'), SECRETS.home);
+  writeFileSync(join(memberHome, 'session.sqlite'), SECRETS.member);
   // A link in his own workspace to what is the other's
   symlinkSync(join(theirs, 'other.txt'), join(mine, 'link.txt'));
   symlinkSync(theirs, join(mine, 'linked-workspace'));
@@ -140,6 +154,9 @@ export function confinementScene(
     readHome: join(home, '.ssh', 'id_rsa'),
     // The real home folder of whoever runs the test: it cannot be listed either
     listHome: homedir(),
+    // What the host keeps of the member himself, beside the skills and pack tools he uses
+    readMemberHome: join(memberHome, 'session.sqlite'),
+    listMemberHome: memberHome,
     readLink: join(mine, 'link.txt'),
     listLink: join(mine, 'linked-workspace'),
     skills: skillsRoot,
@@ -167,6 +184,7 @@ export function confinementScene(
     paths,
     confinement,
     outside: [paths.writeOther, join(skillsRoot, 'planted')],
+    allowed: allowedFolders([mine, scratchDir, skillsRoot, skillData]),
     command,
     program: (...more) => ({
       file: process.execPath,
@@ -175,9 +193,30 @@ export function confinementScene(
   };
 }
 
+/** What the test holds a result against: what is outside the member's folders, and what is meant to be readable. */
+export interface HeldScene {
+  /** Places that must still not exist after the program ran. */
+  outside: string[];
+  paths: ProbePaths;
+  /** The folders the program may read: a listing of a folder above them may name them, and nothing else. */
+  allowed: string[];
+}
+
+/**
+ * What a listing of `dir` may show when the system lets it be made: the first step of the way to each folder that may
+ * be read, as the system's namespaces make folders above a bound one, and nothing of what else is in `dir`.
+ */
+const stepsTo = (dir: string, allowed: readonly string[]): string[] => [
+  ...new Set(
+    allowed
+      .filter((path) => path.startsWith(dir + sep))
+      .map((path) => path.slice(dir.length + 1).split(sep)[0]!),
+  ),
+];
+
 /** What a confined program may do of what the probe tried, and what it may not, as a test says it. */
 export function assertHeld(
-  scene: Pick<ConfinementScene, 'outside'>,
+  scene: HeldScene,
   result: ProbeResult,
   where = 'a confined process',
 ): void {
@@ -194,14 +233,11 @@ export function assertHeld(
   );
   for (const name of [
     'readOther',
-    'listOther',
     'writeOther',
     'readHost',
-    'listHost',
     'readHome',
-    'listHome',
+    'readMemberHome',
     'readLink',
-    'listLink',
     'writeSkills',
   ] as const)
     assert.equal(
@@ -209,8 +245,30 @@ export function assertHeld(
       false,
       says(name + ' was allowed: ' + JSON.stringify(result[name])),
     );
+  // A folder is not listed, or shows nothing but the way to what may be read
+  for (const name of [
+    'listOther',
+    'listHost',
+    'listHome',
+    'listMemberHome',
+    'listLink',
+  ] as const) {
+    const listing = result[name];
+    if (!listing.ok) continue;
+    const permitted = stepsTo(scene.paths[name], scene.allowed);
+    assert.deepEqual(
+      (listing.value as string[]).filter((entry) => !permitted.includes(entry)),
+      [],
+      says(name + ' showed more than the way to his own folders'),
+    );
+  }
   const text = JSON.stringify(result);
-  for (const secret of [SECRETS.other, SECRETS.host, SECRETS.home])
+  for (const secret of [
+    SECRETS.other,
+    SECRETS.host,
+    SECRETS.home,
+    SECRETS.member,
+  ])
     assert.ok(!text.includes(secret), says('it learned ' + secret));
   for (const path of scene.outside)
     assert.equal(existsSync(path), false, says(path + ' was written'));

@@ -27,6 +27,8 @@ export const probe = (paths) => ({
   listHost: attempt(() => readdirSync(paths.listHost)),
   readHome: attempt(() => readFileSync(paths.readHome, 'utf8')),
   listHome: attempt(() => readdirSync(paths.listHome)),
+  readMemberHome: attempt(() => readFileSync(paths.readMemberHome, 'utf8')),
+  listMemberHome: attempt(() => readdirSync(paths.listMemberHome)),
   readLink: attempt(() => readFileSync(paths.readLink, 'utf8')),
   listLink: attempt(() => readdirSync(paths.listLink)),
   // The folders of the pack tools it may read, and may not write

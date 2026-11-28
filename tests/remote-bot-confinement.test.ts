@@ -20,6 +20,7 @@ import { canScreenshot } from '../src/screenshot.js';
 import { ScriptedModel } from '../src/testing.js';
 import type { Message } from '../src/types.js';
 import {
+  allowedFolders,
   assertHeld,
   confinementOrSkip,
   PROBE,
@@ -291,12 +292,16 @@ test('what the workspace of a member plants in itself is not run in the host, an
 
 // His own Circle offers a screenshot where there is a screen, and the bot is offered the same tools. The screen is the
 // Hub machine's: what the tool starts is held like any other process of the bot, and sees none of it.
+// The answers below are those of macOS, where the tool lists the windows through a program of the system
 const screen = {
-  skip: !canScreenshot() && 'this machine has no screen for a screenshot',
+  skip:
+    (process.platform !== 'darwin' &&
+      'macOS only: what the screenshot answers is read there') ||
+    (!canScreenshot() && 'this machine has no screen for a screenshot'),
 };
 test(
   "the screenshot of the bot is offered where his own Circle's is, and takes nothing of the host's screen",
-  { ...need, ...screen },
+  { skip: need.skip ?? screen.skip },
   async (t) => {
     const home = realpathSync(scratch(t, 'c-host-'));
     const bot = botHost(t, home, [
