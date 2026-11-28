@@ -1425,6 +1425,17 @@ export class ApprovalPolicy {
         covered_by: host ? ['*'] : [],
       });
     }
+    // The environment check asks only where it types lines to the terminals it is told to read through, as a line sent to a
+    // device does, and the card shows them: it types a view line and nothing else, by the rules the other lines go by
+    if (tool === 'env_precheck')
+      return review(
+        'ASK',
+        'types read-only lines to the jump host and device terminals it reads through',
+        {
+          pattern: '*',
+          scope: 'every environment check that reads through a terminal',
+        },
+      );
     return review('ASK', 'can change state', {
       pattern: '*',
       scope: `every ${tool} call`,

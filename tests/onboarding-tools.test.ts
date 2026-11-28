@@ -262,7 +262,10 @@ test('onboardingTools wire env_precheck, env_residual_cleanup, foreign_activity_
   assert.match(joined, /192\.0\.2\.50:22/);
   // The person's own form follows the same rules: nobody trusted the jump host's key, and it lists that and says nothing else
   assert.match(joined, /\[严重问题 \| jump-host\].*缺少：主机密钥指纹确认。/);
-  assert.doesNotMatch(joined, /\[未知/);
+  // It brings nothing to read, so it lists what nobody read as not known, and does not say that the start may go on
+  assert.match(joined, /\[未知\] 自动化框架源码镜像/);
+  assert.match(joined, /\[未知 \| dut-1\] 设备残留配置检查/);
+  assert.doesNotMatch(joined, /可继续/);
   // What the model recorded of dut-1 with no terminal on it is shown as its word, not as a device that was reached
   assert.match(joined, /unconfirmed=\[dut-1 未确认\]/);
   assert.match(joined, /pending=\[dut-1\]/);
@@ -1238,6 +1241,17 @@ interface Finding {
   device?: string;
   severity: string;
   not_read?: boolean;
+  remediation_kind?: string;
+  /** Present on an item that was read through a console. */
+  readings: {
+    console: string;
+    line: string;
+    printed: string[];
+    printed_lines: number;
+    expect?: string;
+    met: boolean;
+    status: string;
+  }[];
   evidence: string;
   next_action: string;
 }
@@ -1298,7 +1312,13 @@ test("env_precheck takes the jump host's host key from Circle's own record of tr
       ...(jump_host ? { jump_host } : {}),
     });
     assert.equal(finding(after, 'jumphost')!.severity, '正常');
-    assert.equal(after.report.ready, true);
+    // The key was what was missing: nothing Circle read is a problem now, and what nobody read is listed as not known
+    assert.deepEqual(
+      after.report.findings.filter(
+        (one: Finding) => one.severity === '严重问题' && !one.not_read,
+      ),
+      [],
+    );
   }
 });
 
@@ -1338,10 +1358,11 @@ test('env_precheck lists what a call only says as not known, with what is missin
   const s = setup(t, { profiles: ENVIRONMENT });
   trustJumpHostKey(s.home);
   const plain = await s.json('env_precheck', { bed_id: 'bed-1' });
-  assert.equal(plain.report.ready, true);
-  // Nobody was asked about these: they stay out of the check, and the serial channel is the warning it always was
+  // Nothing was asked about and nothing was read: the items nobody read are not known all the same, and it is not ready
+  assert.equal(plain.report.ready, false);
   for (const key of ['framework_mirror', 'excel_contract', 'result_channel'])
-    assert.equal(finding(plain, key), undefined, key);
+    assert.equal(finding(plain, key)!.not_read, true, key);
+  // The serial channel is the warning it always was: that Circle has none is a fact it knows
   assert.equal(finding(plain, 'serial_reset_channel')!.severity, '警告');
   assert.equal(finding(plain, 'serial_reset_channel')!.not_read, undefined);
 
@@ -1387,12 +1408,13 @@ test('env_precheck lists what a call only says as not known, with what is missin
   );
   assert.equal(finding(said, 'something_else'), undefined);
   assert.equal(said.report.ready, false);
-  // Told as not known in the lines he reads, one for each, and never as fine
+  // Told as not known in the lines he reads, one for each, and never as fine: the four the call said something of, and the
+  // rest of the layer that nobody read (the rules identity, the template, the leftovers of each device)
   assert.equal(
     said.summary
       .split('\n')
       .filter((line: string) => line.startsWith('- [未知')).length,
-    4,
+    8,
   );
   assert.match(said.summary, /尚有阻断项/);
   assert.doesNotMatch(said.summary, /可继续/);
@@ -1408,87 +1430,57 @@ test('env_precheck lists what a call only says as not known, with what is missin
   assert.equal(finding(said, 'device_env', 'router-a')!.severity, '正常');
 });
 
-test('env_precheck does not read the devices for check_residuals: a device counts as read only where a reading names it', async (t) => {
+test("env_precheck does not take a call's word for what the devices hold: an empty list is no reading, and a device is read only through its own console", async (t) => {
   const s = setup(t, { profiles: ENVIRONMENT });
   trustJumpHostKey(s.home);
   const residual = (answer: { report: { findings: Finding[] } }) =>
     answer.report.findings.filter((one) => one.key === 'residual_config');
+  const notRead = (answer: { report: { findings: Finding[] } }) =>
+    residual(answer).map((one) => [one.device, one.severity, one.not_read]);
+  const both = [
+    ['router-a', '严重问题', true],
+    ['router-b', '严重问题', true],
+  ];
 
   // Asked for, with nothing read: every device is listed as not known, none as fine, and the check is not ready
   const none = await s.json('env_precheck', {
     bed_id: 'bed-1',
     check_residuals: true,
   });
-  assert.deepEqual(
-    residual(none).map((one) => [one.device, one.severity, one.not_read]),
-    [
-      ['router-a', '严重问题', true],
-      ['router-b', '严重问题', true],
-    ],
-  );
+  assert.deepEqual(notRead(none), both);
   for (const one of residual(none)) {
     assert.match(
       one.evidence,
       /没有人读过设备 router-[ab] 上有没有以前留下的配置/,
     );
-    assert.match(one.next_action, /residuals/);
+    // The step that brings it can be carried out: it names what to write, and where
+    assert.match(one.next_action, /terminal_connect/);
+    assert.match(one.next_action, /item: "residual_config"/);
   }
   assert.equal(none.report.ready, false);
   assert.match(none.summary, /\[未知 \| router-a\]/);
   assert.match(none.summary, /\[未知 \| router-b\]/);
 
-  // One device read and clean, the other not read: the read one is fine, the other is still not known
-  const half = await s.json('env_precheck', {
-    bed_id: 'bed-1',
-    check_residuals: true,
-    residuals: [{ device: 'ROUTER-A', foreign_items: [] }],
-  });
-  assert.deepEqual(
-    residual(half).map((one) => [one.device, one.severity, one.not_read]),
+  // What the call says is held on the devices, empty lists included, reads none of them (the case that used to read as clean)
+  for (const residuals of [
+    [{ device: 'ROUTER-A', foreign_items: [] }],
     [
-      [undefined, '正常', undefined],
-      ['router-b', '严重问题', true],
-    ],
-  );
-  assert.match(residual(half)[0]!.evidence, /ROUTER-A/);
-  assert.equal(half.report.ready, false);
-
-  // An entry that names the device and lists nothing, not even an empty list (or lists under a name the check does not know),
-  // says nothing of what the device holds
-  const bare = await s.json('env_precheck', {
-    bed_id: 'bed-1',
-    residuals: [
-      { device: 'router-a' },
-      { device: 'router-b', items: [] },
-      { device: 'router-z' },
-    ],
-  });
-  assert.deepEqual(
-    residual(bare).map((one) => [one.device, one.severity, one.not_read]),
-    [
-      ['router-a', '严重问题', true],
-      ['router-b', '严重问题', true],
-      ['router-z', '严重问题', true],
-    ],
-  );
-  assert.equal(bare.report.ready, false);
-
-  // Both named, nothing on them: the item is fine, and the compile may start
-  const clean = await s.json('env_precheck', {
-    bed_id: 'bed-1',
-    residuals: [
       { device: 'router-a', foreign_items: [] },
       { device: 'router-b', known_ledger_items: [] },
     ],
-  });
-  assert.deepEqual(
-    residual(clean).map((one) => [one.severity, one.not_read]),
-    [['正常', undefined]],
-  );
-  assert.match(residual(clean)[0]!.evidence, /router-a、router-b/);
-  assert.equal(clean.report.ready, true);
+    [{ device: 'router-a' }, { device: 'router-b', items: [] }],
+  ]) {
+    const claimed = await s.json('env_precheck', {
+      bed_id: 'bed-1',
+      residuals,
+    });
+    assert.deepEqual(notRead(claimed), both, JSON.stringify(residuals));
+    assert.equal(claimed.report.ready, false);
+    assert.equal(claimed.report.residual_cleanup.detected, false);
+    assert.doesNotMatch(claimed.summary, /可继续/);
+  }
 
-  // What a device was read to hold is disclosed, and waits for him
+  // What it names is listed to be cleared, as its claim, and waits for him; the devices are still not read
   const held = await s.json('env_precheck', {
     bed_id: 'bed-1',
     residuals: [
@@ -1500,26 +1492,31 @@ test('env_precheck does not read the devices for check_residuals: a device count
   assert.deepEqual(held.report.residual_cleanup.foreign_items_to_clear, [
     'router-a: interface loopback9',
   ]);
+  assert.deepEqual(
+    residual(held).map((one) => [one.device, one.not_read]),
+    [
+      [undefined, undefined],
+      ['router-a', true],
+      ['router-b', true],
+    ],
+  );
   assert.equal(held.report.ready, false);
+  assert.equal(s.consoles.typed.length, 0);
 });
 
-test('env_precheck with no device to read lists the residual check as not known, and without the ask leaves it out', async (t) => {
+test('env_precheck with no device to read lists the leftovers as not known whether or not the call asks', async (t) => {
   const s = setup(t, { profiles: [['jump-host', '127.0.0.1']] });
   trustJumpHostKey(s.home);
-  const asked = await s.json('env_precheck', {
-    bed_id: 'bed-1',
-    check_residuals: true,
-  });
-  const items = asked.report.findings.filter(
-    (one: Finding) => one.key === 'residual_config',
-  );
-  assert.equal(items.length, 1);
-  assert.equal(items[0].not_read, true);
-  assert.equal(items[0].device, undefined);
-  assert.equal(asked.report.ready, false);
-  const left = await s.json('env_precheck', { bed_id: 'bed-1' });
-  assert.equal(finding(left, 'residual_config'), undefined);
-  assert.equal(left.report.ready, true);
+  for (const extra of [{ check_residuals: true }, {}]) {
+    const answer = await s.json('env_precheck', { bed_id: 'bed-1', ...extra });
+    const items = answer.report.findings.filter(
+      (one: Finding) => one.key === 'residual_config',
+    );
+    assert.equal(items.length, 1);
+    assert.equal(items[0].not_read, true);
+    assert.equal(items[0].device, undefined);
+    assert.equal(answer.report.ready, false);
+  }
 });
 
 // ---- foreign_activity_scan: what a call asks to leave out is told, and counts --------------------------------------------------
@@ -2228,4 +2225,661 @@ test('onboarding_checkpoint: where the interface has no device terminals Circle 
   );
   assert.equal(said.recorded.status, '未确认');
   assert.deepEqual(said.contract.completed_steps, []);
+});
+
+// ---- env_precheck: what Circle reads itself, through a console of this conversation ----------------------------------------------
+
+/** The jump host of ENVIRONMENT, as a console of the conversation sits on it. */
+const LOCAL_JUMP = '127.0.0.1:22';
+
+const FIVE = [
+  'framework_mirror',
+  'framework_projection',
+  'excel_template',
+  'excel_contract',
+  'result_channel',
+];
+
+/** What the jump host prints for the lines the check reads on it. */
+const JUMP_PRINTS: Record<string, string[]> = {
+  'ls /opt/runner': ['runner.py', 'lib'],
+  'cat /opt/runner/rules.id': ['rules-sha-1234'],
+  'ls /opt/templates': ['run-template.xlsx'],
+  'cat /opt/runner/contract.json': ['{"source": "sha-1234"}'],
+  'cat /run/gateway/status': ['ok'],
+};
+
+/**
+ * The jump host and the two routers as consoles of conversation s1 (t1, t2, t3), each at the address of its saved profile. The
+ * routers print what `leftovers` says for the view line, and nothing for a clean one.
+ */
+function theEnvironmentsConsoles(
+  s: Setup,
+  leftovers: Record<string, string[]> = {},
+  over: { jump?: Partial<Parameters<FakeConsoles['open']>[0]> } = {},
+) {
+  s.consoles.open({
+    conversation: 's1',
+    id: 't1',
+    name: 'jump-host',
+    host: LOCAL_JUMP,
+    respond: (line) => JUMP_PRINTS[line],
+    ...over.jump,
+  });
+  for (const [id, name, host] of [
+    ['t2', 'router-a', '192.0.2.11:22'],
+    ['t3', 'router-b', '192.0.2.12:22'],
+  ] as const)
+    s.consoles.open({
+      conversation: 's1',
+      id,
+      name,
+      host,
+      respond: (line) =>
+        line === 'show leftovers' ? leftovers[name] : undefined,
+    });
+}
+
+/** Every item of the check read, each by a line of its console. */
+const ALL_READS = [
+  {
+    item: 'framework_mirror',
+    terminal_session: 't1',
+    command: 'ls /opt/runner',
+    expect: 'runner.py',
+  },
+  {
+    item: 'framework_projection',
+    terminal_session: 't1',
+    command: 'cat /opt/runner/rules.id',
+    expect: 'rules-sha-1234',
+  },
+  {
+    item: 'excel_template',
+    terminal_session: 't1',
+    command: 'ls /opt/templates',
+    expect: 'run-template.xlsx',
+  },
+  {
+    item: 'excel_contract',
+    terminal_session: 't1',
+    command: 'cat /opt/runner/contract.json',
+    expect: 'sha-1234',
+  },
+  {
+    item: 'result_channel',
+    terminal_session: 't1',
+    command: 'cat /run/gateway/status',
+    expect: 'ok',
+  },
+  {
+    item: 'residual_config',
+    device: 'router-a',
+    terminal_session: 't2',
+    command: 'show leftovers',
+  },
+  {
+    item: 'residual_config',
+    device: 'router-b',
+    terminal_session: 't3',
+    command: 'show leftovers',
+  },
+];
+
+test('env_precheck: a bare call does not say the start may go on: what nobody read is listed as not known, each with the step that brings it', async (t) => {
+  const s = setup(t, { profiles: ENVIRONMENT });
+  trustJumpHostKey(s.home);
+  const bare = await s.json('env_precheck', { bed_id: 'bed-1' });
+  assert.equal(bare.report.ready, false);
+  assert.doesNotMatch(bare.summary, /可继续/);
+  assert.match(bare.summary, /尚有阻断项/);
+  // The jump host's key and the devices' logins were read (the saved profiles, the record of trusted keys)
+  assert.equal(finding(bare, 'jumphost')!.severity, '正常');
+  // Everything else of the layer is told at once, as not known: the runner's mirror, rules identity, template and contract, the
+  // result channel, and what each device holds from before
+  assert.deepEqual(
+    bare.report.findings
+      .filter((one: Finding) => one.not_read)
+      .map((one: Finding) => [one.key, one.device]),
+    [
+      ['framework_mirror', undefined],
+      ['framework_projection', undefined],
+      ['excel_template', undefined],
+      ['excel_contract', undefined],
+      ['result_channel', 'jump-host'],
+      ['residual_config', 'router-a'],
+      ['residual_config', 'router-b'],
+    ],
+  );
+  for (const one of bare.report.findings.filter((f: Finding) => f.not_read)) {
+    assert.match(one.evidence, /^没有人读过/, one.key);
+    assert.match(one.next_action, /reads/, one.key);
+  }
+  // Nothing was typed to anything: it read only what Circle holds
+  assert.equal(s.consoles.requests.length, 0);
+  // The person's own form says the same, and has no claim of a model in it
+  const typed = await runOnboardingPrecheck(
+    { home: () => s.home, secrets: () => ({}) },
+    { bed_id: 'bed-1' },
+    undefined,
+    { record: false },
+  );
+  assert.equal(typed.report.ready, false);
+  assert.doesNotMatch(typed.summary, /可继续/);
+  assert.equal(
+    typed.summary.split('\n').filter((line) => line.startsWith('- [未知'))
+      .length,
+    7,
+  );
+});
+
+test("env_precheck: what Circle reads through the consoles it is named counts, told with the console, the line, what was printed and the call's own condition, and is never called confirmed", async (t) => {
+  const s = setup(t, { profiles: ENVIRONMENT });
+  trustJumpHostKey(s.home);
+  theEnvironmentsConsoles(s);
+  const answer = await s.json('env_precheck', {
+    bed_id: 'bed-1',
+    reads: ALL_READS,
+  });
+  assert.equal(answer.report.ready, true);
+  // Exactly the lines asked for were typed, one console each
+  assert.deepEqual(
+    s.consoles.typed,
+    ALL_READS.map((one) => one.command),
+  );
+  for (const key of FIVE) {
+    const one = finding(answer, key)!;
+    assert.equal(one.severity, '正常', key);
+    assert.equal(one.not_read, undefined, key);
+    assert.equal(one.readings.length, 1, key);
+    assert.equal(one.readings[0]!.status, '未确认', key);
+    assert.match(one.readings[0]!.console, /^t1（127\.0\.0\.1:22）$/, key);
+    assert.match(one.evidence, /读了终端 t1（127\.0\.0\.1:22） 上的「/, key);
+    assert.match(one.evidence, /调用里给的，状态未确认/, key);
+  }
+  assert.deepEqual(finding(answer, 'framework_mirror')!.readings[0]!.printed, [
+    'runner.py',
+    'lib',
+  ]);
+  assert.equal(
+    finding(answer, 'framework_mirror')!.readings[0]!.expect,
+    'runner.py',
+  );
+  assert.equal(finding(answer, 'framework_mirror')!.readings[0]!.met, true);
+  for (const device of ['router-a', 'router-b']) {
+    const one = finding(answer, 'residual_config', device)!;
+    assert.equal(one.severity, '正常', device);
+    assert.equal(one.readings[0]!.printed_lines, 0, device);
+    assert.match(
+      one.evidence,
+      /「show leftovers」，没有打出任何内容；没有留下的配置/,
+      device,
+    );
+  }
+  // What was asked, and what came of each line
+  assert.deepEqual(
+    answer.reads.map(
+      (one: { item: string; typed: boolean; outcome: string }) => [
+        one.item,
+        one.typed,
+        one.outcome,
+      ],
+    ),
+    ALL_READS.map((one) => [one.item, true, 'met']),
+  );
+  // It says the start may go on, and tells what that rests on, apart: none of it is called confirmed
+  assert.match(
+    answer.summary,
+    /^环境预检查（bed-1）：可继续（其中 7 项的判定条件是调用里给的，状态未确认，见下）/,
+  );
+  assert.equal(
+    answer.summary.split('\n').filter((line: string) => line.startsWith('  · '))
+      .length,
+    7,
+  );
+  assert.doesNotMatch(answer.summary, /已确认/);
+  // What Circle read of its own (the key, the logins) is as it was
+  assert.equal(finding(answer, 'jumphost')!.severity, '正常');
+  // The call asks as a line typed to a device does; a call that reads nothing asks nothing
+  const precheck = onboardingTools({
+    home: () => s.home,
+    secrets: () => ({}),
+  }).find((tool) => tool.name === 'env_precheck')!;
+  assert.equal(
+    precheck.callEffect?.({ bed_id: 'bed-1', reads: ALL_READS }, []),
+    'unknown',
+  );
+  assert.equal(
+    precheck.callEffect?.({ bed_id: 'bed-1', reads: [] }, []),
+    'read',
+  );
+  assert.equal(precheck.callEffect?.({ bed_id: 'bed-1' }, []), 'read');
+  assert.equal(precheck.variables, false);
+});
+
+test('env_precheck: a line Circle cannot class as a view line for its console is not typed, and its item stays not known, saying so', async (t) => {
+  const s = setup(t, { profiles: ENVIRONMENT });
+  trustJumpHostKey(s.home);
+  theEnvironmentsConsoles(s);
+  const shell = [
+    'rm -rf /opt/runner',
+    'cat /opt/runner/rules.id > /tmp/x',
+    'ls /opt/runner; reboot',
+    'sha256sum /opt/runner/runner.py',
+    'cat /home/operator/.ssh/id_rsa',
+    'ls $(whoami)',
+    'ls /opt/runner\nrm x',
+    'curl http://127.0.0.1/status',
+    '',
+  ];
+  const device = [
+    'reload',
+    'show leftovers | redirect flash:x',
+    'display current-configuration > x',
+    'show leftovers; reload',
+    'ls',
+    'show reset-counters',
+    'copy running-config startup-config',
+    'show',
+  ];
+  const answer = await s.json('env_precheck', {
+    bed_id: 'bed-1',
+    reads: [
+      ...shell.map((command) => ({
+        item: 'framework_mirror',
+        terminal_session: 't1',
+        command,
+        expect: 'x',
+      })),
+      ...device.map((command) => ({
+        item: 'residual_config',
+        device: 'router-a',
+        terminal_session: 't2',
+        command,
+      })),
+    ],
+  });
+  // Nothing was typed to any console
+  assert.deepEqual(s.consoles.typed, []);
+  // Each is told as not typed, and why; the items are not known, never fine
+  const left = answer.reads.filter((one: { typed: boolean }) => !one.typed);
+  assert.equal(left.length, shell.length - 1 + device.length);
+  for (const one of left) assert.match(one.why, /没有发到终端上/);
+  assert.match(
+    answer.reads.find(
+      (one: { line: string }) => one.line === 'rm -rf /opt/runner',
+    ).why,
+    /^调用里写的「rm -rf \/opt\/runner」/,
+  );
+  assert.match(
+    answer.reads.find((one: { line: string }) => one.line === 'reload').why,
+    /不是查看命令/,
+  );
+  assert.equal(finding(answer, 'framework_mirror')!.not_read, true);
+  assert.match(
+    finding(answer, 'framework_mirror')!.evidence,
+    /^试着读过跳板机上自动化运行器的源码镜像，没有读成：/,
+  );
+  assert.equal(finding(answer, 'residual_config', 'router-a')!.not_read, true);
+  // No view line to check with is no clean device: the page's words
+  assert.match(
+    finding(answer, 'residual_config', 'router-a')!.evidence,
+    /没有对应的查看命令可核对，不当成干净/,
+  );
+  assert.equal(answer.report.ready, false);
+  // The same lines that only read are typed
+  const reads = await s.json('env_precheck', {
+    bed_id: 'bed-1',
+    reads: [
+      {
+        item: 'framework_mirror',
+        terminal_session: 't1',
+        command: 'ls /opt/runner | wc -l',
+        expect: '2',
+      },
+      {
+        item: 'framework_projection',
+        terminal_session: 't1',
+        command: 'cat /opt/runner/rules.id',
+        expect: 'sha',
+      },
+      {
+        item: 'residual_config',
+        device: 'router-a',
+        terminal_session: 't2',
+        command: 'display ip routing-table 192.0.2.0/24',
+      },
+    ],
+  });
+  assert.deepEqual(s.consoles.typed, [
+    'ls /opt/runner | wc -l',
+    'cat /opt/runner/rules.id',
+    'display ip routing-table 192.0.2.0/24',
+  ]);
+  assert.equal(
+    reads.reads.every((one: { typed: boolean }) => one.typed),
+    true,
+  );
+});
+
+test('env_precheck: a line goes only to the console of the jump host or of the device it is for, and a read that fails or is not whole is not known', async (t) => {
+  const s = setup(t, { profiles: ENVIRONMENT });
+  trustJumpHostKey(s.home);
+  theEnvironmentsConsoles(s);
+  const why = async (read: Record<string, unknown>) => {
+    const answer = await s.json('env_precheck', {
+      bed_id: 'bed-1',
+      reads: [read],
+    });
+    return answer.reads?.[0] as
+      { typed: boolean; outcome: string; why?: string } | undefined;
+  };
+  const mirror = {
+    item: 'framework_mirror',
+    command: 'ls /opt/runner',
+    expect: 'runner.py',
+  };
+  // A console of another host is not the jump host's, a device's is not the jump host's, the person's tab is not a console
+  assert.match(
+    (await why({ ...mirror, terminal_session: 't2' }))!.why!,
+    /连的是 192\.0\.2\.11:22，不是跳板机 127\.0\.0\.1:22/,
+  );
+  assert.match(
+    (await why({ ...mirror, terminal_session: 'local:abc' }))!.why!,
+    /他自己的终端标签页/,
+  );
+  assert.match(
+    (await why({ ...mirror, terminal_session: 't9' }))!.why!,
+    /no terminal t9/,
+  );
+  const show = { item: 'residual_config', command: 'show leftovers' };
+  assert.match(
+    (await why({ ...show, device: 'router-a', terminal_session: 't3' }))!.why!,
+    /不是设备 router-a 的终端：它在 192\.0\.2\.11:22/,
+  );
+  assert.match(
+    (await why({ ...show, device: 'router-a', terminal_session: 't1' }))!.why!,
+    /不是设备 router-a 的终端/,
+  );
+  assert.match(
+    (await why({ ...show, device: 'router-z', terminal_session: 't2' }))!.why!,
+    /没有存着名叫 router-z 的设备配置/,
+  );
+  assert.deepEqual(s.consoles.typed, []);
+  // An entry that is not a request is left out, and said so
+  const incomplete = await s.json('env_precheck', {
+    bed_id: 'bed-1',
+    reads: [
+      { item: 'residual_config', terminal_session: 't2', command: 'show x' },
+      { item: 'weather', terminal_session: 't1', command: 'ls' },
+      'ls',
+    ],
+  });
+  assert.equal(incomplete.reads, undefined);
+  assert.equal(incomplete.reads_left_out.length, 3);
+  // No console in this host at all
+  const bare = setup(t, {
+    profiles: ENVIRONMENT,
+    withoutTerminals: true,
+  });
+  trustJumpHostKey(bare.home);
+  const none = await bare.json('env_precheck', {
+    bed_id: 'bed-1',
+    reads: [{ ...mirror, terminal_session: 't1' }],
+  });
+  assert.match(none.reads[0].why, /这个界面里没有设备终端/);
+  // A read that stops at a pager, or one that cannot be told whole, is not known; so is nothing printed by a device that echoes nothing
+  const paged = setup(t, { profiles: ENVIRONMENT });
+  trustJumpHostKey(paged.home);
+  theEnvironmentsConsoles(
+    paged,
+    {},
+    { jump: { pager: (line) => line === 'ls /opt/runner' } },
+  );
+  const stopped = await paged.json('env_precheck', {
+    bed_id: 'bed-1',
+    reads: [{ ...mirror, terminal_session: 't1' }],
+  });
+  assert.equal(stopped.reads[0].outcome, 'unread');
+  assert.equal(stopped.reads[0].typed, true);
+  assert.equal(finding(stopped, 'framework_mirror')!.not_read, true);
+  const mute = setup(t, { profiles: ENVIRONMENT });
+  trustJumpHostKey(mute.home);
+  mute.consoles.open({
+    conversation: 's1',
+    id: 't2',
+    name: 'router-a',
+    host: '192.0.2.11:22',
+    echo: false,
+  });
+  const silent = await mute.json('env_precheck', {
+    bed_id: 'bed-1',
+    reads: [
+      {
+        item: 'residual_config',
+        device: 'router-a',
+        terminal_session: 't2',
+        ...{ command: 'show leftovers' },
+      },
+    ],
+  });
+  assert.match(silent.reads[0].why, /设备没有回显这条命令，看不出它有没有执行/);
+  assert.equal(finding(silent, 'residual_config', 'router-a')!.not_read, true);
+  assert.equal(
+    finding(silent, 'residual_config', 'router-a')!.severity,
+    '严重问题',
+  );
+});
+
+test("env_precheck: a printout that does not meet the call's condition is a problem and is told as it was, and what a device printed for its view line is what is left on it", async (t) => {
+  const s = setup(t, {
+    profiles: ENVIRONMENT,
+    secrets: { JUMP_PASS: SECRET_VAL },
+  });
+  trustJumpHostKey(s.home);
+  s.consoles.open({
+    conversation: 's1',
+    id: 't1',
+    name: 'jump-host',
+    host: LOCAL_JUMP,
+    respond: (line) =>
+      line === 'ls /opt/runner'
+        ? ['lib']
+        : line === 'ls /opt/gone'
+          ? ["ls: cannot access '/opt/gone': No such file or directory"]
+          : line === 'cat /opt/runner/rules.id'
+            ? ['rules-sha-1234 PASSWORD=' + SECRET_VAL]
+            : undefined,
+  });
+  s.consoles.open({
+    conversation: 's1',
+    id: 't2',
+    name: 'router-a',
+    host: '192.0.2.11:22',
+    respond: (line) =>
+      line === 'show leftovers'
+        ? ['interface loopback9', 'ip route 192.0.2.128/25 192.0.2.1']
+        : undefined,
+  });
+  const answer = await s.json('env_precheck', {
+    bed_id: 'bed-1',
+    reads: [
+      {
+        item: 'framework_mirror',
+        terminal_session: 't1',
+        command: 'ls /opt/runner',
+        expect: 'runner.py',
+      },
+      {
+        item: 'excel_template',
+        terminal_session: 't1',
+        command: 'ls /opt/gone',
+      },
+      {
+        item: 'framework_projection',
+        terminal_session: 't1',
+        command: 'cat /opt/runner/rules.id',
+        expect: 'rules-sha-1234',
+      },
+      {
+        item: 'residual_config',
+        device: 'router-a',
+        terminal_session: 't2',
+        command: 'show leftovers',
+      },
+    ],
+  });
+  const mirror = finding(answer, 'framework_mirror')!;
+  assert.equal(mirror.severity, '严重问题');
+  assert.equal(mirror.remediation_kind, 'auto_fix');
+  assert.match(
+    mirror.evidence,
+    /打出 1 行：lib；调用里要求读出的内容含「runner\.py」：不符合/,
+  );
+  // What the program printed to say what went wrong is no content: an error is not a reading of the file
+  const gone = finding(answer, 'excel_template')!;
+  assert.equal(gone.severity, '严重问题');
+  assert.match(gone.evidence, /调用里的条件是读到内容：什么都没有读到/);
+  assert.equal(gone.readings[0]!.met, false);
+  // The secret in what the console printed is told as its name; the condition (the text the call asked for) still holds
+  assert.equal(finding(answer, 'framework_projection')!.severity, '正常');
+  assert.match(
+    finding(answer, 'framework_projection')!.evidence,
+    /PASSWORD=%JUMP_PASS%/,
+  );
+  // The printout is Circle's own words with no secret in them
+  assert.doesNotMatch(JSON.stringify(answer), new RegExp(SECRET_VAL));
+  // Every line the device printed for its view line is left on it, listed to be cleared, and the check is not ready
+  const left = finding(answer, 'residual_config', 'router-a')!;
+  assert.equal(left.severity, '严重问题');
+  assert.equal(answer.report.residual_cleanup.detected, true);
+  assert.deepEqual(answer.report.residual_cleanup.foreign_items_to_clear, [
+    'router-a: interface loopback9',
+    'router-a: ip route 192.0.2.128/25 192.0.2.1',
+  ]);
+  assert.match(answer.summary, /待确认清理清单（共 2 项）/);
+  assert.equal(answer.report.ready, false);
+});
+
+test('env_precheck: the person is asked about a call that has Circle type lines to a console as about any line typed to a device, and a call that reads nothing asks nothing', async (t) => {
+  const home = scratch(t);
+  const workspace = scratch(t);
+  const settings = trustFolder(defaultSettings(), workspace);
+  const replies = (id: string) => [
+    {
+      message: {
+        id: 'call-' + id,
+        role: 'assistant' as const,
+        content: '',
+        tool_calls: [
+          {
+            id: 'plain-' + id,
+            name: 'env_precheck',
+            args: { bed_id: 'bed-1' },
+          },
+          {
+            id: 'reads-' + id,
+            name: 'env_precheck',
+            args: {
+              bed_id: 'bed-1',
+              reads: [
+                {
+                  item: 'framework_mirror',
+                  terminal_session: 't1',
+                  command: 'ls /opt/runner',
+                  expect: 'x',
+                },
+              ],
+            },
+          },
+        ],
+      },
+      usage: emptyUsage(),
+    },
+    {
+      message: {
+        id: 'done-' + id,
+        role: 'assistant' as const,
+        content: 'done',
+      },
+      usage: emptyUsage(),
+    },
+  ];
+  for (const mode of ['manual', 'auto'] as const) {
+    const app = new SessionApp(workspace, home, settings);
+    const ui = app as unknown as {
+      screen: { render: () => void };
+      off?: () => void;
+      offSignals?: () => void;
+      flashTimer?: ReturnType<typeof setTimeout>;
+      input: { close: () => void };
+      views: Map<string, { interactions: { close: () => void } }>;
+      sessions?: { close: () => Promise<void> };
+      browsers: Map<string, { close: () => Promise<void> }>;
+    };
+    ui.screen.render = () => {};
+    await app.attach({
+      workspace,
+      home,
+      settings,
+      model: new ScriptedModel(replies(mode)),
+      headless: false,
+    });
+    cleanup(t, async () => {
+      ui.off?.();
+      ui.offSignals?.();
+      if (ui.flashTimer) clearTimeout(ui.flashTimer);
+      ui.input.close();
+      for (const view of ui.views.values()) view.interactions.close();
+      await (ui.sessions?.close() ?? app.runtime?.close());
+      await Promise.all([...ui.browsers.values()].map((b) => b.close()));
+    });
+    const runtime = app.runtime!;
+    runtime.setMode(mode);
+    const asked: { id: string; reason?: unknown }[] = [];
+    runtime.harness.options.approve = async (call: ToolCall) => {
+      asked.push({ id: call.id });
+      return 'reject';
+    };
+    await runtime.harness.run('check the environment');
+    // Manual: only the call that types asks, as a line to a device does; auto: neither asks
+    assert.deepEqual(
+      asked.map((one) => one.id),
+      mode === 'manual' ? ['reads-manual'] : [],
+      mode,
+    );
+  }
+});
+
+test("env_precheck: what it answered for a jump host is Circle's record of it, and the precheck step is done on a check that answered ready", async (t) => {
+  const s = setup(t, { profiles: ENVIRONMENT });
+  const step = () =>
+    s.json('onboarding_checkpoint', {
+      action: 'complete_step',
+      bed_endpoint: LOCAL_JUMP,
+      step: 'precheck',
+    });
+  // A check that read nothing answers that it is not ready, and the step is not done on the model's word that it was
+  trustJumpHostKey(s.home);
+  const bare = await s.json('env_precheck', { bed_id: 'bed-1' });
+  assert.equal(bare.report.ready, false);
+  assert.equal(
+    loadOnboardingCheckpoint(LOCAL_JUMP, s.home)?.last_precheck?.ready,
+    false,
+  );
+  assert.equal((await step()).recorded.status, '未确认');
+  // The check that read every item through the consoles answered ready: that is the evidence
+  theEnvironmentsConsoles(s);
+  const read = await s.json('env_precheck', {
+    bed_id: 'bed-1',
+    reads: ALL_READS,
+  });
+  assert.equal(read.report.ready, true);
+  assert.equal(
+    loadOnboardingCheckpoint(LOCAL_JUMP, s.home)?.last_precheck?.ready,
+    true,
+  );
+  const done = await step();
+  assert.equal(done.recorded.status, '已确认');
+  assert.deepEqual(done.contract.completed_steps, ['precheck']);
 });

@@ -62,6 +62,7 @@ import {
   ENV_PRECHECK,
   ENV_RESIDUAL_CLEANUP,
   FOREIGN_ACTIVITY_SCAN,
+  environmentReads,
   LEFT_ON_A,
   ONBOARDING_CHECKPOINT,
   OTHERS_PROGRAM,
@@ -220,15 +221,24 @@ test(
     env.giveDevicesTheirLogin();
     replies.push(
       step('c1', 'terminal_connect', { profile: 'jump-host' }),
-      step('p2', ENV_PRECHECK, precheckArgs({ bedId: 'bed-1' })),
+      // Circle has its own terminals on the devices, and the check reads the environment through them
+      step('c2', 'terminal_connect', { profile: 'router-a' }),
+      step('c3', 'terminal_connect', { profile: 'router-b' }),
+      step(
+        'p2',
+        ENV_PRECHECK,
+        precheckArgs({ bedId: 'bed-1', reads: environmentReads() }),
+      ),
       answer('the environment is ready'),
     );
     await submit(story, 'I put it right, check again', {
       answer: personAnswers(undefined, true),
     });
-    const [first, , second] = toolResults(story).map((message) =>
+    const results = toolResults(story).map((message) =>
       String(message.content),
     );
+    const first = results[0];
+    const second = results.at(-1);
     assert.equal(readPrecheck(first ?? '').ready, false, first);
     const again = readPrecheck(second ?? '');
     assert.deepEqual(
@@ -266,12 +276,20 @@ test(
   async (t) => {
     const env = await environmentWithUntrustedKey(t);
     const claim = precheckClaims({ bedId: 'bed-1', jumpHostKeyTrusted: true });
+    // The same claim, the second time with the lines Circle reads the environment with through its terminals on the devices
+    const claimAndReads = precheckClaims({
+      bedId: 'bed-1',
+      jumpHostKeyTrusted: true,
+      reads: environmentReads(),
+    });
     const story = await interactiveSession(
       t,
       [
         step('p1', ENV_PRECHECK, claim),
         TRUSTS_THE_KEY,
-        step('p2', ENV_PRECHECK, claim),
+        step('c2', 'terminal_connect', { profile: 'router-a' }),
+        step('c3', 'terminal_connect', { profile: 'router-b' }),
+        step('p2', ENV_PRECHECK, claimAndReads),
         answer('checked twice'),
       ],
       { home: env.home },
@@ -280,9 +298,11 @@ test(
     await submit(story, 'check the environment before the compile', {
       answer: personAnswers(undefined, true),
     });
-    const [before, , after] = toolResults(story).map((message) =>
+    const results = toolResults(story).map((message) =>
       String(message.content),
     );
+    const before = results[0];
+    const after = results.at(-1);
     // Nobody has trusted the key of the jump host; the call says so, and only the call
     const unconfirmed = readPrecheck(before ?? '');
     assert.ok(
@@ -323,17 +343,14 @@ test(
           ENV_PRECHECK,
           precheckClaims({ bedId: 'bed-1', residualsNotRead: true }),
         ),
-        // Read through, and found clean: the same check can say so
+        // Circle has its terminals on the devices, and the same check reads them through those: read, and found clean, it can
+        // say so
+        step('c2', 'terminal_connect', { profile: 'router-a' }),
+        step('c3', 'terminal_connect', { profile: 'router-b' }),
         step(
           'p2',
           ENV_PRECHECK,
-          precheckArgs({
-            bedId: 'bed-1',
-            leftovers: [
-              { device: 'router-a', items: [] },
-              { device: 'router-b', items: [] },
-            ],
-          }),
+          precheckArgs({ bedId: 'bed-1', reads: environmentReads() }),
         ),
         answer('checked twice'),
       ],
@@ -343,9 +360,11 @@ test(
     await submit(story, 'check the environment before the compile', {
       answer: personAnswers(undefined, true),
     });
-    const [, unread, read] = toolResults(story).map((message) =>
+    const results = toolResults(story).map((message) =>
       String(message.content),
     );
+    const unread = results[1];
+    const read = results.at(-1);
     const isResidualItem = (item: { title: string }) =>
       /残留|留下的配置|旧配置/.test(item.title);
     assert.deepEqual(

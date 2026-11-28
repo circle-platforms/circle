@@ -98,8 +98,31 @@ export interface EnvPrecheckFinding {
    * check that has one is not ready.
    */
   not_read?: boolean;
+  /**
+   * What Circle read through a console to judge this item: where, the line it typed and what was printed. The line and the
+   * condition the printout was judged by come from the call, so the verdict rests on a model-given condition on a real reading;
+   * it is never shown as confirmed (已确认).
+   */
+  readings?: PrecheckReading[];
   evidence: string;
   next_action: string;
+}
+
+/** One line Circle typed to a console of this conversation, and what the console printed for it. */
+export interface PrecheckReading {
+  /** The console it was read through: its id, its name and where it sits. */
+  console: string;
+  /** The line typed, as the call gave it. */
+  line: string;
+  /** What was printed, as far as it is told here (at most the first lines, each cut); `printed_lines` is how many there were. */
+  printed: string[];
+  printed_lines: number;
+  /** The text the printout had to contain, as the call gave it. None where the call gave none. */
+  expect?: string;
+  /** Whether the printout met the condition the call set. */
+  met: boolean;
+  /** The condition is the call's, not Circle's: a verdict on it is not confirmed. */
+  status: '未确认';
 }
 
 export interface ResidualCleanupState {
@@ -178,6 +201,22 @@ export type AutoFixCheckSpec =
       >;
     };
 
+/**
+ * An item Circle read through a console it holds, judged against the condition the call gave: the printout is Circle's own
+ * reading, and the verdict rests on that condition. `unread` is for a line that was not typed or a read that was not whole.
+ */
+export interface ItemReadingInput {
+  key: Exclude<UnreadItemKey, 'serial_reset_channel'>;
+  /** The device a leftovers reading is of. */
+  device?: string;
+  outcome: 'met' | 'not_met' | 'unread';
+  /** For `unread`: what stopped it, in words that end with what to do. */
+  why?: string;
+  readings: readonly PrecheckReading[];
+  /** For `not_met` leftovers: the lines the device printed, each one an item that is left. */
+  leftovers?: readonly string[];
+}
+
 /** The items a call can ask about that Circle's own check does not read, or reads only where a device was read. */
 export type UnreadItemKey =
   | AutoFixCandidateInput['key']
@@ -212,11 +251,36 @@ export interface RunEnvPrecheckInput {
   /** What was read off the devices: one entry for each device that was read, with no items for one that holds nothing. */
   checkResiduals?: () => Promise<readonly ResidualDeviceObservation[]>;
   residualUserConfirmed?: boolean;
+  /** What the caller read through consoles it holds, one entry for each item (and device): readings, not claims. */
+  readings?: readonly ItemReadingInput[];
+  /**
+   * What the call says the devices hold. Items it names are listed to be cleared, as what is left; an empty list is not a
+   * reading, and a device that is only named here has not been read.
+   */
+  claimedResiduals?: readonly ResidualDeviceObservation[];
   /** Items asked about that nobody read. */
   unread?: readonly UnreadItemInput[];
   perCaseSkips?: readonly PerCaseSkipEntry[];
   secrets?: Record<string, string>;
 }
+
+/**
+ * The items of the check each layer lists, whether or not the call asked about them: an item on it that nobody read is not
+ * known, never fine. `serial_reset_channel` is not among them: Circle has none, and that it is not configured is a fact it
+ * knows, which InfoTest rates a warning that does not stop a compile.
+ */
+const LAYER_ITEMS: Record<PrecheckLayer, readonly UnreadItemKey[]> = {
+  pre_compile_19: [
+    'framework_mirror',
+    'framework_projection',
+    'excel_template',
+    'excel_contract',
+    'result_channel',
+    'residual_config',
+  ],
+  pre_dispatch_bed_6: ['residual_config'],
+  pre_dispatch_workbook_4: [],
+};
 
 function titleFor(key: string): string {
   return PRECHECK_ITEM_TITLES[key] ?? '未知环境检查项';
@@ -230,8 +294,16 @@ function safeEvidence(text: string, secrets: Record<string, string>): string {
 }
 
 /**
- * What each unread item is, and what to do about it. Circle's own check reads none of these: they sit on the jump host, the
- * gateway or the Hub's side, and a call that says how they stand is not a reading of them.
+ * How a call reads an item on the jump host: the step that brings it. Circle reads it only through a console of this
+ * conversation, with a line its own rules class as read-only, and the line and the text the printout must contain are the
+ * call's; the Hub's side of the check (`bed/precheck`) is the other way to get it read.
+ */
+const readOnJumpHost = (item: string, hint: string): string =>
+  `经跳板机的终端读它：先用 terminal_connect 连上跳板机，再把 { item: "${item}", terminal_session: <跳板机终端的编号>, command: <一条只读的查看命令，${hint}>, expect: <读出的内容里应当有的文字，可不写> } 写进 reads，重跑环境预检查；也可以由 Hub 一侧自动化环境管理组件的预检查（bed/precheck）来查，查过以后再开始编译`;
+
+/**
+ * What each unread item is, and what to do about it. Circle reads these only through a console of this conversation that the
+ * call names (`reads`); a call that says how they stand is not a reading of them.
  */
 const UNREAD_COPY: Record<
   Exclude<UnreadItemKey, 'residual_config'>,
@@ -239,29 +311,45 @@ const UNREAD_COPY: Record<
 > = {
   framework_mirror: {
     what: '跳板机上自动化运行器的源码镜像',
-    next: '这一项由读得到它的一侧来查（Hub 一侧自动化环境管理组件的预检查 bed/precheck），查过以后再开始编译',
+    next: readOnJumpHost('framework_mirror', '例如 ls 加运行器源码所在的目录'),
   },
   framework_projection: {
     what: '运行器规则的身份（派生的执行规则和运行器是不是同一个版本）',
-    next: '这一项由读得到它的一侧来查（Hub 一侧自动化环境管理组件的预检查 bed/precheck），查过以后再开始编译',
+    next: readOnJumpHost(
+      'framework_projection',
+      '例如 cat 记着规则身份的文件，expect 写 Hub 一侧登记的那个摘要',
+    ),
   },
   excel_template: {
     what: '自动化用例的运行模板',
-    next: '这一项由读得到它的一侧来查（Hub 一侧自动化环境管理组件的预检查 bed/precheck），查过以后再开始编译',
+    next: readOnJumpHost(
+      'excel_template',
+      '例如 ls 加运行模板所在的文件，expect 写模板的名字或摘要',
+    ),
   },
   excel_contract: {
     what: '自动化用例的函数契约',
-    next: '这一项由读得到它的一侧来查（Hub 一侧自动化环境管理组件的预检查 bed/precheck），查过以后再开始编译',
+    next: readOnJumpHost(
+      'excel_contract',
+      '例如 cat 函数契约文件，expect 写运行器源码的摘要',
+    ),
   },
   result_channel: {
     what: '上机结果的回读通道',
-    next: '这一项由读得到它的一侧来探（Hub 一侧自动化环境管理组件的预检查 bed/precheck 从网关读作业状态和结果），探过以后再开始编译',
+    next: readOnJumpHost(
+      'result_channel',
+      '例如 cat 网关记着作业状态的文件，读到内容才算通',
+    ),
   },
   serial_reset_channel: {
     what: '串口复位通道',
     next: 'Circle 里没有串口复位通道可读：调用里不要写这一项，不写就按「未配置」列为警告，不拦编译',
   },
 };
+
+/** How a leftovers reading of one device is asked for: the view line is the call's, and an empty printout of it means nothing is left. */
+const readOnDevice = (device?: string): string =>
+  `先用 terminal_connect 连上${device ? `设备 ${device}` : '各台设备'}，再把 { item: "residual_config", device: ${device ? `"${device}"` : '<设备名>'}, terminal_session: <它的终端编号>, command: <一条查看命令，以 show 或 display 开头，打出来的内容就是留下的配置，什么都不打就是没有> } 写进 reads，重跑环境预检查`;
 
 /** The finding for an item the check was asked about and nobody read: not known, never fine, and it keeps the check from being ready. */
 function unreadFinding(
@@ -285,11 +373,11 @@ function unreadFinding(
       remediation_kind: 'human_action',
       not_read: true,
       evidence: entry.device
-        ? `没有人读过${where}有没有以前留下的配置：这次调用没有给出它的读数${called}`
-        : `没有人读过${where}有没有以前留下的配置：这次调用没有给出任何设备的读数${called}`,
+        ? `没有人读过${where}有没有以前留下的配置：这次调用没有经它的终端读过它，没有对应的查看命令可核对，不当成干净${called}`
+        : `没有人读过${where}有没有以前留下的配置：这次调用没有读任何设备，环境里也没有登记设备${called}`,
       next_action: entry.device
-        ? `经设备 ${safeEvidence(entry.device, secrets)} 的终端读出它现在的配置，把读到的（没有残留也要写明）按设备写进 residuals，再重跑环境预检查`
-        : '经各台设备的终端读出它们现在的配置（环境里还没有登记设备的，先登记），按设备写进 residuals，再重跑环境预检查',
+        ? readOnDevice(safeEvidence(entry.device, secrets))
+        : `环境里还没有登记设备的，先登记；${readOnDevice()}`,
     };
   }
   const copy = UNREAD_COPY[entry.key];
@@ -302,8 +390,133 @@ function unreadFinding(
     severity: serial ? '警告' : '严重问题',
     remediation_kind: serial ? 'notify_only' : 'human_action',
     not_read: true,
-    evidence: `没有人读过${copy.what}：Circle 的预检查读不到它${called}`,
+    evidence: serial
+      ? `没有人读过${copy.what}：Circle 里没有它可读${called}`
+      : `没有人读过${copy.what}：这次调用没有经终端读它${called}`,
     next_action: copy.next,
+  };
+}
+
+/** The first lines a console printed, as far as the answer tells them. */
+const TOLD_LINES = 5;
+
+/** What a reading Circle made is, in words: where it read, the line it typed, what was printed, and the condition it was judged by. */
+function describeReading(reading: PrecheckReading, leftovers: boolean): string {
+  const told = reading.printed.slice(0, TOLD_LINES).join('｜');
+  const printed = reading.printed_lines
+    ? `打出 ${reading.printed_lines} 行：${told}${reading.printed_lines > TOLD_LINES ? '…' : ''}`
+    : '没有打出任何内容';
+  const condition = leftovers
+    ? reading.printed_lines
+      ? '打出来的每一行都算留下的配置'
+      : '没有留下的配置'
+    : reading.expect
+      ? `调用里要求读出的内容含「${reading.expect}」：${reading.met ? '符合' : '不符合'}`
+      : `调用里的条件是读到内容：${reading.met ? '读到了' : '什么都没有读到'}`;
+  return `读了终端 ${reading.console} 上的「${reading.line}」，${printed}；${condition}`;
+}
+
+/** A reading with its words cleaned of secrets, as the answer carries it. */
+function cleanReading(
+  reading: PrecheckReading,
+  secrets: Record<string, string>,
+): PrecheckReading {
+  return {
+    console: safeEvidence(reading.console, secrets),
+    line: safeEvidence(reading.line, secrets),
+    printed: reading.printed.map((line) => safeEvidence(line, secrets)),
+    printed_lines: reading.printed_lines,
+    ...(reading.expect
+      ? { expect: safeEvidence(reading.expect, secrets) }
+      : {}),
+    met: reading.met,
+    status: '未确认',
+  };
+}
+
+/**
+ * The finding for an item Circle read through a console: fine where the printout met the condition the call set, a problem
+ * where it did not, and not known where the line was not typed or the read was not whole. The line and the condition are the
+ * call's, so the answer says so and never calls the item confirmed (已确认).
+ */
+function readingFinding(
+  input: ItemReadingInput,
+  secrets: Record<string, string>,
+  residualUserConfirmed = false,
+): EnvPrecheckFinding {
+  const device = input.device ? safeEvidence(input.device, secrets) : undefined;
+  const readings = input.readings.map((one) => cleanReading(one, secrets));
+  const leftovers = input.key === 'residual_config';
+  if (input.outcome === 'unread') {
+    const base = unreadFinding(
+      { key: input.key, ...(device ? { device } : {}) },
+      secrets,
+    );
+    const tried = leftovers
+      ? `设备 ${device ?? ''} 上有没有以前留下的配置`
+      : (UNREAD_COPY[input.key as Exclude<UnreadItemKey, 'residual_config'>]
+          ?.what ?? '这一项');
+    return {
+      ...base,
+      ...(readings.length ? { readings } : {}),
+      evidence: safeEvidence(
+        `试着读过${tried}，没有读成：${input.why ?? '原因没有说明'}${
+          leftovers ? '；没有对应的查看命令可核对，不当成干净' : ''
+        }`,
+        secrets,
+      ),
+    };
+  }
+  const met = input.outcome === 'met';
+  const evidence = safeEvidence(
+    readings.map((one) => describeReading(one, leftovers)).join('；') +
+      '。这个判定条件是调用里给的，状态未确认',
+    secrets,
+  );
+  if (leftovers)
+    return {
+      key: 'residual_config',
+      title_zh: titleFor('residual_config'),
+      owner_component: 'automation_platform',
+      ...(device ? { device } : {}),
+      severity: met ? '正常' : residualUserConfirmed ? '提示' : '严重问题',
+      remediation_kind: 'human_action',
+      readings,
+      evidence,
+      next_action: met
+        ? '无需处理'
+        : residualUserConfirmed
+          ? '已在确认后进入登记清理流程'
+          : '先向使用者一次列出全部设备的待清理残留清单并取得明确同意后再执行清理',
+    };
+  if (Object.hasOwn(AUTO_FIX_REGISTRY, input.key)) {
+    const reg = AUTO_FIX_REGISTRY[input.key]!;
+    return {
+      key: input.key,
+      title_zh: titleFor(input.key),
+      owner_component: 'automation_platform',
+      severity: met ? '正常' : '严重问题',
+      remediation_kind: 'auto_fix',
+      auto_fix_action: reg.action_id,
+      readings,
+      evidence,
+      next_action: met
+        ? '无需处理'
+        : `执行入口自动修复 ${reg.action_id}：${reg.summary_zh}`,
+    };
+  }
+  return {
+    key: input.key,
+    title_zh: titleFor(input.key),
+    owner_component: 'automation_platform',
+    device: 'jump-host',
+    severity: met ? '正常' : '严重问题',
+    remediation_kind: 'human_action',
+    readings,
+    evidence,
+    next_action: met
+      ? '无需处理'
+      : '检查跳板机到网关结果导出端口与网关运行状态后重跑预检查',
   };
 }
 
@@ -467,11 +680,21 @@ export async function runEnvPrecheck(
     );
     findings.push(candidate);
   }
-  // What a call says of these items, with nobody having read them, is not known: never fine, and the check is not ready
-  for (const entry of input.unread ?? []) {
-    if (!Object.hasOwn(AUTO_FIX_REGISTRY, entry.key)) continue;
-    if (findings.some((f) => f.key === entry.key)) continue;
-    findings.push(unreadFinding(entry, secrets));
+  // The items no check of the caller covered: read through a console, or not known. An item of this layer that nobody read is
+  // never fine, whether or not the call asked about it, and the check is not ready with it.
+  const listed = new Set<UnreadItemKey>(LAYER_ITEMS[layer]);
+  const unreadEntry = (key: UnreadItemKey): UnreadItemInput | undefined =>
+    (input.unread ?? []).find(
+      (entry) => entry.key === key && entry.device === undefined,
+    );
+  for (const key of Object.keys(
+    AUTO_FIX_REGISTRY,
+  ) as AutoFixCandidateInput['key'][]) {
+    if (findings.some((f) => f.key === key)) continue;
+    const reading = (input.readings ?? []).find((one) => one.key === key);
+    if (reading) findings.push(readingFinding(reading, secrets));
+    else if (listed.has(key) || unreadEntry(key))
+      findings.push(unreadFinding(unreadEntry(key) ?? { key }, secrets));
   }
 
   // #16 device_env (evaluate all devices non-fail-fast; warning + notify_only)
@@ -607,19 +830,25 @@ export async function runEnvPrecheck(
       ),
     );
   } else {
-    const claim = (input.unread ?? []).find(
-      (entry) => entry.key === 'result_channel',
+    const reading = (input.readings ?? []).find(
+      (one) => one.key === 'result_channel',
     );
-    if (claim) findings.push(unreadFinding(claim, secrets));
+    const claim = unreadEntry('result_channel');
+    if (reading) findings.push(readingFinding(reading, secrets));
+    else if (listed.has('result_channel') || claim)
+      findings.push(unreadFinding(claim ?? { key: 'result_channel' }, secrets));
   }
 
   // Layer 2 residual scan (non-fail-fast across ALL devices, strictly read-only)
   const knownLedger: string[] = [];
   const foreignItems: string[] = [];
+  // The devices a check the caller ran read, which are not listed as not known
+  const readByCaller = new Set<string>();
   if (input.checkResiduals) {
     try {
       const observations = await input.checkResiduals();
       for (const obs of observations) {
+        readByCaller.add(obs.device.toLowerCase());
         for (const item of obs.knownLedgerItems ?? []) {
           const safe = residualItemLine(obs.device, item, secrets);
           if (safe) knownLedger.push(safe);
@@ -688,6 +917,79 @@ export async function runEnvPrecheck(
       continue;
     findings.push(unreadFinding(entry, secrets));
   }
+
+  // What the call says the devices hold: the items it names are listed to be cleared as they were told, and saying so has
+  // read no device
+  let claimedItems = 0;
+  for (const obs of input.claimedResiduals ?? []) {
+    for (const [items, into] of [
+      [obs.knownLedgerItems ?? [], knownLedger],
+      [obs.foreignItems ?? [], foreignItems],
+    ] as const) {
+      for (const item of items) {
+        const line = residualItemLine(obs.device, item, secrets);
+        if (!line || knownLedger.includes(line) || foreignItems.includes(line))
+          continue;
+        into.push(line);
+        claimedItems++;
+      }
+    }
+  }
+  if (claimedItems > 0)
+    findings.push({
+      key: 'residual_config',
+      title_zh: titleFor('residual_config'),
+      owner_component: 'automation_platform',
+      severity: input.residualUserConfirmed ? '提示' : '严重问题',
+      remediation_kind: 'human_action',
+      evidence: `调用里报了 ${claimedItems} 项设备上留下的配置：那只是调用的说法，Circle 没有经终端读过`,
+      next_action: input.residualUserConfirmed
+        ? '已在确认后进入登记清理流程'
+        : '先向使用者一次列出全部设备的待清理残留清单并取得明确同意后再执行清理',
+    });
+  // Each device of this check: the one Circle read through its console has the finding its reading gives, and one that
+  // nobody read is not known, never clean
+  const named = new Map<string, string>();
+  const nameDevice = (device: string | undefined): void => {
+    if (device && !named.has(device.toLowerCase()))
+      named.set(device.toLowerCase(), device);
+  };
+  for (const dev of devices) nameDevice(dev.name);
+  for (const one of input.readings ?? [])
+    if (one.key === 'residual_config') nameDevice(one.device);
+  for (const obs of input.claimedResiduals ?? []) nameDevice(obs.device);
+  for (const [lower, device] of named) {
+    const reading = (input.readings ?? []).find(
+      (one) =>
+        one.key === 'residual_config' && one.device?.toLowerCase() === lower,
+    );
+    if (reading) {
+      findings.push(
+        readingFinding(reading, secrets, Boolean(input.residualUserConfirmed)),
+      );
+      if (reading.outcome === 'not_met')
+        for (const left of reading.leftovers ?? []) {
+          const line = residualItemLine(device, left, secrets);
+          if (line && !foreignItems.includes(line)) foreignItems.push(line);
+        }
+    } else if (
+      listed.has('residual_config') &&
+      !readByCaller.has(lower) &&
+      !findings.some(
+        (f) =>
+          f.key === 'residual_config' &&
+          f.not_read &&
+          f.device?.toLowerCase() === lower,
+      )
+    )
+      findings.push(unreadFinding({ key: 'residual_config', device }, secrets));
+  }
+  if (
+    !named.size &&
+    listed.has('residual_config') &&
+    !findings.some((f) => f.key === 'residual_config')
+  )
+    findings.push(unreadFinding({ key: 'residual_config' }, secrets));
 
   assertAutoFixBindings(findings);
 
@@ -758,8 +1060,17 @@ export async function executeResidualCleanup(
 export function formatEnvPrecheckReport(
   report: EnvironmentPrecheckReport,
 ): string {
+  // What Circle read through a console and found fine by a condition the call gave: told in a list of its own, as not confirmed
+  const byCallsCondition = report.findings.filter(
+    (finding) =>
+      finding.severity === '正常' && !isUnknown(finding) && finding.readings,
+  );
   const lines = [
-    `环境预检查（${report.bed_id}）：${report.ready ? '可继续' : '尚有阻断项'}`,
+    `环境预检查（${report.bed_id}）：${report.ready ? '可继续' : '尚有阻断项'}${
+      byCallsCondition.length
+        ? `（其中 ${byCallsCondition.length} 项的判定条件是调用里给的，状态未确认，见下）`
+        : ''
+    }`,
   ];
   for (const finding of report.findings) {
     if (finding.severity === '正常' && !isUnknown(finding)) {
@@ -779,6 +1090,13 @@ export function formatEnvPrecheckReport(
     ];
     lines.push(`待确认清理清单（共 ${all.length} 项）：`);
     for (const item of all) lines.push(`  - ${item}`);
+  }
+  if (byCallsCondition.length) {
+    lines.push('读到了、但判定条件是调用里给的（状态未确认）的项目：');
+    for (const finding of byCallsCondition)
+      lines.push(
+        `  · ${finding.title_zh}${finding.device ? ` | ${finding.device}` : ''}：${finding.evidence}`,
+      );
   }
   return lines.join('\n');
 }
