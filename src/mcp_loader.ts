@@ -710,7 +710,7 @@ function requestFetch(
     headers.delete('traceparent');
     // The credential of the moment: one that is renewed meanwhile goes with the next request, not with the next connection
     const token = bearer?.();
-    if (token !== undefined) headers.set('Authorization', `Bearer ${token}`);
+    if (token) headers.set('Authorization', `Bearer ${token}`);
     // A call says whose it is: the conversation's session, and a subagent's own as Circle-Agent-Id. Outside a
     // call, the runtime's session of the moment.
     const call = toolCalls.getStore();
