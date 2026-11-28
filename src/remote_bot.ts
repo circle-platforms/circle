@@ -2267,6 +2267,7 @@ export class RemoteBot {
     let tail = '';
     let modelInvoked = false;
     let refusedOnce = false;
+    let componentsOnce = false;
     running.done = Promise.all([
       mkdir(memberHome, { recursive: true, mode: 0o700 }),
       (async () => {
@@ -2483,6 +2484,23 @@ export class RemoteBot {
               undefined,
               undefined,
               'commands_unavailable',
+            );
+          },
+          // The member is told, once for the request, that the tools of the Hub's components are out of this request: its list of
+          // them could not be read. Nothing he did is wrong, and the same request sent again later may find them
+          componentsUnavailable: () => {
+            if (componentsOnce) return;
+            componentsOnce = true;
+            this.append(
+              conversation,
+              this.nextNoticeRequestKey(conversation, `${request}:components`),
+              'notice',
+              "the tools of the Hub's components are not available for this request; sending the request again later may bring them back",
+              route,
+              [],
+              undefined,
+              undefined,
+              'hub_components_unavailable',
             );
           },
           secrets: this.memberSecrets.viewFor(owner),

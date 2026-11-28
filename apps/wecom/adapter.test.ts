@@ -5250,3 +5250,18 @@ test('S19: a question about a command of several lines is stored with its approv
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("S19: the notice that the tools of the Hub's components are not in this request is said in Chinese, from its code", () => {
+  assert.equal(
+    formatChannelNotice(
+      'hub_components_unavailable',
+      "the tools of the Hub's components are not available for this request; sending the request again later may bring them back",
+    ),
+    '这次请求里机器人用不了 Hub 组件的工具。稍后重新发送请求，可能就能用上了。',
+  );
+  // The code decides, whatever the text
+  assert.equal(
+    formatChannelNotice('hub_components_unavailable', 'anything'),
+    '这次请求里机器人用不了 Hub 组件的工具。稍后重新发送请求，可能就能用上了。',
+  );
+});

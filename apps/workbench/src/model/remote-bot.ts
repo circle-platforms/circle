@@ -108,6 +108,10 @@ const REMOTE_BOT_NOTICE_LABELS: Readonly<Record<string, () => string>> = {
     t(
       "the Hub's tools are not available for this request; please contact your Hub administrator",
     ),
+  hub_components_unavailable: () =>
+    t(
+      "the tools of the Hub's components are not available for this request; sending the request again later may bring them back",
+    ),
   commands_unavailable: () =>
     t(
       'no command of this bot was run: the bot host cannot sandbox what the bot starts; please contact your Hub administrator',

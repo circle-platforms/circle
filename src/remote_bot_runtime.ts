@@ -135,6 +135,8 @@ export interface BotStepControl {
   watchMode?(listener: (mode: BotApprovalMode) => void): () => void;
   /** A process of the bot was refused because this machine cannot confine it: what to tell the member. */
   commandsRefused?(reason: string): void;
+  /** The Hub's list of its components could not be read for this request, so the turn goes on without their tools: to tell the member. */
+  componentsUnavailable?(): void;
 }
 
 const SHA256_RE = /^[a-f0-9]{64}$/;
@@ -494,11 +496,12 @@ export async function runBotWorkspaceTurn(
     );
     // A stop that came while the list was being read is the end of the turn: nothing of it has begun
     options.signal.throwIfAborted();
-    if (listing === undefined)
+    if (listing === undefined) {
       notes.push(
         `The Hub's components (the services it hosts itself) are not available in this request: its list of them could not be read at the address its credential came with. If the request needs one, say so; never guess what it would have answered.`,
       );
-    else {
+      control.componentsUnavailable?.();
+    } else {
       for (const component of listing.components) {
         const name = hubComponentName(component.id);
         // One of his own entries of that name is not overwritten, and the credential goes to the Hub's own origin and no other

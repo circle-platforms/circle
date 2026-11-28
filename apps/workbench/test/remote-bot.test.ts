@@ -1261,3 +1261,21 @@ test('formatApprovalSummary says the fixed words of what the bot host asks in th
   );
   assert.equal(formatApprovalSummary('execute', fake), fake);
 });
+
+test("formatRemoteBotNotice says in the language of the interface that the tools of the Hub's components are not available for this request and that sending it again later may bring them back", (t) => {
+  t.after(() => setLanguage('en'));
+  const raw =
+    "the tools of the Hub's components are not available for this request; sending the request again later may bring them back";
+  setLanguage('zh-CN');
+  assert.equal(
+    formatRemoteBotNotice('hub_components_unavailable', raw),
+    '这次请求里机器人用不了 Hub 组件的工具；稍后重新发送请求，可能就能用上了',
+  );
+  // The code decides: another text of it is the same notice, and the English text without the code is not a known one
+  assert.equal(
+    formatRemoteBotNotice('hub_components_unavailable', 'something else'),
+    '这次请求里机器人用不了 Hub 组件的工具；稍后重新发送请求，可能就能用上了',
+  );
+  setLanguage('en');
+  assert.equal(formatRemoteBotNotice('hub_components_unavailable', 'x'), raw);
+});
