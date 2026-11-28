@@ -1292,7 +1292,7 @@ test('R1: legacy event table migrates code column, and claim/readHistory expose 
           {
             role: 'notice',
             code: 'host_restarted_queued',
-            text: 'host restarted while queued; message not executed',
+            text: 'host restarted while queued; message runs again',
           },
           {
             role: 'notice',
