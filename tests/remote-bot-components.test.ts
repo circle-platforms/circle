@@ -71,6 +71,7 @@ function bot(
   });
   cleanup(t, () => host.close());
   const conversations = new Map<string, string>();
+  const requests: string[] = [];
   const history = (owner: string) =>
     host.run(owner, {
       action: 'history',
@@ -84,12 +85,14 @@ function bot(
         (host.run(owner, { action: 'discover' }) as { current: string })
           .current,
       );
+    const request = randomUUID();
+    requests.push(request);
     host.run(
       owner,
       {
         action: 'send',
         conversation: conversations.get(owner)!,
-        request: randomUUID(),
+        request,
         text,
       },
       config,
@@ -114,7 +117,17 @@ function bot(
     });
   const tools = (request: number) =>
     model.requests[request]!.tools.map((tool) => tool.name);
-  return { host, home, model, history, send, answered, tools };
+  return {
+    host,
+    home,
+    model,
+    history,
+    send,
+    answered,
+    tools,
+    conversations,
+    requests,
+  };
 }
 
 /** The requests that reached the component of this id, and the credential each carried. */
@@ -324,6 +337,37 @@ test("a Hub whose list of components cannot be read in time or in size, or is no
       why + ": the Hub's own tool ran as him",
     );
   }
+});
+
+test("a stop that comes while the Hub's list of components is being read ends the turn there: the model is never asked", async (t) => {
+  const hub = await hubStub(t, { components: [BED] });
+  hub.valid.add('cbd_alice');
+  let release!: () => void;
+  const stuck = new Promise<void>((resolve) => (release = resolve));
+  cleanup(t, () => release());
+  hub.holdDiscovery = () => stuck;
+  const turn = bot(t, [says('unreachable')]);
+  turn.send('alice', 'go', { hub: { url: hub.mcpUrl, token: 'cbd_alice' } });
+  await until(() => hub.discoveries === 1, {
+    timeout: 20_000,
+    label: "the Hub's list to be asked for",
+  });
+  const conversation = turn.conversations.get('alice')!;
+  const request = turn.requests.at(-1)!;
+  assert.deepEqual(
+    turn.host.run('alice', { action: 'stop', conversation, request }),
+    { stopping: true },
+  );
+  await until(
+    () => turn.history('alice').events.some((e) => e.code === 'reply_stopped'),
+    { timeout: 20_000, label: 'the stop to show' },
+  );
+  assert.equal(turn.model.requests.length, 0, 'the model was not asked');
+  assert.deepEqual(
+    hub.requests,
+    [],
+    'and nothing was sent to the Hub with his credential',
+  );
 });
 
 test('a Hub that lists no components, or lists them with nothing left out, says nothing of them to the model', async (t) => {

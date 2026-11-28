@@ -480,6 +480,8 @@ export async function runBotWorkspaceTurn(
         AbortSignal.timeout(options.hubReadMs ?? HUB_COMPONENTS_READ_MS),
       ]),
     );
+    // A stop that came while the list was being read is the end of the turn: nothing of it has begun
+    options.signal.throwIfAborted();
     if (listing === undefined)
       notes.push(
         `The Hub's components (the services it hosts itself) are not available in this request: its list of them could not be read at the address its credential came with. If the request needs one, say so; never guess what it would have answered.`,
