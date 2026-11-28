@@ -31,6 +31,7 @@ import {
 } from '../../apps/desktop/src/remote-bot.js';
 import { HUB_SERVER } from '../../src/hub_connection.js';
 import type { remoteCompletion } from '../../src/remote_bot.js';
+import { saveSecret } from '../../src/secrets.js';
 import {
   defaultSettings,
   loadSettings,
@@ -52,22 +53,32 @@ import {
 import {
   approvalsOf,
   botScene,
+  compilesTheFileSent,
+  decidesWhenAsked,
   deliverablesOf,
   doesThen,
   finishedRequest,
   lastToolResult,
   lastUserText,
   modeOf,
+  needOffered,
   offered,
   offeredLine,
   queuePlaceOf,
   reachedOrExplain,
   withOffered,
   type BotScene,
+  type ModelSeen,
   type SceneComputer,
 } from './support/bot-scene.js';
 import { openStory } from './support/reopen-session.js';
+import { PASSWORD, startDevice } from './support/terminal-device.js';
 import { answer } from './support/terminal-steps.js';
+import {
+  TELLS_TO_SCAN,
+  startWecom,
+  type Wecom,
+} from './support/wecom-service.js';
 
 type TestContext = Parameters<typeof scratch>[0];
 const LIMIT = { timeout: 120_000 };
@@ -685,6 +696,78 @@ test(
   },
 );
 
+// S17, what the page decided: the passwords he saved in his own Circle (of the jump host and of the devices) his bot can use too. He saves one
+// in his own Circle on his own computer; his bot signs in to a device's console with it, in his own workspace on the Hub's machine, and
+// the model, which names the password and never has it, does not see it. (The device is a console in this process, as in step 11.)
+test(
+  'S17-已定 他存在自己电脑 Circle 里的设备密码，机器人也可以用：机器人用它登录设备的终端，设备收到的是他存的那个密码，大模型和任何电脑上都看不到密码',
+  LIMIT,
+  async (t) => {
+    const device = await startDevice(t, { name: 'LAB-DEVICE' });
+    const scene = await botScene(t, {
+      model: doesThen(
+        [
+          {
+            tool: 'terminal_profile_save',
+            args: {
+              name: 'lab-device',
+              transport: 'ssh',
+              host: '127.0.0.1',
+              port: device.port,
+              user: 'operator',
+              password_secret: 'DEVICE_PASS',
+            },
+          },
+          { tool: 'terminal_connect', args: { profile: 'lab-device' } },
+        ],
+        (call) => 'the console says: ' + lastToolResult(call),
+      ),
+    });
+    const mac = scene.computer(MEMBER, 'mac');
+    // He saved the password in his own Circle, on his own computer
+    saveSecret(mac.home, 'DEVICE_PASS', PASSWORD);
+    const { current } = await mac.discover();
+    const sent = await mac.say(current, 'sign in to the lab device');
+    // The first time the bot reaches a device, its host key is his to trust
+    void decidesWhenAsked(scene, mac, current, 'terminal_connect').catch(
+      () => undefined,
+    );
+    const done = await finishedRequest(mac, current, sent.request);
+    needOffered(
+      scene,
+      '设备终端的工具',
+      'terminal_profile_save',
+      'terminal_connect',
+    );
+    const offeredToDevice = device.offered.map((word) =>
+      word === PASSWORD
+        ? 'the password he saved'
+        : word === ''
+          ? 'no password'
+          : 'another word',
+    );
+    assert.ok(
+      device.authed.length > 0,
+      'the bot did not sign in to the device with the password he saved; the device was offered: ' +
+        JSON.stringify(offeredToDevice) +
+        '; ' +
+        JSON.stringify(said(done)),
+    );
+    // The password is the bot's to use and nobody's to read: not the model, not any computer of his, not his workspace
+    const everything = JSON.stringify([
+      scene.model.calls,
+      said(done),
+      scene.bot.sent,
+      scene.workspaceFiles(MEMBER).map((file) => file.bytes.toString('utf8')),
+    ]);
+    assert.equal(
+      everything.includes(PASSWORD),
+      false,
+      'the password he saved was seen by the model, by his computers or in his workspace',
+    );
+  },
+);
+
 test(
   'S17-2 他关掉电脑或断了网：机器人在 Hub 那边照常把这一条回答写完，他回来以后看到进度和结果',
   LIMIT,
@@ -772,6 +855,99 @@ test(
     assert.ok(
       said(done).some((text) => text.includes('run-1')),
       'the result is not in the conversation: ' + JSON.stringify(said(done)),
+    );
+  },
+);
+
+// S17-2, the Hub's credential: what the host is given to reach the Hub's tools as the member lives as long as the Hub says (fifteen minutes
+// in hub/server/bot-delegation.ts) and comes with a call of the member, with none else. A compile can last longer than that while he is
+// away, and the page says the bot goes on and he sees the result when he is back: what it needs of the Hub's tools after the credential has
+// run out, it must still reach as him, with no call of his meanwhile. Here the credential lives five seconds (the Hub's ttlMs).
+test(
+  'S17-2 他不在线的时间比 Hub 给机器人的凭据活得久：机器人接着编，之后再用 Hub 的工具，Hub 看到的还是他本人的调用，他回来以后看到结果',
+  LIMIT,
+  async (t) => {
+    const lifetime = 5000;
+    const scene = await botScene(t, {
+      ttlMs: lifetime,
+      model: doesThen(
+        [{ tool: 'get_nodes' }, { tool: 'start_run' }],
+        (call) => 'the compile was started: ' + lastToolResult(call),
+      ),
+    });
+    const him = scene.bot.memberId(MEMBER);
+    const mac = scene.computer(MEMBER, 'mac');
+    const { current } = await mac.discover();
+    // A request that ends within the credential's life works with the Hub's tools as him: the scene is right
+    const quick = await mac.say(current, 'compile the cases');
+    const first = await finishedRequest(mac, current, quick.request);
+    needOffered(scene, 'Hub 的工具', 'get_nodes', 'start_run');
+    assert.ok(
+      said(first).some((text) => text.includes('run-1')),
+      'a request shorter than the credential did not reach the Hub as him: ' +
+        JSON.stringify(said(first)) +
+        '; ' +
+        offeredLine(scene),
+    );
+    // The same, with the Hub's first call held for a moment inside the credential's life, as the long one is held below
+    const brief = scene.bot.hold('get_nodes');
+    const short = await mac.say(current, 'compile the cases once more');
+    await reachedOrExplain(scene, brief, 'the first call of the short compile');
+    brief.release();
+    const held = await finishedRequest(mac, current, short.request);
+    assert.ok(
+      held.events.some(
+        (event) =>
+          event.request === short.request && event.text.includes('run-1'),
+      ),
+      "a request held for a moment inside the credential's life did not reach the Hub as him: " +
+        JSON.stringify(said(held)),
+    );
+    // Another request is under way on the Hub's machine when he closes his computer; it is still there when the credential has run out
+    const compiling = scene.bot.hold('get_nodes');
+    const long = await mac.say(current, 'compile the cases again');
+    await reachedOrExplain(
+      scene,
+      compiling,
+      'the first call of the long compile',
+    );
+    const asked = scene.model.calls.length;
+    const frames = scene.bot.frames.length;
+    await delay(lifetime + 700);
+    compiling.release();
+    // Nothing of his has called the Hub meanwhile, and the bot goes on to its next call and to its end
+    await until(() => scene.model.calls.length >= asked + 2, {
+      timeout: 30_000,
+      label: () =>
+        'the bot to go on after the call of the Hub that was held; the model was asked ' +
+        scene.model.calls.length +
+        ' times',
+    });
+    assert.equal(
+      scene.bot.frames.length,
+      frames,
+      'a computer of his called the Hub while he was away, which brings the bot a new credential',
+    );
+    // He comes back, on a computer
+    const back = scene.computer(MEMBER, 'mac-again');
+    const done = await finishedRequest(back, current, long.request);
+    const replies = done.events
+      .filter(
+        (event) => event.request === long.request && event.role !== 'user',
+      )
+      .map((event) => event.text);
+    assert.deepEqual(
+      scene.hub.calls
+        .filter((call) => call.tool === 'start_run')
+        .map((call) => call.member),
+      [him, him, him],
+      'the later call of the compile he left running did not reach the Hub as his own; what the bot said: ' +
+        JSON.stringify(replies),
+    );
+    assert.ok(
+      replies.some((text) => text.includes('run-1')),
+      'the result of the compile he left running is not there when he is back: ' +
+        JSON.stringify(replies),
     );
   },
 );
@@ -1903,28 +2079,361 @@ test.todo(
 );
 
 // ---- S19: WeCom -----------------------------------------------------------------------------------------------------------
-// The channel is apps/wecom and has tests of its own (npm --prefix apps/wecom test, which needs the dependencies of that folder
-// installed). What those tests already assert is listed with this delivery; what they do not is below.
+// The channel is apps/wecom, started the way its own entry starts it (serveChannel over the Hub's bot-runtime directory, next to the bot
+// host) with its own SDK connecting to a stand-in of the messaging service (support/wecom-service.ts, written from the SDK's types and
+// README), and in front of the Hub's channel door (support/fake-hub.ts, written from the Hub's sources). A person's message goes in through
+// the service's long connection; what the person reads is what the bot sent his account. The tests need the adapter's own package
+// (apps/wecom/node_modules); a commit that has none fails them by saying so. Not here: S19-2 and S19-7 (the Hub's pages, and the
+// administrator unbinding an account), S19-5 (the same conversation in Circle and in WeCom), S19-8 and S19-9 (apps/wecom's own tests).
 
-// S19-1: Expected: an account that is not bound yet and looks for the bot is told only how to bind: scan the code once. Nothing
-// else is answered. The words are the channel's: it turns the Hub's refusal of an unbound account (CHANNEL_IDENTITY_UNBOUND of
-// POST /api/bot-channel/v1) into the sentence the account reads in WeCom, so only the channel process can be asked.
-test.todo(
-  'S19-1 还没绑定就在企业微信里找机器人：只告诉他怎么绑定（扫码一次），别的不回答（缺入口：企业微信通道 apps/wecom/adapter.ts 在这个检出里加载不了：它依赖的 @wecom/aibot-node-sdk 没有装（apps/wecom 里没有 node_modules），也没有照这个包的协议写出来的企业微信服务替身，测试发不出一条企业微信消息）',
+/** An account of the messaging service that is bound to a member of the Hub: the member scanned the code once. */
+function boundAccount(wecom: Wecom, name: string, member: string) {
+  const account = wecom.service.account(name);
+  wecom.channel.bind(account.userId, member);
+  return account;
+}
+
+test(
+  'S19-1 还没绑定就在企业微信里找机器人：只告诉他怎么绑定（扫码一次），别的不回答',
+  LIMIT,
+  async (t) => {
+    const scene = await botScene(t, {
+      model: (call) => ({ text: 'the bot answers: ' + lastUserText(call) }),
+    });
+    const wecom = await startWecom(t, scene);
+    const bound = boundAccount(wecom, 'member-a', MEMBER);
+    const stranger = wecom.service.account('stranger');
+    // An account that is bound is answered, so the bot is there to answer
+    wecom.service.say(bound, 'hello bot');
+    await wecom.service.waitFor(
+      bound,
+      (message) => message.text.includes('the bot answers: hello bot'),
+      'the bot to answer the account that is bound',
+    );
+    // One that is not bound is told how to bind
+    wecom.service.say(stranger, 'what is the weather today');
+    const told = await wecom.service.waitFor(
+      stranger,
+      () => true,
+      'the account that is not bound to be told something',
+    );
+    assert.match(
+      told.text,
+      TELLS_TO_SCAN,
+      'he is not told to scan the code: ' + told.text,
+    );
+    assert.match(
+      told.text,
+      /绑定/,
+      'he is not told what to bind: ' + told.text,
+    );
+    // and nothing else: no answer to what he asked, nothing the bot held for anybody, and nothing more comes
+    await delay(2500);
+    assert.deepEqual(
+      wecom.service.received(stranger).map((message) => message.text),
+      [told.text],
+      'he was sent more than how to bind',
+    );
+    assert.equal(
+      scene.model.calls.some((call) =>
+        JSON.stringify(call.messages).includes('what is the weather today'),
+      ),
+      false,
+      "the bot's model was asked about what the account that is not bound said",
+    );
+    assert.deepEqual(
+      wecom.channel.requests.filter(
+        (request) =>
+          request.subject === stranger.userId && request.status === 200,
+      ),
+      [],
+      'the Hub took in something from the account that is not bound',
+    );
+  },
 );
 
-// S19-3: Expected: a compile asked for in WeCom is done by the bot on the Hub's machine as in step 17, and its progress and result
-// are sent back to WeCom.
-test.todo(
-  'S19-3 在企业微信里让机器人编译：和第 17 步一样在 Hub 那台机器上做，进度和结果发回企业微信（缺入口：企业微信通道 apps/wecom/adapter.ts 在这个检出里加载不了：它依赖的 @wecom/aibot-node-sdk 没有装（apps/wecom 里没有 node_modules），也没有照这个包的协议写出来的企业微信服务替身，测试发不出一条企业微信消息；另外 circle remote-bot 启动的宿主没有工作区运行时，不能编译，见 S17-1）',
+test(
+  'S19-3 在企业微信里让机器人编译：和第 17 步一样在 Hub 那台机器上做，用的是他本人的身份，结果发回企业微信',
+  LIMIT,
+  async (t) => {
+    const scene = await botScene(t, {
+      model: doesThen(
+        [{ tool: 'start_run' }],
+        (call) => 'the compile was started: ' + lastToolResult(call),
+      ),
+    });
+    const wecom = await startWecom(t, scene);
+    const account = boundAccount(wecom, 'member-a', MEMBER);
+    wecom.service.say(account, 'compile the cases');
+    await wecom.service.waitFor(
+      account,
+      (message) => message.text.includes('run-1'),
+      'the result of the compile to come back to WeChat Work; ' +
+        offeredLine(scene),
+    );
+    assert.deepEqual(
+      scene.hub.calls
+        .filter((call) => call.tool === 'start_run')
+        .map((call) => call.member),
+      [scene.bot.memberId(MEMBER)],
+      'the Hub did not get the call of the bot as his own; ' +
+        offeredLine(scene),
+    );
+  },
 );
 
-// S19-4: Expected: a file sent to the bot in WeCom (a mind map, say) is put in his workspace and can be compiled as it is.
-test.todo(
-  'S19-4 在企业微信里发给机器人的文件放进他的工作区，可以直接拿来编译（缺入口：企业微信通道 apps/wecom/adapter.ts 在这个检出里加载不了：它依赖的 @wecom/aibot-node-sdk 没有装（apps/wecom 里没有 node_modules），也没有照这个包的协议写出来的企业微信服务替身，测试发不出一条企业微信消息；另外 circle remote-bot 启动的宿主没有工作区运行时，不能编译，见 S17-1）',
+test(
+  'S19-3 在企业微信里让机器人编译：进度和结果发回企业微信——编译还没做完的时候，进度已经发回，做完以后结果也发回来',
+  LIMIT,
+  async (t) => {
+    const scene = await botScene(t, {
+      model: doesThen(
+        [{ tool: 'get_nodes' }, { tool: 'start_run' }],
+        (call) => 'the compile is done: ' + lastToolResult(call),
+      ),
+    });
+    const compiling = scene.bot.hold('start_run');
+    const wecom = await startWecom(t, scene);
+    const account = boundAccount(wecom, 'member-a', MEMBER);
+    wecom.service.say(account, 'compile the cases');
+    await reachedOrExplain(scene, compiling, 'the compile on the Hub');
+    // The compile is under way, and has not ended: a word of how far it is reaches him, naming the step it is at
+    await wecom.service.waitFor(
+      account,
+      (message) => /start_run/.test(message.text),
+      'a word of progress to come back to WeChat Work while the compile is under way',
+      10_000,
+    );
+    assert.equal(
+      wecom.service
+        .received(account)
+        .some((message) => message.text.includes('run-1')),
+      false,
+      'the result came before the compile had ended',
+    );
+    compiling.release();
+    await wecom.service.waitFor(
+      account,
+      (message) => message.text.includes('run-1'),
+      'the result of the compile to come back to WeChat Work',
+    );
+  },
 );
 
-// S19-6: Expected: when the bot needs his yes in manual mode, WeCom asks him, and he answers yes or no in WeCom.
-test.todo(
-  'S19-6 机器人需要他同意（手动审批）时，在企业微信里问他，他回复同意或不同意（缺入口：企业微信通道 apps/wecom/adapter.ts 在这个检出里加载不了：它依赖的 @wecom/aibot-node-sdk 没有装（apps/wecom 里没有 node_modules），也没有照这个包的协议写出来的企业微信服务替身，测试发不出一条企业微信消息；另外 circle remote-bot 启动的宿主没有工作区运行时，不会要他同意，也不认 Hub 的 decide，见 S17-3）',
+test(
+  'S19-4 在企业微信里发给机器人的文件放进他的工作区，可以直接拿来编译：它在工作区里找到这个文件、读出内容，以他本人的身份开始编译',
+  LIMIT,
+  async (t) => {
+    const map = Buffer.from(
+      'mind map of the synthetic product sent from WeChat Work',
+    );
+    const scene = await botScene(t, { model: compilesTheFileSent('map.km') });
+    const wecom = await startWecom(t, scene);
+    const account = boundAccount(wecom, 'member-a', MEMBER);
+    // A mind map, and then what he wants done with it, as he sends them in the chat
+    wecom.service.sendFile(account, 'map.km', map);
+    wecom.service.say(account, 'compile this mind map');
+    const done = await wecom.service.waitFor(
+      account,
+      (message) => message.text.includes('run-1'),
+      'the compile of the file to be answered in WeChat Work; ' +
+        offeredLine(scene),
+      30_000,
+    );
+    // The file is in his workspace as he sent it, and is not in another member's
+    assert.equal(
+      scene.workspaceFiles(MEMBER).some((file) => file.bytes.equals(map)),
+      true,
+      'the file he sent is not in his workspace; ' + offeredLine(scene),
+    );
+    assert.equal(
+      scene.workspaceFiles(OTHER).some((file) => file.bytes.equals(map)),
+      false,
+      "the file he sent is in the other member's workspace",
+    );
+    // The bot used it as it is there: what it read is what he sent, and the compile began as him
+    assert.ok(
+      done.text.includes(map.toString('utf8')),
+      'what the bot read in his workspace is not what he sent: ' + done.text,
+    );
+    assert.deepEqual(
+      scene.hub.calls
+        .filter((call) => call.tool === 'start_run')
+        .map((call) => call.member),
+      [scene.bot.memberId(MEMBER)],
+      'the compile did not begin on the Hub as his own call; ' +
+        offeredLine(scene),
+    );
+  },
+);
+
+test(
+  'S19-4 在企业微信里发给机器人的文件放进他的工作区：两个成员各发一份同名的文件，各人的文件只在各人自己的工作区里，各人的机器人读到的也是各人自己的',
+  LIMIT,
+  async (t) => {
+    const first = Buffer.from('mind map of the first member');
+    const second = Buffer.from('mind map of the second member');
+    const scene = await botScene(t, { model: compilesTheFileSent('map.km') });
+    const wecom = await startWecom(t, scene);
+    const mine = boundAccount(wecom, 'member-a', MEMBER);
+    const theirs = boundAccount(wecom, 'member-b', OTHER);
+    wecom.service.sendFile(mine, 'map.km', first);
+    wecom.service.say(mine, 'compile this mind map');
+    wecom.service.sendFile(theirs, 'map.km', second);
+    wecom.service.say(theirs, 'compile this mind map');
+    const answered = (account: typeof mine) =>
+      wecom.service.waitFor(
+        account,
+        (message) => message.text.includes('run-1'),
+        'the compile of the file to be answered in WeChat Work; ' +
+          offeredLine(scene),
+        30_000,
+      );
+    const [one, two] = await Promise.all([answered(mine), answered(theirs)]);
+    // Each bot read the file of the member it works for
+    assert.ok(one.text.includes('first member'), one.text);
+    assert.equal(one.text.includes('second member'), false, one.text);
+    assert.ok(two.text.includes('second member'), two.text);
+    assert.equal(two.text.includes('first member'), false, two.text);
+    // and each file is in its own member's workspace only
+    for (const [member, own, others] of [
+      [MEMBER, first, second],
+      [OTHER, second, first],
+    ] as const) {
+      const files = scene.workspaceFiles(member);
+      assert.equal(
+        files.some((file) => file.bytes.equals(own)),
+        true,
+        'his file is not in his workspace',
+      );
+      assert.equal(
+        files.some((file) => file.bytes.equals(others)),
+        false,
+        "the other member's file is in his workspace",
+      );
+    }
+    assert.deepEqual(
+      scene.hub.calls
+        .filter((call) => call.tool === 'start_run')
+        .map((call) => call.member)
+        .sort(),
+      [scene.bot.memberId(MEMBER), scene.bot.memberId(OTHER)].sort(),
+      'each compile began on the Hub as the call of the member whose bot made it',
+    );
+  },
+);
+
+// S19-6: the bot needs his yes in manual mode. The conversation WeChat Work talks to is the member's own, whose approval mode he set
+// from Circle. The question comes to his account and the answer he gives there decides it.
+async function askedInWeComScene(
+  t: TestContext,
+  final: string | ((call: ModelSeen) => string),
+) {
+  const scene = await botScene(t, {
+    model: doesThen(RUN_COMMAND, final),
+  });
+  const wecom = await startWecom(t, scene);
+  const account = boundAccount(wecom, 'member-a', MEMBER);
+  const mac = scene.computer(MEMBER, 'mac');
+  const { current } = await mac.discover();
+  assert.equal((await mac.setMode(current, 'manual')).mode, 'manual');
+  wecom.service.say(account, 'run the command');
+  const asked = await wecom.service.waitFor(
+    account,
+    (message) => /同意/.test(message.text),
+    'the bot to ask him in WeChat Work for his yes; ' + offeredLine(scene),
+    30_000,
+  );
+  return { scene, wecom, account, mac, current, asked };
+}
+
+test(
+  'S19-6 机器人需要他同意（手动审批）时，在企业微信里问他，他回复同意或不同意：问的时候命令还没有执行，他回复「同意」以后机器人接着做，命令才执行',
+  LIMIT,
+  async (t) => {
+    const { scene, wecom, account, asked } = await askedInWeComScene(
+      t,
+      'the command ran',
+    );
+    assert.match(
+      asked.text,
+      /不同意|拒绝/,
+      'the question offers him no way to say no: ' + asked.text,
+    );
+    assert.equal(
+      commandRan(scene),
+      false,
+      'the command was run before he agreed',
+    );
+    wecom.service.say(account, '同意');
+    await wecom.service.waitFor(
+      account,
+      (message) => message.text.includes('the command ran'),
+      'the bot to go on after his yes',
+      30_000,
+    );
+    assert.equal(
+      commandRan(scene),
+      true,
+      'the command was not run after his yes',
+    );
+  },
+);
+
+test(
+  'S19-6 机器人需要他同意（手动审批）时，在企业微信里问他，他回复同意或不同意：他回复「不同意」，命令不执行',
+  LIMIT,
+  async (t) => {
+    const { scene, wecom, account } = await askedInWeComScene(
+      t,
+      (call) => 'after his answer: ' + lastToolResult(call),
+    );
+    wecom.service.say(account, '不同意');
+    await wecom.service.waitFor(
+      account,
+      (message) => message.text.includes('after his answer'),
+      'the bot to go on after his no',
+      30_000,
+    );
+    assert.equal(commandRan(scene), false, 'the command was run after his no');
+  },
+);
+
+test(
+  'S19-6 机器人需要他同意（手动审批）时，在企业微信里问他，他回复同意或不同意：另一个成员的企业微信账号回复「同意」，替他同意不了，命令不执行；他自己回复才执行',
+  LIMIT,
+  async (t) => {
+    const { scene, wecom, account, mac, current } = await askedInWeComScene(
+      t,
+      'the command ran',
+    );
+    const colleague = boundAccount(wecom, 'member-b', OTHER);
+    wecom.service.say(colleague, '同意');
+    await wecom.service.waitFor(
+      colleague,
+      () => true,
+      "the colleague's own bot to answer his words",
+      30_000,
+    );
+    await delay(2500);
+    assert.equal(
+      commandRan(scene),
+      false,
+      "another member's yes in WeChat Work ran the command",
+    );
+    assert.ok(
+      approvalsOf(await mac.history(current)).some(
+        (card) => card.status === 'pending',
+      ),
+      'his question was no longer open after another member answered',
+    );
+    wecom.service.say(account, '同意');
+    await wecom.service.waitFor(
+      account,
+      (message) => message.text.includes('the command ran'),
+      'the bot to go on after his own yes',
+      30_000,
+    );
+    assert.equal(commandRan(scene), true);
+  },
 );

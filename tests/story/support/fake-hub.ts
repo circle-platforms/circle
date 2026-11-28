@@ -13,7 +13,7 @@ import {
   randomUUID,
   timingSafeEqual,
 } from 'node:crypto';
-import { link, lstat, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { link, lstat, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import {
   createServer as createHttpServer,
   request as httpRequest,
@@ -314,6 +314,16 @@ export async function fakeHub(
     response: ServerResponse,
   ): Promise<unknown> => {
     const url = new URL(request.url ?? '/', hub.origin);
+    if (botSurface && url.pathname.startsWith('/api/bot-channel/v1')) {
+      hub.requests.push({
+        method: request.method ?? '',
+        path: url.pathname,
+        ...(request.headers.authorization
+          ? { authorization: request.headers.authorization }
+          : {}),
+      });
+      return botSurface.handleChannel(request, response, url);
+    }
     if (botSurface && url.pathname.startsWith('/api/bot/v1')) {
       hub.requests.push({
         method: request.method ?? '',
@@ -761,6 +771,12 @@ export interface FakeHubBotOptions {
   model?: BotModelProfile | null;
   scope?: 'all' | 'selected';
   concurrencyLimit?: number;
+  /**
+   * How long the credential the Hub gives the bot host for a member lives, in milliseconds: the ttlMs of
+   * createBotDelegationManager in hub/server/bot-delegation.ts, fifteen minutes when it is not given. A credential comes with a
+   * call of the member and with no other; one that has lived this long is refused on the Hub's MCP endpoint.
+   */
+  ttlMs?: number;
 }
 
 /** One frame the Hub sent to the bot host, with the member it was sent for. */
@@ -799,10 +815,62 @@ export interface FakeHubBot {
   sent: string[];
   /** The folder of this member's workspace on the Hub's machine. */
   workspaceDir(name: string): string;
+  /**
+   * The administrator saves and enables the channel of the messaging service (WeChat Work): from now on the Hub has the channel
+   * door the adapter reaches it by (POST /api/bot-channel/v1 and its files). Before this the door is not there.
+   */
+  enableChannel(options: FakeHubChannelOptions): FakeHubChannel;
+  /** The channel, once the administrator saved it. */
+  channel?: FakeHubChannel;
+}
+
+/** What the administrator saves for the channel: the bot of the messaging service and the application that scans the code. */
+export interface FakeHubChannelOptions {
+  /** The bot's id on the messaging service, and the secret its long connection is made with. */
+  bot: string;
+  botSecret: string;
+  /** The enterprise's id, the application that scans the code, and its secret: the identity the Hub keeps for binding. */
+  tenant: string;
+  application: string;
+  applicationSecret: string;
+}
+
+/** One request of the adapter to the channel door, and how the Hub answered it. */
+export interface ChannelRequestRecord {
+  action: string;
+  subject?: string;
+  status: number;
+  /** The protocol code of a refusal. */
+  code?: string;
+}
+
+export interface FakeHubChannel {
+  /** The token the adapter's requests carry: the Hub made it when the channel was saved. */
+  token: string;
+  /** The frame the Hub gives the adapter to hold the channel: what refreshChannel of hub/server/personal-bot.ts sends. */
+  configureFrame(): Record<string, unknown>;
+  /** The Hub tells the adapter its configuration, as it does when it starts and when the channel is saved. */
+  sync(): Promise<void>;
+  /** The administrator stops the channel: the door refuses the adapter from now on. */
+  disable(): void;
+  /** The member scans the code on the Hub's web page: this account of the messaging service is his from now on. */
+  bind(subject: string, member: string): void;
+  /** The administrator unbinds the account. */
+  unbind(subject: string): void;
+  /** Every request of the adapter, in order. */
+  requests: ChannelRequestRecord[];
+  /** What the adapter said of each delivery it made to the messaging service: by receipt, the outcome the Hub kept. */
+  receipts: Map<string, string>;
 }
 
 interface BotSurface extends FakeHubBot {
   handle(
+    request: IncomingMessage,
+    response: ServerResponse,
+    url: URL,
+  ): Promise<void>;
+  /** The channel door: /api/bot-channel/v1 and its files; not there until the channel is saved. */
+  handleChannel(
     request: IncomingMessage,
     response: ServerResponse,
     url: URL,
@@ -833,6 +901,21 @@ const BOT_CODES: Record<
     category: '无权限',
     when: '机器人接口缺少有效的访问凭据',
     fix: '携带有效的访问凭据重新请求',
+  },
+  CHANNEL_IDENTITY_UNBOUND: {
+    category: '无权限',
+    when: '外部消息平台身份尚未绑定有效的 Hub 成员账号',
+    fix: '用浏览器打开 Hub 控制台设置页登录本人账号并点击「扫码绑定本人身份」；若提示未开通通道，请联系管理员配置',
+  },
+  BOT_CLIENT_FORBIDDEN: {
+    category: '无权限',
+    when: '当前凭据无权访问该机器人接口',
+    fix: '改用具备该机器人接口权限的凭据重新请求',
+  },
+  BOT_QUOTA_EXCEEDED: {
+    category: '暂时不可用',
+    when: '成员机器人私聊附件存储已达到配额上限',
+    fix: '等待旧附件到期清理释放配额后再上传',
   },
   BOT_NOT_FOUND: {
     category: '不存在',
@@ -1174,7 +1257,7 @@ function createBotSurface(
     const payload = Buffer.from(
       JSON.stringify({
         sub: idOf(name),
-        exp: Date.now() + 15 * 60 * 1000,
+        exp: Date.now() + (options.ttlMs ?? 15 * 60 * 1000),
         jti: randomBytes(12).toString('base64url'),
       }),
       'utf8',
@@ -1635,6 +1718,990 @@ function createBotSurface(
     return reply(response, 200, { sha256: sha, size: bytes.length });
   }
 
+  // ---- the channel door -----------------------------------------------------------------------------------------------------
+  // POST /api/bot-channel/v1 (authorize, inbound, decide, next, receipt) and GET or PUT /api/bot-channel/v1/files/<sha256>: what the
+  // adapter of the messaging service (WeChat Work) reaches of the Hub. Written from the Hub's own sources, never from the adapter's
+  // reading of them:
+  //  - hub/server/personal-bot.ts: handleBotChannel (a POST of JSON with no Origin, the channel token, the channel saved and
+  //    enabled), channelInput (strict objects: authorize, inbound, decide, next, receipt), the member an account is bound to
+  //    (CHANNEL_IDENTITY_UNBOUND, 403, for one that is bound to none), handleChannelInbound (the request is made from the platform
+  //    message, the staged files are verified and committed to the member's file area and linked into his workspace, one frame to
+  //    the host with the route of the channel), handleChannelNext (the host's claim, held against the bound member, the intent kept
+  //    by its receipt), handleChannelReceipt (the outcome kept, the host told) and handleChannelFile (staging by PUT, a download
+  //    only against a kept intent).
+  //  - hub/server/bot-files.ts: bot-runtime/<files|channel-staging|workspaces>/<sha256 of the member id>.
+  //  - contracts/generated/protocol.ts: CHANNEL_IDENTITY_UNBOUND, BOT_CLIENT_FORBIDDEN and their texts.
+  const sha256Of = (value: string | Uint8Array): string =>
+    createHash('sha256').update(value).digest('hex');
+  const stagingDirOfId = (id: string) =>
+    join(hostDir, 'channel-staging', ownerHash(id));
+  const bindings = new Map<string, string>();
+  const intents = new Map<
+    string,
+    { member: string; subject: string; fileSha256: string | null }
+  >();
+  const inbounds = new Map<string, string>();
+  const channelRequests: ChannelRequestRecord[] = [];
+  const channelReceipts = new Map<string, string>();
+  let channelState:
+    | {
+        options: FakeHubChannelOptions;
+        token: string;
+        enabled: boolean;
+        issuer: string;
+        channelId: string;
+      }
+    | undefined;
+  let channelHandle: FakeHubChannel | undefined;
+
+  const channelWord = (value: unknown): value is string =>
+    typeof value === 'string' &&
+    value.trim().length >= 1 &&
+    value.length <= 256 &&
+    /^[^\p{Cc}]+$/u.test(value);
+
+  /** channelInput of hub/server/personal-bot.ts: the operation as the Hub accepts it, or undefined. */
+  function parseChannelInput(
+    input: unknown,
+  ): Record<string, unknown> | undefined {
+    if (!isRecord(input)) return undefined;
+    const keys = Object.keys(input);
+    const shape = (allowed: string[], required: string[]) =>
+      keys.every((key) => allowed.includes(key)) &&
+      required.every((key) => input[key] !== undefined);
+    const uuid = (value: unknown) =>
+      typeof value === 'string' && BOT_UUID.test(value);
+    const decision = (value: unknown) =>
+      ['allow_once', 'allow_session', 'deny', 'answer'].includes(String(value));
+    const answers = (value: unknown) =>
+      value === undefined ||
+      (isRecord(value) &&
+        Object.entries(value).every(
+          ([key, one]) =>
+            key.length > 0 &&
+            (typeof one === 'string' ||
+              (Array.isArray(one) &&
+                one.every((item) => typeof item === 'string'))),
+        ));
+    const file = (value: unknown) =>
+      isRecord(value) &&
+      Object.keys(value).every((key) =>
+        ['sha256', 'size', 'name'].includes(key),
+      ) &&
+      typeof value.sha256 === 'string' &&
+      BOT_SHA256.test(value.sha256) &&
+      typeof value.size === 'number' &&
+      Number.isInteger(value.size) &&
+      value.size >= 0 &&
+      value.size <= 100 * 1024 * 1024 &&
+      typeof value.name === 'string' &&
+      value.name.length >= 1 &&
+      value.name.length <= 255 &&
+      /^[^/\\\p{Cc}]+$/u.test(value.name) &&
+      value.name !== '.' &&
+      value.name !== '..';
+    switch (input.action) {
+      case 'authorize':
+        return shape(['action', 'subject'], ['action', 'subject']) &&
+          channelWord(input.subject)
+          ? input
+          : undefined;
+      case 'inbound': {
+        if (
+          !shape(
+            ['action', 'subject', 'platformId', 'text', 'files', 'interaction'],
+            ['action', 'subject', 'platformId', 'text'],
+          ) ||
+          !channelWord(input.subject) ||
+          !channelWord(input.platformId) ||
+          typeof input.text !== 'string' ||
+          input.text.length > 16000
+        )
+          return undefined;
+        if (
+          input.files !== undefined &&
+          !(
+            Array.isArray(input.files) &&
+            input.files.length <= 8 &&
+            input.files.every(file)
+          )
+        )
+          return undefined;
+        const interaction = input.interaction;
+        if (
+          interaction !== undefined &&
+          !(
+            isRecord(interaction) &&
+            Object.keys(interaction).every((key) =>
+              ['conversation', 'interactionId', 'decision', 'answers'].includes(
+                key,
+              ),
+            ) &&
+            (interaction.conversation === undefined ||
+              uuid(interaction.conversation)) &&
+            typeof interaction.interactionId === 'string' &&
+            interaction.interactionId.length >= 1 &&
+            interaction.interactionId.length <= 128 &&
+            decision(interaction.decision) &&
+            answers(interaction.answers)
+          )
+        )
+          return undefined;
+        return input;
+      }
+      case 'decide':
+        return shape(
+          [
+            'action',
+            'subject',
+            'platformId',
+            'conversation',
+            'interactionId',
+            'decision',
+            'answers',
+          ],
+          [
+            'action',
+            'subject',
+            'platformId',
+            'conversation',
+            'interactionId',
+            'decision',
+          ],
+        ) &&
+          channelWord(input.subject) &&
+          channelWord(input.platformId) &&
+          uuid(input.conversation) &&
+          typeof input.interactionId === 'string' &&
+          input.interactionId.length >= 1 &&
+          input.interactionId.length <= 128 &&
+          decision(input.decision) &&
+          answers(input.answers)
+          ? input
+          : undefined;
+      case 'next':
+        return shape(['action'], ['action']) ? input : undefined;
+      case 'receipt': {
+        if (
+          !shape(
+            [
+              'action',
+              'receipt',
+              'state',
+              'acknowledgment',
+              'reached_target',
+              'missing',
+              'next',
+            ],
+            ['action', 'receipt', 'state', 'reached_target'],
+          ) ||
+          !uuid(input.receipt) ||
+          !['issued', 'unknown', 'target_rejected', 'not_dispatched'].includes(
+            String(input.state),
+          ) ||
+          !(
+            input.reached_target === null ||
+            typeof input.reached_target === 'boolean'
+          )
+        )
+          return undefined;
+        const ack = input.acknowledgment;
+        if (
+          ack !== undefined &&
+          !(
+            isRecord(ack) &&
+            Object.keys(ack).every((key) =>
+              ['request', 'code'].includes(key),
+            ) &&
+            typeof ack.request === 'string' &&
+            BOT_SHA256.test(ack.request) &&
+            typeof ack.code === 'number' &&
+            Number.isInteger(ack.code)
+          )
+        )
+          return undefined;
+        if (
+          input.missing !== undefined &&
+          !(
+            Array.isArray(input.missing) &&
+            input.missing.length >= 1 &&
+            input.missing.every(
+              (item) => typeof item === 'string' && item.length >= 1,
+            )
+          )
+        )
+          return undefined;
+        if (
+          input.next !== undefined &&
+          !(typeof input.next === 'string' && input.next.length >= 1)
+        )
+          return undefined;
+        return input;
+      }
+      default:
+        return undefined;
+    }
+  }
+
+  /** What the host is given to act as a member: callBot's frame in hub/server/personal-bot.ts. */
+  const hostFrameFor = (
+    member: string,
+    op: Record<string, unknown>,
+    route?: Record<string, unknown>,
+  ) => ({
+    owner: member,
+    op,
+    config: configFrame(),
+    configVersion,
+    ...(route ? { route } : {}),
+    workspace: workspaceDirOfId(member),
+    limits: { concurrencyLimit },
+    mcpDelegation: {
+      token: delegationFor(names.get(member) ?? member),
+      url: hub.mcpUrl,
+    },
+  });
+
+  /** An answer of the channel door, kept in the record of what the adapter asked. */
+  const channelReply = (
+    response: ServerResponse,
+    action: string,
+    subject: string | undefined,
+    status: number,
+    value: unknown,
+  ) => {
+    const code = isRecord(value) ? value.code : undefined;
+    channelRequests.push({
+      action,
+      ...(subject !== undefined ? { subject } : {}),
+      status,
+      ...(typeof code === 'string' ? { code } : {}),
+    });
+    reply(response, status, value);
+  };
+
+  /** A staged file of this member, as verifyFileInDir of hub/server/bot-files.ts reads it: its size and digest are as announced. */
+  const stagedBytes = async (id: string, sha: string, size: number) => {
+    try {
+      const bytes = await readFile(join(stagingDirOfId(id), sha));
+      return bytes.length === size && sha256Of(bytes) === sha
+        ? bytes
+        : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+
+  async function channelFile(
+    request: IncomingMessage,
+    response: ServerResponse,
+    sha: string,
+  ) {
+    const state = channelState!;
+    const subjectHeader = request.headers['bot-member-subject'];
+    if (
+      typeof subjectHeader !== 'string' ||
+      subjectHeader.length === 0 ||
+      subjectHeader.length > 1024
+    ) {
+      request.resume();
+      return channelReply(
+        response,
+        'file',
+        undefined,
+        403,
+        botError(
+          'BOT_CLIENT_FORBIDDEN',
+          '缺少有效的通道成员身份头',
+          '请在请求头中提供有效的 Bot-Member-Subject 后重试',
+        ),
+      );
+    }
+    const subject = Buffer.from(subjectHeader, 'base64url').toString('utf8');
+    const member = bindings.get(subject);
+    if (!member) {
+      request.resume();
+      return channelReply(
+        response,
+        'file',
+        subject,
+        403,
+        botError(
+          'CHANNEL_IDENTITY_UNBOUND',
+          '外部身份未绑定有效成员',
+          '请成员在控制台设置页扫码绑定外部身份并确认账号启用后重试',
+        ),
+      );
+    }
+    if (!BOT_SHA256.test(sha)) {
+      request.resume();
+      return channelReply(
+        response,
+        'file',
+        subject,
+        404,
+        botError(
+          'BOT_NOT_FOUND',
+          '文件摘要不存在或格式无效',
+          '请提供有效的 64 位小写十六进制 SHA-256 文件摘要',
+        ),
+      );
+    }
+    if (request.method === 'PUT') {
+      const length = request.headers['content-length'];
+      if (typeof length !== 'string' || !/^\d+$/.test(length)) {
+        request.resume();
+        return channelReply(
+          response,
+          'file',
+          subject,
+          400,
+          botError(
+            'BOT_INVALID_REQUEST',
+            '需要有效的文件长度',
+            '请在请求头中提供非负整数 Content-Length 后重试',
+          ),
+        );
+      }
+      const bytes = await readBytes(request, 100 * 1024 * 1024);
+      if (
+        bytes === 'too_large' ||
+        bytes.length !== Number(length) ||
+        sha256Of(bytes) !== sha
+      )
+        return channelReply(
+          response,
+          'file',
+          subject,
+          422,
+          botError(
+            'BOT_INVALID_REQUEST',
+            '文件摘要或长度不一致',
+            '请重新计算 SHA-256 与文件长度并完整上传',
+          ),
+        );
+      await mkdir(stagingDirOfId(member), { recursive: true, mode: 0o700 });
+      await writeFile(join(stagingDirOfId(member), sha), bytes, {
+        mode: 0o600,
+      });
+      return channelReply(response, 'file', subject, 200, {
+        sha256: sha,
+        size: bytes.length,
+      });
+    }
+    if (request.method !== 'GET') {
+      request.resume();
+      return channelReply(
+        response,
+        'file',
+        subject,
+        405,
+        botError(
+          'BOT_INVALID_REQUEST',
+          '只允许 GET 或 PUT',
+          '请改用 GET 下载或 PUT 上传通道附件',
+        ),
+      );
+    }
+    request.resume();
+    const receipt = request.headers['bot-delivery-receipt'];
+    const intent =
+      typeof receipt === 'string' && BOT_UUID.test(receipt)
+        ? intents.get(receipt)
+        : undefined;
+    if (
+      !intent ||
+      intent.member !== member ||
+      intent.subject !== sha256Of(JSON.stringify([state.issuer, subject])) ||
+      intent.fileSha256 !== sha
+    )
+      return channelReply(
+        response,
+        'file',
+        subject,
+        403,
+        botError(
+          'BOT_CLIENT_FORBIDDEN',
+          '未找到匹配当前成员与投递意图的附件',
+          '请核对投递回执、成员身份及附件摘要是否一致',
+        ),
+      );
+    const bytes = await verifiedFile(member, sha);
+    if (!bytes)
+      return channelReply(
+        response,
+        'file',
+        subject,
+        404,
+        botError(
+          'BOT_NOT_FOUND',
+          '文件不存在或校验失败',
+          '请核对文件摘要，若已过期请重新上传',
+        ),
+      );
+    channelRequests.push({ action: 'file', subject, status: 200 });
+    response.writeHead(200, {
+      'content-type': 'application/octet-stream',
+      'content-length': bytes.length,
+      'content-disposition': 'attachment',
+      etag: '"' + sha + '"',
+    });
+    response.end(bytes);
+  }
+
+  /** computeIntentPayload of hub/server/personal-bot.ts. */
+  const intentPayload = (
+    text: string,
+    file?: { sha256: string; size: number; name: string },
+  ) => {
+    const textBytes = Buffer.from(text, 'utf8');
+    const text_size = textBytes.length;
+    const text_sha256 = text_size > 0 ? sha256Of(textBytes) : null;
+    const file_sha256 = file ? file.sha256 : null;
+    const file_size = file ? file.size : null;
+    const name_sha256 = file ? sha256Of(Buffer.from(file.name, 'utf8')) : null;
+    const size = text_size + (file_size ?? 0);
+    const sha256 = sha256Of(
+      JSON.stringify({
+        file_sha256,
+        file_size,
+        name_sha256,
+        text_sha256,
+        text_size,
+      }),
+    );
+    return {
+      sha256,
+      size,
+      text_sha256,
+      text_size,
+      file_sha256,
+      file_size,
+      name_sha256,
+    };
+  };
+
+  async function channelDoor(
+    request: IncomingMessage,
+    response: ServerResponse,
+    url: URL,
+  ) {
+    const state = channelState;
+    if (!state) {
+      request.resume();
+      response.writeHead(404).end();
+      return;
+    }
+    const sha = url.pathname.startsWith('/api/bot-channel/v1/files/')
+      ? decodeURIComponent(
+          url.pathname.slice('/api/bot-channel/v1/files/'.length),
+        )
+      : undefined;
+    if (sha === undefined && url.pathname !== '/api/bot-channel/v1') {
+      request.resume();
+      response.writeHead(404).end();
+      return;
+    }
+    if (
+      sha === undefined &&
+      (request.method !== 'POST' ||
+        request.headers.origin !== undefined ||
+        !/^application\/json\s*(?:;|$)/i.test(
+          request.headers['content-type'] ?? '',
+        ))
+    ) {
+      request.resume();
+      return channelReply(
+        response,
+        'door',
+        undefined,
+        403,
+        botError(
+          'BOT_CLIENT_FORBIDDEN',
+          '通道入口请求不被允许',
+          '请使用不带 Origin 的 POST application/json 请求访问通道入口',
+        ),
+      );
+    }
+    const supplied = Buffer.from(request.headers.authorization ?? '');
+    const expected = Buffer.from('Bearer ' + state.token);
+    if (
+      !state.enabled ||
+      supplied.length !== expected.length ||
+      !timingSafeEqual(supplied, expected)
+    ) {
+      request.resume();
+      return channelReply(
+        response,
+        'door',
+        undefined,
+        401,
+        botError(
+          'BOT_UNAUTHENTICATED',
+          '通道凭证无效或已停用',
+          '请核对当前启用的私聊通道令牌后重试',
+        ),
+      );
+    }
+    if (sha !== undefined) return channelFile(request, response, sha);
+    const bytes = await readBytes(request, 72 * 1024);
+    if (bytes === 'too_large')
+      return channelReply(
+        response,
+        'door',
+        undefined,
+        413,
+        botError(
+          'BOT_INVALID_REQUEST',
+          '请求体超过 72 KiB 大小上限',
+          '请精简请求内容至 72 KiB 以内后重试',
+        ),
+      );
+    let data: unknown;
+    try {
+      data = JSON.parse(bytes.toString('utf8'));
+    } catch {
+      return channelReply(
+        response,
+        'door',
+        undefined,
+        400,
+        botError(
+          'BOT_INVALID_REQUEST',
+          '通道请求格式无效',
+          '请发送合法的 JSON 请求体后重试',
+        ),
+      );
+    }
+    const op = parseChannelInput(data);
+    if (!op)
+      return channelReply(
+        response,
+        'door',
+        undefined,
+        400,
+        botError(
+          'BOT_INVALID_REQUEST',
+          '通道请求字段无效',
+          '请核对通道操作类型与必填字段后重试',
+        ),
+      );
+    const action = String(op.action);
+    const route = (subject: string) => ({
+      source: 'channel',
+      issuer: state.issuer,
+      subject,
+    });
+
+    if (action === 'receipt') {
+      const receipt = String(op.receipt);
+      const intent = intents.get(receipt);
+      if (!intent)
+        return channelReply(
+          response,
+          action,
+          undefined,
+          404,
+          botError(
+            'BOT_NOT_FOUND',
+            '未找到对应的投递意图记录',
+            '请核对回执编号与所属通道后重试',
+          ),
+        );
+      // The outcome the Hub keeps is the one the adapter's evidence supports: handleChannelReceipt
+      const acknowledgment = op.acknowledgment as { code: number } | undefined;
+      let outcome = String(op.state);
+      if (outcome === 'issued')
+        outcome =
+          acknowledgment &&
+          acknowledgment.code === 0 &&
+          op.reached_target === true
+            ? 'issued'
+            : 'unknown';
+      else if (outcome === 'target_rejected')
+        outcome =
+          acknowledgment &&
+          acknowledgment.code !== 0 &&
+          op.reached_target === true
+            ? 'target_rejected'
+            : 'unknown';
+      else if (outcome === 'not_dispatched')
+        outcome = op.reached_target === false ? 'not_dispatched' : 'unknown';
+      const prior = channelReceipts.get(receipt);
+      if (prior === undefined || prior === 'unknown')
+        channelReceipts.set(receipt, outcome);
+      const effective = channelReceipts.get(receipt)!;
+      const result = await callHost({
+        owner: 'channel',
+        op: { action: 'receipt', receipt, state: effective },
+        config: configFrame(),
+        configVersion,
+      });
+      if (result.status >= 400) {
+        const mapped = mapHostError(result.status, result.body);
+        return channelReply(response, action, undefined, mapped.status, {
+          code: mapped.code,
+          message: mapped.message,
+        });
+      }
+      return channelReply(
+        response,
+        action,
+        undefined,
+        result.status,
+        result.body,
+      );
+    }
+
+    if (action === 'next') {
+      const claimed = await callHost({
+        owner: 'channel',
+        op: { action: 'claim', issuer: state.issuer },
+        config: configFrame(),
+        configVersion,
+      });
+      if (claimed.status !== 200) {
+        const mapped = mapHostError(claimed.status, claimed.body);
+        return channelReply(response, action, undefined, mapped.status, {
+          code: mapped.code,
+          message: mapped.message,
+        });
+      }
+      const raw = isRecord(claimed.body) ? claimed.body.delivery : undefined;
+      if (raw === undefined || raw === null)
+        return channelReply(response, action, undefined, 200, {
+          delivery: null,
+        });
+      const item = raw as {
+        id: string;
+        owner: string;
+        subject: string;
+        receipt: string;
+        role: string;
+        code?: string;
+        text: string;
+        file?: { sha256: string; size: number; name: string };
+      };
+      const refuse = (status: number, body: unknown) =>
+        callHost({
+          owner: 'channel',
+          op: {
+            action: 'receipt',
+            receipt: item.receipt,
+            state: 'not_dispatched',
+          },
+          config: configFrame(),
+          configVersion,
+        }).then(() =>
+          channelReply(response, action, item.subject, status, body),
+        );
+      const member = bindings.get(item.subject);
+      if (!member || member !== item.owner)
+        return refuse(200, { delivery: null });
+      if (
+        item.file &&
+        !(await verifiedFile(member, item.file.sha256, item.file.size))
+      )
+        return refuse(
+          409,
+          botError(
+            'BOT_CONFLICT',
+            '待投递的附件与当前本地文件状态冲突',
+            '已向宿主回写未发出状态，请核对附件后重新发起发送',
+          ),
+        );
+      const intent = intentPayload(item.text, item.file);
+      if (intents.has(item.receipt))
+        return channelReply(response, action, item.subject, 200, {
+          delivery: null,
+        });
+      intents.set(item.receipt, {
+        member,
+        subject: sha256Of(JSON.stringify([state.issuer, item.subject])),
+        fileSha256: intent.file_sha256,
+      });
+      return channelReply(response, action, item.subject, 200, {
+        delivery: {
+          subject: item.subject,
+          receipt: item.receipt,
+          role: item.role,
+          ...(item.code ? { code: item.code } : {}),
+          text: item.text,
+          sha256: intent.sha256,
+          size: intent.size,
+          file: item.file ?? null,
+          intent,
+        },
+      });
+    }
+
+    const subject = String(op.subject);
+    const member = bindings.get(subject);
+    if (!member)
+      return channelReply(
+        response,
+        action,
+        subject,
+        403,
+        botError(
+          'CHANNEL_IDENTITY_UNBOUND',
+          '外部身份未绑定有效成员',
+          '请成员在控制台设置页扫码绑定外部身份并确认账号启用后重试',
+        ),
+      );
+    if (action === 'authorize')
+      return channelReply(response, action, subject, 200, { bound: true });
+    if (!profile || !isEnabled(member))
+      return channelReply(response, action, subject, 503, botDisabledBody());
+
+    if (action === 'decide') {
+      const key = [member, op.conversation, op.interactionId].join('|');
+      const wanted = JSON.stringify([op.decision, op.answers ?? null]);
+      const prior = decisions.get(key);
+      if (prior !== undefined && prior !== wanted)
+        return channelReply(
+          response,
+          action,
+          subject,
+          409,
+          botError(
+            'BOT_CONFLICT',
+            '该交互请求已有不同的决定记录',
+            '不能对同一个等待决定提交不同的结果',
+          ),
+        );
+      decisions.set(key, wanted);
+      await mkdir(workspaceDirOfId(member), { recursive: true, mode: 0o700 });
+      const result = await callHost(
+        hostFrameFor(
+          member,
+          {
+            action: 'decide',
+            conversation: op.conversation,
+            interactionId: op.interactionId,
+            decision: op.decision,
+            ...(op.answers ? { answers: op.answers } : {}),
+          },
+          route(subject),
+        ),
+      );
+      if (result.status >= 400) {
+        const mapped = mapHostError(result.status, result.body);
+        return channelReply(response, action, subject, mapped.status, {
+          code: mapped.code,
+          message: mapped.message,
+        });
+      }
+      return channelReply(
+        response,
+        action,
+        subject,
+        result.status,
+        result.body,
+      );
+    }
+
+    // inbound
+    const files = (op.files ?? []) as {
+      sha256: string;
+      size: number;
+      name: string;
+    }[];
+    if (String(op.text).trim() === '' && files.length === 0)
+      return channelReply(
+        response,
+        action,
+        subject,
+        400,
+        botError(
+          'BOT_INVALID_REQUEST',
+          '入站消息内容与附件不能同时为空',
+          '请提供非空消息文本或至少一个有效附件后重试',
+        ),
+      );
+    // RFC 9562 version 8 request id made from the message's identity
+    const hash = createHash('sha256')
+      .update(
+        JSON.stringify([
+          state.issuer,
+          state.options.bot,
+          subject,
+          op.platformId,
+        ]),
+      )
+      .digest();
+    hash[6] = (hash[6]! & 15) | 0x80;
+    hash[8] = (hash[8]! & 63) | 0x80;
+    const hex = hash.subarray(0, 16).toString('hex');
+    const requestId = [
+      hex.slice(0, 8),
+      hex.slice(8, 12),
+      hex.slice(12, 16),
+      hex.slice(16, 20),
+      hex.slice(20),
+    ].join('-');
+    const fingerprint = JSON.stringify([member, op.text, files]);
+    const known = inbounds.get(requestId);
+    if (known !== undefined && known !== fingerprint)
+      return channelReply(
+        response,
+        action,
+        subject,
+        409,
+        botError(
+          'BOT_CONFLICT',
+          '入站消息请求与既有记录不一致',
+          '请核对平台消息编号与内容，勿用同一消息编号提交不同载荷',
+        ),
+      );
+    await mkdir(filesDirOfId(member), { recursive: true, mode: 0o700 });
+    for (const file of files) {
+      const staged = await stagedBytes(member, file.sha256, file.size);
+      if (!staged && !(await verifiedFile(member, file.sha256, file.size)))
+        return channelReply(
+          response,
+          action,
+          subject,
+          400,
+          botError(
+            'BOT_INVALID_REQUEST',
+            '附件尚未暂存或校验失败',
+            '请先将附件完整上传至通道暂存区后再发送入站消息',
+          ),
+        );
+    }
+    inbounds.set(requestId, fingerprint);
+    // The staged files become the member's own (his file area) and appear in his workspace
+    for (const file of files) {
+      const stagedPath = join(stagingDirOfId(member), file.sha256);
+      const destPath = join(filesDirOfId(member), file.sha256);
+      if (await stagedBytes(member, file.sha256, file.size)) {
+        await link(stagedPath, destPath).catch(() => undefined);
+        await rm(stagedPath, { force: true });
+      }
+      const inbox = join(workspaceDirOfId(member), 'inbox');
+      await mkdir(inbox, { recursive: true, mode: 0o700 });
+      const safe =
+        file.name.replace(/[^\p{L}\p{N}._-]/gu, '_').slice(0, 120) || 'file';
+      await link(
+        destPath,
+        join(inbox, file.sha256.slice(0, 16) + '_' + safe),
+      ).catch(() => undefined);
+    }
+    await mkdir(workspaceDirOfId(member), { recursive: true, mode: 0o700 });
+    const result = await callHost(
+      hostFrameFor(
+        member,
+        {
+          action: 'inbound',
+          request: requestId,
+          text: op.text,
+          files: op.files,
+          ...(op.interaction ? { interaction: op.interaction } : {}),
+        },
+        route(subject),
+      ),
+    );
+    if (result.status >= 400) {
+      const mapped = mapHostError(result.status, result.body);
+      return channelReply(response, action, subject, mapped.status, {
+        code: mapped.code,
+        message: mapped.message,
+      });
+    }
+    return channelReply(response, action, subject, result.status, {
+      accepted: result.status === 200,
+    });
+  }
+
+  /** What the Hub tells the adapter over its own socket (channel.sock): refreshChannel of hub/server/personal-bot.ts. */
+  const callChannelSocket = (frame: unknown) =>
+    new Promise<{ status: number; body: unknown }>((resolve, reject) => {
+      const bytes = Buffer.from(JSON.stringify(frame));
+      const req = httpRequest(
+        {
+          socketPath: join(hostDir, 'channel.sock'),
+          path: '/chat',
+          method: 'POST',
+          signal: AbortSignal.timeout(20000),
+          headers: {
+            'content-type': 'application/json',
+            'content-length': bytes.length,
+          },
+        },
+        (res) => {
+          const chunks: Buffer[] = [];
+          res.on('error', reject);
+          res.on('data', (chunk: Buffer) => chunks.push(chunk));
+          res.on('end', () => {
+            try {
+              resolve({
+                status: res.statusCode ?? 503,
+                body: JSON.parse(Buffer.concat(chunks).toString('utf8')),
+              });
+            } catch (error) {
+              reject(error);
+            }
+          });
+        },
+      );
+      req.on('error', reject);
+      req.end(bytes);
+    });
+
+  function enableChannel(options: FakeHubChannelOptions): FakeHubChannel {
+    const issuer = sha256Of(
+      JSON.stringify(['bot-identity-v1', options.tenant]),
+    );
+    const state = {
+      options,
+      token: randomBytes(32).toString('base64url'),
+      enabled: true,
+      issuer,
+      channelId: sha256Of(JSON.stringify([issuer, options.bot])),
+    };
+    channelState = state;
+    const configureFrame = () => ({
+      action: 'configure',
+      identity: {
+        tenant: options.tenant,
+        application: options.application,
+        secret: options.applicationSecret,
+      },
+      channel: {
+        bot: options.bot,
+        secret: options.botSecret,
+        token: state.token,
+        hub: hub.origin,
+      },
+    });
+    const handle: FakeHubChannel = {
+      token: state.token,
+      configureFrame,
+      async sync() {
+        const result = await callChannelSocket(configureFrame());
+        if (result.status !== 200)
+          throw new Error(
+            'the channel adapter did not take the configuration: ' +
+              JSON.stringify(result.body),
+          );
+      },
+      disable() {
+        state.enabled = false;
+      },
+      bind(subject, member) {
+        bindings.set(subject, idOf(member));
+      },
+      unbind(subject) {
+        bindings.delete(subject);
+      },
+      requests: channelRequests,
+      receipts: channelReceipts,
+    };
+    channelHandle = handle;
+    return handle;
+  }
+
   return {
     dataDir: options.dataDir,
     hostDir,
@@ -1692,6 +2759,11 @@ function createBotSurface(
       request.resume();
       response.writeHead(404).end();
     },
+    enableChannel,
+    get channel() {
+      return channelHandle;
+    },
+    handleChannel: channelDoor,
     memberOfAuthorization,
     isDenied: (member, tool) => refusals.get(member)?.has(tool) === true,
     async waitHold(tool) {

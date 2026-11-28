@@ -5,6 +5,7 @@
 // is a Circle home of its own, signed in to the Hub with a token of its own, that sends the bot's operations with the
 // desktop's own function (remoteBotRequest) and its file functions. No real Hub, model or WeCom is reached; every name is
 // synthetic.
+import assert from 'node:assert/strict';
 import { mkdirSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -15,7 +16,7 @@ import { HUB_SERVER } from '../../../src/hub_connection.js';
 import type { McpBearerConnection } from '../../../src/mcp_loader.js';
 import { serveRemoteBot } from '../../../src/remote_bot_service.js';
 import { defaultSettings, saveSettings } from '../../../src/settings.js';
-import { cleanup, cleanupServer, scratch } from '../../helpers.js';
+import { cleanup, cleanupServer, scratch, until } from '../../helpers.js';
 import {
   BOT_KEY,
   computerOver,
@@ -223,6 +224,8 @@ export interface BotSceneOptions {
   model?: (call: ModelSeen, before: number) => ModelStep | Promise<ModelStep>;
   scope?: 'all' | 'selected';
   concurrencyLimit?: number;
+  /** How long the credential the Hub gives the bot host for a member lives, in milliseconds (the Hub's ttlMs); fifteen minutes by default. */
+  ttlMs?: number;
   /** Starts the bot host on this directory and returns how to stop it: by default what 'circle remote-bot' starts. */
   startHost?: (directory: string) => Promise<() => Promise<void>>;
 }
@@ -338,6 +341,7 @@ export async function botScene(
       ...(options.concurrencyLimit
         ? { concurrencyLimit: options.concurrencyLimit }
         : {}),
+      ...(options.ttlMs !== undefined ? { ttlMs: options.ttlMs } : {}),
     },
   });
   const bot = hub.bot!;
@@ -567,5 +571,110 @@ export async function reachedOrExplain(
   if (outcome === 'late')
     throw new Error(
       what + ' did not happen within ' + within + ' ms; ' + offeredLine(scene),
+    );
+}
+
+/**
+ * The member decides, on a computer of his, the approval that waits in his conversation for this tool: waits until one is there, and
+ * says yes (or what he decides). The device console of a bot asks for the host key before it signs in; the page's approval is his.
+ */
+export async function decidesWhenAsked(
+  scene: BotScene,
+  computer: SceneComputer,
+  conversation: string,
+  toolName: string,
+  decision: 'approve' | 'reject' | 'always' = 'approve',
+  timeout = 20_000,
+): Promise<void> {
+  let waiting: { id: string } | undefined;
+  await until(
+    async () => {
+      waiting = approvalsOf(await computer.history(conversation)).find(
+        (card) => card.status === 'pending' && card.toolName === toolName,
+      );
+      return waiting !== undefined;
+    },
+    {
+      timeout,
+      label: () =>
+        'the bot to ask him about ' + toolName + '; ' + offeredLine(scene),
+    },
+  );
+  await computer.approve(conversation, waiting!.id, decision);
+}
+
+/**
+ * A model that finds a file the member sent (by the end of its name) in his workspace, reads it there and starts a compile of the
+ * Hub from what it read, then says what it read and what the Hub answered. Each step only when it is offered the tool; when it
+ * is not, it says so in words, naming what it was offered.
+ */
+export function compilesTheFileSent(name: string) {
+  return (call: ModelSeen): ModelStep => {
+    const lastUser = call.messages
+      .map((message) => message.role)
+      .lastIndexOf('user');
+    const results = call.messages
+      .slice(lastUser + 1)
+      .filter((message) => message.role === 'tool')
+      .map((message) =>
+        typeof message.content === 'string'
+          ? message.content
+          : JSON.stringify(message.content),
+      );
+    const use = (tool: string, args: Record<string, unknown>): ModelStep => {
+      const offeredAs = offered(call, tool);
+      return offeredAs
+        ? { tool: { name: offeredAs, args } }
+        : {
+            text:
+              'no tool named ' +
+              tool +
+              ' was offered to the model; it was offered: ' +
+              call.tools.join(', '),
+          };
+    };
+    if (results.length === 0) return use('glob', { pattern: '**/*' + name });
+    if (results.length === 1) {
+      const path = results[0]!.split('\n').find((line) => line.endsWith(name));
+      return path
+        ? use('read_file', { file_path: path })
+        : {
+            text:
+              'the file ' + name + ' is not in the workspace: ' + results[0],
+          };
+    }
+    if (results.length === 2) return use('start_run', {});
+    return {
+      text:
+        'compiled from what the file says: ' + results[1] + ' | ' + results[2],
+    };
+  };
+}
+
+/**
+ * Fails, in words, when the bot's model was not offered these tools in any of its requests: a commit whose bot host does not
+ * give its model such tools cannot do what the test asks, and the test says so instead of failing on what the model then said.
+ */
+export function needOffered(
+  scene: BotScene,
+  what: string,
+  ...names: string[]
+): void {
+  const lacking = names.filter(
+    (name) => !scene.model.calls.some((call) => offered(call, name)),
+  );
+  const widest = [...scene.model.calls].sort(
+    (a, b) => b.tools.length - a.tools.length,
+  )[0];
+  if (lacking.length)
+    assert.fail(
+      '这个提交里机器人的宿主没有给它的大模型提供' +
+        what +
+        '：没有 ' +
+        lacking.join('、') +
+        '；它拿到的最多是 ' +
+        (widest?.tools.join('、') ||
+          '（没有任何工具，或者大模型还没有被问过）') +
+        '，这个测试没法做',
     );
 }
