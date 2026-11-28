@@ -13,10 +13,12 @@ import { FOREIGN_ACTIVITY_SCHEMA } from '../src/foreign_activity.js';
 import {
   ONBOARDING_CHECKPOINT_SCHEMA,
   loadOnboardingCheckpoint,
+  recordPrecheckAnswer,
 } from '../src/onboarding_checkpoint.js';
 import {
   consoleForEndpoint,
   onboardingTools,
+  runOnboardingPrecheck,
 } from '../src/onboarding_tools.js';
 import { saveSecret } from '../src/secrets.js';
 import { defaultSettings, saveSettings, trustFolder } from '../src/settings.js';
@@ -261,6 +263,9 @@ test('onboardingTools wire env_precheck, env_residual_cleanup, foreign_activity_
   // The person's own form follows the same rules: nobody trusted the jump host's key, and it lists that and says nothing else
   assert.match(joined, /\[严重问题 \| jump-host\].*缺少：主机密钥指纹确认。/);
   assert.doesNotMatch(joined, /\[未知/);
+  // What the model recorded of dut-1 with no terminal on it is shown as its word, not as a device that was reached
+  assert.match(joined, /unconfirmed=\[dut-1 未确认\]/);
+  assert.match(joined, /pending=\[dut-1\]/);
 });
 
 // ---- what Circle does with the consoles: the scan, the record of how far onboarding got, the clearing --------------------------
@@ -584,9 +589,10 @@ test("onboarding_checkpoint: the scan step and the person's agreement are record
     );
   // Nothing was recorded, not even a record to hold it
   assert.equal(loadOnboardingCheckpoint(JUMP, home), undefined);
-  // The other steps are noted as before
+  // A step Circle holds no evidence of (no terminal on the host yet) is the model's word, not a step that is done
   const jump = JSON.parse(await note({ step: 'jump_connect' }));
-  assert.deepEqual(jump.contract.completed_steps, ['jump_connect']);
+  assert.deepEqual(jump.contract.completed_steps, []);
+  assert.equal(jump.recorded.status, '未确认');
   // After a scan that read a clean environment, the record lists the step, and the model still cannot write it again
   jumpHost(consoles, [OWN]);
   await json('foreign_activity_scan', {
@@ -597,14 +603,22 @@ test("onboarding_checkpoint: the scan step and the person's agreement are record
     action: 'load',
     bed_endpoint: JUMP,
   });
-  assert.deepEqual(loaded.contract.completed_steps, [
-    'jump_connect',
-    'foreign_scan',
-  ]);
+  assert.deepEqual(loaded.contract.completed_steps, ['foreign_scan']);
+  assert.deepEqual(
+    loaded.unconfirmed.map((one: { name: string }) => one.name),
+    ['jump_connect'],
+  );
   await assert.rejects(
     note({ step: 'foreign_scan' }),
     /recorded by foreign_activity_scan/,
   );
+  // Now that Circle holds a terminal on the host, the same word is evidence, and the step is done
+  const again = JSON.parse(await note({ step: 'jump_connect' }));
+  assert.equal(again.recorded.status, '已确认');
+  assert.deepEqual(again.contract.completed_steps, [
+    'foreign_scan',
+    'jump_connect',
+  ]);
 });
 
 test('consoleForEndpoint finds the ready console of the conversation that sits on the endpoint', () => {
@@ -1895,4 +1909,323 @@ test('/terminals foreign asks the person only about what is new since the listin
   assert.doesNotMatch(told, /test-runner/);
   // A command that only looks keeps nothing of what it saw
   assert.equal(readdirSync(join(home, BASELINES)).length, recorded);
+});
+
+// ---- onboarding_checkpoint: a step is done only on what Circle itself holds ------------------------------------------------
+
+const ENVIRONMENT_HOSTS: [string, string][] = [
+  ['jump-host', '192.0.2.50'],
+  ['router-a', '192.0.2.11'],
+  ['router-b', '192.0.2.12'],
+];
+
+test("onboarding_checkpoint: a step is done only where Circle holds the evidence of it; what it cannot tell is kept as the model's word, shown 未确认, and never as done", async (t) => {
+  const s = setup(t, { profiles: ENVIRONMENT_HOSTS });
+  const note = (extra: Record<string, unknown>, sessionId = 's1') =>
+    s.json(
+      'onboarding_checkpoint',
+      { action: 'complete_step', bed_endpoint: JUMP, ...extra },
+      { sessionId },
+    );
+  // The model says the jump host is connected, and Circle holds no terminal on it: the word is kept, the step is not done
+  const word = await note({ step: 'jump_connect' });
+  assert.deepEqual(word.contract.completed_steps, []);
+  assert.equal(word.contract.current_step, 'jump_connect');
+  assert.equal(word.recorded.step, 'jump_connect');
+  assert.equal(word.recorded.status, '未确认');
+  assert.match(
+    word.recorded.reason,
+    /^未确认：这个对话里没有已连上 192\.0\.2\.50:22 的终端，这一步只记下了模型的说法。下一步：/,
+  );
+  assert.deepEqual(Object.keys(word.checkpoint.unconfirmed_steps), [
+    'jump_connect',
+  ]);
+  assert.deepEqual(
+    word.unconfirmed.map(
+      (one: { kind: string; name: string; status: string }) => [
+        one.kind,
+        one.name,
+        one.status,
+      ],
+    ),
+    [['step', 'jump_connect', '未确认']],
+  );
+  // A terminal on another host, or of another conversation, is no evidence of this one
+  s.consoles.open({
+    conversation: 's1',
+    id: 't9',
+    name: 'other',
+    host: '192.0.2.99:22',
+  });
+  jumpHost(s.consoles, [OWN], { conversation: 's2', id: 't1' });
+  assert.equal(
+    (await note({ step: 'jump_connect' })).recorded.status,
+    '未确认',
+  );
+  // A terminal of this conversation on this host is: the step is done, and the word is gone
+  jumpHost(s.consoles, [OWN]);
+  const done = await note({ step: 'jump_connect' });
+  assert.equal(done.recorded.status, '已确认');
+  assert.match(done.recorded.reason, /终端 t1/);
+  assert.deepEqual(done.contract.completed_steps, ['jump_connect']);
+  assert.equal(done.checkpoint.unconfirmed_steps, undefined);
+  assert.deepEqual(done.unconfirmed, []);
+  // What Circle cannot read at all (a program installed on the jump host, the Hub's comparison and registration) stays the model's word
+  for (const step of ['gateway_install', 'topology_diff', 'register_acquire']) {
+    const said = await note({
+      step,
+      ...(step === 'gateway_install'
+        ? { rules_identity: { sha256: 'a'.repeat(64), id: 'rules-1' } }
+        : {}),
+    });
+    assert.equal(said.recorded.status, '未确认', step);
+    assert.match(said.recorded.reason, /Circle 自己没有读过/, step);
+    assert.deepEqual(said.contract.completed_steps, ['jump_connect'], step);
+  }
+  const loaded = await s.json('onboarding_checkpoint', {
+    action: 'load',
+    bed_endpoint: JUMP,
+  });
+  assert.deepEqual(loaded.contract.completed_steps, ['jump_connect']);
+  // The identity that came with the install is the model's word, not the gateway's
+  assert.equal(loaded.contract.rules_identity, undefined);
+  assert.equal(
+    loaded.checkpoint.unconfirmed_steps.gateway_install.rules_identity.sha256,
+    'a'.repeat(64),
+  );
+  assert.deepEqual(
+    loaded.unconfirmed.map((one: { name: string }) => one.name),
+    ['gateway_install', 'topology_diff', 'register_acquire'],
+  );
+  // Nothing that resumes from the record takes them for done: the next step is the first one not done
+  assert.equal(loaded.contract.current_step, 'foreign_scan');
+  const resumed = await s.json('onboarding_checkpoint', {
+    action: 'begin_or_resume',
+    bed_endpoint: JUMP,
+  });
+  assert.equal(resumed.resumed, true);
+  assert.deepEqual(resumed.contract.completed_steps, ['jump_connect']);
+});
+
+test('onboarding_checkpoint: the precheck step is done only on the environment check Circle itself ran and what it answered', async (t) => {
+  const s = setup(t, { profiles: ENVIRONMENT_HOSTS });
+  const note = () =>
+    s.json('onboarding_checkpoint', {
+      action: 'complete_step',
+      bed_endpoint: JUMP,
+      step: 'precheck',
+    });
+  // Circle ran none for this environment
+  const none = await note();
+  assert.equal(none.recorded.status, '未确认');
+  assert.match(
+    none.recorded.reason,
+    /Circle 没有为 192\.0\.2\.50:22 跑过环境预检查/,
+  );
+  // It ran one, and the jump host's key is not trusted: the answer was not ready, and says so
+  const blocked = await s.json('env_precheck', { bed_id: 'bed-1' });
+  assert.equal(blocked.report.ready, false);
+  assert.deepEqual(
+    loadOnboardingCheckpoint(JUMP, s.home)?.last_precheck?.ready,
+    false,
+  );
+  const after = await note();
+  assert.equal(after.recorded.status, '未确认');
+  assert.match(after.recorded.reason, /答的是尚有阻断项/);
+  assert.deepEqual(after.contract.completed_steps, []);
+  // What the model passes in the call is no part of it
+  const forged = await s.json('onboarding_checkpoint', {
+    action: 'complete_step',
+    bed_endpoint: JUMP,
+    step: 'precheck',
+    last_precheck: { ready: true },
+    ready: true,
+  });
+  assert.equal(forged.recorded.status, '未确认');
+  assert.deepEqual(forged.contract.completed_steps, []);
+  // An environment check that answered ready is the evidence (what it answered is Circle's own record, not an argument)
+  recordPrecheckAnswer(
+    JUMP,
+    { bed_id: 'bed-1', layer: 'pre_compile_19', ready: true },
+    { home: s.home },
+  );
+  const ready = await note();
+  assert.equal(ready.recorded.status, '已确认');
+  assert.deepEqual(ready.contract.completed_steps, ['precheck']);
+  assert.equal(ready.checkpoint.unconfirmed_steps, undefined);
+  // A check the person typed leaves no record of how far onboarding got
+  const typed = setup(t, { profiles: ENVIRONMENT_HOSTS });
+  await runOnboardingPrecheck(
+    { home: () => typed.home, secrets: () => ({}) },
+    { bed_id: 'bed-2' },
+    undefined,
+    { record: false },
+  );
+  assert.equal(loadOnboardingCheckpoint(JUMP, typed.home), undefined);
+});
+
+test("onboarding_checkpoint: a device is reachable only where Circle holds a terminal on it, and the model's word on one is kept as its word", async (t) => {
+  const s = setup(t, { profiles: ENVIRONMENT_HOSTS });
+  const devices = ['router-a', 'router-b', 'router-c'];
+  const probe = (device: string, status: string, extra = {}) =>
+    s.json('onboarding_checkpoint', {
+      action: 'record_device',
+      bed_endpoint: JUMP,
+      device,
+      status,
+      devices,
+      ...extra,
+    });
+  await s.json('onboarding_checkpoint', {
+    action: 'begin_or_resume',
+    bed_endpoint: JUMP,
+    devices,
+  });
+  // Nothing is connected: the word is kept, and the device is still to be reached
+  const word = await probe('router-a', 'reachable', {
+    target: '192.0.2.11:22',
+  });
+  assert.equal(word.recorded.status, '未确认');
+  assert.match(
+    word.recorded.reason,
+    /^未确认：这个对话里没有已连上设备 router-a（192\.0\.2\.11:22）的终端/,
+  );
+  assert.equal(word.checkpoint.device_states['router-a'].status, 'pending');
+  assert.equal(
+    word.checkpoint.device_states['router-a'].unconfirmed.said,
+    'reachable',
+  );
+  assert.deepEqual(word.pending_devices, devices);
+  assert.deepEqual(word.contract.failed_devices, []);
+  // The word that a device is down is kept the same way: Circle holds nothing that tells it either
+  const down = await probe('router-b', 'unreachable', {
+    detail: 'nothing listens',
+  });
+  assert.equal(down.recorded.status, '未确认');
+  assert.deepEqual(down.contract.failed_devices, []);
+  // A terminal on the jump host says nothing of a device
+  jumpHost(s.consoles, [OWN]);
+  assert.equal(
+    (await probe('router-a', 'reachable')).recorded.status,
+    '未确认',
+  );
+  // A terminal on the device does: its address is the saved profile's, never the model's
+  s.consoles.open({
+    conversation: 's1',
+    id: 't2',
+    name: 'router-a',
+    host: '192.0.2.11:22',
+  });
+  const confirmed = await probe('router-a', 'reachable', {
+    target: '192.0.2.200:22',
+  });
+  assert.equal(confirmed.recorded.status, '已确认');
+  assert.equal(
+    confirmed.checkpoint.device_states['router-a'].status,
+    'reachable',
+  );
+  assert.equal(
+    confirmed.checkpoint.device_states['router-a'].target,
+    '192.0.2.11:22',
+  );
+  assert.equal(
+    confirmed.checkpoint.device_states['router-a'].unconfirmed,
+    undefined,
+  );
+  assert.deepEqual(confirmed.pending_devices, ['router-b', 'router-c']);
+  // A device with no saved profile has no address Circle can tell a terminal by, whatever the call says
+  s.consoles.open({
+    conversation: 's1',
+    id: 't3',
+    name: 'router-c',
+    host: '192.0.2.13:22',
+  });
+  const unsaved = await probe('router-c', 'reachable', {
+    target: '192.0.2.13:22',
+  });
+  assert.equal(unsaved.recorded.status, '未确认');
+  assert.match(unsaved.recorded.reason, /没有存着名叫 router-c 的设备配置/);
+  // The step of reaching the devices is done only when every device of the record is confirmed
+  const early = await s.json('onboarding_checkpoint', {
+    action: 'complete_step',
+    bed_endpoint: JUMP,
+    step: 'device_reachability',
+  });
+  assert.equal(early.recorded.status, '未确认');
+  assert.match(early.recorded.reason, /router-b、router-c/);
+  const solo = setup(t, { profiles: ENVIRONMENT_HOSTS });
+  await solo.json('onboarding_checkpoint', {
+    action: 'begin_or_resume',
+    bed_endpoint: JUMP,
+    devices: ['router-a', 'router-b'],
+  });
+  solo.consoles.open({
+    conversation: 's1',
+    id: 't2',
+    name: 'router-a',
+    host: '192.0.2.11:22',
+  });
+  solo.consoles.open({
+    conversation: 's1',
+    id: 't3',
+    name: 'router-b',
+    host: '192.0.2.12:22',
+  });
+  for (const device of ['router-a', 'router-b'])
+    await solo.json('onboarding_checkpoint', {
+      action: 'record_device',
+      bed_endpoint: JUMP,
+      device,
+      status: 'reachable',
+    });
+  const reached = await solo.json('onboarding_checkpoint', {
+    action: 'complete_step',
+    bed_endpoint: JUMP,
+    step: 'device_reachability',
+  });
+  assert.equal(reached.recorded.status, '已确认');
+  assert.deepEqual(reached.contract.completed_steps, ['device_reachability']);
+  // And with no device listed in the record there is nothing Circle can tell it by
+  const bare = setup(t, { profiles: ENVIRONMENT_HOSTS });
+  const empty = await bare.json('onboarding_checkpoint', {
+    action: 'complete_step',
+    bed_endpoint: JUMP,
+    step: 'device_reachability',
+  });
+  assert.equal(empty.recorded.status, '未确认');
+  assert.match(empty.recorded.reason, /记录里没有列出设备/);
+});
+
+test('onboarding_checkpoint: where the interface has no device terminals Circle cannot tell, and says so, and a read of the consoles that fails is no evidence', async (t) => {
+  const headless = setup(t, {
+    profiles: ENVIRONMENT_HOSTS,
+    withoutTerminals: true,
+  });
+  const none = await headless.json('onboarding_checkpoint', {
+    action: 'complete_step',
+    bed_endpoint: JUMP,
+    step: 'jump_connect',
+  });
+  assert.equal(none.recorded.status, '未确认');
+  assert.match(none.recorded.reason, /这个界面里没有设备终端/);
+  const broken = setup(t, { profiles: ENVIRONMENT_HOSTS });
+  jumpHost(broken.consoles, [OWN]);
+  const failing = onboardingTools({
+    home: () => broken.home,
+    secrets: () => ({}),
+    profiles: () => [],
+    terminal: {
+      request: async () => {
+        throw new Error('the port is gone');
+      },
+    },
+  }).find((tool) => tool.name === 'onboarding_checkpoint')!;
+  const said = JSON.parse(
+    await failing.run(
+      { action: 'complete_step', bed_endpoint: JUMP, step: 'jump_connect' },
+      { sessionId: 's1', signal: ABORT },
+    ),
+  );
+  assert.equal(said.recorded.status, '未确认');
+  assert.deepEqual(said.contract.completed_steps, []);
 });

@@ -9,7 +9,9 @@ import {
   ONBOARDING_CHECKPOINT_SCHEMA,
   onboardingCheckpointPath,
   pendingOnboardingDevices,
+  recordOnboardingDeviceClaim,
   recordOnboardingDeviceProbe,
+  recordOnboardingStepClaim,
   recordOnboardingStepCompleted,
   shouldRunOnboardingStep,
   toOnboardingCheckpointContract,
@@ -222,4 +224,97 @@ test('S11-3: a scan that looked and found nobody completes the step, and the rec
   assert.equal(applied.proceed, true);
   assert.deepEqual(applied.checkpoint.completed_steps, ['foreign_scan']);
   assert.equal(applied.checkpoint.foreign_activity_confirmed, false);
+});
+
+// ---- what the model says about a step Circle holds no evidence of: recorded as its word, shown as not confirmed, never as done ----
+
+test('11-5: a step the model only says is done is kept as its word (未确认), never as completed, and nothing downstream treats it as done', (t) => {
+  const home = scratch(t);
+  const endpoint = '192.0.2.70:22';
+  const said = recordOnboardingStepClaim(endpoint, 'gateway_install', {
+    home,
+    reason: '没有读过',
+    rulesIdentity: { sha256: RULES_SHA, id: 'gateway-rules-1' },
+  });
+  // Not completed, and the step still comes next
+  assert.deepEqual(said.completed_steps, []);
+  assert.equal(said.current_step, 'jump_connect');
+  assert.equal(shouldRunOnboardingStep(said, 'gateway_install'), true);
+  assert.equal(said.unconfirmed_steps?.gateway_install?.reason, '没有读过');
+  // What came with it is the model's word too: it is not the gateway's identity in the record
+  assert.equal(said.rules_identity, undefined);
+  assert.equal(
+    said.unconfirmed_steps?.gateway_install?.rules_identity?.sha256,
+    RULES_SHA,
+  );
+  // The closed contract does not move: its keys are the same, and the identity is not among them, since nothing recorded it
+  const contract = toOnboardingCheckpointContract(said);
+  assert.deepEqual(Object.keys(contract).sort(), [
+    'bed_endpoint',
+    'checkpoint_id',
+    'completed_steps',
+    'current_step',
+    'failed_devices',
+    'foreign_activity_confirmed',
+    'schema',
+  ]);
+  assert.deepEqual(contract.completed_steps, []);
+  // What was said survives a reload
+  const loaded = loadOnboardingCheckpoint(endpoint, home)!;
+  assert.deepEqual(Object.keys(loaded.unconfirmed_steps ?? {}), [
+    'gateway_install',
+  ]);
+  // Where Circle holds the evidence later, the step is done and the word is gone
+  const done = recordOnboardingStepCompleted(endpoint, 'gateway_install', {
+    home,
+    rulesIdentity: { sha256: RULES_SHA },
+  });
+  assert.deepEqual(done.completed_steps, ['gateway_install']);
+  assert.equal(done.unconfirmed_steps?.gateway_install, undefined);
+  assert.equal(done.rules_identity?.sha256, RULES_SHA);
+});
+
+test('11-5: a device the model only says is reachable stays to be reached, and a confirmed one is skipped on resume', (t) => {
+  const home = scratch(t);
+  const endpoint = '192.0.2.71:22';
+  beginOrResumeOnboarding(endpoint, {
+    home,
+    devices: ['device-a', 'device-b'],
+  });
+  recordOnboardingDeviceClaim(
+    endpoint,
+    'device-a',
+    { status: 'reachable', target: '192.0.2.101:22', detail: 'ok' },
+    { home, reason: '没有终端' },
+  );
+  const after = loadOnboardingCheckpoint(endpoint, home)!;
+  assert.equal(after.device_states['device-a']?.status, 'pending');
+  assert.equal(after.device_states['device-a']?.unconfirmed?.said, 'reachable');
+  assert.deepEqual(after.failed_devices, []);
+  assert.deepEqual(pendingOnboardingDevices(after, ['device-a', 'device-b']), [
+    'device-a',
+    'device-b',
+  ]);
+  // Circle's own reading makes it reachable, and a word that comes later does not take that back
+  recordOnboardingDeviceProbe(
+    endpoint,
+    'device-a',
+    { status: 'reachable', target: '192.0.2.101:22' },
+    { home },
+  );
+  recordOnboardingDeviceClaim(
+    endpoint,
+    'device-a',
+    { status: 'unreachable' },
+    { home, reason: '没有终端' },
+  );
+  const kept = loadOnboardingCheckpoint(endpoint, home)!;
+  assert.equal(kept.device_states['device-a']?.status, 'reachable');
+  assert.equal(
+    kept.device_states['device-a']?.unconfirmed?.said,
+    'unreachable',
+  );
+  assert.deepEqual(pendingOnboardingDevices(kept, ['device-a', 'device-b']), [
+    'device-b',
+  ]);
 });

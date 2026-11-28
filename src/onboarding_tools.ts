@@ -18,6 +18,7 @@ import {
 import {
   foreignActivityScan,
   gateForeignActivity,
+  whenText,
   type ForeignActivityItem,
   type ForeignActivityKind,
   type ReadActivity,
@@ -34,9 +35,13 @@ import {
   ONBOARDING_STEPS,
   onboardingCheckpointDir,
   pendingOnboardingDevices,
+  recordOnboardingDeviceClaim,
   recordOnboardingDeviceProbe,
+  recordOnboardingStepClaim,
   recordOnboardingStepCompleted,
+  recordPrecheckAnswer,
   toOnboardingCheckpointContract,
+  unconfirmedOf,
   type DeviceReachabilityStatus,
   type OnboardingCheckpointRecord,
   type OnboardingStep,
@@ -471,6 +476,13 @@ export async function runOnboardingPrecheck(
   options: OnboardingToolsOptions,
   args: Record<string, unknown>,
   _context?: ToolContext,
+  how: {
+    /**
+     * False for a check the person typed: it only looks, and leaves no record of how far onboarding got. A check a model
+     * asked for keeps what it answered, which is the evidence the `precheck` step is done on.
+     */
+    record?: boolean;
+  } = {},
 ): Promise<{ summary: string; report: EnvironmentPrecheckReport }> {
   const secrets = options.secrets();
   const profiles = safeProfileList(options);
@@ -551,6 +563,22 @@ export async function runOnboardingPrecheck(
     ...(perCaseSkips.length ? { perCaseSkips } : {}),
     secrets,
   });
+  // What this check answered for this jump host is Circle's own record of it, never taken from a later call
+  if (how.record !== false && jumpHost?.host) {
+    const host = jumpHost.host.toLowerCase();
+    const saved = profiles.find(
+      (one) => profileTarget(one) === host || one.host.toLowerCase() === host,
+    );
+    try {
+      recordPrecheckAnswer(
+        saved ? profileTarget(saved) : jumpHost.host,
+        { bed_id: report.bed_id, layer: report.layer, ready: report.ready },
+        { home: options.home() },
+      );
+    } catch {
+      /* The answer is still given; without the record the step stays not confirmed */
+    }
+  }
   return {
     summary: formatEnvPrecheckReport(report),
     report,
@@ -1213,11 +1241,150 @@ export function listOnboardingCheckpoints(
   return items;
 }
 
-export function runOnboardingCheckpointAction(
+/** One terminal of a conversation, as `terminal_sessions` lists it. */
+export interface ListedConsole {
+  id: string;
+  name: string;
+  transport: string;
+  /** `host:port`, lower case. */
+  target: string;
+  /** Connected, not still connecting and not ended. */
+  ready: boolean;
+}
+
+/**
+ * The terminals a `terminal_sessions` answer lists, from its first block: `- t1 · jump-host · ssh 192.0.2.50:22 · quiet 1s`. A
+ * line that does not read so, such as `- none`, is no terminal; the person's own tabs (`local:`) are left out.
+ */
+export function parseConsoleList(text: string): ListedConsole[] {
+  const head = '### Terminals\n';
+  const at = text.indexOf(head);
+  if (at < 0) return [];
+  const rest = text.slice(at + head.length);
+  const end = rest.indexOf('\n### ');
+  const consoles: ListedConsole[] = [];
+  for (const line of (end < 0 ? rest : rest.slice(0, end)).split('\n')) {
+    if (!line.startsWith('- ')) continue;
+    const [id, name, where, ...state] = line.slice(2).split(' · ');
+    if (!id || !name || !where || isLocalTerminal(id)) continue;
+    const [transport, target] = where.split(' ');
+    if (!transport || !target) continue;
+    consoles.push({
+      id,
+      name,
+      transport,
+      target: target.toLowerCase(),
+      ready: !/^(?:connecting|closed|error)\b/.test(state.join(' · ')),
+    });
+  }
+  return consoles;
+}
+
+/** What Circle can tell of its terminals now: the list, or why it cannot be read. */
+async function consolesOf(
+  terminal: TerminalPort | undefined,
+  conversation: string,
+  signal: AbortSignal,
+): Promise<ListedConsole[] | { why: string }> {
+  if (!terminal) return { why: '这个界面里没有设备终端' };
+  try {
+    return parseConsoleList(
+      (await terminal.request(conversation, 'sessions', {}, signal)).text,
+    );
+  } catch (error) {
+    if (signal.aborted) throw error;
+    return { why: '读这个对话里的终端清单时出错' };
+  }
+}
+
+/** What Circle itself holds of a step or a device: it is so, with what shows it, or it is not told, and why. */
+type Held =
+  | { confirmed: true; reason: string; console?: ListedConsole }
+  | { confirmed: false; reason: string };
+
+const NOT_READ_BY_CIRCLE: Record<string, string> = {
+  gateway_install: '跳板机上装的上机验证程序',
+  topology_diff: 'Hub 一侧对设备清单和要求的核对',
+  register_acquire: 'Hub 一侧自动化环境管理组件的登记和预订',
+};
+
+/** The steps Circle can tell from what it holds, each by what that is; any other step is the model's word alone. */
+async function holdsStep(
+  step: Exclude<OnboardingStep, 'done'>,
+  endpoint: string,
+  record: OnboardingCheckpointRecord | undefined,
+  consoles: () => Promise<ListedConsole[] | { why: string }>,
+): Promise<Held> {
+  const unconfirmed = (fact: string, next: string): Held => ({
+    confirmed: false,
+    reason: `未确认：${fact}，这一步只记下了模型的说法。下一步：${next}。`,
+  });
+  if (step === 'jump_connect') {
+    const listed = await consoles();
+    if ('why' in listed)
+      return unconfirmed(
+        `${listed.why}，Circle 不能确定有没有连上 ${endpoint}`,
+        '在有设备终端的界面里连上它，再记这一步',
+      );
+    const wanted = endpointTargets(endpoint);
+    const hit = listed.find((one) => one.ready && wanted.includes(one.target));
+    return hit
+      ? {
+          confirmed: true,
+          reason: `终端 ${hit.id}（${hit.name}）连着 ${hit.target}`,
+          console: hit,
+        }
+      : unconfirmed(
+          `这个对话里没有已连上 ${endpoint} 的终端`,
+          '先用 terminal_connect 连上它，再记这一步',
+        );
+  }
+  if (step === 'device_reachability') {
+    const states = Object.entries(record?.device_states ?? {});
+    if (!states.length)
+      return unconfirmed(
+        '记录里没有列出设备（begin_or_resume 的 devices），Circle 不知道这一步要看哪几台',
+        '先用 begin_or_resume 的 devices 列出设备，连上它们并用 record_device 记下，再记这一步',
+      );
+    const not = states
+      .filter(([, state]) => state.status !== 'reachable')
+      .map(([device]) => device);
+    return not.length
+      ? unconfirmed(
+          `记录里的设备 ${not.join('、')} 还没有经 Circle 自己的终端确认连得上（共 ${states.length} 台，已确认 ${states.length - not.length} 台）`,
+          '用 terminal_connect 连上它们，用 record_device 记下，再记这一步',
+        )
+      : {
+          confirmed: true,
+          reason: `记录里的 ${states.length} 台设备都经 Circle 自己的终端确认连得上`,
+        };
+  }
+  if (step === 'precheck') {
+    const last = record?.last_precheck;
+    if (!last)
+      return unconfirmed(
+        `Circle 没有为 ${endpoint} 跑过环境预检查`,
+        '先用 env_precheck 检查这套环境（jump_host 写这台跳板机），它答可继续以后再记这一步',
+      );
+    const ran = `Circle 为 ${endpoint} 跑的最近一次环境预检查（${whenText(last.at)}，环境 ${last.bed_id}）`;
+    return last.ready
+      ? { confirmed: true, reason: ran + '答的是可继续' }
+      : unconfirmed(
+          ran + '答的是尚有阻断项',
+          '按它列出的处理，再用 env_precheck 检查一次，它答可继续以后再记这一步',
+        );
+  }
+  return unconfirmed(
+    `这一步做在 Circle 读不到的地方（${NOT_READ_BY_CIRCLE[step] ?? '别处'}），Circle 自己没有读过`,
+    '由读得到它的一侧来确认；在这里它不算做完',
+  );
+}
+
+export async function runOnboardingCheckpointAction(
   options: OnboardingToolsOptions,
   args: Record<string, unknown>,
   context?: ToolContext,
-): Record<string, unknown> {
+): Promise<Record<string, unknown>> {
   const home = options.home();
   const secrets = options.secrets();
   const action =
@@ -1234,6 +1401,12 @@ export function runOnboardingCheckpointAction(
         (d): d is string => typeof d === 'string' && d.trim().length > 0,
       )
     : undefined;
+  // What Circle holds is read from its own terminals, once for a call, and only where the call needs it
+  let listing: Promise<ListedConsole[] | { why: string }> | undefined;
+  const consoles = (): Promise<ListedConsole[] | { why: string }> =>
+    (listing ??= context
+      ? consolesOf(options.terminal, context.sessionId, context.signal)
+      : Promise.resolve({ why: '这次调用没有对话，读不到终端' }));
 
   if (!endpoint) {
     if (action === 'load') {
@@ -1252,6 +1425,7 @@ export function runOnboardingCheckpointAction(
       found: true,
       contract: toOnboardingCheckpointContract(existing),
       checkpoint: existing,
+      unconfirmed: unconfirmedOf(existing),
       ...(devices
         ? { pending_devices: pendingOnboardingDevices(existing, devices) }
         : {}),
@@ -1265,6 +1439,7 @@ export function runOnboardingCheckpointAction(
       found: true,
       pending_devices: pendingOnboardingDevices(existing, devices ?? []),
       checkpoint: existing,
+      unconfirmed: unconfirmedOf(existing),
     };
   }
 
@@ -1278,6 +1453,7 @@ export function runOnboardingCheckpointAction(
       resumed,
       contract: toOnboardingCheckpointContract(checkpoint),
       checkpoint,
+      unconfirmed: unconfirmedOf(checkpoint),
       ...(devices
         ? { pending_devices: pendingOnboardingDevices(checkpoint, devices) }
         : {}),
@@ -1318,13 +1494,35 @@ export function runOnboardingCheckpointAction(
       throw new Error(
         'foreign_activity_confirmed is recorded by foreign_activity_scan when the person approves a scan call with confirmed: true, not by complete_step',
       );
-    const checkpoint = recordOnboardingStepCompleted(endpoint, step, {
-      home,
-      ...(rulesIdentity ? { rulesIdentity } : {}),
-    });
+    // The other steps are done only on what Circle itself holds of them: its own terminal on the host, the devices it showed
+    // reachable, the environment check it ran. Where it cannot tell, what the model said is kept as its word, as not
+    // confirmed, and the step stays to be done.
+    const before = loadOnboardingCheckpoint(endpoint, home);
+    const held: Held = before?.completed_steps.includes(step)
+      ? { confirmed: true, reason: '记录里这一步已经做完了，不再重复记' }
+      : await holdsStep(step, endpoint, before, consoles);
+    // The identity of the install is the one step's: it comes with the model's word of it, and is the gateway's only once
+    // something Circle read says so
+    const identity = step === 'gateway_install' ? rulesIdentity : undefined;
+    const checkpoint = held.confirmed
+      ? recordOnboardingStepCompleted(endpoint, step, {
+          home,
+          ...(identity ? { rulesIdentity: identity } : {}),
+        })
+      : recordOnboardingStepClaim(endpoint, step, {
+          home,
+          reason: held.reason,
+          ...(identity ? { rulesIdentity: identity } : {}),
+        });
     return {
       contract: toOnboardingCheckpointContract(checkpoint),
       checkpoint,
+      recorded: {
+        step,
+        status: held.confirmed ? '已确认' : '未确认',
+        reason: held.reason,
+      },
+      unconfirmed: unconfirmedOf(checkpoint),
     };
   }
 
@@ -1336,19 +1534,69 @@ export function runOnboardingCheckpointAction(
   )
     ? (args.status as DeviceReachabilityStatus)
     : 'unknown';
-  const checkpoint = recordOnboardingDeviceProbe(
-    endpoint,
-    device,
-    {
-      status,
-      ...(typeof args.target === 'string' ? { target: args.target } : {}),
-      ...(typeof args.detail === 'string' ? { detail: args.detail } : {}),
-    },
-    { home, secrets },
-  );
+  const claim = {
+    status,
+    ...(typeof args.target === 'string' ? { target: args.target } : {}),
+    ...(typeof args.detail === 'string' ? { detail: args.detail } : {}),
+  };
+  let checkpoint: OnboardingCheckpointRecord;
+  let recorded: { device: string; status: string; reason: string };
+  if (status === 'pending') {
+    // That a device is still to be reached claims nothing done
+    checkpoint = recordOnboardingDeviceProbe(endpoint, device, claim, {
+      home,
+      secrets,
+    });
+    recorded = { device, status: '已确认', reason: '这台设备还要连' };
+  } else {
+    // A device is reachable where Circle's own terminal sits on its address, which is the saved profile's and never the call's
+    const profile = findProfile(safeProfileList(options), device);
+    const listed = profile ? await consoles() : undefined;
+    const hit =
+      profile && listed && !('why' in listed)
+        ? listed.find(
+            (one) => one.ready && one.target === profileTarget(profile),
+          )
+        : undefined;
+    if (hit) {
+      checkpoint = recordOnboardingDeviceProbe(
+        endpoint,
+        device,
+        {
+          status: 'reachable',
+          target: hit.target,
+          ...(claim.detail ? { detail: claim.detail } : {}),
+        },
+        { home, secrets },
+      );
+      recorded = {
+        device,
+        status: '已确认',
+        reason:
+          `终端 ${hit.id}（${hit.name}）连着 ${hit.target}` +
+          (status === 'reachable'
+            ? ''
+            : `；模型说的是 ${status}，以 Circle 自己的终端为准`),
+      };
+    } else {
+      const reason = !profile
+        ? `未确认：Circle 没有存着名叫 ${device} 的设备配置，不知道凭哪个地址去认它的终端，只记下了模型的说法（${status}）。下一步：先用 terminal_profile_save 存下它，连上以后再记。`
+        : listed && 'why' in listed
+          ? `未确认：${listed.why}，Circle 不能确定设备 ${device}（${profileTarget(profile)}）连不连得上，只记下了模型的说法（${status}）。下一步：在有设备终端的界面里连上它，再记。`
+          : `未确认：这个对话里没有已连上设备 ${device}（${profileTarget(profile)}）的终端，只记下了模型的说法（${status}）。下一步：先用 terminal_connect 连上它，再记。`;
+      checkpoint = recordOnboardingDeviceClaim(endpoint, device, claim, {
+        home,
+        secrets,
+        reason,
+      });
+      recorded = { device, status: '未确认', reason };
+    }
+  }
   return {
     contract: toOnboardingCheckpointContract(checkpoint),
     checkpoint,
+    recorded,
+    unconfirmed: unconfirmedOf(checkpoint),
     ...(devices
       ? { pending_devices: pendingOnboardingDevices(checkpoint, devices) }
       : {}),
@@ -1569,7 +1817,11 @@ export function onboardingTools(options: OnboardingToolsOptions): Tool[] {
             type: 'string',
             enum: ONBOARDING_STEPS.slice(0, -1),
           },
-          rules_identity: { type: 'object' },
+          rules_identity: {
+            type: 'object',
+            description:
+              "With gateway_install: the identity of the rules you installed (sha256, id, version). It is your word and is kept as such: it is the gateway's in the record only where something Circle read says so, which nothing does today.",
+          },
           foreign_activity_confirmed: {
             type: 'boolean',
             description:
@@ -1577,12 +1829,20 @@ export function onboardingTools(options: OnboardingToolsOptions): Tool[] {
           },
           device: { type: 'string' },
           status: { type: 'string', enum: [...DEVICE_STATUSES] },
-          target: { type: 'string' },
+          target: {
+            type: 'string',
+            description:
+              "Where you say the device is. Circle does not go by it: a device is reachable in the record only where a terminal of this conversation sits on the address of the device's saved profile.",
+          },
           detail: { type: 'string' },
         },
       },
       async run(args, context) {
-        const result = runOnboardingCheckpointAction(options, args, context);
+        const result = await runOnboardingCheckpointAction(
+          options,
+          args,
+          context,
+        );
         return JSON.stringify(result, null, 2);
       },
     },

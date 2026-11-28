@@ -263,7 +263,7 @@ export function parseOwnLogin(output: string): OwnLogin | undefined {
 const LEFT_OUT_MARK = '（这次调用要求略去它，这里照样列出）';
 
 /** A time as the person reads it, in his own time zone. */
-function whenText(ms: number): string {
+export function whenText(ms: number): string {
   const at = new Date(ms);
   const two = (n: number): string => String(n).padStart(2, '0');
   return `${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())} ${two(at.getHours())}:${two(at.getMinutes())}`;

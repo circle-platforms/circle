@@ -41,12 +41,44 @@ export interface RulesIdentity {
 export type DeviceReachabilityStatus =
   'pending' | 'reachable' | 'unreachable' | 'unknown';
 
+/** What the model said of a device where Circle held nothing to tell it by: its word, kept apart from what Circle holds. */
+export interface UnconfirmedDevice {
+  said: DeviceReachabilityStatus;
+  /** Why Circle did not take it: what it could not read. */
+  reason: string;
+  at: number;
+  target?: string;
+  detail?: string;
+}
+
 export interface DeviceProbeState {
+  /** What Circle holds: `reachable` only where Circle's own terminal showed it, `pending` for a word nothing backs. */
   status: DeviceReachabilityStatus;
   target?: string;
   detail?: string;
   updated_at: number;
+  /** The model's word where Circle could not tell: shown as not confirmed (未确认), never as done. */
+  unconfirmed?: UnconfirmedDevice;
 }
+
+/** What the model said of a step where Circle held no evidence of it: its word, kept apart from the steps that are done. */
+export interface UnconfirmedStep {
+  said_at: number;
+  /** Why Circle did not take it as done: what it could not read. */
+  reason: string;
+  /** What came with it that nothing Circle read backs: not the gateway's identity until a reading says so. */
+  rules_identity?: RulesIdentity;
+}
+
+/** The environment check Circle itself last ran for this environment, and what it answered: the evidence of the `precheck` step. */
+export interface PrecheckEvidence {
+  bed_id: string;
+  layer: string;
+  ready: boolean;
+  at: number;
+}
+
+type WorkflowStep = Exclude<OnboardingStep, 'done'>;
 
 export interface OnboardingCheckpoint {
   schema: typeof ONBOARDING_CHECKPOINT_SCHEMA;
@@ -63,6 +95,9 @@ export interface OnboardingCheckpointRecord extends OnboardingCheckpoint {
   session_id?: string;
   updated_at: number;
   device_states: Record<string, DeviceProbeState>;
+  /** Steps the model said it did and Circle could not tell: not in `completed_steps`, and nothing counts them as done. */
+  unconfirmed_steps?: Partial<Record<WorkflowStep, UnconfirmedStep>>;
+  last_precheck?: PrecheckEvidence;
 }
 
 /** Normalizes a testbed/jump-host endpoint so cross-session lookups match reliably. */
@@ -133,6 +168,14 @@ function parseDeviceStates(raw: unknown): Record<string, DeviceProbeState> {
     ) {
       continue;
     }
+    const said = isRecord(value.unconfirmed) ? value.unconfirmed : undefined;
+    const saidStatus =
+      said?.said === 'pending' ||
+      said?.said === 'reachable' ||
+      said?.said === 'unreachable' ||
+      said?.said === 'unknown'
+        ? said.said
+        : undefined;
     result[device] = {
       status,
       ...(typeof value.target === 'string' && value.target
@@ -146,9 +189,73 @@ function parseDeviceStates(raw: unknown): Record<string, DeviceProbeState> {
         Number.isFinite(value.updated_at)
           ? value.updated_at
           : 0,
+      ...(said && saidStatus
+        ? {
+            unconfirmed: {
+              said: saidStatus,
+              reason: typeof said.reason === 'string' ? said.reason : '',
+              at:
+                typeof said.at === 'number' && Number.isFinite(said.at)
+                  ? said.at
+                  : 0,
+              ...(typeof said.target === 'string' && said.target
+                ? { target: said.target }
+                : {}),
+              ...(typeof said.detail === 'string' && said.detail
+                ? { detail: said.detail }
+                : {}),
+            },
+          }
+        : {}),
     };
   }
   return result;
+}
+
+function parseRulesIdentity(raw: unknown): RulesIdentity | undefined {
+  return isRecord(raw) &&
+    typeof raw.sha256 === 'string' &&
+    SHA256_HEX.test(raw.sha256)
+    ? {
+        sha256: raw.sha256,
+        ...(typeof raw.id === 'string' ? { id: raw.id } : {}),
+        ...(typeof raw.version === 'string' ? { version: raw.version } : {}),
+      }
+    : undefined;
+}
+
+function parseUnconfirmedSteps(
+  raw: unknown,
+): Partial<Record<WorkflowStep, UnconfirmedStep>> {
+  const steps: Partial<Record<WorkflowStep, UnconfirmedStep>> = {};
+  if (!isRecord(raw)) return steps;
+  for (const step of WORKFLOW_STEPS) {
+    const value = raw[step];
+    if (!isRecord(value)) continue;
+    const rules = parseRulesIdentity(value.rules_identity);
+    steps[step] = {
+      said_at:
+        typeof value.said_at === 'number' && Number.isFinite(value.said_at)
+          ? value.said_at
+          : 0,
+      reason: typeof value.reason === 'string' ? value.reason : '',
+      ...(rules ? { rules_identity: rules } : {}),
+    };
+  }
+  return steps;
+}
+
+function parsePrecheckEvidence(raw: unknown): PrecheckEvidence | undefined {
+  if (
+    !isRecord(raw) ||
+    typeof raw.bed_id !== 'string' ||
+    typeof raw.layer !== 'string' ||
+    typeof raw.ready !== 'boolean' ||
+    typeof raw.at !== 'number' ||
+    !Number.isFinite(raw.at)
+  )
+    return undefined;
+  return { bed_id: raw.bed_id, layer: raw.layer, ready: raw.ready, at: raw.at };
 }
 
 function parseCheckpointRecord(
@@ -177,20 +284,9 @@ function parseCheckpointRecord(
   const failedDevices = raw.failed_devices.filter(
     (item): item is string => typeof item === 'string' && item.length > 0,
   );
-  const rulesIdentity =
-    isRecord(raw.rules_identity) &&
-    typeof raw.rules_identity.sha256 === 'string' &&
-    SHA256_HEX.test(raw.rules_identity.sha256)
-      ? {
-          sha256: raw.rules_identity.sha256,
-          ...(typeof raw.rules_identity.id === 'string'
-            ? { id: raw.rules_identity.id }
-            : {}),
-          ...(typeof raw.rules_identity.version === 'string'
-            ? { version: raw.rules_identity.version }
-            : {}),
-        }
-      : undefined;
+  const rulesIdentity = parseRulesIdentity(raw.rules_identity);
+  const unconfirmedSteps = parseUnconfirmedSteps(raw.unconfirmed_steps);
+  const lastPrecheck = parsePrecheckEvidence(raw.last_precheck);
   return {
     schema: ONBOARDING_CHECKPOINT_SCHEMA,
     checkpoint_id: raw.checkpoint_id,
@@ -208,6 +304,10 @@ function parseCheckpointRecord(
         ? raw.updated_at
         : 0,
     device_states: parseDeviceStates(raw.device_states),
+    ...(Object.keys(unconfirmedSteps).length
+      ? { unconfirmed_steps: unconfirmedSteps }
+      : {}),
+    ...(lastPrecheck ? { last_precheck: lastPrecheck } : {}),
   };
 }
 
@@ -243,6 +343,23 @@ export function loadOnboardingCheckpoint(
   }
 }
 
+function sanitizedUnconfirmedSteps(
+  record: OnboardingCheckpointRecord,
+): Partial<Record<WorkflowStep, UnconfirmedStep>> {
+  const steps: Partial<Record<WorkflowStep, UnconfirmedStep>> = {};
+  for (const step of WORKFLOW_STEPS) {
+    const said = record.unconfirmed_steps?.[step];
+    if (!said) continue;
+    const rules = validateRulesIdentity(said.rules_identity);
+    steps[step] = {
+      said_at: said.said_at,
+      reason: said.reason,
+      ...(rules ? { rules_identity: rules } : {}),
+    };
+  }
+  return steps;
+}
+
 export function saveOnboardingCheckpoint(
   record: OnboardingCheckpointRecord,
   home = circleHome(),
@@ -256,6 +373,21 @@ export function saveOnboardingCheckpoint(
       ...(state.target ? { target: redactSecrets(state.target, secrets) } : {}),
       ...(state.detail ? { detail: redactSecrets(state.detail, secrets) } : {}),
       updated_at: state.updated_at,
+      ...(state.unconfirmed
+        ? {
+            unconfirmed: {
+              said: state.unconfirmed.said,
+              reason: redactSecrets(state.unconfirmed.reason, secrets),
+              at: state.unconfirmed.at,
+              ...(state.unconfirmed.target
+                ? { target: redactSecrets(state.unconfirmed.target, secrets) }
+                : {}),
+              ...(state.unconfirmed.detail
+                ? { detail: redactSecrets(state.unconfirmed.detail, secrets) }
+                : {}),
+            },
+          }
+        : {}),
     };
   }
   const clean: OnboardingCheckpointRecord = {
@@ -272,6 +404,12 @@ export function saveOnboardingCheckpoint(
     ...(record.session_id ? { session_id: record.session_id } : {}),
     updated_at: Date.now(),
     device_states: sanitizedDeviceStates,
+    ...(Object.keys(record.unconfirmed_steps ?? {}).length
+      ? { unconfirmed_steps: sanitizedUnconfirmedSteps(record) }
+      : {}),
+    ...(record.last_precheck
+      ? { last_precheck: { ...record.last_precheck } }
+      : {}),
   };
   const dir = onboardingCheckpointDir(home);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -380,9 +518,16 @@ export function recordOnboardingStepCompleted(
   const completed = current.completed_steps.includes(step)
     ? current.completed_steps
     : [...current.completed_steps, step];
+  // The step is done on evidence now: what the model said of it before is not kept beside it
+  const { [step]: _said, ...stillUnconfirmed } =
+    current.unconfirmed_steps ?? {};
+  const { unconfirmed_steps: _all, ...rest } = current;
   return saveOnboardingCheckpoint(
     {
-      ...current,
+      ...rest,
+      ...(Object.keys(stillUnconfirmed).length
+        ? { unconfirmed_steps: stillUnconfirmed }
+        : {}),
       completed_steps: completed,
       current_step: nextStepAfter(completed),
       ...(options.rulesIdentity
@@ -436,6 +581,165 @@ export function recordOnboardingDeviceProbe(
     },
     home,
     options.secrets,
+  );
+}
+
+/** What the model said that Circle holds no evidence of, one entry for each step and device, as the person reads it: 未确认. */
+export interface UnconfirmedItem {
+  kind: 'step' | 'device';
+  name: string;
+  status: '未确认';
+  /** What the model said of a device. */
+  said?: DeviceReachabilityStatus;
+  /** What Circle could not read, and what to do about it. */
+  reason: string;
+}
+
+export function unconfirmedOf(
+  record: OnboardingCheckpointRecord,
+): UnconfirmedItem[] {
+  const items: UnconfirmedItem[] = [];
+  for (const step of WORKFLOW_STEPS) {
+    const said = record.unconfirmed_steps?.[step];
+    if (said)
+      items.push({
+        kind: 'step',
+        name: step,
+        status: '未确认',
+        reason: said.reason,
+      });
+  }
+  for (const [device, state] of Object.entries(record.device_states)) {
+    if (state.unconfirmed)
+      items.push({
+        kind: 'device',
+        name: device,
+        status: '未确认',
+        said: state.unconfirmed.said,
+        reason: state.unconfirmed.reason,
+      });
+  }
+  return items;
+}
+
+/** The line the person's own `/terminals checkpoint <endpoint>` shows: how far it got, and what was only the model's word. */
+export function describeCheckpoint(
+  record: OnboardingCheckpointRecord,
+  pending: readonly string[],
+): string {
+  const said = unconfirmedOf(record);
+  return (
+    `Checkpoint ${record.checkpoint_id} (${record.bed_endpoint}): step=${record.current_step} · completed=[${record.completed_steps.join(', ')}] · failed=[${record.failed_devices.join(', ')}] · pending=[${pending.join(', ')}]` +
+    (said.length
+      ? ` · unconfirmed=[${said.map((one) => `${one.name} ${one.status}`).join(', ')}]`
+      : '')
+  );
+}
+
+/** One line of the person's own `/terminals checkpoint`, for each environment. */
+export function summarizeCheckpoint(
+  record: OnboardingCheckpointRecord,
+): string {
+  const said = unconfirmedOf(record).length;
+  return `${record.bed_endpoint}: step=${record.current_step} (${record.completed_steps.length} done, ${record.failed_devices.length} failed${said ? `, ${said} unconfirmed` : ''})`;
+}
+
+/**
+ * Notes that the model said it did a step that Circle holds no evidence of. Its word is kept apart from the steps that are done
+ * and shown as not confirmed (未确认): the step stays to be done, and what came with it (the rules identity of an install) is
+ * not the record's. A step that is already done on evidence stays done.
+ */
+export function recordOnboardingStepClaim(
+  bedEndpoint: string,
+  step: Exclude<OnboardingStep, 'done'>,
+  options: {
+    home?: string;
+    /** Why Circle did not take it as done: what it could not read. */
+    reason: string;
+    rulesIdentity?: RulesIdentity;
+  },
+): OnboardingCheckpointRecord {
+  const home = options.home ?? circleHome();
+  const current =
+    loadOnboardingCheckpoint(bedEndpoint, home) ??
+    beginOrResumeOnboarding(bedEndpoint, { home }).checkpoint;
+  if (current.completed_steps.includes(step)) return current;
+  const rules = validateRulesIdentity(options.rulesIdentity);
+  return saveOnboardingCheckpoint(
+    {
+      ...current,
+      unconfirmed_steps: {
+        ...current.unconfirmed_steps,
+        [step]: {
+          said_at: Date.now(),
+          reason: options.reason,
+          ...(rules ? { rules_identity: rules } : {}),
+        },
+      },
+    },
+    home,
+  );
+}
+
+/**
+ * Notes what the model said of a device where Circle holds nothing to tell it by. The device stays to be reached (a word is no
+ * reading), and what it said is kept beside the state and shown as not confirmed (未确认). A device Circle itself showed
+ * reachable stays reachable.
+ */
+export function recordOnboardingDeviceClaim(
+  bedEndpoint: string,
+  device: string,
+  claim: {
+    status: DeviceReachabilityStatus;
+    target?: string;
+    detail?: string;
+  },
+  options: { home?: string; secrets?: Record<string, string>; reason: string },
+): OnboardingCheckpointRecord {
+  const home = options.home ?? circleHome();
+  const current =
+    loadOnboardingCheckpoint(bedEndpoint, home) ??
+    beginOrResumeOnboarding(bedEndpoint, { home, devices: [device] })
+      .checkpoint;
+  const now = Date.now();
+  const before = current.device_states[device];
+  const unconfirmed = {
+    said: claim.status,
+    reason: options.reason,
+    at: now,
+    ...(claim.target ? { target: claim.target } : {}),
+    ...(claim.detail ? { detail: claim.detail } : {}),
+  };
+  const state: DeviceProbeState =
+    before?.status === 'reachable'
+      ? { ...before, unconfirmed }
+      : { status: 'pending', updated_at: now, unconfirmed };
+  return saveOnboardingCheckpoint(
+    {
+      ...current,
+      device_states: { ...current.device_states, [device]: state },
+    },
+    home,
+    options.secrets,
+  );
+}
+
+/** Keeps what the environment check Circle itself ran answered: the evidence the `precheck` step is done on. */
+export function recordPrecheckAnswer(
+  bedEndpoint: string,
+  answer: Omit<PrecheckEvidence, 'at'> & { at?: number },
+  options: { home?: string } = {},
+): OnboardingCheckpointRecord {
+  const home = options.home ?? circleHome();
+  const current =
+    loadOnboardingCheckpoint(bedEndpoint, home) ??
+    beginOrResumeOnboarding(bedEndpoint, { home }).checkpoint;
+  return saveOnboardingCheckpoint(
+    {
+      ...current,
+      last_precheck: { ...answer, at: answer.at ?? Date.now() },
+    },
+    home,
   );
 }
 

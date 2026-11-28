@@ -137,6 +137,16 @@ export class FakeConsoles implements TerminalPort {
     const own = this.consoles.filter(
       (one) => one.spec.conversation === conversation,
     );
+    // What the manager lists for terminal_sessions: the conversation's consoles, then the saved profiles
+    if (action === 'sessions')
+      return {
+        text:
+          '### Terminals\n' +
+          (own.length
+            ? own.map((one) => '- ' + one.header).join('\n')
+            : '- none') +
+          '\n### Profiles\n- none',
+      };
     const name = String(args.session ?? '');
     const console_ = own.find(
       (one) => one.spec.id === name || one.spec.name === name,
