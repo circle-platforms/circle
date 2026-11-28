@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { X509Certificate, createHash, randomUUID } from 'node:crypto';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { createServer as createHttpServer } from 'node:http';
 import { createServer as createHttpsServer } from 'node:https';
 import type { AddressInfo } from 'node:net';
@@ -195,6 +195,35 @@ function bot(
     });
   return { host, home, model, history, send, answered, conversations };
 }
+
+test('the credential of a member lives in memory only: nothing the host writes holds it', async (t) => {
+  const hub = await stubHub(t);
+  const token = 'cbd_' + randomUUID().replaceAll('-', '');
+  const turn = bot(t, [
+    calls('a', ['mcp__Hub__read_plm', {}]),
+    says('read it'),
+  ]);
+  turn.send('alice', 'read', { hub: { url: hub.url, token } });
+  await turn.answered('alice', 'read it');
+  // What the database still holds in its log is part of what it wrote
+  turn.host.db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+  const holding: string[] = [];
+  const walk = (dir: string) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const path = join(dir, entry.name);
+      if (entry.isDirectory()) walk(path);
+      else if (entry.isFile() && readFileSync(path).includes(token))
+        holding.push(path);
+    }
+  };
+  walk(turn.home);
+  assert.deepEqual(holding, []);
+  assert.equal(
+    hub.shown.some((row) => row.authorization === 'Bearer ' + token),
+    true,
+    'the call did carry it',
+  );
+});
 
 test('the bot of each member reaches the Hub as that member, at the address that came with his credential', async (t) => {
   const hub = await stubHub(t);
