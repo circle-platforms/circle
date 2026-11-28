@@ -30,6 +30,7 @@ import type {
   ChatFile,
   PendingBotApproval,
 } from './remote_bot_protocol.js';
+import type { ConfinementStatus } from './confinement.js';
 import {
   checkHub,
   materializeMemberUploads,
@@ -78,6 +79,8 @@ export interface RemoteBotOptions {
   maxConcurrentRuns?: number;
   workspaceRuntime?: boolean;
   runtimeModel?: ChatModel;
+  /** Whether this machine confines what a bot starts, as confinementStatus finds out; a test gives its own answer. */
+  confinementStatus?: () => ConfinementStatus;
   resolveMemberMcp?: (
     owner: string,
   ) => Record<string, BotMemberMcpServer> | undefined;
@@ -1989,6 +1992,7 @@ export class RemoteBot {
     );
     let tail = '';
     let modelInvoked = false;
+    let refusedOnce = false;
     running.done = Promise.all([
       mkdir(memberHome, { recursive: true, mode: 0o700 }),
       (async () => {
@@ -2170,6 +2174,23 @@ export class RemoteBot {
             watchers.add(listener);
             return () => void watchers.delete(listener);
           },
+          // The member is told, once for the request, when this machine cannot hold what his bot starts: nothing is
+          // started then, and the model reads the same reason in the answer of the tool that was refused
+          commandsRefused: (reason) => {
+            if (refusedOnce) return;
+            refusedOnce = true;
+            this.append(
+              conversation,
+              this.nextNoticeRequestKey(conversation, `${request}:commands`),
+              'notice',
+              `no command of this bot was run: ${reason}; none is run that the operating system does not hold to the member's own folders, in any approval mode`,
+              route,
+              [],
+              undefined,
+              undefined,
+              'commands_unavailable',
+            );
+          },
           ...(notes.length ? { notes } : {}),
           ...(context?.hub ? { hub: context.hub } : {}),
           ...(resolvedMcp ? { memberMcp: resolvedMcp } : {}),
@@ -2198,6 +2219,9 @@ export class RemoteBot {
               onToken: streamToken,
               stepControl,
               modelOverride: this.options.runtimeModel,
+              ...(this.options.confinementStatus
+                ? { confinementStatus: this.options.confinementStatus }
+                : {}),
             })
           : this.complete(
               memberHome,

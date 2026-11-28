@@ -3,6 +3,7 @@ import { createServer, type ServerResponse } from 'node:http';
 import { lstat, mkdir, unlink } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
 import lockfile from 'proper-lockfile';
+import { confinementStatus } from './confinement.js';
 import {
   BotError,
   RemoteBot,
@@ -370,6 +371,13 @@ export async function runRemoteBot(args: string[]): Promise<number> {
     throw new Error('usage: circle remote-bot <private service directory>');
   process.umask(0o077);
   const close = await serveRemoteBot(args[0]);
+  // What a member's bot may start here is the system's to say: the operator reads it at the start, not at the first refusal
+  const confinement = confinementStatus();
+  process.stderr.write(
+    confinement.ok
+      ? `circle remote-bot: what the bots of members start is held to their own folders by ${confinement.mechanism}\n`
+      : `circle remote-bot: the bots of members start no command on this machine: ${confinement.reason}\n`,
+  );
   await new Promise<void>((resolve, reject) => {
     const stop = () => {
       process.off('SIGTERM', stop);
