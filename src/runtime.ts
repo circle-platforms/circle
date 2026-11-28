@@ -4229,7 +4229,9 @@ export class AgentRuntime {
    * Changes the MCP servers in settings.json in one step, as `change` says (it gets the saved settings and may add,
    * replace or take out servers in `mcpServers`), and connects again each server it added or replaced and closes each it
    * took out, as saveMcpServer does for one; the others are left as they are. Where each server it added or replaced
-   * stands is told. Refused, with nothing saved, while a turn runs.
+   * stands is told. `change` is first asked on a copy, and when it changes no server nothing is saved and nothing is
+   * connected again; so it may run twice, and looks at the settings it is given only. Refused, with nothing saved, while
+   * a turn runs.
    */
   async changeMcpServers(
     change: (settings: CircleSettings) => void,
@@ -4240,6 +4242,12 @@ export class AgentRuntime {
       throw new Error(
         'a turn is running: nothing was saved; try again after it',
       );
+    // Nothing is saved, and nothing connected again, when it would change no server: `change` is asked once to see
+    const current = loadSettings(this.options.home);
+    const draft = structuredClone(current);
+    change(draft);
+    if (JSON.stringify(draft.mcpServers) === JSON.stringify(current.mcpServers))
+      return [];
     let before: CircleSettings['mcpServers'] = {};
     let after: CircleSettings['mcpServers'] = {};
     saveSettingsChange(this.options.home, (settings) => {

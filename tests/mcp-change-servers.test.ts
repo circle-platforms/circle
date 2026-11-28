@@ -1,7 +1,7 @@
 // Changing the MCP servers in settings.json in one step (an extension's changeMcpServers): what it added or replaced is
 // connected, what it took out is closed, and the servers it left alone are not reached again.
 import assert from 'node:assert/strict';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { AgentRuntime } from '../src/runtime.js';
@@ -112,7 +112,20 @@ test('changing nothing reconnects nothing, and taking out a server that never co
     idle: { type: 'http', url: '' },
   });
   const before = starts(stub);
+  const file = join(home, 'settings.json');
+  const bytes = readFileSync(file);
+  // Writing a file puts a new one in its place: the file is the same one when nothing wrote it
+  const written = statSync(file).ino;
   assert.deepEqual(await runtime.changeMcpServers(() => {}), []);
+  // What is not a server is not its to change: nothing is saved for it either
+  assert.deepEqual(
+    await runtime.changeMcpServers((settings) => {
+      settings.default_mode = 'plan';
+    }),
+    [],
+  );
+  assert.deepEqual(readFileSync(file), bytes, 'settings.json was not written');
+  assert.equal(statSync(file).ino, written);
   assert.equal(starts(stub), before);
   assert.deepEqual(
     await runtime.changeMcpServers((settings) => {

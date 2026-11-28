@@ -4,7 +4,7 @@
 // component's. Real effects are checked: the entries in settings.json, what is kept in the Circle home, which request
 // carried which token, and the tools the model is offered and what runs without asking.
 import assert from 'node:assert/strict';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, readFileSync, statSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -48,6 +48,8 @@ async function circle(
     answers?: string[];
     model?: ConstructorParameters<typeof ScriptedModel>[0];
     approve?: (call: ToolCall) => void;
+    /** Called with the home once settings.json is written, before Circle starts. */
+    saved?: (home: string) => void;
   } = {},
 ) {
   const root = scratch(t);
@@ -59,6 +61,7 @@ async function circle(
   settings.extensions = { ...settings.extensions, hub: { enabled: true } };
   options.before?.(settings, home);
   saveSettings(settings, home);
+  options.saved?.(home);
   const opened: string[] = [];
   const answers = [...(options.answers ?? [])];
   const runtime = new AgentRuntime({
@@ -399,6 +402,27 @@ test('a Circle that starts with a Hub connected earlier follows what the Hub lis
   });
   assert.equal(again.connected('Hub-bed-manager'), false);
   assert.ok(again.connected(HUB_SERVER));
+});
+
+test('a Circle that starts with the components the Hub lists leaves settings.json as it was, and still asks the Hub', async (t) => {
+  const hub = await hubStub(t, { components: [BED] });
+  // Writing a file puts a new one in its place: the file is the same one when nothing wrote it
+  let written: { bytes: Buffer; file: number } | undefined;
+  const c = await circle(t, {
+    before: startedWithHub(hub, {
+      'Hub-bed-manager': entryOf(hub, 'bed-manager'),
+    }),
+    saved: (home) => {
+      const path = join(home, 'settings.json');
+      written = { bytes: readFileSync(path), file: statSync(path).ino };
+    },
+  });
+  await until(() => hub.discoveries > 0, { label: 'the Hub to be asked' });
+  // Closing waits for what the extension still does in the background
+  await c.runtime.close();
+  const path = join(c.home, 'settings.json');
+  assert.deepEqual(readFileSync(path), written?.bytes);
+  assert.equal(statSync(path).ino, written?.file);
 });
 
 test('a Hub that does not answer when Circle starts changes nothing: its components stay', async (t) => {

@@ -339,8 +339,10 @@ export class ExtensionAPI {
   /**
    * Changes your settings.json's `mcpServers` in one step, as `change` says: it gets the settings and may add, replace or
    * take out servers in `settings.mcpServers`. Each server it added or replaced is connected again and each it took out
-   * is closed, as `saveMcpServer` does for one; the other servers are left as they are, and nothing is reconnected when
-   * nothing changed. Resolves to where each server it added or replaced stands. Between turns, as from a command.
+   * is closed, as `saveMcpServer` does for one; the other servers are left as they are, and when it changes no server
+   * nothing is saved or reconnected. `change` is first asked on a copy of the settings, so it may run twice and should look
+   * at the settings it is given only. Resolves to where each server it added or replaced stands. Between turns, as from a
+   * command.
    */
   async changeMcpServers(
     change: (settings: CircleSettings) => void,

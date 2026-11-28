@@ -47,6 +47,8 @@ export interface HubStub {
   accounts: Map<string, string>;
   /** Every request to an MCP endpoint, in order. */
   requests: HubMcpRequest[];
+  /** How many times the discovery document was read. */
+  discoveries: number;
   /** The requests to the sign-in endpoints of the MCP authorization, by what was asked. */
   authorizations: URLSearchParams[];
   exchanges: URLSearchParams[];
@@ -125,6 +127,7 @@ export async function hubStub(
     valid: new Set(),
     accounts: new Map(),
     requests: [],
+    discoveries: 0,
     authorizations: [],
     exchanges: [],
     devices: [],
@@ -159,7 +162,8 @@ export async function hubStub(
         .end();
       return;
     }
-    if (url.pathname === '/.well-known/knowledge-sync')
+    if (url.pathname === '/.well-known/knowledge-sync') {
+      stub.discoveries++;
       return json(200, {
         schema: 'knowledge-sync-discovery@1',
         issuer: stub.origin,
@@ -192,6 +196,7 @@ export async function hubStub(
               }
             : {}),
       });
+    }
     if (url.pathname === '/.well-known/oauth-protected-resource/mcp')
       return json(200, {
         resource: stub.mcpUrl,
