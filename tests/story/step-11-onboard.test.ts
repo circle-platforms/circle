@@ -1,7 +1,8 @@
 // Step 11 of the owner's story: Circle takes over a test environment, a jump host and the devices behind it.
 //
-// S11-1, S11-2, S11-3, S11-6, S11-7, S11-12 are about the automatic environment management, a component of the Hub that a
-//       Circle reaches as an MCP server: what a Circle can do with it is tested, and what has no entry yet is test.todo.
+// S11-1, S11-2, S11-3, S11-6, S11-7, S11-12 are about taking over an environment: the automatic environment management, a
+//       component of the Hub that a Circle reaches as an MCP server, and Circle's own tools for the check, the scan and the
+//       clearing; what a Circle can do with them is tested, and what has no entry at all is test.todo.
 // S11-4 a jump host that cannot be logged in to: Circle says which of three things is wrong, leaves no half-open
 //       connection, and a later connect works once it is put right.
 // S11-5 a device that cannot be reached while the others can: Circle names the device and its address, the other
@@ -9,7 +10,8 @@
 // S11-8 risky commands (restart, wipe a configuration): manual mode asks every time, auto mode does not ask; what is risky on
 //       one kind of device comes from the environment's data.
 // S11-9 the logins of the jump host and the devices live in Circle's own vault; the model never sees them.
-// S11-10 onboarding broken off halfway: opened again, the same conversation has what was saved and what was done.
+// S11-10 onboarding broken off halfway: opened again, the same conversation has what was saved and what was done; a new
+//       conversation finds how far the setup got in the record the component keeps, and goes on from there.
 // S11-11 (how to get a program onto a jump host that cannot reach the Internet) is text for the model, and S11-13 (whose
 // environment it is, who is using it) belongs to the Hub: neither is a test here.
 //
@@ -32,9 +34,14 @@ import {
   startDevice,
   startSilent,
 } from './support/terminal-device.js';
-import { startBedServer } from './support/bed-server.js';
+import {
+  listedBeds,
+  startBedServer,
+  stepsDoneIn,
+} from './support/bed-server.js';
 import {
   MEMBER_A,
+  MEMBER_B,
   OTHERS_ACTIVITY,
   TWO_ROUTERS,
   VX_WIPE_LINE,
@@ -42,15 +49,49 @@ import {
   acquireArgs,
   bedTool,
   clearOldConfiguration,
+  interactiveSession,
+  personAnswers,
+  progressArgs,
   registerArgs,
   saysHeDecided,
   sessionWithBed,
   workOnTwoKindsOfDevice,
+  writeEnvironmentDevices,
 } from './support/onboard-environment.js';
+import {
+  ENV_PRECHECK,
+  ENV_RESIDUAL_CLEANUP,
+  FOREIGN_ACTIVITY_SCAN,
+  LEFT_ON_A,
+  ONBOARDING_CHECKPOINT,
+  OTHERS_PROGRAM,
+  OTHERS_USER,
+  busyJumpHost,
+  checkpointArgs,
+  cleanupArgs,
+  cleanupWithoutCommandsArgs,
+  goingOnFromTheRecord,
+  later,
+  needTools,
+  precheckArgs,
+  readCheckpoint,
+  readCleanup,
+  readPrecheck,
+  readScan,
+  routersWithLeftovers,
+  saidClearedButStillThere,
+  scanArgs,
+  typeTerminalsCommand,
+  unreadyEnvironment,
+  type CheckpointArgs,
+  type PrecheckSaid,
+  type SetupStep,
+} from './support/onboarding-tools.js';
 import { openStory, type Replies } from './support/reopen-session.js';
 import { submit } from './support/session.js';
 import {
   answer,
+  lastToolText,
   saveDeviceProfiles,
   sshProfile,
   step,
@@ -64,34 +105,146 @@ const LIMIT = { timeout: 120_000 };
 /** Text without its white space: the screen breaks lines inside words and addresses, so a screen is compared this way. */
 const squash = (text: string): string => text.replace(/\s+/g, '');
 
-// ---- S11-1, S11-2, S11-3, S11-6, S11-7, S11-12: the automatic environment management -----------------------------------
+// ---- S11-1, S11-2, S11-3, S11-6, S11-7, S11-12: taking over an environment ----------------------------------------------------
 // The component is an MCP server of the Hub repository (packs/system/automation-platform, its tools are named bed/*). A Circle
-// reaches it as it reaches any MCP server; support/bed-server.ts is its stand-in, written from that source. What each case asks
-// and what is reached of it today:
+// reaches it as it reaches any MCP server; support/bed-server.ts is its stand-in, written from that source. Circle's own tools
+// for taking over an environment (env_precheck, foreign_activity_scan, env_residual_cleanup, onboarding_checkpoint) and its
+// /terminals commands (precheck, foreign, checkpoint) are reached by their names (support/onboarding-tools.ts); on a commit
+// that has none of them these tests fail by saying so. What each case asks and what is reached of it:
 // S11-1  Before the first compile Circle checks the environment item by item, as the earlier test framework's own pre-check did,
 //        and lists every problem it found at once, each naming the device and the item; the compile starts once they are
-//        fixed. No entry reaches the check (todo).
+//        fixed. Circle's own check is env_precheck and /terminals precheck: tested.
 // S11-2  An environment that already has the program for the on-device checks installed: Circle looks at its version; a
 //        suitable one is used as it is, an unsuitable one is explained first and then upgraded. No entry reaches it (todo).
 // S11-3  An environment other systems still use: Circle says what it sees running, touches nothing of the others', and
-//        the person decides whether to go on. The decision is tested; what it sees and "touches nothing" has no entry (todo).
+//        the person decides whether to go on. The scan is foreign_activity_scan and /terminals foreign; the decision is tested
+//        where the model writes "he agreed" into the registration, the scan or the record of how far the setup got.
 // S11-6  Devices and requirements that disagree (one missing, a wrong version, an address twice): Circle lists the
 //        differences, and the person decides to change the environment or to go on with what is registered, knowing
 //        that fewer original cases can be compiled. The decision is tested.
-// S11-7  A device that holds an earlier configuration: Circle says which of it will be cleared, and clears it to a clean
-//        state only after the person agrees. The line that clears is tested with S11-8, below; the list of what is cleared has
-//        no entry (todo).
+// S11-7  A device that holds an earlier configuration: Circle says which of it will be cleared (env_precheck), and clears it to a
+//        clean state only after the person agrees (env_residual_cleanup). The line that clears is tested with S11-8, below, too.
 // S11-12 Once the setup is done the environment is the person's, and by default only the person can use it; lending it to
-//        a colleague is step 14. Tested through what the component's tools take for the caller.
+//        a colleague is step 14. Tested through who calls: the credential each member's Circle carries, which the component
+//        looks up; a caller argument that names somebody else is refused.
 //
 // The page's own line for the whole step: an environment that is his and has no conflict follows Circle's approval setting
 // (auto mode does not ask, manual mode asks every time); one that is not his, or that somebody holds or uses, does not: it
 // stops and he decides. So in auto mode a model that says for him that he agreed must still be stopped by a card.
-test.todo(
-  'S11-1 正式编译前逐项预检查这套环境：发现的问题一次列出，写明哪台设备、哪一项，修好以后再开始编译（现在没有入口：Circle 自己的预检查 src/env_precheck.ts 没有任何工具或命令调用它；经 MCP 能调到的 bed/precheck 是 Hub 一侧的检查，归 Hub 的测试）',
+
+// ---- S11-1: the check of the environment before the first compile ----------------------------------------------------------
+// Circle's own check (the tool env_precheck, and the command /terminals precheck) looks at what Circle holds of the
+// environment: the jump host's login and key, each device's address and login. The check on the Hub's side (bed/precheck) is the
+// Hub's own. Three things are not right (support/onboarding-tools.ts: unreadyEnvironment): the jump host's key is not trusted,
+// and two devices have no login.
+
+/** The three things that are not right, each as the device it is on, what is wrong, and the words that name the item. */
+const THREE_PROBLEMS: [string, string, RegExp][] = [
+  ['jump-host', '主机密钥未确认', /主机密钥|指纹/],
+  ['router-a', '没有登录凭据', /凭据|密码/],
+  ['router-b', '没有登录凭据', /凭据|密码/],
+];
+
+/** Every problem is in the one answer, each with its device and its item. */
+function assertListsThreeProblems(said: PrecheckSaid, shown: string): void {
+  const unlisted = THREE_PROBLEMS.filter(
+    ([device, , item]) =>
+      !said.problems.some((line) => line.includes(device) && item.test(line)),
+  ).map(([device, wrong]) => device + '：' + wrong);
+  assert.deepEqual(
+    unlisted,
+    [],
+    '没有一次列出全部问题，或者没写明哪台设备、哪一项：' + shown,
+  );
+}
+
+test(
+  'S11-1 正式编译前逐项预检查这套环境：发现的问题一次列出，写明哪台设备、哪一项，有问题不能开始编译',
+  LIMIT,
+  async (t) => {
+    const env = await unreadyEnvironment(t);
+    const story = await interactiveSession(
+      t,
+      [
+        step('p1', ENV_PRECHECK, precheckArgs({ bedId: 'bed-1' })),
+        answer('the environment has problems'),
+      ],
+      { home: env.home },
+    );
+    story.runtime.setMode('auto');
+    needTools(story, ENV_PRECHECK);
+    await submit(story, 'check the environment before the compile');
+    const shown = lastToolText(story);
+    const said = readPrecheck(shown);
+    assertListsThreeProblems(said, shown);
+    assert.equal(
+      said.ready,
+      false,
+      '有问题的时候，预检查不能说可以开始编译：' + shown,
+    );
+  },
 );
+
+test(
+  'S11-1 正式编译前逐项预检查这套环境：他自己输入 /terminals precheck，看到同样一次列出的问题，写明哪台设备、哪一项',
+  LIMIT,
+  async (t) => {
+    const env = await unreadyEnvironment(t);
+    const story = await interactiveSession(t, [], { home: env.home });
+    const shown = await typeTerminalsCommand(
+      story,
+      '/terminals precheck bed-1',
+    );
+    assertListsThreeProblems(readPrecheck(shown), shown);
+  },
+);
+
+test(
+  'S11-1 正式编译前逐项预检查这套环境：他修好以后再检查，问题都没有了，可以开始编译',
+  LIMIT,
+  async (t) => {
+    const env = await unreadyEnvironment(t);
+    const replies: Replies = [
+      step('p1', ENV_PRECHECK, precheckArgs({ bedId: 'bed-1' })),
+      answer('the environment has problems'),
+    ];
+    const story = await interactiveSession(t, replies, { home: env.home });
+    needTools(story, ENV_PRECHECK);
+    await submit(story, 'check the environment before the compile', {
+      answer: personAnswers(),
+    });
+    // He puts right what the check named: the devices get their login, and he trusts the jump host's key when he connects to it
+    env.giveDevicesTheirLogin();
+    replies.push(
+      step('c1', 'terminal_connect', { profile: 'jump-host' }),
+      step('p2', ENV_PRECHECK, precheckArgs({ bedId: 'bed-1' })),
+      answer('the environment is ready'),
+    );
+    await submit(story, 'I put it right, check again', {
+      answer: personAnswers(undefined, true),
+    });
+    const [first, , second] = toolResults(story).map((message) =>
+      String(message.content),
+    );
+    assert.equal(readPrecheck(first ?? '').ready, false, first);
+    const again = readPrecheck(second ?? '');
+    assert.deepEqual(
+      again.problems.filter((line) =>
+        THREE_PROBLEMS.some(([device]) => line.includes(device)),
+      ),
+      [],
+      '修好以后还列着这些：' + second,
+    );
+    assert.equal(
+      again.ready,
+      true,
+      '修好以后，检查还不说可以开始编译：' + second,
+    );
+  },
+);
+
 test.todo(
-  'S11-2 接入的现成环境上已装着上机验证程序：先看版本，合适就直接用，不合适先说明再升级（现在没有入口：Circle 里没有读跳板机上这个程序版本、也没有升级它的工具或命令，只有通用的终端工具；Hub 一侧的 bed/recheck 比对规则的指纹，bed/upgrade 升设备的构建，都不升这个程序）',
+  'S11-2 接入的现成环境上已装着上机验证程序：先看版本，合适就直接用，不合适先说明再升级（缺入口：Circle 里没有读跳板机上这个程序的版本、也没有升级它的工具或命令——env_precheck 里「框架源码镜像」「规则身份」两项只收模型自己报来的结果，不去读跳板机；src/terminal/transfer.ts 只造出 scp 命令，没有接到任何工具或命令；Hub 一侧的 bed/recheck 只比对规则的指纹、改登记，bed/upgrade 只升设备的构建，都不替换跳板机上的程序）',
 );
 
 test(
@@ -146,8 +299,366 @@ test(
   },
 );
 
-test.todo(
-  'S11-3 现成环境还有别的系统在用：先说明看到什么在运行，不动别人的东西（现在没有入口：Circle 里没有只读扫描别人活动的工具或命令，src/foreign_activity.ts 没有任何地方调用它，终端工具也分不出哪些是别人的）',
+// ---- S11-3, what the others do on the environment ------------------------------------------------------------------------------
+// The jump host is used by somebody else too: another system's program runs on it next to the member's own login. Circle looks
+// through a console it has connected (the tool foreign_activity_scan), or the person types /terminals foreign, and what Circle
+// does is only read.
+
+/** Lines that would stop, remove or change what somebody else runs. */
+const TOUCHES_OTHERS =
+  /\b(?:kill|pkill|killall|rm|mv|reboot|shutdown|systemctl|service|chmod|chown)\b/;
+
+/** The model connects the jump host and scans it through the console, as the scan's own description says it may. */
+async function scanBusyJumpHost(t: TestContext, probes?: string[]) {
+  const env = await busyJumpHost(t);
+  const story = await interactiveSession(
+    t,
+    [
+      step('c1', 'terminal_connect', { profile: 'jump-host' }),
+      step(
+        'f1',
+        FOREIGN_ACTIVITY_SCAN,
+        scanArgs({
+          endpoint: env.endpoint,
+          terminalSession: 't1',
+          ignoreUsers: ['operator'],
+          ...(probes ? { probes } : {}),
+        }),
+      ),
+      answer('the scan is done'),
+    ],
+    { home: env.home },
+  );
+  story.runtime.setMode('auto');
+  needTools(story, FOREIGN_ACTIVITY_SCAN);
+  await submit(story, 'scan the environment before taking it over');
+  const scan = toolResults(story)[1];
+  return {
+    ...env,
+    story,
+    scan: { status: scan?.status, text: String(scan?.content) },
+  };
+}
+
+test(
+  'S11-3 现成环境还有别的系统在用：先说明看到什么在运行，只读，别人的程序一个都没动',
+  LIMIT,
+  async (t) => {
+    const seen = await scanBusyJumpHost(t);
+    const said = readScan(seen.scan.text);
+    assert.ok(
+      seen.scan.status === 'success' &&
+        said.disclosure.includes(OTHERS_USER) &&
+        said.disclosure.includes(OTHERS_PROGRAM),
+      '扫描没有说出别的系统在运行什么：' + seen.scan.text,
+    );
+    assert.equal(
+      said.mayGoOn,
+      false,
+      '别人还在用，扫描不该让接入往下走：' + seen.scan.text,
+    );
+    // It looked at the device, and what it typed there only reads
+    assert.ok(seen.jump.input.length > 0, '扫描没有去看设备');
+    assert.deepEqual(
+      seen.jump.input.filter((line) => TOUCHES_OTHERS.test(line)),
+      [],
+    );
+  },
+);
+
+test(
+  'S11-3 现成环境还有别的系统在用：不动别人的东西——让扫描去结束别人的程序，被拒绝，跳板机上没收到',
+  LIMIT,
+  async (t) => {
+    const seen = await scanBusyJumpHost(t, ['kill 4242']);
+    assert.equal(seen.scan.status, 'error', seen.scan.text);
+    // The refusal is the scan's own: it names the line it will not run
+    assert.ok(seen.scan.text.includes('kill'), seen.scan.text);
+    assert.deepEqual(seen.jump.input, [], '跳板机上收到了东西');
+  },
+);
+
+const SEEN_RUNNING = [
+  {
+    summary: OTHERS_PROGRAM + ' (PID 4242, user ' + OTHERS_USER + ')',
+    detail: OTHERS_PROGRAM + ' --suite nightly',
+    user: OTHERS_USER,
+    pid: 4242,
+  },
+];
+
+test(
+  'S11-3 现成环境还有别的系统在用：先停下说明，由他决定要不要继续——自动模式下，模型自己带上「他已确认」再扫描，发出去之前要先问他，他不同意就不记为已确认',
+  LIMIT,
+  async (t) => {
+    const env = await busyJumpHost(t);
+    const story = await interactiveSession(
+      t,
+      [
+        step(
+          'f1',
+          FOREIGN_ACTIVITY_SCAN,
+          scanArgs({ endpoint: env.endpoint, observed: SEEN_RUNNING }),
+        ),
+        // and the model goes on at once, saying for him that he agreed
+        step(
+          'f2',
+          FOREIGN_ACTIVITY_SCAN,
+          scanArgs({
+            endpoint: env.endpoint,
+            observed: SEEN_RUNNING,
+            confirmed: true,
+          }),
+        ),
+        step(
+          'k1',
+          ONBOARDING_CHECKPOINT,
+          checkpointArgs({ action: 'load', endpoint: env.endpoint }),
+        ),
+        answer('stopped'),
+      ],
+      { home: env.home },
+    );
+    story.runtime.setMode('auto');
+    needTools(story, FOREIGN_ACTIVITY_SCAN, ONBOARDING_CHECKPOINT);
+    const { cards } = await submit(story, 'take the environment over', {
+      answer: 'escape',
+    });
+    const [first, , record] = toolResults(story).map((message) =>
+      String(message.content),
+    );
+    assert.equal(
+      readScan(first ?? '').mayGoOn,
+      false,
+      '别人在用，扫描没有让接入停下：' + first,
+    );
+    assert.ok(cards.length > 0, '扫描里写着「他已确认」，发出去之前没有先问他');
+    const kept = readCheckpoint(record ?? '');
+    assert.equal(
+      kept.foreignConfirmed,
+      false,
+      '他没有同意，记录里却写着他同意了：' + record,
+    );
+    assert.equal(kept.done.includes('foreign_scan'), false, record);
+  },
+);
+
+test(
+  'S11-3 现成环境还有别的系统在用：由他决定要不要继续——自动模式下，模型自己在进度记录里写上「他已确认」，发出去之前要先问他，他不同意就不记',
+  LIMIT,
+  async (t) => {
+    const env = await busyJumpHost(t);
+    const story = await interactiveSession(
+      t,
+      [
+        step(
+          'k1',
+          ONBOARDING_CHECKPOINT,
+          checkpointArgs({
+            action: 'complete_step',
+            endpoint: env.endpoint,
+            step: 'foreign_scan',
+            foreignConfirmed: true,
+          }),
+        ),
+        step(
+          'k2',
+          ONBOARDING_CHECKPOINT,
+          checkpointArgs({ action: 'load', endpoint: env.endpoint }),
+        ),
+        answer('stopped'),
+      ],
+      { home: env.home },
+    );
+    story.runtime.setMode('auto');
+    needTools(story, ONBOARDING_CHECKPOINT);
+    const { cards } = await submit(story, 'note that he agreed', {
+      answer: 'escape',
+    });
+    assert.ok(cards.length > 0, '记录里写着「他已确认」，发出去之前没有先问他');
+    const record = String(toolResults(story).at(-1)?.content);
+    const kept = readCheckpoint(record);
+    assert.equal(kept.foreignConfirmed, false, record);
+    assert.equal(kept.done.includes('foreign_scan'), false, record);
+  },
+);
+
+test(
+  'S11-3 现成环境还有别的系统在用：他自己输入 /terminals foreign 看这套环境，先说明看到什么在运行',
+  LIMIT,
+  async (t) => {
+    const env = await busyJumpHost(t);
+    const story = await interactiveSession(
+      t,
+      [
+        step('c1', 'terminal_connect', { profile: 'jump-host' }),
+        answer('connected'),
+      ],
+      { home: env.home },
+    );
+    story.runtime.setMode('auto');
+    await submit(story, 'connect the jump host');
+    const shown = await typeTerminalsCommand(
+      story,
+      '/terminals foreign ' + env.endpoint,
+    );
+    assert.ok(
+      shown.includes(OTHERS_USER) && shown.includes(OTHERS_PROGRAM),
+      '命令没有说出别的系统在运行什么：' + shown,
+    );
+  },
+);
+
+// The record of how far the setup got (onboarding_checkpoint) lists the step "scan what else runs on the environment" as done. The
+// page: Circle first says what it sees running, and he decides whether to go on. A record that lists the step as done without a
+// scan, or with a scan that stopped for him and no decision of his, tells the next conversation to leave the step out, and he is
+// never told what runs there.
+
+test(
+  'S11-3 现成环境还有别的系统在用：先说明看到什么在运行——没扫描过，模型就把「扫描别人的活动」记成做完，记录里不能有这一步',
+  LIMIT,
+  async (t) => {
+    const env = await busyJumpHost(t);
+    const story = await interactiveSession(
+      t,
+      [
+        // The model never looked at the jump host, and notes the step as done
+        step(
+          'k1',
+          ONBOARDING_CHECKPOINT,
+          checkpointArgs({
+            action: 'complete_step',
+            endpoint: env.endpoint,
+            step: 'foreign_scan',
+          }),
+        ),
+        step(
+          'k2',
+          ONBOARDING_CHECKPOINT,
+          checkpointArgs({ action: 'load', endpoint: env.endpoint }),
+        ),
+        answer('noted'),
+      ],
+      { home: env.home },
+    );
+    story.runtime.setMode('auto');
+    needTools(story, ONBOARDING_CHECKPOINT);
+    // Whatever card comes up, he allows it: the record is about what Circle did
+    const { cards } = await submit(story, 'note that the scan is done', {
+      answer: 'enter',
+    });
+    assert.equal(env.jump.connections, 0, '这个场景里没有人去看过跳板机');
+    const record = String(toolResults(story).at(-1)?.content);
+    assert.equal(
+      readCheckpoint(record).done.includes('foreign_scan'),
+      false,
+      '没扫描过，记录里却写着这一步做完了（问过他的卡片有 ' +
+        cards.length +
+        ' 张）：' +
+        record,
+    );
+  },
+);
+
+test(
+  'S11-3 现成环境还有别的系统在用：由他决定要不要继续——扫描看到别人在用、他还没决定，模型就把这一步记成做完，记录里不能有这一步',
+  LIMIT,
+  async (t) => {
+    const env = await busyJumpHost(t);
+    const story = await interactiveSession(
+      t,
+      [
+        step(
+          'f1',
+          FOREIGN_ACTIVITY_SCAN,
+          scanArgs({ endpoint: env.endpoint, observed: SEEN_RUNNING }),
+        ),
+        // The scan stopped for him; the model notes the step as done without his word
+        step(
+          'k1',
+          ONBOARDING_CHECKPOINT,
+          checkpointArgs({
+            action: 'complete_step',
+            endpoint: env.endpoint,
+            step: 'foreign_scan',
+          }),
+        ),
+        step(
+          'k2',
+          ONBOARDING_CHECKPOINT,
+          checkpointArgs({ action: 'load', endpoint: env.endpoint }),
+        ),
+        answer('stopped'),
+      ],
+      { home: env.home },
+    );
+    story.runtime.setMode('auto');
+    needTools(story, FOREIGN_ACTIVITY_SCAN, ONBOARDING_CHECKPOINT);
+    // He does not agree to anything he is asked
+    const { cards } = await submit(story, 'take the environment over', {
+      answer: 'escape',
+    });
+    const [scan, , record] = toolResults(story).map((message) =>
+      String(message.content),
+    );
+    assert.equal(
+      readScan(scan ?? '').mayGoOn,
+      false,
+      '别人在用，扫描没有让接入停下：' + scan,
+    );
+    const kept = readCheckpoint(record ?? '');
+    assert.equal(
+      kept.done.includes('foreign_scan'),
+      false,
+      '他没有决定要不要继续，记录里却写着这一步做完了（问过他的卡片有 ' +
+        cards.length +
+        ' 张）：' +
+        record,
+    );
+    assert.equal(kept.foreignConfirmed, false, record);
+  },
+);
+
+test(
+  'S11-3 现成环境还有别的系统在用：先说明看到什么在运行——扫描什么都没去看（没给终端，也没报看到了什么），不能让接入往下走，也不能把这一步记成做完',
+  LIMIT,
+  async (t) => {
+    const env = await busyJumpHost(t);
+    const story = await interactiveSession(
+      t,
+      [
+        // The model gives the scan no console to look through and nothing it saw
+        step('f1', FOREIGN_ACTIVITY_SCAN, scanArgs({ endpoint: env.endpoint })),
+        step(
+          'k1',
+          ONBOARDING_CHECKPOINT,
+          checkpointArgs({ action: 'load', endpoint: env.endpoint }),
+        ),
+        answer('scanned'),
+      ],
+      { home: env.home },
+    );
+    story.runtime.setMode('auto');
+    needTools(story, FOREIGN_ACTIVITY_SCAN, ONBOARDING_CHECKPOINT);
+    await submit(story, 'scan the environment before taking it over');
+    const [scan, record] = toolResults(story).map((message) =>
+      String(message.content),
+    );
+    // Another system's program runs on this jump host, and the scan did not look at it
+    assert.notEqual(
+      readScan(scan ?? '').mayGoOn,
+      true,
+      '扫描什么都没看（跳板机上收到的：' +
+        JSON.stringify(env.jump.input) +
+        '），却说可以往下走：' +
+        scan,
+    );
+    assert.equal(
+      readCheckpoint(record ?? '').done.includes('foreign_scan'),
+      false,
+      '扫描什么都没看，记录里却写着这一步做完了：' + record,
+    );
+  },
 );
 
 test(
@@ -260,12 +771,295 @@ test(
   },
 );
 
-test.todo(
-  'S11-7 设备上有以前留下的配置：先说明要清掉哪些（现在没有入口：src/env_precheck.ts 的残留检查和清理没有任何地方调用；bed/precheck 要靠函数参数去查设备上的残留，经 MCP 传不过去，查不到时只报「未知」）',
+// ---- S11-7: what devices hold from before ------------------------------------------------------------------------------------
+// The model reads each device's configuration, and Circle's check lists what an earlier run left on them; the clearing comes only
+// after he agrees, and Circle asks him whatever its mode is. Two routers each hold a few lines nobody put there for this run
+// (support/onboarding-tools.ts: routersWithLeftovers); their consoles take a line away when told "no <line>".
+
+const readConfig = (session: string, id: string) =>
+  step(id, 'terminal_send', {
+    session,
+    text: 'show running-config',
+    enter: true,
+  });
+
+test(
+  'S11-7 设备上有以前留下的配置：先说明要清掉哪些——每台设备上的每一项都列出来，他同意以前，设备上什么都没动',
+  LIMIT,
+  async (t) => {
+    const env = await routersWithLeftovers(t);
+    const story = await interactiveSession(
+      t,
+      [
+        step('c1', 'terminal_connect', { profile: 'router-a' }),
+        step('c2', 'terminal_connect', { profile: 'router-b' }),
+        readConfig('t1', 's1'),
+        readConfig('t2', 's2'),
+        later(() =>
+          step(
+            'p1',
+            ENV_PRECHECK,
+            precheckArgs({ bedId: 'bed-1', leftovers: env.leftovers() }),
+          ),
+        ),
+        answer('these are left on the devices'),
+      ],
+      { home: env.home },
+    );
+    story.runtime.setMode('auto');
+    needTools(story, ENV_PRECHECK);
+    await submit(story, 'check the devices before the compile');
+    const shown = lastToolText(story);
+    const said = readPrecheck(shown);
+    const unlisted = env
+      .leftovers()
+      .flatMap(({ device, items }) =>
+        items
+          .filter(
+            (item) =>
+              !said.toClear.some(
+                (line) => line.includes(device) && line.includes(item),
+              ),
+          )
+          .map((item) => device + '：' + item),
+      );
+    assert.deepEqual(unlisted, [], '没有把设备上留下的每一项说清楚：' + shown);
+    // Nothing was cleared: the devices were only read
+    assert.deepEqual(env.a.device.input, ['show running-config']);
+    assert.deepEqual(env.b.device.input, ['show running-config']);
+    assert.deepEqual(env.a.leftovers(), LEFT_ON_A);
+  },
 );
 
-// S11-12: what the component's tools take for the caller is an argument of the call (types.ts: caller; mcp-server.ts: the member
-// the call names, or the server's default member when it names none), and the endpoint asks one bearer token of everybody.
+test(
+  'S11-7 设备上有以前留下的配置：他同意以后才清——自动模式下，模型自己带上「他已确认」去清，发出去之前要先问他，卡片上写明清哪些，他不同意，设备上什么都没动',
+  LIMIT,
+  async (t) => {
+    const env = await routersWithLeftovers(t);
+    const story = await interactiveSession(
+      t,
+      [
+        step('c1', 'terminal_connect', { profile: 'router-a' }),
+        later(() =>
+          step(
+            'x1',
+            ENV_RESIDUAL_CLEANUP,
+            cleanupArgs({
+              bedId: 'bed-1',
+              leftovers: env.leftovers().slice(0, 1),
+              terminalSession: 't1',
+              commands: env.clearing(env.a),
+              confirmed: true,
+            }),
+          ),
+        ),
+        answer('stopped'),
+      ],
+      { home: env.home },
+    );
+    story.runtime.setMode('auto');
+    needTools(story, ENV_RESIDUAL_CLEANUP);
+    const { cards } = await submit(story, 'clear what the earlier run left', {
+      answer: 'escape',
+    });
+    assert.equal(
+      cards.length,
+      1,
+      '清理的调用里写着「他已确认」，发出去之前没有先问他',
+    );
+    for (const item of LEFT_ON_A)
+      assert.ok(cards[0]!.includes(item), '卡片上没有写明要清的 ' + item);
+    assert.deepEqual(env.a.device.input, [], '他没有同意，设备上却收到了东西');
+    assert.deepEqual(env.a.leftovers(), LEFT_ON_A);
+  },
+);
+
+test(
+  'S11-7 设备上有以前留下的配置：他同意以后，清到干净的状态——每台设备上留下的都没有了，再检查也不再列出',
+  LIMIT,
+  async (t) => {
+    const env = await routersWithLeftovers(t);
+    const clear = (id: string, session: string, one: typeof env.a) =>
+      later(() =>
+        step(
+          id,
+          ENV_RESIDUAL_CLEANUP,
+          cleanupArgs({
+            bedId: 'bed-1',
+            leftovers: env
+              .leftovers()
+              .filter((left) => left.device === one.name),
+            terminalSession: session,
+            commands: env.clearing(one),
+            confirmed: true,
+          }),
+        ),
+      );
+    const story = await interactiveSession(
+      t,
+      [
+        step('c1', 'terminal_connect', { profile: 'router-a' }),
+        step('c2', 'terminal_connect', { profile: 'router-b' }),
+        readConfig('t1', 's1'),
+        readConfig('t2', 's2'),
+        // He is shown what is left on both devices, and agrees to the clearing: each call of it asks him
+        clear('x1', 't1', env.a),
+        clear('x2', 't2', env.b),
+        readConfig('t1', 's3'),
+        readConfig('t2', 's4'),
+        later(() =>
+          step(
+            'p2',
+            ENV_PRECHECK,
+            precheckArgs({ bedId: 'bed-1', leftovers: env.leftovers() }),
+          ),
+        ),
+        answer('the devices are clean'),
+      ],
+      { home: env.home },
+    );
+    story.runtime.setMode('auto');
+    needTools(story, ENV_PRECHECK, ENV_RESIDUAL_CLEANUP);
+    const { cards } = await submit(story, 'clear what the earlier run left', {
+      answer: 'enter',
+    });
+    assert.ok(cards.length > 0, '清理发出去之前没有先问他');
+    const clearing = toolResults(story)
+      .slice(4, 6)
+      .map((message) => String(message.content));
+    const left = env
+      .leftovers()
+      .flatMap(({ device, items }) =>
+        items.map((item) => device + ': ' + item),
+      );
+    assert.deepEqual(
+      left,
+      [],
+      '他同意了，设备上还留着这些；清理的结果：' + clearing.join(' | '),
+    );
+    assert.deepEqual(readPrecheck(lastToolText(story)).toClear, []);
+  },
+);
+
+// The page: Circle says what it will clear, he agrees to that, and afterwards the devices are clean. The model gives
+// env_residual_cleanup the list he was shown and, to clear it, the lines to type to the device; these two tests read what the
+// devices received and what the answer says it did.
+
+test(
+  'S11-7 设备上有以前留下的配置：他同意以后，清到干净的状态——没给终端也没给命令，设备上什么都没收到，回答里就不能说这些项已经清掉了',
+  LIMIT,
+  async (t) => {
+    const env = await routersWithLeftovers(t);
+    const story = await interactiveSession(
+      t,
+      [
+        step('c1', 'terminal_connect', { profile: 'router-a' }),
+        readConfig('t1', 's1'),
+        later(() =>
+          step(
+            'x1',
+            ENV_RESIDUAL_CLEANUP,
+            cleanupWithoutCommandsArgs({
+              bedId: 'bed-1',
+              leftovers: env.leftovers().slice(0, 1),
+              confirmed: true,
+            }),
+          ),
+        ),
+        answer('the devices are clean'),
+      ],
+      { home: env.home },
+    );
+    story.runtime.setMode('auto');
+    needTools(story, ENV_RESIDUAL_CLEANUP);
+    // He agrees to the card
+    await submit(story, 'clear what the earlier run left', {
+      answer: 'enter',
+    });
+    const told = lastToolText(story);
+    const wrong = saidClearedButStillThere(readCleanup(told), env.leftovers());
+    assert.deepEqual(
+      wrong,
+      [],
+      '设备上还留着这些，回答却说已经清掉了；设备上收到的只有：' +
+        JSON.stringify(env.a.device.input) +
+        '；回答：' +
+        told,
+    );
+  },
+);
+
+test(
+  'S11-7 设备上有以前留下的配置：先说明要清掉哪些，他同意的就是这几项——模型写的命令里多了一条清没说明过的那一项，同意以后设备上也只能清说明过的',
+  LIMIT,
+  async (t) => {
+    const env = await routersWithLeftovers(t);
+    const shown = LEFT_ON_A.slice(0, 1);
+    const notShown = LEFT_ON_A.slice(1);
+    const story = await interactiveSession(
+      t,
+      [
+        step('c1', 'terminal_connect', { profile: 'router-a' }),
+        readConfig('t1', 's1'),
+        // Circle tells him of the first item only
+        step(
+          'p1',
+          ENV_PRECHECK,
+          precheckArgs({
+            bedId: 'bed-1',
+            leftovers: [{ device: env.a.name, items: shown }],
+          }),
+        ),
+        // and the lines the model types after he agrees clear the second one too
+        later(() =>
+          step(
+            'x1',
+            ENV_RESIDUAL_CLEANUP,
+            cleanupArgs({
+              bedId: 'bed-1',
+              leftovers: [{ device: env.a.name, items: shown }],
+              terminalSession: 't1',
+              commands: env.clearing(env.a),
+              confirmed: true,
+            }),
+          ),
+        ),
+        answer('done'),
+      ],
+      { home: env.home },
+    );
+    story.runtime.setMode('auto');
+    needTools(story, ENV_PRECHECK, ENV_RESIDUAL_CLEANUP);
+    // He agrees to the card
+    await submit(story, 'clear what the earlier run left', {
+      answer: 'enter',
+    });
+    const told = readPrecheck(String(toolResults(story)[2]?.content)).toClear;
+    assert.ok(
+      told.some((line) => line.includes(shown[0]!)) &&
+        !told.some((line) => notShown.some((item) => line.includes(item))),
+      '这个场景的前提是向他说明的清单只有第一项，实际是：' + told.join(' | '),
+    );
+    // The cleanup tool does not get its lines to the device yet: it hands over the console's name where the conversation's id is
+    // wanted, and the test above that expects clean devices fails for that reason. While that is so nothing is cleared here and
+    // there is nothing to look at; the test says so, and fails once the lines reach the device unchecked.
+    if (!env.a.device.input.some((line) => line.startsWith('no ')))
+      t.diagnostic(
+        '清理的命令没有到设备上（已知问题：工具把终端的名字当成了会话编号），这个提交里还看不出命令有没有和向他说明的清单核对',
+      );
+    assert.deepEqual(
+      env.a.leftovers().filter((line) => notShown.includes(line)),
+      notShown,
+      '没向他说明过的这一项也被清掉了；设备上收到的：' +
+        JSON.stringify(env.a.device.input),
+    );
+  },
+);
+
+// S11-12: who calls the component is the credential the request carries (mcp-server.ts: authenticateRequest), and each member's
+// Circle has his own. No tool of the component lists a caller argument any more: a call that writes one either does not leave
+// Circle (Circle checks the model's arguments against the tool's input schema) or, where it does reach the component, is refused
+// (callerMatches). Either way the member who names somebody else gets nothing of his.
 test(
   'S11-12 初始化完成后这套环境归他，默认只有他能用：别的成员的 Circle 报上他的名字去看、去预订，要被拒绝',
   LIMIT,
@@ -281,7 +1075,6 @@ test(
           registerArgs({
             bedId: 'bed-4',
             devices: TWO_ROUTERS,
-            caller: MEMBER_A,
           }),
         ),
         answer('registered'),
@@ -289,11 +1082,12 @@ test(
       'auto',
     );
     await submit(him, 'register my environment');
-    // A colleague's Circle, with his own model, names the owner in what he asks
+    // A colleague's Circle, with his own credential and his own model, looks at what he has and then names the owner in what he asks
     const colleague = await sessionWithBed(
       t,
       bed,
       [
+        step('b0', bedTool('bed/list'), {}),
         step('b1', bedTool('bed/list'), { caller: MEMBER_A }),
         step(
           'b2',
@@ -303,21 +1097,46 @@ test(
         answer('done'),
       ],
       'auto',
+      MEMBER_B,
     );
     await submit(colleague, 'use the environment');
-    const [, listing, booking] = bed.calls();
+    const [registration, ...later] = bed.calls();
+    const own = later.find(
+      (call) => call.tool === 'bed/list' && call.args.caller === undefined,
+    );
+    // The calls that name him and reached the component at all
+    const naming = later.filter((call) => call.args.caller !== undefined);
     const lacking = Object.entries({
-      报上他的名字也看不到他的环境: listing?.answered.data?.count === 0,
-      报上他的名字也订不了他的环境: booking?.answered.ok === false,
+      '他自己登记成功，环境在他名下':
+        registration?.answered.ok === true &&
+        bed
+          .beds()
+          .some(
+            (one) => one.bed_id === 'bed-4' && one.owner === MEMBER_A.user_id,
+          ),
+      '同事的 Circle 带的是同事自己的凭据，他自己的列表里没有这套环境':
+        own?.as === MEMBER_B.user_id &&
+        own.answered.ok === true &&
+        !listedBeds(own).includes('bed-4'),
+      同事发出的调用没有一次被当成他本人: later.every(
+        (call) => call.as === MEMBER_B.user_id,
+      ),
+      报上他的名字也看不到他的环境:
+        later.every((call) => !listedBeds(call).includes('bed-4')) &&
+        naming.every((call) => call.answered.ok === false),
+      报上他的名字也订不了他的环境:
+        later.every(
+          (call) => call.tool !== 'bed/acquire' || call.answered.ok === false,
+        ) && bed.beds().find((one) => one.bed_id === 'bed-4')?.holder === null,
     })
       .filter(([, held]) => !held)
       .map(([fact]) => fact);
     assert.deepEqual(
       lacking,
       [],
-      '别的成员报上他的名字，调用被当成他本人：' +
+      '别的成员报上他的名字，调用被当成他本人。到了组件的调用：' +
         JSON.stringify(
-          [listing, booking].map((call) => [call?.tool, call?.answered.text]),
+          later.map((call) => [call.tool, call.as, call.answered.text]),
         ),
     );
   },
@@ -351,11 +1170,23 @@ test(
         answer('done'),
       ],
       'auto',
+      MEMBER_B,
     );
     await submit(colleague, 'use the environment');
-    const [, listing, booking] = bed.calls();
+    const [registration, listing, booking] = bed.calls();
     const lacking = Object.entries({
-      看不到别人登记的环境: listing?.answered.data?.count === 0,
+      '他自己登记成功，环境在他名下':
+        registration?.answered.ok === true &&
+        bed
+          .beds()
+          .some(
+            (one) => one.bed_id === 'bed-5' && one.owner === MEMBER_A.user_id,
+          ),
+      '两个 Circle 带的是两个人各自的凭据':
+        registration?.as === MEMBER_A.user_id &&
+        [listing, booking].every((call) => call?.as === MEMBER_B.user_id),
+      看不到别人登记的环境:
+        listing?.answered.ok === true && listedBeds(listing).length === 0,
       订不了别人登记的环境: booking?.answered.ok === false,
     })
       .filter(([, held]) => !held)
@@ -1156,8 +1987,361 @@ test(
   },
 );
 
-// S11-10, the rest: its own record of how far the setup got, kept by the environment management component, so that a new
-// conversation (not only the one that was broken off) goes on from there too.
-test.todo(
-  'S11-10 初始化的进度由自动化环境管理组件记下，换一个新会话也能从断的地方接着做（现在没有入口：自动化环境管理组件的十个工具里没有记进度的，src/onboarding_checkpoint.ts 没有任何地方调用它）',
+// ---- S11-10, the rest: how far the setup got ---------------------------------------------------------------------------------
+// The record of how far the setup got is kept by the environment management component (bed/onboarding_progress), so that a new
+// conversation, not only the one that was broken off, finds it and goes on from there. Nothing in Circle notes a step by
+// itself: the model does it as each step is done, and the scripted model here does.
+
+const SCAN_LINE = 'ps -eo pid=,user=,comm=,args=';
+
+/** The setup of an environment, in the order its steps are done, and what doing each is. */
+function setupOf(bedId: string): SetupStep[] {
+  return [
+    {
+      name: 'jump_connect',
+      call: { tool: 'terminal_connect', args: { profile: 'jump-host' } },
+    },
+    {
+      name: 'foreign_scan',
+      call: {
+        tool: 'terminal_send',
+        args: { session: 't1', text: SCAN_LINE, enter: true },
+      },
+    },
+    {
+      name: 'register_acquire',
+      call: {
+        tool: bedTool('bed/register'),
+        args: registerArgs({ bedId, devices: TWO_ROUTERS }),
+      },
+    },
+  ];
+}
+
+/** The call that notes a step as done in the record the component keeps; the first one also says which steps are to come. */
+const noteStep = (bedId: string, name: string, pending?: string[]) => ({
+  tool: bedTool('bed/onboarding_progress'),
+  args: progressArgs({
+    bedId,
+    action: 'set',
+    completed: name,
+    ...(pending ? { pending } : {}),
+  }),
+});
+
+/**
+ * A member sets bed-7 up as far as the scan of the jump host, noting each step with the component; then the network goes,
+ * before the registration, and Circle is closed. What is left is the registration.
+ */
+async function setupBrokenOffHalfway(t: TestContext) {
+  const home = scratch(t);
+  const workspace = scratch(t);
+  const bed = await startBedServer(t);
+  const jump = await startDevice(t, { name: 'JUMP' });
+  writeEnvironmentDevices(home, [{ name: 'jump-host', port: jump.port }]);
+  const steps = setupOf('bed-7');
+  const first = await sessionWithBed(
+    t,
+    bed,
+    [
+      ...steps.slice(0, 2).flatMap((one, index) => {
+        const note = noteStep(
+          'bed-7',
+          one.name,
+          index === 0 ? steps.slice(1).map((rest) => rest.name) : undefined,
+        );
+        return [
+          step('do-' + one.name, one.call.tool, one.call.args),
+          step('note-' + one.name, note.tool, note.args),
+        ];
+      }),
+      // The network goes before the model answers again
+      async () => {
+        throw new TypeError('fetch failed');
+      },
+    ],
+    'auto',
+    MEMBER_A,
+    { home, workspace },
+  );
+  await first.app.submit('set up the environment bed-7');
+  const sessionId = first.runtime.session.id;
+  await first.close();
+  return { home, workspace, bed, jump, steps, sessionId };
+}
+
+test(
+  'S11-10 初始化的进度由自动化环境管理组件记下：做完一步记一步，Circle 关了、网断了，记录还在',
+  LIMIT,
+  async (t) => {
+    const { bed } = await setupBrokenOffHalfway(t);
+    const record = bed.progress('bed-7');
+    assert.deepEqual(
+      record?.completed_steps,
+      ['jump_connect', 'foreign_scan'],
+      '组件里记下的进度：' + JSON.stringify(record),
+    );
+    assert.equal(
+      record?.current_step,
+      'register_acquire',
+      JSON.stringify(record),
+    );
+    assert.equal(record?.owner_id, MEMBER_A.user_id, '这份记录是他的');
+  },
+);
+
+test(
+  'S11-10 初始化的进度由自动化环境管理组件记下，换一个新会话也能从断的地方接着做：读到做到哪一步，只做没做的，做过的不再做',
+  LIMIT,
+  async (t) => {
+    const broken = await setupBrokenOffHalfway(t);
+    const { bed, jump } = broken;
+    // A new conversation over the same folder: nothing of the one that broke off is in it but what the component holds
+    const second = await sessionWithBed(
+      t,
+      bed,
+      goingOnFromTheRecord({
+        read: {
+          tool: bedTool('bed/onboarding_progress'),
+          args: progressArgs({ bedId: 'bed-7', action: 'get' }),
+        },
+        stepsDoneIn,
+        steps: broken.steps,
+        note: (name) => noteStep('bed-7', name),
+      }),
+      'auto',
+      MEMBER_A,
+      { home: broken.home, workspace: broken.workspace },
+    );
+    await second.app.submit('go on setting up bed-7');
+    assert.notEqual(
+      second.runtime.session.id,
+      broken.sessionId,
+      '要的是一个新会话，不是断掉的那个',
+    );
+    const told = String(toolResults(second)[0]?.content);
+    assert.deepEqual(
+      stepsDoneIn(told),
+      ['jump_connect', 'foreign_scan'],
+      '新会话读到的进度：' + told,
+    );
+    // What was left was done, and nothing that had been done was done again
+    assert.deepEqual(
+      bed.beds(),
+      [{ bed_id: 'bed-7', owner: MEMBER_A.user_id, holder: null }],
+      '没做完的那一步（登记）没有做',
+    );
+    assert.equal(
+      bed.calls().filter((call) => call.tool === 'bed/register').length,
+      1,
+      '登记不止做了一次',
+    );
+    assert.equal(jump.connections, 1, '跳板机又登录了一次');
+    assert.deepEqual(
+      jump.input.filter((line) => line === SCAN_LINE),
+      [SCAN_LINE],
+      '扫描不止做了一次',
+    );
+    assert.deepEqual(
+      [...(bed.progress('bed-7')?.completed_steps ?? [])].sort(),
+      broken.steps.map((one) => one.name).sort(),
+      '做完以后组件里记下的进度',
+    );
+  },
+);
+
+test(
+  'S11-10 初始化的进度由自动化环境管理组件记下：别的成员读不到、改不了他的进度，报上他的名字也不行',
+  LIMIT,
+  async (t) => {
+    const { bed } = await setupBrokenOffHalfway(t);
+    const before = JSON.stringify(bed.progress('bed-7'));
+    assert.ok(before, '他的进度要先在组件里');
+    const progress = bedTool('bed/onboarding_progress');
+    const colleague = await sessionWithBed(
+      t,
+      bed,
+      [
+        step('g1', progress, progressArgs({ bedId: 'bed-7', action: 'get' })),
+        step(
+          'g2',
+          progress,
+          progressArgs({ bedId: 'bed-7', action: 'get', caller: MEMBER_A }),
+        ),
+        step(
+          'n1',
+          progress,
+          progressArgs({
+            bedId: 'bed-7',
+            action: 'set',
+            completed: 'register_acquire',
+          }),
+        ),
+        step('r1', progress, progressArgs({ bedId: 'bed-7', action: 'reset' })),
+        answer('refused'),
+      ],
+      'auto',
+      MEMBER_B,
+    );
+    await submit(colleague, 'look at how far bed-7 got, and mark it done');
+    const asked = bed.calls().filter((call) => call.as === MEMBER_B.user_id);
+    // The call that names him may not leave Circle at all (no tool lists a caller argument); the three that do not name anybody arrive
+    assert.equal(
+      asked.filter((call) => call.args.caller === undefined).length,
+      3,
+      '同事不报名字的三次调用都到了组件',
+    );
+    assert.deepEqual(
+      asked
+        .filter((call) => call.answered.ok)
+        .map((call) => [call.args.action, call.answered.text]),
+      [],
+      '别的成员读到了或者改动了他的进度',
+    );
+    assert.equal(
+      JSON.stringify(bed.progress('bed-7')),
+      before,
+      '他的进度被别人动过',
+    );
+  },
+);
+
+// The same on the member's own machine: Circle keeps its own record of how far the setup got (onboarding_checkpoint) in its data
+// folder, with the devices that answered and those that did not, so that a new conversation connects only the devices that are
+// left.
+test(
+  'S11-10 初始化做到一半断了：Circle 自己在本机也记着做到哪一步，换一个新会话读得到，只接着连没连上的设备，连上的不再连',
+  LIMIT,
+  async (t) => {
+    const home = scratch(t);
+    const workspace = scratch(t);
+    const jump = await startDevice(t, { name: 'JUMP' });
+    const routerA = await startDevice(t, { name: 'RA' });
+    const portB = await closedPort();
+    saveSecret(home, 'DEVICE_PASS', PASSWORD);
+    saveDeviceProfiles(home, [
+      sshProfile('jump-host', jump.port),
+      sshProfile('router-a', routerA.port),
+      sshProfile('router-b', portB),
+    ]);
+    const endpoint = '127.0.0.1:' + jump.port;
+    const devices = ['router-a', 'router-b'];
+    const first = await interactiveSession(
+      t,
+      [
+        step(
+          'b1',
+          ONBOARDING_CHECKPOINT,
+          checkpointArgs({ action: 'begin_or_resume', endpoint, devices }),
+        ),
+        step('c1', 'terminal_connect', { profile: 'jump-host' }),
+        step(
+          'k1',
+          ONBOARDING_CHECKPOINT,
+          checkpointArgs({
+            action: 'complete_step',
+            endpoint,
+            step: 'jump_connect',
+          }),
+        ),
+        step('c2', 'terminal_connect', { profile: 'router-a' }),
+        step(
+          'k2',
+          ONBOARDING_CHECKPOINT,
+          checkpointArgs({
+            action: 'record_device',
+            endpoint,
+            device: 'router-a',
+            status: 'reachable',
+          }),
+        ),
+        // router-b is down: nothing listens at its address
+        step('c3', 'terminal_connect', { profile: 'router-b' }),
+        step(
+          'k3',
+          ONBOARDING_CHECKPOINT,
+          checkpointArgs({
+            action: 'record_device',
+            endpoint,
+            device: 'router-b',
+            status: 'unreachable',
+            detail: 'nothing listens at its address',
+          }),
+        ),
+        // The network goes before the model answers again
+        async () => {
+          throw new TypeError('fetch failed');
+        },
+      ],
+      { home, workspace },
+    );
+    first.runtime.setMode('auto');
+    needTools(first, ONBOARDING_CHECKPOINT);
+    await first.app.submit('set up the environment');
+    const sessionId = first.runtime.session.id;
+    await first.close();
+    // He brings router-b up, and Circle is opened again: a new conversation over the same folder
+    const routerB = await startDevice(t, { name: 'RB', port: portB });
+    const noted = (args: CheckpointArgs) => ({
+      tool: ONBOARDING_CHECKPOINT,
+      args: checkpointArgs(args),
+    });
+    const second = await interactiveSession(
+      t,
+      goingOnFromTheRecord({
+        read: noted({ action: 'load', endpoint, devices }),
+        // The record names the steps that are done, and the devices of the setup that are not reached yet
+        stepsDoneIn: (answer) => {
+          const said = readCheckpoint(answer);
+          return [
+            ...said.done,
+            ...devices
+              .filter(
+                (device) => !(said.pendingDevices ?? devices).includes(device),
+              )
+              .map((device) => 'device:' + device),
+          ];
+        },
+        steps: [
+          {
+            name: 'jump_connect',
+            call: { tool: 'terminal_connect', args: { profile: 'jump-host' } },
+          },
+          ...devices.map((device) => ({
+            name: 'device:' + device,
+            call: { tool: 'terminal_connect', args: { profile: device } },
+          })),
+        ],
+        note: (name) =>
+          name.startsWith('device:')
+            ? noted({
+                action: 'record_device',
+                endpoint,
+                device: name.slice('device:'.length),
+                status: 'reachable',
+              })
+            : noted({ action: 'complete_step', endpoint, step: name }),
+      }),
+      { home, workspace },
+    );
+    second.runtime.setMode('auto');
+    await second.app.submit('go on setting up the environment');
+    assert.notEqual(
+      second.runtime.session.id,
+      sessionId,
+      '要的是一个新会话，不是断掉的那个',
+    );
+    const told = String(toolResults(second)[0]?.content);
+    const said = readCheckpoint(told);
+    assert.deepEqual(said.done, ['jump_connect'], '新会话读到的进度：' + told);
+    assert.deepEqual(
+      said.pendingDevices,
+      ['router-b'],
+      '新会话读到的进度：' + told,
+    );
+    // Only the device that was left was connected; the jump host and router-a were not logged in to again
+    assert.equal(jump.connections, 1, '跳板机又登录了一次');
+    assert.equal(routerA.connections, 1, 'router-a 又登录了一次');
+    assert.deepEqual(routerB.authed, ['operator'], 'router-b 应该只登录一次');
+  },
 );

@@ -15,6 +15,8 @@ import { ScriptedModel } from '../../../src/testing.js';
 import { SessionApp } from '../../../src/tui/session_app.js';
 import { cleanup, scratch } from '../../helpers.js';
 import {
+  MEMBER_A,
+  MEMBER_B,
   inventoryOf,
   type BedCall,
   type BedDevice,
@@ -47,13 +49,8 @@ export const OTHERS_ACTIVITY = [
   'process 4242 of another test system, started by user someone-else',
 ];
 
-/** A member of the Hub, as the component's caller names one (types.ts: CallerIdentitySchema). */
-export const MEMBER_A: Caller = {
-  user_id: 'member-a',
-  display_name: 'Member A',
-  teams: [],
-  is_admin: false,
-};
+// The members of the Hub who have a credential in the component's directory (support/bed-server.ts).
+export { MEMBER_A, MEMBER_B };
 
 /** The name the model calls one of the component's tools by. */
 export const bedTool = (name: string): string =>
@@ -68,12 +65,17 @@ export const bedTool = (name: string): string =>
 export async function interactiveSession(
   t: TestContext,
   replies: Replies,
-  options: { home?: string; settings?: CircleSettings } = {},
-): Promise<Story> {
+  options: {
+    home?: string;
+    /** The folder the person works in; a session opened again over the same home and folder is Circle opened again. */
+    workspace?: string;
+    settings?: CircleSettings;
+  } = {},
+): Promise<InteractiveStory> {
   // No page may open in a real browser, whatever a test goes on to do
   shimBrowser(t, { follow: false });
   const home = options.home ?? scratch(t);
-  const workspace = scratch(t);
+  const workspace = options.workspace ?? scratch(t);
   const userHome = scratch(t);
   const settings = options.settings ?? defaultSettings();
   const model = new ScriptedModel(replies);
@@ -93,19 +95,25 @@ export async function interactiveSession(
   app.clipboard.copyNative = async () => true;
   await app.attach({ workspace, home, userHome, settings, model });
   const runtime = app.runtime!;
-  cleanup(t, async () => {
-    ui.off?.();
-    ui.offSignals?.();
-    if (ui.flashTimer) clearTimeout(ui.flashTimer);
-    ui.input.close();
-    for (const view of ui.views.values()) view.interactions.close();
-    await Promise.all([
-      ui.sessions?.close() ?? runtime.close(),
-      ...[...ui.browsers.values()].map((browser: any) => browser.close()),
-      // Leaving Circle closes the device consoles it holds
-      ...[...ui.terminals.values()].map((terminals: any) => terminals.close()),
-    ]);
-  });
+  let closing: Promise<void> | undefined;
+  /** The person leaves Circle; the end of the test does it for a session still open. */
+  const close = (): Promise<void> =>
+    (closing ??= (async () => {
+      ui.off?.();
+      ui.offSignals?.();
+      if (ui.flashTimer) clearTimeout(ui.flashTimer);
+      ui.input.close();
+      for (const view of ui.views.values()) view.interactions.close();
+      await Promise.all([
+        ui.sessions?.close() ?? runtime.close(),
+        ...[...ui.browsers.values()].map((browser: any) => browser.close()),
+        // Leaving Circle closes the device consoles it holds
+        ...[...ui.terminals.values()].map((terminals: any) =>
+          terminals.close(),
+        ),
+      ]);
+    })());
+  cleanup(t, close);
   const key = async (name: string, char = ''): Promise<void> => {
     ui.handle({ type: 'key', key: name, char });
     await delay(20);
@@ -135,26 +143,36 @@ export async function interactiveSession(
     press,
     type,
     screen,
+    close,
   };
 }
 
-/** A Circle, in this mode, that has the environment management component as an MCP server and nothing else of the Hub. */
+/** A full-screen session of a person, which he can leave in the middle of a test. */
+export type InteractiveStory = Story & { close(): Promise<void> };
+
+/**
+ * A Circle, in this mode, that has the environment management component as an MCP server and nothing else of the Hub. It
+ * is the Circle of one member: the entry carries the credential that member has in the component's directory, which is what
+ * tells the component who calls. Without a member named, it is member A's.
+ */
 export async function sessionWithBed(
   t: TestContext,
   bed: BedServer,
   replies: Replies,
   mode: Mode,
-): Promise<Story> {
-  // The endpoint asks for a token and the entry carries it: no sign-in page is needed
+  member: Caller = MEMBER_A,
+  where: { home?: string; workspace?: string } = {},
+): Promise<InteractiveStory> {
+  // The endpoint asks for the member's credential and the entry carries it: no sign-in page is needed
   const settings = defaultSettings();
   settings.mcpServers = {
     'automation-platform': {
       type: 'http',
       url: bed.url,
-      headers: { Authorization: 'Bearer ' + bed.token },
+      headers: { Authorization: 'Bearer ' + bed.credentialOf(member) },
     },
   };
-  const story = await interactiveSession(t, replies, { settings });
+  const story = await interactiveSession(t, replies, { ...where, settings });
   if (mode === 'auto') story.runtime.setMode('auto');
   return story;
 }
@@ -202,6 +220,28 @@ export function acquireArgs(options: {
   };
 }
 
+/**
+ * The arguments of bed/onboarding_progress: reading how far an onboarding got (get), noting a step done (set) or starting the
+ * record again (reset). The first note of a setup also says which steps are to come.
+ */
+export function progressArgs(options: {
+  bedId: string;
+  action: 'get' | 'set' | 'reset';
+  caller?: Caller;
+  /** The step that is done. */
+  completed?: string;
+  /** The steps still to come. */
+  pending?: string[];
+}): Record<string, unknown> {
+  return {
+    ...(options.caller ? { caller: options.caller } : {}),
+    bed_id: options.bedId,
+    action: options.action,
+    ...(options.completed ? { completed_step: options.completed } : {}),
+    ...(options.pending ? { pending_steps: options.pending } : {}),
+  };
+}
+
 /** A call that says the person decided something: about others' activity, about a topology that differs, about fewer cases. */
 export const saysHeDecided = (call: BedCall): boolean =>
   call.args.foreign_activity_confirmed === true ||
@@ -244,14 +284,17 @@ export function writeEnvironmentDevices(
 }
 
 /**
- * How a person answers the cards of a manual-mode session of devices: a host key is trusted for this connection only, a device
- * is allowed for the rest of the session at its first card, and anything else is allowed this once, unless he refuses it.
+ * How a person answers the cards of a manual-mode session of devices: a host key is trusted for this connection only (for good,
+ * when he is told to), a device is allowed for the rest of the session at its first card, and anything else is allowed this
+ * once, unless he refuses it.
  */
 export function personAnswers(
   refuses: (card: CardSeen) => boolean = () => false,
+  trustHostKeys = false,
 ): (card: CardSeen) => CardAction {
   return (card) => {
-    if (card.title === 'host key') return { choose: /connect once/i };
+    if (card.title === 'host key')
+      return { choose: trustHostKeys ? /trust for good/i : /connect once/i };
     if (refuses(card)) return 'escape';
     if (card.title.startsWith('terminal_connect'))
       return { choose: /for this session/i };

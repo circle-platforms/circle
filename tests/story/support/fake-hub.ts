@@ -6,9 +6,17 @@
 // not JSON, then a note on quoting), the structure, and isError; the structure is a strict object (call_result, errors,
 // trace, packs of PackSummary, index of PackIndexRow), a pack's digest is the SHA-256 of its manifest in canonical JSON,
 // and local_tools has count, files and install, nothing else.
-import { createHash, randomUUID } from 'node:crypto';
+import {
+  createHash,
+  createHmac,
+  randomBytes,
+  randomUUID,
+  timingSafeEqual,
+} from 'node:crypto';
+import { link, lstat, mkdir, readFile, writeFile } from 'node:fs/promises';
 import {
   createServer as createHttpServer,
+  request as httpRequest,
   type IncomingMessage,
   type Server as HttpServer,
   type ServerResponse,
@@ -17,7 +25,7 @@ import { createServer as createHttpsServer } from 'node:https';
 import type { Server as TlsServer } from 'node:tls';
 import { join } from 'node:path';
 import { writePrivateJson } from '../../../src/settings.js';
-import { cleanupServer } from '../../helpers.js';
+import { cleanup, cleanupServer } from '../../helpers.js';
 
 type TestContext = Parameters<typeof cleanupServer>[0];
 
@@ -179,7 +187,7 @@ export interface FakeHub {
   /** What was sent to the Hub's revocation endpoint. */
   revocations: URLSearchParams[];
   /** Each tool call, as the Hub got it. */
-  calls: { tool: string; authorization?: string }[];
+  calls: { tool: string; authorization?: string; member?: string }[];
   /** The packs the Hub lists now, newest version of each. */
   listed: PublishedPack[];
   /** Publish a pack version: from now on the Hub lists it, and keeps serving the versions before it. */
@@ -206,6 +214,8 @@ export interface FakeHub {
   changePassword(username: string, password: string): void;
   /** Every try at signing in with a user name and a password, in order. */
   logins: HubLogin[];
+  /** The bot's side of this Hub: present when the Hub was made with the `bot` option. */
+  bot?: FakeHubBot;
   /** Presents another certificate from now on (a Hub served over HTTPS). */
   replaceCertificate(tls: {
     key: string | Buffer;
@@ -214,6 +224,8 @@ export interface FakeHub {
 }
 
 export interface FakeHubOptions {
+  /** Give the Hub the bot's side too: the member's chat operations, his file area, the credential the bot host acts with. */
+  bot?: FakeHubBotOptions;
   /** Serve HTTPS with this key and certificate. */
   tls?: { key: string | Buffer; cert: string | Buffer };
   /** Packs listed from the start. */
@@ -287,6 +299,10 @@ export async function fakeHub(
     },
   } as FakeHub;
   for (const pack of options.packs ?? []) hub.publish(pack);
+  const botSurface = options.bot
+    ? createBotSurface(t, hub, options.bot)
+    : undefined;
+  if (botSurface) hub.bot = botSurface;
   const codes = new Map<
     string,
     { challenge: string; redirect: string; client: string }
@@ -298,6 +314,16 @@ export async function fakeHub(
     response: ServerResponse,
   ): Promise<unknown> => {
     const url = new URL(request.url ?? '/', hub.origin);
+    if (botSurface && url.pathname.startsWith('/api/bot/v1')) {
+      hub.requests.push({
+        method: request.method ?? '',
+        path: url.pathname,
+        ...(request.headers.authorization
+          ? { authorization: request.headers.authorization }
+          : {}),
+      });
+      return botSurface.handle(request, response, url);
+    }
     let body = '';
     for await (const chunk of request) body += chunk;
     const authorization = request.headers.authorization;
@@ -312,7 +338,10 @@ export async function fakeHub(
         .writeHead(status, { 'content-type': 'application/json', ...headers })
         .end(JSON.stringify(value));
     const bearer = /^Bearer (.+)$/.exec(authorization ?? '')?.[1];
-    const signedIn = bearer !== undefined && hub.tokens.has(bearer);
+    // A member's access token, or the credential the bot host was handed to act as him
+    const caller = botSurface?.memberOfAuthorization(authorization);
+    const signedIn =
+      (bearer !== undefined && hub.tokens.has(bearer)) || caller !== undefined;
 
     if (url.pathname === '/.well-known/knowledge-sync')
       return json(200, {
@@ -577,7 +606,10 @@ export async function fakeHub(
         };
       else if (rpc.method === 'tools/list')
         result = {
-          tools: ['list_task_packs', 'get_nodes'].map((name) => ({
+          tools: (botSurface
+            ? ['list_task_packs', 'get_nodes', 'start_run']
+            : ['list_task_packs', 'get_nodes']
+          ).map((name) => ({
             name,
             description: `Synthetic ${name}.`,
             inputSchema: { type: 'object', properties: {} },
@@ -586,8 +618,26 @@ export async function fakeHub(
         };
       else if (rpc.method === 'tools/call') {
         const tool = String(rpc.params?.name);
-        hub.calls.push({ tool, ...(authorization ? { authorization } : {}) });
-        if (tool === 'list_task_packs') {
+        hub.calls.push({
+          tool,
+          ...(authorization ? { authorization } : {}),
+          ...(caller !== undefined ? { member: caller } : {}),
+        });
+        await botSurface?.waitHold(tool);
+        if (caller !== undefined && botSurface?.isDenied(caller, tool)) {
+          // What the Hub says to a caller it has not allowed to use a tool: permission_denied, as a person reads it
+          result = toolResult(
+            {
+              call_result: 'error',
+              errors: [
+                { code: 'SOURCE_NOT_PERMITTED', message: '没有分配给你使用' },
+              ],
+              trace: randomUUID(),
+            },
+            '无权限：这个账号没有被分配使用这个工具。请联系 Hub 管理员分配。',
+            'Nothing to quote.',
+          );
+        } else if (tool === 'list_task_packs') {
           const rows = [...listed.values()];
           result = toolResult(
             {
@@ -605,6 +655,30 @@ export async function fakeHub(
               ),
             ].join('\n'),
             'Quote a pack as written above: <id>@<version>.',
+          );
+        } else if (botSurface && tool === 'get_nodes') {
+          result = toolResult(
+            {
+              call_result: 'ok',
+              errors: [],
+              trace: randomUUID(),
+              nodes: [
+                { id: 'node-1', title: 'synthetic mind map: login feature' },
+              ],
+            },
+            'Nodes: 1\n  node-1 · synthetic mind map: login feature',
+            'Quote a node as written above.',
+          );
+        } else if (botSurface && tool === 'start_run') {
+          result = toolResult(
+            {
+              call_result: 'ok',
+              errors: [],
+              trace: randomUUID(),
+              run: 'run-1',
+            },
+            'Run started: run-1',
+            'Quote the run as written above.',
           );
         } else
           // Only the envelope is the Hub's contract here: what get_nodes says in it is a stand-in for a tool the model
@@ -653,4 +727,976 @@ export function seedSignIn(hub: FakeHub, home: string, token: string): void {
       },
     },
   });
+}
+
+// ---- The bot's side of a Hub ----------------------------------------------------------------------------------------
+// What a member's Circle reaches of his bot on a Hub: POST /api/bot/v1 (the chat operations), PUT and GET
+// /api/bot/v1/files/<sha256> (his file area), and the Hub's MCP endpoint with the credential the bot host is handed for
+// him. It is written from the Hub's own sources, never from a client's reading of them:
+//  - contracts/src/bot.ts: ChatOperationV2 (bot-chat-operation@2), a union of strict objects (discover,
+//    list_conversations, history, send, new, stop, set_mode, decide, queue_status) and BotFileDescriptor.
+//  - hub/server/personal-bot.ts: handleBot (the member's access token, the member enabled, a JSON body of at most 72 KiB
+//    checked against ChatOperationV2, the Bot-Client-Version header, the model connection, a send's files checked against
+//    the member's file area and linked into the workspace, decide and set_mode kept by the Hub, one frame to the bot host
+//    over <data>/bot-runtime/host.sock, the host's answer mapped by mapHostError, discover given name, capabilities and
+//    concurrency_limit, a reply that carries the model key refused) and callBot (the frame: owner, op, version, config,
+//    configVersion, workspace, limits, mcpDelegation).
+//  - hub/server/bot-files.ts: the member's file area bot-runtime/files/<sha256 of the member id> and workspace
+//    bot-runtime/workspaces/<same>, a send's files linked as <workspace>/inbox/<first 16 of the digest>_<name>.
+//  - hub/server/bot-delegation.ts: the credential cbd_<payload>.<signature> that stands for the member on the MCP endpoint.
+//  - contracts/generated/protocol.ts: the protocol codes with their sentences and categories.
+
+/** The bot's model connection as the administrator saved it on the Hub (BotProfile of hub/server/personal-bot.ts). */
+export interface BotModelProfile {
+  name: string;
+  protocol: string;
+  model: string;
+  endpoint: string;
+  key: string;
+}
+
+export interface FakeHubBotOptions {
+  /** The Hub's data root: the bot host listens on <dataDir>/bot-runtime/host.sock; files and workspaces are under it. */
+  dataDir: string;
+  model?: BotModelProfile | null;
+  scope?: 'all' | 'selected';
+  concurrencyLimit?: number;
+}
+
+/** One frame the Hub sent to the bot host, with the member it was sent for. */
+export interface BotFrameRecord {
+  member: string;
+  frame: Record<string, unknown>;
+}
+
+export interface FakeHubBot {
+  dataDir: string;
+  /** The directory the bot host serves: <dataDir>/bot-runtime. */
+  hostDir: string;
+  /** The Hub's id of the member of this name. */
+  memberId(name: string): string;
+  /** A computer of this member signs in: the token the Hub accepts on its MCP endpoint and for his bot. */
+  signIn(name: string, label?: string): string;
+  /** The Hub ends this one sign-in. */
+  revokeToken(token: string): void;
+  /** The administrator enables or disables the bot of this member (the "Bot 管理" page). */
+  setEnabled(name: string, enabled: boolean): void;
+  setScope(scope: 'all' | 'selected'): void;
+  setConcurrencyLimit(limit: number): void;
+  /** The administrator saves another model connection, or none; the host is told, as the Hub does after saving. */
+  setModel(model: BotModelProfile | null): Promise<void>;
+  /** The Hub tells the host its configuration, as it does when it starts. */
+  syncHost(): Promise<void>;
+  /** The Hub does not let this member call this tool: the same answer his own Circle would get. */
+  deny(name: string, tool: string): void;
+  /** The next call of this tool waits until released. */
+  hold(tool: string): { reached: Promise<void>; release(): void };
+  /** Lets every waiting call go on: a test that ends must not leave the bot host waiting for the Hub. */
+  releaseHolds(): void;
+  /** Every frame sent to the host, in order. */
+  frames: BotFrameRecord[];
+  /** Every body the Hub answered a bot request with, as text. */
+  sent: string[];
+  /** The folder of this member's workspace on the Hub's machine. */
+  workspaceDir(name: string): string;
+}
+
+interface BotSurface extends FakeHubBot {
+  handle(
+    request: IncomingMessage,
+    response: ServerResponse,
+    url: URL,
+  ): Promise<void>;
+  /** The member a credential stands for: an access token the Hub gave, or a delegation it minted. */
+  memberOfAuthorization(authorization: string | undefined): string | undefined;
+  isDenied(member: string, tool: string): boolean;
+  waitHold(tool: string): Promise<void>;
+}
+
+const BOT_UUID =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const BOT_SHA256 = /^[a-f0-9]{64}$/;
+const BOT_SEMVER =
+  /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
+
+/** PROTOCOL_CODES and CALL_ERROR_CATEGORY_BY_CODE of the Hub's generated protocol, for the codes the bot routes use. */
+const BOT_CODES: Record<
+  string,
+  { category: string; when: string; fix: string }
+> = {
+  BOT_DISABLED: {
+    category: '暂时不可用',
+    when: '机器人尚未配置模型，或管理员尚未为当前成员启用机器人',
+    fix: '请联系管理员在控制台「Bot 管理」页配置模型并为当前成员启用后重试',
+  },
+  BOT_UNAUTHENTICATED: {
+    category: '无权限',
+    when: '机器人接口缺少有效的访问凭据',
+    fix: '携带有效的访问凭据重新请求',
+  },
+  BOT_NOT_FOUND: {
+    category: '不存在',
+    when: '机器人接口请求的目标对象不存在',
+    fix: '核对目标标识后重试',
+  },
+  BOT_VERSION_INVALID: {
+    category: '参数无效',
+    when: '请求头 Bot-Client-Version 不是有效的 SemVer 2.0.0 版本号',
+    fix: '在请求头中提供符合 major.minor.patch 格式的客户端版本号后重试',
+  },
+  BOT_VERSION_MISMATCH: {
+    category: '参数无效',
+    when: '客户端主次版本号与当前机器人协议版本不兼容',
+    fix: '将客户端更新到与当前 Hub 兼容的版本后重试',
+  },
+  BOT_UPSTREAM_UNAVAILABLE: {
+    category: '暂时不可用',
+    when: '机器人后端服务当前不可用',
+    fix: '请管理员检查机器人宿主进程与模型服务配置后稍后重试',
+  },
+  BOT_CONFLICT: {
+    category: '已被占用',
+    when: '机器人请求与现有记录状态冲突',
+    fix: '核对当前记录状态后使用一致的请求重试',
+  },
+  BOT_BUSY: {
+    category: '暂时不可用',
+    when: '当前机器人会话排队消息已满',
+    fix: '等待排队中的消息处理完成后再发送',
+  },
+  BOT_INVALID_REQUEST: {
+    category: '参数无效',
+    when: '机器人请求内容不符合接口格式与大小约束',
+    fix: '按接口要求修正请求参数与内容长度后重试',
+  },
+  BOT_MODEL_QUOTA_EXHAUSTED: {
+    category: '暂时不可用',
+    when: '机器人所配置的模型服务额度已用尽或达到计费限额',
+    fix: '请联系 Hub 管理员在「Bot 管理」页检查额度、充值或更换可用模型配置；恢复后可从原会话断点继续',
+  },
+  BOT_MODEL_AUTH_FAILED: {
+    category: '暂时不可用',
+    when: '机器人所配置的模型服务密钥或认证凭据被拒绝',
+    fix: '请联系 Hub 管理员在「Bot 管理」页更新有效的模型密钥并测试连接；恢复后可从原会话断点继续',
+  },
+};
+
+/** botError of hub/server/access-auth.ts: the code and the sentence formatCallError makes of a fact and a next action. */
+function botError(code: string, fact?: string, nextAction?: string) {
+  const entry = BOT_CODES[code]!;
+  const sentence = (text: string): string =>
+    text.trim().replace(/[。.!！?？]+$/u, '') + '。';
+  return {
+    code,
+    message:
+      entry.category +
+      '：' +
+      sentence(fact ?? entry.when) +
+      sentence(nextAction ?? entry.fix),
+  };
+}
+
+const botDisabledBody = () =>
+  botError(
+    'BOT_DISABLED',
+    '机器人尚未启用',
+    '请管理员在控制台「Bot 管理」页配置模型并启用当前成员后重试',
+  );
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === 'object' && !Array.isArray(value);
+
+/** ChatOperationV2 of contracts/src/bot.ts: the operation as the Hub accepts it, or undefined. */
+function parseChatOperation(
+  input: unknown,
+): Record<string, unknown> | undefined {
+  if (!isRecord(input)) return undefined;
+  const keys = Object.keys(input);
+  const shape = (allowed: string[], required: string[]) =>
+    keys.every((key) => allowed.includes(key)) &&
+    required.every((key) => input[key] !== undefined);
+  const uuid = (value: unknown) =>
+    typeof value === 'string' && BOT_UUID.test(value);
+  const text = (value: unknown, max: number, min = 0) =>
+    typeof value === 'string' && value.length >= min && value.length <= max;
+  const mode = (value: unknown) => value === 'auto' || value === 'manual';
+  const integer = (value: unknown, min: number, max: number) =>
+    typeof value === 'number' &&
+    Number.isInteger(value) &&
+    value >= min &&
+    value <= max;
+  const file = (value: unknown) =>
+    isRecord(value) &&
+    Object.keys(value).every((key) =>
+      ['sha256', 'size', 'name'].includes(key),
+    ) &&
+    typeof value.sha256 === 'string' &&
+    BOT_SHA256.test(value.sha256) &&
+    integer(value.size, 0, 100 * 1024 * 1024) &&
+    typeof value.name === 'string' &&
+    value.name.length >= 1 &&
+    value.name.length <= 255 &&
+    /^[^/\\\p{Cc}]+$/u.test(value.name) &&
+    value.name !== '.' &&
+    value.name !== '..';
+  const optional = (name: string, check: (value: unknown) => boolean) =>
+    input[name] === undefined || check(input[name]);
+  switch (input.action) {
+    case 'discover':
+      return shape(['action'], ['action']) ? input : undefined;
+    case 'list_conversations':
+      return shape(
+        ['action', 'query', 'mindmap', 'cursor', 'limit'],
+        ['action'],
+      ) &&
+        optional('query', (v) => text(v, 256)) &&
+        optional('mindmap', (v) => text(v, 256)) &&
+        optional('cursor', (v) => text(v, 512)) &&
+        optional('limit', (v) => integer(v, 1, 100))
+        ? input
+        : undefined;
+    case 'history':
+      return shape(
+        ['action', 'conversation', 'after', 'subscribe'],
+        ['action', 'conversation', 'after'],
+      ) &&
+        uuid(input.conversation) &&
+        integer(input.after, 0, Number.MAX_SAFE_INTEGER) &&
+        optional('subscribe', (v) => typeof v === 'boolean')
+        ? input
+        : undefined;
+    case 'send':
+      return shape(
+        [
+          'action',
+          'conversation',
+          'request',
+          'replyTo',
+          'text',
+          'files',
+          'mode',
+        ],
+        ['action', 'conversation', 'request', 'text'],
+      ) &&
+        uuid(input.conversation) &&
+        uuid(input.request) &&
+        optional('replyTo', uuid) &&
+        text(input.text, 16000) &&
+        optional(
+          'files',
+          (v) => Array.isArray(v) && v.length <= 8 && v.every(file),
+        ) &&
+        optional('mode', mode)
+        ? input
+        : undefined;
+    case 'new':
+      return shape(['action', 'request', 'mode'], ['action', 'request']) &&
+        uuid(input.request) &&
+        optional('mode', mode)
+        ? input
+        : undefined;
+    case 'stop':
+      return shape(
+        ['action', 'conversation', 'request'],
+        ['action', 'conversation', 'request'],
+      ) &&
+        uuid(input.conversation) &&
+        uuid(input.request)
+        ? input
+        : undefined;
+    case 'set_mode':
+      return shape(
+        ['action', 'conversation', 'mode'],
+        ['action', 'conversation', 'mode'],
+      ) &&
+        uuid(input.conversation) &&
+        mode(input.mode)
+        ? input
+        : undefined;
+    case 'decide':
+      return shape(
+        ['action', 'conversation', 'interactionId', 'decision', 'answers'],
+        ['action', 'conversation', 'interactionId', 'decision'],
+      ) &&
+        uuid(input.conversation) &&
+        text(input.interactionId, 128, 1) &&
+        ['allow_once', 'allow_session', 'deny', 'answer'].includes(
+          String(input.decision),
+        ) &&
+        optional(
+          'answers',
+          (v) =>
+            isRecord(v) &&
+            Object.entries(v).every(
+              ([key, value]) =>
+                key.length > 0 &&
+                (typeof value === 'string' ||
+                  (Array.isArray(value) &&
+                    value.every((item) => typeof item === 'string'))),
+            ),
+        )
+        ? input
+        : undefined;
+    case 'queue_status':
+      return shape(['action', 'conversation'], ['action']) &&
+        optional('conversation', uuid)
+        ? input
+        : undefined;
+    default:
+      return undefined;
+  }
+}
+
+/** mapHostError of hub/server/personal-bot.ts: what a member is told of an error the bot host answered. */
+function mapHostError(status: number, body: unknown) {
+  const rawCode =
+    isRecord(body) && typeof body.code === 'string' ? body.code : '';
+  const mapped = (
+    code: string,
+    httpStatus: number,
+    fact?: string,
+    nextAction?: string,
+  ) => ({ status: httpStatus, ...botError(code, fact, nextAction) });
+  if ((status === 409 || status === 400) && rawCode === 'version_mismatch')
+    return mapped('BOT_VERSION_MISMATCH', 400);
+  if (status === 409)
+    return mapped('BOT_CONFLICT', 409, '机器人当前正忙或状态冲突');
+  if (status === 400 && rawCode === 'invalid_version')
+    return mapped('BOT_VERSION_INVALID', 400);
+  if (status === 400)
+    return mapped('BOT_INVALID_REQUEST', 400, '机器人请求无效');
+  if (status === 404)
+    return mapped('BOT_NOT_FOUND', 404, '会话不存在或已不可用');
+  if (status === 429 && rawCode === 'bot_busy')
+    return mapped('BOT_BUSY', 429, '当前机器人会话排队消息已满');
+  if (status === 503 && rawCode === 'bot_not_enabled')
+    return mapped('BOT_DISABLED', 503, '机器人尚未配置启用');
+  if (status === 413)
+    return mapped('BOT_INVALID_REQUEST', 413, '机器人请求体超过允许大小上限');
+  if (
+    status === 422 &&
+    (rawCode === 'attachment_integrity_failed' || rawCode === 'invalid_request')
+  )
+    return mapped(
+      'BOT_INVALID_REQUEST',
+      422,
+      '机器人私聊附件完整性校验未通过',
+      '请重新上传附件后重试',
+    );
+  if (rawCode === 'model_quota_exhausted')
+    return mapped(
+      'BOT_MODEL_QUOTA_EXHAUSTED',
+      503,
+      '机器人上游模型配额已耗尽，待配额恢复后继续',
+      '请联系管理员检查模型配额并在恢复后继续排队消息',
+    );
+  if (rawCode === 'model_auth_failed')
+    return mapped(
+      'BOT_MODEL_AUTH_FAILED',
+      502,
+      '机器人上游模型凭证验证失败，对话已暂停',
+      '请联系管理员在控制台 Bot 管理页更新密钥后重试',
+    );
+  const upstream: Record<string, { fact: string; nextAction?: string }> = {
+    model_not_found: {
+      fact: '机器人配置的模型不可用',
+      nextAction: '请联系管理员检查配置后重试',
+    },
+    model_output_blocked: {
+      fact: '机器人回复未能通过内容限制',
+      nextAction: '请调整内容后重试',
+    },
+    model_empty_reply: {
+      fact: '机器人未生成有效回复',
+      nextAction: '请稍后重试',
+    },
+    model_unreachable: {
+      fact: '机器人上游模型服务当前不可达',
+      nextAction: '请稍后重试',
+    },
+  };
+  const found = upstream[rawCode];
+  return mapped(
+    'BOT_UPSTREAM_UNAVAILABLE',
+    status === 502 || status === 503 ? status : 502,
+    found?.fact,
+    found?.nextAction,
+  );
+}
+
+function createBotSurface(
+  t: TestContext,
+  hub: FakeHub,
+  options: FakeHubBotOptions,
+): BotSurface {
+  const hostDir = join(options.dataDir, 'bot-runtime');
+  const ownerHash = (id: string) =>
+    createHash('sha256').update(id).digest('hex');
+  const memberId = (name: string) =>
+    'usr_' +
+    createHash('sha256')
+      .update('story-member:' + name)
+      .digest('hex')
+      .slice(0, 26);
+  const names = new Map<string, string>();
+  const tokenMember = new Map<string, string>();
+  const enablement = new Map<string, boolean>();
+  const refusals = new Map<string, Set<string>>();
+  const holds = new Map<
+    string,
+    { reached: () => void; released: Promise<void> }
+  >();
+  const decisions = new Map<string, string>();
+  const delegationSecret = randomBytes(32);
+  let scope: 'all' | 'selected' = options.scope ?? 'all';
+  let concurrencyLimit = options.concurrencyLimit ?? 4;
+  let profile: BotModelProfile | null = options.model ?? null;
+  let configVersion = profile ? 1 : 0;
+  const frames: BotFrameRecord[] = [];
+  const sent: string[] = [];
+  const releases: (() => void)[] = [];
+  cleanup(t, () => {
+    for (const release of releases) release();
+  });
+
+  const idOf = (name: string): string => {
+    const id = memberId(name);
+    names.set(id, name);
+    return id;
+  };
+  const filesDirOfId = (id: string) => join(hostDir, 'files', ownerHash(id));
+  const workspaceDirOfId = (id: string) =>
+    join(hostDir, 'workspaces', ownerHash(id));
+
+  const sign = (payload: string) =>
+    createHmac('sha256', delegationSecret).update(payload).digest('hex');
+  const delegationFor = (name: string): string => {
+    const payload = Buffer.from(
+      JSON.stringify({
+        sub: idOf(name),
+        exp: Date.now() + 15 * 60 * 1000,
+        jti: randomBytes(12).toString('base64url'),
+      }),
+      'utf8',
+    ).toString('base64url');
+    return 'cbd_' + payload + '.' + sign(payload);
+  };
+  /** verify() of hub/server/bot-delegation.ts */
+  const delegatedMember = (
+    authorization: string | undefined,
+  ): string | undefined => {
+    const raw = /^Bearer (cbd_.+)$/.exec(authorization ?? '')?.[1];
+    if (!raw) return undefined;
+    const rest = raw.slice('cbd_'.length);
+    const dot = rest.indexOf('.');
+    if (dot <= 0 || rest.length - dot - 1 !== 64) return undefined;
+    const payload = rest.slice(0, dot);
+    const supplied = Buffer.from(rest.slice(dot + 1), 'hex');
+    const expected = Buffer.from(sign(payload), 'hex');
+    if (
+      supplied.length !== expected.length ||
+      !timingSafeEqual(supplied, expected)
+    )
+      return undefined;
+    try {
+      const parsed = JSON.parse(
+        Buffer.from(payload, 'base64url').toString('utf8'),
+      ) as {
+        sub?: unknown;
+        exp?: unknown;
+      };
+      if (typeof parsed.sub !== 'string' || !names.has(parsed.sub))
+        return undefined;
+      if (typeof parsed.exp !== 'number' || parsed.exp <= Date.now())
+        return undefined;
+      return parsed.sub;
+    } catch {
+      return undefined;
+    }
+  };
+  const memberOfAuthorization = (authorization: string | undefined) => {
+    const bearer = /^Bearer (.+)$/.exec(authorization ?? '')?.[1];
+    if (
+      bearer !== undefined &&
+      hub.tokens.has(bearer) &&
+      tokenMember.has(bearer)
+    )
+      return tokenMember.get(bearer);
+    return delegatedMember(authorization);
+  };
+  const isEnabled = (id: string): boolean => {
+    const explicit = enablement.get(id);
+    return scope === 'all' ? explicit !== false : explicit === true;
+  };
+
+  /** callBot of hub/server/personal-bot.ts: one frame to the host over its socket. */
+  const callHost = (frame: unknown) =>
+    new Promise<{ status: number; body: unknown; socketAbsent?: boolean }>(
+      (resolve) => {
+        const bytes = Buffer.from(JSON.stringify(frame));
+        const unavailable = (socketAbsent: boolean) =>
+          resolve({
+            status: 503,
+            body: botError(
+              'BOT_UPSTREAM_UNAVAILABLE',
+              '机器人宿主暂不可用',
+              '请管理员检查宿主进程后稍后重试',
+            ),
+            socketAbsent,
+          });
+        const req = httpRequest(
+          {
+            socketPath: join(hostDir, 'host.sock'),
+            path: '/chat',
+            method: 'POST',
+            signal: AbortSignal.timeout(20000),
+            headers: {
+              'content-type': 'application/json',
+              'content-length': bytes.length,
+            },
+          },
+          (res) => {
+            const chunks: Buffer[] = [];
+            res.on('error', () => unavailable(false));
+            res.on('data', (chunk: Buffer) => chunks.push(chunk));
+            res.on('end', () => {
+              try {
+                resolve({
+                  status: res.statusCode ?? 503,
+                  body: JSON.parse(Buffer.concat(chunks).toString('utf8')),
+                });
+              } catch {
+                unavailable(false);
+              }
+            });
+          },
+        );
+        req.on('error', (error) =>
+          unavailable((error as NodeJS.ErrnoException).code === 'ENOENT'),
+        );
+        req.end(bytes);
+      },
+    );
+
+  const configFrame = () => (profile ? { ...profile } : null);
+  const tellHost = async () => {
+    const result = await callHost(
+      profile
+        ? {
+            owner: '_hub',
+            op: { action: 'configure' },
+            config: configFrame(),
+            configVersion,
+          }
+        : { owner: '_hub', op: { action: 'disable' }, configVersion },
+    );
+    if (result.status !== 200)
+      throw new Error(
+        'the bot host did not take the configuration: ' +
+          JSON.stringify(result.body),
+      );
+  };
+
+  const readBytes = async (
+    request: IncomingMessage,
+    limit: number,
+  ): Promise<Buffer | 'too_large'> => {
+    const chunks: Buffer[] = [];
+    let size = 0;
+    for await (const chunk of request) {
+      size += (chunk as Buffer).length;
+      if (size > limit) {
+        request.resume();
+        return 'too_large';
+      }
+      chunks.push(chunk as Buffer);
+    }
+    return Buffer.concat(chunks);
+  };
+
+  /** verifiedBotFile: the member's own file, with the size and digest it was announced with. */
+  const verifiedFile = async (id: string, sha: string, size?: number) => {
+    if (!BOT_SHA256.test(sha)) return undefined;
+    try {
+      const path = join(filesDirOfId(id), sha);
+      const info = await lstat(path);
+      if (!info.isFile() || (size !== undefined && info.size !== size))
+        return undefined;
+      if (Date.now() - info.mtimeMs >= 30 * 24 * 60 * 60 * 1000)
+        return undefined;
+      const bytes = await readFile(path);
+      return createHash('sha256').update(bytes).digest('hex') === sha
+        ? bytes
+        : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+
+  const reply = (
+    response: ServerResponse,
+    status: number,
+    value: unknown,
+    headers: Record<string, string> = {},
+  ) => {
+    if (response.headersSent || response.writableEnded || response.destroyed)
+      return;
+    const text = JSON.stringify(value);
+    sent.push(text);
+    response
+      .writeHead(status, { 'content-type': 'application/json', ...headers })
+      .end(text);
+  };
+
+  /** requireDirectAccessBearer and the enabled check of handleBot and handleBotFile. */
+  const authenticate = (
+    request: IncomingMessage,
+    response: ServerResponse,
+  ): string | undefined => {
+    const member = memberOfAuthorization(request.headers.authorization);
+    if (!member) {
+      request.resume();
+      reply(response, 401, botError('BOT_UNAUTHENTICATED'), {
+        'www-authenticate': 'Bearer',
+      });
+      return undefined;
+    }
+    if (!isEnabled(member)) {
+      request.resume();
+      reply(response, 503, botDisabledBody());
+      return undefined;
+    }
+    return member;
+  };
+
+  async function chat(request: IncomingMessage, response: ServerResponse) {
+    if (request.method !== 'POST') {
+      request.resume();
+      return reply(
+        response,
+        405,
+        botError(
+          'BOT_INVALID_REQUEST',
+          '此地址只接受 POST',
+          '请改用 POST 方法重新请求',
+        ),
+        { allow: 'POST' },
+      );
+    }
+    const member = authenticate(request, response);
+    if (!member) return;
+    if (
+      !/^application\/json\s*(?:;|$)/i.test(
+        request.headers['content-type'] ?? '',
+      )
+    ) {
+      request.resume();
+      return reply(
+        response,
+        415,
+        botError(
+          'BOT_INVALID_REQUEST',
+          '需要 JSON',
+          '请将 Content-Type 设为 application/json 后重试',
+        ),
+      );
+    }
+    const bytes = await readBytes(request, 72 * 1024);
+    if (bytes === 'too_large')
+      return reply(
+        response,
+        413,
+        botError(
+          'BOT_INVALID_REQUEST',
+          '请求体超过 72 KiB 大小上限',
+          '请精简请求内容至 72 KiB 以内后重试',
+        ),
+      );
+    let input: unknown;
+    try {
+      input = JSON.parse(bytes.toString('utf8'));
+    } catch {
+      return reply(
+        response,
+        400,
+        botError(
+          'BOT_INVALID_REQUEST',
+          '请求格式错误',
+          '请发送合法的 JSON 请求体后重试',
+        ),
+      );
+    }
+    const op = parseChatOperation(input);
+    if (!op)
+      return reply(
+        response,
+        400,
+        botError(
+          'BOT_INVALID_REQUEST',
+          '请求字段无效',
+          '请核对操作类型与必填字段后重试',
+        ),
+      );
+    const version = request.headers['bot-client-version'];
+    if (typeof version !== 'string' || !BOT_SEMVER.test(version))
+      return reply(response, 400, botError('BOT_VERSION_INVALID'));
+    if (!profile && op.action !== 'discover')
+      return reply(response, 503, botDisabledBody());
+    const files = (op.files ?? []) as {
+      sha256: string;
+      size: number;
+      name: string;
+    }[];
+    if (op.action === 'send') {
+      let usable = String(op.text).trim() !== '' || files.length > 0;
+      for (const file of files)
+        if (usable && !(await verifiedFile(member, file.sha256, file.size)))
+          usable = false;
+      if (!usable)
+        return reply(
+          response,
+          400,
+          botError(
+            'BOT_INVALID_REQUEST',
+            '消息或附件不可用',
+            '请提供非空消息文本或重新上传有效附件后重试',
+          ),
+        );
+      for (const file of files) {
+        const inbox = join(workspaceDirOfId(member), 'inbox');
+        await mkdir(inbox, { recursive: true, mode: 0o700 });
+        const safe =
+          file.name.replace(/[^\p{L}\p{N}._-]/gu, '_').slice(0, 120) || 'file';
+        await link(
+          join(filesDirOfId(member), file.sha256),
+          join(inbox, file.sha256.slice(0, 16) + '_' + safe),
+        ).catch(() => undefined);
+      }
+    }
+    if (op.action === 'decide') {
+      const key = [member, op.conversation, op.interactionId].join('|');
+      const wanted = JSON.stringify([op.decision, op.answers ?? null]);
+      const prior = decisions.get(key);
+      if (prior !== undefined && prior !== wanted)
+        return reply(
+          response,
+          409,
+          botError(
+            'BOT_CONFLICT',
+            '该交互请求已有不同的决定记录',
+            '不能对同一个等待决定提交不同的结果',
+          ),
+        );
+      decisions.set(key, wanted);
+    }
+    await mkdir(workspaceDirOfId(member), { recursive: true, mode: 0o700 });
+    const frame = {
+      owner: member,
+      op,
+      version,
+      config: configFrame(),
+      configVersion,
+      workspace: workspaceDirOfId(member),
+      limits: { concurrencyLimit },
+      mcpDelegation: { token: delegationFor(names.get(member) ?? member) },
+    };
+    frames.push({ member, frame });
+    const result = await callHost(frame);
+    if (result.status >= 400) {
+      const mapped = mapHostError(result.status, result.body);
+      return reply(response, mapped.status, {
+        code: mapped.code,
+        message: mapped.message,
+      });
+    }
+    let body = result.body;
+    if (
+      op.action === 'discover' &&
+      result.status === 200 &&
+      profile &&
+      isRecord(body)
+    )
+      body = {
+        ...body,
+        name: profile.name,
+        capabilities: [
+          'sessions',
+          'member_secrets',
+          'mode_switch',
+          'decide',
+          'queue_status',
+        ],
+        concurrency_limit: concurrencyLimit,
+      };
+    const serialized = JSON.stringify(body);
+    if (
+      (profile && serialized.includes(profile.key)) ||
+      serialized.includes('cbd_')
+    )
+      return reply(
+        response,
+        502,
+        botError(
+          'BOT_UPSTREAM_UNAVAILABLE',
+          '机器人响应异常',
+          '请管理员检查机器人模型配置后稍后重试',
+        ),
+      );
+    return reply(response, result.status, body);
+  }
+
+  async function filesRoute(
+    request: IncomingMessage,
+    response: ServerResponse,
+    sha: string,
+  ) {
+    const member = authenticate(request, response);
+    if (!member) return;
+    if (!BOT_SHA256.test(sha)) {
+      request.resume();
+      return reply(
+        response,
+        404,
+        botError(
+          'BOT_NOT_FOUND',
+          '文件摘要不存在或格式无效',
+          '请提供有效的 64 位小写十六进制 SHA-256 文件摘要',
+        ),
+      );
+    }
+    if (request.method === 'GET') {
+      request.resume();
+      const bytes = await verifiedFile(member, sha);
+      if (!bytes)
+        return reply(
+          response,
+          404,
+          botError(
+            'BOT_NOT_FOUND',
+            '文件不存在或校验失败',
+            '请核对文件摘要，若已过期请重新上传',
+          ),
+        );
+      response.writeHead(200, {
+        'content-type': 'application/octet-stream',
+        'content-length': bytes.length,
+        'content-disposition': 'attachment',
+        etag: '"' + sha + '"',
+      });
+      response.end(bytes);
+      return;
+    }
+    if (request.method !== 'PUT') {
+      request.resume();
+      return reply(
+        response,
+        405,
+        botError(
+          'BOT_INVALID_REQUEST',
+          '只允许 GET 或 PUT',
+          '请改用 GET 下载或 PUT 上传文件',
+        ),
+        { allow: 'GET, PUT' },
+      );
+    }
+    const length = request.headers['content-length'];
+    if (typeof length !== 'string' || !/^\d+$/.test(length)) {
+      request.resume();
+      return reply(
+        response,
+        400,
+        botError(
+          'BOT_INVALID_REQUEST',
+          '需要有效的文件长度',
+          '请在请求头中提供非负整数 Content-Length 后重试',
+        ),
+      );
+    }
+    const bytes = await readBytes(request, 100 * 1024 * 1024);
+    if (
+      bytes === 'too_large' ||
+      bytes.length !== Number(length) ||
+      createHash('sha256').update(bytes).digest('hex') !== sha
+    )
+      return reply(
+        response,
+        422,
+        botError(
+          'BOT_INVALID_REQUEST',
+          '文件摘要或长度不一致',
+          '请重新计算 SHA-256 与文件长度并完整上传',
+        ),
+      );
+    await mkdir(filesDirOfId(member), { recursive: true, mode: 0o700 });
+    await writeFile(join(filesDirOfId(member), sha), bytes, { mode: 0o600 });
+    return reply(response, 200, { sha256: sha, size: bytes.length });
+  }
+
+  return {
+    dataDir: options.dataDir,
+    hostDir,
+    memberId: idOf,
+    signIn(name, label = randomUUID().slice(0, 8)) {
+      const id = idOf(name);
+      const token =
+        'bot-token-' + name + '-' + label + '-' + randomUUID().slice(0, 8);
+      hub.tokens.set(token, 'synthetic-client');
+      tokenMember.set(token, id);
+      return token;
+    },
+    revokeToken(token) {
+      hub.tokens.delete(token);
+      tokenMember.delete(token);
+    },
+    setEnabled: (name, enabled) => void enablement.set(idOf(name), enabled),
+    setScope: (next) => void (scope = next),
+    setConcurrencyLimit: (limit) => void (concurrencyLimit = limit),
+    async setModel(next) {
+      profile = next;
+      configVersion++;
+      await tellHost();
+    },
+    syncHost: tellHost,
+    deny(name, tool) {
+      const id = idOf(name);
+      refusals.set(id, (refusals.get(id) ?? new Set()).add(tool));
+    },
+    hold(tool) {
+      let reached!: () => void;
+      let release!: () => void;
+      const reachedPromise = new Promise<void>(
+        (resolve) => (reached = resolve),
+      );
+      const released = new Promise<void>((resolve) => (release = resolve));
+      releases.push(release);
+      holds.set(tool, { reached, released });
+      return { reached: reachedPromise, release };
+    },
+    releaseHolds() {
+      for (const release of releases) release();
+    },
+    frames,
+    sent,
+    workspaceDir: (name) => workspaceDirOfId(idOf(name)),
+    async handle(request, response, url) {
+      if (url.pathname === '/api/bot/v1') return chat(request, response);
+      if (url.pathname.startsWith('/api/bot/v1/files/'))
+        return filesRoute(
+          request,
+          response,
+          decodeURIComponent(url.pathname.slice('/api/bot/v1/files/'.length)),
+        );
+      request.resume();
+      response.writeHead(404).end();
+    },
+    memberOfAuthorization,
+    isDenied: (member, tool) => refusals.get(member)?.has(tool) === true,
+    async waitHold(tool) {
+      const held = holds.get(tool);
+      if (!held) return;
+      holds.delete(tool);
+      held.reached();
+      await held.released;
+    },
+  };
 }
