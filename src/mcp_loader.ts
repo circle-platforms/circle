@@ -1,4 +1,3 @@
-import type { ProcessConfinement } from './confinement.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
@@ -81,6 +80,7 @@ import {
   clearPluginLoginTokens,
 } from './mcp_auth.js';
 import { openInBrowser } from './open_url.js';
+import type { ProcessConfinement } from './confinement.js';
 import {
   deviceEndpoint,
   deviceSignInWaiting,

@@ -1,10 +1,10 @@
+import { join } from 'node:path';
 import {
   commandAnswer,
   jobLine,
   type JobOwner,
   type JobRegistry,
 } from './jobs.js';
-import { join } from 'node:path';
 import type { ProcessConfinement } from './confinement.js';
 import {
   prepareRun,
