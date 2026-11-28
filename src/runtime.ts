@@ -329,6 +329,12 @@ export interface RuntimeOptions {
    * did.
    */
   confinement?: ProcessConfinement;
+  /**
+   * The bearer token an MCP server reached by URL is sent with each request, when it is one whose credential is renewed
+   * while the runtime lives (McpServices.bearer). The bot host gives the Hub's tools the credential the Hub renews for a
+   * turn that outlasts it.
+   */
+  mcpBearer?: (server: string) => string | undefined;
   settings: CircleSettings;
   run?: RunOptions;
   session?: string;
@@ -1016,6 +1022,7 @@ export class AgentRuntime {
       : undefined;
     this.mcp = new McpManager(options.workspace, undefined, undefined, {
       ...(options.confinement ? { confinement: options.confinement } : {}),
+      ...(options.mcpBearer ? { bearer: options.mcpBearer } : {}),
       secrets: () => loadSecrets(this.options.home),
       sessionId: () => this.session.id,
       // A server that asks for a sign-in gets one in the browser; what it gives is kept in this home
