@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, statSync } from 'node:fs';
+import { readFileSync, statSync, writeFileSync } from 'node:fs';
 import { foreignActivityScan } from '../src/foreign_activity.js';
 import {
   applyForeignActivityCheckpointGate,
@@ -317,4 +317,58 @@ test('11-5: a device the model only says is reachable stays to be reached, and a
   assert.deepEqual(pendingOnboardingDevices(kept, ['device-a', 'device-b']), [
     'device-b',
   ]);
+});
+
+test('11-5: an unconfirmed word in a record that was damaged or written by hand is read as far as it is sound, and never as a step done', (t) => {
+  const home = scratch(t);
+  const endpoint = '192.0.2.72:22';
+  recordOnboardingStepClaim(endpoint, 'gateway_install', { home, reason: 'r' });
+  const path = onboardingCheckpointPath(endpoint, home);
+  const good = JSON.parse(readFileSync(path, 'utf8')) as Record<string, any>;
+  writeFileSync(
+    path,
+    JSON.stringify({
+      ...good,
+      unconfirmed_steps: {
+        gateway_install: {
+          said_at: 'now',
+          reason: 7,
+          rules_identity: { sha256: 'not-hex' },
+        },
+        register_acquire: 'yes',
+        done: { said_at: 1, reason: 'x' },
+        unknown_step: { said_at: 1, reason: 'x' },
+      },
+      last_precheck: { bed_id: 'b', layer: 'l', ready: 'yes', at: 1 },
+      device_states: {
+        'device-a': {
+          status: 'pending',
+          updated_at: 1,
+          unconfirmed: { said: 'reachable', reason: 'r', at: 'x', target: 5 },
+        },
+        'device-b': {
+          status: 'pending',
+          updated_at: 1,
+          unconfirmed: { said: 'fine' },
+        },
+      },
+    }),
+  );
+  const loaded = loadOnboardingCheckpoint(endpoint, home)!;
+  assert.deepEqual(Object.keys(loaded.unconfirmed_steps ?? {}), [
+    'gateway_install',
+  ]);
+  assert.equal(loaded.unconfirmed_steps?.gateway_install?.reason, '');
+  assert.equal(
+    loaded.unconfirmed_steps?.gateway_install?.rules_identity,
+    undefined,
+  );
+  assert.equal(loaded.last_precheck, undefined);
+  assert.equal(
+    loaded.device_states['device-a']?.unconfirmed?.said,
+    'reachable',
+  );
+  assert.equal(loaded.device_states['device-a']?.unconfirmed?.at, 0);
+  assert.equal(loaded.device_states['device-b']?.unconfirmed, undefined);
+  assert.deepEqual(loaded.completed_steps, []);
 });

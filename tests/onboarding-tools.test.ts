@@ -18,6 +18,7 @@ import {
 import {
   consoleForEndpoint,
   onboardingTools,
+  parseConsoleList,
   runOnboardingPrecheck,
 } from '../src/onboarding_tools.js';
 import { saveSecret } from '../src/secrets.js';
@@ -2882,4 +2883,37 @@ test("env_precheck: what it answered for a jump host is Circle's record of it, a
   const done = await step();
   assert.equal(done.recorded.status, '已确认');
   assert.deepEqual(done.contract.completed_steps, ['precheck']);
+});
+
+test("the terminals a conversation lists are read as the manager words them: ready ones, not those still connecting or ended, and not the person's own tabs", () => {
+  const listed = parseConsoleList(
+    [
+      '### Terminals',
+      '- t1 · jump-host · ssh 127.0.0.1:22 · quiet 3s',
+      '- t2 · router-a · ssh 192.0.2.11:22 · output',
+      '- t3 · router-b · ssh 192.0.2.12:22 · held by the user (attach)',
+      '- t4 · router-c · telnet 192.0.2.13:23 · connecting',
+      '- t5 · router-d · ssh 192.0.2.14:22 · closed: the device hung up',
+      '- t6 · router-e · ssh 192.0.2.15:22 · error: no route',
+      '- local:abc · terminal 1 · local /bin/zsh · quiet 1s',
+      '### Profiles',
+      '- jump-host (ssh 127.0.0.1:22)',
+    ].join('\n'),
+  );
+  assert.deepEqual(
+    listed.map((one) => [one.id, one.target, one.ready]),
+    [
+      ['t1', '127.0.0.1:22', true],
+      ['t2', '192.0.2.11:22', true],
+      ['t3', '192.0.2.12:22', true],
+      ['t4', '192.0.2.13:23', false],
+      ['t5', '192.0.2.14:22', false],
+      ['t6', '192.0.2.15:22', false],
+    ],
+  );
+  assert.deepEqual(
+    parseConsoleList('### Terminals\n- none\n### Profiles\n- none'),
+    [],
+  );
+  assert.deepEqual(parseConsoleList('nothing of the kind'), []);
 });
