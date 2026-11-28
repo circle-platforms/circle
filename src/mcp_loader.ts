@@ -3803,7 +3803,10 @@ export class McpManager {
     this.configured = new Map(connections.map((item) => [item.name, item]));
     for (const gone of earlier.values())
       if (gone.signInOf === name && !this.configured.has(gone.name))
-        await this.reloadEntry(gone.name, entries, options);
+        await this.leave(
+          gone.name,
+          skipped.find((item) => item.name === gone.name),
+        );
     const marked = this.reauthServers.get(name);
     const clearMarkedScope = () => {
       if (!marked) return;
@@ -3904,13 +3907,22 @@ export class McpManager {
     }
     // Not to be connected (removed, turned off, or not valid): what it had goes, and the status says why
     clearMarkedScope();
+    await this.leave(
+      name,
+      skipped.find((item) => item.name === name),
+    );
+  }
+  /**
+   * A server that is not to be connected: its connection and its tools go, and its status is the reason it is not
+   * (`state`), or none when it is no longer configured at all.
+   */
+  private async leave(name: string, state?: McpStatus): Promise<void> {
     const before = this.status.find((item) => item.name === name);
     const own = new Set(before?.tools ?? []);
     const replaced = this.servers.filter((item) => item.name === name);
     this.servers = this.servers.filter((item) => item.name !== name);
     this.tools = this.tools.filter((tool) => !own.has(tool.name));
     for (const tool of own) this.hinted.delete(tool);
-    const state = skipped.find((item) => item.name === name);
     this.status = [
       ...this.status.filter((item) => item.name !== name),
       ...(state ? [state] : []),
@@ -3936,6 +3948,11 @@ export class McpManager {
       lifetime,
     );
     if (lifetime.aborted) {
+      if (outcome.server) await McpManager.disconnect([outcome.server]);
+      return;
+    }
+    // Taken out, or turned off, while it connected: nothing of it stays
+    if (!this.configured.has(connection.name)) {
       if (outcome.server) await McpManager.disconnect([outcome.server]);
       return;
     }

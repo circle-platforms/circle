@@ -616,3 +616,42 @@ test("a server that signs in as one that sends an Authorization header is sent t
     'Bearer synthetic-direct-token-2',
   );
 });
+
+test('a server that is taken out while it connects does not come back when its connection is made', async (t) => {
+  const hub = await hubWithComponent(t);
+  const home = scratch(t);
+  signedInByPlugin(hub, home);
+  const made = manager(t, home);
+  await made.load({ Hub: entries(hub).Hub });
+  assert.ok(made.isConnected('Hub'));
+  // The Hub holds the component's first answer until the test lets it go
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  let reached!: () => void;
+  const arrived = new Promise<void>((resolve) => (reached = resolve));
+  hub.hold = (request) => {
+    if (!request.path.startsWith('/components/')) return undefined;
+    reached();
+    return held;
+  };
+  // Connecting the Hub brings the component in; the component's connection waits at the Hub
+  const connecting = made.reloadServer('Hub', entries(hub));
+  await arrived;
+  // The Hub stops listing it meanwhile: its entry goes
+  await made.reloadServer('Hub', { Hub: entries(hub).Hub });
+  assert.equal(
+    made.status.some((row) => row.name === 'Hub-bed-manager'),
+    false,
+  );
+  release();
+  await connecting;
+  assert.equal(made.isConnected('Hub-bed-manager'), false);
+  assert.equal(
+    made.status.some((row) => row.name === 'Hub-bed-manager'),
+    false,
+  );
+  assert.ok(
+    !made.tools.some((tool) => tool.name.startsWith('mcp__Hub-bed-manager__')),
+  );
+  assert.ok(made.isConnected('Hub'));
+});

@@ -61,6 +61,8 @@ export interface HubStub {
   expiresIn: number | undefined;
   /** Answers a tool call: by default its text names the tool and the endpoint. */
   answer?: (request: HubMcpRequest, bearer: string) => string;
+  /** Holds the answer to a request of an MCP endpoint until the promise it returns settles. */
+  hold?: (request: HubMcpRequest) => Promise<void> | undefined;
   /** Answers a request to this path with this HTTP status and Location instead of serving it (a redirect). */
   redirect?: (path: string) => { status: number; location: string } | undefined;
   /** The requests of the MCP endpoints with this Bearer token. */
@@ -351,6 +353,7 @@ export async function hubStub(
       response.writeHead(202).end();
       return;
     }
+    await stub.hold?.(request);
     const result =
       rpc.method === 'initialize'
         ? {
