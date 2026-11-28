@@ -414,7 +414,7 @@ export async function runEnvPrecheck(
             evidence: `跳板机本地检查缺少：${missing.join('、')}${claimed}`,
             next_action:
               missing.length === 1 && missing[0] === keyMissing
-                ? '用 terminal_connect 连一次这台跳板机，让他在主机密钥的卡片上选永久信任（trust for good）：只有本网络内的设备记得住，选 connect once 或在 auto 模式下都不会记下'
+                ? '用 terminal_connect 连一次这台跳板机，让他在主机密钥的卡片上选永久信任（trust for good）：只有本网络内的设备记得住；选 connect once，或者在 auto 模式下连，都不会记下'
                 : '在 Circle 使用 terminal_profile_save 与 /secrets 补齐跳板机地址、凭据名并完成主机指纹确认',
           };
         }
