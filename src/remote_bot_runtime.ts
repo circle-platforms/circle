@@ -10,7 +10,13 @@ import {
 } from 'node:fs/promises';
 import { basename, join, relative, resolve, sep } from 'node:path';
 import type { ApprovalDecision } from './harness.js';
-import { HUB_SERVER } from './hub_connection.js';
+import {
+  HUB_SERVER,
+  hubComponentEntry,
+  hubComponentName,
+  hubComponentsAt,
+  type HubComponent,
+} from './hub_connection.js';
 import { GatewayModel } from './model.js';
 import {
   MemberConfinement,
@@ -40,7 +46,11 @@ import { TerminalSessions } from './terminal/sessions.js';
 import { sshConnector } from './terminal/ssh.js';
 import { telnetConnector } from './terminal/telnet.js';
 import { terminalTools } from './terminal/tools.js';
-import { normalizeTlsHost, trustCertificate } from './tls_trust.js';
+import {
+  normalizeTlsHost,
+  tlsAwareFetch,
+  trustCertificate,
+} from './tls_trust.js';
 import type { ChatModel, Message, ToolCall } from './types.js';
 
 export interface MemberWorkspacePaths {
@@ -243,6 +253,9 @@ export async function resolveMemberDeliverableFile(
   };
 }
 
+/** How long reading the Hub's list of its components may take before the turn goes on without them. */
+export const HUB_COMPONENTS_READ_MS = 10_000;
+
 export interface WorkspaceRuntimeOptions {
   home: string;
   owner: string;
@@ -260,6 +273,8 @@ export interface WorkspaceRuntimeOptions {
   modelOverride?: ChatModel;
   /** Whether this machine confines what a bot starts, as confinementStatus finds out; a test gives its own answer. */
   confinementStatus?: () => ConfinementStatus;
+  /** How long reading the Hub's list of its components may take, in milliseconds; HUB_COMPONENTS_READ_MS unless a test gives another. */
+  hubReadMs?: number;
 }
 
 /** What a tool is called in words a person reads: an MCP tool is `tool (server)`, any other by its name. */
@@ -319,6 +334,20 @@ export function checkHub(hub: BotHubAccess | undefined): {
     : {
         why: 'the certificate the Hub named for its tools is not a SHA-256 fingerprint',
       };
+}
+
+/**
+ * The entry of one component the Hub hosts, for a turn of a member's bot: what his own Circle keeps for it (hubComponentEntry:
+ * an ordinary HTTP entry whose read-only tools run as reads), with the credential the Hub gave the host in the place of the
+ * sign-in his Circle lends it, as the entry of the bot for the Hub has it. A credential the Hub renews meanwhile is read again
+ * for every request (McpServices.bearer) and takes the place of this one.
+ */
+function componentEntry(
+  component: HubComponent,
+  authorization: string,
+): Record<string, unknown> {
+  const { sign_in_of: _lent, ...entry } = hubComponentEntry(component);
+  return { ...entry, headers: { Authorization: authorization } };
 }
 
 function approvalSummary(call: ToolCall): string {
@@ -397,6 +426,8 @@ export async function runBotWorkspaceTurn(
     notes.push(
       `The member also saved these secrets in his own Circle, which you know only by name: ${unopened.map(({ name }) => name).join(', ')}. This request cannot open them at the moment; a tool that names one says why. Never guess what one holds.`,
     );
+  // The entries that stand for the components the Hub hosts: sent the credential the Hub renews, as the entry of the Hub itself is
+  const componentServers = new Set<string>();
   if (hub.url && control.hub) {
     if (hub.pin && hub.url.protocol === 'https:')
       trustCertificate(
@@ -405,13 +436,43 @@ export async function runBotWorkspaceTurn(
         hub.pin,
         false,
       );
+    const authorization = `Bearer ${control.hubToken?.() ?? control.hub.token}`;
     servers[HUB_SERVER] = {
       type: 'http',
       url: hub.url.href,
-      headers: {
-        Authorization: `Bearer ${control.hubToken?.() ?? control.hub.token}`,
-      },
+      headers: { Authorization: authorization },
     };
+    // The components are what the Hub's discovery document lists at the address its frame gave: read as his own Circle reads it,
+    // under the certificate the Hub's own entry is pinned to, within a time and a size. The credential goes to no request of it
+    const listing = await hubComponentsAt(
+      hub.url.href,
+      tlsAwareFetch({ home: paths.memberHome }),
+      AbortSignal.any([
+        options.signal,
+        AbortSignal.timeout(options.hubReadMs ?? HUB_COMPONENTS_READ_MS),
+      ]),
+    );
+    if (listing === undefined)
+      notes.push(
+        `The Hub's components (the services it hosts itself) are not available in this request: its list of them could not be read at the address its credential came with. If the request needs one, say so; never guess what it would have answered.`,
+      );
+    else {
+      for (const component of listing.components) {
+        const name = hubComponentName(component.id);
+        // One of his own entries of that name is not overwritten, and the credential goes to the Hub's own origin and no other
+        if (
+          Object.hasOwn(servers, name) ||
+          new URL(component.endpoint).origin !== hub.url.origin
+        )
+          continue;
+        servers[name] = componentEntry(component, authorization);
+        componentServers.add(name);
+      }
+      if (listing.leftOut.length)
+        notes.push(
+          `The Hub lists components that this request leaves out: ${listing.leftOut.join('; ')}. If the request needs one of them, say so; never guess what it would have answered.`,
+        );
+    }
   } else if (hub.why)
     notes.push(
       `The Hub's own tools are not available in this request: ${hub.why}. If the request needs them, say so; never guess what they would have answered.`,
@@ -508,7 +569,9 @@ export async function runBotWorkspaceTurn(
     ...(hub.url && control.hubToken
       ? {
           mcpBearer: (server: string) =>
-            server === HUB_SERVER ? control.hubToken!() : undefined,
+            server === HUB_SERVER || componentServers.has(server)
+              ? control.hubToken!()
+              : undefined,
         }
       : {}),
     headless: false,

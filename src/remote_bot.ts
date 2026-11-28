@@ -94,6 +94,8 @@ export interface RemoteBotOptions {
   progressFirstMs?: number;
   /** How long after a notice of how far it is the next may follow while the request runs. About a minute by default. */
   progressEveryMs?: number;
+  /** How long reading the Hub's list of its components may take before a turn goes on without them, in milliseconds; ten seconds by default. */
+  hubReadMs?: number;
 }
 
 export type ChatOperation =
@@ -2432,6 +2434,9 @@ export class RemoteBot {
               modelOverride: this.options.runtimeModel,
               ...(this.options.confinementStatus
                 ? { confinementStatus: this.options.confinementStatus }
+                : {}),
+              ...(this.options.hubReadMs !== undefined
+                ? { hubReadMs: this.options.hubReadMs }
                 : {}),
             })
           : this.complete(

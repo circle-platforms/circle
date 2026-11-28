@@ -54,7 +54,7 @@ async function stubHub(
   t: TestContext,
   options: { tls?: { key: string; cert: string } } = {},
 ) {
-  const shown: { method: string; authorization: string }[] = [];
+  const shown: { method: string; authorization: string; path: string }[] = [];
   const reached = { slow: false };
   let release!: () => void;
   const released = new Promise<void>((resolve) => (release = resolve));
@@ -75,6 +75,7 @@ async function stubHub(
     shown.push({
       method: message.method ?? request.method ?? '',
       authorization: request.headers.authorization ?? '',
+      path: request.url ?? '',
     });
     const answer = (result: unknown) =>
       response
@@ -254,9 +255,26 @@ test('the bot of each member reaches the Hub as that member, at the address that
     JSON.stringify(turn.model.requests[3]!.messages),
     /cbd_alice/,
   );
+  // What was sent to the Hub's MCP endpoint carried one of the two credentials and no other; the host also reads the Hub's
+  // documents (its list of components) for each turn, and those reads carry no credential
   assert.deepEqual(
-    [...new Set(hub.shown.map((row) => row.authorization))].sort(),
+    [
+      ...new Set(
+        hub.shown
+          .filter((row) => row.path === '/mcp')
+          .map((row) => row.authorization),
+      ),
+    ].sort(),
     ['Bearer cbd_alice', 'Bearer cbd_bob'],
+  );
+  const documents = hub.shown.filter((row) => row.path !== '/mcp');
+  assert.ok(
+    documents.some((row) => row.path === '/.well-known/knowledge-sync'),
+    'the list of components was read',
+  );
+  assert.deepEqual(
+    [...new Set(documents.map((row) => row.authorization))],
+    [''],
   );
 });
 

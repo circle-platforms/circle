@@ -5,6 +5,7 @@
 // by a user name and a password. Every address is loopback; every name is synthetic. A test sees what reached it.
 import { createHash, randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
+import { createServer as createHttpsServer } from 'node:https';
 import { DEVICE_CODE_GRANT } from '../src/mcp_device.js';
 import { cleanupServer } from './helpers.js';
 import type { StubTool } from './mcp-stub.js';
@@ -49,6 +50,10 @@ export interface HubStub {
   requests: HubMcpRequest[];
   /** How many times the discovery document was read. */
   discoveries: number;
+  /** The Authorization header each read of the discovery document carried, in order: none should. */
+  discoveryAuthorizations: (string | undefined)[];
+  /** Holds the answer to a read of the discovery document until the promise it returns settles, as a Hub that stopped answering. */
+  holdDiscovery?: () => Promise<void> | undefined;
   /** The requests to the sign-in endpoints of the MCP authorization, by what was asked. */
   authorizations: URLSearchParams[];
   exchanges: URLSearchParams[];
@@ -73,6 +78,8 @@ export interface HubStub {
   issue(): { access: string; refresh: string };
 }
 export interface HubStubOptions {
+  /** Serves HTTPS with this certificate instead of plain HTTP. */
+  tls?: { key: string; cert: string };
   components?: HubComponentListing[];
   tools?: Record<string, StubTool[]>;
   /** Offer the device code (RFC 8628). */
@@ -130,6 +137,7 @@ export async function hubStub(
     accounts: new Map(),
     requests: [],
     discoveries: 0,
+    discoveryAuthorizations: [],
     authorizations: [],
     exchanges: [],
     devices: [],
@@ -149,7 +157,10 @@ export async function hubStub(
       return (last = { access, refresh });
     },
   };
-  const server = createServer(async (incoming, response) => {
+  const handler: Parameters<typeof createServer>[1] = async (
+    incoming,
+    response,
+  ) => {
     const url = new URL(incoming.url ?? '/', stub.origin);
     let body = '';
     for await (const chunk of incoming) body += chunk;
@@ -166,6 +177,8 @@ export async function hubStub(
     }
     if (url.pathname === '/.well-known/knowledge-sync') {
       stub.discoveries++;
+      stub.discoveryAuthorizations.push(incoming.headers.authorization);
+      await stub.holdDiscovery?.();
       return json(200, {
         schema: 'knowledge-sync-discovery@1',
         issuer: stub.origin,
@@ -376,12 +389,17 @@ export async function hubStub(
               }
             : {};
     return json(200, { jsonrpc: '2.0', id: rpc.id, result });
-  });
+  };
+  const server = options.tls
+    ? (createHttpsServer(options.tls, handler) as unknown as ReturnType<
+        typeof createServer
+      >)
+    : createServer(handler);
   cleanupServer(t, server);
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const address = server.address();
   if (!address || typeof address !== 'object') throw Error('no Hub address');
-  stub.origin = `http://127.0.0.1:${address.port}`;
+  stub.origin = `${options.tls ? 'https' : 'http'}://127.0.0.1:${address.port}`;
   stub.address = `127.0.0.1:${address.port}`;
   stub.mcpUrl = `${stub.origin}/mcp`;
   return stub;

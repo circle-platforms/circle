@@ -203,6 +203,8 @@ export const HUB_SERVER = 'Hub';
 export const HUB_PORT = 7420;
 /** How long finding a Hub at an address may take. */
 const FIND_TIMEOUT_MS = 10_000;
+/** The most a document a Hub answers with at its address may be: its discovery document is a few kilobytes. */
+export const MAX_HUB_DOCUMENT_BYTES = 256 * 1024;
 
 export class HubAddressError extends Error {}
 
@@ -355,6 +357,41 @@ function sameOrigin(raw: unknown, origin: URL): string | undefined {
   }
 }
 
+/**
+ * The text of an answer, or undefined when it is longer than `max` bytes: what is read of a longer one is dropped, and the
+ * connection is not read further.
+ */
+async function boundedText(
+  response: Response,
+  max: number,
+): Promise<string | undefined> {
+  const declared = Number(response.headers.get('content-length'));
+  if (Number.isFinite(declared) && declared > max) {
+    await response.body?.cancel().catch(() => {});
+    return undefined;
+  }
+  if (!response.body) return '';
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  try {
+    for (;;) {
+      const part = await reader.read();
+      if (part.done) break;
+      size += part.value.byteLength;
+      if (size > max) {
+        await reader.cancel().catch(() => {});
+        return undefined;
+      }
+      chunks.push(part.value);
+    }
+  } catch {
+    return undefined;
+  }
+  // As Response.json reads it: UTF-8, and a byte order mark is not part of the text
+  return new TextDecoder('utf-8').decode(Buffer.concat(chunks));
+}
+
 async function json(
   url: string,
   fetcher: typeof fetch,
@@ -371,8 +408,18 @@ async function json(
     if (untrustedCertificateOf(error)) throw error;
     return undefined;
   }
-  if (!response.ok) return undefined;
-  const body: unknown = await response.json().catch(() => undefined);
+  if (!response.ok) {
+    await response.body?.cancel().catch(() => {});
+    return undefined;
+  }
+  const text = await boundedText(response, MAX_HUB_DOCUMENT_BYTES);
+  if (text === undefined) return undefined;
+  let body: unknown;
+  try {
+    body = JSON.parse(text);
+  } catch {
+    return undefined;
+  }
   return body && typeof body === 'object' && !Array.isArray(body)
     ? (body as Record<string, unknown>)
     : undefined;
