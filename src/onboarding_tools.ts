@@ -20,7 +20,13 @@ import {
   gateForeignActivity,
   type ForeignActivityItem,
   type ForeignActivityKind,
+  type ReadActivity,
 } from './foreign_activity.js';
+import {
+  baselineOf,
+  loadForeignBaseline,
+  saveForeignBaseline,
+} from './foreign_activity_baseline.js';
 import {
   applyForeignActivityCheckpointGate,
   beginOrResumeOnboarding,
@@ -988,6 +994,15 @@ export async function runOnboardingResidualCleanup(
   }
 }
 
+/** What became of the listing a confirmed scan was to keep: kept, with what it holds, or why it was not. */
+export interface ConfirmedListingOutcome {
+  recorded: boolean;
+  host?: string;
+  items?: number;
+  confirmed_at?: number;
+  reason?: string;
+}
+
 /**
  * Why a scan that a person typed has no console to read through: no console of the conversation sits on the endpoint, or
  * the interface has no device terminals at all. The words for it are part of the scan's own disclosure and live here, not
@@ -1006,6 +1021,8 @@ export async function runOnboardingForeignScan(
   report: Awaited<ReturnType<typeof foreignActivityScan>>;
   gate: ReturnType<typeof gateForeignActivity>;
   checkpoint?: OnboardingCheckpointRecord;
+  /** Present where his word on this scan was to keep what it read as the listing he confirmed for the host. */
+  baseline?: ConfirmedListingOutcome;
 }> {
   const secrets = options.secrets();
   const endpoint =
@@ -1055,6 +1072,8 @@ export async function runOnboardingForeignScan(
   // model says it saw stays its own claim
   let unreadReason: string | undefined;
   let runReadOnly: ((command: string) => Promise<string>) | undefined;
+  // The host the console sits on, as the console names it: the listing he confirmed belongs to that host
+  let consoleHost: string | undefined;
   const terminal = options.terminal;
   if (!terminalSession)
     unreadReason =
@@ -1080,6 +1099,7 @@ export async function runOnboardingForeignScan(
           context.signal,
         )
       ).host?.toLowerCase();
+      consoleHost = host;
       const wanted = endpointTargets(endpoint);
       if (host && wanted.length && !wanted.includes(host))
         unreadReason =
@@ -1110,6 +1130,13 @@ export async function runOnboardingForeignScan(
       };
   }
 
+  // What he last confirmed for this host, kept by Circle: a call has no say in it. Where the console names no host, the
+  // endpoint as given names it.
+  const listingOf = consoleHost ?? endpoint;
+  const confirmedBefore = runReadOnly
+    ? loadForeignBaseline(listingOf, options.home())
+    : undefined;
+  let readNow: ReadActivity[] | undefined;
   const report = await foreignActivityScan({
     endpoint,
     ...(probes ? { probes } : {}),
@@ -1117,6 +1144,10 @@ export async function runOnboardingForeignScan(
     ...(ignoreUsers ? { ignoreUsers } : {}),
     ...(ignoreProcesses ? { ignoreProcesses } : {}),
     ...(runReadOnly ? { runReadOnly } : { unreadReason }),
+    ...(confirmedBefore ? { baseline: baselineOf(confirmedBefore) } : {}),
+    onRead: (read) => {
+      readNow = read;
+    },
     secrets,
     signal: context.signal,
   });
@@ -1130,8 +1161,34 @@ export async function runOnboardingForeignScan(
       confirmed,
     }).checkpoint;
   }
+  // His word (the card that a call saying confirmed raises) on a scan that read the environment is the only thing that keeps
+  // a listing: what the scan read, so that the next scan asks him only about what is new
+  let baseline: ConfirmedListingOutcome | undefined;
+  if (confirmed && report.looked && readNow) {
+    try {
+      const saved = saveForeignBaseline(listingOf, readNow, options.home());
+      baseline = {
+        recorded: true,
+        host: saved.host,
+        items: saved.items.length,
+        confirmed_at: saved.confirmed_at,
+      };
+    } catch (error) {
+      baseline = {
+        recorded: false,
+        reason:
+          '没能记下他确认的名单：' +
+          (error instanceof Error ? error.name : '写文件出错'),
+      };
+    }
+  }
 
-  return { report, gate, ...(checkpoint ? { checkpoint } : {}) };
+  return {
+    report,
+    gate,
+    ...(checkpoint ? { checkpoint } : {}),
+    ...(baseline ? { baseline } : {}),
+  };
 }
 
 /** Lists all persisted onboarding checkpoints in `home`, sorted newest first. */

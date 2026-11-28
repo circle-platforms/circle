@@ -1,4 +1,11 @@
 import assert from 'node:assert/strict';
+import {
+  existsSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { test } from 'node:test';
 import { join } from 'node:path';
 import { ENV_PRECHECK_SCHEMA } from '../src/env_precheck.js';
@@ -1635,4 +1642,257 @@ test('foreign_activity_scan types nothing to ask a console which login is its ow
     /non-read-only/,
   );
   assert.deepEqual(refused.consoles.typed, []);
+});
+
+// ---- foreign_activity_scan: the listing he last confirmed ---------------------------------------------------------------------
+
+const BASELINES = 'foreign-activity-baselines';
+const SYSTEMD = '   17 root systemd /sbin/init';
+const CRON = '  801 root cron cron -f';
+
+test('foreign_activity_scan: the first scan of a host lists everything and keeps nothing; his word keeps the listing he was shown, and a later scan asks only about what is new and says so', async (t) => {
+  const s = setup(t);
+  const processes = [OWN, OTHERS, SYSTEMD, CRON];
+  jumpHost(s.consoles, processes);
+  const args = { endpoint: JUMP, terminal_session: 't1' };
+
+  // Nothing is known of this host: every system program is told, as it always was, and nothing is kept
+  const first = await s.json('foreign_activity_scan', args);
+  assert.equal(first.report.looked, true);
+  assert.equal(first.report.activities.length, 3);
+  assert.deepEqual(first.report.known, []);
+  assert.equal(first.gate.proceed, false);
+  assert.equal(first.baseline, undefined);
+  assert.equal(existsSync(join(s.home, BASELINES)), false);
+  // Asking again changes nothing: only his word does
+  const again = await s.json('foreign_activity_scan', args);
+  assert.equal(again.report.activities.length, 3);
+  assert.equal(existsSync(join(s.home, BASELINES)), false);
+
+  // His word (the card that a call saying confirmed raises): the listing he agreed to is kept for this host
+  const agreed = await s.json('foreign_activity_scan', {
+    ...args,
+    confirmed: true,
+  });
+  assert.equal(agreed.gate.proceed, true);
+  assert.equal(agreed.baseline.recorded, true);
+  assert.equal(agreed.baseline.items, 3);
+  assert.equal(readdirSync(join(s.home, BASELINES)).length, 1);
+
+  // Later: the other system's program was started again under another number, a new one runs, and the old ones still do
+  processes.splice(
+    0,
+    processes.length,
+    OWN,
+    '4300 someone-else test-runner test-runner --suite nightly',
+    '  901 root cron cron -f',
+    SYSTEMD,
+    '5000 mallory miner miner --pool pool.example',
+  );
+  const later = await s.json('foreign_activity_scan', args);
+  assert.equal(later.report.looked, true);
+  assert.deepEqual(
+    later.report.activities.map((one: { summary: string }) => one.summary),
+    ['miner (PID 5000, 用户 mallory)'],
+  );
+  assert.equal(later.report.known.length, 3);
+  assert.equal(later.gate.proceed, false);
+  assert.equal(later.gate.requires_confirmation, true);
+  assert.match(later.report.disclosure_zh, /确认过的名单里没有的/);
+  assert.match(later.report.disclosure_zh, /另有 3 项/);
+  assert.doesNotMatch(later.report.disclosure_zh, /systemd|test-runner/);
+  // It stopped for him on what is new: the step is not done again on his old word
+  const kept = loadOnboardingCheckpoint(JUMP, s.home);
+  assert.equal(kept?.foreign_activity_confirmed, false);
+  // He agrees to that too; the listing kept is the one he agreed to now, and with nothing new the scan asks nothing
+  const second = await s.json('foreign_activity_scan', {
+    ...args,
+    confirmed: true,
+  });
+  assert.equal(second.gate.proceed, true);
+  assert.equal(second.baseline.items, 4);
+  const quiet = await s.json('foreign_activity_scan', args);
+  assert.deepEqual(quiet.report.activities, []);
+  assert.equal(quiet.report.known.length, 4);
+  assert.equal(quiet.report.detected, false);
+  assert.equal(quiet.gate.proceed, true);
+  assert.equal(quiet.gate.requires_confirmation, false);
+  assert.match(quiet.report.disclosure_zh, /没有新出现的/);
+  // The step is done on his earlier word about exactly these, and the record says he agreed
+  const done = loadOnboardingCheckpoint(JUMP, s.home);
+  assert.deepEqual(done?.completed_steps, ['foreign_scan']);
+  assert.equal(done?.foreign_activity_confirmed, true);
+});
+
+test('foreign_activity_scan: what a call passes writes no listing; only his word on a scan that read the environment does', async (t) => {
+  const s = setup(t);
+  jumpHost(s.consoles, [OWN, OTHERS, SYSTEMD]);
+  const args = { endpoint: JUMP, terminal_session: 't1' };
+  // What the model passes, and a scan that did not look, keep nothing, whatever the call says about his word
+  for (const extra of [
+    {},
+    { ignore_users: ['someone-else', 'root'], ignore_processes: ['systemd'] },
+    {
+      observed: [
+        {
+          kind: 'process',
+          summary: 'systemd (PID 17)',
+          detail: 'x',
+          user: 'root',
+        },
+      ],
+    },
+    { baseline: [{ digest: 'a'.repeat(64) }], known: ['systemd'] },
+  ])
+    await s.json('foreign_activity_scan', { ...args, ...extra });
+  for (const confirmed of [false, true])
+    await s.json('foreign_activity_scan', {
+      endpoint: JUMP,
+      observed: [
+        {
+          kind: 'process',
+          summary: 'systemd (PID 17)',
+          detail: 'x',
+          user: 'root',
+        },
+      ],
+      confirmed,
+    });
+  await s.json('foreign_activity_scan', {
+    endpoint: JUMP,
+    terminal_session: 'local:abc',
+    confirmed: true,
+  });
+  assert.equal(existsSync(join(s.home, BASELINES)), false);
+  // The ignore lists suppress nothing: the same three activities, marked, and still waiting for him
+  const asked = await s.json('foreign_activity_scan', {
+    ...args,
+    ignore_users: ['someone-else', 'root'],
+    ignore_processes: ['systemd', 'test-runner'],
+  });
+  assert.equal(asked.report.activities.length, 2);
+  assert.ok(
+    asked.report.activities.every(
+      (one: { asked_to_leave_out?: boolean }) =>
+        one.asked_to_leave_out === true,
+    ),
+  );
+  assert.equal(asked.gate.proceed, false);
+  // His word on a scan that read the environment keeps it; a list a later call names does not make anything known
+  await s.json('foreign_activity_scan', { ...args, confirmed: true });
+  const names = readdirSync(join(s.home, BASELINES));
+  assert.equal(names.length, 1);
+  const stored = readFileSync(join(s.home, BASELINES, names[0]!), 'utf8');
+  // Private, and it holds identities and short descriptions, not what the programs were started with
+  if (process.platform !== 'win32')
+    assert.equal(statSync(join(s.home, BASELINES, names[0]!)).mode & 0o077, 0);
+  assert.equal(stored.includes('test-runner --suite nightly'), false);
+  assert.equal(stored.includes(JUMP.split(':')[0]!), true);
+});
+
+test('foreign_activity_scan: the listing he confirmed belongs to its host, and a damaged one counts as none', async (t) => {
+  const s = setup(t);
+  jumpHost(s.consoles, [OWN, OTHERS]);
+  await s.json('foreign_activity_scan', {
+    endpoint: JUMP,
+    terminal_session: 't1',
+    confirmed: true,
+  });
+  // Another host has no listing of his: everything on it is told
+  const other = '192.0.2.77:22';
+  s.consoles.open({
+    conversation: 's1',
+    id: 't2',
+    name: 'other-host',
+    host: other,
+    respond: (line) =>
+      line.startsWith('ps ')
+        ? [OWN, OTHERS]
+        : line === 'who' || line === 'who am i'
+          ? [OWN_LOGIN]
+          : undefined,
+  });
+  const elsewhere = await s.json('foreign_activity_scan', {
+    endpoint: other,
+    terminal_session: 't2',
+  });
+  assert.equal(elsewhere.report.activities.length, 1);
+  assert.deepEqual(elsewhere.report.known, []);
+  // A file that cannot be read is no listing: the whole environment is told again
+  const dir = join(s.home, BASELINES);
+  for (const name of readdirSync(dir))
+    writeFileSync(join(dir, name), '{ not json');
+  const damaged = await s.json('foreign_activity_scan', {
+    endpoint: JUMP,
+    terminal_session: 't1',
+  });
+  assert.equal(damaged.report.activities.length, 1);
+  assert.deepEqual(damaged.report.known, []);
+  assert.equal(damaged.gate.proceed, false);
+});
+
+test('/terminals foreign asks the person only about what is new since the listing he confirmed, and says so', async (t) => {
+  const home = scratch(t);
+  const workspace = scratch(t);
+  const settings = trustFolder(defaultSettings(), workspace);
+  const app = new SessionApp(workspace, home, settings);
+  const ui = app as unknown as {
+    screen: { render: () => void };
+    off?: () => void;
+    offSignals?: () => void;
+    flashTimer?: ReturnType<typeof setTimeout>;
+    input: { close: () => void };
+    views: Map<string, { interactions: { close: () => void } }>;
+    sessions?: { close: () => Promise<void> };
+    browsers: Map<string, { close: () => Promise<void> }>;
+  };
+  ui.screen.render = () => {};
+  await app.attach({
+    workspace,
+    home,
+    settings,
+    model: new ScriptedModel([]),
+    headless: false,
+  });
+  cleanup(t, async () => {
+    ui.off?.();
+    ui.offSignals?.();
+    if (ui.flashTimer) clearTimeout(ui.flashTimer);
+    ui.input.close();
+    for (const view of ui.views.values()) view.interactions.close();
+    await (ui.sessions?.close() ?? app.runtime?.close());
+    await Promise.all([...ui.browsers.values()].map((b) => b.close()));
+  });
+  const conversation = app.runtime!.session.id;
+  const consoles = new FakeConsoles();
+  (app as unknown as { terminals: Map<unknown, unknown> }).terminals.set(
+    app.runtime,
+    consoles,
+  );
+  const processes = [OWN, OTHERS];
+  jumpHost(consoles, processes, { conversation });
+  // He confirmed what runs there when the model scanned, with his word on the card
+  const tools = Object.fromEntries(
+    onboardingTools({
+      home: () => home,
+      secrets: () => ({}),
+      terminal: consoles,
+    }).map((tool) => [tool.name, tool]),
+  );
+  await tools.foreign_activity_scan!.run(
+    { endpoint: JUMP, terminal_session: 't1', confirmed: true },
+    { sessionId: conversation, signal: ABORT },
+  );
+  const recorded = readdirSync(join(home, BASELINES)).length;
+  // What he types asks about what is new, and tells how much it leaves out
+  processes.push('5000 mallory miner miner --pool pool.example');
+  const before = app.state.notices.length;
+  await app.submit('/terminals foreign ' + JUMP);
+  const told = app.state.notices.slice(before).join('\n');
+  assert.match(told, /miner/);
+  assert.match(told, /确认过的名单里没有的/);
+  assert.match(told, /另有 1 项/);
+  assert.doesNotMatch(told, /test-runner/);
+  // A command that only looks keeps nothing of what it saw
+  assert.equal(readdirSync(join(home, BASELINES)).length, recorded);
 });

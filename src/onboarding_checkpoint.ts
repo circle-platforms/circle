@@ -479,13 +479,14 @@ export function applyForeignActivityCheckpointGate(
     };
   }
   // The scan looked, and either nobody else is active or the person agreed to go on: only now is the step done. He agreed to
-  // nothing where nobody was active, so the record does not say he did.
+  // nothing where nobody was active, so the record does not say he did. Where what runs is all in the listing he confirmed
+  // earlier, he agreed to exactly that, and the record says so.
   const checkpoint = recordOnboardingStepCompleted(
     bedEndpoint,
     'foreign_scan',
     {
       home,
-      foreignActivityConfirmed: report.detected,
+      foreignActivityConfirmed: report.detected || report.known.length > 0,
     },
   );
   return {
