@@ -126,10 +126,18 @@ test('connecting a Hub that hosts a component by its address also gives Circle t
     said,
     /Hub component Test environments saved as Hub-bed-manager; it connects once you have signed in to the Hub\./,
   );
-  await until(() => c.connected(HUB_SERVER) && c.connected('Hub-bed-manager'), {
-    label: () =>
-      `both connected after the one sign-in: ${c.runtime.mcp.describe()}`,
-  });
+  // The model is offered the tools of both once they are connected, a moment after the sign-in
+  await until(
+    () =>
+      c.connected(HUB_SERVER) &&
+      c.connected('Hub-bed-manager') &&
+      c.tools().includes('mcp__Hub__list_task_packs') &&
+      c.tools().includes('mcp__Hub-bed-manager__bed_list'),
+    {
+      label: () =>
+        `both connected after the one sign-in: ${c.runtime.mcp.describe()}`,
+    },
+  );
   assert.equal(c.opened.length, 1, 'one sign-in page');
   assert.equal(hub.authorizations.length, 1);
   assert.equal(hub.clients.length, 1);
@@ -250,10 +258,12 @@ test('the components follow what the Hub lists at the next connection: one liste
   c.notices.length = 0;
   await c.run(`login ${hub.address}`);
   assert.deepEqual(Object.keys(c.servers()), [HUB_SERVER, 'Hub-bed-manager']);
-  await until(() => c.connected('Hub-bed-manager'), {
-    label: () => c.runtime.mcp.describe(),
-  });
-  assert.ok(c.tools().includes('mcp__Hub-bed-manager__bed_list'));
+  await until(
+    () =>
+      c.connected('Hub-bed-manager') &&
+      c.tools().includes('mcp__Hub-bed-manager__bed_list'),
+    { label: () => c.runtime.mcp.describe() },
+  );
   assert.match(
     c.notices.join('\n'),
     /Hub component Test environments connected as Hub-bed-manager/,
@@ -452,8 +462,8 @@ test('a Hub that does not answer when Circle starts changes nothing: its compone
       };
     },
   });
-  // Given time to have changed it
-  await new Promise((resolve) => setTimeout(resolve, 300));
+  // Closing waits for what the extension still does in the background: whatever it was going to change, it has
+  await c.runtime.close();
   assert.deepEqual(Object.keys(c.servers()), [HUB_SERVER, 'Hub-bed-manager']);
   assert.deepEqual(c.servers()['Hub-bed-manager'], entry);
 });

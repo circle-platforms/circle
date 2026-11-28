@@ -114,7 +114,12 @@ test('signing in again at the terminal brings the components along: the one the 
     () =>
       !app.state.dialog &&
       Boolean(app.runtime?.mcp.isConnected('Hub-bed-manager')) &&
-      Boolean(app.runtime?.mcp.isConnected(HUB_SERVER)),
+      Boolean(app.runtime?.mcp.isConnected(HUB_SERVER)) &&
+      Boolean(
+        app.runtime?.harness.tools.some(
+          (tool) => tool.name === 'mcp__Hub-bed-manager__bed_list',
+        ),
+      ),
     { label: () => app.runtime?.mcp.describe() ?? 'a runtime' },
   );
   assert.deepEqual(Object.keys(loadSettings(home).mcpServers), [
