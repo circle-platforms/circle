@@ -2116,11 +2116,7 @@ async function terminals(host: CommandHost, args: string): Promise<void> {
         ...(via ? { terminal_session: via } : {}),
       },
       { sessionId: conversation, signal: new AbortController().signal },
-      manager
-        ? '这个对话里没有已连接到 ' +
-            endpoint +
-            ' 的终端：先用 /terminals 连上它，再输入这条命令'
-        : '这个界面里没有设备终端',
+      manager ? 'no_console_on_endpoint' : 'no_device_terminals',
     );
     host.notice(report.disclosure_zh);
     return;

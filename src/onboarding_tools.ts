@@ -937,12 +937,20 @@ export async function runOnboardingResidualCleanup(
   }
 }
 
+/**
+ * Why a scan that a person typed has no console to read through: no console of the conversation sits on the endpoint, or
+ * the interface has no device terminals at all. The words for it are part of the scan's own disclosure and live here, not
+ * in the terminal interface, whose own words are English.
+ */
+export type TypedScanWithoutConsole =
+  'no_console_on_endpoint' | 'no_device_terminals';
+
 export async function runOnboardingForeignScan(
   options: OnboardingToolsOptions,
   args: Record<string, unknown>,
   context: ToolContext,
-  /** What to say, where a person typed the command, when there is no console to read through. */
-  noConsoleReason?: string,
+  /** Where a person typed the command and there is no console to read through: which of the two cases it is. */
+  typedWithout?: TypedScanWithoutConsole,
 ): Promise<{
   report: Awaited<ReturnType<typeof foreignActivityScan>>;
   gate: ReturnType<typeof gateForeignActivity>;
@@ -999,8 +1007,13 @@ export async function runOnboardingForeignScan(
   const terminal = options.terminal;
   if (!terminalSession)
     unreadReason =
-      noConsoleReason ??
-      '没有给 terminal_session：要用对话里已经连上这套环境的终端来读（先 terminal_connect，再把它的编号给扫描）';
+      typedWithout === 'no_console_on_endpoint'
+        ? '这个对话里没有已连接到 ' +
+          endpoint +
+          ' 的终端：先用 /terminals 连上它，再输入这条命令'
+        : typedWithout === 'no_device_terminals'
+          ? '这个界面里没有设备终端'
+          : '没有给 terminal_session：要用对话里已经连上这套环境的终端来读（先 terminal_connect，再把它的编号给扫描）';
   else if (isLocalTerminal(terminalSession))
     unreadReason = '那是你自己的终端标签页，不是这套环境的设备终端';
   else if (!terminal) unreadReason = '这个界面里没有设备终端';
