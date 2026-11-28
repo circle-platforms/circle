@@ -29,6 +29,8 @@ export interface HubMcpRequest {
 }
 export interface HubStub {
   origin: string;
+  /** 127.0.0.1:<port>: what a person types as the Hub's address. */
+  address: string;
   /** The Hub's own MCP endpoint. */
   mcpUrl: string;
   /** The MCP endpoint of a component the Hub hosts. */
@@ -115,6 +117,7 @@ export async function hubStub(
   let last: { access: string; refresh: string } | undefined;
   const stub: HubStub = {
     origin: '',
+    address: '',
     mcpUrl: '',
     componentUrl: (id) => `${stub.origin}/components/${id}/mcp`,
     listed: options.components ?? [],
@@ -371,6 +374,7 @@ export async function hubStub(
   const address = server.address();
   if (!address || typeof address !== 'object') throw Error('no Hub address');
   stub.origin = `http://127.0.0.1:${address.port}`;
+  stub.address = `127.0.0.1:${address.port}`;
   stub.mcpUrl = `${stub.origin}/mcp`;
   return stub;
 }

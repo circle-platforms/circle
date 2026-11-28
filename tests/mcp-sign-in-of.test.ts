@@ -12,11 +12,11 @@ import {
   mcpAuthPath,
   savePluginLoginTokens,
 } from '../src/mcp_auth.js';
+import { needsSignInOf } from '../src/mcp_config.js';
 import {
   McpManager,
   SIGN_IN_WAITING,
   buildMcpConnections,
-  needsSignInOf,
 } from '../src/mcp_loader.js';
 import { writePrivateJson } from '../src/settings.js';
 import { cleanup, cleanupServer, scratch, until } from './helpers.js';

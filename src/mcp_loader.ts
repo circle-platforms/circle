@@ -100,6 +100,7 @@ import {
   expandReferences,
   mcpToolName,
   mcpType,
+  needsSignInOf,
   WITHHELD_VARIABLES,
   type McpEntry,
   type McpScope,
@@ -4268,10 +4269,6 @@ export function backgroundMcpConnection(
       return token;
     },
   };
-}
-/** What `/mcp` says of a server that signs in as another when that one's sign-in is missing or was refused. */
-export function needsSignInOf(lender: string): string {
-  return `needs the sign-in of ${lender}`;
 }
 /**
  * The sign-in a server that takes another's (`sign_in_of`) is sent with. The token is asked of that server's connection

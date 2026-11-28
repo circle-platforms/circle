@@ -88,6 +88,11 @@ export function currentMcpRuleTool(
     : undefined;
 }
 
+/** What `/mcp` says of a server that signs in as another (`sign_in_of`) when that one's sign-in is missing or was refused. */
+export function needsSignInOf(lender: string): string {
+  return `needs the sign-in of ${lender}`;
+}
+
 /** The servers of an `mcpServers` object: each one's own entry, by name. */
 export function mcpServersOf(value: unknown): Record<string, McpServerConfig> {
   const out: Record<string, McpServerConfig> = {};

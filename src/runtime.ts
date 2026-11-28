@@ -2716,6 +2716,7 @@ export class AgentRuntime {
       },
       openUrl: this.options.openUrl,
       saveMcpServer: (name, entry) => this.saveMcpServer(name, entry),
+      changeMcpServers: (change) => this.changeMcpServers(change),
       clientVersion: this.clientVersion,
       reportVersionRequirement: (req) =>
         this.checkClientVersionRequirement(req, { force: true }),
@@ -4204,6 +4205,12 @@ export class AgentRuntime {
       };
     });
     await this.reloadMcpServer(name);
+    return this.mcpServerState(name);
+  }
+  /** Where an MCP server stands now, as an extension that saved it is told. */
+  private mcpServerState(
+    name: string,
+  ): import('./extensions.js').McpServerState {
     const row = this.mcp.status.find((item) => item.name === name);
     return {
       name,
@@ -4217,6 +4224,43 @@ export class AgentRuntime {
       ...(row?.authorize ? { signIn: row.authorize } : {}),
       ...(row?.authorize && row.code ? { code: row.code } : {}),
     };
+  }
+  /**
+   * Changes the MCP servers in settings.json in one step, as `change` says (it gets the saved settings and may add,
+   * replace or take out servers in `mcpServers`), and connects again each server it added or replaced and closes each it
+   * took out, as saveMcpServer does for one; the others are left as they are. Where each server it added or replaced
+   * stands is told. Refused, with nothing saved, while a turn runs.
+   */
+  async changeMcpServers(
+    change: (settings: CircleSettings) => void,
+  ): Promise<import('./extensions.js').McpServerState[]> {
+    if (this.ownershipError) throw this.ownershipError;
+    if (this.closing || this.deleting) throw new Error('session is closing');
+    if (this.busy)
+      throw new Error(
+        'a turn is running: nothing was saved; try again after it',
+      );
+    let before: CircleSettings['mcpServers'] = {};
+    let after: CircleSettings['mcpServers'] = {};
+    saveSettingsChange(this.options.home, (settings) => {
+      before = structuredClone(settings.mcpServers);
+      change(settings);
+      after = structuredClone(settings.mcpServers);
+    });
+    const states: import('./extensions.js').McpServerState[] = [];
+    for (const name of new Set([
+      ...Object.keys(before),
+      ...Object.keys(after),
+    ])) {
+      if (JSON.stringify(before[name]) === JSON.stringify(after[name]))
+        continue;
+      const there = Object.hasOwn(after, name);
+      // A server taken out that was never connected has nothing to close
+      if (!there && !this.mcp.status.some((row) => row.name === name)) continue;
+      await this.reloadMcpServer(name);
+      if (there) states.push(this.mcpServerState(name));
+    }
+    return states;
   }
   /**
    * The servers this run reads: yours, yours for this project, and the project's `.mcp.json` in a trusted folder,
