@@ -34,6 +34,9 @@ export const PRECHECK_OWNER_COMPONENTS = [
 ] as const;
 export type PrecheckOwnerComponent = (typeof PRECHECK_OWNER_COMPONENTS)[number];
 
+/** What an item nobody read is called on screen, in place of a level: it is neither fine nor a failure, it is not known. */
+export const UNKNOWN_LABEL = '未知' as const;
+
 /** Single authoritative Chinese display title table (Rule #8: internal keys stay off screen). */
 export const PRECHECK_ITEM_TITLES: Readonly<Record<string, string>> = {
   jumphost: '跳板机凭据与主机密钥',
@@ -90,6 +93,11 @@ export interface EnvPrecheckFinding {
   remediation_kind: PrecheckRemediationKind;
   auto_fix_action?: string;
   unknown_from_checker_error?: boolean;
+  /**
+   * Nobody read this item: the call only said how it stands, or nothing was given to read. It is never listed as fine, and a
+   * check that has one is not ready.
+   */
+  not_read?: boolean;
   evidence: string;
   next_action: string;
 }
@@ -124,7 +132,10 @@ export interface JumpHostCheckConfig {
   user?: string;
   credentialRef?: string;
   keyPath?: string;
+  /** Whether Circle's own record of trusted host keys holds a key for this host: the only thing that counts as confirmed. */
   hostKeyTrusted?: boolean;
+  /** The call said the key is trusted. That is no reading: it changes nothing, and the evidence says it was not counted. */
+  hostKeyClaimed?: boolean;
 }
 
 export interface DeviceCheckConfig {
@@ -167,17 +178,42 @@ export type AutoFixCheckSpec =
       >;
     };
 
+/** The items a call can ask about that Circle's own check does not read, or reads only where a device was read. */
+export type UnreadItemKey =
+  | AutoFixCandidateInput['key']
+  | 'result_channel'
+  | 'serial_reset_channel'
+  | 'residual_config';
+
+/**
+ * An item the check was asked about and nobody read: what the call says about it is no reading, so it is listed as not known,
+ * never as fine, and the check is not ready.
+ */
+export interface UnreadItemInput {
+  key: UnreadItemKey;
+  /** The device the item is about, where it is about one. */
+  device?: string;
+  /** What the call said about the item, if it said anything: shown as the call's own words. */
+  said?: string;
+}
+
 export interface RunEnvPrecheckInput {
   bed_id: string;
   layer?: PrecheckLayer;
   jumpHost?: JumpHostCheckConfig;
   devices?: readonly DeviceCheckConfig[];
   profiles?: readonly TerminalProfile[];
+  /** A reading of the serial reset channel by the caller. A call's claim that it is configured goes in `unread`, not here. */
   serialResetConfigured?: boolean;
+  /** A probe of the result channel the caller runs. A call's claim about the channel goes in `unread`, not here. */
   checkResultChannel?: () => Promise<ResultChannelProbe>;
+  /** Checks the caller runs. A call's claim that an item is in order goes in `unread`, not here. */
   autoFixChecks?: readonly AutoFixCheckSpec[];
+  /** What was read off the devices: one entry for each device that was read, with no items for one that holds nothing. */
   checkResiduals?: () => Promise<readonly ResidualDeviceObservation[]>;
   residualUserConfirmed?: boolean;
+  /** Items asked about that nobody read. */
+  unread?: readonly UnreadItemInput[];
   perCaseSkips?: readonly PerCaseSkipEntry[];
   secrets?: Record<string, string>;
 }
@@ -191,6 +227,91 @@ function safeEvidence(text: string, secrets: Record<string, string>): string {
     .replace(/\s+/g, ' ')
     .trim()
     .slice(0, 1000);
+}
+
+/**
+ * What each unread item is, and what to do about it. Circle's own check reads none of these: they sit on the jump host, the
+ * gateway or the Hub's side, and a call that says how they stand is not a reading of them.
+ */
+const UNREAD_COPY: Record<
+  Exclude<UnreadItemKey, 'residual_config'>,
+  { what: string; next: string }
+> = {
+  framework_mirror: {
+    what: '跳板机上自动化运行器的源码镜像',
+    next: '这一项由读得到它的一侧来查（Hub 一侧自动化环境管理组件的预检查 bed/precheck），查过以后再开始编译',
+  },
+  framework_projection: {
+    what: '运行器规则的身份（派生的执行规则和运行器是不是同一个版本）',
+    next: '这一项由读得到它的一侧来查（Hub 一侧自动化环境管理组件的预检查 bed/precheck），查过以后再开始编译',
+  },
+  excel_template: {
+    what: '自动化用例的运行模板',
+    next: '这一项由读得到它的一侧来查（Hub 一侧自动化环境管理组件的预检查 bed/precheck），查过以后再开始编译',
+  },
+  excel_contract: {
+    what: '自动化用例的函数契约',
+    next: '这一项由读得到它的一侧来查（Hub 一侧自动化环境管理组件的预检查 bed/precheck），查过以后再开始编译',
+  },
+  result_channel: {
+    what: '上机结果的回读通道',
+    next: '这一项由读得到它的一侧来探（Hub 一侧自动化环境管理组件的预检查 bed/precheck 从网关读作业状态和结果），探过以后再开始编译',
+  },
+  serial_reset_channel: {
+    what: '串口复位通道',
+    next: 'Circle 里没有串口复位通道可读：调用里不要写这一项，不写就按「未配置」列为警告，不拦编译',
+  },
+};
+
+/** The finding for an item the check was asked about and nobody read: not known, never fine, and it keeps the check from being ready. */
+function unreadFinding(
+  entry: UnreadItemInput,
+  secrets: Record<string, string>,
+): EnvPrecheckFinding {
+  const said = entry.said ? safeEvidence(entry.said, secrets) : '';
+  const called = said
+    ? `；调用里写的是「${said}」，那只是调用的说法，不算检查`
+    : '';
+  if (entry.key === 'residual_config') {
+    const where = entry.device
+      ? `设备 ${safeEvidence(entry.device, secrets)} 上`
+      : '设备上';
+    return {
+      key: 'residual_config',
+      title_zh: titleFor('residual_config'),
+      owner_component: 'automation_platform',
+      ...(entry.device ? { device: safeEvidence(entry.device, secrets) } : {}),
+      severity: '严重问题',
+      remediation_kind: 'human_action',
+      not_read: true,
+      evidence: entry.device
+        ? `没有人读过${where}有没有以前留下的配置：这次调用没有给出它的读数${called}`
+        : `没有人读过${where}有没有以前留下的配置：这次调用没有给出任何设备的读数${called}`,
+      next_action: entry.device
+        ? `经设备 ${safeEvidence(entry.device, secrets)} 的终端读出它现在的配置，把读到的（没有残留也要写明）按设备写进 residuals，再重跑环境预检查`
+        : '经各台设备的终端读出它们现在的配置（环境里还没有登记设备的，先登记），按设备写进 residuals，再重跑环境预检查',
+    };
+  }
+  const copy = UNREAD_COPY[entry.key];
+  const serial = entry.key === 'serial_reset_channel';
+  return {
+    key: entry.key,
+    title_zh: titleFor(entry.key),
+    owner_component: 'automation_platform',
+    ...(entry.key === 'result_channel' ? { device: 'jump-host' } : {}),
+    severity: serial ? '警告' : '严重问题',
+    remediation_kind: serial ? 'notify_only' : 'human_action',
+    not_read: true,
+    evidence: `没有人读过${copy.what}：Circle 的预检查读不到它${called}`,
+    next_action: copy.next,
+  };
+}
+
+/** Whether an item is one nobody read, or one whose probe crashed: either way what it is, is not known. */
+function isUnknown(finding: EnvPrecheckFinding): boolean {
+  return (
+    finding.not_read === true || finding.unknown_from_checker_error === true
+  );
 }
 
 /** One residual item as the precheck lists it and as a cleanup's answer names it: the device, then the item. */
@@ -274,9 +395,15 @@ export async function runEnvPrecheck(
         if (!jh?.user?.trim()) missing.push('登录用户名');
         if (!jh?.credentialRef?.trim() && !jh?.keyPath?.trim())
           missing.push('密钥库凭据名或私钥路径');
-        if (!jh?.hostKeyTrusted) missing.push('主机密钥指纹确认');
+        const keyMissing = '主机密钥指纹确认';
+        if (!jh?.hostKeyTrusted) missing.push(keyMissing);
 
         if (missing.length > 0) {
+          // What the call says about the key is no reading: only Circle's own record of keys the person trusted counts
+          const claimed =
+            jh?.hostKeyClaimed && !jh.hostKeyTrusted
+              ? '；调用里写了「主机密钥已确认」，不算：只认 Circle 自己的信任记录里有没有这台跳板机的密钥，那是他连上去时亲自选了永久信任才会记下的'
+              : '';
           return {
             key: 'jumphost',
             title_zh: titleFor('jumphost'),
@@ -284,9 +411,11 @@ export async function runEnvPrecheck(
             device: 'jump-host',
             severity: '严重问题',
             remediation_kind: 'human_action',
-            evidence: `跳板机本地检查缺少：${missing.join('、')}`,
+            evidence: `跳板机本地检查缺少：${missing.join('、')}${claimed}`,
             next_action:
-              '在 Circle 使用 terminal_profile_save 与 /secrets 补齐跳板机地址、凭据名并完成主机指纹确认',
+              missing.length === 1 && missing[0] === keyMissing
+                ? '用 terminal_connect 连一次这台跳板机，让他在主机密钥的卡片上选永久信任（trust for good）：只有本网络内的设备记得住，选 connect once 或在 auto 模式下都不会记下'
+                : '在 Circle 使用 terminal_profile_save 与 /secrets 补齐跳板机地址、凭据名并完成主机指纹确认',
           };
         }
         return {
@@ -337,6 +466,12 @@ export async function runEnvPrecheck(
       },
     );
     findings.push(candidate);
+  }
+  // What a call says of these items, with nobody having read them, is not known: never fine, and the check is not ready
+  for (const entry of input.unread ?? []) {
+    if (!Object.hasOwn(AUTO_FIX_REGISTRY, entry.key)) continue;
+    if (findings.some((f) => f.key === entry.key)) continue;
+    findings.push(unreadFinding(entry, secrets));
   }
 
   // #16 device_env (evaluate all devices non-fail-fast; warning + notify_only)
@@ -404,19 +539,25 @@ export async function runEnvPrecheck(
   }
 
   // #17 serial_reset_channel (warning + notify_only; non-blocking, surfaced for evaluation)
-  findings.push({
-    key: 'serial_reset_channel',
-    title_zh: titleFor('serial_reset_channel'),
-    owner_component: 'automation_platform',
-    severity: input.serialResetConfigured ? '正常' : '警告',
-    remediation_kind: 'notify_only',
-    evidence: input.serialResetConfigured
-      ? '已配置串口复位基线恢复通道'
-      : '未配置串口复位恢复通道；正常编译与上机不受阻断，仅在设备基线损坏时无法自动串口复位',
-    next_action: input.serialResetConfigured
-      ? '无需处理'
-      : '如后续需支持版本升级失败后的串口硬复位恢复，再在自动化平台扩展对应串口适配器',
-  });
+  const serialClaim = (input.unread ?? []).find(
+    (entry) => entry.key === 'serial_reset_channel',
+  );
+  if (serialClaim && !input.serialResetConfigured)
+    findings.push(unreadFinding(serialClaim, secrets));
+  else
+    findings.push({
+      key: 'serial_reset_channel',
+      title_zh: titleFor('serial_reset_channel'),
+      owner_component: 'automation_platform',
+      severity: input.serialResetConfigured ? '正常' : '警告',
+      remediation_kind: 'notify_only',
+      evidence: input.serialResetConfigured
+        ? '已配置串口复位基线恢复通道'
+        : '未配置串口复位恢复通道；正常编译与上机不受阻断，仅在设备基线损坏时无法自动串口复位',
+      next_action: input.serialResetConfigured
+        ? '无需处理'
+        : '如后续需支持版本升级失败后的串口硬复位恢复，再在自动化平台扩展对应串口适配器',
+    });
 
   // #18 web_terminal_env (explicitly N/A in Circle; uses local device terminal)
   findings.push({
@@ -465,6 +606,11 @@ export async function runEnvPrecheck(
         },
       ),
     );
+  } else {
+    const claim = (input.unread ?? []).find(
+      (entry) => entry.key === 'result_channel',
+    );
+    if (claim) findings.push(unreadFinding(claim, secrets));
   }
 
   // Layer 2 residual scan (non-fail-fast across ALL devices, strictly read-only)
@@ -483,7 +629,10 @@ export async function runEnvPrecheck(
           if (safe) foreignItems.push(safe);
         }
       }
-      if (knownLedger.length > 0 || foreignItems.length > 0) {
+      if (observations.length === 0) {
+        // A check that was asked for and read no device found nothing out: that is not "nothing found"
+        findings.push(unreadFinding({ key: 'residual_config' }, secrets));
+      } else if (knownLedger.length > 0 || foreignItems.length > 0) {
         findings.push({
           key: 'residual_config',
           title_zh: titleFor('residual_config'),
@@ -502,7 +651,11 @@ export async function runEnvPrecheck(
           owner_component: 'automation_platform',
           severity: '正常',
           remediation_kind: 'human_action',
-          evidence: '全部受检设备均无残留配置发现',
+          evidence: `按调用里给出的读数（${[
+            ...new Set(observations.map((obs) => obs.device)),
+          ]
+            .map((device) => safeEvidence(device, secrets))
+            .join('、')}），没有残留配置发现`,
           next_action: '无需处理',
         });
       }
@@ -521,13 +674,27 @@ export async function runEnvPrecheck(
       });
     }
   }
+  // The devices that were asked about and not read
+  for (const entry of input.unread ?? []) {
+    if (entry.key !== 'residual_config') continue;
+    if (
+      findings.some(
+        (f) =>
+          f.key === 'residual_config' &&
+          f.not_read &&
+          f.device === entry.device,
+      )
+    )
+      continue;
+    findings.push(unreadFinding(entry, secrets));
+  }
 
   assertAutoFixBindings(findings);
 
   const residualDetected = knownLedger.length > 0 || foreignItems.length > 0;
   const residualConfirmed = Boolean(input.residualUserConfirmed);
   const hasBlockingFinding = findings.some(
-    (f) => f.severity === '严重问题' || f.unknown_from_checker_error === true,
+    (f) => f.severity === '严重问题' || isUnknown(f),
   );
   const ready = !hasBlockingFinding && (!residualDetected || residualConfirmed);
 
@@ -595,12 +762,14 @@ export function formatEnvPrecheckReport(
     `环境预检查（${report.bed_id}）：${report.ready ? '可继续' : '尚有阻断项'}`,
   ];
   for (const finding of report.findings) {
-    if (finding.severity === '正常' && !finding.unknown_from_checker_error) {
+    if (finding.severity === '正常' && !isUnknown(finding)) {
       continue;
     }
     const target = finding.device ? ` | ${finding.device}` : '';
+    // An item nobody read is shown as not known, not as a failure and never as fine
+    const label = finding.not_read ? UNKNOWN_LABEL : finding.severity;
     lines.push(
-      `- [${finding.severity}${target}] ${finding.title_zh}：${finding.evidence}。下一步：${finding.next_action}`,
+      `- [${label}${target}] ${finding.title_zh}：${finding.evidence}。下一步：${finding.next_action}`,
     );
   }
   if (report.residual_cleanup.detected) {
