@@ -10,6 +10,7 @@ import {
   resolveHeaders,
 } from '../src/mcp_loader.js';
 import { AgentRuntime } from '../src/runtime.js';
+import { mcpToolName } from '../src/mcp_config.js';
 import { saveSecret } from '../src/secrets.js';
 import { defaultSettings } from '../src/settings.js';
 import { ScriptedModel } from '../src/testing.js';
@@ -524,4 +525,91 @@ test('a reference to nothing set is sent as written with a warning, and an error
     (error: Error) => error.message === 'got Bearer %FILES_TOKEN%',
   );
   assert.equal(echo.calls()[0]!.headers.authorization, `Bearer ${TOKEN}`);
+});
+
+test('a server whose credential is renewed while Circle runs is sent the one of the moment with every request, and no other server is', async (t) => {
+  let current = 'renewed-one-5a1c93';
+  const stub = await mcpStub(t, {
+    tools: [
+      { name: 'whoami', inputSchema: { type: 'object', properties: {} } },
+    ],
+    // The server takes only the credential of the moment, as a Hub does that renews the one it gave
+    refuse: (request) =>
+      request.headers.authorization === `Bearer ${current}`
+        ? undefined
+        : { status: 401, body: 'not signed in' },
+    call: (request) => ({
+      content: [
+        { type: 'text', text: `for ${String(request.headers.authorization)}` },
+      ],
+    }),
+  });
+  const own = await mcpStub(t, {
+    tools: [
+      { name: 'whoami', inputSchema: { type: 'object', properties: {} } },
+    ],
+    call: (request) => ({
+      content: [
+        { type: 'text', text: `for ${String(request.headers.authorization)}` },
+      ],
+    }),
+  });
+  const manager = new McpManager(scratch(t), 30_000, undefined, {
+    bearer: (server) => (server === 'renewed' ? current : undefined),
+  });
+  cleanup(t, () => manager.close());
+  await manager.load({
+    // The header of its entry is what it was started with: it is not what the server is sent
+    renewed: {
+      url: stub.url,
+      type: 'http',
+      headers: { Authorization: 'Bearer started-with-9d2e07' },
+    },
+    own: {
+      url: own.url,
+      type: 'http',
+      headers: { Authorization: 'Bearer entry-value-3f81c6' },
+    },
+  });
+  assert.deepEqual(
+    manager.status.map((status) => status.error),
+    ['', ''],
+    manager.describe(),
+  );
+  const context = { sessionId: 'one', signal: new AbortController().signal };
+  const run = (server: string) =>
+    manager.tools
+      .find((tool) => tool.name === mcpToolName(server, 'whoami'))!
+      .run({}, context);
+  assert.equal(await run('renewed'), 'for Bearer renewed-one-5a1c93');
+  current = 'renewed-two-b64f2a';
+  // The credential was renewed meanwhile: the next request carries it, with no new connection
+  assert.equal(await run('renewed'), 'for Bearer renewed-two-b64f2a');
+  assert.equal(await run('own'), 'for Bearer entry-value-3f81c6');
+  const sent = stub.requests.map((request) => request.headers.authorization);
+  assert.ok(sent.length >= 4);
+  assert.ok(
+    sent.every(
+      (value) =>
+        value === 'Bearer renewed-one-5a1c93' ||
+        value === 'Bearer renewed-two-b64f2a',
+    ),
+    JSON.stringify(sent),
+  );
+  assert.equal(sent.at(-1), 'Bearer renewed-two-b64f2a');
+  assert.ok(
+    own.requests.every(
+      (request) =>
+        request.headers.authorization === 'Bearer entry-value-3f81c6',
+    ),
+  );
+  // What a server says back, and what describes the connection, never holds the credential of the moment
+  assert.throws(
+    () => manager.assertNoCredentials('renewed', 'it said renewed-two-b64f2a'),
+    /contains a credential/,
+  );
+  for (const shown of [manager.describe(), JSON.stringify(manager.status)]) {
+    assert.ok(!shown.includes('renewed-one-5a1c93'));
+    assert.ok(!shown.includes('renewed-two-b64f2a'));
+  }
 });

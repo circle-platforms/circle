@@ -26,6 +26,7 @@ import type {
   BotCallContext,
   BotConversationSummary,
   BotDeliverable,
+  BotHubAccess,
   BotMemberMcpServer,
   ChatFile,
   PendingBotApproval,
@@ -544,6 +545,12 @@ export class RemoteBot {
    * his calls, held while a request of his is queued or running and forgotten after.
    */
   private memberSecrets = new MemberSecrets();
+  /**
+   * The latest credential of each member for each address it came with, in memory only: a call of his brings one, and the
+   * Hub's renewal gives a new one for the address of his last call. A request that runs reaches the Hub's tools with the one
+   * for the address it started at.
+   */
+  private hubTokens = new Map<string, string>();
   /** Members who have unfinished requests that wait for a frame of theirs. */
   private waitingForMember = new Set<string>();
   /** Unfinished requests that wait for a place in the limit, oldest first. */
@@ -1361,6 +1368,8 @@ export class RemoteBot {
         ...(memberSecretKey !== undefined ? { key: memberSecretKey } : {}),
       });
     if (Object.keys(rest).length) this.contexts.set(owner, rest);
+    if (rest.hub)
+      this.hubTokens.set(RemoteBot.hubKey(owner, rest.hub), rest.hub.token);
     if (rest.concurrencyLimit !== undefined)
       this.setConcurrencyLimit(rest.concurrencyLimit);
     if (this.waitingForMember.has(owner)) this.resumeRecoverableRequests(owner);
@@ -1383,6 +1392,58 @@ export class RemoteBot {
   /** What his call brought is held only while a request of his is live: when none is, it is forgotten at once. */
   private settleSecrets(owner: string): void {
     this.memberSecrets.settle(owner, this.hasLiveRequest(owner));
+  }
+
+  /**
+   * The members who have a request queued or running now: the Hub asks for them to renew the credential of each while his
+   * request lasts. A request a restart cut off, which waits for a call of the member, is none of them: it has no credential
+   * yet, and his next call brings one.
+   */
+  working(): string[] {
+    const owners = new Set<string>();
+    for (const job of this.active.values()) owners.add(job.owner);
+    for (const item of this.resumeWaiting) owners.add(item.owner);
+    const waiting = this.db
+      .prepare(
+        'SELECT DISTINCT c.owner AS owner FROM queued q JOIN conversation c ON c.id=q.conversation',
+      )
+      .all() as Array<{ owner: string }>;
+    for (const row of waiting) owners.add(row.owner);
+    return [...owners].sort();
+  }
+
+  /**
+   * A credential the Hub renewed for this member with no call of his: it takes the place of the one he brought last, for
+   * the address that came with that one, for his requests that run and for those that start later. A renewal brings no
+   * address, so what it can be used at is only what his last call established. Nothing is taken, and false answers it, when
+   * none of his requests is queued or running (his chain ends with them), when no address is kept for him or the one kept is
+   * not one a credential may go to.
+   */
+  renew(owner: string, token: string): boolean {
+    if (this.stopping || !this.working().includes(owner)) return false;
+    const kept = this.contexts.get(owner);
+    if (!kept?.hub || checkHub(kept.hub).why !== undefined) return false;
+    this.contexts.set(owner, { ...kept, hub: { ...kept.hub, token } });
+    this.hubTokens.set(RemoteBot.hubKey(owner, kept.hub), token);
+    return true;
+  }
+
+  private static hubKey(owner: string, hub: BotHubAccess): string {
+    return JSON.stringify([
+      owner,
+      hub.url ?? null,
+      hub.certificateSha256 ?? null,
+    ]);
+  }
+
+  /**
+   * The credential a request of this member that runs reaches the Hub's tools with now: the latest one for the address it
+   * started at. A call or a renewal for another address leaves it with what it has: a credential goes only where it came with.
+   */
+  private hubTokenFor(owner: string, started: BotHubAccess): string {
+    return (
+      this.hubTokens.get(RemoteBot.hubKey(owner, started)) ?? started.token
+    );
   }
 
   /** The workspace the Hub names is this member's own on this host, or the frame is refused: no bot works in another's. */
@@ -2114,6 +2175,7 @@ export class RemoteBot {
       ? running.abort.signal
       : AbortSignal.any([running.abort.signal, AbortSignal.timeout(120000)]);
     const context = this.contexts.get(owner);
+    const startedHub = context?.hub;
     const memberHome = join(this.home, 'members', ownerHash(owner));
     const memberWorkspace = this.workspaceOf(owner);
     const uploadsDir = join(memberWorkspace, 'uploads');
@@ -2336,7 +2398,12 @@ export class RemoteBot {
           },
           secrets: this.memberSecrets.viewFor(owner),
           ...(notes.length ? { notes } : {}),
-          ...(context?.hub ? { hub: context.hub } : {}),
+          ...(startedHub
+            ? {
+                hub: startedHub,
+                hubToken: () => this.hubTokenFor(owner, startedHub),
+              }
+            : {}),
           ...(resolvedMcp ? { memberMcp: resolvedMcp } : {}),
         };
         const streamToken = (delta: string) => {
@@ -3227,6 +3294,7 @@ export class RemoteBot {
     this.resumeWaiting = [];
     this.contexts.clear();
     this.memberSecrets.clear();
+    this.hubTokens.clear();
     const jobs = [...this.active.values()];
     for (const job of jobs) job.abort.abort();
     await Promise.all(jobs.map((job) => job.done));

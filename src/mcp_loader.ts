@@ -213,6 +213,13 @@ export interface McpServices {
   confinement?: ProcessConfinement;
   /** The saved secrets, read on each connect for `${secret:NAME}` in headers. */
   secrets?: () => Record<string, string>;
+  /**
+   * The bearer token a server reached by URL is sent with each request, read again for every request: for a credential
+   * that is renewed while the runtime lives, such as the one the Hub gives a member's bot for a turn that outlasts it. It
+   * takes the place of the entry's `Authorization` header, and is treated like it where a credential is kept out of what
+   * a server says. A server it gives nothing for is sent its entry's headers as they are.
+   */
+  bearer?: (server: string) => string | undefined;
   /** A server's connection ended on its own: what the model is told of it changed. */
   onChange?: () => void;
   /** A server finished connecting or refreshed its tools (e.g. tools/list_changed). */
@@ -750,12 +757,16 @@ export function traceparent(traceId?: string): string {
 function requestFetch(
   sessionId?: () => string | undefined,
   baseFetch: FetchLike = fetch,
+  bearer?: () => string | undefined,
 ): FetchLike {
   return (url, init) => {
     const headers = new Headers(init?.headers);
     headers.delete('Circle-Session-Id');
     headers.delete('Circle-Agent-Id');
     headers.delete('traceparent');
+    // The credential of the moment: one that is renewed meanwhile goes with the next request, not with the next connection
+    const token = bearer?.();
+    if (token) headers.set('Authorization', `Bearer ${token}`);
     // A call says whose it is: the conversation's session, and a subagent's own as Circle-Agent-Id. Outside a
     // call, the runtime's session of the moment.
     const call = toolCalls.getStore();
@@ -2547,7 +2558,13 @@ export class McpManager {
         connection,
         filled,
         this.workspace,
-        requestFetch(this.services.sessionId, this.tlsFetch),
+        requestFetch(
+          this.services.sessionId,
+          this.tlsFetch,
+          this.services.bearer
+            ? () => this.services.bearer!(connection.name)
+            : undefined,
+        ),
         provider,
         this.services.confinement,
         lent?.authProvider,
@@ -4090,6 +4107,8 @@ export class McpManager {
         if (/^Bearer /i.test(value))
           filled.set(value.slice(7), '[MCP credential omitted]');
       }
+    const renewed = this.services.bearer?.(serverName);
+    if (renewed) filled.set(renewed, '[MCP credential omitted]');
     const kept = (address: string): void => {
       const auth = keptFor(this.services.home!, new URL(address).href);
       for (const value of [

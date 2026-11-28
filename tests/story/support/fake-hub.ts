@@ -808,9 +808,15 @@ export interface FakeHubBotOptions {
   /**
    * How long the credential the Hub gives the bot host for a member lives, in milliseconds: the ttlMs of
    * createBotDelegationManager in hub/server/bot-delegation.ts, fifteen minutes when it is not given. A credential comes with a
-   * call of the member and with no other; one that has lived this long is refused on the Hub's MCP endpoint.
+   * call of the member and, while a request of his is queued or running on the host, from the Hub's renewal (below), which comes a
+   * third of this apart; one that has lived this long is refused on the Hub's MCP endpoint.
    */
   ttlMs?: number;
+  /**
+   * How long after the own last call of a member the Hub still renews his credential: the renewalCapMs of
+   * createBotDelegationManager, twenty-four hours when it is not given.
+   */
+  renewalCapMs?: number;
 }
 
 /** One frame the Hub sent to the bot host, with the member it was sent for. */
@@ -1356,16 +1362,28 @@ function createBotSurface(
 
   const sign = (payload: string) =>
     createHmac('sha256', delegationSecret).update(payload).digest('hex');
-  const delegationFor = (name: string): string => {
+  /** mint() of hub/server/bot-delegation.ts: a token for the member with this id, signed, good for the Hub's ttlMs. */
+  const mintFor = (id: string): string => {
     const payload = Buffer.from(
       JSON.stringify({
-        sub: idOf(name),
+        sub: id,
         exp: Date.now() + (options.ttlMs ?? 15 * 60 * 1000),
         jti: randomBytes(12).toString('base64url'),
       }),
       'utf8',
     ).toString('base64url');
     return 'cbd_' + payload + '.' + sign(payload);
+  };
+  /**
+   * The time of the latest call of each member that was given a credential: credentialFor of hub/server/bot-delegation.ts keeps it,
+   * and the renewal of his credential is measured from it, never from a renewal.
+   */
+  const lastCall = new Map<string, number>();
+  /** The credential given with a call of the member: what the host acts as him with, and the call the cap of the renewals counts from. */
+  const delegationFor = (name: string): string => {
+    const id = idOf(name);
+    lastCall.set(id, Date.now());
+    return mintFor(id);
   };
   /** verify() of hub/server/bot-delegation.ts */
   const delegatedMember = (
@@ -1468,6 +1486,55 @@ function createBotSurface(
         req.end(bytes);
       },
     );
+
+  // ---- the renewal of the credential --------------------------------------------------------------------------------------------
+  // createBotRenewal of hub/server/bot-renewal.ts and its timer in hub/server/app.ts: every third of the credential's life the Hub asks
+  // the host which members have a request queued or running ({ owner: '_hub', op: { action: 'working' } }, answered with { members }),
+  // and gives the host a new token for each of them who may still use his bot, with no call of his and no address, the host keeping the
+  // one his last call brought ({ owner: <member>, op: { action: 'renew' }, mcpDelegation: { token } }, answered with { renewed }). It
+  // does so for a member whose own last call is within the cap, whose bot is enabled for him, and whom the Hub knows. It is no call of
+  // the member: no frame of the member's is made of it, and what the Hub kept of his calls does not move.
+  const renewalCapMs = options.renewalCapMs ?? 24 * 60 * 60 * 1000;
+  const renewCredentials = async (): Promise<void> => {
+    const asked = await callHost({ owner: '_hub', op: { action: 'working' } });
+    if (asked.status !== 200 || !isRecord(asked.body)) return;
+    const named = Array.isArray(asked.body.members) ? asked.body.members : [];
+    for (const id of new Set(
+      named.filter((one): one is string => typeof one === 'string'),
+    )) {
+      const last = lastCall.get(id);
+      if (
+        !names.has(id) ||
+        profile === null ||
+        !isEnabled(id) ||
+        last === undefined ||
+        Date.now() - last >= renewalCapMs
+      )
+        continue;
+      const taken = await callHost({
+        owner: id,
+        op: { action: 'renew' },
+        mcpDelegation: { token: mintFor(id) },
+      });
+      if (taken.status === 503) return;
+    }
+  };
+  let renewing: Promise<void> | undefined;
+  const renewalTimer = setInterval(
+    () => {
+      renewing ??= renewCredentials()
+        .catch(() => undefined)
+        .finally(() => {
+          renewing = undefined;
+        });
+    },
+    Math.max(1, Math.floor((options.ttlMs ?? 15 * 60 * 1000) / 3)),
+  );
+  renewalTimer.unref();
+  cleanup(t, async () => {
+    clearInterval(renewalTimer);
+    await renewing;
+  });
 
   const configFrame = () => (profile ? { ...profile } : null);
   const tellHost = async () => {

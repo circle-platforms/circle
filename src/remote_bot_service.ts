@@ -102,6 +102,29 @@ export function frameContext(frame: {
   return Object.keys(context).length ? context : undefined;
 }
 
+/** What the Hub names itself in a frame that is its own and not a member's. */
+const HUB_OWNER = '_hub';
+
+/**
+ * The token of a renewal: the Hub gives a member's credential again, with no call of his, and the frame brings the token and
+ * nothing else. The address it is used at is what his last call brought and the host kept, so a renewal that names one, or a
+ * certificate, is refused: it could not otherwise be told from a frame that moves the credential somewhere new.
+ */
+export function renewalToken(delegation: unknown): string {
+  if (
+    !isRecord(delegation) ||
+    typeof delegation.token !== 'string' ||
+    !delegation.token ||
+    Object.keys(delegation).some((key) => key !== 'token')
+  )
+    throw new BotError(
+      400,
+      'invalid_request',
+      'a renewal carries a token and nothing else',
+    );
+  return delegation.token;
+}
+
 function answer(response: ServerResponse, status: number, body: unknown) {
   response
     .writeHead(status, {
@@ -182,6 +205,8 @@ export async function serveRemoteBot(directory: string) {
               | { action: 'configure' }
               | { action: 'disable' }
               | { action: 'test' }
+              | { action: 'working' }
+              | { action: 'renew' }
               | { action: 'claim'; issuer: string }
               | {
                   action: 'receipt';
@@ -291,6 +316,24 @@ export async function serveRemoteBot(directory: string) {
             );
             return answer(response, 200, { tested: true, version: VERSION });
           }
+          // The Hub asks which members have a request queued or running, and renews the credential of each: no call of a
+          // member, so nothing of his is changed, and nothing is kept but the token
+          if (frame.op.action === 'working') {
+            if (frame.owner !== HUB_OWNER)
+              throw new BotError(
+                400,
+                'invalid_request',
+                'only the Hub asks which members work',
+              );
+            return answer(response, 200, { members: host.working() });
+          }
+          if (frame.op.action === 'renew')
+            return answer(response, 200, {
+              renewed: host.renew(
+                frame.owner!,
+                renewalToken(frame.mcpDelegation),
+              ),
+            });
           if ('config' in frame && frame.config !== undefined) {
             if (frame.config === null) host.disable(frame.configVersion);
             else host.configure(frame.config, frame.configVersion);

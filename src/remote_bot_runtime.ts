@@ -81,6 +81,11 @@ export interface BotStepControl {
   hub?: BotHubAccess;
   /** The passwords he saved in his own Circle, as far as this host can open them now: in memory, for this request, and his alone. */
   secrets?: MemberSecretView;
+  /**
+   * The credential of the Hub's tools as it is now, read again for every request to them: the Hub renews it while the
+   * request runs, so a request that outlasts the credential it started with goes on as him with the one it was given since.
+   */
+  hubToken?(): string;
   /** What the model is told beyond the conversation: the request was interrupted, or a tool server is out of reach. */
   notes?: string[];
   /** The approval mode of the conversation changes while a turn runs: the member's setting takes effect at once. */
@@ -403,7 +408,9 @@ export async function runBotWorkspaceTurn(
     servers[HUB_SERVER] = {
       type: 'http',
       url: hub.url.href,
-      headers: { Authorization: `Bearer ${control.hub.token}` },
+      headers: {
+        Authorization: `Bearer ${control.hubToken?.() ?? control.hub.token}`,
+      },
     };
   } else if (hub.why)
     notes.push(
@@ -497,6 +504,13 @@ export async function runBotWorkspaceTurn(
       ),
     settings,
     model,
+    // What is renewed while this turn runs is sent with each request, not only with the connection
+    ...(hub.url && control.hubToken
+      ? {
+          mcpBearer: (server: string) =>
+            server === HUB_SERVER ? control.hubToken!() : undefined,
+        }
+      : {}),
     headless: false,
     integrations: true,
     bundledExtensions: false,
