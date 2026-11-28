@@ -554,6 +554,96 @@ test('in manual mode a change asks, and his no keeps it from being made', async 
   );
 });
 
+test('a message of the chat platform works under the approval mode the Hub tells with it: for the conversation the Hub names, else for the one the message goes in, and for no conversation of another member', async (t) => {
+  const turn = bot(t, [
+    calls('w', ['write_file', { file_path: 'plan.txt', content: 'plan' }]),
+    says('not written'),
+  ]);
+  const route = {
+    source: 'channel' as const,
+    issuer: 'chat',
+    subject: 'chat-alice',
+  };
+  const heard = (
+    owner: string,
+    text: string,
+    kept?: { mode: 'auto' | 'manual'; conversation?: string },
+  ) =>
+    turn.host.inbound(
+      owner,
+      randomUUID(),
+      text,
+      config,
+      route,
+      [],
+      1,
+      undefined,
+      kept,
+    );
+  const modeOf = (owner: string, conversation: string) =>
+    (
+      turn.host.run(owner, { action: 'history', conversation, after: 0 }) as {
+        mode: string;
+      }
+    ).mode;
+  const older = (
+    turn.host.run('alice', { action: 'discover' }) as { current: string }
+  ).current;
+  const newer = (
+    turn.host.run('alice', { action: 'new', request: randomUUID() }) as {
+      conversation: string;
+    }
+  ).conversation;
+  const bobs = (
+    turn.host.run('bob', { action: 'discover' }) as { current: string }
+  ).current;
+  turn.conversations.set('alice', newer);
+  // A conversation of another member the Hub would name is left alone, and the mode is not put on his own instead
+  heard('alice', 'help', { mode: 'manual', conversation: bobs });
+  assert.equal(modeOf('bob', bobs), 'auto');
+  assert.equal(modeOf('alice', newer), 'auto');
+  assert.equal(modeOf('alice', older), 'auto');
+  // The Hub names a conversation of his: the mode is set there, though the message goes in his current one
+  heard('alice', 'help', { mode: 'manual', conversation: older });
+  assert.equal(modeOf('alice', older), 'manual');
+  assert.equal(modeOf('alice', newer), 'auto');
+  // The host never heard that he set his current conversation to manual: the Hub tells it with his message, and the
+  // write asks him first
+  heard('alice', 'write the plan', { mode: 'manual', conversation: newer });
+  assert.equal(modeOf('alice', newer), 'manual');
+  await until(
+    () => turn.history('alice').approvals.some((a) => a.status === 'pending'),
+    { timeout: 20_000, label: 'the write to ask' },
+  );
+  assert.equal(
+    existsSync(join(turn.host.workspaceOf('alice'), 'plan.txt')),
+    false,
+    'nothing is written before he says',
+  );
+  const card = turn
+    .history('alice')
+    .approvals.find((a) => a.status === 'pending')!;
+  turn.host.run('alice', {
+    action: 'decide',
+    conversation: newer,
+    interactionId: card.id,
+    decision: 'deny',
+  });
+  await turn.answered('alice', 'not written');
+  assert.equal(
+    existsSync(join(turn.host.workspaceOf('alice'), 'plan.txt')),
+    false,
+  );
+  // A mode with no conversation named is for the conversation the message goes in
+  heard('alice', 'help', { mode: 'auto' });
+  assert.equal(modeOf('alice', newer), 'auto');
+  assert.equal(modeOf('alice', older), 'manual', 'the other one is as it was');
+  // And a message that brings no mode changes none
+  heard('alice', 'help');
+  assert.equal(modeOf('alice', newer), 'auto');
+  assert.equal(modeOf('alice', older), 'manual');
+});
+
 test('the mode he sets takes hold in the turn that is running: manual asks, and automatic stops asking', async (t) => {
   const turn = bot(t, [
     calls('w', ['write_file', { file_path: 'one.txt', content: '1' }]),

@@ -1,4 +1,8 @@
-import type { BotCallContext, ChatFile } from './remote_bot_protocol.js';
+import type {
+  BotApprovalMode,
+  BotCallContext,
+  ChatFile,
+} from './remote_bot_protocol.js';
 import { decodeMemberSecretKey, isSealedSecret } from './member_secret_seal.js';
 import { createServer, type ServerResponse } from 'node:http';
 import { lstat, mkdir, unlink } from 'node:fs/promises';
@@ -100,6 +104,30 @@ export function frameContext(frame: {
     context.memberSecretKey = key;
   }
   return Object.keys(context).length ? context : undefined;
+}
+
+/**
+ * The approval mode the Hub tells with a message of the chat platform, and the conversation it keeps that mode for when
+ * it names one. A mode that is there and wrong refuses the frame; a conversation named with no mode says nothing.
+ */
+export function keptMode(op: {
+  mode?: unknown;
+  modeConversation?: unknown;
+}): { mode: BotApprovalMode; conversation?: string } | undefined {
+  if (op.mode === undefined) return undefined;
+  if (op.mode !== 'auto' && op.mode !== 'manual')
+    throw new BotError(400, 'invalid_request', 'invalid approval mode');
+  if (
+    op.modeConversation !== undefined &&
+    (typeof op.modeConversation !== 'string' || !op.modeConversation)
+  )
+    throw new BotError(400, 'invalid_request', 'invalid mode conversation');
+  return {
+    mode: op.mode,
+    ...(op.modeConversation !== undefined
+      ? { conversation: op.modeConversation }
+      : {}),
+  };
 }
 
 /** What the Hub names itself in a frame that is its own and not a member's. */
@@ -224,6 +252,8 @@ export async function serveRemoteBot(directory: string) {
                   request: string;
                   text: string;
                   files?: ChatFile[];
+                  mode?: unknown;
+                  modeConversation?: unknown;
                 };
             route?: ChatRoute;
             config?: RemoteModel | null;
@@ -372,6 +402,7 @@ export async function serveRemoteBot(directory: string) {
                 frame.op.files,
                 frame.configVersion,
                 context,
+                keptMode(frame.op),
               ),
             );
           }

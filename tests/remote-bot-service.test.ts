@@ -1,6 +1,7 @@
 // What a frame of the Hub says to the host that circle remote-bot starts: whose workspace, how many at once, and the
 // credential with the address it is good for.
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { request } from 'node:http';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -12,6 +13,7 @@ import {
 import { BotError } from '../src/remote_bot.js';
 import {
   frameContext,
+  keptMode,
   renewalToken,
   serveRemoteBot,
 } from '../src/remote_bot_service.js';
@@ -365,5 +367,120 @@ test(
       assert.equal(answered.status, 400, JSON.stringify(wrong));
       assert.equal(answered.body.code, 'invalid_request');
     }
+  },
+);
+
+test('a message of the chat platform says the approval mode the Hub keeps and the conversation it keeps it for, and a mode that is wrong refuses the frame', () => {
+  assert.equal(keptMode({}), undefined);
+  assert.deepEqual(keptMode({ mode: 'manual' }), { mode: 'manual' });
+  assert.deepEqual(keptMode({ mode: 'auto', modeConversation: 'c-1' }), {
+    mode: 'auto',
+    conversation: 'c-1',
+  });
+  // A conversation named with no mode says nothing
+  assert.equal(keptMode({ modeConversation: 'c-1' }), undefined);
+  for (const wrong of [
+    { mode: 'always' },
+    { mode: true },
+    { mode: null },
+    { mode: 'manual', modeConversation: 7 },
+    { mode: 'manual', modeConversation: '' },
+  ])
+    assert.throws(
+      () => keptMode(wrong),
+      (error: unknown) => error instanceof BotError && error.status === 400,
+      JSON.stringify(wrong),
+    );
+});
+
+test(
+  'over its socket the host says which conversation is his current one to a frame that brings nothing but the question, and sets the mode a message brings on the conversation named with it',
+  { skip: process.platform === 'win32' },
+  async (t) => {
+    const dir = scratch(t, 'rb-mode-');
+    const stop = await serveRemoteBot(dir);
+    cleanup(t, stop);
+    const call = (frame: unknown) =>
+      new Promise<{ status: number; body: Record<string, unknown> }>(
+        (resolve, reject) => {
+          const payload = Buffer.from(JSON.stringify(frame));
+          const req = request(
+            {
+              socketPath: join(dir, 'host.sock'),
+              path: '/chat',
+              method: 'POST',
+              headers: {
+                'content-type': 'application/json',
+                'content-length': payload.length,
+              },
+            },
+            (response) => {
+              const chunks: Buffer[] = [];
+              response.on('data', (chunk: Buffer) => chunks.push(chunk));
+              response.on('end', () =>
+                resolve({
+                  status: response.statusCode ?? 500,
+                  body: JSON.parse(Buffer.concat(chunks).toString('utf8')),
+                }),
+              );
+            },
+          );
+          req.on('error', reject);
+          req.end(payload);
+        },
+      );
+    const config = {
+      name: 'Synthetic',
+      protocol: 'openai',
+      endpoint: 'http://127.0.0.1:1/v1',
+      model: 'demo-bot',
+      key: 'synthetic-mode-key',
+    };
+    // What the Hub asks before a message of the chat platform: the member, the model connection, and the question
+    const asked = await call({
+      owner: 'member',
+      op: { action: 'discover' },
+      config,
+      configVersion: 1,
+    });
+    assert.equal(asked.status, 200);
+    const current = asked.body.current as string;
+    assert.match(current, /^[0-9a-f-]{36}$/);
+    const modeOf = async () =>
+      (
+        await call({
+          owner: 'member',
+          op: { action: 'history', conversation: current, after: 0 },
+        })
+      ).body.mode;
+    assert.equal(await modeOf(), 'auto');
+    const heard = (extra: Record<string, unknown>) =>
+      call({
+        owner: 'member',
+        // A word the host answers itself, so no model is called
+        op: {
+          action: 'inbound',
+          request: randomUUID(),
+          text: 'help',
+          ...extra,
+        },
+        config,
+        configVersion: 1,
+        route: { source: 'channel', issuer: 'chat', subject: 'chat-member' },
+      });
+    assert.equal(
+      (await heard({ mode: 'manual', modeConversation: current })).status,
+      200,
+    );
+    assert.equal(await modeOf(), 'manual');
+    const refused = await heard({ mode: 'always', modeConversation: current });
+    assert.equal(refused.status, 400);
+    assert.equal(
+      await modeOf(),
+      'manual',
+      'a frame that is refused changes nothing',
+    );
+    assert.equal((await heard({ mode: 'auto' })).status, 200);
+    assert.equal(await modeOf(), 'auto');
   },
 );

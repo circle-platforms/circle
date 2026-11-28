@@ -1024,6 +1024,11 @@ export class RemoteBot {
       .run(stored, receipt);
   }
 
+  /**
+   * A message that came through the chat platform. It names no conversation and goes in the member's current one. The
+   * approval mode is his setting and the Hub keeps it: `kept` is the mode the Hub tells with the message, as a send from his
+   * Circle carries one, for the conversation the Hub names, or, when it names none, for the one this message goes in.
+   */
   inbound(
     owner: string,
     request: string,
@@ -1033,6 +1038,7 @@ export class RemoteBot {
     files: ChatFile[] = [],
     configVersion?: number,
     context?: BotCallContext,
+    kept?: { mode: BotApprovalMode; conversation?: string },
   ) {
     try {
       return this.takeInbound(
@@ -1044,6 +1050,7 @@ export class RemoteBot {
         files,
         configVersion,
         context,
+        kept,
       );
     } finally {
       this.settleSecrets(owner);
@@ -1059,6 +1066,7 @@ export class RemoteBot {
     files: ChatFile[],
     configVersion: number | undefined,
     context: BotCallContext | undefined,
+    kept: { mode: BotApprovalMode; conversation?: string } | undefined,
   ) {
     this.#applyConfig(config, configVersion);
     if (context) this.noteContext(owner, context);
@@ -1076,6 +1084,17 @@ export class RemoteBot {
       .get(owner, request);
     const bot = this.ensureBot(owner);
     const current = old ? String(old.conversation) : bot.current;
+    // The mode the Hub keeps is set where the Hub says it is kept, whichever conversation the message goes in; a
+    // conversation that is not his is left alone, and nothing is put on another one instead
+    if (kept) {
+      const target = kept.conversation ?? current;
+      if (
+        this.db
+          .prepare('SELECT 1 FROM conversation WHERE owner=? AND id=?')
+          .get(owner, target)
+      )
+        this.setConversationMode(target, kept.mode);
+    }
     const existing = this.db
       .prepare(
         "SELECT 1 FROM conversation c JOIN event e ON c.id=e.conversation WHERE c.owner=? AND e.request=? AND e.role='notice'",
