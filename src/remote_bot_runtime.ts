@@ -27,6 +27,11 @@ import { runOutput, type OutputRunner } from './ink/clipboard.js';
 import { SKILL_DATA_FOLDER } from './local_skills.js';
 import { onboardingTools } from './onboarding_tools.js';
 import { botServerUrl } from './remote_bot_client.js';
+import {
+  hostKeySummary,
+  secretHostSummary,
+  secretsSentence,
+} from './remote_bot_approval.js';
 import type { MemberSecretView } from './remote_bot_member_secrets.js';
 import type {
   BotApprovalDecision,
@@ -42,6 +47,7 @@ import { AgentRuntime } from './runtime.js';
 import { defaultSettings } from './settings.js';
 import { TrustedHostKeys } from './terminal/hostkeys.js';
 import { loadProfiles, saveProfiles } from './terminal/profiles.js';
+import { SECRET_HOSTS_FILE, SecretHosts } from './terminal/secret_hosts.js';
 import { TerminalSessions } from './terminal/sessions.js';
 import { sshConnector } from './terminal/ssh.js';
 import { telnetConnector } from './terminal/telnet.js';
@@ -355,23 +361,6 @@ function componentEntry(
   return { ...entry, headers: { Authorization: authorization } };
 }
 
-/** The most secrets a card names; one that takes more says how many are left out. */
-const SECRETS_NAMED_ON_CARD = 8;
-
-/**
- * What a card says of a call that puts saved secrets in: which, by name, and that it asks every time. The call it is made from has
- * the names where the values would go: a value is never in it.
- */
-function secretsSentence(names: readonly string[] | undefined): string {
-  if (!names?.length) return '';
-  const shown = names.slice(0, SECRETS_NAMED_ON_CARD).join(', ');
-  const more =
-    names.length > SECRETS_NAMED_ON_CARD
-      ? ` and ${names.length - SECRETS_NAMED_ON_CARD} more`
-      : '';
-  return `; puts your saved ${names.length > 1 ? 'secrets' : 'secret'} ${shown}${more} in, and asks every time`;
-}
-
 function approvalSummary(call: ToolCall): string {
   const args = call.args ?? {};
   const text =
@@ -557,6 +546,11 @@ export async function runBotWorkspaceTurn(
         new Error('this bot has no screen to hand a device console over'),
       ),
   });
+  // The devices he agreed his passwords may be typed into where the console has no host key to confirm (Telnet): his own folder on
+  // the host, never his workspace. An SSH console has a host key he confirmed, which is the agreement for the passwords typed into it
+  const secretHosts = new SecretHosts(
+    join(paths.memberHome, SECRET_HOSTS_FILE),
+  );
   const decide = async (
     call: ToolCall,
     summary: string,
@@ -630,7 +624,11 @@ export async function runBotWorkspaceTurn(
           if (signal.aborted) return 'reject';
           const decision = await control.requestApproval(
             'terminal_connect',
-            `trust the ${approval.keyType} host key ${approval.fingerprint} of ${approval.host}`,
+            hostKeySummary(
+              approval.keyType,
+              approval.fingerprint,
+              approval.host,
+            ),
             {
               host: approval.host,
               keyType: approval.keyType,
@@ -644,6 +642,21 @@ export async function runBotWorkspaceTurn(
               : 'reject';
         },
         profiles,
+        // A saved password goes into a Telnet console only on a device he said yes to for it; his yes is kept
+        secretHosts: {
+          agreed: (name, host) => secretHosts.agreed(name, host),
+          ask: async (names, host, signal) => {
+            if (signal.aborted) return false;
+            const decision = await control.requestApproval(
+              'terminal_send',
+              secretHostSummary(names, host),
+              { host, secrets: [...names] },
+            );
+            if (decision === 'reject') return false;
+            for (const name of names) secretHosts.agree(name, host);
+            return true;
+          },
+        },
       }),
       ...onboardingTools({
         home: () => paths.memberHome,

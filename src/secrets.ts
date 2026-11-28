@@ -106,6 +106,22 @@ export function secretsNamedIn(
   );
   return [...used];
 }
+/**
+ * The names among `names` that the values of `args` refer to, leaving out the arguments called `except`: where else than in
+ * those a call puts a secret in.
+ */
+export function secretsNamedOutside(
+  args: Record<string, unknown>,
+  except: readonly string[],
+  names: readonly string[],
+): string[] {
+  return secretsNamedIn(
+    Object.fromEntries(
+      Object.entries(args).filter(([key]) => !except.includes(key)),
+    ),
+    names,
+  );
+}
 export function replaceLongest(
   text: string,
   pairs: Iterable<readonly [string, string]>,

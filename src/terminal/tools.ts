@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { loadToolPrompt } from '../system_prompt.js';
 import type { Effect, Tool, ToolContext } from '../types.js';
 import type { AgentRuntime } from '../runtime.js';
-import { standsIn } from '../secrets.js';
+import { secretsNamedIn, standsIn } from '../secrets.js';
 import {
   isLocalTerminal,
   TERMINAL_KEYS,
@@ -29,6 +29,14 @@ export interface TerminalPort {
     args: Record<string, unknown>,
     signal: AbortSignal,
   ): Promise<TerminalResult>;
+  /**
+   * The device a console of this conversation sits on, by its id or its name, and how it is reached: `host:port` and the
+   * transport. A port that types a saved secret only where the person agreed (TerminalToolOptions.secretHosts) has it.
+   */
+  target?(
+    conversation: string,
+    session: string,
+  ): { transport: 'ssh' | 'telnet' | 'local'; target: string } | undefined;
 }
 
 /** The runtime's side of the device terminals, over the utility process's port. */
@@ -159,8 +167,32 @@ export interface TerminalTabFacts {
   ): Record<string, unknown>;
 }
 
+/**
+ * Where a saved secret may be typed into a console that has no host key to confirm. The bot host gives it: the person's agreement
+ * is for a secret on a device, kept for him alone, and a device without one asks.
+ */
+export interface SecretHostChecks {
+  /** Whether the person agreed to typing this secret into this device (`host:port`). */
+  agreed(secret: string, host: string): boolean;
+  /**
+   * Asks the person whether these secrets may be typed into this device, and keeps his yes for each. False when he said no,
+   * or the call was stopped: nothing is typed.
+   */
+  ask(
+    secrets: readonly string[],
+    host: string,
+    signal: AbortSignal,
+  ): Promise<boolean>;
+}
+
 export interface TerminalToolOptions {
   confirm?: TerminalConfirm;
+  /**
+   * Set where the host asks about every call that puts a saved secret in (HarnessOptions.askBeforeSecrets): an SSH console has
+   * a host key the person confirmed, and takes a saved secret with no question of its own; a Telnet console has none, and takes
+   * it only on a device the person agreed to for that secret. Needs `port.target`.
+   */
+  secretHosts?: SecretHostChecks;
   /** The person's saved device profiles, read the way the manager reads them. */
   profiles?: () => TerminalProfile[];
   /** The person's terminal tabs, as `local:<id>` sessions beside the devices. */
@@ -235,7 +267,17 @@ export function terminalTools(
   port: TerminalPort,
   options: TerminalToolOptions = {},
 ): Tool[] {
-  const { confirm, profiles = () => [], tabs, destructiveWords } = options;
+  const {
+    confirm,
+    profiles = () => [],
+    tabs,
+    destructiveWords,
+    secretHosts,
+  } = options;
+  if (secretHosts && !port.target)
+    throw Error(
+      'a port that asks where a secret goes tells which device a console is',
+    );
   // Each conversation's devices: the host of every session the model has seen, and the
   // last one, kept from each result like the browser keeps the site of its page
   const hosts = new Map<string, Map<string, string>>();
@@ -382,6 +424,34 @@ export function terminalTools(
     );
     return result;
   };
+  /**
+   * Where this call types a saved secret: into a Telnet console the person has not agreed to for it, nothing is typed. An SSH
+   * console has had its host key confirmed, or no console of it could be open; a terminal tab of the person's own is theirs.
+   */
+  const agreeSecretHosts = async (
+    args: Record<string, unknown>,
+    context: ToolContext,
+  ): Promise<void> => {
+    if (!secretHosts) return;
+    // Only what the call types: another argument that names a secret was asked about before the tool ran
+    const named = secretsNamedIn(
+      context.rawArgs?.text,
+      context.secretNames ?? [],
+    );
+    if (!named.length) return;
+    const where = port.target?.(context.sessionId, String(args.session ?? ''));
+    if (where?.transport !== 'telnet') return;
+    const unagreed = named.filter(
+      (secret) => !secretHosts.agreed(secret, where.target),
+    );
+    if (
+      unagreed.length &&
+      !(await secretHosts.ask(unagreed, where.target, context.signal))
+    )
+      throw Error(
+        `the user did not agree to use the saved password${unagreed.length > 1 ? 's' : ''} ${unagreed.join(', ')} on ${where.target}; nothing was sent`,
+      );
+  };
   const tool = (
     name: string,
     action: TerminalAction,
@@ -393,8 +463,10 @@ export function terminalTools(
     description: loadToolPrompt(name) + (tabs ? (TAB_NOTES[name] ?? '') : ''),
     effect,
     subagents: false,
-    // What it types goes to a device console: the one place a saved secret goes in without a question of its own
+    // What it types goes to a device console: the one place a saved secret goes in without a question of the harness's own. The
+    // tool asks for a device that has no host key to confirm; a secret named in an argument it does not type asks as anywhere else
     deviceConsole: true,
+    consoleInput: action === 'send' ? ['text'] : [],
     ...(effect === 'read'
       ? {}
       : {
@@ -431,6 +503,7 @@ export function terminalTools(
       additionalProperties: false,
     },
     async run(args, context) {
+      if (action === 'send') await agreeSecretHosts(args, context);
       const result = await perform(action, args, context);
       return result.text;
     },
