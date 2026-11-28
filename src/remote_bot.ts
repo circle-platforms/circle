@@ -84,6 +84,13 @@ export interface RemoteBotOptions {
   resolveMemberMcp?: (
     owner: string,
   ) => Record<string, BotMemberMcpServer> | undefined;
+  /**
+   * How long a request that comes through a messaging app runs, with nothing told to its member, before the host tells
+   * him how far it is. A few seconds by default, so that a quick request sends none.
+   */
+  progressFirstMs?: number;
+  /** How long after a notice of how far it is the next may follow while the request runs. About a minute by default. */
+  progressEveryMs?: number;
 }
 
 export type ChatOperation =
@@ -364,6 +371,63 @@ export function splitReplyText(text: string): string[] {
   );
 }
 
+/** What the host waits, with nothing told to a member, before it tells him how far his request is, and between two such notices. */
+export const PROGRESS_FIRST_MS = 5_000;
+export const PROGRESS_EVERY_MS = 60_000;
+
+/** A span of time an option names: a positive number of milliseconds, or the default. */
+function spanOf(value: unknown, fallback: number): number {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0
+    ? value
+    : fallback;
+}
+
+/** What the host knows when it asks whether to tell a member how far his request is. */
+export interface ProgressState {
+  /** The time now, and the time the request began, in milliseconds. */
+  now: number;
+  startedAt: number;
+  /** When something was last told to him in this conversation, a message or a notice. */
+  toldAt?: number;
+  /** How many notices of how far it is this request has sent. */
+  sent: number;
+  firstMs: number;
+  everyMs: number;
+  /** An approval waits for him to decide: that is what he reads now. */
+  waitingForHim: boolean;
+  /** The last such notice has not been taken to his account yet: another would only pile up behind it. */
+  untaken: boolean;
+}
+
+/**
+ * Whether to tell a member how far his request is, or when to look again. The first notice is due when the request has
+ * run `firstMs` with nothing told to him, so that a quick request sends none; each next one `everyMs` after the last
+ * thing told to him, so that there is at most one in that time. It is then due even when the step has not changed: a
+ * step that runs for an hour and says nothing looks like a hang. None while an approval of his waits, and none while
+ * the last one is still on its way.
+ */
+export function progressStep(
+  state: ProgressState,
+): { tell: true } | { tell: false; again: number } {
+  const wait = state.sent === 0 ? state.firstMs : state.everyMs;
+  if (state.waitingForHim) return { tell: false, again: wait };
+  const since = state.now - Math.max(state.startedAt, state.toldAt ?? 0);
+  if (since < wait) return { tell: false, again: wait - since };
+  if (state.untaken) return { tell: false, again: state.everyMs };
+  return { tell: true };
+}
+
+/**
+ * How far a request is, in the form of the stop notice, which the messaging adapter and the window read with one
+ * pattern: the step it is at, and the steps that are done.
+ */
+export function progressText(
+  activeStep: string | null,
+  completedSteps: readonly string[],
+): string {
+  return `reply in progress${activeStep ? ` at step "${activeStep}"` : ''}${completedSteps.length ? `; completed: ${completedSteps.join(', ')}` : ''}`;
+}
+
 export async function attachFiles(
   home: string,
   owner: string,
@@ -458,6 +522,8 @@ export class RemoteBot {
   #configVersion = 0;
   private maxConcurrentRuns: number;
   private readonly options: RemoteBotOptions;
+  private readonly progressFirstMs: number;
+  private readonly progressEveryMs: number;
   private stopping = false;
   /** What the latest frame of each member said, as long as this process runs: his workspace, his credential. */
   private contexts = new Map<string, BotCallContext>();
@@ -499,6 +565,8 @@ export class RemoteBot {
     options: RemoteBotOptions = {},
   ) {
     this.options = options;
+    this.progressFirstMs = spanOf(options.progressFirstMs, PROGRESS_FIRST_MS);
+    this.progressEveryMs = spanOf(options.progressEveryMs, PROGRESS_EVERY_MS);
     this.maxConcurrentRuns = RemoteBot.limitOf(options.maxConcurrentRuns);
     this.db = new DatabaseSync(join(home, 'chat.sqlite'));
     this.db.exec(`
@@ -1990,6 +2058,12 @@ export class RemoteBot {
       before.completed,
       route,
     );
+    const stopWatching = this.watchProgress(
+      conversation,
+      request,
+      running,
+      route,
+    );
     let tail = '';
     let modelInvoked = false;
     let refusedOnce = false;
@@ -2315,6 +2389,7 @@ export class RemoteBot {
             .run(conversation, request);
       })
       .finally(() => {
+        stopWatching();
         this.active.delete(conversation);
         this.drainQueue(conversation);
       });
@@ -2368,6 +2443,103 @@ export class RemoteBot {
       );
   }
 
+  /**
+   * Tells a member how far his request is while it runs, where nothing else shows it: the replies of a request that comes
+   * through a messaging app (its route names his account there) are read in that app, which has no live step to read, as a
+   * window has. A notice goes with the request's own route and into its own conversation, so it reaches the account the
+   * request came from and no other. Returns what ends the watch.
+   */
+  private watchProgress(
+    conversation: string,
+    request: string,
+    running: {
+      abort: AbortController;
+      activeStep: string | null;
+      completedSteps: readonly string[];
+    },
+    route: ChatRoute | undefined,
+  ): () => void {
+    if (!route?.subject) return () => undefined;
+    const startedAt = Date.now();
+    let sent = 0;
+    let last: string | undefined;
+    let timer: NodeJS.Timeout | undefined;
+    let ended = false;
+    const lookAgainIn = (ms: number) => {
+      // A timer takes up to 2^31 - 1 milliseconds: past that the host looks again then, and works out what is left
+      timer = setTimeout(
+        look,
+        Math.min(2_147_483_647, Math.max(1, Math.ceil(ms))),
+      );
+      timer.unref();
+    };
+    const look = () => {
+      timer = undefined;
+      // The request ended, was stopped or cut off, or the host is closing: nothing is told about it any more
+      if (
+        ended ||
+        this.stopping ||
+        this.active.get(conversation) !== running ||
+        running.abort.signal.aborted
+      )
+        return;
+      try {
+        const told = this.db
+          .prepare(
+            'SELECT at FROM event WHERE conversation=? ORDER BY cursor DESC LIMIT 1',
+          )
+          .get(conversation) as { at?: string } | undefined;
+        const toldAt = told?.at ? Date.parse(told.at) : Number.NaN;
+        const next = progressStep({
+          now: Date.now(),
+          startedAt,
+          ...(Number.isNaN(toldAt) ? {} : { toldAt }),
+          sent,
+          firstMs: this.progressFirstMs,
+          everyMs: this.progressEveryMs,
+          waitingForHim:
+            this.db
+              .prepare(
+                "SELECT 1 FROM approval WHERE conversation=? AND status='pending'",
+              )
+              .get(conversation) !== undefined,
+          untaken:
+            last !== undefined &&
+            this.db
+              .prepare(
+                "SELECT 1 FROM delivery d JOIN event e ON e.id=d.id WHERE e.conversation=? AND e.request=? AND e.role='notice' AND d.state='queued'",
+              )
+              .get(conversation, last) !== undefined,
+        });
+        if (!next.tell) {
+          lookAgainIn(next.again);
+          return;
+        }
+        last = this.nextNoticeRequestKey(conversation, `${request}:progress`);
+        this.append(
+          conversation,
+          last,
+          'notice',
+          progressText(running.activeStep, running.completedSteps),
+          route,
+          [],
+          undefined,
+          undefined,
+          'reply_progress',
+        );
+        sent += 1;
+        lookAgainIn(this.progressEveryMs);
+      } catch {
+        // How far a request is is a courtesy: when it cannot be written the request goes on, and so does the host
+      }
+    };
+    lookAgainIn(this.progressFirstMs);
+    return () => {
+      ended = true;
+      clearTimeout(timer);
+    };
+  }
+
   /** What the model is told of a request a restart cut off: what it had done, and that the results are gone. */
   private interruptedNote(progress: {
     activeStep: string | null;
@@ -2384,7 +2556,8 @@ export class RemoteBot {
 
   /**
    * The request a restart or a model failure cut off in this conversation: its last message has no reply, and the latest
-   * notice after it is one the host goes on from. It is not lost and the member does not send it again.
+   * notice after it, not counting the ones that say how far the request was, is one the host goes on from. It is not lost
+   * and the member does not send it again.
    */
   private unfinishedRequest(
     conversation: string,
@@ -2403,7 +2576,7 @@ export class RemoteBot {
     if (hasAssistant) return undefined;
     const latestNotice = this.db
       .prepare(
-        "SELECT code FROM event WHERE conversation=? AND role='notice' AND cursor>? ORDER BY cursor DESC LIMIT 1",
+        "SELECT code FROM event WHERE conversation=? AND role='notice' AND cursor>? AND (code IS NULL OR code<>'reply_progress') ORDER BY cursor DESC LIMIT 1",
       )
       .get(conversation, lastUser.cursor) as
       { code: string | null } | undefined;

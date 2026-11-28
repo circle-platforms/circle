@@ -67,6 +67,7 @@ const REMOTE_BOT_NOTICE_LABELS: Readonly<Record<string, () => string>> = {
   bot_disabled_aborted: () => t('bot model was disabled; active reply stopped'),
   credential_blocked: () => t('message cannot contain bot credentials'),
   reply_stopped: () => t('reply stopped'),
+  reply_progress: () => t('reply in progress'),
   host_restarted_queued: () =>
     t('host restarted while queued; message runs again'),
   host_restarted_interrupted: () =>
@@ -119,6 +120,7 @@ const REMOTE_BOT_NOTICE_FALLBACKS: Readonly<Record<string, string>> = {
   'bot model was disabled; active reply stopped': 'bot_disabled_aborted',
   'message cannot contain bot credentials': 'credential_blocked',
   'reply stopped': 'reply_stopped',
+  'reply in progress': 'reply_progress',
   'host restarted while queued; message runs again': 'host_restarted_queued',
   'host restarted; previous request outcome unknown':
     'host_restarted_interrupted',
@@ -144,6 +146,9 @@ const REMOTE_BOT_NOTICE_FALLBACKS: Readonly<Record<string, string>> = {
 // What the host says of a stop beyond the fact: the step it stopped at and the ones that were done
 const REPLY_STOPPED_DETAIL =
   /^reply stopped(?: at step "(.+?)")?(?:; completed: (.+))?$/;
+// What the host says of a request that runs, in the same form: the step it is at and the ones that were done
+const REPLY_PROGRESS_DETAIL =
+  /^reply in progress(?: at step "(.+?)")?(?:; completed: (.+))?$/;
 
 export function formatRemoteBotNotice(
   code: string | undefined,
@@ -155,6 +160,15 @@ export function formatRemoteBotNotice(
       return [
         t('reply stopped'),
         ...(detail[1] ? [t('at step {step}', { step: detail[1] })] : []),
+        ...(detail[2] ? [t('completed: {steps}', { steps: detail[2] })] : []),
+      ].join(' · ');
+  }
+  if (code === 'reply_progress') {
+    const detail = REPLY_PROGRESS_DETAIL.exec(fallbackText.trim());
+    if (detail && (detail[1] || detail[2]))
+      return [
+        t('reply in progress'),
+        ...(detail[1] ? [t('step: {step}', { step: detail[1] })] : []),
         ...(detail[2] ? [t('completed: {steps}', { steps: detail[2] })] : []),
       ].join(' · ');
   }

@@ -1569,6 +1569,44 @@ test('formatChannelNotice says in Chinese that the tools of the Hub or the comma
   }
 });
 
+test('formatChannelNotice says in Chinese how far a request is, with the step it is at and the steps that are done, as it does for a stop', () => {
+  // The host writes both in one form; the steps are the tools' own words, and the code decides which sentence they stand in
+  assert.equal(
+    formatChannelNotice(
+      'reply_progress',
+      'reply in progress at step "start_run (Hub)"; completed: get_nodes (Hub), glob',
+    ),
+    '仍在处理（当前步骤「start_run (Hub)」，已完成：get_nodes (Hub), glob）。',
+  );
+  assert.equal(
+    formatChannelNotice(
+      'reply_stopped',
+      'reply stopped at step "start_run (Hub)"; completed: get_nodes (Hub), glob',
+    ),
+    '已停止回复（停在步骤「start_run (Hub)」，已完成：get_nodes (Hub), glob）。',
+  );
+  assert.equal(
+    formatChannelNotice(
+      'reply_progress',
+      'reply in progress; completed: get_nodes (Hub)',
+    ),
+    '仍在处理（已完成：get_nodes (Hub)）。',
+  );
+  assert.equal(
+    formatChannelNotice(
+      'reply_progress',
+      'reply in progress at step "running turn"',
+    ),
+    '仍在处理（当前步骤「running turn」）。',
+  );
+  // With no step to name, and with words the host did not write in this form, no English reaches the member
+  for (const raw of ['reply in progress', 'still going', ''])
+    assert.equal(
+      formatChannelNotice('reply_progress', raw),
+      '仍在处理，请稍候。',
+    );
+});
+
 test('R1: formatChannelNotice translates all 23 host notice codes after verifyDeliveryIntent passes and aborts tampered notices', async () => {
   const allCodes = [
     'help',

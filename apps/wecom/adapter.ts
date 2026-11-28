@@ -83,6 +83,7 @@ const CHANNEL_NOTICE_MESSAGES: Record<string, string> = {
   bot_disabled_aborted: '机器人模型已停用，当前回复已中止。',
   credential_blocked: '消息不能包含机器人凭据，未予处理。',
   reply_stopped: '已停止回复。',
+  reply_progress: '仍在处理，请稍候。',
   host_restarted_queued: '机器人宿主已重启，排队的请求会重新执行。',
   host_restarted_interrupted:
     '机器人宿主已重启，上一条请求被中断、结果未知；机器人会接着处理，不用重新发送。',
@@ -163,6 +164,9 @@ const APPROVAL_PROMPT_RE =
   /^approval required for ([^:\n]+):\s*(.*?)\s*\[approval_id=([^\];]+)(?:;\s*conversation=([^\]]+))?\]\s*$/;
 const REPLY_STOPPED_RE =
   /^reply stopped(?:\s+at step "([^"]+)")?(?:;\s*completed:\s*(.+))?$/;
+// How far a request is while it runs: the host writes it in the form of the stop notice
+const REPLY_PROGRESS_RE =
+  /^reply in progress(?:\s+at step "([^"]+)")?(?:;\s*completed:\s*(.+))?$/;
 
 function parseApprovalPrompt(text: string):
   | {
@@ -262,6 +266,16 @@ export function formatChannelNotice(
       return `已停止回复（${parts.join('，')}）。`;
     }
     return CHANNEL_NOTICE_MESSAGES.reply_stopped!;
+  }
+  if (code === 'reply_progress') {
+    const match = trimmed.match(REPLY_PROGRESS_RE);
+    if (match && (match[1] || match[2])) {
+      const parts: string[] = [];
+      if (match[1]) parts.push(`当前步骤「${match[1]}」`);
+      if (match[2]) parts.push(`已完成：${match[2]}`);
+      return `仍在处理（${parts.join('，')}）。`;
+    }
+    return CHANNEL_NOTICE_MESSAGES.reply_progress!;
   }
   if (code && Object.hasOwn(CHANNEL_NOTICE_MESSAGES, code)) {
     return CHANNEL_NOTICE_MESSAGES[code]!;
