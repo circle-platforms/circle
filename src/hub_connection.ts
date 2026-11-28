@@ -8,9 +8,33 @@ import { mcpServer } from './mcp_config.js';
 import { parseMinCircleVersion } from './circle_version_gate.js';
 import { untrustedCertificateOf } from './tls_trust.js';
 
+/**
+ * A component the Hub hosts, as its discovery document lists it (`components`): a service of its own with an MCP
+ * endpoint on the Hub's own origin, reached with the caller's own Hub sign-in.
+ */
+export interface HubComponent {
+  /** Its own name: lowercase letters, digits and hyphens, at most 64 characters. */
+  id: string;
+  /** A short name for people, at most 120 characters. */
+  title: string;
+  /** The absolute address of its MCP endpoint (streamable HTTP). */
+  endpoint: string;
+}
+
+/** The components a Hub lists, and what Circle left out of its list. */
+export interface HubComponents {
+  components: HubComponent[];
+  /** One short line each, saying which and why. */
+  leftOut: string[];
+}
+
 export interface HubDiscoveryInfo {
   endpoint: string;
   minCircleVersion?: string;
+  /** The components the Hub lists that are valid and on its own origin; absent when it lists none. */
+  components?: HubComponent[];
+  /** What the Hub listed and Circle left out, one short line each saying which and why; absent when nothing was. */
+  componentsLeftOut?: string[];
 }
 
 export type HubLoginFailureCode =
@@ -227,6 +251,99 @@ export function hubCandidates(typed: string): URL[] {
   ];
 }
 
+/** What a component's own name is: lowercase letters, digits and hyphens, at most 64 characters. */
+const COMPONENT_ID = /^[a-z0-9-]{1,64}$/;
+/** The longest title a component has. */
+const COMPONENT_TITLE_MAX = 120;
+/** Control characters, which a title that a notice shows must not carry. */
+const CONTROL_CHARACTERS = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
+/** The most components taken from one Hub: a Hub that lists more than this is not hosting what Circle can use. */
+export const MAX_HUB_COMPONENTS = 16;
+/** The most lines said of what was left out; the rest are counted. */
+const LEFT_OUT_LINES = 8;
+
+/**
+ * The components a discovery document lists (`components`, absent when the Hub hosts none). Each is taken only when it
+ * has a valid id and title and an address on the Hub's own origin (the rule of `mcp.endpoint`), is not the Hub's own
+ * endpoint, and is listed once; what is not taken is said, one line each, and the others are still taken.
+ */
+export function parseHubComponents(
+  raw: unknown,
+  origin: URL,
+  hubEndpoint: string,
+): HubComponents {
+  const components: HubComponent[] = [];
+  const leftOut: string[] = [];
+  let more = 0;
+  const left = (line: string): void => {
+    if (leftOut.length < LEFT_OUT_LINES) leftOut.push(line);
+    else more++;
+  };
+  if (raw !== undefined) {
+    if (!Array.isArray(raw)) left('its list of components is not a list');
+    else {
+      const ids = new Set<string>();
+      const addresses = new Map<string, string>();
+      const hub = new URL(hubEndpoint).href;
+      raw.forEach((item: unknown, index) => {
+        const id =
+          isPlainObject(item) &&
+          typeof item.id === 'string' &&
+          COMPONENT_ID.test(item.id)
+            ? item.id
+            : undefined;
+        const refuse = (why: string): void =>
+          left(`${id ?? `component ${index + 1}`}: ${why}`);
+        if (!isPlainObject(item)) return refuse('it is not a component');
+        if (id === undefined)
+          return refuse(
+            'its id is not 1 to 64 lowercase letters, digits and hyphens',
+          );
+        const title = typeof item.title === 'string' ? item.title.trim() : '';
+        if (
+          !title ||
+          title.length > COMPONENT_TITLE_MAX ||
+          CONTROL_CHARACTERS.test(title)
+        )
+          return refuse(
+            `its title is not a short text of ${COMPONENT_TITLE_MAX} characters at most`,
+          );
+        let url: URL;
+        try {
+          if (typeof item.endpoint !== 'string') throw new TypeError('address');
+          url = new URL(item.endpoint);
+        } catch {
+          return refuse('its address is not a web address');
+        }
+        if (
+          (url.protocol !== 'http:' && url.protocol !== 'https:') ||
+          url.username ||
+          url.password ||
+          url.hash
+        )
+          return refuse('its address is not a plain http or https address');
+        if (url.origin !== origin.origin)
+          return refuse("its address is not on the Hub's own origin");
+        if (url.href === hub)
+          return refuse("its address is the Hub's own endpoint");
+        if (ids.has(id)) return refuse('it is listed twice');
+        const same = addresses.get(url.href);
+        if (same !== undefined)
+          return refuse(`its address is the one of ${same}`);
+        if (components.length >= MAX_HUB_COMPONENTS)
+          return refuse(
+            `more than ${MAX_HUB_COMPONENTS} components are listed`,
+          );
+        ids.add(id);
+        addresses.set(url.href, id);
+        components.push({ id, title, endpoint: url.href });
+      });
+    }
+  }
+  if (more) leftOut.push(`and ${more} more`);
+  return { components, leftOut };
+}
+
 /** The MCP endpoint a Hub's discovery names, when it is on the Hub's own origin. */
 function sameOrigin(raw: unknown, origin: URL): string | undefined {
   if (typeof raw !== 'string') return undefined;
@@ -261,12 +378,17 @@ async function json(
     : undefined;
 }
 
-/** The MCP endpoint (and optional minimum Circle version) of the Hub at `origin`, or undefined when no Hub answers there. */
-async function hubAt(
+/**
+ * What the Hub at `origin` says of itself: its MCP endpoint, the minimum Circle version and the components it lists, or
+ * undefined when no Hub answers there. `documented` is true when that came from its discovery document, whose
+ * `components` is the whole of what it hosts, and false for a server that answers only the protected-resource metadata
+ * of its `/mcp`, which says nothing of components.
+ */
+async function readHub(
   origin: URL,
   fetcher: typeof fetch,
   signal: AbortSignal,
-): Promise<HubDiscoveryInfo | undefined> {
+): Promise<{ info: HubDiscoveryInfo; documented: boolean } | undefined> {
   const discovery = await json(
     new URL('/.well-known/knowledge-sync', origin).href,
     fetcher,
@@ -281,9 +403,19 @@ async function hubAt(
     const minCircleVersion = parseMinCircleVersion(
       discovery?.min_circle_version,
     );
-    return {
+    const { components, leftOut } = parseHubComponents(
+      discovery?.components,
+      origin,
       endpoint,
-      ...(minCircleVersion ? { minCircleVersion } : {}),
+    );
+    return {
+      documented: true,
+      info: {
+        endpoint,
+        ...(minCircleVersion ? { minCircleVersion } : {}),
+        ...(components.length ? { components } : {}),
+        ...(leftOut.length ? { componentsLeftOut: leftOut } : {}),
+      },
     };
   }
   const resource = await json(
@@ -292,7 +424,48 @@ async function hubAt(
     signal,
   );
   const resourceEndpoint = sameOrigin(resource?.resource, origin);
-  return resourceEndpoint ? { endpoint: resourceEndpoint } : undefined;
+  return resourceEndpoint
+    ? { documented: false, info: { endpoint: resourceEndpoint } }
+    : undefined;
+}
+
+/** The MCP endpoint (and optional minimum Circle version) of the Hub at `origin`, or undefined when no Hub answers there. */
+async function hubAt(
+  origin: URL,
+  fetcher: typeof fetch,
+  signal: AbortSignal,
+): Promise<HubDiscoveryInfo | undefined> {
+  return (await readHub(origin, fetcher, signal))?.info;
+}
+
+/**
+ * The components the Hub whose MCP endpoint is `endpoint` lists now, read from its discovery document, as they are
+ * when a person connects it. Nothing when that origin does not answer with a discovery document naming this endpoint
+ * (it is not reachable, or it is not this Hub): what is kept for the Hub then stays as it is.
+ */
+export async function hubComponentsAt(
+  endpoint: string,
+  fetcher: typeof fetch = fetch,
+  signal: AbortSignal = AbortSignal.timeout(FIND_TIMEOUT_MS),
+): Promise<HubComponents | undefined> {
+  let url: URL;
+  try {
+    url = new URL(endpoint);
+  } catch {
+    return undefined;
+  }
+  let read: Awaited<ReturnType<typeof readHub>>;
+  try {
+    read = await readHub(new URL(url.origin), fetcher, signal);
+  } catch {
+    return undefined;
+  }
+  if (!read?.documented || new URL(read.info.endpoint).href !== url.href)
+    return undefined;
+  return {
+    components: read.info.components ?? [],
+    leftOut: read.info.componentsLeftOut ?? [],
+  };
 }
 
 /**
