@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { redactSecrets } from './secrets.js';
 
 export const FOREIGN_ACTIVITY_SCHEMA = 'foreign-activity-scan@1' as const;
@@ -23,11 +24,41 @@ export interface OwnLogin {
   tty: string;
 }
 
+/**
+ * What one confirmation keeps of an item the scan read and counted as another system's: its identity, and a short description
+ * for the person's eyes. The identity is a digest of what the item is (its kind, the user, the program and what it was started
+ * with), never of its process number or the terminal it sits on, so the same program started again is the same item.
+ */
+export interface ReadActivity {
+  digest: string;
+  kind: ForeignActivityKind;
+  user?: string;
+  summary: string;
+}
+
+/** The listing the person last confirmed for a host: the identities of what he was shown and agreed to go on beside. */
+export interface ForeignActivityBaseline {
+  /** When he confirmed it, in milliseconds since the epoch. */
+  confirmed_at: number;
+  digests: ReadonlySet<string>;
+}
+
 export interface ForeignActivityReport {
   schema: typeof FOREIGN_ACTIVITY_SCHEMA;
   endpoint: string;
   detected: boolean;
+  /**
+   * What the person has to decide on: what the scan read that the listing he last confirmed does not hold (all of it where
+   * there is no such listing), and what a model only says it saw.
+   */
   activities: ForeignActivityItem[];
+  /**
+   * What the scan read that the listing he last confirmed already holds: told here, not listed to him again and not counted.
+   * Empty where he has confirmed nothing for this host, or the scan read nothing.
+   */
+  known: ForeignActivityItem[];
+  /** Present where a listing he confirmed was applied: when he confirmed it, and how many of the items read are in it. */
+  baseline?: { confirmed_at: number; known: number };
   /**
    * What the console itself showed to be this conversation's own: the login it made, which it names when asked. Told to the
    * person, and not counted as another system's.
@@ -61,6 +92,16 @@ export interface ForeignActivityScanInput {
   ignoreProcesses?: readonly string[];
   /** The call's own signal: a read that fails because the call was stopped is a stop, not an unread environment. */
   signal?: AbortSignal;
+  /**
+   * The listing the person last confirmed for this host, kept by Circle and never taken from a call. What the scan read that is
+   * in it is told as known and not asked about again; only what is not in it waits for him.
+   */
+  baseline?: ForeignActivityBaseline;
+  /**
+   * Called once, when the scan read the environment, with everything it read and counted as another system's (what a
+   * baseline holds and what it does not), each identity once: what a confirmation of this scan keeps.
+   */
+  onRead?: (read: ReadActivity[]) => void;
 }
 
 export const DEFAULT_FOREIGN_SCAN_PROBES: readonly string[] = [
@@ -97,11 +138,22 @@ function sanitizeText(text: string, secrets: Record<string, string>): string {
   return redactSecrets(text, secrets).replace(/\s+/g, ' ').trim();
 }
 
-/** One line of a listing, and the login it stands for where it names one. */
+/** One line of a listing, the login it stands for where it names one, and the identity of what it lists. */
 interface Listed {
   item: ForeignActivityItem;
   login?: OwnLogin;
+  digest: string;
 }
+
+const digestOf = (identity: readonly string[]): string =>
+  createHash('sha256').update(JSON.stringify(identity)).digest('hex');
+
+// A login's terminal, and the sshd process that holds it, carry a number that is another one at every login
+const TERMINAL_NUMBER = /\b(pts\/|tty)\d+/g;
+
+/** Where a login came from, as `who` shows it in brackets behind the time: none for a login on the host's own console. */
+const loginOrigin = (detail: string): string =>
+  /\(([^()]*)\)\s*$/.exec(detail)?.[1]?.trim() ?? '';
 
 function parseListing(
   output: string,
@@ -137,9 +189,10 @@ function parseListing(
       const asked =
         askedUsers.has(user.toLowerCase()) ||
         askedProcs.has(comm.toLowerCase());
+      const kind = isGateway ? 'gateway' : 'process';
       listed.push({
         item: {
-          kind: isGateway ? 'gateway' : 'process',
+          kind,
           summary: `${comm} (PID ${pid}, 用户 ${user})`,
           pid,
           user,
@@ -147,6 +200,13 @@ function parseListing(
           ...(asked ? { asked_to_leave_out: true as const } : {}),
         },
         ...(session ? { login: { user: session[1]!, tty: session[2]! } } : {}),
+        // The same program started again has another process number, and is the same item
+        digest: digestOf([
+          kind,
+          user,
+          comm,
+          args.replace(TERMINAL_NUMBER, '$1N'),
+        ]),
       });
       continue;
     }
@@ -154,17 +214,20 @@ function parseListing(
     if (whoMatch) {
       const user = sanitizeText(whoMatch[1]!, secrets);
       const tty = sanitizeText(whoMatch[2]!, secrets);
+      const detail = sanitizeText(whoMatch[3]!, secrets);
       listed.push({
         item: {
           kind: 'session',
           summary: `登录会话 ${user} (${tty})`,
           user,
-          detail: sanitizeText(whoMatch[3]!, secrets),
+          detail,
           ...(askedUsers.has(user.toLowerCase())
             ? { asked_to_leave_out: true as const }
             : {}),
         },
         login: { user, tty },
+        // A login of the same user from the same place is the same item, on whatever terminal it sits
+        digest: digestOf(['session', user, loginOrigin(detail)]),
       });
     }
   }
@@ -199,12 +262,21 @@ export function parseOwnLogin(output: string): OwnLogin | undefined {
 /** The mark a line carries that a call asked to leave out. */
 const LEFT_OUT_MARK = '（这次调用要求略去它，这里照样列出）';
 
+/** A time as the person reads it, in his own time zone. */
+export function whenText(ms: number): string {
+  const at = new Date(ms);
+  const two = (n: number): string => String(n).padStart(2, '0');
+  return `${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())} ${two(at.getHours())}:${two(at.getMinutes())}`;
+}
+
 function buildDisclosureZh(
   endpoint: string,
   activities: readonly ForeignActivityItem[],
   own: readonly ForeignActivityItem[],
   unread: string,
   ownUnknown: boolean,
+  /** The listing he confirmed that was applied, and what of the read it already holds. */
+  confirmed?: { at: number; known: number },
 ): string {
   const lines = activities.map(
     (item) =>
@@ -227,19 +299,33 @@ function buildDisclosureZh(
           .join('；')}。`,
       ]
     : [];
-  if (!activities.length) {
+  if (!activities.length && !confirmed?.known) {
     return [
       `已在 ${endpoint} 完成只读检查，未发现其他正在运行的进程、会话或占用锁。`,
       ...ownLines,
     ].join('\n');
   }
+  // Everything that runs there is in the listing he confirmed: nothing is asked, and the answer says why
+  if (!activities.length && confirmed) {
+    return [
+      `已在 ${endpoint} 完成只读检查：读到的其他系统或用户共 ${confirmed.known} 项，都在他 ${whenText(confirmed.at)} 确认过的名单里，没有新出现的，这次不再问他。`,
+      ...ownLines,
+    ].join('\n');
+  }
   const asked = activities.filter((item) => item.asked_to_leave_out).length;
   return [
-    `现成环境 ${endpoint} 上发现其他系统或用户仍在运行，未触动任何他人进程、会话或锁；请确认是否继续接入：`,
+    confirmed
+      ? `现成环境 ${endpoint} 上有 ${activities.length} 项是他 ${whenText(confirmed.at)} 确认过的名单里没有的，未触动任何他人进程、会话或锁；请确认是否继续接入：`
+      : `现成环境 ${endpoint} 上发现其他系统或用户仍在运行，未触动任何他人进程、会话或锁；请确认是否继续接入：`,
     ...lines,
     ...(asked
       ? [
           `其中 ${asked} 项是这次调用要求略去的：略去了他就看不到它们，所以照样列出，也照样算作别人在用，仍然等他决定。`,
+        ]
+      : []),
+    ...(confirmed?.known
+      ? [
+          `另有 ${confirmed.known} 项在那份名单里，是他已确认过的，这次没有再列出，不再问他。`,
         ]
       : []),
     ...ownLines,
@@ -352,16 +438,46 @@ export async function foreignActivityScan(
     one.login?.user === ownLogin.user &&
     one.login.tty === ownLogin.tty;
   const own = once(listed.filter(isOwn).map((one) => one.item));
+  const others = listed.filter((one) => !isOwn(one));
+  // The listing he confirmed counts only for what the scan itself read, and only when it read the environment
+  const confirmed = looked ? input.baseline : undefined;
+  const heldBefore = (one: Listed): boolean =>
+    confirmed?.digests.has(one.digest) === true;
+  const known = once(others.filter(heldBefore).map((one) => one.item));
   const distinct = once([
     ...claimed,
-    ...listed.filter((one) => !isOwn(one)).map((one) => one.item),
+    ...others.filter((one) => !heldBefore(one)).map((one) => one.item),
   ]);
   const detected = distinct.length > 0;
+  if (looked && input.onRead) {
+    const seen = new Set<string>();
+    const read: ReadActivity[] = [];
+    for (const one of others) {
+      if (seen.has(one.digest)) continue;
+      seen.add(one.digest);
+      read.push({
+        digest: one.digest,
+        kind: one.item.kind,
+        ...(one.item.user ? { user: one.item.user } : {}),
+        summary: one.item.summary,
+      });
+    }
+    input.onRead(read);
+  }
   return {
     schema: FOREIGN_ACTIVITY_SCHEMA,
     endpoint,
     detected,
     activities: distinct,
+    known,
+    ...(confirmed
+      ? {
+          baseline: {
+            confirmed_at: confirmed.confirmed_at,
+            known: known.length,
+          },
+        }
+      : {}),
     own,
     // Only what Circle read can ask the person to decide; a claim nobody read asks him nothing yet
     requires_confirmation: looked && detected,
@@ -373,6 +489,9 @@ export async function foreignActivityScan(
       own,
       sanitizeText(unread, secrets),
       ownAsked && ownLogin === undefined,
+      confirmed
+        ? { at: confirmed.confirmed_at, known: known.length }
+        : undefined,
     ),
   };
 }

@@ -6,6 +6,7 @@ import {
   gateForeignActivity,
   isReadOnlyForeignScanCommand,
   parseForeignProcessOutput,
+  type ReadActivity,
 } from '../src/foreign_activity.js';
 
 const SECRET_TOKEN = 'secret-jump-password-value';
@@ -449,4 +450,214 @@ test('11-4: the console is asked for its own login only when a listing shows a l
   // No login listed, so there is none that could be taken for his
   assert.doesNotMatch(scan.disclosure_zh, /没能读出这个终端自己/);
   assert.equal(isReadOnlyForeignScanCommand('who am i'), true);
+});
+
+// ---- the listing he last confirmed: a later scan asks him only about what is new --------------------------------------------
+
+/**
+ * A busy host as a real one is: system programs, another system's program and a colleague's login beside the console's own
+ * login. A later look at the same host shows the same things under other process numbers and on another terminal.
+ */
+function realHost(options: { first: number; tty: number; extra?: string[] }) {
+  const { first, tty, extra = [] } = options;
+  return async (command: string): Promise<string> => {
+    if (command.startsWith('ps '))
+      return [
+        `${first} root systemd /sbin/init`,
+        `${first + 1} root cron cron -f`,
+        `${first + 2} someone-else test-runner test-runner --suite nightly`,
+        `${first + 3} alice sshd sshd: alice@pts/${tty}`,
+        `${first + 4} operator sshd sshd: operator@pts/9`,
+        ...extra,
+      ].join('\n');
+    if (command === 'who am i')
+      return 'operator pts/9 2026-11-28 10:00 (192.0.2.5)';
+    return [
+      'operator pts/9 2026-11-28 10:00 (192.0.2.5)',
+      `alice pts/${tty} 2026-11-28 ${10 + tty}:05 (192.0.2.60)`,
+    ].join('\n');
+  };
+}
+
+const CONFIRMED_AT = Date.parse('2026-11-28T10:30:00');
+
+async function confirmedListing(endpoint: string) {
+  let read: ReadActivity[] = [];
+  const first = await foreignActivityScan({
+    endpoint,
+    runReadOnly: realHost({ first: 100, tty: 2 }),
+    onRead: (items) => {
+      read = items;
+    },
+  });
+  return {
+    first,
+    read,
+    baseline: {
+      confirmed_at: CONFIRMED_AT,
+      digests: new Set(read.map((item) => item.digest)),
+    },
+  };
+}
+
+test('11-4: the first scan of a host lists everything, and a scan given the listing he confirmed lists only what is new and says so', async () => {
+  const endpoint = '192.0.2.61:22';
+  const { first, read, baseline } = await confirmedListing(endpoint);
+  // Nothing is known of this host yet: every system program and every login is told, as before
+  assert.equal(first.looked, true);
+  assert.deepEqual(first.known, []);
+  assert.equal(first.baseline, undefined);
+  assert.equal(first.activities.length, 5);
+  assert.equal(first.requires_confirmation, true);
+  // What was read and counted is what a confirmation keeps: once each, without the program's own number in its identity
+  assert.equal(read.length, 5);
+  assert.equal(new Set(read.map((item) => item.digest)).size, 5);
+
+  // Later: the same programs under other numbers, the colleague's login on another terminal, and one program nobody confirmed
+  const later = await foreignActivityScan({
+    endpoint,
+    baseline,
+    runReadOnly: realHost({
+      first: 900,
+      tty: 5,
+      extra: ['4000 mallory miner miner --pool pool.example'],
+    }),
+  });
+  assert.equal(later.looked, true);
+  assert.deepEqual(
+    later.activities.map((item) => item.summary),
+    ['miner (PID 4000, 用户 mallory)'],
+  );
+  assert.equal(later.known.length, 5);
+  assert.deepEqual(later.baseline, { confirmed_at: CONFIRMED_AT, known: 5 });
+  assert.equal(later.detected, true);
+  assert.equal(later.requires_confirmation, true);
+  assert.equal(gateForeignActivity(later).proceed, false);
+  assert.equal(gateForeignActivity(later, { confirmed: true }).proceed, true);
+  // The answer says it asks about what is new only, how much it left out, and since when; what was left out is not listed in it
+  assert.match(later.disclosure_zh, /确认过的名单里没有的/);
+  assert.match(later.disclosure_zh, /miner/);
+  assert.match(later.disclosure_zh, /另有 5 项/);
+  assert.match(later.disclosure_zh, /2026-11-28 10:30/);
+  assert.doesNotMatch(later.disclosure_zh, /systemd|cron|test-runner/);
+});
+
+test('11-4: a scan that finds only what he confirmed asks nothing, and says what it left out', async () => {
+  const endpoint = '192.0.2.62:22';
+  const { baseline } = await confirmedListing(endpoint);
+  const same = await foreignActivityScan({
+    endpoint,
+    baseline,
+    runReadOnly: realHost({ first: 700, tty: 6 }),
+  });
+  assert.equal(same.looked, true);
+  assert.deepEqual(same.activities, []);
+  assert.equal(same.known.length, 5);
+  assert.equal(same.detected, false);
+  assert.equal(same.requires_confirmation, false);
+  assert.match(
+    same.disclosure_zh,
+    /都在他 2026-11-28 10:30 确认过的名单里，没有新出现的/,
+  );
+  assert.doesNotMatch(same.disclosure_zh, /未发现其他正在运行/);
+  assert.equal(gateForeignActivity(same).proceed, true);
+  // Someone gone from the host is not asked about either
+  const fewer = await foreignActivityScan({
+    endpoint,
+    baseline,
+    runReadOnly: async (command) =>
+      command.startsWith('ps ')
+        ? '  310 operator sshd sshd: operator@pts/9'
+        : 'operator pts/9 2026-11-28 10:00 (192.0.2.5)',
+  });
+  assert.equal(fewer.detected, false);
+  assert.deepEqual(fewer.known, []);
+  assert.match(fewer.disclosure_zh, /未发现其他正在运行/);
+});
+
+test('11-4: the listing he confirmed counts only for what the scan read: a claim, a scan that read nothing, and what a call asks to leave out are not softened by it', async () => {
+  const endpoint = '192.0.2.63:22';
+  const { baseline } = await confirmedListing(endpoint);
+  // What the model says it saw is its claim, listed whatever he confirmed before
+  const claimed = await foreignActivityScan({
+    endpoint,
+    baseline,
+    runReadOnly: realHost({ first: 300, tty: 2 }),
+    observed: [
+      {
+        kind: 'process',
+        summary: 'cron (PID 301)',
+        detail: 'cron -f',
+        user: 'root',
+        pid: 301,
+      },
+    ],
+  });
+  assert.deepEqual(
+    claimed.activities.map((item) => item.summary),
+    ['cron (PID 301)'],
+  );
+  assert.equal(claimed.known.length, 5);
+  assert.equal(claimed.detected, true);
+  // A scan that read nothing says it did not look, and has nothing known
+  const unread = await foreignActivityScan({
+    endpoint,
+    baseline,
+    unreadReason: '没有给终端',
+  });
+  assert.equal(unread.looked, false);
+  assert.deepEqual(unread.known, []);
+  assert.equal(unread.baseline, undefined);
+  assert.match(unread.disclosure_zh, /没有读到/);
+  assert.equal(gateForeignActivity(unread, { confirmed: true }).proceed, false);
+  // Naming users and programs leaves out nothing: what is new is listed and marked, what is known is known without it
+  const asked = await foreignActivityScan({
+    endpoint,
+    baseline,
+    ignoreUsers: ['mallory', 'root'],
+    ignoreProcesses: ['miner', 'cron'],
+    runReadOnly: realHost({
+      first: 300,
+      tty: 2,
+      extra: ['4000 mallory miner miner --pool pool.example'],
+    }),
+  });
+  assert.deepEqual(
+    asked.activities.map((item) => [item.summary, item.asked_to_leave_out]),
+    [['miner (PID 4000, 用户 mallory)', true]],
+  );
+  assert.equal(asked.known.length, 5);
+  assert.equal(asked.requires_confirmation, true);
+});
+
+test('11-4: a scan hands over what it read and counted once, for a confirmation to keep, and nothing when it read nothing', async () => {
+  let handed: ReadActivity[] | undefined;
+  await foreignActivityScan({
+    endpoint: '192.0.2.64:22',
+    runReadOnly: async (command) =>
+      command.startsWith('ps ')
+        ? [
+            '4201 alice worker worker --queue a',
+            '4202 alice worker worker --queue a',
+            '  310 operator sshd sshd: operator@pts/0',
+          ].join('\n')
+        : 'operator pts/0 2026-11-28 10:00 (192.0.2.5)',
+    onRead: (items) => {
+      handed = items;
+    },
+  });
+  // Two processes of one kind are one identity; the console's own login is not another system's and is not kept
+  assert.deepEqual(
+    handed?.map((item) => [item.kind, item.user]),
+    [['process', 'alice']],
+  );
+  let never = false;
+  await foreignActivityScan({
+    endpoint: '192.0.2.64:22',
+    unreadReason: '没有给终端',
+    onRead: () => {
+      never = true;
+    },
+  });
+  assert.equal(never, false);
 });

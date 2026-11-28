@@ -45,8 +45,10 @@ import {
   runOnboardingPrecheck,
 } from '../onboarding_tools.js';
 import {
+  describeCheckpoint,
   loadOnboardingCheckpoint,
   pendingOnboardingDevices,
+  summarizeCheckpoint,
 } from '../onboarding_checkpoint.js';
 import type {
   Picker,
@@ -2087,6 +2089,8 @@ async function terminals(host: CommandHost, args: string): Promise<void> {
         secrets: () => loadSecrets(host.home),
       },
       { bed_id: parts[1] ?? 'default-bed' },
+      undefined,
+      { record: false },
     );
     host.notice(result.summary);
     return;
@@ -2133,9 +2137,7 @@ async function terminals(host: CommandHost, args: string): Promise<void> {
         record,
         Object.keys(record.device_states),
       );
-      host.notice(
-        `Checkpoint ${record.checkpoint_id} (${record.bed_endpoint}): step=${record.current_step} · completed=[${record.completed_steps.join(', ')}] · failed=[${record.failed_devices.join(', ')}] · pending=[${pending.join(', ')}]`,
-      );
+      host.notice(describeCheckpoint(record, pending));
       return;
     }
     const all = listOnboardingCheckpoints(host.home);
@@ -2143,14 +2145,7 @@ async function terminals(host: CommandHost, args: string): Promise<void> {
       host.notice('No onboarding checkpoints saved');
       return;
     }
-    host.notice(
-      all
-        .map(
-          (item) =>
-            `${item.bed_endpoint}: step=${item.current_step} (${item.completed_steps.length} done, ${item.failed_devices.length} failed)`,
-        )
-        .join('\n'),
-    );
+    host.notice(all.map((item) => summarizeCheckpoint(item)).join('\n'));
     return;
   }
   const manager = host.terminals?.();

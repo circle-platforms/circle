@@ -60,6 +60,8 @@ export interface DeviceOptions {
   port?: number;
   /** What the console prints after a line, given the line: its own words. */
   respond?: (line: string) => string | undefined;
+  /** The console shows the characters it is given, as a device on a terminal does: a line that prints nothing is still seen. */
+  echo?: boolean;
 }
 
 /** One fake console device: answers a password login, runs lines, keeps a prompt. */
@@ -109,15 +111,23 @@ export async function startDevice(
           let typed = '';
           stream.on('data', (bytes: Buffer) => {
             device.raw.push(bytes.toString('utf8'));
+            // What it is given is shown back where it is typed, a line break as a new line
+            if (options.echo)
+              stream.write(bytes.toString('utf8').replace(/\r\n?|\n/g, '\r\n'));
             typed += bytes.toString('utf8');
             let cut = typed.search(/[\r\n]/);
             while (cut !== -1) {
               const line = typed.slice(0, cut).trim();
               typed = typed.slice(cut + 1);
               device.input.push(line);
-              stream.write(
-                (options.respond?.(line) ?? `ran: ${line}`) + `\r\n${name}> `,
-              );
+              // With the echo the line break is already on the screen, and an answer that is nothing leaves it at that
+              const answer = options.respond?.(line) ?? `ran: ${line}`;
+              const body = options.echo
+                ? answer
+                  ? answer + '\r\n'
+                  : ''
+                : answer + '\r\n';
+              stream.write(body + `${name}> `);
               cut = typed.search(/[\r\n]/);
             }
           });

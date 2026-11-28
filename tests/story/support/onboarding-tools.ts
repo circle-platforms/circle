@@ -108,10 +108,68 @@ export interface Leftover {
   items: string[];
 }
 
-/** The arguments of env_precheck; with leftovers, the model's report of what the devices hold from before ([] for none). */
+/** One line the model asks Circle to read an item of the environment with, through a console of the conversation. */
+export interface ReadArg {
+  item: string;
+  terminal_session: string;
+  command: string;
+  device?: string;
+  expect?: string;
+}
+
+/** What the jump host of these tests prints for the lines the check reads on it. */
+export const JUMP_PRINTS: Record<string, string> = {
+  'ls /opt/runner': 'runner.py\r\nlib',
+  'cat /opt/runner/rules.id': 'rules-sha-1234',
+  'ls /opt/templates': 'run-template.xlsx',
+  'cat /opt/runner/contract.json': '{"source": "sha-1234"}',
+  'cat /run/gateway/status': 'ok',
+};
+
+/**
+ * Every item of the check read through a console: the five on the jump host through its console, and what each device holds
+ * from before through the console of the device. The consoles are the ones a conversation that connects the jump host and then
+ * the devices has (t1, t2, t3).
+ */
+export function environmentReads(
+  devices: [name: string, session: string][] = [
+    ['router-a', 't2'],
+    ['router-b', 't3'],
+  ],
+  jumpSession = 't1',
+): ReadArg[] {
+  const onJumpHost = (
+    item: string,
+    command: string,
+    expect: string,
+  ): ReadArg => ({ item, terminal_session: jumpSession, command, expect });
+  return [
+    onJumpHost('framework_mirror', 'ls /opt/runner', 'runner.py'),
+    onJumpHost(
+      'framework_projection',
+      'cat /opt/runner/rules.id',
+      'rules-sha-1234',
+    ),
+    onJumpHost('excel_template', 'ls /opt/templates', 'run-template.xlsx'),
+    onJumpHost('excel_contract', 'cat /opt/runner/contract.json', 'sha-1234'),
+    onJumpHost('result_channel', 'cat /run/gateway/status', 'ok'),
+    ...devices.map(([device, session]): ReadArg => ({
+      item: 'residual_config',
+      device,
+      terminal_session: session,
+      command: 'show leftovers',
+    })),
+  ];
+}
+
+/**
+ * The arguments of env_precheck; with leftovers, the model's report of what the devices hold from before ([] for none, which
+ * is only its word), and with reads the lines Circle is to read the environment with itself.
+ */
 export function precheckArgs(options: {
   bedId: string;
   leftovers?: Leftover[];
+  reads?: ReadArg[];
 }): Record<string, unknown> {
   return {
     bed_id: options.bedId,
@@ -124,6 +182,7 @@ export function precheckArgs(options: {
           })),
         }
       : {}),
+    ...(options.reads ? { reads: options.reads } : {}),
   };
 }
 
@@ -193,6 +252,8 @@ export function precheckClaims(options: {
   residualsNotRead?: boolean;
   /** The model's own word on an item that Circle itself does not read: ok, and the words it gives. */
   itemsOk?: { key: string; ok: boolean; evidence: string }[];
+  /** The lines Circle is to read the environment with itself, beside the claims. */
+  reads?: ReadArg[];
 }): Record<string, unknown> {
   return {
     bed_id: options.bedId,
@@ -201,13 +262,29 @@ export function precheckClaims(options: {
       : {}),
     ...(options.residualsNotRead ? { check_residuals: true } : {}),
     ...(options.itemsOk ? { auto_fix_checks: options.itemsOk } : {}),
+    ...(options.reads ? { reads: options.reads } : {}),
   };
 }
 
 /** A person's environment in which three things are not right: the jump host's key is not trusted, two devices have no login. */
 export async function unreadyEnvironment(t: TestContext) {
   const home = scratch(t);
-  const jump = await startDevice(t, { name: 'JUMP' });
+  // The jump host prints what the lines of the check read on it; the two routers show what they are given and hold nothing
+  // from before, so a view line of theirs prints nothing
+  const jump = await startDevice(t, {
+    name: 'JUMP',
+    respond: (line) => JUMP_PRINTS[line],
+  });
+  const routerA = await startDevice(t, {
+    name: 'RA',
+    echo: true,
+    respond: (line) => (line === 'show leftovers' ? '' : undefined),
+  });
+  const routerB = await startDevice(t, {
+    name: 'RB',
+    echo: true,
+    respond: (line) => (line === 'show leftovers' ? '' : undefined),
+  });
   const withoutLogin = (name: string, port: number): TerminalProfile => {
     const { passwordSecret: _name, ...bare } = sshProfile(name, port);
     return bare;
@@ -215,19 +292,21 @@ export async function unreadyEnvironment(t: TestContext) {
   saveSecret(home, 'JUMP_PASS', PASSWORD);
   saveDeviceProfiles(home, [
     sshProfile('jump-host', jump.port, 'JUMP_PASS'),
-    withoutLogin('router-a', 2201),
-    withoutLogin('router-b', 2202),
+    withoutLogin('router-a', routerA.port),
+    withoutLogin('router-b', routerB.port),
   ]);
   return {
     home,
     jump,
+    routerA,
+    routerB,
     /** He gives the two devices their login; the jump host's key he trusts when he connects to it. */
     giveDevicesTheirLogin: () => {
       saveSecret(home, 'DEVICE_PASS', PASSWORD);
       saveDeviceProfiles(home, [
         sshProfile('jump-host', jump.port, 'JUMP_PASS'),
-        sshProfile('router-a', 2201, 'DEVICE_PASS'),
-        sshProfile('router-b', 2202, 'DEVICE_PASS'),
+        sshProfile('router-a', routerA.port, 'DEVICE_PASS'),
+        sshProfile('router-b', routerB.port, 'DEVICE_PASS'),
       ]);
     },
   };

@@ -18,9 +18,16 @@ import {
 import {
   foreignActivityScan,
   gateForeignActivity,
+  whenText,
   type ForeignActivityItem,
   type ForeignActivityKind,
+  type ReadActivity,
 } from './foreign_activity.js';
+import {
+  baselineOf,
+  loadForeignBaseline,
+  saveForeignBaseline,
+} from './foreign_activity_baseline.js';
 import {
   applyForeignActivityCheckpointGate,
   beginOrResumeOnboarding,
@@ -28,14 +35,30 @@ import {
   ONBOARDING_STEPS,
   onboardingCheckpointDir,
   pendingOnboardingDevices,
+  recordOnboardingDeviceClaim,
   recordOnboardingDeviceProbe,
+  recordOnboardingStepClaim,
   recordOnboardingStepCompleted,
+  recordPrecheckAnswer,
   toOnboardingCheckpointContract,
+  unconfirmedOf,
   type DeviceReachabilityStatus,
   type OnboardingCheckpointRecord,
   type OnboardingStep,
   type RulesIdentity,
 } from './onboarding_checkpoint.js';
+import {
+  collapse,
+  consoleOfDevice,
+  endpointTargets,
+  readThroughConsole,
+} from './console_read.js';
+import {
+  parseReads,
+  READ_ITEMS,
+  takeReadings,
+  type ReadTold,
+} from './precheck_reads.js';
 import { redactSecrets, standsIn } from './secrets.js';
 import { readJson } from './settings.js';
 import { loadToolPrompt } from './system_prompt.js';
@@ -43,7 +66,6 @@ import { TrustedHostKeys } from './terminal/hostkeys.js';
 import {
   findProfile,
   loadProfiles,
-  parseTarget,
   profileTarget,
   type TerminalProfile,
 } from './terminal/profiles.js';
@@ -250,21 +272,6 @@ function parsePerCaseSkips(raw: unknown): PerCaseSkipEntry[] {
   return out;
 }
 
-/** The headings a terminal result puts over what the device printed, and over the prompt it waits at. */
-const OUTPUT_HEADING = '\n### Output\n';
-const PROMPT_HEADING = '\n### Prompt\n';
-const NEXT_HEADING = /\n### /;
-// A terminal_read answers with at most this many of the last lines of the screen
-const SCREEN_LINES = 2000;
-// The lines two reads of a screen that slid must share before they are taken for the same screen
-const MIN_OVERLAP = 20;
-// How long a read waits for a device to rest, how long at most, and how many times it looks again before it says it could
-// not tell: a device that stays silent for CONSOLE_LOOKS * CONSOLE_QUIET_MS is not at its prompt yet, and one that never
-// rests ends the read after CONSOLE_PATIENCE_MS
-const CONSOLE_QUIET_MS = 1000;
-const CONSOLE_PATIENCE_MS = 15000;
-const CONSOLE_LOOKS = 10;
-
 /**
  * Types one line to a console of this conversation. The conversation is the first argument of the port, the console's own
  * name (t1) goes in the arguments: the port keeps its consoles by conversation, and a name where the conversation belongs
@@ -283,124 +290,6 @@ async function typeToConsole(
     { session: name, text: command, enter: true },
     signal,
   );
-}
-
-interface Screen {
-  lines: string[];
-  prompt: string;
-}
-
-/** The lines and the prompt of a terminal_read answer; undefined for an answer that shows no screen (the person holds the console). */
-function screenOf(result: TerminalResult): Screen | undefined {
-  const text = '\n' + result.text;
-  const at = text.indexOf(OUTPUT_HEADING);
-  const promptAt = text.indexOf(PROMPT_HEADING, at);
-  if (at < 0 || promptAt < 0) return undefined;
-  const body = text.slice(at + OUTPUT_HEADING.length, promptAt);
-  const rest = text.slice(promptAt + PROMPT_HEADING.length);
-  const end = rest.search(NEXT_HEADING);
-  const prompt = (end < 0 ? rest : rest.slice(0, end)).trimEnd();
-  return {
-    lines: body === '(nothing on the screen yet)' ? [] : body.split('\n'),
-    prompt: prompt === '(no text at the cursor)' ? '' : prompt,
-  };
-}
-
-const collapse = (text: string): string => text.replace(/\s+/g, ' ').trim();
-
-/**
- * The lines a screen gained: its last lines of `before` (the prompt line on top, which the command then filled in) and all
- * that came after. A screen that holds only so many lines drops its oldest as new ones come, so `after` starts `shift` lines
- * later; it is found by laying `after` over `before` until every line they share is the same, and is told only when one
- * does. Undefined when none does (the screen was cleared, or more came than it holds).
- */
-function linesSince(
-  before: readonly string[],
-  after: readonly string[],
-): string[] | undefined {
-  for (let shift = 0; shift < before.length; shift++) {
-    const prompt = before.length - 1 - shift;
-    // A screen that slid has to match over many lines, or the match proves nothing
-    if (shift > 0 && prompt < MIN_OVERLAP) return undefined;
-    if (after.length <= prompt) continue;
-    let same = true;
-    for (let at = 0; at < prompt && same; at++)
-      same = after[at] === before[at + shift];
-    if (same) return after.slice(prompt);
-  }
-  return undefined;
-}
-
-/**
- * Types a line to a console and returns what the console printed for it, or says why that cannot be told. A send shows only
- * the last twenty lines of the screen, and a long listing runs past them, so the answer is told from the whole screen read
- * before and after: the lines the device added behind its prompt. It is told only where it is whole: the device is back at
- * the prompt it stood at, and the screen still holds everything since. Anything else is not known, never an empty answer.
- */
-async function readThroughConsole(
-  terminal: TerminalPort,
-  conversation: string,
-  name: string,
-  command: string,
-  signal: AbortSignal,
-): Promise<{ printed: string[] } | { unknown: string }> {
-  const ask = (
-    action: 'read' | 'send' | 'wait',
-    args: Record<string, unknown>,
-  ) =>
-    terminal.request(conversation, action, { session: name, ...args }, signal);
-  const before = screenOf(await ask('read', { lines: SCREEN_LINES }));
-  if (!before?.prompt || before.lines.at(-1)?.trimEnd() !== before.prompt)
-    return { unknown: '读之前看不出设备停在哪个提示符上' };
-  await ask('send', { text: command, enter: true });
-  // The device may print for a while: wait until it rests, and look again until it is back at its prompt
-  let after: Screen | undefined;
-  for (let look = 0; look < CONSOLE_LOOKS; look++) {
-    const waited = await ask('wait', {
-      idle_ms: CONSOLE_QUIET_MS,
-      timeout_ms: CONSOLE_PATIENCE_MS,
-    });
-    after = screenOf(await ask('read', { lines: SCREEN_LINES }));
-    if (!after || after.prompt === before.prompt) break;
-    // A device that does not rest within the patience given is not going to: no point in waiting that long again
-    if (/still going after/.test(waited.text)) break;
-  }
-  if (!after) return { unknown: '读不到设备的屏幕' };
-  if (after.prompt !== before.prompt)
-    return {
-      unknown:
-        '命令发出去以后设备没有回到原来的提示符（输出没打完，或者停在翻页上，或者提示符每次都在变），读到的不完整',
-    };
-  const fresh = linesSince(before.lines, after.lines);
-  const echoed = fresh?.[0]?.trimEnd() ?? '';
-  if (
-    !fresh ||
-    fresh.length < 2 ||
-    !echoed.startsWith(before.prompt) ||
-    fresh.at(-1)?.trimEnd() !== after.prompt
-  )
-    return {
-      unknown:
-        '屏幕上没有看到这条命令的完整输出（屏幕被清过，或者输出多得把前面的内容挤出了屏幕的 ' +
-        SCREEN_LINES +
-        ' 行记录；重新连一个这台设备的终端再读）',
-    };
-  // The device echoes what was typed behind its prompt; one that does not echo prints the first line of its answer there
-  const first = collapse(echoed.slice(before.prompt.length));
-  const printed = [
-    ...(first && first !== collapse(command) ? [first] : []),
-    ...fresh.slice(1, -1),
-  ];
-  if (!printed.length) return { unknown: '这条命令没有打出任何内容' };
-  return { printed };
-}
-
-/** The `host:port` an endpoint written as an address names, for ssh and for telnet; none for anything else, such as a URL. */
-function endpointTargets(endpoint: string): string[] {
-  return (['ssh', 'telnet'] as const).flatMap((transport) => {
-    const parsed = parseTarget(transport, endpoint);
-    return parsed ? [parsed.target] : [];
-  });
 }
 
 /**
@@ -427,45 +316,25 @@ export function consoleForEndpoint(
   )?.id;
 }
 
-/**
- * What a reading of a device is: the entry of `residuals` that names the device it was read on and lists what it holds, with
- * an empty list for a device that holds nothing. An entry that lists nothing, not even an empty list, says nothing of what
- * the device holds.
- */
-const isResidualReading = (one: ResidualDeviceObservation): boolean =>
-  one.knownLedgerItems !== undefined || one.foreignItems !== undefined;
-
-/**
- * The devices a check of what they hold from before was asked for and that no reading names, the environment's own and any
- * that the call names. `check_residuals` alone names none, so it reads no device.
- */
-function unreadResidualDevices(
-  asked: boolean,
-  devices: readonly DeviceCheckConfig[],
-  entries: readonly ResidualDeviceObservation[],
-): UnreadItemInput[] {
-  if (!asked) return [];
-  const read = new Set(
-    entries.filter(isResidualReading).map((one) => one.device.toLowerCase()),
-  );
-  const named = new Map<string, string>();
-  for (const one of [
-    ...devices.map((d) => d.name),
-    ...entries.map((e) => e.device),
-  ])
-    if (!named.has(one.toLowerCase())) named.set(one.toLowerCase(), one);
-  // With no device named anywhere there is nothing that was read, and no device to name
-  if (!named.size) return [{ key: 'residual_config' }];
-  return [...named]
-    .filter(([key]) => !read.has(key))
-    .map(([, device]) => ({ key: 'residual_config' as const, device }));
-}
-
 export async function runOnboardingPrecheck(
   options: OnboardingToolsOptions,
   args: Record<string, unknown>,
-  _context?: ToolContext,
-): Promise<{ summary: string; report: EnvironmentPrecheckReport }> {
+  context?: ToolContext,
+  how: {
+    /**
+     * False for a check the person typed: it only looks, and leaves no record of how far onboarding got. A check a model
+     * asked for keeps what it answered, which is the evidence the `precheck` step is done on.
+     */
+    record?: boolean;
+  } = {},
+): Promise<{
+  summary: string;
+  report: EnvironmentPrecheckReport;
+  /** What became of each line the call asked Circle to read: typed or not, and what it came to. */
+  reads?: ReadTold[];
+  /** Entries of `reads` that could not be taken as requests, and why. */
+  reads_left_out?: string[];
+}> {
   const secrets = options.secrets();
   const profiles = safeProfileList(options);
   const hostkeys = safeHostKeys(options);
@@ -500,14 +369,29 @@ export async function runOnboardingPrecheck(
     args.result_channel && typeof args.result_channel === 'object'
       ? (args.result_channel as Record<string, unknown>)
       : undefined;
-  const residuals = parseResidualObservations(args.residuals);
-  const readings = residuals.filter(isResidualReading);
+  // What the call says the devices hold is its claim: the items it names are listed to be cleared, and an empty list reads
+  // nothing. A device is read only through its own console, by a line the call asks Circle to type (`reads`).
+  const claimedResiduals = parseResidualObservations(args.residuals).filter(
+    (one) =>
+      (one.knownLedgerItems?.length ?? 0) + (one.foreignItems?.length ?? 0) > 0,
+  );
   const perCaseSkips = parsePerCaseSkips(args.per_case_skips);
+  const { requests, left } = parseReads(args.reads);
+  const taken = requests.length
+    ? await takeReadings(requests, {
+        terminal: options.terminal,
+        conversation: context?.sessionId ?? '',
+        signal: context?.signal ?? new AbortController().signal,
+        jumpHost: jumpHost?.host,
+        profiles,
+        secrets,
+      })
+    : { readings: [], told: [] };
 
   // Only what Circle read counts: the jump host's key from its own record of trusted keys, the logins and addresses from the
-  // saved profiles, and a device's leftovers from a reading that names the device it was read on. What a call only says
-  // about the rest (the runner's mirror and rules, the template, the contract, the result channel, the serial reset channel)
-  // is not a reading: those items are listed as not known, and a check that was asked about one is not ready.
+  // saved profiles, and what its own terminal printed for a line it was asked to type. What a call only says (an ok flag, a
+  // reachable result channel, a serial reset channel, an empty list of leftovers) is not a reading: the item is listed as not
+  // known, and so is every item of the layer that nobody read.
   const unread: UnreadItemInput[] = [
     ...parseAutoFixClaims(args.auto_fix_checks),
     ...(rcRaw
@@ -525,11 +409,6 @@ export async function runOnboardingPrecheck(
     ...(args.serial_reset_configured === true
       ? [{ key: 'serial_reset_channel' as const, said: '已配置串口复位通道' }]
       : []),
-    ...unreadResidualDevices(
-      args.check_residuals === true || residuals.length > 0,
-      devices,
-      residuals,
-    ),
   ];
 
   // Strictly read-only: `env_precheck` never confirms or performs cleanup.
@@ -539,15 +418,34 @@ export async function runOnboardingPrecheck(
     jumpHost,
     devices,
     profiles,
-    ...(readings.length > 0 ? { checkResiduals: async () => readings } : {}),
+    ...(taken.readings.length ? { readings: taken.readings } : {}),
+    ...(claimedResiduals.length ? { claimedResiduals } : {}),
     residualUserConfirmed: false,
     ...(unread.length ? { unread } : {}),
     ...(perCaseSkips.length ? { perCaseSkips } : {}),
     secrets,
   });
+  // What this check answered for this jump host is Circle's own record of it, never taken from a later call
+  if (how.record !== false && jumpHost?.host) {
+    const host = jumpHost.host.toLowerCase();
+    const saved = profiles.find(
+      (one) => profileTarget(one) === host || one.host.toLowerCase() === host,
+    );
+    try {
+      recordPrecheckAnswer(
+        saved ? profileTarget(saved) : jumpHost.host,
+        { bed_id: report.bed_id, layer: report.layer, ready: report.ready },
+        { home: options.home() },
+      );
+    } catch {
+      /* The answer is still given; without the record the step stays not confirmed */
+    }
+  }
   return {
     summary: formatEnvPrecheckReport(report),
     report,
+    ...(taken.told.length ? { reads: taken.told } : {}),
+    ...(left.length ? { reads_left_out: left } : {}),
   };
 }
 
@@ -634,37 +532,6 @@ function checkClearingLines(
     accepted.push({ command, entries });
   }
   return { accepted, refused };
-}
-
-/**
- * Whether a console that sits on `host:port` is the one of this device, by the saved profile of the device (the one its
- * configuration names, or the one called as the device is) and the address the environment lists for it. `known` are the
- * addresses the device is known by; with none, `same` is undefined, which is not a yes.
- */
-function consoleOfDevice(
-  device: string,
-  host: string,
-  devices: readonly DeviceCheckConfig[] | undefined,
-  profiles: TerminalProfile[],
-): { known: string[]; same: boolean | undefined } {
-  const config = devices?.find(
-    (one) => one.name.toLowerCase() === device.toLowerCase(),
-  );
-  const profile =
-    (config?.profileName
-      ? findProfile(profiles, config.profileName)
-      : undefined) ?? findProfile(profiles, device);
-  const known = [
-    ...(profile ? [profileTarget(profile)] : []),
-    ...(config?.managementIp ? [config.managementIp.toLowerCase()] : []),
-  ];
-  const bare = host.replace(/:\d+$/, '');
-  return {
-    known,
-    same: known.length
-      ? known.some((one) => one === host || one === bare)
-      : undefined,
-  };
 }
 
 /** What is wrong with a line that only reads, or undefined: one line, and none of the words that can change a device. */
@@ -988,6 +855,15 @@ export async function runOnboardingResidualCleanup(
   }
 }
 
+/** What became of the listing a confirmed scan was to keep: kept, with what it holds, or why it was not. */
+export interface ConfirmedListingOutcome {
+  recorded: boolean;
+  host?: string;
+  items?: number;
+  confirmed_at?: number;
+  reason?: string;
+}
+
 /**
  * Why a scan that a person typed has no console to read through: no console of the conversation sits on the endpoint, or
  * the interface has no device terminals at all. The words for it are part of the scan's own disclosure and live here, not
@@ -1006,6 +882,8 @@ export async function runOnboardingForeignScan(
   report: Awaited<ReturnType<typeof foreignActivityScan>>;
   gate: ReturnType<typeof gateForeignActivity>;
   checkpoint?: OnboardingCheckpointRecord;
+  /** Present where his word on this scan was to keep what it read as the listing he confirmed for the host. */
+  baseline?: ConfirmedListingOutcome;
 }> {
   const secrets = options.secrets();
   const endpoint =
@@ -1055,6 +933,8 @@ export async function runOnboardingForeignScan(
   // model says it saw stays its own claim
   let unreadReason: string | undefined;
   let runReadOnly: ((command: string) => Promise<string>) | undefined;
+  // The host the console sits on, as the console names it: the listing he confirmed belongs to that host
+  let consoleHost: string | undefined;
   const terminal = options.terminal;
   if (!terminalSession)
     unreadReason =
@@ -1080,6 +960,7 @@ export async function runOnboardingForeignScan(
           context.signal,
         )
       ).host?.toLowerCase();
+      consoleHost = host;
       const wanted = endpointTargets(endpoint);
       if (host && wanted.length && !wanted.includes(host))
         unreadReason =
@@ -1110,6 +991,13 @@ export async function runOnboardingForeignScan(
       };
   }
 
+  // What he last confirmed for this host, kept by Circle: a call has no say in it. Where the console names no host, the
+  // endpoint as given names it.
+  const listingOf = consoleHost ?? endpoint;
+  const confirmedBefore = runReadOnly
+    ? loadForeignBaseline(listingOf, options.home())
+    : undefined;
+  let readNow: ReadActivity[] | undefined;
   const report = await foreignActivityScan({
     endpoint,
     ...(probes ? { probes } : {}),
@@ -1117,6 +1005,10 @@ export async function runOnboardingForeignScan(
     ...(ignoreUsers ? { ignoreUsers } : {}),
     ...(ignoreProcesses ? { ignoreProcesses } : {}),
     ...(runReadOnly ? { runReadOnly } : { unreadReason }),
+    ...(confirmedBefore ? { baseline: baselineOf(confirmedBefore) } : {}),
+    onRead: (read) => {
+      readNow = read;
+    },
     secrets,
     signal: context.signal,
   });
@@ -1130,8 +1022,34 @@ export async function runOnboardingForeignScan(
       confirmed,
     }).checkpoint;
   }
+  // His word (the card that a call saying confirmed raises) on a scan that read the environment is the only thing that keeps
+  // a listing: what the scan read, so that the next scan asks him only about what is new
+  let baseline: ConfirmedListingOutcome | undefined;
+  if (confirmed && report.looked && readNow) {
+    try {
+      const saved = saveForeignBaseline(listingOf, readNow, options.home());
+      baseline = {
+        recorded: true,
+        host: saved.host,
+        items: saved.items.length,
+        confirmed_at: saved.confirmed_at,
+      };
+    } catch (error) {
+      baseline = {
+        recorded: false,
+        reason:
+          '没能记下他确认的名单：' +
+          (error instanceof Error ? error.name : '写文件出错'),
+      };
+    }
+  }
 
-  return { report, gate, ...(checkpoint ? { checkpoint } : {}) };
+  return {
+    report,
+    gate,
+    ...(checkpoint ? { checkpoint } : {}),
+    ...(baseline ? { baseline } : {}),
+  };
 }
 
 /** Lists all persisted onboarding checkpoints in `home`, sorted newest first. */
@@ -1156,11 +1074,150 @@ export function listOnboardingCheckpoints(
   return items;
 }
 
-export function runOnboardingCheckpointAction(
+/** One terminal of a conversation, as `terminal_sessions` lists it. */
+export interface ListedConsole {
+  id: string;
+  name: string;
+  transport: string;
+  /** `host:port`, lower case. */
+  target: string;
+  /** Connected, not still connecting and not ended. */
+  ready: boolean;
+}
+
+/**
+ * The terminals a `terminal_sessions` answer lists, from its first block: `- t1 · jump-host · ssh 192.0.2.50:22 · quiet 1s`. A
+ * line that does not read so, such as `- none`, is no terminal; the person's own tabs (`local:`) are left out.
+ */
+export function parseConsoleList(text: string): ListedConsole[] {
+  const head = '### Terminals\n';
+  const at = text.indexOf(head);
+  if (at < 0) return [];
+  const rest = text.slice(at + head.length);
+  const end = rest.indexOf('\n### ');
+  const consoles: ListedConsole[] = [];
+  for (const line of (end < 0 ? rest : rest.slice(0, end)).split('\n')) {
+    if (!line.startsWith('- ')) continue;
+    const [id, name, where, ...state] = line.slice(2).split(' · ');
+    if (!id || !name || !where || isLocalTerminal(id)) continue;
+    const [transport, target] = where.split(' ');
+    if (!transport || !target) continue;
+    consoles.push({
+      id,
+      name,
+      transport,
+      target: target.toLowerCase(),
+      ready: !/^(?:connecting|closed|error)\b/.test(state.join(' · ')),
+    });
+  }
+  return consoles;
+}
+
+/** What Circle can tell of its terminals now: the list, or why it cannot be read. */
+async function consolesOf(
+  terminal: TerminalPort | undefined,
+  conversation: string,
+  signal: AbortSignal,
+): Promise<ListedConsole[] | { why: string }> {
+  if (!terminal) return { why: '这个界面里没有设备终端' };
+  try {
+    return parseConsoleList(
+      (await terminal.request(conversation, 'sessions', {}, signal)).text,
+    );
+  } catch (error) {
+    if (signal.aborted) throw error;
+    return { why: '读这个对话里的终端清单时出错' };
+  }
+}
+
+/** What Circle itself holds of a step or a device: it is so, with what shows it, or it is not told, and why. */
+type Held =
+  | { confirmed: true; reason: string; console?: ListedConsole }
+  | { confirmed: false; reason: string };
+
+const NOT_READ_BY_CIRCLE: Record<string, string> = {
+  gateway_install: '跳板机上装的上机验证程序',
+  topology_diff: 'Hub 一侧对设备清单和要求的核对',
+  register_acquire: 'Hub 一侧自动化环境管理组件的登记和预订',
+};
+
+/** The steps Circle can tell from what it holds, each by what that is; any other step is the model's word alone. */
+async function holdsStep(
+  step: Exclude<OnboardingStep, 'done'>,
+  endpoint: string,
+  record: OnboardingCheckpointRecord | undefined,
+  consoles: () => Promise<ListedConsole[] | { why: string }>,
+): Promise<Held> {
+  const unconfirmed = (fact: string, next: string): Held => ({
+    confirmed: false,
+    reason: `未确认：${fact}，这一步只记下了模型的说法。下一步：${next}。`,
+  });
+  if (step === 'jump_connect') {
+    const listed = await consoles();
+    if ('why' in listed)
+      return unconfirmed(
+        `${listed.why}，Circle 不能确定有没有连上 ${endpoint}`,
+        '在有设备终端的界面里连上它，再记这一步',
+      );
+    const wanted = endpointTargets(endpoint);
+    const hit = listed.find((one) => one.ready && wanted.includes(one.target));
+    return hit
+      ? {
+          confirmed: true,
+          reason: `终端 ${hit.id}（${hit.name}）连着 ${hit.target}`,
+          console: hit,
+        }
+      : unconfirmed(
+          `这个对话里没有已连上 ${endpoint} 的终端`,
+          '先用 terminal_connect 连上它，再记这一步',
+        );
+  }
+  if (step === 'device_reachability') {
+    const states = Object.entries(record?.device_states ?? {});
+    if (!states.length)
+      return unconfirmed(
+        '记录里没有列出设备（begin_or_resume 的 devices），Circle 不知道这一步要看哪几台',
+        '先用 begin_or_resume 的 devices 列出设备，连上它们并用 record_device 记下，再记这一步',
+      );
+    const not = states
+      .filter(([, state]) => state.status !== 'reachable')
+      .map(([device]) => device);
+    return not.length
+      ? unconfirmed(
+          `记录里的设备 ${not.join('、')} 还没有经 Circle 自己的终端确认连得上（共 ${states.length} 台，已确认 ${states.length - not.length} 台）`,
+          '用 terminal_connect 连上它们，用 record_device 记下，再记这一步',
+        )
+      : {
+          confirmed: true,
+          reason: `记录里的 ${states.length} 台设备都经 Circle 自己的终端确认连得上`,
+        };
+  }
+  if (step === 'precheck') {
+    const last = record?.last_precheck;
+    if (!last)
+      return unconfirmed(
+        `Circle 没有为 ${endpoint} 跑过环境预检查`,
+        '先用 env_precheck 检查这套环境（jump_host 写这台跳板机），它答可继续以后再记这一步',
+      );
+    const ran = `Circle 为 ${endpoint} 跑的最近一次环境预检查（${whenText(last.at)}，环境 ${last.bed_id}）`;
+    return last.ready
+      ? { confirmed: true, reason: ran + '答的是可继续' }
+      : unconfirmed(
+          ran + '答的是尚有阻断项',
+          '按它列出的处理，再用 env_precheck 检查一次，它答可继续以后再记这一步',
+        );
+  }
+  return unconfirmed(
+    `这一步做在 Circle 读不到的地方（${NOT_READ_BY_CIRCLE[step] ?? '别处'}），Circle 自己没有读过`,
+    '由读得到它的一侧来确认；在这里它不算做完',
+  );
+}
+
+export async function runOnboardingCheckpointAction(
   options: OnboardingToolsOptions,
   args: Record<string, unknown>,
   context?: ToolContext,
-): Record<string, unknown> {
+): Promise<Record<string, unknown>> {
   const home = options.home();
   const secrets = options.secrets();
   const action =
@@ -1177,6 +1234,12 @@ export function runOnboardingCheckpointAction(
         (d): d is string => typeof d === 'string' && d.trim().length > 0,
       )
     : undefined;
+  // What Circle holds is read from its own terminals, once for a call, and only where the call needs it
+  let listing: Promise<ListedConsole[] | { why: string }> | undefined;
+  const consoles = (): Promise<ListedConsole[] | { why: string }> =>
+    (listing ??= context
+      ? consolesOf(options.terminal, context.sessionId, context.signal)
+      : Promise.resolve({ why: '这次调用没有对话，读不到终端' }));
 
   if (!endpoint) {
     if (action === 'load') {
@@ -1195,6 +1258,7 @@ export function runOnboardingCheckpointAction(
       found: true,
       contract: toOnboardingCheckpointContract(existing),
       checkpoint: existing,
+      unconfirmed: unconfirmedOf(existing),
       ...(devices
         ? { pending_devices: pendingOnboardingDevices(existing, devices) }
         : {}),
@@ -1208,6 +1272,7 @@ export function runOnboardingCheckpointAction(
       found: true,
       pending_devices: pendingOnboardingDevices(existing, devices ?? []),
       checkpoint: existing,
+      unconfirmed: unconfirmedOf(existing),
     };
   }
 
@@ -1221,6 +1286,7 @@ export function runOnboardingCheckpointAction(
       resumed,
       contract: toOnboardingCheckpointContract(checkpoint),
       checkpoint,
+      unconfirmed: unconfirmedOf(checkpoint),
       ...(devices
         ? { pending_devices: pendingOnboardingDevices(checkpoint, devices) }
         : {}),
@@ -1261,13 +1327,35 @@ export function runOnboardingCheckpointAction(
       throw new Error(
         'foreign_activity_confirmed is recorded by foreign_activity_scan when the person approves a scan call with confirmed: true, not by complete_step',
       );
-    const checkpoint = recordOnboardingStepCompleted(endpoint, step, {
-      home,
-      ...(rulesIdentity ? { rulesIdentity } : {}),
-    });
+    // The other steps are done only on what Circle itself holds of them: its own terminal on the host, the devices it showed
+    // reachable, the environment check it ran. Where it cannot tell, what the model said is kept as its word, as not
+    // confirmed, and the step stays to be done.
+    const before = loadOnboardingCheckpoint(endpoint, home);
+    const held: Held = before?.completed_steps.includes(step)
+      ? { confirmed: true, reason: '记录里这一步已经做完了，不再重复记' }
+      : await holdsStep(step, endpoint, before, consoles);
+    // The identity of the install is the one step's: it comes with the model's word of it, and is the gateway's only once
+    // something Circle read says so
+    const identity = step === 'gateway_install' ? rulesIdentity : undefined;
+    const checkpoint = held.confirmed
+      ? recordOnboardingStepCompleted(endpoint, step, {
+          home,
+          ...(identity ? { rulesIdentity: identity } : {}),
+        })
+      : recordOnboardingStepClaim(endpoint, step, {
+          home,
+          reason: held.reason,
+          ...(identity ? { rulesIdentity: identity } : {}),
+        });
     return {
       contract: toOnboardingCheckpointContract(checkpoint),
       checkpoint,
+      recorded: {
+        step,
+        status: held.confirmed ? '已确认' : '未确认',
+        reason: held.reason,
+      },
+      unconfirmed: unconfirmedOf(checkpoint),
     };
   }
 
@@ -1279,19 +1367,69 @@ export function runOnboardingCheckpointAction(
   )
     ? (args.status as DeviceReachabilityStatus)
     : 'unknown';
-  const checkpoint = recordOnboardingDeviceProbe(
-    endpoint,
-    device,
-    {
-      status,
-      ...(typeof args.target === 'string' ? { target: args.target } : {}),
-      ...(typeof args.detail === 'string' ? { detail: args.detail } : {}),
-    },
-    { home, secrets },
-  );
+  const claim = {
+    status,
+    ...(typeof args.target === 'string' ? { target: args.target } : {}),
+    ...(typeof args.detail === 'string' ? { detail: args.detail } : {}),
+  };
+  let checkpoint: OnboardingCheckpointRecord;
+  let recorded: { device: string; status: string; reason: string };
+  if (status === 'pending') {
+    // That a device is still to be reached claims nothing done
+    checkpoint = recordOnboardingDeviceProbe(endpoint, device, claim, {
+      home,
+      secrets,
+    });
+    recorded = { device, status: '已确认', reason: '这台设备还要连' };
+  } else {
+    // A device is reachable where Circle's own terminal sits on its address, which is the saved profile's and never the call's
+    const profile = findProfile(safeProfileList(options), device);
+    const listed = profile ? await consoles() : undefined;
+    const hit =
+      profile && listed && !('why' in listed)
+        ? listed.find(
+            (one) => one.ready && one.target === profileTarget(profile),
+          )
+        : undefined;
+    if (hit) {
+      checkpoint = recordOnboardingDeviceProbe(
+        endpoint,
+        device,
+        {
+          status: 'reachable',
+          target: hit.target,
+          ...(claim.detail ? { detail: claim.detail } : {}),
+        },
+        { home, secrets },
+      );
+      recorded = {
+        device,
+        status: '已确认',
+        reason:
+          `终端 ${hit.id}（${hit.name}）连着 ${hit.target}` +
+          (status === 'reachable'
+            ? ''
+            : `；模型说的是 ${status}，以 Circle 自己的终端为准`),
+      };
+    } else {
+      const reason = !profile
+        ? `未确认：Circle 没有存着名叫 ${device} 的设备配置，不知道凭哪个地址去认它的终端，只记下了模型的说法（${status}）。下一步：先用 terminal_profile_save 存下它，连上以后再记。`
+        : listed && 'why' in listed
+          ? `未确认：${listed.why}，Circle 不能确定设备 ${device}（${profileTarget(profile)}）连不连得上，只记下了模型的说法（${status}）。下一步：在有设备终端的界面里连上它，再记。`
+          : `未确认：这个对话里没有已连上设备 ${device}（${profileTarget(profile)}）的终端，只记下了模型的说法（${status}）。下一步：先用 terminal_connect 连上它，再记。`;
+      checkpoint = recordOnboardingDeviceClaim(endpoint, device, claim, {
+        home,
+        secrets,
+        reason,
+      });
+      recorded = { device, status: '未确认', reason };
+    }
+  }
   return {
     contract: toOnboardingCheckpointContract(checkpoint),
     checkpoint,
+    recorded,
+    unconfirmed: unconfirmedOf(checkpoint),
     ...(devices
       ? { pending_devices: pendingOnboardingDevices(checkpoint, devices) }
       : {}),
@@ -1305,6 +1443,12 @@ export function onboardingTools(options: OnboardingToolsOptions): Tool[] {
       name: 'env_precheck',
       description: loadToolPrompt('env_precheck'),
       effect: 'read',
+      // A call that has Circle type lines to a console is no read: it asks as a line typed to a device does, and read-only mode
+      // refuses it
+      callEffect: (args) =>
+        Array.isArray(args.reads) && args.reads.length ? 'unknown' : 'read',
+      // What a line says is what is typed: no secret or variable is put into it
+      variables: false,
       subagents: false,
       parameters: {
         type: 'object',
@@ -1347,10 +1491,26 @@ export function onboardingTools(options: OnboardingToolsOptions): Tool[] {
             description:
               'Your claim about the runner mirror, the rules identity, the run template or the function contract (key, ok, evidence). Circle reads none of them, so each claim is listed as not known and the check is not ready.',
           },
+          reads: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                item: { type: 'string', enum: [...READ_ITEMS] },
+                terminal_session: { type: 'string' },
+                command: { type: 'string' },
+                device: { type: 'string' },
+                expect: { type: 'string' },
+              },
+              required: ['item', 'terminal_session', 'command'],
+            },
+            description:
+              "What Circle is to read itself, through a console of this conversation, one line each. item: framework_mirror, framework_projection, excel_template, excel_contract, result_channel (read on the jump host: its console, and a line that only reads, such as ls or cat) or residual_config (read on a device: its console, device the name of its saved profile, and a view line starting with show or display whose printout is what the device holds from before, nothing for none). expect: the text the printout must contain, for the items on the jump host. The line and the text are yours: the answer says so and lists these items as not confirmed. A line Circle's own rules do not class as only reading is not typed, and its item stays not known. The call asks like a line typed to a device.",
+          },
           check_residuals: {
             type: 'boolean',
             description:
-              'Ask for the check of what the devices hold from before. It reads nothing by itself: give one entry per device in residuals, and a device without one is listed as not known.',
+              'No longer needed: every device of the check is listed as not known until a line in reads has read it. Asking changes nothing.',
           },
           residuals: {
             type: 'array',
@@ -1366,7 +1526,7 @@ export function onboardingTools(options: OnboardingToolsOptions): Tool[] {
               },
             },
             description:
-              'What you read off each device, one entry per device with its name: foreign_items and known_ledger_items, an empty list for a device that holds nothing. Only a device named here with a list counts as read.',
+              'What you say the devices hold from before, one entry per device with its name: the items are listed to be cleared, as what you said. It reads no device, and an empty list is not a reading: only a line in reads that Circle typed to the device does.',
           },
           per_case_skips: {
             type: 'array',
@@ -1512,7 +1672,11 @@ export function onboardingTools(options: OnboardingToolsOptions): Tool[] {
             type: 'string',
             enum: ONBOARDING_STEPS.slice(0, -1),
           },
-          rules_identity: { type: 'object' },
+          rules_identity: {
+            type: 'object',
+            description:
+              "With gateway_install: the identity of the rules you installed (sha256, id, version). It is your word and is kept as such: it is the gateway's in the record only where something Circle read says so, which nothing does today.",
+          },
           foreign_activity_confirmed: {
             type: 'boolean',
             description:
@@ -1520,12 +1684,20 @@ export function onboardingTools(options: OnboardingToolsOptions): Tool[] {
           },
           device: { type: 'string' },
           status: { type: 'string', enum: [...DEVICE_STATUSES] },
-          target: { type: 'string' },
+          target: {
+            type: 'string',
+            description:
+              "Where you say the device is. Circle does not go by it: a device is reachable in the record only where a terminal of this conversation sits on the address of the device's saved profile.",
+          },
           detail: { type: 'string' },
         },
       },
       async run(args, context) {
-        const result = runOnboardingCheckpointAction(options, args, context);
+        const result = await runOnboardingCheckpointAction(
+          options,
+          args,
+          context,
+        );
         return JSON.stringify(result, null, 2);
       },
     },
