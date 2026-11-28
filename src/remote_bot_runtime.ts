@@ -12,7 +12,12 @@ import { basename, join, relative, resolve, sep } from 'node:path';
 import type { ApprovalDecision } from './harness.js';
 import { HUB_SERVER } from './hub_connection.js';
 import { GatewayModel } from './model.js';
-import { MemberConfinement, type ConfinementStatus } from './confinement.js';
+import {
+  MemberConfinement,
+  type ConfinementStatus,
+  type ProcessConfinement,
+} from './confinement.js';
+import { runOutput, type OutputRunner } from './ink/clipboard.js';
 import { SKILL_DATA_FOLDER } from './local_skills.js';
 import { onboardingTools } from './onboarding_tools.js';
 import { botServerUrl } from './remote_bot_client.js';
@@ -25,6 +30,7 @@ import type {
   ChatFile,
 } from './remote_bot_protocol.js';
 import { defaultRunOptions } from './run_options.js';
+import { canScreenshot } from './screenshot.js';
 import { AgentRuntime } from './runtime.js';
 import { defaultSettings } from './settings.js';
 import { TrustedHostKeys } from './terminal/hostkeys.js';
@@ -311,6 +317,29 @@ function approvalSummary(call: ToolCall): string {
   return text.length > 300 ? text.slice(0, 297) + '...' : text;
 }
 
+/**
+ * The programs a screenshot runs, started through the confinement of the member's bot: a program that cannot be
+ * started is one that "could not be started", as the screenshot says of it.
+ */
+function confinedOutput(confinement: ProcessConfinement): OutputRunner {
+  return async (command, args, options) => {
+    try {
+      const confined = confinement.wrap({
+        file: command,
+        args,
+        env: options.env ?? {},
+      });
+      return await runOutput(confined.file, confined.args, {
+        ...options,
+        env: confined.env,
+        cwd: confined.cwd,
+      });
+    } catch {
+      return { code: null, stdout: Buffer.alloc(0) };
+    }
+  };
+}
+
 /** Runs one bot turn through Circle's AgentRuntime inside the member's isolated workspace. */
 export async function runBotWorkspaceTurn(
   options: WorkspaceRuntimeOptions,
@@ -437,8 +466,10 @@ export async function runBotWorkspaceTurn(
     userHome: paths.memberHome,
     localSkillsRoot: skillsRoot,
     confinement,
-    // The screen and the browser are the Hub machine's, not the member's
-    screenshot: false,
+    // The screen is the Hub machine's, not the member's: where his own Circle would offer a screenshot the bot's is
+    // offered too, and what it starts is held like any other process of the bot, so that it takes none
+    screenshot: canScreenshot() ? { run: confinedOutput(confinement) } : false,
+    // Nor does the bot open a page on the Hub's machine
     openUrl: () =>
       Promise.reject(
         new Error('a page cannot be opened on the machine a bot runs on'),

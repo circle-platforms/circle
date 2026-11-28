@@ -55,6 +55,8 @@ export type OutputRunner = (
   options: {
     timeout: number;
     env?: NodeJS.ProcessEnv;
+    /** Where the program starts; the folder of the host unless given. */
+    cwd?: string;
     limit?: number;
     signal?: AbortSignal;
   },
@@ -82,6 +84,7 @@ export const runOutput: OutputRunner = (command, args, options) =>
         stdio: ['ignore', 'pipe', 'ignore'],
         windowsHide: true,
         env: options.env,
+        ...(options.cwd ? { cwd: options.cwd } : {}),
       });
     } catch {
       finish(null);

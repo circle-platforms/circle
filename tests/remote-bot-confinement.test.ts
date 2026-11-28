@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto';
 import {
   existsSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   symlinkSync,
@@ -15,6 +16,7 @@ import { test } from 'node:test';
 import type { ConfinementStatus } from '../src/confinement.js';
 import { RemoteBot, type RemoteModel } from '../src/remote_bot.js';
 import { ownerHashHex } from '../src/remote_bot_runtime.js';
+import { canScreenshot } from '../src/screenshot.js';
 import { ScriptedModel } from '../src/testing.js';
 import type { Message } from '../src/types.js';
 import {
@@ -232,7 +234,7 @@ for (const mode of ['auto', 'manual'] as const)
     assert.match(notices[0]!.text, /in any approval mode/);
   });
 
-test("the bot of a member has no screenshot of the host's screen, and what its workspace plants in itself is not run in the host", async (t) => {
+test('what the workspace of a member plants in itself is not run in the host, and the bot drives no browser of the host', async (t) => {
   const home = realpathSync(scratch(t, 'c-host-'));
   const marker = join(home, 'extension-ran');
   const extension = [
@@ -281,10 +283,66 @@ test("the bot of a member has no screenshot of the host's screen, and what its w
     'the planted extension ran in the host',
   );
   assert.ok(next.includes('execute'));
-  // Nor does it drive a browser of the host
   assert.deepEqual(
     next.filter((name) => name.startsWith('browser_')),
     [],
   );
-  assert.ok(!next.includes('screenshot'), "the bot can take the host's screen");
 });
+
+// His own Circle offers a screenshot where there is a screen, and the bot is offered the same tools. The screen is the
+// Hub machine's: what the tool starts is held like any other process of the bot, and sees none of it.
+const screen = {
+  skip: !canScreenshot() && 'this machine has no screen for a screenshot',
+};
+test(
+  "the screenshot of the bot is offered where his own Circle's is, and takes nothing of the host's screen",
+  { ...need, ...screen },
+  async (t) => {
+    const home = realpathSync(scratch(t, 'c-host-'));
+    const bot = botHost(t, home, [
+      call('screenshot', {}),
+      assistant('I could not'),
+    ]);
+    const id = bot.conversation('alice');
+    bot.send('alice', id, 'look at the screen');
+    await bot.answered('alice', id, 1);
+    assert.ok(
+      bot.model.requests[0]!.tools.some((tool) => tool.name === 'screenshot'),
+    );
+    assert.match(
+      toolResult(bot.model),
+      /could not list the windows on the screen/,
+    );
+    const pictures = readdirSync(home, { recursive: true }).filter((name) =>
+      /\.png$/.test(String(name)),
+    );
+    assert.deepEqual(pictures, []);
+  },
+);
+
+test(
+  'where the host cannot confine, the screenshot of the bot starts nothing either, and the member is told',
+  { ...screen },
+  async (t) => {
+    const home = realpathSync(scratch(t, 'c-host-'));
+    const bot = botHost(
+      t,
+      home,
+      [call('screenshot', {}), assistant('I could not')],
+      cannot,
+    );
+    const id = bot.conversation('alice');
+    bot.send('alice', id, 'look at the screen');
+    await bot.answered('alice', id, 1);
+    assert.match(
+      toolResult(bot.model),
+      /could not list the windows on the screen/,
+    );
+    assert.equal(
+      bot
+        .history('alice', id)
+        .events.filter((event) => event.code === 'commands_unavailable').length,
+      1,
+    );
+  },
+);
