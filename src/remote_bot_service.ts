@@ -1,4 +1,5 @@
 import type { BotCallContext, ChatFile } from './remote_bot_protocol.js';
+import { decodeMemberSecretKey, isSealedSecret } from './member_secret_seal.js';
 import { createServer, type ServerResponse } from 'node:http';
 import { lstat, mkdir, unlink } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
@@ -33,15 +34,22 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+/** The sealed copies of one member's saved secrets a frame may bring: far more than anyone saves, and a frame is bounded anyway. */
+const MAX_MEMBER_SECRETS = 1024;
+
 /**
  * What a frame of the Hub says of the member it is for: his own workspace (an absolute path), how many requests may run
- * at once, and the credential that stands for him on the Hub's own tools with the address it is good for. A field that
- * is there and wrong refuses the frame; a field that is not there says nothing.
+ * at once, the credential that stands for him on the Hub's own tools with the address it is good for, and the passwords he
+ * saved in his own Circle: the copies the Hub keeps of them, sealed, and the key his Circle sealed them with when the call
+ * is one of his own Circle's. A field that is there and wrong refuses the frame (what is wrong with a key is not said); a
+ * field that is not there says nothing.
  */
 export function frameContext(frame: {
   workspace?: unknown;
   limits?: unknown;
   mcpDelegation?: unknown;
+  memberSecrets?: unknown;
+  memberSecretKey?: unknown;
 }): BotCallContext | undefined {
   const context: BotCallContext = {};
   if (frame.workspace !== undefined) {
@@ -75,6 +83,21 @@ export function frameContext(frame: {
         ? { certificateSha256: delegation.certificateSha256 }
         : {}),
     };
+  }
+  if (frame.memberSecrets !== undefined) {
+    if (
+      !Array.isArray(frame.memberSecrets) ||
+      frame.memberSecrets.length > MAX_MEMBER_SECRETS ||
+      !frame.memberSecrets.every(isSealedSecret)
+    )
+      throw new BotError(400, 'invalid_request', 'invalid member secrets');
+    context.memberSecrets = frame.memberSecrets;
+  }
+  if (frame.memberSecretKey !== undefined) {
+    const key = decodeMemberSecretKey(frame.memberSecretKey);
+    if (!key)
+      throw new BotError(400, 'invalid_request', 'invalid member secret key');
+    context.memberSecretKey = key;
   }
   return Object.keys(context).length ? context : undefined;
 }
@@ -185,6 +208,7 @@ export async function serveRemoteBot(directory: string) {
             limits?: unknown;
             mcpDelegation?: unknown;
             memberSecrets?: unknown;
+            memberSecretKey?: unknown;
           };
           const ownerOptional =
             frame?.op?.action === 'configure' ||

@@ -70,7 +70,6 @@ import { mcpPlaceholders } from './mcp_placeholders.js';
 import {
   loadSecrets,
   MAX_SECRET,
-  secretNames,
   secretRedactor,
   secretsPath,
   written,
@@ -329,6 +328,12 @@ export interface RuntimeOptions {
    * did.
    */
   confinement?: ProcessConfinement;
+  /**
+   * The saved secrets, when they are not the ones of the `secrets.json` in `home`: the bot host keeps the passwords of a member
+   * in memory, opened from the sealed copies his own Circle sent, and writes none of them to its disk. They are used as the file's
+   * are, wherever a tool names a secret, and hidden in what the model reads. The same object until they change.
+   */
+  secrets?: () => Record<string, string>;
   settings: CircleSettings;
   run?: RunOptions;
   session?: string;
@@ -1016,7 +1021,7 @@ export class AgentRuntime {
       : undefined;
     this.mcp = new McpManager(options.workspace, undefined, undefined, {
       ...(options.confinement ? { confinement: options.confinement } : {}),
-      secrets: () => loadSecrets(this.options.home),
+      secrets: () => this.savedSecrets(),
       sessionId: () => this.session.id,
       // A server that asks for a sign-in gets one in the browser; what it gives is kept in this home
       home: this.options.home,
@@ -1078,7 +1083,7 @@ export class AgentRuntime {
     this.knowledge = new KnowledgeConnection(
       this.options.home,
       () => this.options.settings,
-      () => loadSecrets(this.options.home),
+      () => this.savedSecrets(),
       this.mcp,
       (authorizationChanged) => {
         if (this.closing) return;
@@ -3074,10 +3079,18 @@ export class AgentRuntime {
   }
   private values?: {
     key: string;
+    /** What `options.secrets` gave, when it is what the secrets come from: they change with it. */
+    held?: Record<string, string>;
     until: number;
     secrets: Record<string, string>;
     variables: Record<string, string>;
   };
+  /** The saved secrets: those the embedder keeps, or the ones in this home's `secrets.json`. */
+  private savedSecrets(): Record<string, string> {
+    return this.options.secrets
+      ? this.options.secrets()
+      : loadSecrets(this.options.home);
+  }
   /**
    * Both, read once and kept while nothing they come from has changed: the saved secrets, the kept sign-ins, the MCP
    * entries and the variables, and until the first token given expires. A redaction runs for every tool result and
@@ -3103,15 +3116,21 @@ export class AgentRuntime {
       JSON.stringify(this.options.settings.mcpServers),
       JSON.stringify(variables),
     ].join('\n');
-    if (this.values?.key === key && Date.now() < this.values.until)
+    const held = this.options.secrets?.();
+    if (
+      this.values?.key === key &&
+      this.values.held === held &&
+      Date.now() < this.values.until
+    )
       return this.values;
-    const secrets = loadSecrets(home);
+    const secrets = held ?? loadSecrets(home);
     const given = mcpPlaceholders(home, this.options.settings, {
       variables,
       secrets,
     });
     this.values = {
       key,
+      ...(held ? { held } : {}),
       until: given.until,
       secrets: { ...given.secrets, ...secrets },
       variables: { ...given.variables, ...variables },
@@ -3131,7 +3150,7 @@ export class AgentRuntime {
       throw new Error(
         'a variable name is capital letters, digits and _, starting with a letter',
       );
-    if (secretNames(this.options.home).includes(name))
+    if (Object.hasOwn(this.savedSecrets(), name))
       throw new Error(`${name} is a secret; it keeps its own value`);
     if (value.length > MAX_SECRET || /[\r\n]/.test(value))
       throw new Error('a variable is one line of at most 4,096 characters');
@@ -4305,7 +4324,7 @@ export class AgentRuntime {
       const described = mcpjsonServersText(
         pending,
         process.env,
-        loadSecrets(this.options.home),
+        this.savedSecrets(),
       );
       const reply = await this.options.question!(
         {

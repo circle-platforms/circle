@@ -4,6 +4,11 @@ import assert from 'node:assert/strict';
 import { request } from 'node:http';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import {
+  encodeMemberSecretKey,
+  newMemberSecretKey,
+  sealMemberSecret,
+} from '../src/member_secret_seal.js';
 import { BotError } from '../src/remote_bot.js';
 import { frameContext, serveRemoteBot } from '../src/remote_bot_service.js';
 import { cleanup, scratch } from './helpers.js';
@@ -143,5 +148,117 @@ test(
       ).status,
       200,
     );
+  },
+);
+
+test('a frame brings the sealed copies of his saved secrets and the key of his Circle when the call is his, and a field that is wrong refuses it without saying what the key was', () => {
+  const key = newMemberSecretKey();
+  const copy = sealMemberSecret(
+    'DEVICE_PASS',
+    'sw1pass-never-shown-to-the-model',
+    key,
+  );
+  assert.deepEqual(frameContext({ memberSecrets: [copy] }), {
+    memberSecrets: [copy],
+  });
+  assert.deepEqual(frameContext({ memberSecrets: [] }), { memberSecrets: [] });
+  const both = frameContext({
+    memberSecrets: [copy],
+    memberSecretKey: encodeMemberSecretKey(key),
+  });
+  assert.deepEqual(both?.memberSecretKey, key);
+  assert.deepEqual(
+    frameContext({ memberSecretKey: encodeMemberSecretKey(key) })
+      ?.memberSecretKey,
+    key,
+  );
+  const refused = (frame: object) => {
+    try {
+      frameContext(frame);
+    } catch (error) {
+      assert.ok(
+        error instanceof BotError && error.status === 400,
+        JSON.stringify(frame).slice(0, 80),
+      );
+      return error.message;
+    }
+    throw new Error(
+      'it was not refused: ' + JSON.stringify(frame).slice(0, 80),
+    );
+  };
+  for (const wrong of [
+    { memberSecrets: copy },
+    { memberSecrets: ['DEVICE_PASS'] },
+    { memberSecrets: [{ ...copy, name: 'lower' }] },
+    {
+      memberSecrets: [{ ...copy, envelope: { ...copy.envelope, alg: 'none' } }],
+    },
+    { memberSecrets: Array.from({ length: 1025 }, () => copy) },
+    { memberSecretKey: 7 },
+    { memberSecretKey: '' },
+    { memberSecretKey: encodeMemberSecretKey(key) + 'A' },
+    { memberSecretKey: encodeMemberSecretKey(key).slice(1) },
+    { memberSecretKey: encodeMemberSecretKey(key).slice(0, 42) + '=' },
+  ])
+    refused(wrong);
+  // What is said of a key that is wrong is that it is, not what it was
+  const said = refused({
+    memberSecretKey: encodeMemberSecretKey(key).slice(1),
+  });
+  assert.doesNotMatch(said, new RegExp(encodeMemberSecretKey(key).slice(1)));
+});
+
+test(
+  'over its socket the host refuses a frame whose key is not a key, and answers without it',
+  { skip: process.platform === 'win32' },
+  async (t) => {
+    const dir = scratch(t, 'rb-svc-');
+    const stop = await serveRemoteBot(dir);
+    cleanup(t, stop);
+    const call = (frame: unknown) =>
+      new Promise<{ status: number; text: string }>((resolve, reject) => {
+        const payload = Buffer.from(JSON.stringify(frame));
+        const req = request(
+          {
+            socketPath: join(dir, 'host.sock'),
+            path: '/chat',
+            method: 'POST',
+            headers: {
+              'content-type': 'application/json',
+              'content-length': payload.length,
+            },
+          },
+          (response) => {
+            const chunks: Buffer[] = [];
+            response.on('data', (chunk: Buffer) => chunks.push(chunk));
+            response.on('end', () =>
+              resolve({
+                status: response.statusCode ?? 500,
+                text: Buffer.concat(chunks).toString('utf8'),
+              }),
+            );
+          },
+        );
+        req.on('error', reject);
+        req.end(payload);
+      });
+    const key = encodeMemberSecretKey(newMemberSecretKey());
+    const sound = await call({
+      owner: 'member',
+      op: { action: 'discover' },
+      memberSecrets: [],
+      memberSecretKey: key,
+    });
+    assert.equal(sound.status, 200);
+    assert.ok(!sound.text.includes(key));
+    const wrong = key.slice(1);
+    const refused = await call({
+      owner: 'member',
+      op: { action: 'discover' },
+      memberSecretKey: wrong,
+    });
+    assert.equal(refused.status, 400);
+    assert.equal(JSON.parse(refused.text).code, 'invalid_request');
+    assert.ok(!refused.text.includes(wrong));
   },
 );

@@ -21,6 +21,7 @@ import { runOutput, type OutputRunner } from './ink/clipboard.js';
 import { SKILL_DATA_FOLDER } from './local_skills.js';
 import { onboardingTools } from './onboarding_tools.js';
 import { botServerUrl } from './remote_bot_client.js';
+import type { MemberSecretView } from './remote_bot_member_secrets.js';
 import type {
   BotApprovalDecision,
   BotApprovalMode,
@@ -70,6 +71,8 @@ export interface BotStepControl {
   memberMcp?: Record<string, BotMemberMcpServer>;
   /** The Hub's own tools as this member: the address and the credential of his latest call. */
   hub?: BotHubAccess;
+  /** The passwords he saved in his own Circle, as far as this host can open them now: in memory, for this request, and his alone. */
+  secrets?: MemberSecretView;
   /** What the model is told beyond the conversation: the request was interrupted, or a tool server is out of reach. */
   notes?: string[];
   /** The approval mode of the conversation changes while a turn runs: the member's setting takes effect at once. */
@@ -373,6 +376,14 @@ export async function runBotWorkspaceTurn(
   }
   const hub = checkHub(control.hub);
   const notes = [...(control.notes ?? [])];
+  // His passwords are his bot's to use and never its to read: the model knows the names of those it can use, as it knows them in his own
+  // Circle, and the names of those it cannot open now. A tool that names one of the latter says why.
+  const held = control.secrets;
+  const unopened = held?.unopened() ?? [];
+  if (unopened.length)
+    notes.push(
+      `The member also saved these secrets in his own Circle, which you know only by name: ${unopened.map(({ name }) => name).join(', ')}. This request cannot open them at the moment; a tool that names one says why. Never guess what one holds.`,
+    );
   if (hub.url && control.hub) {
     if (hub.pin && hub.url.protocol === 'https:')
       trustCertificate(
@@ -412,7 +423,7 @@ export async function runBotWorkspaceTurn(
     );
 
   // The device consoles of this turn: SSH and Telnet from the Hub's machine, the member's own saved profiles in his home.
-  // His saved passwords stay on his own computer: the Hub hands this host only sealed envelopes of them
+  // His saved passwords are sealed on the Hub and open only in memory, with the key of his own Circle, while his request is live
   const profilesFile = join(paths.memberHome, 'terminal-sessions.json');
   const profiles = () => loadProfiles(profilesFile);
   let runtime!: AgentRuntime;
@@ -423,7 +434,7 @@ export async function runBotWorkspaceTurn(
     hostkeys: new TrustedHostKeys(
       join(paths.memberHome, 'terminal-host-keys.json'),
     ),
-    secret: () => '',
+    secret: (name) => held?.reveal(name) ?? '',
     keyFile: (path) => {
       const full = runtime.sandbox.resolvePath(path);
       runtime.sandbox.checkCredentialPath(full);
@@ -466,6 +477,8 @@ export async function runBotWorkspaceTurn(
     userHome: paths.memberHome,
     localSkillsRoot: skillsRoot,
     confinement,
+    // His saved passwords, opened in memory (never a file of this host): used where a tool names one, hidden in what the model reads
+    ...(held ? { secrets: () => held.values() } : {}),
     // The screen is the Hub machine's, not the member's: where his own Circle would offer a screenshot the bot's is
     // offered too, and what it starts is held like any other process of the bot, so that it takes none
     screenshot: canScreenshot() ? { run: confinedOutput(confinement) } : false,
@@ -510,7 +523,7 @@ export async function runBotWorkspaceTurn(
       }),
       ...onboardingTools({
         home: () => paths.memberHome,
-        secrets: () => ({}),
+        secrets: () => held?.values() ?? {},
         profiles,
         terminal: terminals,
       }),
