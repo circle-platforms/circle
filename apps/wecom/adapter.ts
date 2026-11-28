@@ -83,9 +83,9 @@ const CHANNEL_NOTICE_MESSAGES: Record<string, string> = {
   bot_disabled_aborted: '机器人模型已停用，当前回复已中止。',
   credential_blocked: '消息不能包含机器人凭据，未予处理。',
   reply_stopped: '已停止回复。',
-  host_restarted_queued: '机器人宿主已重启，排队的请求未执行。',
+  host_restarted_queued: '机器人宿主已重启，排队的请求会重新执行。',
   host_restarted_interrupted:
-    '机器人宿主已重启，上一条请求结果未知，请按需重新发送。',
+    '机器人宿主已重启，上一条请求被中断、结果未知；机器人会接着处理，不用重新发送。',
   bot_not_enabled: '机器人模型尚未启用，请联系管理员配置。',
   model_invalid_question: '模型提问格式无效，请稍后重试。',
   model_credentials_blocked: '模型回复疑似包含凭据，已被拦截。',
@@ -122,6 +122,8 @@ const LEGACY_ENGLISH_NOTICE_TEXTS: Record<string, string> = {
     CHANNEL_NOTICE_MESSAGES.credential_blocked!,
   'reply stopped': CHANNEL_NOTICE_MESSAGES.reply_stopped!,
   'host restarted while queued; message not executed':
+    '机器人宿主已重启，排队的请求未执行。',
+  'host restarted while queued; message runs again':
     CHANNEL_NOTICE_MESSAGES.host_restarted_queued!,
   'host restarted; previous request outcome unknown':
     CHANNEL_NOTICE_MESSAGES.host_restarted_interrupted!,
@@ -152,20 +154,27 @@ const LEGACY_ENGLISH_NOTICE_TEXTS: Record<string, string> = {
     CHANNEL_NOTICE_MESSAGES.message_not_processed!,
 };
 
+// The host writes the approval and the conversation it waits in: the Hub takes the member's answer for both
 const APPROVAL_PROMPT_RE =
-  /^approval required for ([^:\n]+):\s*(.*?)\s*\[approval_id=([^\]]+)\]\s*$/;
+  /^approval required for ([^:\n]+):\s*(.*?)\s*\[approval_id=([^\];]+)(?:;\s*conversation=([^\]]+))?\]\s*$/;
 const REPLY_STOPPED_RE =
   /^reply stopped(?:\s+at step "([^"]+)")?(?:;\s*completed:\s*(.+))?$/;
 
-function parseApprovalPrompt(
-  text: string,
-): { toolName: string; summary: string; approvalId: string } | undefined {
+function parseApprovalPrompt(text: string):
+  | {
+      toolName: string;
+      summary: string;
+      approvalId: string;
+      conversation?: string;
+    }
+  | undefined {
   const match = text.trim().match(APPROVAL_PROMPT_RE);
   if (!match) return undefined;
   return {
     toolName: match[1]!.trim(),
     summary: match[2]!.trim(),
     approvalId: match[3]!.trim(),
+    ...(match[4] ? { conversation: match[4].trim() } : {}),
   };
 }
 
@@ -599,8 +608,17 @@ export class ChannelSession {
       CREATE TABLE IF NOT EXISTS batch(seq INTEGER PRIMARY KEY, scope TEXT NOT NULL,request TEXT NOT NULL,sender TEXT NOT NULL,state TEXT NOT NULL,due INTEGER NOT NULL,created_at INTEGER NOT NULL DEFAULT 0,attempts INTEGER NOT NULL DEFAULT 0,transient_attempts INTEGER NOT NULL DEFAULT 0,sent_chunks INTEGER NOT NULL DEFAULT 0,next_at INTEGER NOT NULL DEFAULT 0,error TEXT,UNIQUE(scope,request));
       CREATE TABLE IF NOT EXISTS part(seq INTEGER PRIMARY KEY,scope TEXT NOT NULL,platform_id TEXT NOT NULL,batch INTEGER NOT NULL,body TEXT NOT NULL,files TEXT,UNIQUE(scope,platform_id));
       CREATE TABLE IF NOT EXISTS peer(scope TEXT NOT NULL,subject TEXT NOT NULL,sender TEXT NOT NULL,PRIMARY KEY(scope,subject));
-      CREATE TABLE IF NOT EXISTS pending_approval(scope TEXT NOT NULL,sender TEXT NOT NULL,approval_id TEXT NOT NULL,tool_name TEXT NOT NULL DEFAULT '',updated_at INTEGER NOT NULL,PRIMARY KEY(scope,sender));
+      CREATE TABLE IF NOT EXISTS pending_approval(scope TEXT NOT NULL,sender TEXT NOT NULL,approval_id TEXT NOT NULL,tool_name TEXT NOT NULL DEFAULT '',conversation TEXT,updated_at INTEGER NOT NULL,PRIMARY KEY(scope,sender));
     `);
+    const approvalColumns = new Set(
+      (
+        this.db.prepare('PRAGMA table_info(pending_approval)').all() as Array<{
+          name: string;
+        }>
+      ).map((col) => col.name),
+    );
+    if (!approvalColumns.has('conversation'))
+      this.db.exec('ALTER TABLE pending_approval ADD COLUMN conversation TEXT');
     const batchColumns = new Set(
       (
         this.db.prepare('PRAGMA table_info(batch)').all() as Array<{
@@ -1669,22 +1687,35 @@ export class ChannelSession {
             !files.length && chunks.length === 1
               ? (this.db
                   .prepare(
-                    'SELECT approval_id,tool_name FROM pending_approval WHERE scope=? AND sender IN (?,?)',
+                    'SELECT approval_id,tool_name,conversation FROM pending_approval WHERE scope=? AND sender IN (?,?)',
                   )
                   .get(run.scope, sender, subject) as
-                  { approval_id: string; tool_name: string } | undefined)
+                  | {
+                      approval_id: string;
+                      tool_name: string;
+                      conversation: string | null;
+                    }
+                  | undefined)
               : undefined;
           const approvalDecision = pendingApproval
             ? parseWeComApprovalReply(text)
             : undefined;
           if (pendingApproval && approvalDecision) {
-            const accepted = await this.post(run, {
-              action: 'approve',
-              subject,
-              platformId: String(batch.request),
-              approval_id: pendingApproval.approval_id,
-              decision: approvalDecision,
-            });
+            // An approval that does not say which conversation it waits in cannot be answered here: the Hub takes both
+            const accepted = pendingApproval.conversation
+              ? await this.post(run, {
+                  action: 'decide',
+                  subject,
+                  platformId: String(batch.request),
+                  conversation: pendingApproval.conversation,
+                  interactionId: pendingApproval.approval_id,
+                  decision: {
+                    approve: 'allow_once',
+                    always: 'allow_session',
+                    reject: 'deny',
+                  }[approvalDecision],
+                })
+              : new Response(null, { status: 409 });
             if (accepted.ok) {
               await accepted.body?.cancel();
               this.db
@@ -1913,13 +1944,14 @@ export class ChannelSession {
             if (parsed) {
               this.db
                 .prepare(
-                  'INSERT INTO pending_approval(scope,sender,approval_id,tool_name,updated_at) VALUES(?,?,?,?,?) ON CONFLICT(scope,sender) DO UPDATE SET approval_id=excluded.approval_id,tool_name=excluded.tool_name,updated_at=excluded.updated_at',
+                  'INSERT INTO pending_approval(scope,sender,approval_id,tool_name,conversation,updated_at) VALUES(?,?,?,?,?,?) ON CONFLICT(scope,sender) DO UPDATE SET approval_id=excluded.approval_id,tool_name=excluded.tool_name,conversation=excluded.conversation,updated_at=excluded.updated_at',
                 )
                 .run(
                   run.scope,
                   to,
                   parsed.approvalId,
                   parsed.toolName,
+                  parsed.conversation ?? null,
                   this.now(),
                 );
             }

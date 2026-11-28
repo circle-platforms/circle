@@ -4643,7 +4643,7 @@ test('S19: WeCom approval prompts, interactive decision replies, quota/step noti
   );
   const approvalCard = formatChannelNotice(
     'approval_required',
-    'approval required for Bash: run build [approval_id=appr-1]',
+    'approval required for Bash: run build [approval_id=appr-1; conversation=5f1d1f3e-3b0a-4c1e-8a5d-0a1b2c3d4e51]',
   );
   assert.match(approvalCard, /工具「Bash」/);
   assert.match(approvalCard, /1\. 同意（本次）/);
@@ -4711,7 +4711,7 @@ test('S19: WeCom approval prompts, interactive decision replies, quota/step noti
       }
       if (op.action === 'receipt') return Response.json({});
       postedOps.push(op);
-      if (op.action === 'approve') {
+      if (op.action === 'decide') {
         return Response.json(
           approveStatus === 409 ? { code: 'ALREADY_DECIDED' } : {},
           { status: approveStatus },
@@ -4736,7 +4736,7 @@ test('S19: WeCom approval prompts, interactive decision replies, quota/step noti
 
     // 1. Outbound approval_required stores pending approval and formats Chinese numbered choices.
     const promptText =
-      'approval required for write_file: edit report.md [approval_id=appr-99]';
+      'approval required for write_file: edit report.md [approval_id=appr-99; conversation=5f1d1f3e-3b0a-4c1e-8a5d-0a1b2c3d4e51]';
     const promptIntent = makeDeliveryIntent(promptText);
     nextQueue.push({
       subject: 'u-peer-a',
@@ -4753,7 +4753,7 @@ test('S19: WeCom approval prompts, interactive decision replies, quota/step noti
     assert.match(sentNotices.at(-1)?.content ?? '', /write_file/);
     assert.match(sentNotices.at(-1)?.content ?? '', /1\. 同意（本次）/);
 
-    // 2. Numeric/Chinese reply "1" forwards action='approve' with decision='approve'.
+    // 2. Numeric/Chinese reply "1" is the member's yes to this one thing: the Hub is told which conversation and which approval.
     sdk.emit('message', {
       body: {
         chattype: 'single',
@@ -4766,16 +4766,17 @@ test('S19: WeCom approval prompts, interactive decision replies, quota/step noti
     });
     await adapter.flush();
     assert.deepEqual(postedOps.at(-1), {
-      action: 'approve',
+      action: 'decide',
       subject: 'u-peer-a',
       platformId: 'appr-reply-1',
-      approval_id: 'appr-99',
-      decision: 'approve',
+      conversation: '5f1d1f3e-3b0a-4c1e-8a5d-0a1b2c3d4e51',
+      interactionId: 'appr-99',
+      decision: 'allow_once',
     });
 
-    // 3. Second approval supports "始终同意" -> 'always'.
+    // 3. Second approval supports "始终同意" -> 'allow_session'.
     const prompt2Text =
-      'approval required for Bash: npm test [approval_id=appr-100]';
+      'approval required for Bash: npm test [approval_id=appr-100; conversation=5f1d1f3e-3b0a-4c1e-8a5d-0a1b2c3d4e52]';
     const prompt2Intent = makeDeliveryIntent(prompt2Text);
     nextQueue.push({
       subject: 'u-peer-a',
@@ -4800,12 +4801,17 @@ test('S19: WeCom approval prompts, interactive decision replies, quota/step noti
       },
     });
     await adapter.flush();
-    assert.equal(postedOps.at(-1)?.action, 'approve');
-    assert.equal(postedOps.at(-1)?.approval_id, 'appr-100');
-    assert.equal(postedOps.at(-1)?.decision, 'always');
+    assert.equal(postedOps.at(-1)?.action, 'decide');
+    assert.equal(
+      postedOps.at(-1)?.conversation,
+      '5f1d1f3e-3b0a-4c1e-8a5d-0a1b2c3d4e52',
+    );
+    assert.equal(postedOps.at(-1)?.interactionId, 'appr-100');
+    assert.equal(postedOps.at(-1)?.decision, 'allow_session');
 
     // 4. Stale approval (409) clears pending_approval, notifies member, and lets next "1" go as normal inbound text.
-    const prompt3Text = 'approval required for Bash: ls [approval_id=appr-101]';
+    const prompt3Text =
+      'approval required for Bash: ls [approval_id=appr-101; conversation=5f1d1f3e-3b0a-4c1e-8a5d-0a1b2c3d4e53]';
     const prompt3Intent = makeDeliveryIntent(prompt3Text);
     nextQueue.push({
       subject: 'u-peer-a',
@@ -4840,6 +4846,54 @@ test('S19: WeCom approval prompts, interactive decision replies, quota/step noti
         from: { userid: 'peer-a' },
         msgtype: 'text',
         msgid: 'after-stale-msg',
+        text: { content: '1' },
+      },
+    });
+    await adapter.flush();
+    assert.equal(postedOps.at(-1)?.action, 'inbound');
+    assert.equal(postedOps.at(-1)?.text, '1');
+
+    // 4b. A prompt that does not say which conversation it waits in cannot be answered from here: nothing goes to the Hub
+    const prompt4Text =
+      'approval required for Bash: pwd [approval_id=appr-102]';
+    const prompt4Intent = makeDeliveryIntent(prompt4Text);
+    nextQueue.push({
+      subject: 'u-peer-a',
+      receipt: '44444444-4444-4444-8444-444444444444',
+      role: 'notice',
+      code: 'approval_required',
+      text: prompt4Text,
+      sha256: prompt4Intent.sha256,
+      size: prompt4Intent.size,
+      file: null,
+      intent: prompt4Intent,
+    });
+    await adapter.flush();
+    approveStatus = 200;
+    const decided = postedOps.filter((op) => op.action === 'decide').length;
+    sdk.emit('message', {
+      body: {
+        chattype: 'single',
+        aibotid: 'bot',
+        from: { userid: 'peer-a' },
+        msgtype: 'text',
+        msgid: 'appr-reply-4',
+        text: { content: '1' },
+      },
+    });
+    await adapter.flush();
+    assert.equal(
+      postedOps.filter((op) => op.action === 'decide').length,
+      decided,
+    );
+    // It is gone, as a stale one is: the next "1" is an ordinary message
+    sdk.emit('message', {
+      body: {
+        chattype: 'single',
+        aibotid: 'bot',
+        from: { userid: 'peer-a' },
+        msgtype: 'text',
+        msgid: 'after-nameless-msg',
         text: { content: '1' },
       },
     });
