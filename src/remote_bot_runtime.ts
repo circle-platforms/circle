@@ -10,16 +10,28 @@ import {
 } from 'node:fs/promises';
 import { basename, join, relative, resolve, sep } from 'node:path';
 import type { ApprovalDecision } from './harness.js';
+import { HUB_SERVER } from './hub_connection.js';
 import { GatewayModel } from './model.js';
+import { onboardingTools } from './onboarding_tools.js';
+import { botServerUrl } from './remote_bot_client.js';
 import type {
   BotApprovalDecision,
   BotApprovalMode,
   BotDeliverable,
+  BotHubAccess,
   BotMemberMcpServer,
   ChatFile,
 } from './remote_bot_protocol.js';
+import { defaultRunOptions } from './run_options.js';
 import { AgentRuntime } from './runtime.js';
 import { defaultSettings } from './settings.js';
+import { TrustedHostKeys } from './terminal/hostkeys.js';
+import { loadProfiles, saveProfiles } from './terminal/profiles.js';
+import { TerminalSessions } from './terminal/sessions.js';
+import { sshConnector } from './terminal/ssh.js';
+import { telnetConnector } from './terminal/telnet.js';
+import { terminalTools } from './terminal/tools.js';
+import { normalizeTlsHost, trustCertificate } from './tls_trust.js';
 import type { ChatModel, Message, ToolCall } from './types.js';
 
 export interface MemberWorkspacePaths {
@@ -46,6 +58,12 @@ export interface BotStepControl {
   ): Promise<BotApprovalDecision>;
   recordDeliverables?(deliverables: readonly BotDeliverable[]): void;
   memberMcp?: Record<string, BotMemberMcpServer>;
+  /** The Hub's own tools as this member: the address and the credential of his latest call. */
+  hub?: BotHubAccess;
+  /** What the model is told beyond the conversation: the request was interrupted, or a tool server is out of reach. */
+  notes?: string[];
+  /** The approval mode of the conversation changes while a turn runs: the member's setting takes effect at once. */
+  watchMode?(listener: (mode: BotApprovalMode) => void): () => void;
 }
 
 const SHA256_RE = /^[a-f0-9]{64}$/;
@@ -65,10 +83,11 @@ export function sanitizeUploadName(name: string): string {
 export async function memberWorkspacePaths(
   home: string,
   owner: string,
+  named?: string,
 ): Promise<MemberWorkspacePaths> {
   const hash = ownerHashHex(owner);
   const memberHome = join(home, 'members', hash);
-  const workspace = join(home, 'workspaces', hash);
+  const workspace = named ?? join(home, 'workspaces', hash);
   const uploadsDir = join(workspace, 'uploads');
   const deliverablesDir = join(workspace, 'deliverables');
   await mkdir(memberHome, { recursive: true, mode: 0o700 });
@@ -210,11 +229,87 @@ export interface WorkspaceRuntimeOptions {
   modelOverride?: ChatModel;
 }
 
+/** What a tool is called in words a person reads: an MCP tool is `tool (server)`, any other by its name. */
+export function stepLabel(tool: string): string {
+  const mcp = /^mcp__(.+?)__(.+)$/.exec(tool);
+  return mcp ? `${mcp[2]} (${mcp[1]})` : tool;
+}
+
+/**
+ * A certificate's SHA-256 as Circle's trust store names one (`SHA256:<base64>`), from the forms a Hub may write it in:
+ * hexadecimal with or without colons, base64, or the store's own.
+ */
+export function pinnedCertificate(value: string): string | undefined {
+  const text = value.trim().replace(/^sha-?256[:=]\s*/i, '');
+  const hex = text.replaceAll(':', '');
+  if (/^[0-9a-f]{64}$/i.test(hex))
+    return (
+      'SHA256:' + Buffer.from(hex, 'hex').toString('base64').replace(/=+$/, '')
+    );
+  const base64 = text
+    .replaceAll('-', '+')
+    .replaceAll('_', '/')
+    .replace(/=+$/, '');
+  return /^[A-Za-z0-9+/]{43}$/.test(base64) ? 'SHA256:' + base64 : undefined;
+}
+
+/**
+ * Where the Hub's tools may be reached as the member, from what a frame brought: its address, kept only when a credential
+ * may be sent there (https, or http on this machine), and the certificate it is pinned to. A frame whose credential came
+ * without an address, or with one the credential may not go to, says why instead: the credential is never sent to an
+ * address that did not come with it.
+ */
+export function checkHub(hub: BotHubAccess | undefined): {
+  url?: URL;
+  pin?: string;
+  why?: string;
+} {
+  if (!hub) return {};
+  if (!hub.url)
+    return { why: 'the Hub gave this bot no address for its tools' };
+  let url: URL;
+  try {
+    url = botServerUrl(hub.url, '');
+  } catch {
+    return {
+      why: 'the address the Hub gave for its tools is not one a credential may be sent to (https, or http on this machine)',
+    };
+  }
+  if (url.username || url.password)
+    return {
+      why: 'the address the Hub gave for its tools carries a user name or a password',
+    };
+  if (hub.certificateSha256 === undefined) return { url };
+  const pin = pinnedCertificate(hub.certificateSha256);
+  return pin
+    ? { url, pin }
+    : {
+        why: 'the certificate the Hub named for its tools is not a SHA-256 fingerprint',
+      };
+}
+
+function approvalSummary(call: ToolCall): string {
+  const args = call.args ?? {};
+  const text =
+    call.name === 'execute' && typeof args.command === 'string'
+      ? `run ${args.command}` +
+        (typeof args.description === 'string' && args.description
+          ? ` (${args.description})`
+          : '')
+      : `${stepLabel(call.name)} ${JSON.stringify(args)}`;
+  return text.length > 300 ? text.slice(0, 297) + '...' : text;
+}
+
 /** Runs one bot turn through Circle's AgentRuntime inside the member's isolated workspace. */
 export async function runBotWorkspaceTurn(
   options: WorkspaceRuntimeOptions,
 ): Promise<string> {
-  const paths = await memberWorkspacePaths(options.home, options.owner);
+  const control = options.stepControl;
+  const paths = await memberWorkspacePaths(
+    options.home,
+    options.owner,
+    control.workspace,
+  );
   const settings = defaultSettings();
   settings.auth = {
     protocol: options.config.protocol,
@@ -222,33 +317,48 @@ export async function runBotWorkspaceTurn(
     model: options.config.model,
     api_key_ref: '',
   };
-  settings.default_mode =
-    options.stepControl.mode === 'manual' ? 'manual' : 'auto';
+  settings.default_mode = control.mode === 'manual' ? 'manual' : 'auto';
   settings.trusted_folders = [paths.workspace];
-  if (options.stepControl.memberMcp) {
-    const entries: Record<
-      string,
-      { type: 'http' | 'sse'; url: string; headers?: Record<string, string> }
-    > = {};
-    for (const [name, server] of Object.entries(
-      options.stepControl.memberMcp,
-    )) {
-      const headers = {
-        ...(server.headers ?? {}),
-        ...(server.token ? { Authorization: `Bearer ${server.token}` } : {}),
-      };
-      entries[name] = {
-        type: server.type === 'sse' ? 'sse' : 'http',
-        url: server.url,
-        ...(Object.keys(headers).length ? { headers } : {}),
-      };
-    }
-    settings.mcpServers = entries;
+  const servers: NonNullable<typeof settings.mcpServers> = {};
+  for (const [name, server] of Object.entries(control.memberMcp ?? {})) {
+    const headers = {
+      ...(server.headers ?? {}),
+      ...(server.token ? { Authorization: `Bearer ${server.token}` } : {}),
+    };
+    servers[name] = {
+      type: server.type === 'sse' ? 'sse' : 'http',
+      url: server.url,
+      ...(Object.keys(headers).length ? { headers } : {}),
+    };
   }
+  const hub = checkHub(control.hub);
+  const notes = [...(control.notes ?? [])];
+  if (hub.url && control.hub) {
+    if (hub.pin && hub.url.protocol === 'https:')
+      trustCertificate(
+        paths.memberHome,
+        normalizeTlsHost(hub.url.href),
+        hub.pin,
+        false,
+      );
+    servers[HUB_SERVER] = {
+      type: 'http',
+      url: hub.url.href,
+      headers: { Authorization: `Bearer ${control.hub.token}` },
+    };
+  } else if (hub.why)
+    notes.push(
+      `The Hub's own tools are not available in this request: ${hub.why}. If the request needs them, say so; never guess what they would have answered.`,
+    );
+  settings.mcpServers = servers;
 
   const completedSteps: string[] = [];
+  const running = new Map<string, string>();
+  const report = () =>
+    control.reportStep([...running.values()].at(-1) ?? null, completedSteps);
+  report();
   let activeStep: string | null = 'preparing workspace';
-  options.stepControl.reportStep(activeStep, completedSteps);
+  control.reportStep(activeStep, completedSteps);
 
   const model =
     options.modelOverride ??
@@ -261,43 +371,110 @@ export async function runBotWorkspaceTurn(
       options.config.key,
     );
 
-  const runtime = new AgentRuntime({
+  // The device consoles of this turn: SSH and Telnet from the Hub's machine, the member's own saved profiles in his home.
+  // His saved passwords stay on his own computer: the Hub hands this host only sealed envelopes of them
+  const profilesFile = join(paths.memberHome, 'terminal-sessions.json');
+  const profiles = () => loadProfiles(profilesFile);
+  let runtime!: AgentRuntime;
+  const terminals = new TerminalSessions({
+    connectors: { ssh: sshConnector, telnet: telnetConnector },
+    profiles,
+    save: (list) => saveProfiles(profilesFile, list),
+    hostkeys: new TrustedHostKeys(
+      join(paths.memberHome, 'terminal-host-keys.json'),
+    ),
+    secret: () => '',
+    keyFile: (path) => {
+      const full = runtime.sandbox.resolvePath(path);
+      runtime.sandbox.checkCredentialPath(full);
+      return full;
+    },
+    onChange: () => {},
+    hand: () =>
+      Promise.reject(
+        new Error('this bot has no screen to hand a device console over'),
+      ),
+  });
+  const decide = async (
+    call: ToolCall,
+    summary: string,
+  ): Promise<BotApprovalDecision> =>
+    control.requestApproval(call.name, summary, {
+      tool: call.name,
+      args: call.args,
+    });
+  runtime = new AgentRuntime({
     workspace: paths.workspace,
     home: paths.memberHome,
     userHome: paths.memberHome,
     settings,
     model,
     headless: false,
-    integrations: Object.keys(settings.mcpServers).length > 0,
+    integrations: true,
     bundledExtensions: false,
     localContext: true,
+    // One conversation, one conversation's rules: what he approved for it stays approved for its later turns
+    sessionId: options.conversation,
+    run: {
+      ...defaultRunOptions(),
+      no_session: true,
+      append_system_prompt: notes,
+    },
+    extraTools: [
+      ...terminalTools(terminals, {
+        confirm: async (_session, approval, signal) => {
+          if (signal.aborted) return 'reject';
+          const decision = await control.requestApproval(
+            'terminal_connect',
+            `trust the ${approval.keyType} host key ${approval.fingerprint} of ${approval.host}`,
+            {
+              host: approval.host,
+              keyType: approval.keyType,
+              fingerprint: approval.fingerprint,
+            },
+          );
+          return decision === 'approve'
+            ? 'once'
+            : decision === 'always'
+              ? 'always'
+              : 'reject';
+        },
+        profiles,
+      }),
+      ...onboardingTools({
+        home: () => paths.memberHome,
+        secrets: () => ({}),
+        profiles,
+        terminal: terminals,
+      }),
+    ],
+    // What Circle asks of its person it asks of him here, in his conversation, in any mode: in automatic mode Circle
+    // itself asks only for what always needs a person (deleting, personal knowledge), in manual mode for every change
     approve: async (call: ToolCall, approveSignal: AbortSignal) => {
       if (approveSignal.aborted || options.signal.aborted) return 'reject';
-      if (options.stepControl.mode === 'auto') return 'approve';
-      const decision = await options.stepControl.requestApproval(
-        call.name,
-        `Approve tool ${call.name}`,
-        { tool: call.name, args: call.args },
-      );
-      return decision as ApprovalDecision;
+      return (await decide(call, approvalSummary(call))) as ApprovalDecision;
     },
   });
-  runtime.setMode(options.stepControl.mode === 'manual' ? 'manual' : 'auto');
+  // Every path a tool names is held to this member's own workspace
+  runtime.sandbox.confined = true;
+  runtime.setMode(control.mode === 'manual' ? 'manual' : 'auto');
+  const unwatchMode = control.watchMode?.((mode) => runtime.setMode(mode));
 
   const unsubscribe = runtime.bus.subscribe((event) => {
     if (event.kind === 'tool_start') {
-      const toolName = String(
-        event.payload.tool ?? event.payload.name ?? 'tool',
+      running.set(
+        String(event.payload.id),
+        stepLabel(String(event.payload.name ?? event.payload.tool ?? 'tool')),
       );
-      activeStep = toolName;
-      options.stepControl.reportStep(activeStep, completedSteps);
+      report();
     } else if (event.kind === 'tool_end') {
-      const toolName = String(
-        event.payload.tool ?? event.payload.name ?? 'tool',
-      );
-      completedSteps.push(toolName);
-      activeStep = null;
-      options.stepControl.reportStep(activeStep, completedSteps);
+      // A step that ended because the turn was stopped did not finish: it is where the request was cut off
+      if (options.signal.aborted) return;
+      const id = String(event.payload.id);
+      const label = running.get(id);
+      running.delete(id);
+      if (label) completedSteps.push(label);
+      report();
     } else if (event.kind === 'llm_token') {
       if (
         !event.payload.thinking &&
@@ -314,29 +491,42 @@ export async function runBotWorkspaceTurn(
   };
   options.signal.addEventListener('abort', onAbort, { once: true });
 
-  const lastUser = [...options.messages]
-    .reverse()
-    .find((m) => m.role === 'user');
-  const prompt = lastUser?.content ?? '';
+  // The conversation so far goes into this turn's session, ahead of what the member said last (or, after his answer to a
+  // question, up to it): the bot goes on from what the conversation says
+  const last = options.messages.at(-1);
+  const prompting = last?.role === 'user';
+  const seed = prompting ? options.messages.slice(0, -1) : options.messages;
 
   try {
+    if (seed.length) runtime.store.append(runtime.session.id, seed);
     activeStep = 'running turn';
-    options.stepControl.reportStep(activeStep, completedSteps);
-    const result = await runtime.harness.run(prompt);
-    options.signal.throwIfAborted();
-    const deliverables = await collectMemberDeliverables(
-      paths.deliverablesDir,
-      options.conversation,
-    );
-    if (deliverables.length && options.stepControl.recordDeliverables) {
-      options.stepControl.recordDeliverables(deliverables);
+    control.reportStep(activeStep, completedSteps);
+    let result: Awaited<ReturnType<typeof runtime.harness.run>> | undefined;
+    try {
+      result = prompting
+        ? await runtime.harness.run(
+            last.content,
+            undefined,
+            last.attachments?.length ? last.attachments : undefined,
+          )
+        : await runtime.harness.run();
+    } finally {
+      // What the turn made is the member's even when it was stopped or failed on the way
+      const deliverables = await collectMemberDeliverables(
+        paths.deliverablesDir,
+        options.conversation,
+      ).catch(() => []);
+      if (deliverables.length && control.recordDeliverables)
+        control.recordDeliverables(deliverables);
     }
-    activeStep = null;
-    options.stepControl.reportStep(null, completedSteps);
+    options.signal.throwIfAborted();
+    control.reportStep(null, completedSteps);
     return result.answer || 'completed';
   } finally {
     options.signal.removeEventListener('abort', onAbort);
+    unwatchMode?.();
     unsubscribe();
+    terminals.close();
     await runtime.close();
   }
 }

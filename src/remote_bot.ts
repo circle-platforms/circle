@@ -1,5 +1,15 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdirSync, lstatSync, readFileSync } from 'node:fs';
+import {
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  statSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { mkdir, readFile } from 'node:fs/promises';
 import { join, resolve, sep } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -13,6 +23,7 @@ import { panelQuestion, QUESTION_SCHEMA } from './questions.js';
 import type {
   BotApprovalDecision,
   BotApprovalMode,
+  BotCallContext,
   BotConversationSummary,
   BotDeliverable,
   BotMemberMcpServer,
@@ -20,6 +31,7 @@ import type {
   PendingBotApproval,
 } from './remote_bot_protocol.js';
 import {
+  checkHub,
   materializeMemberUploads,
   runBotWorkspaceTurn,
   type BotStepControl,
@@ -75,6 +87,13 @@ export type ChatOperation =
   | { action: 'discover' }
   | { action: 'list' }
   | {
+      action: 'list_conversations';
+      query?: string;
+      mindmap?: string;
+      cursor?: string;
+      limit?: number;
+    }
+  | {
       action: 'search';
       query?: string;
       after?: string;
@@ -100,9 +119,20 @@ export type ChatOperation =
       approval_id: string;
       decision: BotApprovalDecision;
     }
+  | {
+      action: 'decide';
+      conversation: string;
+      interactionId: string;
+      decision: BotDecision;
+      answers?: Record<string, string | string[]>;
+    }
   | { action: 'set_mode'; conversation: string; mode: BotApprovalMode }
+  | { action: 'queue_status'; conversation?: string }
   | { action: 'deliverables'; conversation?: string }
   | { action: 'read_deliverable'; sha256: string };
+
+/** What the Hub's contract calls a decision of the member: on an approval, or the answer to a question. */
+export type BotDecision = 'allow_once' | 'allow_session' | 'deny' | 'answer';
 
 export interface ChatRoute {
   source: 'client' | 'channel';
@@ -295,6 +325,8 @@ export const MAX_REPLY_DELIVERY_CHARS = 64_000;
 const REPLY_CHUNK_CHARS = 60_000;
 const NOTICE_CODE_PATTERN = /^[a-z0-9_]{1,64}$/;
 const ADMIN_RECOVERABLE_NOTICES = new Set([
+  'host_restarted_interrupted',
+  'host_restarted_queued',
   'model_quota_exceeded',
   'model_auth_failed',
   'model_id_unavailable',
@@ -409,13 +441,31 @@ export async function attachFiles(
   }
 }
 
+/** The Hub's own limits on what a member keeps in his file area: how many files, how many bytes, and how long. */
+const FILE_AREA_FILES = 256;
+const FILE_AREA_BYTES = 512 * 1024 * 1024;
+const FILE_AREA_FILE_BYTES = 100 * 1024 * 1024;
+const FILE_AREA_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
+/** The conversations a page of a list holds unless the caller asks for fewer. */
+const LIST_PAGE = 100;
+
 export class RemoteBot {
   readonly db: DatabaseSync;
   #activeConfig: RemoteModel | null = null;
   #configVersion = 0;
-  private readonly maxConcurrentRuns: number;
+  private maxConcurrentRuns: number;
   private readonly options: RemoteBotOptions;
   private stopping = false;
+  /** What the latest frame of each member said, as long as this process runs: his workspace, his credential. */
+  private contexts = new Map<string, BotCallContext>();
+  /** Members who have unfinished requests that wait for a frame of theirs. */
+  private waitingForMember = new Set<string>();
+  /** Unfinished requests that wait for a place in the limit, oldest first. */
+  private resumeWaiting: { conversation: string; owner: string }[] = [];
+  private modeWatchers = new Map<
+    string,
+    Set<(mode: BotApprovalMode) => void>
+  >();
   private admissions = new Map<string, () => void>();
   private pendingApprovals = new Map<
     string,
@@ -435,6 +485,8 @@ export class RemoteBot {
       completedSteps: string[];
       done: Promise<void>;
       disabled?: boolean;
+      /** Where the request was when the member said stop: the notice tells that, not where it ended up while it wound down. */
+      stopped?: { activeStep: string | null; completedSteps: string[] };
     }
   >();
 
@@ -444,12 +496,7 @@ export class RemoteBot {
     options: RemoteBotOptions = {},
   ) {
     this.options = options;
-    this.maxConcurrentRuns =
-      typeof options.maxConcurrentRuns === 'number' &&
-      Number.isInteger(options.maxConcurrentRuns) &&
-      options.maxConcurrentRuns >= 1
-        ? options.maxConcurrentRuns
-        : Number.POSITIVE_INFINITY;
+    this.maxConcurrentRuns = RemoteBot.limitOf(options.maxConcurrentRuns);
     this.db = new DatabaseSync(join(home, 'chat.sqlite'));
     this.db.exec(`
       PRAGMA journal_mode=WAL;
@@ -494,6 +541,7 @@ export class RemoteBot {
         size INTEGER NOT NULL,
         conversation TEXT,
         created_at TEXT NOT NULL,
+        published INTEGER NOT NULL DEFAULT 1,
         PRIMARY KEY(owner, sha256, rel_path)
       );
       CREATE TABLE IF NOT EXISTS conversation_meta(
@@ -503,7 +551,23 @@ export class RemoteBot {
         updated_at TEXT NOT NULL,
         mindmaps TEXT NOT NULL DEFAULT '[]'
       );
+      CREATE TABLE IF NOT EXISTS host_state(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS request_progress(
+        conversation TEXT NOT NULL REFERENCES conversation(id),
+        request TEXT NOT NULL,
+        active_step TEXT,
+        completed TEXT NOT NULL DEFAULT '[]',
+        route TEXT,
+        PRIMARY KEY(conversation, request)
+      );
     `);
+    // How many requests may run at once is what the Hub last said, kept over a restart: until a frame says it again
+    // the host does not run more than it did
+    const kept = this.db
+      .prepare("SELECT value FROM host_state WHERE key='concurrency_limit'")
+      .get() as { value?: string } | undefined;
+    if (kept?.value !== undefined && options.maxConcurrentRuns === undefined)
+      this.maxConcurrentRuns = RemoteBot.limitOf(Number(kept.value));
     this.db
       .exec(`INSERT OR IGNORE INTO conversation_meta(conversation,title,created_at,updated_at,mindmaps)
       SELECT c.id,
@@ -522,6 +586,18 @@ export class RemoteBot {
     if (!eventColumns.has('code')) {
       this.db.exec('ALTER TABLE event ADD COLUMN code TEXT');
     }
+    const deliverableColumns = new Set(
+      (
+        this.db.prepare('PRAGMA table_info(deliverable)').all() as Array<{
+          name: string;
+        }>
+      ).map((col) => col.name),
+    );
+    if (!deliverableColumns.has('published')) {
+      this.db.exec(
+        'ALTER TABLE deliverable ADD COLUMN published INTEGER NOT NULL DEFAULT 1',
+      );
+    }
     this.db.exec(
       "UPDATE approval SET status='rejected',decision='reject',decided_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE status='pending'",
     );
@@ -530,12 +606,23 @@ export class RemoteBot {
     this.db.exec(`BEGIN IMMEDIATE;
       INSERT INTO event(conversation,id,request,role,code,text,at) SELECT conversation,lower(hex(randomblob(16))),request,'user',NULL,json_extract(body,'$.text'),at FROM queued ORDER BY seq;
       INSERT INTO attachments SELECT e.id,json_extract(q.body,'$.files') FROM queued q JOIN event e ON e.conversation=q.conversation AND e.request=q.request AND e.role='user' WHERE json_array_length(json_extract(q.body,'$.files'))>0;
-      INSERT INTO event(conversation,id,request,role,code,text,at) SELECT conversation,lower(hex(randomblob(16))),request,'notice','host_restarted_queued','host restarted while queued; message not executed',strftime('%Y-%m-%dT%H:%M:%fZ','now') FROM queued ORDER BY seq;
+      INSERT INTO event(conversation,id,request,role,code,text,at) SELECT conversation,lower(hex(randomblob(16))),request,'notice','host_restarted_queued','host restarted while queued; message runs again',strftime('%Y-%m-%dT%H:%M:%fZ','now') FROM queued ORDER BY seq;
       DELETE FROM queued; COMMIT;`);
-    // An interrupted call may have reached the endpoint. Preserve the input and never resend it.
+    // An interrupted call may have reached the endpoint: the notice marks where it was cut, and what it did before is
+    // unknown. The request is not lost: it is continued once the model connection and the member's next call are back.
     this.db.exec(`INSERT INTO event(conversation,id,request,role,code,text,at)
       SELECT e.conversation, lower(hex(randomblob(16))), e.request,'notice','host_restarted_interrupted','host restarted; previous request outcome unknown',strftime('%Y-%m-%dT%H:%M:%fZ','now')
       FROM event e WHERE e.role='user' AND NOT EXISTS (SELECT 1 FROM event f WHERE f.conversation=e.conversation AND f.request=e.request AND f.role<>'user')`);
+    for (const row of this.unfinished()) this.waitingForMember.add(row.owner);
+  }
+
+  /** How many requests may run at once for what a frame or an option says: no limit unless it is a whole number from one. */
+  private static limitOf(value: unknown): number {
+    return typeof value === 'number' &&
+      Number.isSafeInteger(value) &&
+      value >= 1
+      ? value
+      : Number.POSITIVE_INFINITY;
   }
 
   #applyConfig(
@@ -822,8 +909,10 @@ export class RemoteBot {
     route: ChatRoute,
     files: ChatFile[] = [],
     configVersion?: number,
+    context?: BotCallContext,
   ) {
     this.#applyConfig(config, configVersion);
+    if (context) this.noteContext(owner, context);
     if (!this.#activeConfig?.key)
       throw new BotError(
         503,
@@ -1054,6 +1143,9 @@ export class RemoteBot {
         'INSERT INTO conversation_settings(conversation,mode) VALUES(?,?) ON CONFLICT(conversation) DO UPDATE SET mode=excluded.mode',
       )
       .run(conversation, mode);
+    // A turn that is running goes on under the setting the member has now
+    for (const listener of this.modeWatchers.get(conversation) ?? [])
+      listener(mode);
     return mode;
   }
 
@@ -1084,9 +1176,11 @@ export class RemoteBot {
     owner: string,
     conversation: string,
     items: readonly BotDeliverable[],
+    /** The ones the member can download: they are in his file area. A file recorded without it is not listed. */
+    published: ReadonlySet<BotDeliverable> = new Set(items),
   ): void {
     const stmt = this.db.prepare(
-      'INSERT INTO deliverable(owner,sha256,name,rel_path,size,conversation,created_at) VALUES(?,?,?,?,?,?,?) ON CONFLICT(owner,sha256,rel_path) DO UPDATE SET size=excluded.size,conversation=excluded.conversation',
+      'INSERT INTO deliverable(owner,sha256,name,rel_path,size,conversation,created_at,published) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(owner,sha256,rel_path) DO UPDATE SET size=excluded.size,conversation=excluded.conversation,published=excluded.published',
     );
     this.tx(() => {
       for (const item of items) {
@@ -1098,6 +1192,7 @@ export class RemoteBot {
           item.size,
           conversation,
           item.createdAt,
+          published.has(item) ? 1 : 0,
         );
       }
     });
@@ -1108,8 +1203,8 @@ export class RemoteBot {
     conversation?: string,
   ): BotDeliverable[] {
     const sql = conversation
-      ? 'SELECT sha256,name,rel_path,size,conversation,created_at FROM deliverable WHERE owner=? AND conversation=? ORDER BY created_at DESC'
-      : 'SELECT sha256,name,rel_path,size,conversation,created_at FROM deliverable WHERE owner=? ORDER BY created_at DESC';
+      ? 'SELECT sha256,name,rel_path,size,conversation,created_at FROM deliverable WHERE owner=? AND conversation=? AND published=1 ORDER BY created_at DESC'
+      : 'SELECT sha256,name,rel_path,size,conversation,created_at FROM deliverable WHERE owner=? AND published=1 ORDER BY created_at DESC';
     const rows = (
       conversation
         ? this.db.prepare(sql).all(owner, conversation)
@@ -1123,6 +1218,407 @@ export class RemoteBot {
       ...(row.conversation ? { conversation: String(row.conversation) } : {}),
       createdAt: String(row.created_at),
     }));
+  }
+
+  /** How many requests may run at once, as the Hub says: the ones that come after wait, each told its place. */
+  setConcurrencyLimit(limit: number): void {
+    const next = RemoteBot.limitOf(limit);
+    if (next === this.maxConcurrentRuns) return;
+    this.maxConcurrentRuns = next;
+    this.db
+      .prepare(
+        "INSERT INTO host_state(key,value) VALUES('concurrency_limit',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+      )
+      .run(String(next));
+    this.drainQueue();
+  }
+
+  /**
+   * What a frame of the Hub says of this member now: his own workspace, the limit on runs at once, and the credential that
+   * stands for him on the Hub. It is what his next turns work with, and what a request that waited for him goes on with.
+   */
+  noteContext(owner: string, context: BotCallContext): void {
+    this.checkWorkspace(owner, context.workspace);
+    this.contexts.set(owner, context);
+    if (context.concurrencyLimit !== undefined)
+      this.setConcurrencyLimit(context.concurrencyLimit);
+    if (this.waitingForMember.has(owner)) this.resumeRecoverableRequests(owner);
+  }
+
+  /** The workspace the Hub names is this member's own on this host, or the frame is refused: no bot works in another's. */
+  private checkWorkspace(owner: string, named: string | undefined): void {
+    if (named === undefined) return;
+    const own = this.workspaceOf(owner);
+    let same = false;
+    try {
+      same = realpathSync(named) === realpathSync(own);
+    } catch {
+      same = resolve(named) === resolve(own);
+    }
+    if (!same)
+      throw new BotError(
+        503,
+        'workspace_mismatch',
+        "the workspace the Hub named is not this member's own workspace on this host",
+      );
+  }
+
+  private listConversationPage(
+    owner: string,
+    current: string,
+    op: Extract<ChatOperation, { action: 'list_conversations' }>,
+  ) {
+    const items = this.searchConversations(owner, {
+      action: 'search',
+      ...(op.query ? { query: op.query } : {}),
+      ...(op.mindmap ? { mindmap: op.mindmap } : {}),
+    }).sort(
+      (a, b) =>
+        b.updatedAt.localeCompare(a.updatedAt) || b.id.localeCompare(a.id),
+    );
+    let start = 0;
+    if (op.cursor !== undefined) {
+      let after: [string, string];
+      try {
+        const parsed = JSON.parse(
+          Buffer.from(op.cursor, 'base64url').toString('utf8'),
+        ) as unknown;
+        if (
+          !Array.isArray(parsed) ||
+          typeof parsed[0] !== 'string' ||
+          typeof parsed[1] !== 'string'
+        )
+          throw new Error('not a cursor');
+        after = [parsed[0], parsed[1]];
+      } catch {
+        throw new BotError(400, 'invalid_request', 'invalid list cursor');
+      }
+      // The page after the last one the caller saw, whatever has changed since
+      const next = items.findIndex(
+        (item) =>
+          item.updatedAt < after[0] ||
+          (item.updatedAt === after[0] && item.id < after[1]),
+      );
+      start = next < 0 ? items.length : next;
+    }
+    const size = Math.min(op.limit ?? LIST_PAGE, LIST_PAGE);
+    const page = items.slice(start, start + size);
+    const last = page.at(-1);
+    return {
+      current,
+      conversations: page,
+      ...(start + size < items.length && last
+        ? {
+            nextCursor: Buffer.from(
+              JSON.stringify([last.updatedAt, last.id]),
+            ).toString('base64url'),
+          }
+        : {}),
+    };
+  }
+
+  /** The place of this conversation's oldest waiting message among all that wait, or null when none waits. */
+  private queuePositionOf(conversation: string): number | null {
+    const first = this.db
+      .prepare(
+        'SELECT seq FROM queued WHERE conversation=? ORDER BY seq LIMIT 1',
+      )
+      .get(conversation) as { seq: number } | undefined;
+    if (!first) return null;
+    return (
+      this.db
+        .prepare('SELECT count(*) AS n FROM queued WHERE seq<=?')
+        .get(first.seq) as { n: number }
+    ).n;
+  }
+
+  /** What waits for the member in this conversation: an approval first, then a question, or nothing. */
+  private pendingInteraction(conversation: string): {
+    id: string;
+    kind: 'approval' | 'question';
+    tool?: string;
+    summary?: string;
+  } | null {
+    const approval = this.db
+      .prepare(
+        "SELECT id,tool_name,summary FROM approval WHERE conversation=? AND status='pending' ORDER BY created_at LIMIT 1",
+      )
+      .get(conversation) as
+      { id: string; tool_name: string; summary: string } | undefined;
+    if (approval)
+      return {
+        id: approval.id,
+        kind: 'approval',
+        tool: approval.tool_name,
+        summary: approval.summary,
+      };
+    const question = this.db
+      .prepare(
+        'SELECT id FROM question WHERE conversation=? AND answered IS NULL',
+      )
+      .get(conversation) as { id: string } | undefined;
+    return question ? { id: question.id, kind: 'question' } : null;
+  }
+
+  /** Where a conversation stands, in the words of the Hub's contract. */
+  private conversationStatus(
+    conversation: string,
+  ): 'idle' | 'queued' | 'running' | 'awaiting_decision' | 'interrupted' {
+    if (this.pendingInteraction(conversation)) return 'awaiting_decision';
+    if (this.active.has(conversation)) return 'running';
+    if (
+      this.queuePositionOf(conversation) !== null ||
+      this.resumeWaiting.some((item) => item.conversation === conversation)
+    )
+      return 'queued';
+    return this.unfinishedRequest(conversation) ? 'interrupted' : 'idle';
+  }
+
+  private queueStatus(owner: string, conversation?: string) {
+    const limit =
+      this.maxConcurrentRuns < Number.POSITIVE_INFINITY
+        ? { concurrency_limit: this.maxConcurrentRuns }
+        : {};
+    if (conversation !== undefined) {
+      if (
+        !this.db
+          .prepare('SELECT 1 FROM conversation WHERE owner=? AND id=?')
+          .get(owner, conversation)
+      )
+        throw new BotError(
+          404,
+          'conversation_not_found',
+          'conversation not found',
+        );
+      return {
+        conversation,
+        status: this.conversationStatus(conversation),
+        queue_position: this.queuePositionOf(conversation),
+        ...limit,
+      };
+    }
+    // Only his own: what the others run or wait for is not his to know, beyond the place his own messages have
+    const running = [...this.active.values()].filter(
+      (job) => job.owner === owner,
+    ).length;
+    const waiting = (
+      this.db
+        .prepare(
+          'SELECT count(*) AS n FROM queued q JOIN conversation c ON c.id=q.conversation WHERE c.owner=?',
+        )
+        .get(owner) as { n: number }
+    ).n;
+    return { conversation: null, running, waiting, ...limit };
+  }
+
+  /** The member's decision on what his bot asked: an approval, or the answer to a question. */
+  private decide(
+    owner: string,
+    conversation: string,
+    op: Extract<ChatOperation, { action: 'decide' }>,
+    route?: ChatRoute,
+  ) {
+    if (op.decision === 'answer')
+      return this.answerQuestion(owner, conversation, op, route);
+    const decision: BotApprovalDecision =
+      op.decision === 'allow_once'
+        ? 'approve'
+        : op.decision === 'allow_session'
+          ? 'always'
+          : 'reject';
+    return {
+      conversation,
+      interactionId: op.interactionId,
+      ...this.approvePending(
+        owner,
+        conversation,
+        op.interactionId,
+        decision,
+        route,
+        true,
+      ),
+    };
+  }
+
+  private answerQuestion(
+    owner: string,
+    conversation: string,
+    op: Extract<ChatOperation, { action: 'decide' }>,
+    route?: ChatRoute,
+  ) {
+    const entries = Object.entries(op.answers ?? {});
+    const word = (value: string | string[]) =>
+      Array.isArray(value) ? value.join(', ') : value;
+    const text =
+      entries.length === 1
+        ? word(entries[0]![1])
+        : entries.map(([name, value]) => `${name}: ${word(value)}`).join('\n');
+    if (!text.trim())
+      throw new BotError(400, 'invalid_request', 'an answer is needed');
+    // The same answer to the same question is the same message: sent twice, it is one
+    const hash = createHash('sha256')
+      .update(JSON.stringify(['answer', conversation, op.interactionId]))
+      .digest();
+    hash[6] = (hash[6]! & 15) | 0x80;
+    hash[8] = (hash[8]! & 63) | 0x80;
+    const hex = hash.subarray(0, 16).toString('hex');
+    const request = [
+      hex.slice(0, 8),
+      hex.slice(8, 12),
+      hex.slice(12, 16),
+      hex.slice(16, 20),
+      hex.slice(20),
+    ].join('-');
+    const question = this.db
+      .prepare(
+        'SELECT id,request,call FROM question WHERE conversation=? AND answered IS NULL',
+      )
+      .get(conversation) as
+      { id: unknown; request: unknown; call: unknown } | undefined;
+    const sent = this.db
+      .prepare(
+        "SELECT 1 FROM event WHERE conversation=? AND request=? AND role='user'",
+      )
+      .get(conversation, request);
+    if (!sent && String(question?.id) !== op.interactionId)
+      throw new BotError(404, 'approval_not_found', 'question not found');
+    return {
+      conversation,
+      interactionId: op.interactionId,
+      ...this.sendMessage(
+        owner,
+        {
+          action: 'send',
+          conversation,
+          request,
+          text,
+          replyTo: op.interactionId,
+        },
+        question,
+        route,
+      ),
+    };
+  }
+
+  /**
+   * Hands the files a turn made over to the member. Each is recorded, and put in his own file area, which is where the
+   * Hub serves a file from to whoever signs in as him: so he can download it from any computer, and no other member can.
+   * A file the Hub's limits do not let him keep there is not listed, and the conversation says so once.
+   */
+  private deliver(
+    owner: string,
+    conversation: string,
+    request: string,
+    route: ChatRoute | undefined,
+    items: readonly BotDeliverable[],
+  ): void {
+    const deliverablesDir = join(this.workspaceOf(owner), 'deliverables');
+    const area = join(this.home, 'files', ownerHash(owner));
+    mkdirSync(area, { recursive: true, mode: 0o700 });
+    const use = this.fileAreaUse(area);
+    const known = this.db.prepare(
+      'SELECT published FROM deliverable WHERE owner=? AND sha256=? AND rel_path=?',
+    );
+    const published = new Set<BotDeliverable>();
+    const refused: { item: BotDeliverable; code: string; text: string }[] = [];
+    for (const item of items) {
+      const before = known.get(owner, item.sha256, item.path) as
+        { published: number } | undefined;
+      const refusal = this.putInFileArea(area, use, deliverablesDir, item);
+      if (!refusal) published.add(item);
+      else if (before === undefined)
+        refused.push({ item, code: refusal.code, text: refusal.text });
+    }
+    this.recordDeliverablesInDb(owner, conversation, items, published);
+    for (const { item, code, text } of refused)
+      this.append(
+        conversation,
+        this.nextNoticeRequestKey(
+          conversation,
+          `${request}:deliverable:${item.sha256.slice(0, 16)}`,
+        ),
+        'notice',
+        text,
+        route,
+        [],
+        undefined,
+        undefined,
+        code,
+      );
+  }
+
+  /** What a member's file area holds now: how many files, how many bytes, and which digests can still be downloaded. */
+  private fileAreaUse(area: string): {
+    files: number;
+    bytes: number;
+    digests: Set<string>;
+  } {
+    const use = { files: 0, bytes: 0, digests: new Set<string>() };
+    for (const name of readdirSync(area)) {
+      if (!/^[a-f0-9]{64}$/.test(name)) continue;
+      const info = statSync(join(area, name), { throwIfNoEntry: false });
+      if (!info?.isFile()) continue;
+      // Past its time the Hub no longer serves it, and clears it away
+      if (Date.now() - info.mtimeMs >= FILE_AREA_RETENTION_MS) continue;
+      use.files += 1;
+      use.bytes += info.size;
+      use.digests.add(name);
+    }
+    return use;
+  }
+
+  /** Puts one delivered file in the member's file area, or says why it cannot be: its refusal. */
+  private putInFileArea(
+    area: string,
+    use: { files: number; bytes: number; digests: Set<string> },
+    deliverablesDir: string,
+    item: BotDeliverable,
+  ): { code: string; text: string } | undefined {
+    if (use.digests.has(item.sha256)) return undefined;
+    if (item.size > FILE_AREA_FILE_BYTES)
+      return {
+        code: 'deliverable_too_large',
+        text: `${item.name} is larger than 100 MiB and cannot be handed over`,
+      };
+    if (
+      use.files + 1 > FILE_AREA_FILES ||
+      use.bytes + item.size > FILE_AREA_BYTES
+    )
+      return {
+        code: 'deliverable_quota_exceeded',
+        text: `${item.name} cannot be handed over: your file area holds the most it may (256 files or 512 MiB)`,
+      };
+    const source = resolve(deliverablesDir, item.path);
+    const temp = join(area, `${randomUUID()}.part`);
+    try {
+      if (!source.startsWith(resolve(deliverablesDir) + sep))
+        throw new Error('outside the deliverables folder');
+      const info = lstatSync(source);
+      if (info.isSymbolicLink() || !info.isFile())
+        throw new Error('not a regular file');
+      const bytes = readFileSync(source);
+      if (
+        bytes.length !== item.size ||
+        createHash('sha256').update(bytes).digest('hex') !== item.sha256
+      )
+        throw new Error('the file changed while it was handed over');
+      writeFileSync(temp, bytes, { mode: 0o600 });
+      renameSync(temp, join(area, item.sha256));
+    } catch {
+      try {
+        unlinkSync(temp);
+      } catch {
+        /* Nothing was written. */
+      }
+      return {
+        code: 'deliverable_unavailable',
+        text: `${item.name} could not be handed over`,
+      };
+    }
+    use.files += 1;
+    use.bytes += item.size;
+    use.digests.add(item.sha256);
+    return undefined;
   }
 
   workspaceOf(owner: string): string {
@@ -1180,21 +1676,31 @@ export class RemoteBot {
     approvalId: string,
     decision: BotApprovalDecision,
     route?: ChatRoute,
+    /** The same decision sent again is answered as the first time was, not refused. */
+    replay = false,
   ) {
     if (!['approve', 'reject', 'always'].includes(decision)) {
       throw new BotError(400, 'invalid_request', 'invalid approval decision');
     }
     const row = this.db
       .prepare(
-        'SELECT a.id,a.request,a.tool_name,a.status FROM approval a JOIN conversation c ON c.id=a.conversation WHERE a.id=? AND a.conversation=? AND c.owner=?',
+        'SELECT a.id,a.request,a.tool_name,a.status,a.decision FROM approval a JOIN conversation c ON c.id=a.conversation WHERE a.id=? AND a.conversation=? AND c.owner=?',
       )
       .get(approvalId, conversation, owner) as
-      | { id: string; request: string; tool_name: string; status: string }
+      | {
+          id: string;
+          request: string;
+          tool_name: string;
+          status: string;
+          decision: string | null;
+        }
       | undefined;
     if (!row) {
       throw new BotError(404, 'approval_not_found', 'approval not found');
     }
     if (row.status !== 'pending') {
+      if (replay && row.decision === decision)
+        return { approval_id: approvalId, decision, status: row.status };
       throw new BotError(409, 'invalid_request', 'approval already decided');
     }
     const status = decision === 'reject' ? 'rejected' : 'approved';
@@ -1275,6 +1781,10 @@ export class RemoteBot {
       job && (job.activeStep !== null || job.completedSteps.length > 0);
     return {
       mode: this.conversationMode(conversation),
+      // What the Hub keeps of this conversation beside its history: where it stands, and what waits for the member
+      status: this.conversationStatus(conversation),
+      queue_position: this.queuePositionOf(conversation),
+      pending_interaction: this.pendingInteraction(conversation),
       approvals: this.listApprovals(conversation),
       deliverables: this.listDeliverables(owner, conversation),
       queued: queuedRows.map((row) => ({
@@ -1310,6 +1820,14 @@ export class RemoteBot {
 
   private drainQueue(_conversation?: string) {
     if (this.stopping) return;
+    // What a restart cut off was asked before anything that waits in the queue
+    while (
+      this.resumeWaiting.length &&
+      this.active.size < this.maxConcurrentRuns
+    ) {
+      const next = this.resumeWaiting.shift()!;
+      if (!this.active.has(next.conversation)) this.startResumed(next);
+    }
     const queuedRows = this.db
       .prepare('SELECT conversation,request FROM queued ORDER BY seq')
       .all() as Array<{ conversation: string; request: string }>;
@@ -1413,7 +1931,8 @@ export class RemoteBot {
     historyAttachments: Array<{ message: Message; files: ChatFile[] }>;
     currentFiles?: ChatFile[];
     route?: ChatRoute;
-    memberMcp?: Record<string, BotMemberMcpServer>;
+    /** The request was cut off by a restart and goes on: the model is told what it had done before. */
+    resumed?: boolean;
   }) {
     const {
       owner,
@@ -1423,7 +1942,7 @@ export class RemoteBot {
       historyAttachments,
       currentFiles,
       route,
-      memberMcp,
+      resumed,
     } = params;
     const running: {
       owner: string;
@@ -1434,6 +1953,8 @@ export class RemoteBot {
       completedSteps: string[];
       done: Promise<void>;
       disabled?: boolean;
+      /** Where the request was when the member said stop: the notice tells that, not where it ended up while it wound down. */
+      stopped?: { activeStep: string | null; completedSteps: string[] };
     } = {
       owner,
       request,
@@ -1444,14 +1965,28 @@ export class RemoteBot {
       done: Promise.resolve(),
     };
     this.active.set(conversation, running);
-    const signal = AbortSignal.any([
-      running.abort.signal,
-      AbortSignal.timeout(120000),
-    ]);
+    const viaRuntime =
+      this.options.workspaceRuntime === true &&
+      this.complete === remoteCompletion;
+    // A turn through the member's own Circle may take hours (a compile): only the member, the Hub or the end of the host
+    // stops it. A call of the model alone has the time a call may take.
+    const signal = viaRuntime
+      ? running.abort.signal
+      : AbortSignal.any([running.abort.signal, AbortSignal.timeout(120000)]);
+    const context = this.contexts.get(owner);
     const memberHome = join(this.home, 'members', ownerHash(owner));
     const memberWorkspace = this.workspaceOf(owner);
     const uploadsDir = join(memberWorkspace, 'uploads');
     const deliverablesDir = join(memberWorkspace, 'deliverables');
+    // What a cut-off request had done is kept step by step, so that a restart can say it to the model
+    const before = this.progressOf(conversation, request);
+    this.saveProgress(
+      conversation,
+      request,
+      before.activeStep,
+      before.completed,
+      route,
+    );
     let tail = '';
     let modelInvoked = false;
     running.done = Promise.all([
@@ -1526,7 +2061,24 @@ export class RemoteBot {
           );
         }
         modelInvoked = true;
-        const resolvedMcp = memberMcp ?? this.options.resolveMemberMcp?.(owner);
+        const notes: string[] = [];
+        if (resumed) notes.push(this.interruptedNote(before));
+        // A credential that came without an address it may go to is not used: the member is told, and so is the model
+        const hub = viaRuntime ? checkHub(context?.hub) : {};
+        if (hub.why) {
+          this.append(
+            conversation,
+            this.nextNoticeRequestKey(conversation, `${request}:hub`),
+            'notice',
+            `the Hub's tools are not available for this request: ${hub.why}`,
+            route,
+            [],
+            undefined,
+            undefined,
+            'hub_tools_unavailable',
+          );
+        }
+        const resolvedMcp = this.options.resolveMemberMcp?.(owner);
         const stepControl: BotStepControl = {
           workspace: memberWorkspace,
           uploadsDir,
@@ -1535,8 +2087,15 @@ export class RemoteBot {
           reportStep: (activeStep, completedSteps) => {
             running.activeStep = activeStep;
             if (completedSteps) {
-              running.completedSteps = [...completedSteps];
+              running.completedSteps = [...before.completed, ...completedSteps];
             }
+            this.saveProgress(
+              conversation,
+              request,
+              running.activeStep,
+              running.completedSteps,
+              route,
+            );
           },
           requestApproval: (toolName, summary, payload) => {
             const approvalId = randomUUID();
@@ -1545,6 +2104,7 @@ export class RemoteBot {
               JSON.stringify(payload ?? {}),
               currentConfig.key,
             ).slice(0, 1000);
+            const shown = maskKey(summary, currentConfig.key);
             this.tx(() => {
               this.db
                 .prepare(
@@ -1555,7 +2115,7 @@ export class RemoteBot {
                   conversation,
                   request,
                   toolName,
-                  summary,
+                  shown,
                   argsPreview,
                   'pending',
                   createdAt,
@@ -1568,7 +2128,7 @@ export class RemoteBot {
                 conversation,
                 noticeReq,
                 'notice',
-                `approval required for ${toolName}: ${summary} [approval_id=${approvalId}]`,
+                `approval required for ${toolName}: ${shown} [approval_id=${approvalId}; conversation=${conversation}]`,
                 route,
                 [],
                 undefined,
@@ -1601,8 +2161,17 @@ export class RemoteBot {
             });
           },
           recordDeliverables: (deliverables) => {
-            this.recordDeliverablesInDb(owner, conversation, deliverables);
+            this.deliver(owner, conversation, request, route, deliverables);
           },
+          watchMode: (listener) => {
+            let watchers = this.modeWatchers.get(conversation);
+            if (!watchers)
+              this.modeWatchers.set(conversation, (watchers = new Set()));
+            watchers.add(listener);
+            return () => void watchers.delete(listener);
+          },
+          ...(notes.length ? { notes } : {}),
+          ...(context?.hub ? { hub: context.hub } : {}),
           ...(resolvedMcp ? { memberMcp: resolvedMcp } : {}),
         };
         const streamToken = (delta: string) => {
@@ -1618,28 +2187,27 @@ export class RemoteBot {
           running.draft += accumulated.slice(0, accumulated.length - length);
           tail = accumulated.slice(accumulated.length - length);
         };
-        const replyPromise =
-          this.options.workspaceRuntime && this.complete === remoteCompletion
-            ? runBotWorkspaceTurn({
-                home: this.home,
-                owner,
-                conversation,
-                config: currentConfig,
-                messages,
-                signal,
-                onToken: streamToken,
-                stepControl,
-                modelOverride: this.options.runtimeModel,
-              })
-            : this.complete(
-                memberHome,
-                currentConfig,
-                messages,
-                signal,
-                streamToken,
-                false,
-                stepControl,
-              );
+        const replyPromise = viaRuntime
+          ? runBotWorkspaceTurn({
+              home: this.home,
+              owner,
+              conversation,
+              config: currentConfig,
+              messages,
+              signal,
+              onToken: streamToken,
+              stepControl,
+              modelOverride: this.options.runtimeModel,
+            })
+          : this.complete(
+              memberHome,
+              currentConfig,
+              messages,
+              signal,
+              streamToken,
+              false,
+              stepControl,
+            );
         return replyPromise.then((reply) => ({
           reply,
           key: currentConfig.key,
@@ -1665,12 +2233,21 @@ export class RemoteBot {
               index === parts.length - 1 ? promptQuestion : undefined,
             );
           }
+          this.db
+            .prepare(
+              'DELETE FROM request_progress WHERE conversation=? AND request=?',
+            )
+            .run(conversation, request);
         });
       })
       .catch((error: unknown) => {
+        // The host is closing: the request is cut off, not stopped, and goes on when the host is back. It says nothing
+        // now, so that the next start finds it unanswered
+        if (this.stopping && !running.disabled) return;
+        const where = running.stopped ?? running;
         const stopProgress =
-          running.activeStep !== null || running.completedSteps.length > 0
-            ? `reply stopped${running.activeStep ? ` at step "${running.activeStep}"` : ''}${running.completedSteps.length ? `; completed: ${running.completedSteps.join(', ')}` : ''}`
+          where.activeStep !== null || where.completedSteps.length > 0
+            ? `reply stopped${where.activeStep ? ` at step "${where.activeStep}"` : ''}${where.completedSteps.length ? `; completed: ${where.completedSteps.join(', ')}` : ''}`
             : 'reply stopped';
         const notice = running.disabled
           ? {
@@ -1705,6 +2282,13 @@ export class RemoteBot {
           undefined,
           notice.code,
         );
+        // What the request had done is kept only for one that goes on again
+        if (!ADMIN_RECOVERABLE_NOTICES.has(notice.code))
+          this.db
+            .prepare(
+              'DELETE FROM request_progress WHERE conversation=? AND request=?',
+            )
+            .run(conversation, request);
       })
       .finally(() => {
         this.active.delete(conversation);
@@ -1713,58 +2297,189 @@ export class RemoteBot {
     return { request };
   }
 
-  private resumeRecoverableRequests(): void {
+  /** What a request had done when it was last seen, and where it came from. */
+  private progressOf(
+    conversation: string,
+    request: string,
+  ): { activeStep: string | null; completed: string[]; route?: ChatRoute } {
+    const row = this.db
+      .prepare(
+        'SELECT active_step,completed,route FROM request_progress WHERE conversation=? AND request=?',
+      )
+      .get(conversation, request) as
+      | { active_step: string | null; completed: string; route: string | null }
+      | undefined;
+    if (!row) return { activeStep: null, completed: [] };
+    let route: ChatRoute | undefined;
+    try {
+      route = row.route ? (JSON.parse(row.route) as ChatRoute) : undefined;
+    } catch {
+      route = undefined;
+    }
+    return {
+      activeStep: row.active_step,
+      completed: JSON.parse(row.completed) as string[],
+      ...(route ? { route } : {}),
+    };
+  }
+
+  private saveProgress(
+    conversation: string,
+    request: string,
+    activeStep: string | null,
+    completed: readonly string[],
+    route: ChatRoute | undefined,
+  ): void {
+    this.db
+      .prepare(
+        `INSERT INTO request_progress(conversation,request,active_step,completed,route) VALUES(?,?,?,?,?)
+         ON CONFLICT(conversation,request) DO UPDATE SET active_step=excluded.active_step,completed=excluded.completed,route=excluded.route`,
+      )
+      .run(
+        conversation,
+        request,
+        activeStep,
+        JSON.stringify(completed),
+        route ? JSON.stringify(route) : null,
+      );
+  }
+
+  /** What the model is told of a request a restart cut off: what it had done, and that the results are gone. */
+  private interruptedNote(progress: {
+    activeStep: string | null;
+    completed: readonly string[];
+  }): string {
+    const done = progress.completed.length
+      ? `Steps that had finished before: ${progress.completed.join(', ')}.`
+      : 'No step had finished before.';
+    const open = progress.activeStep
+      ? ` The step under way when it was cut off: ${progress.activeStep}; whether it took effect is not known.`
+      : '';
+    return `This request was cut off when the host restarted, and it goes on now. ${done}${open} What those steps returned is not in the conversation: look at what is already there before you repeat anything that changes something.`;
+  }
+
+  /**
+   * The request a restart or a model failure cut off in this conversation: its last message has no reply, and the latest
+   * notice after it is one the host goes on from. It is not lost and the member does not send it again.
+   */
+  private unfinishedRequest(
+    conversation: string,
+  ): { request: string; cursor: number } | undefined {
+    const lastUser = this.db
+      .prepare(
+        "SELECT request, cursor FROM event WHERE conversation=? AND role='user' ORDER BY cursor DESC LIMIT 1",
+      )
+      .get(conversation) as { request: string; cursor: number } | undefined;
+    if (!lastUser) return undefined;
+    const hasAssistant = this.db
+      .prepare(
+        "SELECT 1 FROM event WHERE conversation=? AND role='assistant' AND cursor>? LIMIT 1",
+      )
+      .get(conversation, lastUser.cursor);
+    if (hasAssistant) return undefined;
+    const latestNotice = this.db
+      .prepare(
+        "SELECT code FROM event WHERE conversation=? AND role='notice' AND cursor>? ORDER BY cursor DESC LIMIT 1",
+      )
+      .get(conversation, lastUser.cursor) as
+      { code: string | null } | undefined;
+    return latestNotice?.code &&
+      ADMIN_RECOVERABLE_NOTICES.has(latestNotice.code)
+      ? lastUser
+      : undefined;
+  }
+
+  /** The requests a restart or a model failure cut off, of all members, oldest first. They are not lost: the member does not send them again. */
+  private unfinished(): {
+    conversation: string;
+    owner: string;
+    request: string;
+    cursor: number;
+  }[] {
     const conversations = this.db
       .prepare('SELECT id, owner FROM conversation')
       .all() as Array<{ id: string; owner: string }>;
+    const found: {
+      conversation: string;
+      owner: string;
+      request: string;
+      cursor: number;
+    }[] = [];
     for (const row of conversations) {
-      if (this.active.has(row.id)) continue;
-      const lastUser = this.db
-        .prepare(
-          "SELECT id, request, text, cursor FROM event WHERE conversation=? AND role='user' ORDER BY cursor DESC LIMIT 1",
-        )
-        .get(row.id) as
-        | { id: string; request: string; text: string; cursor: number }
-        | undefined;
-      if (!lastUser) continue;
-      const hasAssistant = this.db
-        .prepare(
-          "SELECT 1 FROM event WHERE conversation=? AND role='assistant' AND cursor>? LIMIT 1",
-        )
-        .get(row.id, lastUser.cursor);
-      if (hasAssistant) continue;
-      const latestNotice = this.db
-        .prepare(
-          "SELECT code FROM event WHERE conversation=? AND role='notice' AND cursor>? ORDER BY cursor DESC LIMIT 1",
-        )
-        .get(row.id, lastUser.cursor) as { code: string | null } | undefined;
+      const open = this.unfinishedRequest(row.id);
+      if (open) found.push({ conversation: row.id, owner: row.owner, ...open });
+    }
+    return found.sort((a, b) => a.cursor - b.cursor);
+  }
+
+  /**
+   * Goes on with the requests that were cut off, of one member or of all. With the workspace runtime the bot acts as the
+   * member, so a request waits until a call of his has come since the host started: it brings his credential. The limit
+   * on runs at once holds for them as for any request, the oldest first.
+   */
+  private resumeRecoverableRequests(only?: string): void {
+    if (this.stopping || !this.#activeConfig?.key) return;
+    const waiting = new Set<string>();
+    for (const row of this.unfinished()) {
+      if (only !== undefined && row.owner !== only) continue;
       if (
-        !latestNotice?.code ||
-        !ADMIN_RECOVERABLE_NOTICES.has(latestNotice.code)
+        this.active.has(row.conversation) ||
+        this.resumeWaiting.some(
+          (item) => item.conversation === row.conversation,
+        )
       )
         continue;
-      const { messages, historyAttachments } = this.buildTurnMessages(row.id);
-      if (!messages.length) continue;
-      const routeRow = this.db
-        .prepare(
-          'SELECT d.issuer, d.subject, d.source FROM delivery d JOIN event e ON e.id=d.id WHERE e.conversation=? AND e.request=? LIMIT 1',
-        )
-        .get(row.id, lastUser.request) as
-        | {
-            issuer: string;
-            subject: string | null;
-            source: 'client' | 'channel';
-          }
-        | undefined;
-      this.startModelTurn({
-        owner: row.owner,
-        conversation: row.id,
-        request: lastUser.request,
-        messages,
-        historyAttachments,
-        route: routeRow,
-      });
+      if (this.options.workspaceRuntime && !this.contexts.has(row.owner)) {
+        waiting.add(row.owner);
+        continue;
+      }
+      if (this.active.size >= this.maxConcurrentRuns)
+        this.resumeWaiting.push({
+          conversation: row.conversation,
+          owner: row.owner,
+        });
+      else this.startResumed(row);
     }
+    if (only === undefined) this.waitingForMember = waiting;
+    else if (waiting.has(only)) this.waitingForMember.add(only);
+    else this.waitingForMember.delete(only);
+  }
+
+  private startResumed(row: {
+    conversation: string;
+    owner: string;
+    request?: string;
+  }): void {
+    const request =
+      row.request ??
+      (
+        this.db
+          .prepare(
+            "SELECT request FROM event WHERE conversation=? AND role='user' ORDER BY cursor DESC LIMIT 1",
+          )
+          .get(row.conversation) as { request: string } | undefined
+      )?.request;
+    if (!request) return;
+    const { messages, historyAttachments } = this.buildTurnMessages(
+      row.conversation,
+    );
+    if (!messages.length) return;
+    const progress = this.progressOf(row.conversation, request);
+    const delivery = this.db
+      .prepare(
+        'SELECT d.issuer, d.subject, d.source FROM delivery d JOIN event e ON e.id=d.id WHERE e.conversation=? AND e.request=? LIMIT 1',
+      )
+      .get(row.conversation, request) as ChatRoute | undefined;
+    const route = progress.route ?? delivery;
+    this.startModelTurn({
+      owner: row.owner,
+      conversation: row.conversation,
+      request,
+      messages,
+      historyAttachments,
+      ...(route ? { route } : {}),
+      resumed: true,
+    });
   }
 
   private sendMessage(
@@ -1773,7 +2488,6 @@ export class RemoteBot {
     question: { id: unknown; request: unknown; call: unknown } | undefined,
     route?: ChatRoute,
     promoted = false,
-    memberMcp?: Record<string, BotMemberMcpServer>,
   ) {
     const conversation = op.conversation;
     if (op.mode) {
@@ -1903,7 +2617,7 @@ export class RemoteBot {
         .prepare('SELECT count(*) AS n FROM queued WHERE seq<=?')
         .get(seq) as { n: number };
       this.admissions.set(conversation + ':' + op.request, () => {
-        this.run(owner, op, undefined, route, true, undefined, memberMcp);
+        this.run(owner, op, undefined, route, true);
       });
       return {
         request: op.request,
@@ -1939,7 +2653,6 @@ export class RemoteBot {
       historyAttachments,
       currentFiles: op.files ?? [],
       route,
-      memberMcp,
     });
   }
 
@@ -1950,7 +2663,7 @@ export class RemoteBot {
     route?: ChatRoute,
     promoted?: boolean,
     configVersion?: number,
-    memberMcp?: Record<string, BotMemberMcpServer>,
+    context?: BotCallContext,
   ): { id: string; current: string; version: string };
   run(
     owner: string,
@@ -1959,8 +2672,21 @@ export class RemoteBot {
     route?: ChatRoute,
     promoted?: boolean,
     configVersion?: number,
-    memberMcp?: Record<string, BotMemberMcpServer>,
+    context?: BotCallContext,
   ): { current: string; conversations: BotConversationSummary[] };
+  run(
+    owner: string,
+    op: Extract<ChatOperation, { action: 'list_conversations' }>,
+    config?: RemoteModel | null,
+    route?: ChatRoute,
+    promoted?: boolean,
+    configVersion?: number,
+    context?: BotCallContext,
+  ): {
+    current: string;
+    conversations: BotConversationSummary[];
+    nextCursor?: string;
+  };
   run(
     owner: string,
     op: Extract<ChatOperation, { action: 'search' }>,
@@ -1968,7 +2694,7 @@ export class RemoteBot {
     route?: ChatRoute,
     promoted?: boolean,
     configVersion?: number,
-    memberMcp?: Record<string, BotMemberMcpServer>,
+    context?: BotCallContext,
   ): { conversations: BotConversationSummary[] };
   run(
     owner: string,
@@ -1977,7 +2703,7 @@ export class RemoteBot {
     route?: ChatRoute,
     promoted?: boolean,
     configVersion?: number,
-    memberMcp?: Record<string, BotMemberMcpServer>,
+    context?: BotCallContext,
   ): { current: string };
   run(
     owner: string,
@@ -1986,7 +2712,7 @@ export class RemoteBot {
     route?: ChatRoute,
     promoted?: boolean,
     configVersion?: number,
-    memberMcp?: Record<string, BotMemberMcpServer>,
+    context?: BotCallContext,
   ): { conversation: string };
   run(
     owner: string,
@@ -1995,7 +2721,7 @@ export class RemoteBot {
     route?: ChatRoute,
     promoted?: boolean,
     configVersion?: number,
-    memberMcp?: Record<string, BotMemberMcpServer>,
+    context?: BotCallContext,
   ): ReturnType<RemoteBot['readHistory']>;
   run(
     owner: string,
@@ -2004,7 +2730,7 @@ export class RemoteBot {
     route?: ChatRoute,
     promoted?: boolean,
     configVersion?: number,
-    memberMcp?: Record<string, BotMemberMcpServer>,
+    context?: BotCallContext,
   ): {
     stopping: boolean;
     activeStep?: string | null;
@@ -2017,7 +2743,7 @@ export class RemoteBot {
     route?: ChatRoute,
     promoted?: boolean,
     configVersion?: number,
-    memberMcp?: Record<string, BotMemberMcpServer>,
+    context?: BotCallContext,
   ): { request: string; queued?: boolean; queue_position?: number };
   run(
     owner: string,
@@ -2026,8 +2752,17 @@ export class RemoteBot {
     route?: ChatRoute,
     promoted?: boolean,
     configVersion?: number,
-    memberMcp?: Record<string, BotMemberMcpServer>,
+    context?: BotCallContext,
   ): { approval_id: string; decision: BotApprovalDecision; status: string };
+  run(
+    owner: string,
+    op: Extract<ChatOperation, { action: 'decide' }>,
+    config?: RemoteModel | null,
+    route?: ChatRoute,
+    promoted?: boolean,
+    configVersion?: number,
+    context?: BotCallContext,
+  ): ReturnType<RemoteBot['decide']>;
   run(
     owner: string,
     op: Extract<ChatOperation, { action: 'set_mode' }>,
@@ -2035,8 +2770,17 @@ export class RemoteBot {
     route?: ChatRoute,
     promoted?: boolean,
     configVersion?: number,
-    memberMcp?: Record<string, BotMemberMcpServer>,
+    context?: BotCallContext,
   ): { conversation: string; mode: BotApprovalMode };
+  run(
+    owner: string,
+    op: Extract<ChatOperation, { action: 'queue_status' }>,
+    config?: RemoteModel | null,
+    route?: ChatRoute,
+    promoted?: boolean,
+    configVersion?: number,
+    context?: BotCallContext,
+  ): ReturnType<RemoteBot['queueStatus']>;
   run(
     owner: string,
     op: Extract<ChatOperation, { action: 'deliverables' }>,
@@ -2044,7 +2788,7 @@ export class RemoteBot {
     route?: ChatRoute,
     promoted?: boolean,
     configVersion?: number,
-    memberMcp?: Record<string, BotMemberMcpServer>,
+    context?: BotCallContext,
   ): { deliverables: BotDeliverable[] };
   run(
     owner: string,
@@ -2053,7 +2797,7 @@ export class RemoteBot {
     route?: ChatRoute,
     promoted?: boolean,
     configVersion?: number,
-    memberMcp?: Record<string, BotMemberMcpServer>,
+    context?: BotCallContext,
   ): { name: string; sha256: string; size: number; contentBase64: string };
   run(
     owner: string,
@@ -2062,7 +2806,7 @@ export class RemoteBot {
     route?: ChatRoute,
     promoted?: boolean,
     configVersion?: number,
-    memberMcp?: Record<string, BotMemberMcpServer>,
+    context?: BotCallContext,
   ): unknown;
   run(
     owner: string,
@@ -2071,10 +2815,13 @@ export class RemoteBot {
     route?: ChatRoute,
     promoted = false,
     configVersion?: number,
-    memberMcp?: Record<string, BotMemberMcpServer>,
+    context?: BotCallContext,
   ) {
     if (!promoted && config !== undefined)
       this.#applyConfig(config, configVersion);
+    // A frame of the Hub says whose workspace this call is under and what limit holds, and brings the member's credential:
+    // what waited for it goes on
+    if (!promoted && context) this.noteContext(owner, context);
     const bot = this.ensureBot(owner);
     if (op.action === 'discover') return { ...bot, version: VERSION };
     if (op.action === 'list') {
@@ -2083,6 +2830,8 @@ export class RemoteBot {
         conversations: this.listConversations(owner),
       };
     }
+    if (op.action === 'list_conversations')
+      return this.listConversationPage(owner, bot.current, op);
     if (op.action === 'search') {
       return { conversations: this.searchConversations(owner, op) };
     }
@@ -2090,6 +2839,8 @@ export class RemoteBot {
       return this.switchConversation(owner, op.conversation);
     }
     if (op.action === 'new') return this.newConversation(owner, op.request);
+    if (op.action === 'queue_status')
+      return this.queueStatus(owner, op.conversation);
     if (op.action === 'deliverables') {
       if (op.conversation) {
         if (
@@ -2135,6 +2886,8 @@ export class RemoteBot {
         route,
       );
     }
+    if (op.action === 'decide')
+      return this.decide(owner, conversation, op, route);
     const question = this.db
       .prepare(
         'SELECT id,request,call FROM question WHERE conversation=? AND answered IS NULL',
@@ -2159,17 +2912,23 @@ export class RemoteBot {
               completedSteps: [...job.completedSteps],
             }
           : undefined;
+        job.stopped ??= {
+          activeStep: job.activeStep,
+          completedSteps: [...job.completedSteps],
+        };
         job.abort.abort();
         return { stopping: true, ...(progress ?? {}) };
       }
       return { stopping: false };
     }
-    return this.sendMessage(owner, op, question, route, promoted, memberMcp);
+    return this.sendMessage(owner, op, question, route, promoted);
   }
 
   async close() {
     this.stopping = true;
     this.admissions.clear();
+    this.resumeWaiting = [];
+    this.contexts.clear();
     const jobs = [...this.active.values()];
     for (const job of jobs) job.abort.abort();
     await Promise.all(jobs.map((job) => job.done));

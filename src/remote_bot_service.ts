@@ -1,4 +1,4 @@
-import type { BotMemberMcpServer, ChatFile } from './remote_bot_protocol.js';
+import type { BotCallContext, ChatFile } from './remote_bot_protocol.js';
 import { createServer, type ServerResponse } from 'node:http';
 import { lstat, mkdir, unlink } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
@@ -26,6 +26,56 @@ function majorMinor(version: string): string {
   const base = version.split('+')[0]!.split('-')[0]!;
   const [major, minor] = base.split('.');
   return `${major}.${minor}`;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/**
+ * What a frame of the Hub says of the member it is for: his own workspace (an absolute path), how many requests may run
+ * at once, and the credential that stands for him on the Hub's own tools with the address it is good for. A field that
+ * is there and wrong refuses the frame; a field that is not there says nothing.
+ */
+export function frameContext(frame: {
+  workspace?: unknown;
+  limits?: unknown;
+  mcpDelegation?: unknown;
+}): BotCallContext | undefined {
+  const context: BotCallContext = {};
+  if (frame.workspace !== undefined) {
+    if (typeof frame.workspace !== 'string' || !isAbsolute(frame.workspace))
+      throw new BotError(400, 'invalid_request', 'invalid workspace');
+    context.workspace = frame.workspace;
+  }
+  if (frame.limits !== undefined) {
+    const limit = isRecord(frame.limits)
+      ? frame.limits.concurrencyLimit
+      : Number.NaN;
+    if (typeof limit !== 'number' || !Number.isSafeInteger(limit) || limit < 1)
+      throw new BotError(400, 'invalid_request', 'invalid limits');
+    context.concurrencyLimit = limit;
+  }
+  if (frame.mcpDelegation !== undefined) {
+    const delegation = frame.mcpDelegation;
+    if (
+      !isRecord(delegation) ||
+      typeof delegation.token !== 'string' ||
+      !delegation.token ||
+      (delegation.url !== undefined && typeof delegation.url !== 'string') ||
+      (delegation.certificateSha256 !== undefined &&
+        typeof delegation.certificateSha256 !== 'string')
+    )
+      throw new BotError(400, 'invalid_request', 'invalid mcp delegation');
+    context.hub = {
+      token: delegation.token,
+      ...(delegation.url !== undefined ? { url: delegation.url } : {}),
+      ...(delegation.certificateSha256 !== undefined
+        ? { certificateSha256: delegation.certificateSha256 }
+        : {}),
+    };
+  }
+  return Object.keys(context).length ? context : undefined;
 }
 
 function answer(response: ServerResponse, status: number, body: unknown) {
@@ -76,7 +126,10 @@ export async function serveRemoteBot(directory: string) {
       if (!previous.isSocket()) throw new Error('socket path occupied');
       await unlink(socket);
     }
-    bot = new RemoteBot(directory);
+    // The host that circle remote-bot starts is the whole host: the member's bot works in his own workspace as the Hub
+    // names it, as Circle does on his computer, under the limit the Hub gives, and reaches the Hub as him. What a frame
+    // brings decides each of those; nothing is switched on by an option.
+    bot = new RemoteBot(directory, undefined, { workspaceRuntime: true });
     const host = bot;
     const server = createServer(
       { requestTimeout: 15000 },
@@ -127,7 +180,10 @@ export async function serveRemoteBot(directory: string) {
             config?: RemoteModel | null;
             configVersion?: number;
             version?: string;
-            memberMcp?: Record<string, BotMemberMcpServer>;
+            workspace?: unknown;
+            limits?: unknown;
+            mcpDelegation?: unknown;
+            memberSecrets?: unknown;
           };
           const ownerOptional =
             frame?.op?.action === 'configure' ||
@@ -228,6 +284,7 @@ export async function serveRemoteBot(directory: string) {
             host.delivered(frame.op.receipt, frame.op.state);
             return answer(response, 200, {});
           }
+          const context = frameContext(frame);
           if (frame.op.action === 'inbound') {
             if (!frame.config || !frame.route)
               throw new BotError(
@@ -246,6 +303,7 @@ export async function serveRemoteBot(directory: string) {
                 frame.route,
                 frame.op.files,
                 frame.configVersion,
+                context,
               ),
             );
           }
@@ -259,7 +317,7 @@ export async function serveRemoteBot(directory: string) {
               frame.route,
               false,
               frame.configVersion,
-              frame.memberMcp,
+              context,
             ),
           );
         } catch (error) {

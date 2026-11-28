@@ -42,6 +42,28 @@ export interface BotMemberMcpServer {
   type?: 'http' | 'sse';
 }
 
+/**
+ * How a member's bot reaches the Hub's tools, as one frame of the Hub brings it: the credential that stands for the
+ * member on the Hub's MCP endpoint (his rights, no more and no less) and the endpoint it is good for.
+ */
+export interface BotHubAccess {
+  /** The Hub's MCP endpoint. Without it the credential is never sent anywhere. */
+  url?: string;
+  /** The delegated credential; it expires, and the Hub gives a new one with each call of the member. */
+  token: string;
+  /** The SHA-256 of the Hub's own certificate, when the Hub serves HTTPS with one. */
+  certificateSha256?: string;
+}
+
+/** What one frame of the Hub tells the host about the member it is for. */
+export interface BotCallContext {
+  /** The member's own workspace, as the Hub names it. */
+  workspace?: string;
+  /** How many requests may run at once, as the administrator set it. */
+  concurrencyLimit?: number;
+  hub?: BotHubAccess;
+}
+
 export interface BotConversationSummary {
   id: string;
   title: string;

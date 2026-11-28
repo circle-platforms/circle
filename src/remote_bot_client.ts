@@ -168,31 +168,94 @@ export async function fetchWithRefresh(
   return response;
 }
 
-export async function remoteBotRequest(
-  port: McpBearerConnection,
-  payload: Record<string, unknown>,
-  fetcher = fetch,
-) {
-  const { binding, ...op } = payload;
-  if (op.action !== 'discover' && binding !== port.binding)
-    throw new Error('remote bot connection changed');
-  if (
-    ![
-      'discover',
-      'history',
-      'list',
-      'search',
-      'switch',
-      'send',
-      'stop',
-      'new',
-      'approve',
-      'set_mode',
-      'deliverables',
-      'read_deliverable',
-    ].includes(String(op.action))
-  )
+/**
+ * What the Hub's contract (ChatOperationV2) calls what a window asks of the bot. A window says `list`, `search` and
+ * `approve`; on the wire they are `list_conversations` and `decide`. The contract has no `switch`, `deliverables` or
+ * `read_deliverable`: a conversation is opened by reading it, and a delivered file is downloaded from the member's file area.
+ */
+const WIRE_OPERATIONS = new Set([
+  'discover',
+  'history',
+  'list_conversations',
+  'send',
+  'stop',
+  'new',
+  'set_mode',
+  'decide',
+  'queue_status',
+]);
+const WINDOW_OPERATIONS = new Set(['list', 'search', 'approve']);
+/** The decisions a window offers on an approval, and what the contract calls them. */
+const DECISIONS: Readonly<Record<string, string>> = {
+  approve: 'allow_once',
+  always: 'allow_session',
+  reject: 'deny',
+};
+/** The contract's page of a list: at most this many conversations, and the cursor of the next page. */
+const LIST_PAGE = 100;
+/** The pages a list is read through; a member's list longer than this says there is more. */
+const LIST_PAGES = 50;
+
+interface Planned {
+  wire: Record<string, unknown>;
+  /** A list the window asks whole: every page is read. */
+  everyPage?: boolean;
+  /** The contract has no time condition for a search: the pages are read and the conversations kept here. */
+  window?: { after?: number; before?: number };
+}
+
+function instant(name: string, value: unknown): number | undefined {
+  if (value === undefined) return undefined;
+  const at = typeof value === 'string' ? Date.parse(value) : Number.NaN;
+  if (!Number.isFinite(at)) throw new Error(`invalid time in search: ${name}`);
+  return at;
+}
+
+function plan(op: Record<string, unknown>): Planned {
+  const action = String(op.action);
+  if (WIRE_OPERATIONS.has(action)) return { wire: op };
+  if (!WINDOW_OPERATIONS.has(action))
     throw new Error('unknown remote bot operation');
+  if (action === 'approve') {
+    const { approval_id, decision, ...rest } = op;
+    const named =
+      typeof decision === 'string' ? DECISIONS[decision] : undefined;
+    if (typeof approval_id !== 'string' || !approval_id || !named)
+      throw new Error('invalid approval decision');
+    const { action: _action, ...kept } = rest;
+    return {
+      wire: {
+        action: 'decide',
+        ...kept,
+        interactionId: approval_id,
+        decision: named,
+      },
+    };
+  }
+  const { action: _action, query, mindmap, after, before, ...rest } = op;
+  const window = {
+    after: instant('after', after),
+    before: instant('before', before),
+  };
+  return {
+    wire: {
+      action: 'list_conversations',
+      ...rest,
+      ...(query !== undefined ? { query } : {}),
+      ...(mindmap !== undefined ? { mindmap } : {}),
+    },
+    everyPage: true,
+    ...(window.after !== undefined || window.before !== undefined
+      ? { window }
+      : {}),
+  };
+}
+
+async function post(
+  port: McpBearerConnection,
+  wire: Record<string, unknown>,
+  fetcher: typeof fetch,
+): Promise<any> {
   const url = botServerUrl(port.server, '/api/bot/v1');
   const signal = AbortSignal.timeout(25000);
   const response = await fetchWithRefresh(port, signal, (token) =>
@@ -205,12 +268,85 @@ export async function remoteBotRequest(
         'content-type': 'application/json',
         'bot-client-version': VERSION,
       },
-      body: JSON.stringify(op),
+      body: JSON.stringify(wire),
     }),
   );
   if (!response.ok) {
     throw await parseRemoteBotError(response, 'remote bot unavailable');
   }
-  const result = await response.json();
+  return response.json();
+}
+
+interface ListedConversation {
+  updatedAt?: unknown;
+}
+
+/** The whole list of conversations, page after page, and only those inside the time window when there is one. */
+async function listed(
+  port: McpBearerConnection,
+  planned: Planned,
+  fetcher: typeof fetch,
+): Promise<any> {
+  const kept: ListedConversation[] = [];
+  let first: Record<string, unknown> | undefined;
+  let next: string | undefined;
+  for (let page = 0; page < LIST_PAGES; page++) {
+    const result = await post(
+      port,
+      {
+        limit: LIST_PAGE,
+        ...planned.wire,
+        ...(next !== undefined ? { cursor: next } : {}),
+      },
+      fetcher,
+    );
+    first ??= result;
+    const items = Array.isArray(result.conversations)
+      ? (result.conversations as ListedConversation[])
+      : [];
+    kept.push(...items);
+    next =
+      typeof result.nextCursor === 'string' && result.nextCursor
+        ? result.nextCursor
+        : undefined;
+    if (next === undefined) break;
+  }
+  const { after, before } = planned.window ?? {};
+  const conversations =
+    after === undefined && before === undefined
+      ? kept
+      : kept.filter((item) => {
+          const at =
+            typeof item.updatedAt === 'string'
+              ? Date.parse(item.updatedAt)
+              : Number.NaN;
+          // A conversation whose time is not known cannot be said to lie inside a window
+          if (!Number.isFinite(at)) return false;
+          return (
+            (after === undefined || at >= after) &&
+            (before === undefined || at <= before)
+          );
+        });
+  const { nextCursor: _read, ...rest } = first ?? {};
+  return {
+    ...rest,
+    conversations,
+    // A list longer than the pages read says so instead of passing for the whole
+    ...(next !== undefined ? { nextCursor: next } : {}),
+  };
+}
+
+export async function remoteBotRequest(
+  port: McpBearerConnection,
+  payload: Record<string, unknown>,
+  fetcher = fetch,
+) {
+  const { binding, ...op } = payload;
+  if (op.action !== 'discover' && binding !== port.binding)
+    throw new Error('remote bot connection changed');
+  const planned = plan(op);
+  const result = planned.everyPage
+    ? await listed(port, planned, fetcher)
+    : await post(port, planned.wire, fetcher);
   return { ...result, binding: port.binding };
 }

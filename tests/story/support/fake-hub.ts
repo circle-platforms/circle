@@ -1498,7 +1498,10 @@ function createBotSurface(
       configVersion,
       workspace: workspaceDirOfId(member),
       limits: { concurrencyLimit },
-      mcpDelegation: { token: delegationFor(names.get(member) ?? member) },
+      mcpDelegation: {
+        token: delegationFor(names.get(member) ?? member),
+        url: hub.mcpUrl,
+      },
     };
     frames.push({ member, frame });
     const result = await callHost(frame);
