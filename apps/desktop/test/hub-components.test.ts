@@ -73,6 +73,14 @@ async function start(t: TestContext, hub: HubStub, signedIn = false) {
     controller.snapshot().mcp.find((item) => item.name === name);
   return { controller, home, call, servers, row };
 }
+const entryOf = (hub: HubStub, id: string) => ({
+  type: 'http',
+  url: hub.componentUrl(id),
+  enabled: true,
+  trust_annotations: true,
+  sign_in_of: 'Hub',
+  hub_component: id,
+});
 const toComponents = (hub: HubStub) =>
   hub.requests.filter((request) => request.path.startsWith('/components/'));
 
@@ -193,4 +201,83 @@ test('removing the Hub removes its components with it and leaves what the person
   const mark = hub.requests.length;
   await d.call('reload', {});
   assert.equal(hub.requests.length, mark, 'the Hub is not reached again');
+});
+
+test("the MCP servers page saves the rows of the components as they are, a row switched off there stays off, and the Hub's entry is not lost", async (t) => {
+  const hub = await hubStub(t, { components: [BED] });
+  const d = await start(t, hub, true);
+  await d.call('hub-connect', { address: hub.address });
+  assert.equal(d.row('Hub-bed-manager')?.status, 'connected');
+  // The page lists the servers but the Hub, and saves what it lists; he switches the component off
+  const rows = d.controller
+    .snapshot()
+    .mcp.filter((row) => row.name !== 'Hub')
+    .map((row) => ({
+      id: row.id,
+      name: row.name,
+      transport: row.transport,
+      command: row.command,
+      args: row.args,
+      url: row.url,
+      enabled: row.name === 'Hub-bed-manager' ? false : row.enabled,
+    }));
+  assert.deepEqual(
+    rows.map((row) => row.name),
+    ['Hub-bed-manager'],
+  );
+  await d.call('save-settings', { settings: {}, mcp: rows });
+  assert.deepEqual(Object.keys(d.servers()).sort(), ['Hub', 'Hub-bed-manager']);
+  assert.deepEqual(d.servers()['Hub-bed-manager'], {
+    ...entryOf(hub, 'bed-manager'),
+    enabled: false,
+  });
+  // It stays off when he signs in again, and the Hub stays connected
+  hub.accounts.set('synthetic-member', 'synthetic-password');
+  await d.call('hub-login', {
+    address: hub.address,
+    username: 'synthetic-member',
+    password: 'synthetic-password',
+  });
+  assert.equal(d.servers()['Hub-bed-manager']!.enabled, false);
+  assert.equal(d.row('Hub-bed-manager')?.status, 'not connected');
+  assert.equal(d.row('Hub')?.status, 'connected');
+});
+
+test("the Hub extension's switch turns its components off with the Hub and on again with it, and leaves their own switches as they were", async (t) => {
+  const hub = await hubStub(t, { components: [BED, VERSIONS] });
+  hub.tools['version-server'] = [
+    { name: 'list_builds', inputSchema: { type: 'object', properties: {} } },
+  ];
+  const d = await start(t, hub, true);
+  await d.call('hub-connect', { address: hub.address });
+  // One of the two he switched off himself
+  saveSettingsChange(d.home, (settings) => {
+    settings.mcpServers['Hub-version-server'] = {
+      ...settings.mcpServers['Hub-version-server'],
+      enabled: false,
+    };
+  });
+  await d.call('reload', {});
+  assert.equal(d.row('Hub-bed-manager')?.status, 'connected');
+  assert.equal(d.row('Hub-version-server')?.status, 'not connected');
+  const mark = hub.requests.length;
+  // The extension off: the Hub is not connected anywhere, and neither is what signs in as it
+  await d.call('save-settings', {
+    settings: {},
+    extensions: [{ name: 'hub', enabled: false }],
+  });
+  assert.equal(d.servers().Hub!.enabled, false);
+  assert.equal(d.row('Hub')?.status, 'not connected');
+  assert.equal(d.row('Hub-bed-manager')?.status, 'error');
+  assert.equal(d.servers()['Hub-bed-manager']!.enabled, true);
+  assert.equal(hub.requests.length, mark, 'nothing reached the Hub meanwhile');
+  // On again: the Hub and the component are back, the one he switched off is not
+  await d.call('save-settings', {
+    settings: {},
+    extensions: [{ name: 'hub', enabled: true }],
+  });
+  assert.equal(d.row('Hub')?.status, 'connected');
+  assert.equal(d.row('Hub-bed-manager')?.status, 'connected');
+  assert.equal(d.row('Hub-version-server')?.status, 'not connected');
+  assert.equal(d.servers()['Hub-version-server']!.enabled, false);
 });
