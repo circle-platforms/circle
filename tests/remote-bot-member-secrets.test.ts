@@ -420,8 +420,8 @@ test("one member's passwords are used only by his own bot: another member's requ
       .slice(lastUser + 1)
       .filter((m) => m.role === 'tool').length;
     if (said === 'wait') return held.then(() => says('alice waited'));
-    const [save, connect, done] = signsIn(device.port);
-    return [save!, connect!, async () => done!][results]!();
+    const step = signsIn(device.port)[results]!;
+    return Promise.resolve(typeof step === 'function' ? step() : step);
   };
   const turn = bot(
     t,
