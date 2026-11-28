@@ -7,6 +7,8 @@ import {
 import { loadSettings } from './settings.js';
 import { loadSecrets } from './secrets.js';
 import { HUB_SERVER } from './hub_connection.js';
+import { MEMBER_SECRET_KEY_HEADER } from './member_secret_seal.js';
+import { prepareMemberSecrets, type HubRequest } from './remote_bot_secrets.js';
 import { VERSION } from './version.js';
 
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
@@ -251,10 +253,41 @@ function plan(op: Record<string, unknown>): Planned {
   };
 }
 
+/**
+ * One call to the Hub's routes for the secrets he saved in his own Circle (/api/bot/v1/member-secrets), signed in and renewed
+ * as every call of this Circle to his bot is.
+ */
+function memberSecretRoute(
+  port: McpBearerConnection,
+  fetcher: typeof fetch,
+): HubRequest {
+  return async (method, path, body) => {
+    const url = botServerUrl(port.server, path);
+    const signal = AbortSignal.timeout(15000);
+    const response = await fetchWithRefresh(port, signal, (token) =>
+      fetcher(url, {
+        method,
+        redirect: 'error',
+        signal,
+        headers: {
+          authorization: 'Bearer ' + token,
+          ...(body !== undefined ? { 'content-type': 'application/json' } : {}),
+        },
+        ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+      }),
+    );
+    if (!response.ok)
+      throw await parseRemoteBotError(response, 'remote bot unavailable');
+    return response.json();
+  };
+}
+
+/** `key` is the key his own Circle seals the secrets he saved with: it goes with every call, and the Hub keeps it nowhere. */
 async function post(
   port: McpBearerConnection,
   wire: Record<string, unknown>,
   fetcher: typeof fetch,
+  key?: string,
 ): Promise<any> {
   const url = botServerUrl(port.server, '/api/bot/v1');
   const signal = AbortSignal.timeout(25000);
@@ -267,6 +300,7 @@ async function post(
         authorization: 'Bearer ' + token,
         'content-type': 'application/json',
         'bot-client-version': VERSION,
+        ...(key !== undefined ? { [MEMBER_SECRET_KEY_HEADER]: key } : {}),
       },
       body: JSON.stringify(wire),
     }),
@@ -286,6 +320,7 @@ async function listed(
   port: McpBearerConnection,
   planned: Planned,
   fetcher: typeof fetch,
+  key?: string,
 ): Promise<any> {
   const kept: ListedConversation[] = [];
   let first: Record<string, unknown> | undefined;
@@ -299,6 +334,7 @@ async function listed(
         ...(next !== undefined ? { cursor: next } : {}),
       },
       fetcher,
+      key,
     );
     first ??= result;
     const items = Array.isArray(result.conversations)
@@ -345,8 +381,14 @@ export async function remoteBotRequest(
   if (op.action !== 'discover' && binding !== port.binding)
     throw new Error('remote bot connection changed');
   const planned = plan(op);
+  // The secrets he saved in his own Circle are kept sealed on the Hub for his bot, and the key goes with the call
+  const key = await prepareMemberSecrets(
+    port,
+    String(planned.wire.action),
+    memberSecretRoute(port, fetcher),
+  );
   const result = planned.everyPage
-    ? await listed(port, planned, fetcher)
-    : await post(port, planned.wire, fetcher);
+    ? await listed(port, planned, fetcher, key)
+    : await post(port, planned.wire, fetcher, key);
   return { ...result, binding: port.binding };
 }

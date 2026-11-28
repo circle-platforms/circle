@@ -1,3 +1,5 @@
+import type { SealedSecret } from './member_secret_seal.js';
+
 export interface ChatFile {
   name: string;
   size: number;
@@ -62,6 +64,13 @@ export interface BotCallContext {
   /** How many requests may run at once, as the administrator set it. */
   concurrencyLimit?: number;
   hub?: BotHubAccess;
+  /**
+   * The copies the Hub keeps of the secrets he saved in his own Circle, sealed: all of them, which are none when he saved none.
+   * A frame that says nothing of them leaves what the host holds.
+   */
+  memberSecrets?: SealedSecret[];
+  /** The key his own Circle sealed them with, which comes only with a call of his and which the Hub keeps nowhere. */
+  memberSecretKey?: Buffer;
 }
 
 export interface BotConversationSummary {

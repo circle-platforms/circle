@@ -4018,6 +4018,8 @@ export class McpManager {
 
 export interface McpBearerConnection {
   server: string;
+  /** The Circle home this connection was made from: where the person's own saved secrets are. */
+  home?: string;
   binding: string;
   assertActive(): void;
   token(signal: AbortSignal, rejected?: string): Promise<string>;
@@ -4074,6 +4076,7 @@ export function backgroundMcpConnection(
       .digest('hex');
   return {
     server,
+    home,
     binding,
     assertActive: () => {
       if (current().grant !== grant) throw new McpLoginRequired();

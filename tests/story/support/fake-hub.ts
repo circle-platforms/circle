@@ -740,9 +740,11 @@ export function seedSignIn(hub: FakeHub, home: string, token: string): void {
 }
 
 // ---- The bot's side of a Hub ----------------------------------------------------------------------------------------
-// What a member's Circle reaches of his bot on a Hub: POST /api/bot/v1 (the chat operations), PUT and GET
-// /api/bot/v1/files/<sha256> (his file area), and the Hub's MCP endpoint with the credential the bot host is handed for
-// him. It is written from the Hub's own sources, never from a client's reading of them:
+// What a member's Circle reaches of his bot on a Hub: POST /api/bot/v1 (the chat operations, and the header
+// Bot-Member-Secret-Key that carries the key of the secrets he saved in his own Circle), PUT and GET /api/bot/v1/files/<sha256>
+// (his file area), GET, PUT and DELETE /api/bot/v1/member-secrets (the sealed copies of those secrets), and the Hub's MCP
+// endpoint with the credential the bot host is handed for him. It is written from the Hub's own sources, never from a client's
+// reading of them:
 //  - contracts/src/bot.ts: ChatOperationV2 (bot-chat-operation@2), a union of strict objects (discover,
 //    list_conversations, history, send, new, stop, set_mode, decide, queue_status) and BotFileDescriptor.
 //  - hub/server/personal-bot.ts: handleBot (the member's access token, the member enabled, a JSON body of at most 72 KiB
@@ -754,6 +756,11 @@ export function seedSignIn(hub: FakeHub, home: string, token: string): void {
 //  - hub/server/bot-files.ts: the member's file area bot-runtime/files/<sha256 of the member id> and workspace
 //    bot-runtime/workspaces/<same>, a send's files linked as <workspace>/inbox/<first 16 of the digest>_<name>.
 //  - hub/server/bot-delegation.ts: the credential cbd_<payload>.<signature> that stands for the member on the MCP endpoint.
+//  - hub/server/bot-sync.ts: handleBotMemberSecrets (the member's own access token, PUT of a bot-member-secret@1 holding an
+//    encrypted-blob@1, GET of his copies, DELETE of one by name; the Hub never reads a copy and never has a key), and
+//    hub/server/personal-bot.ts: the header Bot-Member-Secret-Key (a 32-byte key in base64url, refused when it is anything
+//    else), which the Hub passes to the host in the frame of that call as memberSecretKey and keeps nowhere, and memberSecrets,
+//    the member's own sealed copies, in every frame for him (a list, empty when he has none; the channel's frames have no key).
 //  - contracts/generated/protocol.ts: the protocol codes with their sentences and categories.
 
 /** The bot's model connection as the administrator saved it on the Hub (BotProfile of hub/server/personal-bot.ts). */
@@ -815,6 +822,8 @@ export interface FakeHubBot {
   sent: string[];
   /** The folder of this member's workspace on the Hub's machine. */
   workspaceDir(name: string): string;
+  /** The sealed copies the Hub keeps of the secrets this member saved in his own Circle, by name. */
+  sealedSecrets(name: string): SealedSecretCopy[];
   /**
    * The administrator saves and enables the channel of the messaging service (WeChat Work): from now on the Hub has the channel
    * door the adapter reaches it by (POST /api/bot-channel/v1 and its files). Before this the door is not there.
@@ -1130,6 +1139,71 @@ function parseChatOperation(
   }
 }
 
+/** A secret the member saved in his own Circle, as the Hub keeps it: its name and its sealed copy (bot-member-secret@1). */
+export interface SealedSecretCopy {
+  schema: 'bot-member-secret@1';
+  name: string;
+  updatedAt: string;
+  envelope: {
+    schema: 'encrypted-blob@1';
+    alg: 'A256GCM';
+    kid: string;
+    iv: string;
+    tag: string;
+    aad: string;
+    ciphertext: string;
+  };
+}
+
+const BOT_SECRET_NAME = /^[A-Z_][A-Z0-9_]{0,127}$/;
+/** The header that carries the key of his saved secrets: a 32-byte key in base64url. */
+const BOT_SECRET_KEY = /^[A-Za-z0-9_-]{43}$/;
+const BOT_BASE64URL = /^[A-Za-z0-9_-]+$/;
+
+/** MemberSecretEnvelope of contracts/src/bot.ts: a strict object around an EncryptedBlob, the name an uppercase identifier. */
+function parseSealedSecret(input: unknown): SealedSecretCopy | undefined {
+  const exactly = (
+    value: unknown,
+    keys: string[],
+  ): value is Record<string, unknown> =>
+    isRecord(value) &&
+    Object.keys(value).length === keys.length &&
+    keys.every((key) => key in value);
+  const text = (value: unknown, max: number): value is string =>
+    typeof value === 'string' && value.length >= 1 && value.length <= max;
+  if (!exactly(input, ['schema', 'name', 'updatedAt', 'envelope']))
+    return undefined;
+  const blob = input.envelope;
+  if (
+    input.schema !== 'bot-member-secret@1' ||
+    typeof input.name !== 'string' ||
+    !BOT_SECRET_NAME.test(input.name) ||
+    typeof input.updatedAt !== 'string' ||
+    !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/.test(input.updatedAt) ||
+    !exactly(blob, [
+      'schema',
+      'alg',
+      'kid',
+      'iv',
+      'tag',
+      'aad',
+      'ciphertext',
+    ]) ||
+    blob.schema !== 'encrypted-blob@1' ||
+    blob.alg !== 'A256GCM' ||
+    !text(blob.kid, 128) ||
+    !text(blob.iv, 64) ||
+    !BOT_BASE64URL.test(blob.iv) ||
+    !text(blob.tag, 64) ||
+    !BOT_BASE64URL.test(blob.tag) ||
+    !text(blob.aad, 512) ||
+    !text(blob.ciphertext, 16 * 1024 * 1024) ||
+    !BOT_BASE64URL.test(blob.ciphertext)
+  )
+    return undefined;
+  return input as unknown as SealedSecretCopy;
+}
+
 /** mapHostError of hub/server/personal-bot.ts: what a member is told of an error the bot host answered. */
 function mapHostError(status: number, body: unknown) {
   const rawCode =
@@ -1230,6 +1304,8 @@ function createBotSurface(
     { reached: () => void; released: Promise<void> }
   >();
   const decisions = new Map<string, string>();
+  /** The sealed copies of the secrets each member saved in his own Circle, by member and name: the Hub reads none of them. */
+  const secretCopies = new Map<string, Map<string, SealedSecretCopy>>();
   const delegationSecret = randomBytes(32);
   let scope: 'all' | 'selected' = options.scope ?? 'all';
   let concurrencyLimit = options.concurrencyLimit ?? 4;
@@ -1311,6 +1387,11 @@ function createBotSurface(
     const explicit = enablement.get(id);
     return scope === 'all' ? explicit !== false : explicit === true;
   };
+  /** listSecrets of PgBotStore: this member's own copies, in the order of their names. */
+  const memberCopies = (id: string): SealedSecretCopy[] =>
+    [...(secretCopies.get(id)?.values() ?? [])].sort((a, b) =>
+      a.name < b.name ? -1 : a.name > b.name ? 1 : 0,
+    );
 
   /** callBot of hub/server/personal-bot.ts: one frame to the host over its socket. */
   const callHost = (frame: unknown) =>
@@ -1523,6 +1604,22 @@ function createBotSurface(
     const version = request.headers['bot-client-version'];
     if (typeof version !== 'string' || !BOT_SEMVER.test(version))
       return reply(response, 400, botError('BOT_VERSION_INVALID'));
+    // The key his own Circle sealed his saved secrets with: a key that is not one is refused without being shown, and one that is
+    // goes to the host in the frame of this call and nowhere else
+    const keyHeader = request.headers['bot-member-secret-key'];
+    if (
+      keyHeader !== undefined &&
+      (typeof keyHeader !== 'string' || !BOT_SECRET_KEY.test(keyHeader))
+    )
+      return reply(
+        response,
+        400,
+        botError(
+          'BOT_INVALID_REQUEST',
+          '成员已保存秘密的密钥请求头格式无效',
+          '请将 Circle 更新到与当前 Hub 兼容的版本后重试',
+        ),
+      );
     if (!profile && op.action !== 'discover')
       return reply(response, 503, botDisabledBody());
     const files = (op.files ?? []) as {
@@ -1585,6 +1682,8 @@ function createBotSurface(
         token: delegationFor(names.get(member) ?? member),
         url: hub.mcpUrl,
       },
+      memberSecrets: memberCopies(member),
+      ...(keyHeader !== undefined ? { memberSecretKey: keyHeader } : {}),
     };
     frames.push({ member, frame });
     const result = await callHost(frame);
@@ -1617,7 +1716,8 @@ function createBotSurface(
     const serialized = JSON.stringify(body);
     if (
       (profile && serialized.includes(profile.key)) ||
-      serialized.includes('cbd_')
+      serialized.includes('cbd_') ||
+      (keyHeader !== undefined && serialized.includes(keyHeader))
     )
       return reply(
         response,
@@ -1716,6 +1816,136 @@ function createBotSurface(
     await mkdir(filesDirOfId(member), { recursive: true, mode: 0o700 });
     await writeFile(join(filesDirOfId(member), sha), bytes, { mode: 0o600 });
     return reply(response, 200, { sha256: sha, size: bytes.length });
+  }
+
+  /**
+   * handleBotMemberSecrets of hub/server/bot-sync.ts: the member's own copies of the secrets he saved in his own Circle (GET the list,
+   * PUT one, DELETE one by name). The Hub keeps what it is given and reads none of it; one member's copies are not another's.
+   */
+  async function secretsRoute(
+    request: IncomingMessage,
+    response: ServerResponse,
+    rest: string,
+  ) {
+    // The member's own access token (authenticateAccessOnly): the credential the host acts with is for the Hub's MCP endpoint only
+    const bearer = /^Bearer (.+)$/.exec(
+      request.headers.authorization ?? '',
+    )?.[1];
+    const member =
+      bearer !== undefined && hub.tokens.has(bearer)
+        ? tokenMember.get(bearer)
+        : undefined;
+    if (!member) {
+      request.resume();
+      return reply(response, 401, botError('BOT_UNAUTHENTICATED'), {
+        'www-authenticate': 'Bearer',
+      });
+    }
+    const name =
+      rest === '' || rest === '/' ? null : decodeURIComponent(rest.slice(1));
+    if (request.method === 'GET' && name === null) {
+      request.resume();
+      return reply(response, 200, { secrets: memberCopies(member) });
+    }
+    if (request.method === 'DELETE' && name !== null) {
+      request.resume();
+      if (!BOT_SECRET_NAME.test(name))
+        return reply(
+          response,
+          400,
+          botError(
+            'BOT_INVALID_REQUEST',
+            '秘密名称格式无效',
+            '仅支持大写字母、数字与下划线',
+          ),
+        );
+      if (!secretCopies.get(member)?.delete(name))
+        return reply(
+          response,
+          404,
+          botError(
+            'BOT_NOT_FOUND',
+            '没有找到该成员加密秘密',
+            '请核对秘密名称后重试',
+          ),
+        );
+      return reply(response, 200, { deleted: true, name });
+    }
+    if (request.method === 'PUT') {
+      if (
+        !/^application\/json\s*(?:;|$)/i.test(
+          request.headers['content-type'] ?? '',
+        )
+      ) {
+        request.resume();
+        return reply(
+          response,
+          415,
+          botError(
+            'BOT_INVALID_REQUEST',
+            '需要 JSON',
+            '请将 Content-Type 设为 application/json 后重试',
+          ),
+        );
+      }
+      const bytes = await readBytes(request, 2 * 1024 * 1024);
+      if (bytes === 'too_large')
+        return reply(
+          response,
+          413,
+          botError(
+            'BOT_INVALID_REQUEST',
+            '同步请求体超过 2 MiB 上限',
+            '请拆分较长会话后重试',
+          ),
+        );
+      let input: unknown;
+      try {
+        input = JSON.parse(bytes.toString('utf8'));
+      } catch {
+        return reply(
+          response,
+          400,
+          botError(
+            'BOT_INVALID_REQUEST',
+            'JSON 格式无效',
+            '请发送合法的 JSON 请求体后重试',
+          ),
+        );
+      }
+      const merged =
+        isRecord(input) && name && input.name === undefined
+          ? { ...input, name }
+          : input;
+      const parsed = parseSealedSecret(merged);
+      if (!parsed || (name && parsed.name !== name))
+        return reply(
+          response,
+          400,
+          botError(
+            'BOT_INVALID_REQUEST',
+            '成员秘密密文信封格式无效',
+            '秘密名称须为大写标识符并携带 encrypted-blob@1 密文信封',
+          ),
+        );
+      let own = secretCopies.get(member);
+      if (!own) secretCopies.set(member, (own = new Map()));
+      own.set(parsed.name, parsed);
+      return reply(response, 200, {
+        name: parsed.name,
+        updated_at: parsed.updatedAt,
+      });
+    }
+    request.resume();
+    return reply(
+      response,
+      405,
+      botError(
+        'BOT_INVALID_REQUEST',
+        '不支持的成员秘密请求方法',
+        '请使用 GET、PUT 或 DELETE',
+      ),
+    );
   }
 
   // ---- the channel door -----------------------------------------------------------------------------------------------------
@@ -1960,6 +2190,8 @@ function createBotSurface(
       token: delegationFor(names.get(member) ?? member),
       url: hub.mcpUrl,
     },
+    // A message of the chat platform comes with no key of his: the Hub has none to give
+    memberSecrets: memberCopies(member),
   });
 
   /** An answer of the channel door, kept in the record of what the adapter asked. */
@@ -2748,8 +2980,18 @@ function createBotSurface(
     frames,
     sent,
     workspaceDir: (name) => workspaceDirOfId(idOf(name)),
+    sealedSecrets: (name) => memberCopies(idOf(name)),
     async handle(request, response, url) {
       if (url.pathname === '/api/bot/v1') return chat(request, response);
+      if (
+        url.pathname === '/api/bot/v1/member-secrets' ||
+        url.pathname.startsWith('/api/bot/v1/member-secrets/')
+      )
+        return secretsRoute(
+          request,
+          response,
+          url.pathname.slice('/api/bot/v1/member-secrets'.length),
+        );
       if (url.pathname.startsWith('/api/bot/v1/files/'))
         return filesRoute(
           request,

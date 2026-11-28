@@ -31,6 +31,7 @@ import type {
   PendingBotApproval,
 } from './remote_bot_protocol.js';
 import type { ConfinementStatus } from './confinement.js';
+import { MemberSecrets } from './remote_bot_member_secrets.js';
 import {
   checkHub,
   HOST_STEPS,
@@ -538,6 +539,11 @@ export class RemoteBot {
   private stopping = false;
   /** What the latest frame of each member said, as long as this process runs: his workspace, his credential. */
   private contexts = new Map<string, BotCallContext>();
+  /**
+   * The passwords each member saved in his own Circle, in memory only: the Hub's sealed copies and the key his Circle sends with
+   * his calls, held while a request of his is queued or running and forgotten after.
+   */
+  private memberSecrets = new MemberSecrets();
   /** Members who have unfinished requests that wait for a frame of theirs. */
   private waitingForMember = new Set<string>();
   /** Unfinished requests that wait for a place in the limit, oldest first. */
@@ -993,6 +999,32 @@ export class RemoteBot {
     configVersion?: number,
     context?: BotCallContext,
   ) {
+    try {
+      return this.takeInbound(
+        owner,
+        request,
+        text,
+        config,
+        route,
+        files,
+        configVersion,
+        context,
+      );
+    } finally {
+      this.settleSecrets(owner);
+    }
+  }
+
+  private takeInbound(
+    owner: string,
+    request: string,
+    text: string,
+    config: RemoteModel,
+    route: ChatRoute,
+    files: ChatFile[],
+    configVersion: number | undefined,
+    context: BotCallContext | undefined,
+  ) {
     this.#applyConfig(config, configVersion);
     if (context) this.noteContext(owner, context);
     if (!this.#activeConfig?.key)
@@ -1320,11 +1352,37 @@ export class RemoteBot {
    * stands for him on the Hub. It is what his next turns work with, and what a request that waited for him goes on with.
    */
   noteContext(owner: string, context: BotCallContext): void {
-    this.checkWorkspace(owner, context.workspace);
-    this.contexts.set(owner, context);
-    if (context.concurrencyLimit !== undefined)
-      this.setConcurrencyLimit(context.concurrencyLimit);
+    // The passwords he saved are not kept with the rest of what a frame says: they are held for as long as a request of his is
+    const { memberSecrets, memberSecretKey, ...rest } = context;
+    this.checkWorkspace(owner, rest.workspace);
+    if (memberSecrets !== undefined || memberSecretKey !== undefined)
+      this.memberSecrets.note(owner, {
+        ...(memberSecrets !== undefined ? { copies: memberSecrets } : {}),
+        ...(memberSecretKey !== undefined ? { key: memberSecretKey } : {}),
+      });
+    if (Object.keys(rest).length) this.contexts.set(owner, rest);
+    if (rest.concurrencyLimit !== undefined)
+      this.setConcurrencyLimit(rest.concurrencyLimit);
     if (this.waitingForMember.has(owner)) this.resumeRecoverableRequests(owner);
+  }
+
+  /** Whether a request of his is queued, running or waiting for a place: what his key and his copies are held for. */
+  private hasLiveRequest(owner: string): boolean {
+    for (const job of this.active.values())
+      if (job.owner === owner) return true;
+    if (this.resumeWaiting.some((item) => item.owner === owner)) return true;
+    return (
+      this.db
+        .prepare(
+          'SELECT 1 FROM queued q JOIN conversation c ON c.id=q.conversation WHERE c.owner=? LIMIT 1',
+        )
+        .get(owner) !== undefined
+    );
+  }
+
+  /** What his call brought is held only while a request of his is live: when none is, it is forgotten at once. */
+  private settleSecrets(owner: string): void {
+    this.memberSecrets.settle(owner, this.hasLiveRequest(owner));
   }
 
   /** The workspace the Hub names is this member's own on this host, or the frame is refused: no bot works in another's. */
@@ -2276,6 +2334,7 @@ export class RemoteBot {
               'commands_unavailable',
             );
           },
+          secrets: this.memberSecrets.viewFor(owner),
           ...(notes.length ? { notes } : {}),
           ...(context?.hub ? { hub: context.hub } : {}),
           ...(resolvedMcp ? { memberMcp: resolvedMcp } : {}),
@@ -2403,6 +2462,8 @@ export class RemoteBot {
         stopWatching();
         this.active.delete(conversation);
         this.drainQueue(conversation);
+        // The key and the copies he brought are for the requests of his that are live: when this was the last, they are gone
+        this.settleSecrets(owner);
       });
     return { request };
   }
@@ -3029,6 +3090,30 @@ export class RemoteBot {
     configVersion?: number,
     context?: BotCallContext,
   ) {
+    try {
+      return this.operate(
+        owner,
+        op,
+        config,
+        route,
+        promoted,
+        configVersion,
+        context,
+      );
+    } finally {
+      this.settleSecrets(owner);
+    }
+  }
+
+  private operate(
+    owner: string,
+    op: ChatOperation,
+    config: RemoteModel | null | undefined,
+    route: ChatRoute | undefined,
+    promoted: boolean,
+    configVersion: number | undefined,
+    context: BotCallContext | undefined,
+  ) {
     if (!promoted && config !== undefined)
       this.#applyConfig(config, configVersion);
     // A frame of the Hub says whose workspace this call is under and what limit holds, and brings the member's credential:
@@ -3141,6 +3226,7 @@ export class RemoteBot {
     this.admissions.clear();
     this.resumeWaiting = [];
     this.contexts.clear();
+    this.memberSecrets.clear();
     const jobs = [...this.active.values()];
     for (const job of jobs) job.abort.abort();
     await Promise.all(jobs.map((job) => job.done));
