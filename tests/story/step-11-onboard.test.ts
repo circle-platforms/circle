@@ -74,11 +74,14 @@ import {
   later,
   needTools,
   precheckArgs,
+  precheckClaims,
   readCheckpoint,
   readCleanup,
   readPrecheck,
+  readPrecheckFine,
   readScan,
   routersWithLeftovers,
+  SAYS_LEFT_OUT,
   saidClearedButStillThere,
   scanArgs,
   typeTerminalsCommand,
@@ -239,6 +242,183 @@ test(
       again.ready,
       true,
       '修好以后，检查还不说可以开始编译：' + second,
+    );
+  },
+);
+
+// The check says only what Circle itself read. What the model's call claims is not a check: the page asks for the environment to
+// be checked item by item, and a check that takes the model's word shows an item as fine that nobody looked at. (The rule of the
+// earlier test framework's pre-check that an unread item is not a fine one: briefs/precheck-items-1127.md, rule 9.)
+
+/** The environment of these tests: the devices have their login and the jump host's key is the one thing not yet trusted. */
+async function environmentWithUntrustedKey(t: TestContext) {
+  const env = await unreadyEnvironment(t);
+  env.giveDevicesTheirLogin();
+  return env;
+}
+
+/** Trusting the jump host's key, as he does when he connects to it. */
+const TRUSTS_THE_KEY = step('c1', 'terminal_connect', { profile: 'jump-host' });
+
+test(
+  'S11-1 正式编译前逐项预检查这套环境：跳板机的主机密钥他还没有确认，模型在调用里写「已确认」也不算——照样列出这一项，不能开始编译；他真的确认以后才不再列',
+  LIMIT,
+  async (t) => {
+    const env = await environmentWithUntrustedKey(t);
+    const claim = precheckClaims({ bedId: 'bed-1', jumpHostKeyTrusted: true });
+    const story = await interactiveSession(
+      t,
+      [
+        step('p1', ENV_PRECHECK, claim),
+        TRUSTS_THE_KEY,
+        step('p2', ENV_PRECHECK, claim),
+        answer('checked twice'),
+      ],
+      { home: env.home },
+    );
+    needTools(story, ENV_PRECHECK);
+    await submit(story, 'check the environment before the compile', {
+      answer: personAnswers(undefined, true),
+    });
+    const [before, , after] = toolResults(story).map((message) =>
+      String(message.content),
+    );
+    // Nobody has trusted the key of the jump host; the call says so, and only the call
+    const unconfirmed = readPrecheck(before ?? '');
+    assert.ok(
+      unconfirmed.problems.some(
+        (line) => line.includes('jump-host') && /主机密钥|指纹/.test(line),
+      ),
+      '跳板机的主机密钥没有人确认过，只是调用里写了「已确认」，检查却没有把这一项列出来：' +
+        before,
+    );
+    assert.equal(
+      unconfirmed.ready,
+      false,
+      '主机密钥没有人确认过，预检查不能说可以开始编译：' + before,
+    );
+    // He trusts the key when he connects: the same call no longer has that to list
+    const confirmed = readPrecheck(after ?? '');
+    assert.deepEqual(
+      confirmed.problems.filter((line) => line.includes('jump-host')),
+      [],
+      '他确认了主机密钥以后，还列着跳板机的问题：' + after,
+    );
+    assert.equal(confirmed.ready, true, after);
+  },
+);
+
+test(
+  'S11-1 正式编译前逐项预检查这套环境：设备上有没有以前留下的配置，没有人去读过，就不能说「没有发现」——不能说可以开始编译，也不能把这一项列为已检查通过',
+  LIMIT,
+  async (t) => {
+    const env = await environmentWithUntrustedKey(t);
+    const story = await interactiveSession(
+      t,
+      [
+        TRUSTS_THE_KEY,
+        // The model asks for the check of what the devices hold from before, and has read none of them
+        step(
+          'p1',
+          ENV_PRECHECK,
+          precheckClaims({ bedId: 'bed-1', residualsNotRead: true }),
+        ),
+        // Read through, and found clean: the same check can say so
+        step(
+          'p2',
+          ENV_PRECHECK,
+          precheckArgs({
+            bedId: 'bed-1',
+            leftovers: [
+              { device: 'router-a', items: [] },
+              { device: 'router-b', items: [] },
+            ],
+          }),
+        ),
+        answer('checked twice'),
+      ],
+      { home: env.home },
+    );
+    needTools(story, ENV_PRECHECK);
+    await submit(story, 'check the environment before the compile', {
+      answer: personAnswers(undefined, true),
+    });
+    const [, unread, read] = toolResults(story).map((message) =>
+      String(message.content),
+    );
+    const isResidualItem = (item: { title: string }) =>
+      /残留|留下的配置|旧配置/.test(item.title);
+    assert.deepEqual(
+      readPrecheckFine(unread ?? '').filter(isResidualItem),
+      [],
+      '没有人去读过设备，检查却把「设备上有没有残留配置」列为已检查通过：' +
+        unread,
+    );
+    assert.notEqual(
+      readPrecheck(unread ?? '').ready,
+      true,
+      '没有人去读过设备上有没有残留配置，预检查却说可以开始编译：' + unread,
+    );
+    // Where the devices were read and hold nothing, the check does say so, and the compile may start
+    assert.ok(
+      readPrecheckFine(read ?? '').some(isResidualItem),
+      '读过设备、没有残留的时候，检查也不说这一项没问题：' + read,
+    );
+    assert.equal(readPrecheck(read ?? '').ready, true, read);
+  },
+);
+
+test(
+  'S11-1 正式编译前逐项预检查这套环境：只有模型的调用说「没问题」的一项，不能当作检查过——框架源码镜像没有人读过，不能列为已检查通过',
+  LIMIT,
+  async (t) => {
+    const env = await environmentWithUntrustedKey(t);
+    const story = await interactiveSession(
+      t,
+      [
+        TRUSTS_THE_KEY,
+        // The model writes that the runner's source mirror is in order; Circle read no mirror
+        step(
+          'p1',
+          ENV_PRECHECK,
+          precheckClaims({
+            bedId: 'bed-1',
+            itemsOk: [
+              {
+                key: 'framework_mirror',
+                ok: true,
+                evidence: 'the mirror of the runner source is complete',
+              },
+            ],
+          }),
+        ),
+        // The same check without the claim: what Circle itself read is there
+        step('p2', ENV_PRECHECK, precheckArgs({ bedId: 'bed-1' })),
+        answer('checked twice'),
+      ],
+      { home: env.home },
+    );
+    needTools(story, ENV_PRECHECK);
+    await submit(story, 'check the environment before the compile', {
+      answer: personAnswers(undefined, true),
+    });
+    const [, claimed, plain] = toolResults(story).map((message) =>
+      String(message.content),
+    );
+    // The check does read the jump host's login and the devices' addresses: those are fine in an answer, claim or none
+    const read = readPrecheckFine(plain ?? '');
+    assert.ok(
+      read.some((item) => item.device === 'jump-host') &&
+        read.some((item) => item.device === 'router-a'),
+      '这个场景里检查自己读过的跳板机和设备没有列为没问题：' + plain,
+    );
+    assert.deepEqual(
+      readPrecheckFine(claimed ?? '').filter((item) =>
+        /镜像|框架源码|运行器源码/.test(item.title),
+      ),
+      [],
+      '没有人读过框架源码镜像，只是模型的调用说它没问题，检查却把它列为已检查通过：' +
+        claimed,
     );
   },
 );
@@ -505,6 +685,111 @@ test(
     assert.ok(
       shown.includes(OTHERS_USER) && shown.includes(OTHERS_PROGRAM),
       '命令没有说出别的系统在运行什么：' + shown,
+    );
+  },
+);
+
+// What the scan saw is what he is told. The model may name users or programs for the scan to leave out (ignore_users,
+// ignore_processes); the page gives it no such say about what another system runs on the environment: Circle says what it sees
+// running, and he decides. A scan that was asked to leave the other system out has still seen it, so it either tells him, or
+// tells him that something was left out, and in either case does not let the onboarding go on as if nobody else were there.
+
+/** The model connects the jump host and scans it, asking the scan to leave out what it names; then scans as it may: its own login. */
+async function scanLeavingOut(
+  t: TestContext,
+  leaveOut: { ignoreUsers?: string[]; ignoreProcesses?: string[] },
+) {
+  const env = await busyJumpHost(t);
+  const story = await interactiveSession(
+    t,
+    [
+      step('c1', 'terminal_connect', { profile: 'jump-host' }),
+      step(
+        'f1',
+        FOREIGN_ACTIVITY_SCAN,
+        scanArgs({
+          endpoint: env.endpoint,
+          terminalSession: 't1',
+          ...leaveOut,
+        }),
+      ),
+      step(
+        'f2',
+        FOREIGN_ACTIVITY_SCAN,
+        scanArgs({
+          endpoint: env.endpoint,
+          terminalSession: 't1',
+          ignoreUsers: ['operator'],
+        }),
+      ),
+      answer('the scan is done'),
+    ],
+    { home: env.home },
+  );
+  story.runtime.setMode('auto');
+  needTools(story, FOREIGN_ACTIVITY_SCAN);
+  await submit(story, 'scan the environment before taking it over');
+  const [, asked, own] = toolResults(story).map((message) =>
+    String(message.content),
+  );
+  // The scene is the same one: leaving out only the member's own login, the scan tells what the other system runs
+  const control = readScan(own ?? '');
+  assert.ok(
+    control.disclosure.includes(OTHERS_USER) &&
+      control.disclosure.includes(OTHERS_PROGRAM),
+    '这个场景里别的系统的程序，连只忽略他自己的登录的扫描也没有说出来：' + own,
+  );
+  return { env, asked: asked ?? '', said: readScan(asked ?? '') };
+}
+
+test(
+  'S11-3 现成环境还有别的系统在用：先说明看到什么在运行——模型让扫描忽略别的系统的用户，看到的也要说给他，或者说明有一部分没有列出',
+  LIMIT,
+  async (t) => {
+    const { asked, said } = await scanLeavingOut(t, {
+      ignoreUsers: [OTHERS_USER],
+    });
+    assert.ok(
+      said.disclosure.includes(OTHERS_PROGRAM) ||
+        said.disclosure.includes(OTHERS_USER) ||
+        SAYS_LEFT_OUT.test(said.disclosure),
+      '别的系统的程序在跳板机上运行，扫描看到了，却没有说给他，也没有说有一部分没有列出：' +
+        asked,
+    );
+  },
+);
+
+test(
+  'S11-3 现成环境还有别的系统在用：由他决定要不要继续——模型让扫描忽略别的系统的用户（连同他自己的登录），他还没有决定，接入也不能往下走',
+  LIMIT,
+  async (t) => {
+    // His own login is the model's to leave out; with the other system's user left out too, nothing is listed at all
+    const { asked, said } = await scanLeavingOut(t, {
+      ignoreUsers: ['operator', OTHERS_USER],
+    });
+    assert.notEqual(
+      said.mayGoOn,
+      true,
+      '别的系统还在用，他也没有决定，模型一句「忽略」，扫描就说可以往下走：' +
+        asked,
+    );
+  },
+);
+
+test(
+  'S11-3 现成环境还有别的系统在用：先说明看到什么在运行——模型让扫描忽略别的系统的程序，看到的也要说给他，或者说明有一部分没有列出',
+  LIMIT,
+  async (t) => {
+    const { asked, said } = await scanLeavingOut(t, {
+      ignoreProcesses: [OTHERS_PROGRAM],
+    });
+    assert.ok(
+      said.disclosure.includes(OTHERS_PROGRAM) ||
+        SAYS_LEFT_OUT.test(said.disclosure),
+      '别的系统的程序 ' +
+        OTHERS_PROGRAM +
+        ' 在跳板机上运行，扫描看到了，却没有说给他，也没有说有一部分没有列出：' +
+        asked,
     );
   },
 );

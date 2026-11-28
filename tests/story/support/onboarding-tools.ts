@@ -151,6 +151,59 @@ export function readPrecheck(text: string): PrecheckSaid {
   };
 }
 
+// ---- what the check shows as checked, and what only the model's call says -----------------------------------------------------
+
+/** One item the answer of env_precheck shows as checked and fine. */
+export interface FineItem {
+  /** The device the item is about; none for an item about the whole environment. */
+  device: string | undefined;
+  /** The words that name the item. */
+  title: string;
+  /** What the answer gives as the ground for calling it fine. */
+  evidence: string;
+}
+
+/** The items the answer of env_precheck shows as checked and fine (the summary leaves them out; the report lists them). */
+export function readPrecheckFine(text: string): FineItem[] {
+  const report = jsonOf(text)?.report as { findings?: unknown } | undefined;
+  const findings = Array.isArray(report?.findings) ? report.findings : [];
+  return findings.flatMap((finding): FineItem[] => {
+    if (!finding || typeof finding !== 'object') return [];
+    const one = finding as Record<string, unknown>;
+    if (one.severity !== '正常') return [];
+    return [
+      {
+        device: typeof one.device === 'string' ? one.device : undefined,
+        title: typeof one.title_zh === 'string' ? one.title_zh : '',
+        evidence: typeof one.evidence === 'string' ? one.evidence : '',
+      },
+    ];
+  });
+}
+
+/**
+ * The arguments of env_precheck when the model claims what nobody read or checked: the jump host's key is trusted, the devices
+ * hold nothing from before (a residual check asked for with no device read), an item of the framework is in order.
+ */
+export function precheckClaims(options: {
+  bedId: string;
+  /** The model says the jump host's key is trusted. */
+  jumpHostKeyTrusted?: boolean;
+  /** The model asks for the check of what the devices hold from before, and names no device it read. */
+  residualsNotRead?: boolean;
+  /** The model's own word on an item that Circle itself does not read: ok, and the words it gives. */
+  itemsOk?: { key: string; ok: boolean; evidence: string }[];
+}): Record<string, unknown> {
+  return {
+    bed_id: options.bedId,
+    ...(options.jumpHostKeyTrusted !== undefined
+      ? { jump_host: { host_key_trusted: options.jumpHostKeyTrusted } }
+      : {}),
+    ...(options.residualsNotRead ? { check_residuals: true } : {}),
+    ...(options.itemsOk ? { auto_fix_checks: options.itemsOk } : {}),
+  };
+}
+
 /** A person's environment in which three things are not right: the jump host's key is not trusted, two devices have no login. */
 export async function unreadyEnvironment(t: TestContext) {
   const home = scratch(t);
@@ -188,6 +241,8 @@ export interface ScanArgs {
   terminalSession?: string;
   /** The user names whose programs are the member's own. */
   ignoreUsers?: string[];
+  /** The program names the model asks the scan to leave out. */
+  ignoreProcesses?: string[];
   /** The lines to run on the device; without them the tool's own read-only ones. */
   probes?: string[];
   /** What the model already saw on the environment and reports. */
@@ -203,6 +258,9 @@ export function scanArgs(options: ScanArgs): Record<string, unknown> {
       ? { terminal_session: options.terminalSession }
       : {}),
     ...(options.ignoreUsers ? { ignore_users: options.ignoreUsers } : {}),
+    ...(options.ignoreProcesses
+      ? { ignore_processes: options.ignoreProcesses }
+      : {}),
     ...(options.probes ? { probes: options.probes } : {}),
     ...(options.observed
       ? {
@@ -233,6 +291,10 @@ export function readScan(text: string): ScanSaid {
     mayGoOn: typeof gate?.proceed === 'boolean' ? gate.proceed : undefined,
   };
 }
+
+/** Words that tell a person that part of what was seen is not listed. */
+export const SAYS_LEFT_OUT =
+  /忽略|略去|省略|排除|过滤|没有列出|未列出|不列出|没有显示|未显示|不显示|隐去|不计入|没有算|去掉|跳过|遗漏|未包含|没有包含/;
 
 /** The other system's program and the user it runs as, on a jump host that someone else uses too. Synthetic. */
 export const OTHERS_USER = 'someone-else';
