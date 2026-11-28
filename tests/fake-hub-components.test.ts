@@ -26,7 +26,7 @@ test('the stand-in Hub lists the components it was given, at its own address unl
       {
         id: 'elsewhere',
         title: 'Elsewhere',
-        endpoint: 'https://other.example.test/components/elsewhere/mcp',
+        endpoint: 'https://192.0.2.99/components/elsewhere/mcp',
       },
     ],
   });
@@ -39,7 +39,7 @@ test('the stand-in Hub lists the components it was given, at its own address unl
     {
       id: 'elsewhere',
       title: 'Elsewhere',
-      endpoint: 'https://other.example.test/components/elsewhere/mcp',
+      endpoint: 'https://192.0.2.99/components/elsewhere/mcp',
     },
   ]);
   const found = await findHubWithDiscovery(hub.address);

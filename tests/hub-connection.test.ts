@@ -357,7 +357,7 @@ test('a Hub entry from before the entry named its placeholders gets them while t
 
 // ---- The components a Hub hosts: its discovery document lists them -----------------------------------------------------
 
-const ORIGIN = 'https://hub.example.test';
+const ORIGIN = 'https://192.0.2.10';
 const component = (id: string, extra: Record<string, unknown> = {}) => ({
   id,
   title: `Component ${id}`,
@@ -442,13 +442,13 @@ test("a component whose endpoint is not on the Hub's own origin is left out, and
     ORIGIN,
     hubListing([
       component('elsewhere', {
-        endpoint: 'https://other.example.test/components/elsewhere/mcp',
+        endpoint: 'https://192.0.2.99/components/elsewhere/mcp',
       }),
       component('other-port', {
         endpoint: `${ORIGIN}:8443/components/other-port/mcp`,
       }),
       component('other-scheme', {
-        endpoint: 'http://hub.example.test/components/other-scheme/mcp',
+        endpoint: 'http://192.0.2.10/components/other-scheme/mcp',
       }),
       component('bed-manager'),
     ]).fetcher,
@@ -463,7 +463,7 @@ test("a component whose endpoint is not on the Hub's own origin is left out, and
     "other-scheme: its address is not on the Hub's own origin",
   ]);
   // Not one of them is kept under another name
-  assert.equal(JSON.stringify(found).includes('other.example.test'), false);
+  assert.equal(JSON.stringify(found).includes('192.0.2.99'), false);
 });
 
 test('a list that is wrong leaves out what is wrong and nothing else: not a list, not a component, bad id, title or address, a repeat, the Hub itself, too many', () => {
@@ -489,9 +489,9 @@ test('a list that is wrong leaves out what is wrong and nothing else: not a list
     component('escape-title', { title: '\u001b[31mred' }),
     component('no-address', { endpoint: undefined }),
     component('no-url', { endpoint: 'bed-manager/mcp' }),
-    component('ftp', { endpoint: 'ftp://hub.example.test/mcp' }),
+    component('ftp', { endpoint: 'ftp://192.0.2.10/mcp' }),
     component('user', {
-      endpoint: 'https://user:secret@hub.example.test/components/user/mcp',
+      endpoint: 'https://user:secret@192.0.2.10/components/user/mcp',
     }),
     component('fragment', {
       endpoint: `${ORIGIN}/components/fragment/mcp#top`,
@@ -536,13 +536,13 @@ test('a list that is wrong leaves out what is wrong and nothing else: not a list
     /not a web address/,
   );
   assert.match(
-    why(component('ftp', { endpoint: 'ftp://hub.example.test/mcp' })),
+    why(component('ftp', { endpoint: 'ftp://192.0.2.10/mcp' })),
     /plain http or https/,
   );
   assert.match(
     why(
       component('user', {
-        endpoint: 'https://user:secret@hub.example.test/c/mcp',
+        endpoint: 'https://user:secret@192.0.2.10/c/mcp',
       }),
     ),
     /plain http or https/,
@@ -550,7 +550,7 @@ test('a list that is wrong leaves out what is wrong and nothing else: not a list
   assert.equal(
     why(
       component('user', {
-        endpoint: 'https://user:secret@hub.example.test/c/mcp',
+        endpoint: 'https://user:secret@192.0.2.10/c/mcp',
       }),
     ).includes('secret'),
     false,
@@ -593,7 +593,7 @@ test('what a Hub lists now is read again from its discovery, for the Hub the ent
     mcp,
     hubListing([
       component('bed-manager'),
-      component('elsewhere', { endpoint: 'https://o.example.test/mcp' }),
+      component('elsewhere', { endpoint: 'https://192.0.2.99/mcp' }),
     ]).fetcher,
   );
   assert.deepEqual(
@@ -747,7 +747,7 @@ test("the entries of the components follow what the Hub lists: added, changed, l
     listed('yours'),
     {
       ...listed('elsewhere'),
-      endpoint: 'https://other.example.test/components/elsewhere/mcp',
+      endpoint: 'https://192.0.2.99/components/elsewhere/mcp',
     },
   ]);
   assert.deepEqual(first, {
@@ -836,7 +836,7 @@ test("connecting a Hub brings its components with it, another Hub takes the earl
   assert.deepEqual(addHub(settings, MCP, [])?.removed, ['Hub-bed-manager']);
   addHub(settings, MCP, [listed('bed-manager')]);
   // Another Hub, whose list was not read: what the first one hosted is not its
-  const other = 'https://hub-2.example.test/mcp';
+  const other = 'https://192.0.2.11/mcp';
   assert.deepEqual(addHub(settings, other)?.removed, ['Hub-bed-manager']);
   assert.equal(settings.mcpServers[HUB_SERVER]!.url, other);
   // Removed with its Hub, and nothing else

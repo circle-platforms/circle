@@ -317,7 +317,7 @@ test("a component that is not on the Hub's own origin, and a list that is wrong,
       {
         id: 'elsewhere',
         title: 'Elsewhere',
-        endpoint: 'https://other.example.test/components/elsewhere/mcp',
+        endpoint: 'https://192.0.2.99/components/elsewhere/mcp',
       },
     ],
   });
@@ -333,10 +333,7 @@ test("a component that is not on the Hub's own origin, and a list that is wrong,
   assert.deepEqual(left, [
     "Hub components left out: elsewhere: its address is not on the Hub's own origin.",
   ]);
-  assert.equal(
-    JSON.stringify(c.servers()).includes('other.example.test'),
-    false,
-  );
+  assert.equal(JSON.stringify(c.servers()).includes('192.0.2.99'), false);
   // A list that is not a list: nothing is taken, the Hub is connected as before, and it is said
   hub.rawComponents = 'bed-manager';
   c.notices.length = 0;

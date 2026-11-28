@@ -91,7 +91,7 @@ test('connecting a Hub by its address gives the desktop its components on the si
       {
         id: 'elsewhere',
         title: 'Elsewhere',
-        endpoint: 'https://other.example.test/components/elsewhere/mcp',
+        endpoint: 'https://192.0.2.99/components/elsewhere/mcp',
       },
     ],
   });
@@ -124,10 +124,7 @@ test('connecting a Hub by its address gives the desktop its components on the si
     ),
   );
   assert.deepEqual(keptFor(d.home, hub.componentUrl('bed-manager')), {});
-  assert.equal(
-    JSON.stringify(d.servers()).includes('other.example.test'),
-    false,
-  );
+  assert.equal(JSON.stringify(d.servers()).includes('192.0.2.99'), false);
 });
 
 test('signing in with a user name and a password follows what the Hub lists: one listed later is added, one it stops listing is removed, one switched off stays off', async (t) => {
