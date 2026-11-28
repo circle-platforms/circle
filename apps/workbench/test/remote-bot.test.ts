@@ -781,6 +781,43 @@ test('R1/S2: formatRemoteBotNotice translates all 24 notice codes and English fa
   );
 });
 
+test('formatRemoteBotNotice says in the language of the interface how far a request is, with the step it is at and the steps that are done', (t) => {
+  t.after(() => setLanguage('en'));
+  const progress =
+    'reply in progress at step "start_run (Hub)"; completed: get_nodes (Hub), write_file';
+  setLanguage('zh-CN');
+  assert.equal(
+    formatRemoteBotNotice('reply_progress', progress),
+    '正在处理 · 当前步骤：start_run (Hub) · 已完成：get_nodes (Hub), write_file',
+  );
+  assert.equal(
+    formatRemoteBotNotice(
+      'reply_progress',
+      'reply in progress; completed: get_nodes (Hub)',
+    ),
+    '正在处理 · 已完成：get_nodes (Hub)',
+  );
+  // With no step to name, and for a host that sent no code, the label says it
+  assert.equal(
+    formatRemoteBotNotice('reply_progress', 'reply in progress'),
+    '正在处理',
+  );
+  assert.equal(
+    formatRemoteBotNotice(undefined, 'reply in progress'),
+    '正在处理',
+  );
+  assert.equal(formatRemoteBotNotice('reply_progress', 'raw text'), '正在处理');
+  setLanguage('en');
+  assert.equal(
+    formatRemoteBotNotice('reply_progress', progress),
+    'reply in progress · step: start_run (Hub) · completed: get_nodes (Hub), write_file',
+  );
+  assert.equal(
+    formatRemoteBotNotice('reply_progress', 'reply in progress'),
+    'reply in progress',
+  );
+});
+
 test('formatRemoteBotNotice says in the language of the interface that the tools of the Hub or the commands of the bot were not available', (t) => {
   t.after(() => setLanguage('en'));
   // The host writes these two with the reason after a colon, so the text differs from one request to the next: the code decides
