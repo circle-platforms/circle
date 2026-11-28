@@ -818,6 +818,52 @@ test('formatRemoteBotNotice says in the language of the interface how far a requ
   );
 });
 
+test('formatRemoteBotNotice tells the steps that failed or were refused apart from those that are done, in the language of the interface', (t) => {
+  t.after(() => setLanguage('en'));
+  const stopped =
+    'reply stopped at step "start_run (Hub)"; completed: get_nodes (Hub); failed: write_file, read_file';
+  const progress =
+    'reply in progress at step "start_run (Hub)"; completed: get_nodes (Hub); failed: write_file';
+  setLanguage('zh-CN');
+  assert.equal(
+    formatRemoteBotNotice('reply_stopped', stopped),
+    '已停止回复 · 停在步骤 start_run (Hub) · 已完成：get_nodes (Hub) · 未成功：write_file, read_file',
+  );
+  assert.equal(
+    formatRemoteBotNotice('reply_progress', progress),
+    '正在处理 · 当前步骤：start_run (Hub) · 已完成：get_nodes (Hub) · 未成功：write_file',
+  );
+  // Only the steps that failed
+  assert.equal(
+    formatRemoteBotNotice('reply_stopped', 'reply stopped; failed: read_file'),
+    '已停止回复 · 未成功：read_file',
+  );
+  assert.equal(
+    formatRemoteBotNotice(
+      'reply_progress',
+      'reply in progress; failed: read_file',
+    ),
+    '正在处理 · 未成功：read_file',
+  );
+  setLanguage('en');
+  assert.equal(
+    formatRemoteBotNotice('reply_stopped', stopped),
+    'reply stopped · at step start_run (Hub) · completed: get_nodes (Hub) · failed: write_file, read_file',
+  );
+  assert.equal(
+    formatRemoteBotNotice('reply_progress', progress),
+    'reply in progress · step: start_run (Hub) · completed: get_nodes (Hub) · failed: write_file',
+  );
+  // Where nothing failed the notices read as they did
+  assert.equal(
+    formatRemoteBotNotice(
+      'reply_stopped',
+      'reply stopped at step "start_run (Hub)"; completed: get_nodes (Hub), write_file',
+    ),
+    'reply stopped · at step start_run (Hub) · completed: get_nodes (Hub), write_file',
+  );
+});
+
 test('formatRemoteBotNotice says in the language of the interface that the tools of the Hub or the commands of the bot were not available', (t) => {
   t.after(() => setLanguage('en'));
   // The host writes these two with the reason after a colon, so the text differs from one request to the next: the code decides

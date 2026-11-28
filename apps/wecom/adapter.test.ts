@@ -1607,6 +1607,47 @@ test('formatChannelNotice says in Chinese how far a request is, with the step it
     );
 });
 
+test('formatChannelNotice tells the steps that failed or were refused apart from those that are done, in a part of its own, for a stop and for how far a request is', () => {
+  // The host writes the steps that failed after those that are done; no English reaches the member
+  assert.equal(
+    formatChannelNotice(
+      'reply_progress',
+      'reply in progress at step "start_run (Hub)"; completed: get_nodes (Hub), glob; failed: write_file, read_file',
+    ),
+    '仍在处理（当前步骤「start_run (Hub)」，已完成：get_nodes (Hub), glob，未成功：write_file, read_file）。',
+  );
+  assert.equal(
+    formatChannelNotice(
+      'reply_stopped',
+      'reply stopped at step "start_run (Hub)"; completed: get_nodes (Hub), glob; failed: read_file',
+    ),
+    '已停止回复（停在步骤「start_run (Hub)」，已完成：get_nodes (Hub), glob，未成功：read_file）。',
+  );
+  // Only the steps that failed, with and without the step it is at
+  assert.equal(
+    formatChannelNotice(
+      'reply_progress',
+      'reply in progress; failed: read_file',
+    ),
+    '仍在处理（未成功：read_file）。',
+  );
+  assert.equal(
+    formatChannelNotice(
+      'reply_stopped',
+      'reply stopped at step "running turn"; failed: delete',
+    ),
+    '已停止回复（停在步骤「生成回答」，未成功：delete）。',
+  );
+  // The steps that are done are still told as they were where nothing failed
+  assert.equal(
+    formatChannelNotice(
+      'reply_stopped',
+      'reply stopped at step "fetch"; completed: init, parse',
+    ),
+    '已停止回复（停在步骤「fetch」，已完成：init, parse）。',
+  );
+});
+
 test("formatChannelNotice names the host's own steps in Chinese and leaves a tool's name as it is", () => {
   assert.equal(
     formatChannelNotice(

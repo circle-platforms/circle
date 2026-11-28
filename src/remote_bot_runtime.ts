@@ -76,9 +76,14 @@ export interface BotStepControl {
   uploadsDir: string;
   deliverablesDir: string;
   mode: BotApprovalMode;
+  /**
+   * Where the turn is: the step under way, the steps whose call ended well, and the steps whose call ended otherwise (an error,
+   * a refusal), which are not done and are told apart.
+   */
   reportStep(
     activeStep: string | null,
     completedSteps?: readonly string[],
+    failedSteps?: readonly string[],
   ): void;
   requestApproval(
     toolName: string,
@@ -480,12 +485,17 @@ export async function runBotWorkspaceTurn(
   settings.mcpServers = servers;
 
   const completedSteps: string[] = [];
+  const failedSteps: string[] = [];
   const running = new Map<string, string>();
   const report = () =>
-    control.reportStep([...running.values()].at(-1) ?? null, completedSteps);
+    control.reportStep(
+      [...running.values()].at(-1) ?? null,
+      completedSteps,
+      failedSteps,
+    );
   report();
   let activeStep: string | null = STEP_PREPARING;
-  control.reportStep(activeStep, completedSteps);
+  control.reportStep(activeStep, completedSteps, failedSteps);
 
   const model =
     options.modelOverride ??
@@ -623,8 +633,15 @@ export async function runBotWorkspaceTurn(
   runtime.setMode(control.mode === 'manual' ? 'manual' : 'auto');
   const unwatchMode = control.watchMode?.((mode) => runtime.setMode(mode));
 
+  // The calls the model made, by id: one that was refused before it started (by him, a rule or a hook) was never under way
+  const named = new Map<string, string>();
   const unsubscribe = runtime.bus.subscribe((event) => {
-    if (event.kind === 'tool_start') {
+    if (event.kind === 'tool_call') {
+      named.set(
+        String(event.payload.id),
+        stepLabel(String(event.payload.name ?? event.payload.tool ?? 'tool')),
+      );
+    } else if (event.kind === 'tool_start') {
       running.set(
         String(event.payload.id),
         stepLabel(String(event.payload.name ?? event.payload.tool ?? 'tool')),
@@ -634,9 +651,12 @@ export async function runBotWorkspaceTurn(
       // A step that ended because the turn was stopped did not finish: it is where the request was cut off
       if (options.signal.aborted) return;
       const id = String(event.payload.id);
-      const label = running.get(id);
+      const done = event.payload.status === 'success';
+      // A step is done when its call ended well; one that ended in an error, or was refused, is told apart from those
+      const label = running.get(id) ?? (done ? undefined : named.get(id));
       running.delete(id);
-      if (label) completedSteps.push(label);
+      named.delete(id);
+      if (label) (done ? completedSteps : failedSteps).push(label);
       report();
     } else if (event.kind === 'llm_token') {
       if (
@@ -663,7 +683,7 @@ export async function runBotWorkspaceTurn(
   try {
     if (seed.length) runtime.store.append(runtime.session.id, seed);
     activeStep = STEP_RUNNING;
-    control.reportStep(activeStep, completedSteps);
+    control.reportStep(activeStep, completedSteps, failedSteps);
     let result: Awaited<ReturnType<typeof runtime.harness.run>> | undefined;
     try {
       result = prompting
@@ -683,7 +703,7 @@ export async function runBotWorkspaceTurn(
         control.recordDeliverables(deliverables);
     }
     options.signal.throwIfAborted();
-    control.reportStep(null, completedSteps);
+    control.reportStep(null, completedSteps, failedSteps);
     return result.answer || 'completed';
   } finally {
     options.signal.removeEventListener('abort', onAbort);

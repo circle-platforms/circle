@@ -719,6 +719,174 @@ test('a stop says which step it stopped at and what had been done, in the words 
   );
 });
 
+test('a step whose call failed or was refused is not told as done: a stop and the history list what was done, the notice says what was not, and a restart keeps only what was done', async (t) => {
+  const hub = await stubHub(t);
+  const home = scratch(t, 'turn-failed-');
+  const open = (replies: ConstructorParameters<typeof ScriptedModel>[0]) => {
+    const model = new ScriptedModel(replies);
+    const host = new RemoteBot(home, undefined, {
+      workspaceRuntime: true,
+      runtimeModel: model,
+    });
+    cleanup(t, () => host.close());
+    return { host, model };
+  };
+  let root = '';
+  const first = open([
+    // Done; an error of the tool; refused by a rule before it started; refused by him; then the step that is under way
+    calls('a', ['write_file', { file_path: 'a.txt', content: 'a' }]),
+    calls('b', ['read_file', { file_path: 'missing.txt' }]),
+    calls('c', ['execute', { command: 'sudo true' }]),
+    async () => calls('d', ['delete', { file_path: root }]),
+    calls('e', ['mcp__Hub__slow', {}]),
+    says('unreachable'),
+  ]);
+  root = first.host.workspaceOf('alice');
+  const { current } = first.host.run('alice', { action: 'discover' }) as {
+    current: string;
+  };
+  const read = (host: RemoteBot) =>
+    host.run('alice', {
+      action: 'history',
+      conversation: current,
+      after: 0,
+    }) as {
+      events: { role: string; code?: string; text: string }[];
+      approvals: { id: string; status: string }[];
+      active: Record<string, unknown> | null;
+    };
+  const request = randomUUID();
+  first.host.run(
+    'alice',
+    { action: 'send', conversation: current, request, text: 'compile' },
+    config,
+    undefined,
+    false,
+    1,
+    { hub: { url: hub.url, token: 'cbd_alice' } },
+  );
+  await until(
+    () => read(first.host).approvals.some((a) => a.status === 'pending'),
+    { timeout: 20_000, label: 'the card of the delete of the workspace' },
+  );
+  first.host.run('alice', {
+    action: 'decide',
+    conversation: current,
+    interactionId: read(first.host).approvals.find(
+      (a) => a.status === 'pending',
+    )!.id,
+    decision: 'deny',
+  });
+  await until(() => hub.reached.slow, {
+    timeout: 20_000,
+    label: 'the last step to be under way',
+  });
+  // The history says what was done and nothing else of the steps: its shape is what it was
+  const active = read(first.host).active!;
+  assert.deepEqual(
+    [active.activeStep, active.completedSteps],
+    ['slow (Hub)', ['write_file']],
+  );
+  assert.deepEqual(Object.keys(active).sort(), [
+    'activeStep',
+    'completedSteps',
+    'draft',
+    'request',
+  ]);
+  // So does what a stop answers
+  assert.deepEqual(
+    first.host.run('alice', { action: 'stop', conversation: current, request }),
+    {
+      stopping: true,
+      activeStep: 'slow (Hub)',
+      completedSteps: ['write_file'],
+    },
+  );
+  hub.release();
+  await until(
+    () => read(first.host).events.some((e) => e.code === 'reply_stopped'),
+    { label: 'the stop to show' },
+  );
+  assert.equal(
+    read(first.host).events.find((e) => e.code === 'reply_stopped')!.text,
+    'reply stopped at step "slow (Hub)"; completed: write_file; failed: read_file, execute, delete',
+  );
+});
+
+test('a request cut off by a restart is told to the model with the steps it had done and none that failed or were refused', async (t) => {
+  const hub = await stubHub(t);
+  const home = scratch(t, 'turn-failed-cut-');
+  const stuck = new ScriptedModel([
+    calls('a', ['write_file', { file_path: 'a.txt', content: 'a' }]),
+    calls('b', ['read_file', { file_path: 'missing.txt' }]),
+    calls('c', ['execute', { command: 'sudo true' }]),
+    calls('d', ['mcp__Hub__slow', {}]),
+  ]);
+  const first = new RemoteBot(home, undefined, {
+    workspaceRuntime: true,
+    runtimeModel: stuck,
+  });
+  const { current } = first.run('alice', { action: 'discover' }) as {
+    current: string;
+  };
+  const request = randomUUID();
+  first.run(
+    'alice',
+    { action: 'send', conversation: current, request, text: 'compile' },
+    config,
+    undefined,
+    false,
+    1,
+    { hub: { url: hub.url, token: 'cbd_before' } },
+  );
+  await until(() => hub.reached.slow, {
+    timeout: 20_000,
+    label: 'the last step to be under way',
+  });
+  // What the host keeps of the request is what was done
+  const kept = () =>
+    first.db
+      .prepare(
+        'SELECT completed FROM request_progress WHERE conversation=? AND request=?',
+      )
+      .get(current, request) as { completed: string } | undefined;
+  assert.deepEqual(JSON.parse(kept()!.completed), ['write_file']);
+  await first.close();
+  hub.release();
+
+  const model = new ScriptedModel([says('went on')]);
+  const second = new RemoteBot(home, undefined, {
+    workspaceRuntime: true,
+    runtimeModel: model,
+  });
+  cleanup(t, () => second.close());
+  second.configure(config, 1, true);
+  second.run(
+    'alice',
+    { action: 'discover' },
+    undefined,
+    undefined,
+    false,
+    undefined,
+    { hub: { url: hub.url, token: 'cbd_after' } },
+  );
+  await until(
+    () =>
+      (
+        second.run('alice', {
+          action: 'history',
+          conversation: current,
+          after: 0,
+        }) as { events: { text: string }[] }
+      ).events.some((e) => e.text === 'went on'),
+    { timeout: 20_000, label: 'the request to go on' },
+  );
+  assert.match(
+    model.requests[0]!.system ?? '',
+    /Steps that had finished before: write_file\. The step under way when it was cut off: slow \(Hub\)/,
+  );
+});
+
 test('a request cut off by a restart goes on with what it had done told to the model, and under the credential the member brings next', async (t) => {
   const hub = await stubHub(t);
   const home = scratch(t, 'turn-cut-');

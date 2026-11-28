@@ -162,11 +162,12 @@ const LEGACY_ENGLISH_NOTICE_TEXTS: Record<string, string> = {
 // The host writes the approval and the conversation it waits in: the Hub takes the member's answer for both
 const APPROVAL_PROMPT_RE =
   /^approval required for ([^:\n]+):\s*(.*?)\s*\[approval_id=([^\];]+)(?:;\s*conversation=([^\]]+))?\]\s*$/;
+// The steps whose call ended well come after the step it is at, and after them those whose call failed or was refused
 const REPLY_STOPPED_RE =
-  /^reply stopped(?:\s+at step "([^"]+)")?(?:;\s*completed:\s*(.+))?$/;
+  /^reply stopped(?:\s+at step "([^"]+)")?(?:;\s*completed:\s*(.+?))?(?:;\s*failed:\s*(.+))?$/;
 // How far a request is while it runs: the host writes it in the form of the stop notice
 const REPLY_PROGRESS_RE =
-  /^reply in progress(?:\s+at step "([^"]+)")?(?:;\s*completed:\s*(.+))?$/;
+  /^reply in progress(?:\s+at step "([^"]+)")?(?:;\s*completed:\s*(.+?))?(?:;\s*failed:\s*(.+))?$/;
 
 function parseApprovalPrompt(text: string):
   | {
@@ -267,20 +268,22 @@ export function formatChannelNotice(
   }
   if (code === 'reply_stopped') {
     const match = trimmed.match(REPLY_STOPPED_RE);
-    if (match && (match[1] || match[2])) {
+    if (match && (match[1] || match[2] || match[3])) {
       const parts: string[] = [];
       if (match[1]) parts.push(`停在步骤「${hostStepName(match[1])}」`);
       if (match[2]) parts.push(`已完成：${match[2]}`);
+      if (match[3]) parts.push(`未成功：${match[3]}`);
       return `已停止回复（${parts.join('，')}）。`;
     }
     return CHANNEL_NOTICE_MESSAGES.reply_stopped!;
   }
   if (code === 'reply_progress') {
     const match = trimmed.match(REPLY_PROGRESS_RE);
-    if (match && (match[1] || match[2])) {
+    if (match && (match[1] || match[2] || match[3])) {
       const parts: string[] = [];
       if (match[1]) parts.push(`当前步骤「${hostStepName(match[1])}」`);
       if (match[2]) parts.push(`已完成：${match[2]}`);
+      if (match[3]) parts.push(`未成功：${match[3]}`);
       return `仍在处理（${parts.join('，')}）。`;
     }
     return CHANNEL_NOTICE_MESSAGES.reply_progress!;
