@@ -719,6 +719,9 @@ export function buildTools(sandbox: Sandbox, hooks: ToolHooks = {}): Tool[] {
               },
               signal: context.signal,
               cwd: sandbox.workspace,
+              ...(sandbox.confinement
+                ? { confinement: sandbox.confinement }
+                : {}),
               ...(typeof args.timeout === 'number'
                 ? { timeout: args.timeout }
                 : {}),

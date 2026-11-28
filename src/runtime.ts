@@ -62,6 +62,7 @@ import {
 } from './approvals.js';
 import { ruleNames, ruleSources, ruleWhere } from './approval_rules.js';
 import { newTraceId, Sandbox, WORKFLOW_RUNS_FOLDER } from './sandbox.js';
+import type { ProcessConfinement } from './confinement.js';
 import { EditorBridge } from './editor_bridge.js';
 import { buildTools, type Todo } from './tools.js';
 import { browserToolsWanted } from './browser/tools.js';
@@ -320,6 +321,14 @@ export interface RuntimeOptions {
   /** How long an approval card waits, and a finished turn idles, before Notification hooks hear of it (ms). */
   notificationDelays?: { permission?: number; idle?: number };
   localContext?: boolean;
+  /**
+   * Set by the bot host (circle remote-bot), which runs the bots of several members as one user of the operating
+   * system: every process this runtime starts (commands, scripts, hooks, language servers, MCP programs) goes through
+   * it, so that the operating system holds it to the member's own folders, and nothing a workspace brings is run inside
+   * the host's own process (a project's extensions). Unset, as in a member's own Circle, a process starts as it always
+   * did.
+   */
+  confinement?: ProcessConfinement;
   settings: CircleSettings;
   run?: RunOptions;
   session?: string;
@@ -929,6 +938,10 @@ export class AgentRuntime {
         ]),
       ],
     );
+    if (options.confinement) {
+      this.sandbox.confined = true;
+      this.sandbox.confinement = options.confinement;
+    }
     // The editor bridge: a localhost MCP server that stays closed until the
     // person opens it with /bridge start. It writes only through the sandbox.
     this.editorBridge = new EditorBridge(
@@ -1002,6 +1015,7 @@ export class AgentRuntime {
       ? new FileMutationTools(this.sandbox, options.fileMutations)
       : undefined;
     this.mcp = new McpManager(options.workspace, undefined, undefined, {
+      ...(options.confinement ? { confinement: options.confinement } : {}),
       secrets: () => loadSecrets(this.options.home),
       sessionId: () => this.session.id,
       // A server that asks for a sign-in gets one in the browser; what it gives is kept in this home
@@ -2685,7 +2699,11 @@ export class AgentRuntime {
         },
       home: this.options.home,
       workspace: this.options.workspace,
-      trusted: isFolderTrusted(this.options.settings, this.options.workspace),
+      // A project's extension is code the extension host imports into this very process: where the process is the
+      // bot host's, which every member's bot shares, a workspace does not get to bring any
+      trusted:
+        !this.options.confinement &&
+        isFolderTrusted(this.options.settings, this.options.workspace),
       secret: this.options.secret
         ? (request, signal) => this.options.secret!(request, signal)
         : undefined,
@@ -3872,7 +3890,13 @@ export class AgentRuntime {
             ? { packsRoot: this.options.localSkillsRoot }
             : {}),
         }),
-        { workspace: this.options.workspace, home: this.options.home },
+        {
+          workspace: this.options.workspace,
+          home: this.options.home,
+          ...(this.sandbox.confinement
+            ? { confinement: this.sandbox.confinement }
+            : {}),
+        },
       );
       this.hookRunner.loaded.notes.push(...notes);
       for (const name of this.armedSkills) this.hookRunner.activateSkill(name);
@@ -4033,6 +4057,9 @@ export class AgentRuntime {
           ? { nodeExecutable: this.options.nodeExecutable }
           : {}),
         jobs: this.jobs,
+        ...(this.sandbox.confinement
+          ? { confinement: this.sandbox.confinement }
+          : {}),
         jobOwner: (context) =>
           this.childJobOwners.get(context.sessionId) ?? {
             sessionId: context.sessionId,

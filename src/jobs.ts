@@ -21,6 +21,7 @@ import {
   shellEnvironment,
   type Sandbox,
 } from './sandbox.js';
+import { shellProgram } from './confinement.js';
 import { redact } from './redact.js';
 import { decodeOutput } from './output_encoding.js';
 import type { Message } from './types.js';
@@ -726,13 +727,23 @@ export class JobRegistry {
   private launch(
     command: string,
     owner: JobOwner,
-    env: NodeJS.ProcessEnv = shellEnvironment(),
+    given?: NodeJS.ProcessEnv,
   ): Entry {
     if (owner.origin?.toolCallId && owner.origin.userShellId)
       throw new Error('a command cannot have both tool and human origins');
     const verdict = classifyCommand(command, this.sandbox.credentialFiles);
     if (verdict.verdict === 'DENY')
       throw new Error(verdict.message || verdict.reason);
+    // Where the system offers no confinement nothing is started, and no entry is left behind
+    const confinement = this.sandbox.confinement;
+    if (confinement) {
+      if (this.processOptions.commandLauncher)
+        throw new Error(
+          'a host that confines its commands has no other way to start them',
+        );
+      confinement.assertAvailable();
+    }
+    const env = given ?? shellEnvironment();
     const entry = this.entry(command, owner);
     owner = entry.owner;
     const execution: CommandExecution = {
@@ -844,18 +855,39 @@ export class JobRegistry {
       void entry.ready.catch(() => {});
       return entry;
     }
+    let confined:
+      ReturnType<NonNullable<typeof confinement>['wrap']> | undefined;
+    try {
+      confined = confinement?.wrap({
+        ...shellProgram(command),
+        env: { ...given, ...identityEnvironment(owner.origin?.identity) },
+        cwd: this.sandbox.workspace,
+        streams: [entry.path],
+      });
+    } catch (error) {
+      this.entries.delete(entry);
+      rmSync(entry.path, { force: true });
+      throw error;
+    }
     const fd = openSync(entry.path, 'a', 0o600);
     try {
-      const child = spawn(command, {
-        cwd: this.sandbox.workspace,
-        env: {
-          ...env,
-          ...identityEnvironment(owner.origin?.identity),
-        },
-        shell: true,
-        detached: process.platform !== 'win32',
-        stdio: ['ignore', fd, fd],
-      });
+      const child = confined
+        ? spawn(confined.file, confined.args, {
+            cwd: confined.cwd,
+            env: confined.env,
+            detached: true,
+            stdio: ['ignore', fd, fd],
+          })
+        : spawn(command, {
+            cwd: this.sandbox.workspace,
+            env: {
+              ...env,
+              ...identityEnvironment(owner.origin?.identity),
+            },
+            shell: true,
+            detached: process.platform !== 'win32',
+            stdio: ['ignore', fd, fd],
+          });
       entry.child = child;
       entry.pid = child.pid;
       if (child.pid)

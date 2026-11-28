@@ -38,6 +38,7 @@ import { assertNoCaseCollisions, isSafePackPath } from './pack_files.js';
 import { visibleLine } from './visible_text.js';
 import { sha256 } from './knowledge/canonical.js';
 import { stopProcessTree } from './process_group.js';
+import type { ProcessConfinement } from './confinement.js';
 
 export { serverBaseUrl };
 
@@ -1014,8 +1015,11 @@ export interface PreparedScriptCommand {
 export async function prepareScriptCommand(
   prepared: PreparedRun,
   platform: NodeJS.Platform = process.platform,
+  /** Where the run's two small files go: a confined process may read only its own member's folders, not the host's temporary one. */
+  inFolder: string = tmpdir(),
 ): Promise<PreparedScriptCommand> {
-  const folder = await mkdtemp(join(tmpdir(), 'circle-script-'));
+  await mkdir(inFolder, { recursive: true, mode: 0o700 });
+  const folder = await mkdtemp(join(inFolder, 'circle-script-'));
   const runPath = join(folder, 'run.mjs');
   const specPath = join(folder, 'spec.json');
   try {
@@ -1050,6 +1054,8 @@ export async function runTool(
     signal?: AbortSignal;
     timeoutMs?: number;
     maxOutputBytes?: number;
+    /** Where the bot of a member runs: the script is started through it, or not at all. */
+    confinement?: ProcessConfinement;
   },
 ): Promise<{
   exit_code: number | null;
@@ -1064,16 +1070,23 @@ export async function runTool(
     timeoutMs = 120_000,
     maxOutputBytes = 1024 * 1024,
     secrets = {},
+    confinement,
   } = options;
   signal?.throwIfAborted();
   const prepared = await prepareRun(options);
+  const confined = confinement?.wrap({
+    file: prepared.nodeExecutable,
+    args: [prepared.target, ...prepared.args],
+    env: prepared.env,
+    cwd,
+  });
   return await new Promise((resolvePromise, reject) => {
     const child = spawn(
-      prepared.nodeExecutable,
-      [prepared.target, ...prepared.args],
+      confined?.file ?? prepared.nodeExecutable,
+      confined?.args ?? [prepared.target, ...prepared.args],
       {
-        cwd,
-        env: prepared.env,
+        cwd: confined?.cwd ?? cwd,
+        env: confined?.env ?? prepared.env,
         stdio: ['pipe', 'pipe', 'pipe'],
         // Own process group on POSIX so abort/timeout terminates descendants too.
         detached: process.platform !== 'win32',

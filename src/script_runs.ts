@@ -4,6 +4,8 @@ import {
   type JobOwner,
   type JobRegistry,
 } from './jobs.js';
+import { join } from 'node:path';
+import type { ProcessConfinement } from './confinement.js';
 import {
   prepareRun,
   prepareScriptCommand,
@@ -18,6 +20,8 @@ export interface ScriptRunOptions {
   cwd: string;
   timeout?: number;
   background?: boolean;
+  /** Where the bot of a member runs; the job registry's own is used when it is not given. */
+  confinement?: ProcessConfinement;
 }
 
 export async function runScript(
@@ -25,6 +29,7 @@ export async function runScript(
   options: ScriptRunOptions,
 ): Promise<string> {
   const { jobs, owner, signal, timeout, background } = options;
+  const confinement = options.confinement ?? jobs?.sandbox.confinement;
   if (
     timeout !== undefined &&
     (!Number.isFinite(timeout) || timeout < 0 || timeout > 600)
@@ -32,7 +37,11 @@ export async function runScript(
     throw new Error('timeout is in seconds, at most 600');
   if (jobs) {
     const prepared = await prepareRun(run);
-    const script = await prepareScriptCommand(prepared);
+    const script = await prepareScriptCommand(
+      prepared,
+      undefined,
+      confinement && join(confinement.scope.scratch, 'tmp'),
+    );
     try {
       if (background) {
         signal.throwIfAborted();
@@ -66,6 +75,7 @@ export async function runScript(
     cwd: options.cwd,
     signal,
     timeoutMs: (timeout || 120) * 1000,
+    ...(confinement ? { confinement } : {}),
   });
   return commandAnswer(
     [

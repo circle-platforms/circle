@@ -1,3 +1,4 @@
+import type { ProcessConfinement } from './confinement.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
@@ -196,6 +197,11 @@ const OWN_HEADERS = new Set([
 ]);
 /** What the manager needs from the runtime it serves. */
 export interface McpServices {
+  /**
+   * Where the bot of a member runs: the program of a stdio server, and a server's `headersHelper`, are started
+   * through it, or not at all.
+   */
+  confinement?: ProcessConfinement;
   /** The saved secrets, read on each connect for `${secret:NAME}` in headers. */
   secrets?: () => Record<string, string>;
   /** A server's connection ended on its own: what the model is told of it changed. */
@@ -802,8 +808,24 @@ function transportFor(
   workspace: string,
   fetch: FetchLike,
   authProvider?: McpAuthProvider,
+  confinement?: ProcessConfinement,
 ): Transport {
-  if (connection.transport === 'stdio')
+  if (connection.transport === 'stdio') {
+    if (confinement) {
+      const confined = confinement.wrap({
+        file: resolved.command!,
+        args: resolved.args ?? [],
+        env: { CIRCLE_PROJECT_DIR: workspace, ...resolved.env },
+        cwd: workspace,
+      });
+      return new StdioClientTransport({
+        command: confined.file,
+        args: confined.args,
+        cwd: confined.cwd,
+        env: confined.env as Record<string, string>,
+        stderr: 'pipe',
+      });
+    }
     return new StdioClientTransport({
       command: resolved.command!,
       args: resolved.args ?? [],
@@ -815,6 +837,7 @@ function transportFor(
       },
       stderr: 'pipe',
     });
+  }
   const url = new URL(resolved.url!);
   const protocols =
     connection.transport === 'ws' ? ['ws:', 'wss:'] : ['http:', 'https:'];
@@ -2443,6 +2466,7 @@ export class McpManager {
         this.workspace,
         requestFetch(this.services.sessionId, this.tlsFetch),
         provider,
+        this.services.confinement,
       );
       if (transport instanceof StdioClientTransport)
         transport.stderr?.on('data', () => {});
@@ -2612,6 +2636,9 @@ export class McpManager {
           url: connectionText(connection),
           own: connection.scope !== 'project',
           signal,
+          ...(this.services.confinement
+            ? { confinement: this.services.confinement }
+            : {}),
         });
         for (const [name, value] of Object.entries(given)) {
           if (!/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(name))
