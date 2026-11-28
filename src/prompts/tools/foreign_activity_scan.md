@@ -2,7 +2,7 @@ Run a strictly read-only scan for foreign processes, user sessions, locks, or ac
 
 Usage:
 
-- Give `terminal_session`: the console of this conversation that is connected to the environment (open it with `terminal_connect` first). The scan reads its process and login listings through that console and tells the whole answer, not the last lines of the screen.
+- Give `terminal_session`: the console of this conversation that is connected to the environment (open it with `terminal_connect` first); when `endpoint` is a plain address (`host` or `host:port`) the console must sit on it. The scan reads its process and login listings through that console and tells the whole answer, not the last lines of the screen.
 - Without a console that answers, nothing is looked at: the result says `looked: false` and why, never says that nothing runs there, and does not let onboarding go on. What you pass in `observed` is shown as your own claim and never counts as a read.
 - Refuses mutating commands and never touches another user's or system's processes or locks.
 - If foreign activity is detected, disclose every finding verbatim (with secrets redacted) and wait for explicit user confirmation; passing `confirmed: true` always prompts the user first.

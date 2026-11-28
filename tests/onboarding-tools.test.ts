@@ -1127,3 +1127,42 @@ test('a read tells what a command printed on a console whose screen is full, and
   assert.equal(lost.report.looked, false);
   assert.equal(lost.gate.proceed, false);
 });
+
+test('foreign_activity_scan reads only the console that sits on the endpoint it is asked about', async (t) => {
+  // A console on another address says nothing of this environment: it is not read, and not typed to
+  const wrong = setup(t);
+  jumpHost(wrong.consoles, [OWN], { host: '192.0.2.99:22' });
+  const answer = await wrong.json('foreign_activity_scan', {
+    endpoint: JUMP,
+    terminal_session: 't1',
+  });
+  assert.equal(answer.report.looked, false);
+  assert.equal(answer.gate.proceed, false);
+  assert.match(
+    answer.report.disclosure_zh,
+    /连的是 192\.0\.2\.99:22，不是 192\.0\.2\.50:22/,
+  );
+  assert.deepEqual(wrong.consoles.typed, []);
+  assert.deepEqual(answer.checkpoint.completed_steps, []);
+
+  // A host alone is the default port, in any case
+  const bare = setup(t);
+  jumpHost(bare.consoles, [OWN]);
+  const same = await bare.json('foreign_activity_scan', {
+    endpoint: '192.0.2.50',
+    terminal_session: 't1',
+    ignore_users: ['operator'],
+  });
+  assert.equal(same.report.looked, true);
+  assert.equal(same.gate.proceed, true);
+
+  // An endpoint that is no plain address, such as a URL, cannot be compared with a console and is taken as given
+  const url = setup(t);
+  jumpHost(url.consoles, [OWN]);
+  const taken = await url.json('foreign_activity_scan', {
+    endpoint: 'https://bed.example:8443',
+    terminal_session: 't1',
+    ignore_users: ['operator'],
+  });
+  assert.equal(taken.report.looked, true);
+});

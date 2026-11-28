@@ -395,6 +395,14 @@ async function readThroughConsole(
   return { printed };
 }
 
+/** The `host:port` an endpoint written as an address names, for ssh and for telnet; none for anything else, such as a URL. */
+function endpointTargets(endpoint: string): string[] {
+  return (['ssh', 'telnet'] as const).flatMap((transport) => {
+    const parsed = parseTarget(transport, endpoint);
+    return parsed ? [parsed.target] : [];
+  });
+}
+
 /**
  * The console of a conversation that is connected to `endpoint` (`host:port`, or a host alone for the default port of
  * ssh or telnet), ready and not held by the person: where a scan of that environment reads. Undefined when there is none.
@@ -409,11 +417,7 @@ export function consoleForEndpoint(
   }[],
   endpoint: string,
 ): string | undefined {
-  const wanted = new Set<string>();
-  for (const transport of ['ssh', 'telnet'] as const) {
-    const parsed = parseTarget(transport, endpoint);
-    if (parsed) wanted.add(parsed.target);
-  }
+  const wanted = new Set(endpointTargets(endpoint));
   return consoles.find(
     (one) =>
       one.state === 'ready' &&
@@ -982,18 +986,47 @@ export async function runOnboardingForeignScan(
   else if (isLocalTerminal(terminalSession))
     unreadReason = '那是你自己的终端标签页，不是这套环境的设备终端';
   else if (!terminal) unreadReason = '这个界面里没有设备终端';
-  else
-    runReadOnly = async (command) => {
-      const read = await readThroughConsole(
-        terminal,
-        context.sessionId,
-        terminalSession,
-        command,
-        context.signal,
-      );
-      if ('unknown' in read) throw new Error(read.unknown);
-      return read.printed.join('\n');
-    };
+  else {
+    // Which environment the console is on: a read of another one says nothing of this one. An endpoint that is no plain
+    // address (a URL) cannot be compared with a console, and is taken as the model gave it.
+    try {
+      const host = (
+        await terminal.request(
+          context.sessionId,
+          'read',
+          { session: terminalSession, lines: 1 },
+          context.signal,
+        )
+      ).host?.toLowerCase();
+      const wanted = endpointTargets(endpoint);
+      if (host && wanted.length && !wanted.includes(host))
+        unreadReason =
+          '终端 ' +
+          terminalSession +
+          ' 连的是 ' +
+          host +
+          '，不是 ' +
+          endpoint +
+          '：要读这套环境，得用连着它的那个终端';
+    } catch (error) {
+      if (context.signal.aborted) throw error;
+      unreadReason =
+        '读取时出错：' +
+        (error instanceof Error ? error.message : String(error));
+    }
+    if (!unreadReason)
+      runReadOnly = async (command) => {
+        const read = await readThroughConsole(
+          terminal,
+          context.sessionId,
+          terminalSession,
+          command,
+          context.signal,
+        );
+        if ('unknown' in read) throw new Error(read.unknown);
+        return read.printed.join('\n');
+      };
+  }
 
   const report = await foreignActivityScan({
     endpoint,
