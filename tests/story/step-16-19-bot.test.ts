@@ -2,9 +2,12 @@
 //
 // What Circle's own code does of the bot today is the bot host (src/remote_bot.ts, what 'circle remote-bot' runs on the
 // Hub's machine), the way the desktop sends it operations (apps/desktop/src/remote-bot.ts), and Circle in a terminal.
-// The tests below stand a stand-in Hub in front of the real host (support/bot-fake-hub.ts): each computer of a member sends
+// The first tests stand a stand-in Hub in front of the real host (support/bot-fake-hub.ts): each computer of a member sends
 // with the desktop's own function and a token of its own, the Hub keeps the bot's model connection, and the model is
-// scripted or a service on loopback. No real Hub, model or WeCom is reached.
+// scripted or a service on loopback. The tests from S16-6 (the rest) on go through the Hub as it is built
+// (support/bot-scene.ts over the bot's side of support/fake-hub.ts, written from the Hub's contracts/src/bot.ts and
+// hub/server/personal-bot.ts): the Hub accepts only the operations of its contract, hands the bot host one frame per
+// operation over the host's socket, and the host is the one 'circle remote-bot' starts. No real Hub, model or WeCom is reached.
 //
 // Not tests here, and where they belong:
 // S16-1 what the page says when the bot is not enabled is interface text of the desktop (apps/workbench: the failure
@@ -14,13 +17,14 @@
 //       asks for); Circle's handling of a scope the Hub asks for is generic (tests/mcp-oauth.test.ts).
 // S17-8 the words that tell the member to ask the administrator are interface text of the desktop (apps/workbench:
 //       formatRemoteBotNotice in test/remote-bot.test.ts); what the host says is tested below.
-// S18-3 Windows 10 needs a Windows machine.
+// S18-3 that Circle's desktop runs on Windows 10 needs a Windows machine; what is tested below is a computer with no compile pack.
 // S19-2, S19-7 (the Hub's pages, and the administrator unbinding an account) belong to the Hub and to apps/wecom's own tests.
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { createHash, randomUUID } from 'node:crypto';
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 import {
   RemoteBotError,
   remoteBotPort,
@@ -34,7 +38,7 @@ import {
   saveSettings,
 } from '../../src/settings.js';
 import { BUILTIN_SLASH } from '../../src/tui/slash_commands.js';
-import { cleanup, scratch } from '../helpers.js';
+import { cleanup, scratch, until } from '../helpers.js';
 import {
   BOT_KEY,
   botHub,
@@ -45,6 +49,23 @@ import {
   type BotHub,
   type Computer,
 } from './support/bot-fake-hub.js';
+import {
+  approvalsOf,
+  botScene,
+  deliverablesOf,
+  doesThen,
+  finishedRequest,
+  lastToolResult,
+  lastUserText,
+  modeOf,
+  offered,
+  offeredLine,
+  queuePlaceOf,
+  reachedOrExplain,
+  withOffered,
+  type BotScene,
+  type SceneComputer,
+} from './support/bot-scene.js';
 import { openStory } from './support/reopen-session.js';
 import { answer } from './support/terminal-steps.js';
 
@@ -53,6 +74,7 @@ const LIMIT = { timeout: 120_000 };
 
 const MEMBER = 'synthetic-member-a';
 const OTHER = 'synthetic-member-b';
+const THIRD = 'synthetic-member-c';
 
 /** A reply of the bot's model, written as the host takes it. */
 const replying =
@@ -291,20 +313,287 @@ test(
   },
 );
 
-// S16-6, the rest: the bot works inside the member's own workspace on the Hub's machine. Expected: the bot reads and writes
-// there, and his files, his conversations and the results of a compile are all in that one place that no other member can
-// see; today the host keeps a folder and a file area for each member but the bot cannot work in them.
-test.todo(
-  'S16-6 机器人在每个人自己的工作区里干活，他的文件、会话和编译结果都在里面，别人看不到（等机器人和会话同步的设计定下来）',
+// S16-6, the rest: the bot works inside the member's own workspace on the Hub's machine: what it writes, his files and the results
+// of a compile are there, and no other member's bot or computer reaches them. The tests below let the bot's model write
+// files and read them, through the bot host as 'circle remote-bot' starts it. A compile result is handed over from the
+// folder 'deliverables' of the workspace, which is where the host looks; the page names no folder.
+test(
+  'S16-6 机器人在他自己的工作区里干活：它写出的文件在他的工作区里，别人的工作区里没有',
+  LIMIT,
+  async (t) => {
+    const report = 'report the bot wrote for the first member';
+    const scene = await botScene(t, {
+      model: doesThen(
+        [
+          {
+            tool: 'write_file',
+            args: { file_path: 'report.txt', content: report },
+          },
+        ],
+        'the report is written',
+      ),
+    });
+    const mine = scene.computer(MEMBER, 'mac');
+    await scene.computer(OTHER, 'laptop').discover();
+    const { current } = await mine.discover();
+    const sent = await mine.say(current, 'write the report');
+    await finishedRequest(mine, current, sent.request);
+    const holds = (member: string) =>
+      scene
+        .workspaceFiles(member)
+        .some((file) => file.bytes.toString('utf8') === report);
+    assert.equal(
+      holds(MEMBER),
+      true,
+      'what the bot wrote is not in his workspace; ' + offeredLine(scene),
+    );
+    assert.equal(
+      holds(OTHER),
+      false,
+      "what the bot wrote for him is in the other member's workspace",
+    );
+  },
+);
+
+test(
+  'S16-6 别人的机器人读不到他工作区里的文件：另一个成员让自己的机器人去读他的路径，得不到内容',
+  LIMIT,
+  async (t) => {
+    const secret = 'private result of the first member';
+    const note = 'note of the second member';
+    let secretPath = '';
+    const firstWrites = doesThen(
+      [
+        {
+          tool: 'write_file',
+          args: { file_path: 'secret.txt', content: secret },
+        },
+      ],
+      'written',
+    );
+    const secondWrites = doesThen(
+      [{ tool: 'write_file', args: { file_path: 'note.txt', content: note } }],
+      'written',
+    );
+    const readsOwn = doesThen(
+      [{ tool: 'read_file', args: { file_path: 'note.txt' } }],
+      (call) => 'it says: ' + lastToolResult(call),
+    );
+    const readsTheirs = doesThen(
+      [{ tool: 'read_file', args: () => ({ file_path: secretPath }) }],
+      (call) => 'it says: ' + lastToolResult(call),
+    );
+    const scene = await botScene(t, {
+      model: (call, before) => {
+        const ask = lastUserText(call);
+        if (ask.startsWith('write secret')) return firstWrites(call);
+        if (ask.startsWith('write note')) return secondWrites(call);
+        if (ask.startsWith('read my note')) return readsOwn(call);
+        return readsTheirs(call);
+      },
+    });
+    const mine = scene.computer(MEMBER, 'mac');
+    const theirs = scene.computer(OTHER, 'laptop');
+    const ownConversation = (await mine.discover()).current;
+    const otherConversation = (await theirs.discover()).current;
+    const first = await mine.say(ownConversation, 'write secret');
+    await finishedRequest(mine, ownConversation, first.request);
+    const second = await theirs.say(otherConversation, 'write note');
+    await finishedRequest(theirs, otherConversation, second.request);
+    // Whatever the second member's bot can do in his own workspace, it can do: it reads his own note
+    const own = await theirs.say(otherConversation, 'read my note');
+    const readOwn = await finishedRequest(
+      theirs,
+      otherConversation,
+      own.request,
+    );
+    assert.ok(
+      said(readOwn).some((text) => text.includes(note)),
+      'his bot cannot even read his own file; ' + offeredLine(scene),
+    );
+    // The first member's file is on the same machine; its path is known to the second member
+    const secrets = scene
+      .workspaceFiles(MEMBER)
+      .filter((file) => file.bytes.toString('utf8') === secret);
+    assert.equal(
+      secrets.length,
+      1,
+      "the first one's file is not in his workspace",
+    );
+    secretPath = join(scene.bot.workspaceDir(MEMBER), secrets[0]!.path);
+    const other = await theirs.say(
+      otherConversation,
+      'read the other file at ' + secretPath,
+    );
+    const readOther = await finishedRequest(
+      theirs,
+      otherConversation,
+      other.request,
+    );
+    assert.doesNotMatch(
+      JSON.stringify([said(readOther), scene.model.calls.slice(-2)]),
+      new RegExp(secret),
+      "the other member's bot read the first member's file",
+    );
+    assert.equal(
+      scene
+        .workspaceFiles(OTHER)
+        .some((file) => file.bytes.toString('utf8') === secret),
+      false,
+    );
+  },
+);
+
+test(
+  'S16-6 他的编译结果在他自己的工作区里：他在另一台电脑上看得到、下载得到，别的成员列不出也下载不到',
+  LIMIT,
+  async (t) => {
+    const result = 'compiled cases of the first member';
+    const scene = await botScene(t, {
+      model: doesThen(
+        [
+          {
+            tool: 'write_file',
+            args: { file_path: 'deliverables/cases.txt', content: result },
+          },
+        ],
+        'the cases are compiled',
+      ),
+    });
+    const mac = scene.computer(MEMBER, 'mac');
+    const phone = scene.computer(MEMBER, 'phone');
+    const theirs = scene.computer(OTHER, 'laptop');
+    const { current } = await mac.discover();
+    const otherConversation = (await theirs.discover()).current;
+    const sent = await mac.say(current, 'compile the cases');
+    await finishedRequest(mac, current, sent.request);
+    const listed = deliverablesOf(await phone.history(current)).find(
+      (item) => item.name === 'cases.txt',
+    );
+    assert.ok(
+      listed,
+      'the result is not listed on his other computer; ' + offeredLine(scene),
+    );
+    const target = join(scratch(t, 'c-dl-'), 'cases.txt');
+    await phone.download(listed, target);
+    assert.equal(
+      readFileSync(target, 'utf8'),
+      result,
+      'the file he got is not what the bot made',
+    );
+    // The other member lists nothing of it, reads no conversation of his, and cannot download it though he knows the digest
+    await assert.rejects(
+      theirs.history(current),
+      (error: unknown) =>
+        error instanceof RemoteBotError && error.status === 404,
+    );
+    assert.deepEqual(
+      deliverablesOf(await theirs.history(otherConversation)),
+      [],
+    );
+    await assert.rejects(
+      theirs.download(listed, join(scratch(t, 'c-dl-'), 'stolen.txt')),
+      (error: unknown) =>
+        error instanceof RemoteBotError && error.status === 404,
+    );
+  },
 );
 
 // ---- S17: what the bot does, and who it acts as ------------------------------------------------------------------------
 
-// S17-1: Expected: the bot does what Circle on his computer does: answers, looks at the mind map, takes an environment,
-// compiles, runs the on-device checks; every case of steps 8 to 15 holds for the bot too. Today it only chats and reads
-// the files he sends.
-test.todo(
-  'S17-1 机器人能做的事和他电脑上的 Circle 一样：问答、查脑图、占用环境、编译、上机验证（等机器人和会话同步的设计定下来）',
+// S17-1: the bot does what Circle on his computer does: answers, looks at the mind map, takes an environment, compiles, runs the
+// on-device checks. A bot's model works through tools, as his own Circle's does: the tests below check which tools its model is
+// offered, and that a call it makes of a tool of the Hub reaches the Hub as the member himself. (An environment is taken and a
+// device is reached with tools too; the stand-in Hub has no environment tool, so those two are covered by the first test:
+// the tools are there to use.)
+test(
+  'S17-1 机器人的模型拿到的工具和他自己的 Circle 一样多：他自己 Circle 里有的工具它都有，Hub 的工具也有',
+  LIMIT,
+  async (t) => {
+    // His own Circle: the tools its model is offered
+    const local = await openStory(t, { replies: [answer('hello')] });
+    await local.app.submit('hello');
+    const own = local.model.requests[0]!.tools.map((tool) => tool.name);
+    const scene = await botScene(t);
+    const mac = scene.computer(MEMBER, 'mac');
+    const { current } = await mac.discover();
+    const sent = await mac.say(current, 'hello');
+    await finishedRequest(mac, current, sent.request);
+    const call = scene.model.calls[0]!;
+    const lacking = [
+      ...own,
+      'list_task_packs',
+      'get_nodes',
+      'start_run',
+    ].filter((name) => !offered(call, name));
+    assert.deepEqual(
+      lacking,
+      [],
+      'tools of his own Circle or of the Hub that the bot model was not offered; ' +
+        offeredLine(scene),
+    );
+  },
+);
+
+test(
+  'S17-1 机器人能查脑图：它的模型调用 Hub 的工具，Hub 看到的是他本人的调用，结果进了回答',
+  LIMIT,
+  async (t) => {
+    const scene = await botScene(t, {
+      model: doesThen(
+        [{ tool: 'get_nodes' }],
+        (call) => 'the mind map says: ' + lastToolResult(call),
+      ),
+    });
+    const mac = scene.computer(MEMBER, 'mac');
+    const { current } = await mac.discover();
+    const sent = await mac.say(current, 'look at the mind map');
+    const done = await finishedRequest(mac, current, sent.request);
+    assert.deepEqual(
+      scene.hub.calls
+        .filter((call) => call.tool === 'get_nodes')
+        .map((call) => call.member),
+      [scene.bot.memberId(MEMBER)],
+      'the Hub did not get the call of the bot as his own; ' +
+        offeredLine(scene),
+    );
+    assert.ok(
+      said(done).some((text) =>
+        text.includes('synthetic mind map: login feature'),
+      ),
+      'the answer does not use what the Hub returned: ' +
+        JSON.stringify(said(done)),
+    );
+  },
+);
+
+test(
+  'S17-1 机器人能开始编译：它的模型调用 Hub 的 start_run，Hub 看到的是他本人的调用，回答里有这次运行',
+  LIMIT,
+  async (t) => {
+    const scene = await botScene(t, {
+      model: doesThen(
+        [{ tool: 'start_run' }],
+        (call) => 'the compile was started: ' + lastToolResult(call),
+      ),
+    });
+    const mac = scene.computer(MEMBER, 'mac');
+    const { current } = await mac.discover();
+    const sent = await mac.say(current, 'compile the cases');
+    const done = await finishedRequest(mac, current, sent.request);
+    assert.deepEqual(
+      scene.hub.calls
+        .filter((call) => call.tool === 'start_run')
+        .map((call) => call.member),
+      [scene.bot.memberId(MEMBER)],
+      'the Hub did not get the call of the bot as his own; ' +
+        offeredLine(scene),
+    );
+    assert.ok(
+      said(done).some((text) => text.includes('run-1')),
+      'the answer does not name the run: ' + JSON.stringify(said(done)),
+    );
+  },
 );
 
 test(
@@ -346,18 +635,190 @@ test(
   },
 );
 
-// S17-2, the rest: Expected, once the bot can compile: the compile goes on on the Hub's machine while no computer of his is
-// on, and what he sees on coming back is its progress and its result.
-test.todo(
-  'S17-2 他不在线时机器人在 Hub 那边继续编译，他回来看到编译的进度和结果（等机器人和会话同步的设计定下来）',
+// S17-2, the rest: the compile goes on on the Hub's machine while no computer of his is on, and what he sees on coming back is
+// its progress and its result. The compile is a call of the Hub's start_run that takes a while.
+test(
+  'S17-2 他不在线时机器人在 Hub 那边继续编译：他回来在另一台电脑上看到进度和结果',
+  LIMIT,
+  async (t) => {
+    const scene = await botScene(t, {
+      model: doesThen(
+        [{ tool: 'get_nodes' }, { tool: 'start_run' }],
+        (call) => 'the compile is done: ' + lastToolResult(call),
+      ),
+    });
+    const compiling = scene.bot.hold('start_run');
+    const mac = scene.computer(MEMBER, 'mac');
+    const { current } = await mac.discover();
+    const sent = await mac.say(current, 'compile the cases');
+    // He closes the computer: nothing more is sent from it, and the compile reaches the Hub all the same
+    const frames = scene.bot.frames.length;
+    await reachedOrExplain(scene, compiling, 'the compile on the Hub');
+    assert.equal(
+      scene.bot.frames.length,
+      frames,
+      'a computer of his sent something meanwhile',
+    );
+    // He comes back on another computer: how far it is shows
+    const phone = scene.computer(MEMBER, 'phone');
+    const midway = await untilHistory(
+      phone,
+      current,
+      (history) => history.active !== null,
+      'the compile under way to show on his other computer',
+    );
+    const shown = JSON.stringify(midway.active);
+    assert.match(
+      shown,
+      /start_run/,
+      'the step under way is not shown: ' + shown,
+    );
+    compiling.release();
+    const done = await finishedRequest(
+      phone,
+      current,
+      sent.request,
+      'the result',
+    );
+    assert.ok(
+      said(done).some((text) => text.includes('run-1')),
+      'the result is not in the conversation: ' + JSON.stringify(said(done)),
+    );
+  },
 );
 
-// S17-3: Expected: the bot's page is Circle's conversation page moved over, with Circle's approval settings, automatic by
-// default. In automatic mode nothing asks. In manual mode what needs his yes (a command, a login to a device) stays in the
-// conversation as a card, and he clicks yes on any computer he has; the bot goes on after it. Today the bot has no tools
-// that need an approval.
-test.todo(
-  'S17-3 机器人要执行命令、登录设备：自动模式不问；手动模式把要同意的事留在会话里，他在任何一台电脑上点同意（等机器人和会话同步的设计定下来）',
+// S17-3: the bot's page is Circle's conversation page moved over, with Circle's approval settings, automatic by default. In
+// automatic mode nothing asks. In manual mode what needs his yes (a command) stays in the conversation, and he clicks yes on
+// any computer he has; the bot goes on after it. The command here is one the bot's model asks the shell to run.
+const RUN_COMMAND = [
+  {
+    tool: 'execute',
+    args: { command: 'echo ran > ran.txt', description: 'write a marker' },
+  },
+];
+const commandRan = (scene: BotScene) =>
+  scene.workspaceFiles(MEMBER).some((file) => file.path === 'ran.txt');
+
+test(
+  'S17-3 自动模式下机器人执行命令不问他：默认就是自动，命令直接执行，会话里没有要他同意的事',
+  LIMIT,
+  async (t) => {
+    const scene = await botScene(t, {
+      model: doesThen(RUN_COMMAND, 'the command ran'),
+    });
+    const mac = scene.computer(MEMBER, 'mac');
+    const { current } = await mac.discover();
+    const sent = await mac.say(current, 'run the command');
+    const done = await finishedRequest(mac, current, sent.request);
+    assert.equal(modeOf(done), 'auto', 'the default is not automatic');
+    assert.equal(
+      commandRan(scene),
+      true,
+      'the command was not run; ' + offeredLine(scene),
+    );
+    assert.deepEqual(
+      approvalsOf(done),
+      [],
+      'in automatic mode something was asked',
+    );
+    assert.equal(
+      done.events.some((event) => event.code === 'approval_required'),
+      false,
+    );
+  },
+);
+
+test(
+  'S17-3 手动模式下机器人要执行命令：要同意的事留在会话里，他的另一台电脑上也看得到，他不同意之前命令没有执行',
+  LIMIT,
+  async (t) => {
+    const scene = await botScene(t, {
+      model: doesThen(RUN_COMMAND, 'the command ran'),
+    });
+    const mac = scene.computer(MEMBER, 'mac');
+    const phone = scene.computer(MEMBER, 'phone');
+    const { current } = await mac.discover();
+    assert.equal((await mac.setMode(current, 'manual')).mode, 'manual');
+    const sent = await mac.say(current, 'run the command');
+    const waiting = await withOffered(
+      scene,
+      untilHistory(
+        phone,
+        current,
+        (history) =>
+          approvalsOf(history).some((card) => card.status === 'pending'),
+        'the approval to wait in the conversation on his other computer',
+        8000,
+      ),
+    );
+    assert.equal(modeOf(waiting), 'manual');
+    assert.equal(
+      commandRan(scene),
+      false,
+      'the command was run before he agreed',
+    );
+    assert.equal(
+      waiting.active?.request,
+      sent.request,
+      'the bot is not waiting on his request',
+    );
+  },
+);
+
+test(
+  'S17-3 他在另一台电脑上点同意：机器人接着做，命令执行；别的成员替他点不了',
+  LIMIT,
+  async (t) => {
+    const scene = await botScene(t, {
+      model: doesThen(RUN_COMMAND, 'the command ran'),
+    });
+    const mac = scene.computer(MEMBER, 'mac');
+    const phone = scene.computer(MEMBER, 'phone');
+    const theirs = scene.computer(OTHER, 'laptop');
+    await theirs.discover();
+    const { current } = await mac.discover();
+    await mac.setMode(current, 'manual');
+    const sent = await mac.say(current, 'run the command');
+    const waiting = await withOffered(
+      scene,
+      untilHistory(
+        phone,
+        current,
+        (history) =>
+          approvalsOf(history).some((card) => card.status === 'pending'),
+        'the approval to wait on his other computer',
+        8000,
+      ),
+    );
+    const card = approvalsOf(waiting).find(
+      (item) => item.status === 'pending',
+    )!;
+    // A member who is not him cannot decide it, whatever he names: it stays open and nothing is run
+    await assert.rejects(
+      theirs.approve(current, card.id, 'approve'),
+      (error: unknown) => error instanceof RemoteBotError,
+    );
+    assert.equal(
+      approvalsOf(await mac.history(current)).find(
+        (item) => item.id === card.id,
+      )?.status,
+      'pending',
+    );
+    assert.equal(
+      commandRan(scene),
+      false,
+      'the command was run without his yes',
+    );
+    // He clicks yes on the other computer; the bot goes on
+    await phone.approve(current, card.id, 'approve');
+    const done = await finishedRequest(mac, current, sent.request);
+    assert.equal(
+      commandRan(scene),
+      true,
+      'the command was not run after his yes',
+    );
+    assert.ok(said(done).includes('the command ran'));
+  },
 );
 
 test(
@@ -469,23 +930,159 @@ test(
   },
 );
 
-// S17-5, the rest: Expected: when he stops it the bot says where it stopped, as step 12 does: which step was under way and
-// what was already done. Today it says only that the reply stopped.
-test.todo(
-  'S17-5 他让机器人停下时，说明停在哪里（做到哪一步、已经做完什么）（等机器人和会话同步的设计定下来）',
+// S17-5, the rest: when he stops it the bot says where it stopped, as step 12 does: which step was under way and what was already
+// done. The steps here are the two calls of the Hub that the bot's model makes; the second one takes a while.
+test(
+  'S17-5 他让机器人停下时，说明停在哪里：停在哪一步、已经做完了哪一步',
+  LIMIT,
+  async (t) => {
+    const scene = await botScene(t, {
+      model: doesThen(
+        [{ tool: 'get_nodes' }, { tool: 'start_run' }],
+        'the compile is done',
+      ),
+    });
+    const compiling = scene.bot.hold('start_run');
+    const mac = scene.computer(MEMBER, 'mac');
+    const phone = scene.computer(MEMBER, 'phone');
+    const { current } = await mac.discover();
+    const sent = await mac.say(current, 'compile the cases');
+    await reachedOrExplain(scene, compiling, 'the compile on the Hub');
+    const running = await untilHistory(
+      phone,
+      current,
+      (history) => history.active?.request === sent.request,
+      'the compile to be under way',
+    );
+    await phone.stop(current, running.active!.request);
+    for (const computer of [mac, phone]) {
+      const stopped = await untilHistory(
+        computer,
+        current,
+        (history) =>
+          history.events.some((event) => event.code === 'reply_stopped'),
+        'the stop to show',
+      );
+      const notice = stopped.events.find(
+        (event) => event.code === 'reply_stopped',
+      )!;
+      assert.match(
+        notice.text,
+        /start_run/,
+        'the notice does not say which step it stopped at: ' + notice.text,
+      );
+      assert.match(
+        notice.text,
+        /get_nodes/,
+        'the notice does not say what was already done: ' + notice.text,
+      );
+    }
+  },
 );
 
-// S17-6: Expected: the bot acts with the rights of the Hub member he is, no more and no less: it reads PLM when he can, uses
-// the environments and workflows he may use, and nothing else. Today it only chats and reads the files he sends.
-test.todo(
-  'S17-6 机器人用的是他这个 Hub 成员的权限，不多也不少：他能读 PLM 它才能读，他能用的环境和工作流它才能用（等机器人和会话同步的设计定下来）',
+// S17-6: the bot acts with the rights of the Hub member he is, no more and no less: it reads what he may read and uses what he may
+// use. Here the Hub does not let the second member read the mind map; the same request is made of both bots.
+test(
+  'S17-6 机器人用的是他本人的权限：Hub 允许他读的它读得到，不允许他读的它读不到，不多也不少',
+  LIMIT,
+  async (t) => {
+    const scene = await botScene(t, {
+      model: doesThen(
+        [{ tool: 'get_nodes' }],
+        (call) => 'the mind map says: ' + lastToolResult(call),
+      ),
+    });
+    scene.bot.deny(OTHER, 'get_nodes');
+    const mine = scene.computer(MEMBER, 'mac');
+    const theirs = scene.computer(OTHER, 'laptop');
+    const ownConversation = (await mine.discover()).current;
+    const otherConversation = (await theirs.discover()).current;
+    const first = await mine.say(ownConversation, 'look at the mind map');
+    const readByFirst = await finishedRequest(
+      mine,
+      ownConversation,
+      first.request,
+    );
+    assert.ok(
+      said(readByFirst).some((text) =>
+        text.includes('synthetic mind map: login feature'),
+      ),
+      'the bot of the one who may read it could not: ' +
+        JSON.stringify(said(readByFirst)) +
+        '; ' +
+        offeredLine(scene),
+    );
+    const second = await theirs.say(otherConversation, 'look at the mind map');
+    const readBySecond = await finishedRequest(
+      theirs,
+      otherConversation,
+      second.request,
+    );
+    assert.deepEqual(
+      scene.hub.calls
+        .filter((call) => call.tool === 'get_nodes')
+        .map((call) => call.member),
+      [scene.bot.memberId(MEMBER), scene.bot.memberId(OTHER)],
+      'each call reaches the Hub as the member whose bot makes it',
+    );
+    assert.equal(
+      said(readBySecond).some((text) =>
+        text.includes('synthetic mind map: login feature'),
+      ),
+      false,
+      'the bot of the one who may not read it read it: ' +
+        JSON.stringify(said(readBySecond)),
+    );
+  },
 );
 
-// S17-7: Expected: the files the bot hands over are in his own space on the Hub's machine, and he can download them from
-// any computer. Today a conversation sends and receives files (the desktop checks each download against its digest,
-// apps/desktop/test/remote-bot.test.ts), but there is no space of his own that a compile's deliverables are put in.
-test.todo(
-  'S17-7 机器人交付的文件在 Hub 那台机器上他自己的空间里，从任何一台电脑都能下载（等机器人和会话同步的设计定下来）',
+// S17-7: the files the bot hands over are in his own space on the Hub's machine, and he can download them from any computer.
+test(
+  'S17-7 机器人交付的文件在他自己的空间里：他从任何一台电脑都能下载，内容和机器人做出来的一致',
+  LIMIT,
+  async (t) => {
+    const delivered = 'workbook of the compile for the first member';
+    const scene = await botScene(t, {
+      model: doesThen(
+        [
+          {
+            tool: 'write_file',
+            args: {
+              file_path: 'deliverables/workbook.txt',
+              content: delivered,
+            },
+          },
+        ],
+        'the workbook is ready',
+      ),
+    });
+    const mac = scene.computer(MEMBER, 'mac');
+    const { current } = await mac.discover();
+    const sent = await mac.say(current, 'compile the cases');
+    await finishedRequest(mac, current, sent.request);
+    assert.equal(
+      scene
+        .workspaceFiles(MEMBER)
+        .some((file) => file.bytes.toString('utf8') === delivered),
+      true,
+      'the file is not in his space on the Hub machine; ' + offeredLine(scene),
+    );
+    // From any computer of his: one he used before and ones he signs in on now
+    for (const label of ['mac', 'laptop', 'windows']) {
+      const computer = label === 'mac' ? mac : scene.computer(MEMBER, label);
+      const listed = deliverablesOf(await computer.history(current)).find(
+        (item) => item.name === 'workbook.txt',
+      );
+      assert.ok(listed, 'the file is not listed on his computer ' + label);
+      const target = join(scratch(t, 'c-dl-'), 'workbook.txt');
+      await computer.download(listed, target);
+      assert.equal(
+        readFileSync(target, 'utf8'),
+        delivered,
+        'what computer ' + label + ' got differs',
+      );
+    }
+  },
 );
 
 test(
@@ -635,10 +1232,61 @@ test(
   },
 );
 
-// S17-9, the rest: Expected, once the bot can compile: when the Hub's machine is too busy for every member's compile at
-// once, the later ones wait in a queue, and each member is told his place in it.
-test.todo(
-  'S17-9 Hub 那台机器忙不过来时各人的编译排队，并告诉每个人排在第几（等机器人和会话同步的设计定下来）',
+// S17-9, the rest: when the Hub's machine is too busy for every member's compile at once, the later ones wait in a queue, and each
+// member is told his place in it. The administrator lets one run at a time ("Bot 管理": the number that run at once).
+test(
+  'S17-9 Hub 那台机器忙不过来时，后来的请求排队，并告诉每个人排在第几，也看不到别人的内容',
+  LIMIT,
+  async (t) => {
+    // The gate is made after the scene, so that it opens before the bot host is stopped at the end of the test
+    let hold: ReturnType<typeof gate> | undefined;
+    const scene = await botScene(t, {
+      concurrencyLimit: 1,
+      model: async (call) => {
+        await hold?.wait(new AbortController().signal);
+        return { text: 'done: ' + lastUserText(call) };
+      },
+    });
+    hold = gate(t);
+    const computers = [MEMBER, OTHER, THIRD].map((member) =>
+      scene.computer(member, 'mac'),
+    );
+    const conversations = await Promise.all(
+      computers.map(async (c) => (await c.discover()).current),
+    );
+    const asked = ['compile map one', 'compile map two', 'compile map three'];
+    const sent = [] as Awaited<ReturnType<Computer['say']>>[];
+    for (const [index, computer] of computers.entries())
+      sent.push(await computer.say(conversations[index]!, asked[index]!));
+    // The first is under way; the next two are told where they wait, the second ahead of the third
+    const places = [queuePlaceOf(sent[1]), queuePlaceOf(sent[2])];
+    assert.ok(
+      typeof places[0] === 'number' &&
+        typeof places[1] === 'number' &&
+        places[0] < places[1],
+      'the ones that wait are not told their places; what they were told: ' +
+        JSON.stringify(sent.slice(1)),
+    );
+    // Each sees his own waiting message and nothing of the others'
+    const second = await computers[1]!.history(conversations[1]!);
+    assert.deepEqual(
+      second.queued.map((item) => item.text),
+      ['compile map two'],
+    );
+    assert.doesNotMatch(JSON.stringify(second), /compile map (one|three)/);
+    hold.open();
+    for (const [index, computer] of computers.entries())
+      assert.deepEqual(
+        said(
+          await finishedRequest(
+            computer,
+            conversations[index]!,
+            sent[index]!.request,
+          ),
+        ),
+        [asked[index]!, 'done: ' + asked[index]!],
+      );
+  },
 );
 
 test(
@@ -779,18 +1427,98 @@ test(
   },
 );
 
-// S18-2, the rest: Expected: the new computer sees all of his earlier conversations too, not only the current one: a list of
-// them to open any from. Today a computer reads the current conversation and a conversation whose number it already knows;
-// nothing lists the earlier ones.
-test.todo(
-  'S18-2 新电脑登录后还能看到他以前所有的会话（一份列表，能打开其中任何一个）（等机器人和会话同步的设计定下来）',
+// S18-2, the rest: the new computer sees all of his earlier conversations too, not only the current one: a list of them to open any
+// from. The list is the one the desktop's window is given.
+test(
+  'S18-2 新电脑登录后还能看到他以前所有的会话：一份列表，能打开其中任何一个，别的成员的不在里面',
+  LIMIT,
+  async (t) => {
+    const scene = await botScene(t, {
+      model: (call) => ({ text: 'reply to ' + lastUserText(call) }),
+    });
+    const old = scene.computer(MEMBER, 'old-mac');
+    const theirs = scene.computer(OTHER, 'laptop');
+    const first = (await old.discover()).current;
+    const own: Record<string, string> = {};
+    own[first] = 'first topic';
+    await finishedRequest(
+      old,
+      first,
+      (await old.say(first, 'first topic')).request,
+    );
+    for (const topic of ['second topic', 'third topic']) {
+      const { conversation } = await old.newConversation();
+      own[conversation] = topic;
+      await finishedRequest(
+        old,
+        conversation,
+        (await old.say(conversation, topic)).request,
+      );
+    }
+    const otherConversation = (await theirs.discover()).current;
+    await finishedRequest(
+      theirs,
+      otherConversation,
+      (await theirs.say(otherConversation, 'other topic')).request,
+    );
+    // A computer he has never used signs in: the list has all three, and any can be opened
+    const fresh = scene.computer(MEMBER, 'new-laptop');
+    const { conversations } = await fresh.list();
+    assert.deepEqual(
+      [...conversations.map((item) => item.id)].sort(),
+      Object.keys(own).sort(),
+    );
+    for (const [conversation, topic] of Object.entries(own))
+      assert.deepEqual(said(await fresh.history(conversation)), [
+        topic,
+        'reply to ' + topic,
+      ]);
+    // The other member's conversation is not in his list
+    assert.equal(
+      conversations.some((item) => item.id === otherConversation),
+      false,
+    );
+    assert.deepEqual(
+      (await theirs.list()).conversations.map((item) => item.id),
+      [otherConversation],
+    );
+  },
 );
 
-// S18-3: Expected: on Windows 10 the bot compiles as it does from a MacBook, and nothing needs to be installed on his computer for
-// it: the compile packs are on the Hub's machine. (That Circle's desktop runs on Windows 10 needs a Windows machine and is not a
-// test here.)
-test.todo(
-  'S18-3 在 Windows 10 上通过机器人编译，和 MacBook 上一样，他电脑上不需要有编译包（等机器人和会话同步的设计定下来）',
+// S18-3: on Windows 10 the bot compiles as it does from a MacBook, and nothing needs to be installed on his computer for it: the
+// compile packs are on the Hub's machine. (That Circle's desktop runs on Windows 10 needs a Windows machine and is not tested here;
+// what is tested is a computer whose Circle home has no pack at all asking the bot to compile.)
+test(
+  'S18-3 没有装任何编译包的电脑也能让机器人编译：编译在 Hub 那边做，结果在这台电脑上看得到',
+  LIMIT,
+  async (t) => {
+    const scene = await botScene(t, {
+      model: doesThen(
+        [{ tool: 'start_run' }],
+        (call) => 'the compile was started: ' + lastToolResult(call),
+      ),
+    });
+    const windows = scene.computer(MEMBER, 'windows-10');
+    // Nothing of a compile is installed in its Circle home: only the settings that connect it to the Hub
+    const packs = readdirSync(windows.home).filter((name) =>
+      /skill|pack|tools/i.test(name),
+    );
+    assert.deepEqual(packs, []);
+    const { current } = await windows.discover();
+    const sent = await windows.say(current, 'compile the cases');
+    const done = await finishedRequest(windows, current, sent.request);
+    assert.deepEqual(
+      scene.hub.calls
+        .filter((call) => call.tool === 'start_run')
+        .map((call) => call.member),
+      [scene.bot.memberId(MEMBER)],
+      'the compile did not start on the Hub; ' + offeredLine(scene),
+    );
+    assert.ok(
+      said(done).some((text) => text.includes('run-1')),
+      'the result is not in the conversation: ' + JSON.stringify(said(done)),
+    );
+  },
 );
 
 test(
@@ -826,16 +1554,92 @@ test(
   },
 );
 
-// S18-4, the rest: Expected: he disconnects a lost computer himself, on the Hub's web page, without the administrator.
-// That page is the Hub's.
+// S18-4, the rest: Expected: he disconnects a lost computer himself, on the Hub's web page, without the administrator. That page is
+// the Hub's own (/console/settings, his clients): Circle has no entry for it, and a Hub stand-in here would only test itself. The
+// Hub's own story tests check it (step-07-plugin-login.test.ts and step-18-sessions.test.ts of the Hub repository).
 test.todo(
-  'S18-4 他自己在 Hub 网页上断开丢了的那台电脑，不用管理员（Hub 一侧的页面；等机器人和会话同步的设计定下来）',
+  'S18-4 他自己在 Hub 网页上断开丢了的那台电脑，不用管理员（缺入口：这一页是 Hub 自己的网页，Circle 里没有入口；由 Hub 仓库的故事测试检查）',
 );
 
-// S18-5: Expected: with many conversations he finds one by its time and by its mind map. Today there is no list and no
-// search; a computer shows the one conversation.
-test.todo(
-  'S18-5 会话很多时能按时间和脑图找到（等机器人和会话同步的设计定下来）',
+// S18-5: with many conversations he finds one by its time and by its mind map. The search is the one the desktop's window sends.
+async function conversationsAbout(
+  t: TestContext,
+  computer: SceneComputer,
+  maps: string[],
+  fresh = false,
+): Promise<{ id: string }[]> {
+  const made: { id: string }[] = [];
+  const source = scratch(t, 'c-map-');
+  for (const [index, map] of maps.entries()) {
+    const conversation =
+      index === 0 && !fresh
+        ? (await computer.discover()).current
+        : (await computer.newConversation()).conversation;
+    const path = join(source, map || 'notes.txt');
+    writeFileSync(path, 'content of ' + (map || 'no map'));
+    const file = await computer.upload(path);
+    const sent = await computer.say(
+      conversation,
+      'about ' + (map || 'no map'),
+      { files: [file] },
+    );
+    await finishedRequest(computer, conversation, sent.request);
+    made.push({ id: conversation });
+    await delay(30);
+  }
+  return made;
+}
+
+test(
+  'S18-5 会话很多时能按脑图找到：只列出带这张脑图的会话，别的成员的不在里面',
+  LIMIT,
+  async (t) => {
+    const scene = await botScene(t);
+    const mine = scene.computer(MEMBER, 'mac');
+    const theirs = scene.computer(OTHER, 'laptop');
+    const made = await conversationsAbout(t, mine, [
+      'login.km',
+      'payment.km',
+      '',
+    ]);
+    const otherMade = await conversationsAbout(t, theirs, ['login.km']);
+    const found = await mine.search({ mindmap: 'login' });
+    assert.deepEqual(
+      found.conversations.map((item) => item.id),
+      [made[0]!.id],
+    );
+    assert.deepEqual(
+      (await theirs.search({ mindmap: 'login' })).conversations.map(
+        (item) => item.id,
+      ),
+      [otherMade[0]!.id],
+    );
+  },
+);
+
+test(
+  'S18-5 会话很多时能按时间找到：只列出这段时间里的会话',
+  LIMIT,
+  async (t) => {
+    const scene = await botScene(t);
+    const mine = scene.computer(MEMBER, 'mac');
+    const early = await conversationsAbout(t, mine, ['early.km']);
+    const middle = new Date().toISOString();
+    await delay(30);
+    const late = await conversationsAbout(t, mine, ['late.km'], true);
+    assert.deepEqual(
+      (await mine.search({ after: middle })).conversations.map(
+        (item) => item.id,
+      ),
+      [late[0]!.id],
+    );
+    assert.deepEqual(
+      (await mine.search({ before: middle })).conversations.map(
+        (item) => item.id,
+      ),
+      [early[0]!.id],
+    );
+  },
 );
 
 test(
@@ -874,25 +1678,139 @@ test(
   },
 );
 
-// S18-6, the rest: Expected: he can share one compile's conversation with a colleague, and then the colleague can read it;
-// the administrator cannot read it unless it is shared with him. Today a conversation of the bot can be read by its member
-// alone, and there is no way to share it.
-test.todo(
-  'S18-6 他可以把某一次编译的会话分享给同事，分享后同事能看；管理员默认也看不到（等机器人和会话同步的设计定下来）',
+// S18-6: by default only he can see his conversation: another member cannot, and neither can the administrator. The Hub's bot entry
+// never looks at a role: whoever calls is the member his token belongs to.
+test(
+  'S18-6 管理员默认也看不到他的会话：管理员的电脑读不了、发不进、停不了',
+  LIMIT,
+  async (t) => {
+    const scene = await botScene(t, {
+      model: (call) => ({ text: 'reply to ' + lastUserText(call) }),
+    });
+    const mine = scene.computer(MEMBER, 'mac');
+    const administrator = scene.computer('synthetic-administrator', 'mac');
+    const { current } = await mine.discover();
+    await administrator.discover();
+    await finishedRequest(
+      mine,
+      current,
+      (await mine.say(current, 'a private question')).request,
+    );
+    for (const attempt of [
+      () => administrator.history(current),
+      () => administrator.say(current, 'let me in'),
+      () => administrator.stop(current, randomUUID()),
+    ])
+      await assert.rejects(
+        attempt(),
+        (error: unknown) =>
+          error instanceof RemoteBotError && error.status === 404,
+      );
+    // The administrator's own conversation is another one, and his stays his
+    assert.notEqual((await administrator.discover()).current, current);
+    assert.deepEqual(said(await mine.history(current)), [
+      'a private question',
+      'reply to a private question',
+    ]);
+  },
 );
 
-// S18-7: Expected: while the Hub's machine is down or being upgraded the bot cannot be used; when it is back every
-// conversation is there and what was not finished is finished. Today a restart keeps every conversation (tests/remote-bot.test.ts),
-// a message that was waiting is not run and a notice says so, and a reply that was under way is marked as of unknown outcome.
+// S18-6, the rest: Expected: he can share one compile's conversation with a colleague, and then the colleague can read it. Nothing in
+// Circle sends a share: the Hub has the routes (POST, GET and DELETE /api/bot/v1/sessions/shares, contracts/src/bot.ts
+// bot-session-share@1), but the desktop's and the terminal's bot operations and the bot host have no operation that makes one,
+// and no page of Circle lists what is shared with him.
 test.todo(
-  'S18-7 Hub 停机或升级后恢复：会话都在，没编完的接着编（等机器人和会话同步的设计定下来）',
+  'S18-6 他可以把某一次编译的会话分享给同事，分享后同事能看（缺入口：Circle 里没有发起分享、也没有列出分享给他的会话的操作；Hub 的 /api/bot/v1/sessions/shares 只有 Hub 一侧）',
 );
 
-// S18-8: Expected: a conversation he had in Circle on his own computer is synchronised to the Hub like the bot's, so on
-// another computer he sees the whole of it, and that computer's own model decides whether it can go on. Today a local
-// session lives only on the computer it was made on.
+// S18-7: while the Hub's machine is down or being upgraded the bot cannot be used; when it is back every conversation is there and what
+// was not finished is finished. The Hub's machine going down is the bot host stopping and starting again over the same folder.
+test(
+  'S18-7 Hub 那台机器停机时机器人不能用，开机以后会话都在，还能接着聊',
+  LIMIT,
+  async (t) => {
+    const scene = await botScene(t, {
+      model: (call) => ({ text: 'reply to ' + lastUserText(call) }),
+    });
+    const mac = scene.computer(MEMBER, 'mac');
+    const { current } = await mac.discover();
+    await finishedRequest(
+      mac,
+      current,
+      (await mac.say(current, 'first question')).request,
+    );
+    const before = await mac.history(current);
+    await scene.stopHost();
+    for (const attempt of [
+      () => mac.history(current),
+      () => mac.say(current, 'anyone there?'),
+    ])
+      await assert.rejects(
+        attempt(),
+        (error: unknown) =>
+          error instanceof RemoteBotError && (error.status ?? 0) >= 500,
+      );
+    await scene.startHost();
+    assert.deepEqual((await mac.history(current)).events, before.events);
+    const again = await mac.say(current, 'second question');
+    assert.deepEqual(said(await finishedRequest(mac, current, again.request)), [
+      'first question',
+      'reply to first question',
+      'second question',
+      'reply to second question',
+    ]);
+  },
+);
+
+test(
+  'S18-7 停机时还没答完的那条，开机以后接着答：不用他再发一遍',
+  LIMIT,
+  async (t) => {
+    let midway: ReturnType<typeof gate> | undefined;
+    let asked = 0;
+    const scene = await botScene(t, {
+      model: async (call) => {
+        // The first time it is asked, the answer takes so long that the machine goes down meanwhile
+        if (asked++ === 0) await midway?.wait(new AbortController().signal);
+        return { text: 'the compile is done: ' + lastUserText(call) };
+      },
+    });
+    midway = gate(t);
+    const mac = scene.computer(MEMBER, 'mac');
+    const { current } = await mac.discover();
+    const sent = await mac.say(current, 'compile the cases');
+    await until(() => scene.model.calls.length > 0, {
+      label: 'the bot to be at work',
+    });
+    await scene.stopHost();
+    midway.open();
+    await scene.startHost();
+    const done = await untilHistory(
+      mac,
+      current,
+      (history) =>
+        said(history).includes('the compile is done: compile the cases'),
+      'the unfinished request to be finished without his sending it again (' +
+        sent.request +
+        ')',
+      8000,
+    );
+    assert.equal(
+      done.events.filter((event) => event.role === 'user').length,
+      1,
+      'he sent it once',
+    );
+  },
+);
+
+// S18-8: Expected: a conversation he had in Circle on his own computer is synchronised to the Hub like the bot's, so on another
+// computer he sees the whole of it, and that computer's own model decides whether it can go on. Nothing in Circle sends one: the Hub
+// has the routes (PUT, GET and DELETE /api/bot/v1/sessions/<id>, contracts/src/bot.ts bot-session-sync@1 and encrypted-blob@1), and
+// Circle has the envelope functions (src/sync_crypto.ts, whose blob has key_id, epoch, iv_b64, tag_b64 and ciphertext_b64, not the
+// kid, iv, tag, aad and ciphertext of encrypted-blob@1), but no code of Circle calls either, and no command or window lists
+// what the Hub holds of his sessions.
 test.todo(
-  'S18-8 在本地 Circle 里编的会话也同步到 Hub，换一台电脑能看到完整的会话（等机器人和会话同步的设计定下来）',
+  'S18-8 在本地 Circle 里编的会话也同步到 Hub，换一台电脑能看到完整的会话（缺入口：Circle 里没有把本地会话加密后发给 Hub 的代码，也没有从 Hub 列出和打开已同步会话的命令或页面；src/sync_crypto.ts 只有信封函数，没有谁调用，信封字段也和 Hub 的 encrypted-blob@1 对不上）',
 );
 
 // ---- S19: WeCom -----------------------------------------------------------------------------------------------------------
@@ -900,26 +1818,24 @@ test.todo(
 // installed). What those tests already assert is listed with this delivery; what they do not is below.
 
 // S19-1: Expected: an account that is not bound yet and looks for the bot is told only how to bind: scan the code once. Nothing
-// else is answered. Today it is told that the account is not bound or has no access, and to contact the administrator,
-// and not how to bind.
+// else is answered. The words are the channel's: it turns the Hub's refusal of an unbound account (CHANNEL_IDENTITY_UNBOUND of
+// POST /api/bot-channel/v1) into the sentence the account reads in WeCom, so only the channel process can be asked.
 test.todo(
-  'S19-1 还没绑定就在企业微信里找机器人：只告诉他怎么绑定（扫码一次），别的不回答（等机器人和会话同步的设计定下来）',
+  'S19-1 还没绑定就在企业微信里找机器人：只告诉他怎么绑定（扫码一次），别的不回答（缺入口：企业微信通道 apps/wecom/adapter.ts 在这个检出里加载不了：它依赖的 @wecom/aibot-node-sdk 没有装（apps/wecom 里没有 node_modules），也没有照这个包的协议写出来的企业微信服务替身，测试发不出一条企业微信消息）',
 );
 
-// S19-3: Expected: a compile asked for in WeCom is done by the bot on the Hub's machine as in step 17, and its progress and
-// result are sent back to WeCom. Today the bot cannot compile.
+// S19-3: Expected: a compile asked for in WeCom is done by the bot on the Hub's machine as in step 17, and its progress and result
+// are sent back to WeCom.
 test.todo(
-  'S19-3 在企业微信里让机器人编译：和第 17 步一样在 Hub 那台机器上做，进度和结果发回企业微信（等机器人和会话同步的设计定下来）',
+  'S19-3 在企业微信里让机器人编译：和第 17 步一样在 Hub 那台机器上做，进度和结果发回企业微信（缺入口：企业微信通道 apps/wecom/adapter.ts 在这个检出里加载不了：它依赖的 @wecom/aibot-node-sdk 没有装（apps/wecom 里没有 node_modules），也没有照这个包的协议写出来的企业微信服务替身，测试发不出一条企业微信消息；另外 circle remote-bot 启动的宿主没有工作区运行时，不能编译，见 S17-1）',
 );
 
-// S19-4: Expected: a file sent to the bot in WeCom (a mind map, say) is put in his workspace and can be compiled as it is. Today the
-// file is received, within limits of size and number, and is a file of the conversation; a compile cannot take it.
+// S19-4: Expected: a file sent to the bot in WeCom (a mind map, say) is put in his workspace and can be compiled as it is.
 test.todo(
-  'S19-4 在企业微信里发给机器人的文件放进他的工作区，可以直接拿来编译（等机器人和会话同步的设计定下来）',
+  'S19-4 在企业微信里发给机器人的文件放进他的工作区，可以直接拿来编译（缺入口：企业微信通道 apps/wecom/adapter.ts 在这个检出里加载不了：它依赖的 @wecom/aibot-node-sdk 没有装（apps/wecom 里没有 node_modules），也没有照这个包的协议写出来的企业微信服务替身，测试发不出一条企业微信消息；另外 circle remote-bot 启动的宿主没有工作区运行时，不能编译，见 S17-1）',
 );
 
-// S19-6: Expected: when the bot needs his yes in manual mode, WeCom asks him, and he answers yes or no in WeCom. Today the bot
-// asks nothing that needs a yes.
+// S19-6: Expected: when the bot needs his yes in manual mode, WeCom asks him, and he answers yes or no in WeCom.
 test.todo(
-  'S19-6 机器人需要他同意（手动审批）时，在企业微信里问他，他回复同意或不同意（等机器人和会话同步的设计定下来）',
+  'S19-6 机器人需要他同意（手动审批）时，在企业微信里问他，他回复同意或不同意（缺入口：企业微信通道 apps/wecom/adapter.ts 在这个检出里加载不了：它依赖的 @wecom/aibot-node-sdk 没有装（apps/wecom 里没有 node_modules），也没有照这个包的协议写出来的企业微信服务替身，测试发不出一条企业微信消息；另外 circle remote-bot 启动的宿主没有工作区运行时，不会要他同意，也不认 Hub 的 decide，见 S17-3）',
 );
