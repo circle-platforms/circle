@@ -90,6 +90,22 @@ export function expandVariables<T>(
     ) as T;
   return value;
 }
+/**
+ * The names among `names` that a value refers to, as `%NAME%`, `${NAME}` or `${secret:NAME}` anywhere in it: the
+ * secrets `expandVariables` would put a value in for, found without any value.
+ */
+export function secretsNamedIn(
+  value: unknown,
+  names: readonly string[],
+): string[] {
+  const used = new Set<string>();
+  expandVariables(
+    value,
+    Object.fromEntries(names.map((name) => [name, name])),
+    used,
+  );
+  return [...used];
+}
 export function replaceLongest(
   text: string,
   pairs: Iterable<readonly [string, string]>,

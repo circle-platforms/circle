@@ -393,6 +393,8 @@ export function terminalTools(
     description: loadToolPrompt(name) + (tabs ? (TAB_NOTES[name] ?? '') : ''),
     effect,
     subagents: false,
+    // What it types goes to a device console: the one place a saved secret goes in without a question of its own
+    deviceConsole: true,
     ...(effect === 'read'
       ? {}
       : {

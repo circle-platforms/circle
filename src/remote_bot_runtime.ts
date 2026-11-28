@@ -355,6 +355,23 @@ function componentEntry(
   return { ...entry, headers: { Authorization: authorization } };
 }
 
+/** The most secrets a card names; one that takes more says how many are left out. */
+const SECRETS_NAMED_ON_CARD = 8;
+
+/**
+ * What a card says of a call that puts saved secrets in: which, by name, and that it asks every time. The call it is made from has
+ * the names where the values would go: a value is never in it.
+ */
+function secretsSentence(names: readonly string[] | undefined): string {
+  if (!names?.length) return '';
+  const shown = names.slice(0, SECRETS_NAMED_ON_CARD).join(', ');
+  const more =
+    names.length > SECRETS_NAMED_ON_CARD
+      ? ` and ${names.length - SECRETS_NAMED_ON_CARD} more`
+      : '';
+  return `; puts your saved ${names.length > 1 ? 'secrets' : 'secret'} ${shown}${more} in, and asks every time`;
+}
+
 function approvalSummary(call: ToolCall): string {
   const args = call.args ?? {};
   const text =
@@ -364,7 +381,13 @@ function approvalSummary(call: ToolCall): string {
           ? ` (${args.description})`
           : '')
       : `${stepLabel(call.name)} ${JSON.stringify(args)}`;
-  return text.length > 300 ? text.slice(0, 297) + '...' : text;
+  // The sentence about the secrets is the part a person needs most: what is cut to fit is the call, never it
+  const secrets = secretsSentence(call.secrets_used);
+  const room = 300 - secrets.length;
+  return (
+    (text.length > room ? text.slice(0, Math.max(0, room - 3)) + '...' : text) +
+    secrets
+  );
 }
 
 /**
@@ -539,6 +562,7 @@ export async function runBotWorkspaceTurn(
     control.requestApproval(call.name, summary, {
       tool: call.name,
       args: call.args,
+      ...(call.secrets_used?.length ? { secrets: call.secrets_used } : {}),
     });
   // Everything this bot starts (a command, a script of a pack, a hook, a language server) is held by the operating
   // system to this member's own folders: his workspace, a scratch folder, and what a program needs to run, with the
@@ -565,6 +589,9 @@ export async function runBotWorkspaceTurn(
     confinement,
     // His saved passwords, opened in memory (never a file of this host): used where a tool names one, hidden in what the model reads
     ...(held ? { secrets: () => held.values() } : {}),
+    // Unlike in his own Circle, a call that would put one of them into anything but a device console asks him, in every mode and each time:
+    // a model led astray by what it read could otherwise write a value into his workspace or send it over the network in one command
+    askBeforeSecrets: true,
     // The screen is the Hub machine's, not the member's: where his own Circle would offer a screenshot the bot's is
     // offered too, and what it starts is held like any other process of the bot, so that it takes none
     screenshot: canScreenshot() ? { run: confinedOutput(confinement) } : false,

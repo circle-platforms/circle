@@ -8,6 +8,11 @@ export interface ToolCall {
   hook_reason?: string;
   /** What a hook that asked wrote for the person (`user_message`). Shown on the card, never sent to the model. */
   hook_message?: string;
+  /**
+   * Set on the call a person is asked about when it puts saved secrets in (HarnessOptions.askBeforeSecrets): their names,
+   * for the card to say which. Never a value, and not part of what the model sent.
+   */
+  secrets_used?: string[];
 }
 export interface Usage {
   input_tokens: number;
@@ -135,6 +140,20 @@ export interface Tool {
   privacy?: (call: ToolCall) => ToolCall;
   /** False keeps the tool from subagents: it belongs to the conversation the user sees. */
   subagents?: boolean;
+  /**
+   * The tool types into a device console, the one place a saved secret's value goes in without a question of its own when the
+   * host asks about every other (HarnessOptions.askBeforeSecrets): a console asks the person for the host key of a device it
+   * has not met, and what it types goes to that device only.
+   */
+  deviceConsole?: boolean;
+  /**
+   * For a tool that expands saved secrets itself, and has `variables` set to false for that: the names, among `known`, of the
+   * secrets a call with these arguments puts in, so that the host that asks about every call that puts one in finds them.
+   */
+  secretsUsed?: (
+    args: Record<string, unknown>,
+    known: readonly string[],
+  ) => string[];
   /**
    * False: %NAME% in its arguments stays as written. File writers set it, so what they put on
    * disk keeps the reference and never a secret's value. `plain`: plain variables' values go

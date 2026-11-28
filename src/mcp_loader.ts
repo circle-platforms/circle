@@ -214,6 +214,12 @@ export interface McpServices {
   /** The saved secrets, read on each connect for `${secret:NAME}` in headers. */
   secrets?: () => Record<string, string>;
   /**
+   * Set by the bot host: the entries of a project (its `.mcp.json`, its settings) are connected with their references left as
+   * written, filled in neither from the saved secrets nor from the host's environment. What a project says, a model may have
+   * written, and nobody is there to approve what it would be sent; the entries of the person's own settings are filled as ever.
+   */
+  withholdFromProject?: boolean;
+  /**
    * The bearer token a server reached by URL is sent with each request, read again for every request: for a credential
    * that is renewed while the runtime lives, such as the one the Hub gives a member's bot for a turn that outlasts it. It
    * takes the place of the entry's `Authorization` header, and is treated like it where a credential is kept out of what
@@ -2745,6 +2751,18 @@ export class McpManager {
       requiredScope ?? this.requiredScopes.get(server),
     );
   }
+  /** What a connection's references are filled in from: the environment and the saved secrets, unless the host withholds them from a project's entries. */
+  private fillFrom(connection: McpConnection): {
+    env: NodeJS.ProcessEnv;
+    secrets: Record<string, string>;
+  } {
+    if (
+      this.services.withholdFromProject === true &&
+      connection.scope !== 'user'
+    )
+      return { env: {}, secrets: {} };
+    return { env: process.env, secrets: this.services.secrets?.() ?? {} };
+  }
   /**
    * A connection's values as it is made now: its references filled in from the environment and the saved secrets, and
    * the headers its `headersHelper` prints over its own. What is not as meant is in the server's warnings.
@@ -2754,11 +2772,8 @@ export class McpManager {
     state: McpStatus,
     signal: AbortSignal,
   ): Promise<Resolved> {
-    const resolved = resolveConnection(
-      connection,
-      process.env,
-      this.services.secrets?.() ?? {},
-    );
+    const from = this.fillFrom(connection);
+    const resolved = resolveConnection(connection, from.env, from.secrets);
     const warnings = [...resolved.missing];
     if (connection.headersHelper) {
       if (!connection.trusted)
@@ -3782,11 +3797,8 @@ export class McpManager {
     )
       return undefined;
     try {
-      const resolved = resolveConnection(
-        connection,
-        process.env,
-        this.services.secrets?.() ?? {},
-      );
+      const from = this.fillFrom(connection);
+      const resolved = resolveConnection(connection, from.env, from.secrets);
       if (!resolved.url || Object.keys(resolved.headers).some(credentialHeader))
         return undefined;
       return { resolved, server: new URL(resolved.url).href };

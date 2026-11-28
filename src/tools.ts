@@ -36,6 +36,7 @@ import {
   SKILLS_ROOT,
 } from './local_skills.js';
 import { runScript } from './script_runs.js';
+import { secretsNamedIn } from './secrets.js';
 import { discoverServer } from './server_resolution.js';
 import { tlsAwareFetch } from './tls_trust.js';
 import type { CircleSettings } from './settings.js';
@@ -733,6 +734,9 @@ export function buildTools(sandbox: Sandbox, hooks: ToolHooks = {}): Tool[] {
         }
       },
     );
+    // It expands %NAME% in the arguments and the standard input itself, so the harness is told which secrets a call takes
+    tools.at(-1)!.secretsUsed = (args, known) =>
+      secretsNamedIn([args.args, args.stdin], known);
   }
   if (hooks.jobs) {
     add('list_jobs', 'read', schema({}), async (_args, context) => {
