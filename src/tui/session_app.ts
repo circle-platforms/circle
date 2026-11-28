@@ -2234,7 +2234,7 @@ export class SessionApp {
       const listed = await hubComponentsAt(
         serverKey,
         tlsAwareFetch({ home: this.home }),
-        signal,
+        AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
       );
       if (listed)
         saveSettingsChange(this.home, (saved) => {
