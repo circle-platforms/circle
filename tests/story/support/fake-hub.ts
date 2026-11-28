@@ -1611,7 +1611,15 @@ function createBotSurface(
     request: IncomingMessage,
     response: ServerResponse,
   ): string | undefined => {
-    const member = memberOfAuthorization(request.headers.authorization);
+    // The member door takes his own access token only: the credential the Hub gave the bot host stands for him on the MCP
+    // endpoint and nowhere else
+    const bearer = /^Bearer (.+)$/.exec(
+      request.headers.authorization ?? '',
+    )?.[1];
+    const member =
+      bearer !== undefined && hub.tokens.has(bearer)
+        ? tokenMember.get(bearer)
+        : undefined;
     if (!member) {
       request.resume();
       reply(response, 401, botError('BOT_UNAUTHENTICATED'), {
