@@ -781,6 +781,35 @@ test('R1/S2: formatRemoteBotNotice translates all 24 notice codes and English fa
   );
 });
 
+test('formatRemoteBotNotice says in the language of the interface that the tools of the Hub or the commands of the bot were not available', (t) => {
+  t.after(() => setLanguage('en'));
+  // The host writes these two with the reason after a colon, so the text differs from one request to the next: the code decides
+  const notices = [
+    [
+      'hub_tools_unavailable',
+      "the Hub's tools are not available for this request: the Hub gave this bot no address for its tools",
+    ],
+    [
+      'commands_unavailable',
+      "no command of this bot was run: bubblewrap is not installed; none is run that the operating system does not hold to the member's own folders, in any approval mode",
+    ],
+  ] as const;
+  setLanguage('zh-CN');
+  for (const [code, raw] of notices) {
+    const shown = formatRemoteBotNotice(code, raw);
+    assert.notEqual(shown, raw, code);
+    assert.match(shown, /请联系 Hub 管理员/, code);
+    assert.ok(!/[a-z]{4,} [a-z]{4,}/.test(shown), code);
+  }
+  setLanguage('en');
+  for (const [code, raw] of notices)
+    assert.match(
+      formatRemoteBotNotice(code, raw),
+      /please contact your Hub administrator$/,
+      code,
+    );
+});
+
 test('S11/S12: translateBotTransferError localizes transfer errors, HTTP metadata, and partial batches', (t) => {
   t.after(() => setLanguage('en'));
   setLanguage('zh-CN');

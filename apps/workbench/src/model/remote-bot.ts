@@ -99,6 +99,14 @@ const REMOTE_BOT_NOTICE_LABELS: Readonly<Record<string, () => string>> = {
   approval_granted: () => t('approval granted'),
   approval_rejected: () => t('approval rejected'),
   queued_position: () => t('queued waiting for an execution slot'),
+  hub_tools_unavailable: () =>
+    t(
+      "the Hub's tools are not available for this request; please contact your Hub administrator",
+    ),
+  commands_unavailable: () =>
+    t(
+      'no command of this bot was run: the bot host cannot sandbox what the bot starts; please contact your Hub administrator',
+    ),
 };
 
 const REMOTE_BOT_NOTICE_FALLBACKS: Readonly<Record<string, string>> = {

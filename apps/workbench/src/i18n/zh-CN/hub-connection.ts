@@ -226,6 +226,10 @@ export const hubConnection: Record<string, string> = {
   'approval granted': '已同意该操作',
   'approval rejected': '已拒绝该操作',
   'queued waiting for an execution slot': '正在排队等待执行',
+  "the Hub's tools are not available for this request; please contact your Hub administrator":
+    'Hub 给出的工具地址不能使用，这次请求里机器人用不了 Hub 的工具，请联系 Hub 管理员检查 Hub 的地址配置',
+  'no command of this bot was run: the bot host cannot sandbox what the bot starts; please contact your Hub administrator':
+    '机器人宿主所在的系统无法为机器人启动的程序提供沙箱隔离，这次请求里的命令都没有执行，请联系 Hub 管理员检查',
   'approval: auto': '自动审批',
   'approval: manual': '手动审批',
   'hide conversations': '收起全部对话',

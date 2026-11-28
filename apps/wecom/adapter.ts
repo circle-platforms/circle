@@ -106,6 +106,10 @@ const CHANNEL_NOTICE_MESSAGES: Record<string, string> = {
   approval_granted: '已同意该工具调用。',
   approval_rejected: '已拒绝该工具调用。',
   queued_position: '请求已进入排队队列，请稍候。',
+  hub_tools_unavailable:
+    'Hub 给出的工具地址不能使用，这次请求里机器人用不了 Hub 的工具。请联系管理员检查 Hub 的地址配置。',
+  commands_unavailable:
+    '机器人宿主所在的系统无法为机器人启动的程序提供沙箱隔离，这次请求里的命令都没有执行。请联系管理员检查。',
 };
 
 const LEGACY_ENGLISH_NOTICE_TEXTS: Record<string, string> = {

@@ -1547,6 +1547,28 @@ test('outbound delivery aborts and reports not_dispatched when intent text, file
   }
 });
 
+test('formatChannelNotice says in Chinese that the tools of the Hub or the commands of the bot were not available', () => {
+  // The host writes these two with the reason after a colon, so the text differs from one request to the next: the code decides
+  const notices = [
+    [
+      'hub_tools_unavailable',
+      "the Hub's tools are not available for this request: the Hub gave this bot no address for its tools",
+      /Hub 的工具.*请联系管理员/,
+    ],
+    [
+      'commands_unavailable',
+      "no command of this bot was run: bubblewrap is not installed; none is run that the operating system does not hold to the member's own folders, in any approval mode",
+      /命令都没有执行.*请联系管理员/,
+    ],
+  ] as const;
+  for (const [code, raw, words] of notices) {
+    const formatted = formatChannelNotice(code, raw);
+    assert.match(formatted, words, code);
+    assert.ok(!formatted.includes('系统提示：'), code);
+    assert.ok(!/[a-z]{4,} [a-z]{4,}/.test(formatted), code);
+  }
+});
+
 test('R1: formatChannelNotice translates all 23 host notice codes after verifyDeliveryIntent passes and aborts tampered notices', async () => {
   const allCodes = [
     'help',
