@@ -572,11 +572,143 @@ export function hubEntryFor(
   return hubEntry(endpoint, headers);
 }
 
+/** The prefix of the names of the entries that stand for a Hub's components: `Hub-<id>`. */
+export const HUB_COMPONENT_PREFIX = `${HUB_SERVER}-`;
+/** The member of such an entry that says which component it is: Circle's own, the loader does not read it. */
+const HUB_COMPONENT_FIELD = 'hub_component';
+
+/** The name of the MCP server entry that stands for the component `id` of the Hub. */
+export function hubComponentName(id: string): string {
+  return HUB_COMPONENT_PREFIX + id;
+}
+
+/**
+ * The id of the component an entry stands for, when the entry is one the Hub extension keeps: its name, its
+ * `hub_component` and its `sign_in_of` agree. An entry of the person's that merely has such a name is not one.
+ */
+export function hubComponentId(
+  name: string,
+  entry: unknown,
+): string | undefined {
+  if (!isPlainObject(entry)) return undefined;
+  const id = entry[HUB_COMPONENT_FIELD];
+  return typeof id === 'string' &&
+    COMPONENT_ID.test(id) &&
+    entry.sign_in_of === HUB_SERVER &&
+    name === hubComponentName(id)
+    ? id
+    : undefined;
+}
+
+/**
+ * The MCP entry of one component of the Hub: an ordinary HTTP entry at the component's endpoint that signs in as the
+ * Hub's entry (`sign_in_of`, mcp.md), so it asks for no sign-in of its own, and whose read-only tools run as reads
+ * (`trust_annotations`: the Hub's own components say truly what their tools do; those that ask for the person still ask).
+ * An entry of the component that is kept already keeps what the person gave it, such as `"enabled": false`.
+ */
+export function hubComponentEntry(
+  component: HubComponent,
+  existing?: Record<string, unknown>,
+): Record<string, unknown> {
+  const kept =
+    existing && hubComponentId(hubComponentName(component.id), existing)
+      ? existing
+      : {};
+  return {
+    ...kept,
+    type: 'http',
+    url: component.endpoint,
+    enabled: kept.enabled ?? true,
+    trust_annotations: kept.trust_annotations ?? true,
+    sign_in_of: HUB_SERVER,
+    [HUB_COMPONENT_FIELD]: component.id,
+  };
+}
+
+/** The entries in `settings` that stand for a Hub's components, by name. */
+export function hubComponentEntries(
+  settings: CircleSettings,
+): Record<string, Record<string, unknown>> {
+  return Object.fromEntries(
+    Object.entries(settings.mcpServers).filter(
+      ([name, entry]) => hubComponentId(name, entry) !== undefined,
+    ),
+  );
+}
+
+/** What bringing the entries of a Hub's components in line with what it lists changed, by entry name. */
+export interface HubComponentSync {
+  added: string[];
+  /** Listed differently now: its address. */
+  changed: string[];
+  /** The Hub no longer lists them. */
+  removed: string[];
+  /** Not made: the person has an entry of that name that is not the Hub extension's, and it is left as it is. */
+  conflicts: string[];
+}
+
+/**
+ * Brings the entries of the Hub's components in `settings` in line with `components`, what the Hub at `endpoint` lists:
+ * one entry for each, added or made to say what the Hub says now, and each that the Hub does not list taken away. What
+ * the person gave an entry stays, an entry he switched off stays off, and an entry of his own is never touched. A
+ * component whose address is not on the Hub's own origin gets none.
+ */
+export function syncHubComponents(
+  settings: CircleSettings,
+  endpoint: string,
+  components: HubComponent[],
+): HubComponentSync {
+  const done: HubComponentSync = {
+    added: [],
+    changed: [],
+    removed: [],
+    conflicts: [],
+  };
+  const origin = new URL(endpoint).origin;
+  const wanted = new Map<string, HubComponent>();
+  for (const component of components)
+    if (new URL(component.endpoint).origin === origin)
+      wanted.set(hubComponentName(component.id), component);
+  const servers = { ...settings.mcpServers };
+  for (const [name, entry] of Object.entries(servers))
+    if (hubComponentId(name, entry) !== undefined && !wanted.has(name)) {
+      delete servers[name];
+      done.removed.push(name);
+    }
+  for (const [name, component] of wanted) {
+    const existing = mcpServer(servers, name);
+    if (
+      existing !== undefined &&
+      hubComponentId(name, existing) === undefined
+    ) {
+      done.conflicts.push(name);
+      continue;
+    }
+    const entry = hubComponentEntry(component, existing);
+    if (existing === undefined) done.added.push(name);
+    else if (JSON.stringify(existing) !== JSON.stringify(entry))
+      done.changed.push(name);
+    else continue;
+    servers[name] = entry;
+  }
+  if (done.added.length || done.changed.length || done.removed.length)
+    settings.mcpServers = servers;
+  return done;
+}
+
 /**
  * Puts the Hub entry for `endpoint` into `settings` (as saveSettingsChange changes them), under HUB_SERVER in
- * `mcpServers`, and keeps the extension on.
+ * `mcpServers`, and keeps the extension on. `components` is what the Hub lists, when that was read: the entries of
+ * its components are brought in line with it (syncHubComponents), none at all for a Hub that lists none. Without it
+ * they are left as they are, unless the entry now names another Hub, whose own the components of the one before are
+ * not.
  */
-export function addHub(settings: CircleSettings, endpoint: string): void {
+export function addHub(
+  settings: CircleSettings,
+  endpoint: string,
+  components?: HubComponent[],
+): HubComponentSync | undefined {
+  const before = hubEndpoint(settings);
   settings.mcpServers = {
     ...settings.mcpServers,
     [HUB_SERVER]: hubEntryFor(settings, endpoint),
@@ -585,12 +717,27 @@ export function addHub(settings: CircleSettings, endpoint: string): void {
     ...settings.extensions,
     hub: { ...settings.extensions.hub, enabled: true },
   };
+  let elsewhere = false;
+  try {
+    elsewhere =
+      before !== undefined &&
+      new URL(before).origin !== new URL(endpoint).origin;
+  } catch {
+    elsewhere = true;
+  }
+  return components !== undefined || elsewhere
+    ? syncHubComponents(settings, endpoint, components ?? [])
+    : undefined;
 }
 
-/** Takes the Hub entry out of `settings`. */
+/** Takes the Hub entry out of `settings`, and with it the entries of its components. */
 export function removeHub(settings: CircleSettings): void {
   const { [HUB_SERVER]: _hub, ...rest } = settings.mcpServers;
-  settings.mcpServers = rest;
+  settings.mcpServers = Object.fromEntries(
+    Object.entries(rest).filter(
+      ([name, entry]) => hubComponentId(name, entry) === undefined,
+    ),
+  );
 }
 
 /**

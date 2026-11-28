@@ -11,13 +11,20 @@ import {
   findHub,
   findHubWithDiscovery,
   hubCandidates,
+  hubComponentEntries,
+  hubComponentEntry,
+  hubComponentId,
+  hubComponentName,
   hubComponentsAt,
   hubEndpoint,
   hubEntryFor,
   keepHubPlaceholders,
   parseHubComponents,
   removeHub,
+  syncHubComponents,
+  type HubComponent,
 } from '../src/hub_connection.js';
+import { buildMcpConnections } from '../src/mcp_loader.js';
 import { keptFor, revokeAuthorization } from '../src/mcp_auth.js';
 import { parseDiscovery } from '../src/server_resolution.js';
 import { defaultSettings } from '../src/settings.js';
@@ -649,4 +656,198 @@ test('the knowledge-sync side of Circle still reads a discovery document that li
   const found = parseDiscovery(doc, 'https://192.0.2.10/mcp');
   assert.equal(found.source, 'document');
   assert.equal(found.syncBase, 'https://192.0.2.10/api/sync/v1');
+});
+
+// ---- The entries that stand for the components ---------------------------------------------------------------------
+
+const MCP = `${ORIGIN}/mcp`;
+const listed = (id: string): HubComponent => ({
+  id,
+  title: `Component ${id}`,
+  endpoint: `${ORIGIN}/components/${id}/mcp`,
+});
+const componentEntry = (id: string) => ({
+  type: 'http',
+  url: `${ORIGIN}/components/${id}/mcp`,
+  enabled: true,
+  trust_annotations: true,
+  sign_in_of: 'Hub',
+  hub_component: id,
+});
+
+test('the entry of a component is an ordinary HTTP entry that signs in as the Hub, trusts what its tools say of themselves and is read by the loader', () => {
+  assert.deepEqual(
+    hubComponentEntry(listed('bed-manager')),
+    componentEntry('bed-manager'),
+  );
+  assert.equal(hubComponentName('bed-manager'), 'Hub-bed-manager');
+  const settings = defaultSettings();
+  addHub(settings, MCP, [listed('bed-manager')]);
+  const { connections, skipped } = buildMcpConnections(settings.mcpServers);
+  assert.deepEqual(skipped, []);
+  const connection = connections.find(
+    (item) => item.name === 'Hub-bed-manager',
+  )!;
+  assert.equal(connection.transport, 'http');
+  assert.equal(connection.url, `${ORIGIN}/components/bed-manager/mcp`);
+  assert.equal(connection.signInOf, 'Hub');
+  assert.equal(connection.trustAnnotations, true);
+  // What a person gave it stays: switched off, a limit of his own, and what he decided of the annotations
+  const given = {
+    ...componentEntry('bed-manager'),
+    enabled: false,
+    trust_annotations: false,
+    timeout: 5000,
+  };
+  assert.deepEqual(hubComponentEntry(listed('bed-manager'), given), given);
+  assert.deepEqual(
+    hubComponentEntry(
+      { ...listed('bed-manager'), endpoint: `${ORIGIN}/c/bed-manager/mcp` },
+      given,
+    ),
+    { ...given, url: `${ORIGIN}/c/bed-manager/mcp` },
+  );
+  // An entry of his own that has such a name is not the extension's, and gives nothing
+  assert.equal(
+    hubComponentId('Hub-bed-manager', {
+      type: 'http',
+      url: 'http://192.0.2.1/mcp',
+    }),
+    undefined,
+  );
+  assert.equal(
+    hubComponentId('Hub-other', componentEntry('bed-manager')),
+    undefined,
+  );
+  assert.equal(
+    hubComponentId('Hub-bed-manager', {
+      ...componentEntry('bed-manager'),
+      sign_in_of: 'Another',
+    }),
+    undefined,
+  );
+  assert.equal(
+    hubComponentId('Hub-bed-manager', componentEntry('bed-manager')),
+    'bed-manager',
+  );
+});
+
+test("the entries of the components follow what the Hub lists: added, changed, left alone, taken away, never over an entry of the person's own", () => {
+  const settings = defaultSettings();
+  settings.mcpServers = {
+    mine: { type: 'stdio', command: 'synthetic' },
+    // The person's own entry that happens to have the name of a component
+    'Hub-yours': { type: 'http', url: 'http://192.0.2.1/mcp' },
+  };
+  addHub(settings, MCP);
+  // The Hub lists two; one of the names is the person's own, one is not on the Hub's origin
+  const first = syncHubComponents(settings, MCP, [
+    listed('bed-manager'),
+    listed('version-server'),
+    listed('yours'),
+    {
+      ...listed('elsewhere'),
+      endpoint: 'https://other.example.test/components/elsewhere/mcp',
+    },
+  ]);
+  assert.deepEqual(first, {
+    added: ['Hub-bed-manager', 'Hub-version-server'],
+    changed: [],
+    removed: [],
+    conflicts: ['Hub-yours'],
+  });
+  assert.deepEqual(Object.keys(settings.mcpServers), [
+    'mine',
+    'Hub-yours',
+    'Hub',
+    'Hub-bed-manager',
+    'Hub-version-server',
+  ]);
+  assert.deepEqual(settings.mcpServers['Hub-yours'], {
+    type: 'http',
+    url: 'http://192.0.2.1/mcp',
+  });
+  assert.deepEqual(Object.keys(hubComponentEntries(settings)), [
+    'Hub-bed-manager',
+    'Hub-version-server',
+  ]);
+  // Listed as before: nothing changes, and settings are not even touched
+  const servers = settings.mcpServers;
+  assert.deepEqual(
+    syncHubComponents(settings, MCP, [
+      listed('bed-manager'),
+      listed('version-server'),
+    ]),
+    { added: [], changed: [], removed: [], conflicts: [] },
+  );
+  assert.equal(settings.mcpServers, servers);
+  // He switched one off and gave it a limit; the Hub moves the other one and stops listing the first
+  settings.mcpServers['Hub-bed-manager'] = {
+    ...componentEntry('bed-manager'),
+    enabled: false,
+    timeout: 9000,
+  };
+  const second = syncHubComponents(settings, MCP, [
+    {
+      ...listed('version-server'),
+      endpoint: `${ORIGIN}/components/versions/mcp`,
+    },
+    listed('bed-manager'),
+  ]);
+  assert.deepEqual(second.changed, ['Hub-version-server']);
+  assert.deepEqual(second.added.concat(second.removed), []);
+  assert.equal(
+    settings.mcpServers['Hub-version-server']!.url,
+    `${ORIGIN}/components/versions/mcp`,
+  );
+  assert.deepEqual(settings.mcpServers['Hub-bed-manager'], {
+    ...componentEntry('bed-manager'),
+    enabled: false,
+    timeout: 9000,
+  });
+  // The Hub stops listing: the entries go, the person's own stay
+  const third = syncHubComponents(settings, MCP, []);
+  assert.deepEqual(third.removed, ['Hub-bed-manager', 'Hub-version-server']);
+  assert.deepEqual(Object.keys(settings.mcpServers), [
+    'mine',
+    'Hub-yours',
+    'Hub',
+  ]);
+});
+
+test("connecting a Hub brings its components with it, another Hub takes the earlier one's away, and removing the Hub removes them", () => {
+  const settings = defaultSettings();
+  settings.mcpServers = { mine: { type: 'stdio', command: 'synthetic' } };
+  // Without what the Hub lists, no component is touched
+  assert.equal(addHub(settings, MCP), undefined);
+  assert.deepEqual(Object.keys(hubComponentEntries(settings)), []);
+  const done = addHub(settings, MCP, [listed('bed-manager')]);
+  assert.deepEqual(done?.added, ['Hub-bed-manager']);
+  assert.deepEqual(
+    settings.mcpServers['Hub-bed-manager'],
+    componentEntry('bed-manager'),
+  );
+  // The same Hub again, read without its list: the entries stay
+  assert.equal(addHub(settings, MCP), undefined);
+  assert.deepEqual(Object.keys(hubComponentEntries(settings)), [
+    'Hub-bed-manager',
+  ]);
+  // A Hub that lists none takes them away
+  assert.deepEqual(addHub(settings, MCP, [])?.removed, ['Hub-bed-manager']);
+  addHub(settings, MCP, [listed('bed-manager')]);
+  // Another Hub, whose list was not read: what the first one hosted is not its
+  const other = 'https://hub-2.example.test/mcp';
+  assert.deepEqual(addHub(settings, other)?.removed, ['Hub-bed-manager']);
+  assert.equal(settings.mcpServers[HUB_SERVER]!.url, other);
+  // Removed with its Hub, and nothing else
+  addHub(settings, MCP, [listed('bed-manager'), listed('version-server')]);
+  settings.mcpServers['Hub-yours'] = {
+    type: 'http',
+    url: 'http://192.0.2.1/mcp',
+  };
+  removeHub(settings);
+  assert.deepEqual(settings.mcpServers, {
+    mine: { type: 'stdio', command: 'synthetic' },
+    'Hub-yours': { type: 'http', url: 'http://192.0.2.1/mcp' },
+  });
 });
