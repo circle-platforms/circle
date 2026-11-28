@@ -23,6 +23,7 @@ import {
   postHub,
   transferHubFile,
 } from './hub-client.ts';
+import { approvalSummaryInChinese } from './approval-text.ts';
 import {
   WeComApiError,
   WeComApplication,
@@ -159,9 +160,10 @@ const LEGACY_ENGLISH_NOTICE_TEXTS: Record<string, string> = {
     CHANNEL_NOTICE_MESSAGES.message_not_processed!,
 };
 
-// The host writes the approval and the conversation it waits in: the Hub takes the member's answer for both
+// The host writes the approval and the conversation it waits in: the Hub takes the member's answer for both. What is asked can run over
+// several lines (a command often does), which the first line of it does not end: the approval id is at the end
 const APPROVAL_PROMPT_RE =
-  /^approval required for ([^:\n]+):\s*(.*?)\s*\[approval_id=([^\];]+)(?:;\s*conversation=([^\]]+))?\]\s*$/;
+  /^approval required for ([^:\n]+):\s*(.*?)\s*\[approval_id=([^\];]+)(?:;\s*conversation=([^\]]+))?\]\s*$/s;
 // The steps whose call ended well come after the step it is at, and after them those whose call failed or was refused
 const REPLY_STOPPED_RE =
   /^reply stopped(?:\s+at step "([^"]+)")?(?:;\s*completed:\s*(.+?))?(?:;\s*failed:\s*(.+))?$/;
@@ -248,7 +250,7 @@ export function formatChannelNotice(
   if (code === 'approval_required') {
     const parsed = parseApprovalPrompt(trimmed);
     if (parsed) {
-      return `需要审批后才能继续使用工具「${parsed.toolName}」：${parsed.summary}\n请直接回复：\n1. 同意（本次）\n2. 始终同意（本会话）\n3. 拒绝`;
+      return `需要审批后才能继续使用工具「${parsed.toolName}」：${approvalSummaryInChinese(parsed.toolName, parsed.summary)}\n请直接回复：\n1. 同意（本次）\n2. 始终同意（本会话）\n3. 拒绝`;
     }
     return CHANNEL_NOTICE_MESSAGES.approval_required!;
   }

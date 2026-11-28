@@ -227,6 +227,33 @@ export const hubConnection: Record<string, string> = {
     '本条消息未被处理，可以重新发送',
   'model reply interrupted; outcome unknown': '模型回复已中断，结果未知',
   'approval required before continuing': '需要手动审批后才能继续执行',
+  '{first}; {then}': '{first}；{then}',
+  'run {command}': '运行命令 {command}',
+  'trust the {type} host key {fingerprint} of {host}':
+    '信任 {host} 的 {type} 主机密钥 {fingerprint}',
+  'trust the host key {fingerprint} of {host}':
+    '信任 {host} 的主机密钥 {fingerprint}',
+  'use the saved password {names} on {host}':
+    '在 {host} 上使用已保存的密码 {names}',
+  'use the saved passwords {names} on {host}':
+    '在 {host} 上使用已保存的密码 {names}',
+  'your yes is kept for this password on this host':
+    '同意会保留，只对这个密码和这台设备有效',
+  'your yes is kept for each of them on this host':
+    '同意会保留，只对其中每个密码和这台设备有效',
+  'connect the MCP server {name} from .mcp.json: it would run {details}':
+    '连接 MCP 服务器 {name}（来自 .mcp.json）：将运行 {details}',
+  'connect the MCP server {name} from .mcp.json: it would reach {details}':
+    '连接 MCP 服务器 {name}（来自 .mcp.json）：将连接 {details}',
+  'connect the MCP server {name} from .mcp.json: it would use {details}':
+    '连接 MCP 服务器 {name}（来自 .mcp.json）：将使用 {details}',
+  'not connected until you agree, and your yes is kept for exactly this definition':
+    '同意前不会连接；同意会保留，只对这一份完全相同的定义有效',
+  'puts your saved secret {names} in, and asks every time':
+    '会带入已保存的密钥 {names}，每次都会询问',
+  'puts your saved secrets {names} in, and asks every time':
+    '会带入已保存的密钥 {names}，每次都会询问',
+  '{names} and {n} more': '{names} 及另外 {n} 个',
   'approval granted': '已同意该操作',
   'approval rejected': '已拒绝该操作',
   'queued waiting for an execution slot': '正在排队等待执行',

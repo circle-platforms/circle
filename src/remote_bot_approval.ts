@@ -27,7 +27,7 @@ export function hostKeySummary(
   fingerprint: string,
   host: string,
 ): string {
-  return `trust the ${keyType} host key ${fingerprint} of ${host}`;
+  return `trust the ${keyType ? keyType + ' ' : ''}host key ${fingerprint} of ${host}`;
 }
 
 /**
@@ -128,4 +128,95 @@ export function secretHostSummary(
 ): string {
   const many = names.length > 1;
   return `use the saved ${many ? 'passwords' : 'password'} ${names.join(', ')} on ${host}; your yes is kept for ${many ? 'each of them' : 'this password'} on this host`;
+}
+
+/** The secrets a card says a call puts in: the names it lists, and how many more there were than it lists. */
+export interface ApprovalSecrets {
+  names: string[];
+  more: number;
+}
+
+/** What a question of the host says, taken apart so that a client can say its fixed words in the language of the member. */
+export type ApprovalSummaryParts =
+  /** A command (`execute`): the command, and its description in brackets if it had one, as the model wrote them. */
+  | { kind: 'run'; text: string; secrets?: ApprovalSecrets }
+  /** Any other call that puts saved secrets in: the call as the host wrote it, which holds no fixed word of its own. */
+  | { kind: 'call'; text: string; secrets: ApprovalSecrets }
+  | { kind: 'host_key'; keyType: string; fingerprint: string; host: string }
+  | { kind: 'secret_host'; names: string[]; host: string }
+  | {
+      kind: 'mcp_entry';
+      name: string;
+      verb: 'run' | 'reach' | 'use';
+      details: string;
+    };
+
+const NAME = '[A-Z][A-Z0-9_]*';
+const NAMES = `${NAME}(?:, ${NAME})*`;
+const SECRETS_TAIL = new RegExp(
+  `; puts your saved (?:secret|secrets) (${NAMES})(?: and (\\d+) more)? in, and asks every time$`,
+);
+const SECRET_HOST = new RegExp(
+  `^use the saved (?:password|passwords) (${NAMES}) on (\\S+); your yes is kept for (?:this password|each of them) on this host$`,
+);
+const HOST_KEY = /^trust the (?:(\S*) )?host key (\S+) of (\S+)$/;
+const MCP_ENTRY = new RegExp(
+  `^connect the MCP server ("(?:[^"\\\\]|\\\\.)*") from \\.mcp\\.json: it would (run|reach|use) ([\\s\\S]*); ${MCP_ENTRY_TAIL}$`,
+);
+
+/**
+ * Reads back what `approvalSummary`, `hostKeySummary`, `secretHostSummary` and `mcpEntrySummary` wrote, by the tool the question
+ * is for; nothing for words it does not know (an older host's, another tool's), which a client shows as they are.
+ */
+export function parseApprovalSummary(
+  toolName: string,
+  summary: string,
+): ApprovalSummaryParts | undefined {
+  if (toolName === 'mcp_connect') {
+    const found = MCP_ENTRY.exec(summary);
+    if (!found) return undefined;
+    try {
+      const name: unknown = JSON.parse(found[1]!);
+      if (typeof name !== 'string') return undefined;
+      return {
+        kind: 'mcp_entry',
+        name,
+        verb: found[2] as 'run' | 'reach' | 'use',
+        details: found[3]!,
+      };
+    } catch {
+      return undefined;
+    }
+  }
+  if (toolName === 'terminal_send') {
+    const found = SECRET_HOST.exec(summary);
+    if (found)
+      return {
+        kind: 'secret_host',
+        names: found[1]!.split(', '),
+        host: found[2]!,
+      };
+  }
+  if (toolName === 'terminal_connect') {
+    const found = HOST_KEY.exec(summary);
+    if (found)
+      return {
+        kind: 'host_key',
+        keyType: found[1] ?? '',
+        fingerprint: found[2]!,
+        host: found[3]!,
+      };
+  }
+  const tail = SECRETS_TAIL.exec(summary);
+  const secrets: ApprovalSecrets | undefined = tail
+    ? { names: tail[1]!.split(', '), more: Number(tail[2] ?? 0) }
+    : undefined;
+  const text = tail ? summary.slice(0, tail.index) : summary;
+  if (toolName === 'execute' && text.startsWith('run '))
+    return {
+      kind: 'run',
+      text: text.slice(4),
+      ...(secrets ? { secrets } : {}),
+    };
+  return secrets ? { kind: 'call', text, secrets } : undefined;
 }

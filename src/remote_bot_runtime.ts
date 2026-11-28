@@ -383,7 +383,8 @@ function componentEntry(
   return { ...entry, headers: { Authorization: authorization } };
 }
 
-function approvalSummary(call: ToolCall): string {
+/** What a card says of a call that waits for his decision: the tool, the command or the arguments, and the secrets it would put in. */
+export function approvalSummary(call: ToolCall): string {
   const args = call.args ?? {};
   const text =
     call.name === 'execute' && typeof args.command === 'string'
