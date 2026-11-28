@@ -124,10 +124,12 @@ import {
   findHub,
   findHubWithDiscovery,
   HUB_SERVER,
+  hubComponentsAt,
   hubEndpoint,
   keepHubPlaceholders,
   loginToHub,
   removeHub,
+  type HubDiscoveryInfo,
 } from '../../../src/hub_connection.js';
 import {
   requirementFromDiscovery,
@@ -7356,7 +7358,7 @@ export class RuntimeController {
           !isFolderTrusted(loadSettings(this.home), runtime.options.workspace)
         )
           throw Error('trust the workspace first');
-        let found: { endpoint: string; minCircleVersion?: string };
+        let found: HubDiscoveryInfo;
         try {
           found = await findHubWithDiscovery(
             text(p.address, 'hub address', 2048),
@@ -7384,8 +7386,11 @@ export class RuntimeController {
         // Another Hub's sign-in is not this one's
         if (previous && previous !== endpoint)
           await revokeAuthorization(this.home, new URL(previous).href);
-        saveSettingsChange(this.home, (settings) => addHub(settings, endpoint));
-        // The runtime reads its settings again and connects the entry
+        // The Hub's entry, and the entries of the components it lists: ordinary servers that sign in as the Hub's
+        saveSettingsChange(this.home, (settings) =>
+          addHub(settings, endpoint, found.components ?? []),
+        );
+        // The runtime reads its settings again and connects the entries
         await runtime.reloadIntegrations();
         await this.reloadOtherRuntimes(runtime);
         const requirement = requirementFromDiscovery(
@@ -7403,6 +7408,9 @@ export class RuntimeController {
           endpoint,
           ...(requirement && this.versionRequirement
             ? { versionRequirement: this.versionRequirement }
+            : {}),
+          ...(found.componentsLeftOut
+            ? { componentsLeftOut: found.componentsLeftOut }
             : {}),
         };
       }
@@ -7454,10 +7462,18 @@ export class RuntimeController {
         const serverKey = new URL(endpoint).href;
         if (previous && previous !== endpoint)
           await revokeAuthorization(this.home, new URL(previous).href);
+        // What the Hub lists now: its components follow the sign-in, as when it is connected; unread, they stay as they are
+        const listed = await hubComponentsAt(
+          endpoint,
+          tlsAwareFetch({ home: this.home }),
+        );
+        const leftOut = listed?.leftOut.length
+          ? { componentsLeftOut: listed.leftOut }
+          : {};
         if (outcome.kind === 'must_change_password') {
           forgetAuthorization(this.home, serverKey);
           saveSettingsChange(this.home, (settings) =>
-            addHub(settings, endpoint),
+            addHub(settings, endpoint, listed?.components),
           );
           if (previous === endpoint) await runtime.reloadMcpServer(HUB_SERVER);
           else await runtime.reloadIntegrations();
@@ -7477,16 +7493,20 @@ export class RuntimeController {
                   },
                 }
               : {}),
+            ...leftOut,
           };
         }
         savePluginLoginTokens(this.home, serverKey, outcome.session);
-        saveSettingsChange(this.home, (settings) => addHub(settings, endpoint));
+        saveSettingsChange(this.home, (settings) =>
+          addHub(settings, endpoint, listed?.components),
+        );
         if (previous === endpoint) await runtime.reloadMcpServer(HUB_SERVER);
         else await runtime.reloadIntegrations();
         await this.reloadOtherRuntimes(runtime);
         return {
           endpoint,
           username: outcome.session.username,
+          ...leftOut,
         };
       }
       case 'hub-disconnect': {
