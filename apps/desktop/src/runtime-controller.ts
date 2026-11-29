@@ -4868,41 +4868,42 @@ export class RuntimeController {
       request,
     );
   }
+  /**
+   * Whether Circle may start a turn of its own in this runtime's folder. A person's message is refused in a folder he has not
+   * trusted; a turn Circle goes on with by itself is held to the same, and is not started until he has trusted the folder and
+   * the session is opened or selected again.
+   */
+  private mayStartTurn(runtime: AgentRuntime | undefined): boolean {
+    return (
+      Boolean(runtime) &&
+      !this.closing &&
+      !runtime!.isClosing &&
+      isFolderTrusted(loadSettings(this.home), runtime!.options.workspace)
+    );
+  }
   private maybeResumePausedTurn(runtime: AgentRuntime | undefined): boolean {
-    if (
-      !runtime ||
-      this.closing ||
-      runtime.isClosing ||
-      !runtime.canResumePausedTurn()
-    )
+    if (!this.mayStartTurn(runtime) || !runtime!.canResumePausedTurn())
       return false;
-    this.track(runtime.resumePausedTurn(), runtime);
+    this.track(runtime!.resumePausedTurn(), runtime);
     return true;
   }
   private maybeContinueInterruptedTurn(
     runtime: AgentRuntime | undefined,
   ): boolean {
-    if (
-      !runtime ||
-      this.closing ||
-      runtime.isClosing ||
-      !runtime.canContinueInterruptedTurn()
-    )
+    if (!this.mayStartTurn(runtime) || !runtime!.canContinueInterruptedTurn())
       return false;
-    this.track(runtime.continueInterruptedTurn(), runtime);
+    this.track(runtime!.continueInterruptedTurn(), runtime);
     return true;
   }
   private maybeContinueNetworkInterruptedTurn(
     runtime: AgentRuntime | undefined,
   ): boolean {
     if (
-      !runtime ||
-      this.closing ||
-      runtime.isClosing ||
-      !runtime.canContinueNetworkInterruptedTurn()
+      !this.mayStartTurn(runtime) ||
+      !runtime!.canContinueNetworkInterruptedTurn()
     )
       return false;
-    this.track(runtime.continueNetworkInterruptedTurn(), runtime);
+    this.track(runtime!.continueNetworkInterruptedTurn(), runtime);
     return true;
   }
   private track(
