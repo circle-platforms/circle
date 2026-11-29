@@ -16,7 +16,7 @@ The call returns at once. The conversation shows `⎿ in background · j3`, and 
 
 ## Approve the run
 
-Before a run starts, the card shows the workflow's name and description, its phases, any pre-declared `commands` and `tools` it would run without further prompts, where the script comes from (a saved file, a path, or written in the call), the `args` it is given, and the first 40 lines of the script. It offers to allow it once or to reject it. A workflow run by its name, saved or from a pack, can also be allowed for the rest of the conversation (**Allow the workflow *name* for this session**). A script written in the call is new each time, so no yes covers the next one.
+Before a run starts, the card shows the workflow's name and description, its phases, in the terminal any `commands` and `tools` its `meta` declares (`approves commands: …`, `approves tools: …`), which the run would then run without further prompts, where the script comes from (a saved file, a path, or written in the call), the `args` it is given, and the first 40 lines of the script. It offers to allow it once or to reject it. A workflow run by its name, saved or from a pack, can also be allowed for the rest of the conversation (**Allow the workflow *name* for this session**). A script written in the call is new each time, so no yes covers the next one.
 
 | Mode | When you are asked |
 |---|---|

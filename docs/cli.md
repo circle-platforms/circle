@@ -4,7 +4,7 @@ nav_order: 16
 
 # CLI
 
-Circle has one command, `circle`, and three subcommands: `circle update`, `circle uninstall` and `circle schedule`. Without options `circle` opens the full-screen interface in a folder you choose. With `-p` it runs a prompt and prints the answer.
+Circle has one command, `circle`, and four subcommands: `circle update`, `circle uninstall`, `circle schedule` and `circle remote-bot`, which is for a Hub's operator, not for everyday use (below). Without options `circle` opens the full-screen interface in a folder you choose. With `-p` it runs a prompt and prints the answer.
 
 ```bash
 circle [options] [folder] [@file ...] [message ...]
@@ -12,7 +12,10 @@ circle -p "prompt" [folder]
 circle update [version] [--check]
 circle uninstall [--purge] [--yes]
 circle schedule <command> [name] [options]
+circle remote-bot <private service directory>
 ```
+
+`circle remote-bot` is the host that runs the members' bots on a Hub's machine, on macOS and Linux. Its one argument is the absolute path of a private folder, owned by the account it runs under, where it keeps the conversations, the members' workspaces and its socket (`bot-runtime` in the Hub's data folder); it runs until it gets `SIGTERM` or `SIGINT`, and says at its start, on standard error, what holds the processes the bots start to their own folders (`sandbox-exec` on macOS, `bubblewrap` on Linux) or that the bots can start none. It is not in `circle --help`. See [Private remote chat](extensions.md#private-remote-chat).
 
 ## Folder, messages and files
 
