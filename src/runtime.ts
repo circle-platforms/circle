@@ -31,6 +31,7 @@ import {
   SKILL_DATA_FOLDER,
   SKILLS_ROOT,
   syncServerLocalTools,
+  type SyncServerLocalToolsResult,
 } from './local_skills.js';
 import { packTool, readPackTools } from './pack_tools.js';
 import type {
@@ -3521,6 +3522,51 @@ export class AgentRuntime {
     this.localToolsSyncs.set(serverName, work);
     this.notifyExtensionChangeListeners();
   }
+  /** The problems of a server's local tools the person was told of, `server\npack\nreason`: the same one again is not said again. */
+  private localToolsTold = new Set<string>();
+  /**
+   * Tells the person, once, what a sync could not install and why. What worked this time is no longer a problem, so a problem
+   * that comes back after it is told again. Nothing here fails a start or a reload: the session goes on without those tools.
+   */
+  private tellLocalToolsProblems(
+    server: string,
+    result: SyncServerLocalToolsResult,
+  ): void {
+    const worked = new Set([
+      ...result.installed.map((one) => `${one.pack}@${one.version}`),
+      ...result.skipped,
+    ]);
+    const listUnread = result.errors.some((one) => one.pack === undefined);
+    for (const told of [...this.localToolsTold]) {
+      const [owner, pack] = told.split('\n');
+      if (owner === server && (pack ? worked.has(pack) : !listUnread))
+        this.localToolsTold.delete(told);
+    }
+    const fresh = result.errors.filter((one) => {
+      const key = `${server}\n${one.pack ?? ''}\n${one.error}`;
+      if (this.localToolsTold.has(key)) return false;
+      this.localToolsTold.add(key);
+      return true;
+    });
+    if (!fresh.length || this.closing) return;
+    // The packs that failed for one reason are told together
+    const reasons = new Map<string, string[]>();
+    for (const one of fresh)
+      reasons.set(one.error, [
+        ...(reasons.get(one.error) ?? []),
+        ...(one.pack ? [one.pack] : []),
+      ]);
+    const said = [...reasons]
+      .map(([reason, packs]) =>
+        packs.length ? `${packs.join(', ')} (${reason})` : reason,
+      )
+      .join('; ');
+    this.bus.emit('info', {
+      payload: {
+        local_tools_notice: `Local tools of the MCP server "${server}" were not installed: ${said}`,
+      },
+    });
+  }
   /**
    * Synchronizes local tools and skills from connected MCP servers exposing read-only
    * `list_task_packs`, automatically installing new packs and silently upgrading changed ones.
@@ -3573,6 +3619,7 @@ export class AgentRuntime {
             );
           },
         });
+        this.tellLocalToolsProblems(serverName, result);
         if (result.installed.length > 0) {
           changed = true;
           for (const item of result.installed) updatedPacks.add(item.pack);

@@ -743,6 +743,18 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         secrets: () => loadSecrets(home),
       }),
     });
+    // The sync of a Hub's local tools runs while the integrations load, before print or line mode listens to the runtime:
+    // what it could not install is said on standard error from the start, as the rest of what those modes say. RPC mode
+    // has its own events and says nothing of it.
+    if (options.extensions && options.mode !== 'rpc')
+      runtime.bus.subscribe((event) => {
+        if (
+          event.kind === 'info' &&
+          !event.tags.subagent &&
+          typeof event.payload.local_tools_notice === 'string'
+        )
+          process.stderr.write(event.payload.local_tools_notice + '\n');
+      });
     // Asked for: extensions and MCP servers load before the first prompt, as in the
     // full-screen interface; their tools reach the model from the first turn.
     if (options.extensions) await runtime.initialize();

@@ -32,6 +32,7 @@ import {
   WITHHELD_VARIABLES,
 } from './mcp_config.js';
 import { discoverServer, serverBaseUrl } from './server_resolution.js';
+import { redact } from './redact.js';
 import { tlsAwareFetch } from './tls_trust.js';
 import { expandVariables, redactSecrets } from './secrets.js';
 import { assertNoCaseCollisions, isSafePackPath } from './pack_files.js';
@@ -381,7 +382,8 @@ async function readInstalled(
 export interface SyncServerLocalToolsResult {
   installed: InstalledPack[];
   skipped: string[];
-  errors: Array<{ pack: string; error: string }>;
+  /** What was not done: a pack that could not be installed, or, with no pack, the listing that could not be read. */
+  errors: Array<{ pack?: string; error: string }>;
 }
 
 export async function installPack(options: {
@@ -579,9 +581,53 @@ function packCandidateDigest(
 }
 
 /**
+ * What a failure of the sync says, on one line: the words of the error, without the line breaks, the secrets and the long
+ * tail a notice would carry.
+ */
+function reasonOf(error: unknown): string {
+  const text = visibleLine(
+    redact(String(error instanceof Error ? error.message : error)),
+    300,
+  ).replace(/[:\s]+$/, '');
+  return text || 'no reason given';
+}
+
+/** Why a server's answer to `list_task_packs` is not a list of packs, when the server says so; nothing when it is no such answer. */
+function packListProblem(
+  response: unknown,
+  answer: Record<string, unknown> | undefined,
+): string | undefined {
+  const raw = (response ?? {}) as { isError?: unknown; content?: unknown };
+  if (raw.isError === true) {
+    const said = Array.isArray(raw.content)
+      ? raw.content.find(
+          (block): block is { type: 'text'; text: string } =>
+            Boolean(block) &&
+            typeof block === 'object' &&
+            (block as { type?: unknown }).type === 'text' &&
+            typeof (block as { text?: unknown }).text === 'string',
+        )
+      : undefined;
+    return said?.text ?? 'the server answered an error';
+  }
+  if (!answer || answer.call_result === 'ok') return undefined;
+  const first = Array.isArray(answer.errors) ? answer.errors[0] : undefined;
+  const why =
+    typeof first === 'string'
+      ? first
+      : first && typeof first === 'object'
+        ? (first as { message?: unknown }).message
+        : undefined;
+  return `the server answered ${JSON.stringify(answer.call_result ?? null)}${typeof why === 'string' ? `: ${why}` : ''}`;
+}
+
+/**
  * Queries `list_task_packs` on a connected MCP server and automatically installs or silently
  * upgrades every pack declaring `local_tools`, verifying manifest digest and byte-for-byte
  * SHA-256 before replacing any older installed version.
+ *
+ * It does not throw but for a stop (`signal`): what the server did not answer as it should, and what could not be installed,
+ * is in `errors`, for the caller to tell the person.
  */
 export async function syncServerLocalTools(options: {
   readTaskPacks: (offset: number, signal: AbortSignal) => Promise<unknown>;
@@ -601,55 +647,81 @@ export async function syncServerLocalTools(options: {
     : controller.signal;
   const collected: Array<{ pack: string; digest?: string }> = [];
   const seen = new Set<string>();
+  const unread = (reason: string): SyncServerLocalToolsResult => ({
+    installed: [],
+    skipped: [],
+    errors: [{ error: `the pack list could not be read (${reason})` }],
+  });
   let offset = 0;
-  for (let page = 0; page < 50; page++) {
-    const response = await options.readTaskPacks(offset, signal);
-    const answer = parseTaskPacksAnswer(response);
-    if (!answer || answer.call_result !== 'ok' || !Array.isArray(answer.packs))
-      break;
-    for (const item of answer.packs) {
-      if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
-      const entry = item as Record<string, unknown>;
-      if (
-        typeof entry.pack !== 'string' ||
-        parsePackRef(entry.pack) === null ||
-        !entry.local_tools ||
-        typeof entry.local_tools !== 'object'
-      )
-        continue;
-      if (seen.has(entry.pack)) continue;
-      seen.add(entry.pack);
-      const digest = packCandidateDigest(entry);
-      collected.push({ pack: entry.pack, ...(digest ? { digest } : {}) });
+  try {
+    for (let page = 0; page < 50; page++) {
+      const response = await options.readTaskPacks(offset, signal);
+      const answer = parseTaskPacksAnswer(response);
+      const problem = packListProblem(response, answer);
+      if (problem !== undefined) return unread(reasonOf(problem));
+      if (!answer || !Array.isArray(answer.packs)) break;
+      for (const item of answer.packs) {
+        if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+        const entry = item as Record<string, unknown>;
+        if (
+          typeof entry.pack !== 'string' ||
+          parsePackRef(entry.pack) === null ||
+          !entry.local_tools ||
+          typeof entry.local_tools !== 'object'
+        )
+          continue;
+        if (seen.has(entry.pack)) continue;
+        seen.add(entry.pack);
+        const digest = packCandidateDigest(entry);
+        collected.push({ pack: entry.pack, ...(digest ? { digest } : {}) });
+      }
+      const indexLength = Array.isArray(answer.index) ? answer.index.length : 0;
+      offset += answer.packs.length;
+      if (answer.packs.length === 0 || offset >= indexLength) break;
     }
-    const indexLength = Array.isArray(answer.index) ? answer.index.length : 0;
-    offset += answer.packs.length;
-    if (answer.packs.length === 0 || offset >= indexLength) break;
+  } catch (error) {
+    if (signal.aborted) throw error;
+    return unread(reasonOf(error));
   }
   if (!collected.length) return { installed: [], skipped: [], errors: [] };
-
-  const resolved = await options.resolve();
-  if ('problem' in resolved) {
-    return {
-      installed: [],
-      skipped: [],
-      errors: collected.map((item) => ({
-        pack: item.pack,
-        error: `${resolved.problem}；${resolved.fix}`,
-      })),
-    };
-  }
-  const { localToolsBase: toolsBase } = await (
-    options.discover ?? discoverServer
-  )(resolved.url, {
-    signal,
-    allowHttp: true,
-    ...(options.home ? { fetcher: tlsAwareFetch({ home: options.home }) } : {}),
+  /** Every pack of the listing, for a step that none of them can pass. */
+  const allFailed = (reason: string): SyncServerLocalToolsResult => ({
+    installed: [],
+    skipped: [],
+    errors: collected.map((item) => ({ pack: item.pack, error: reason })),
   });
+
+  let resolved: Awaited<ReturnType<typeof options.resolve>>;
+  try {
+    resolved = await options.resolve();
+  } catch (error) {
+    if (signal.aborted) throw error;
+    return allFailed(reasonOf(error));
+  }
+  if ('problem' in resolved)
+    return allFailed(`${resolved.problem}；${resolved.fix}`);
+  let toolsBase: string;
+  try {
+    ({ localToolsBase: toolsBase } = await (options.discover ?? discoverServer)(
+      resolved.url,
+      {
+        signal,
+        allowHttp: true,
+        ...(options.home
+          ? { fetcher: tlsAwareFetch({ home: options.home }) }
+          : {}),
+      },
+    ));
+  } catch (error) {
+    if (signal.aborted) throw error;
+    return allFailed(
+      `its discovery document could not be read: ${reasonOf(error)}`,
+    );
+  }
 
   const installed: InstalledPack[] = [];
   const skipped: string[] = [];
-  const errors: Array<{ pack: string; error: string }> = [];
+  const errors: SyncServerLocalToolsResult['errors'] = [];
   for (const candidate of collected) {
     signal.throwIfAborted();
     const parsed = parsePackRef(candidate.pack)!;
@@ -681,10 +753,7 @@ export async function syncServerLocalTools(options: {
       else skipped.push(candidate.pack);
     } catch (error) {
       if (signal.aborted) throw error;
-      errors.push({
-        pack: candidate.pack,
-        error: error instanceof Error ? error.message : String(error),
-      });
+      errors.push({ pack: candidate.pack, error: reasonOf(error) });
     }
   }
   return { installed, skipped, errors };

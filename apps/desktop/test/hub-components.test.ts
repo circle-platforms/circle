@@ -278,3 +278,40 @@ test("the Hub extension's switch turns its components off with the Hub and on ag
   assert.equal(d.row('Hub-version-server')?.status, 'not connected');
   assert.equal(d.servers()['Hub-version-server']!.enabled, false);
 });
+
+test("what a Hub's local tools could not be installed for is said in the conversation, once, and the Hub's tools are offered all the same", async (t) => {
+  const hub = await hubStub(t);
+  // The Hub lists a pack with local tools that it then does not serve
+  hub.answer = (request) =>
+    request.tool === 'list_task_packs'
+      ? JSON.stringify({
+          call_result: 'ok',
+          index: [{ pack: 'demo@1.0.0', title: 'Demo', kind: 'workflow' }],
+          packs: [
+            {
+              pack: 'demo@1.0.0',
+              digest: 'a'.repeat(64),
+              local_tools: { count: 1 },
+            },
+          ],
+        })
+      : `ran ${request.tool}`;
+  const d = await start(t, hub, true);
+  await d.call('hub-connect', { address: hub.address });
+  assert.equal(d.row('Hub')?.status, 'connected');
+  const said = () =>
+    d.controller
+      .snapshot()
+      .sessions.find(
+        (row) => row.id === d.controller.snapshot().activeSessionId,
+      )!
+      .messages.filter((message) =>
+        message.text.startsWith('Local tools of the MCP server "Hub"'),
+      );
+  assert.equal(said().length, 1);
+  assert.equal(said()[0]!.role, 'notice');
+  assert.match(said()[0]!.text, /were not installed: demo@1\.0\.0 \(/);
+  // Connecting again finds the same, and says nothing more
+  await d.call('hub-connect', { address: hub.address });
+  assert.equal(said().length, 1);
+});

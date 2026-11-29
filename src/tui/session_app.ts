@@ -1815,6 +1815,12 @@ export class SessionApp {
             // Completion failures are rendered from saved evidence and run_error once.
           } else if (
             event.kind === 'info' &&
+            typeof event.payload.local_tools_notice === 'string'
+          ) {
+            // What a Hub's local tools could not be installed for: said once by the runtime, kept in the conversation
+            this.addNotice(event.payload.local_tools_notice);
+          } else if (
+            event.kind === 'info' &&
             typeof event.payload.knowledge_sync === 'string'
           ) {
             // A sync change the person must act on leaves one notice; the rest only relight the lamp.

@@ -4327,6 +4327,21 @@ export class RuntimeController {
       this.notices.set(id, rows);
     }
     if (
+      event.kind === 'info' &&
+      !event.tags?.subagent &&
+      typeof event.payload.local_tools_notice === 'string'
+    ) {
+      // What a Hub's local tools could not be installed for: said once by the runtime, kept in the conversation
+      const rows = this.notices.get(id) ?? [];
+      rows.push({
+        id: `local-tools-${randomUUID()}`,
+        after: runtime.store.get(id)?.head ?? null,
+        text: event.payload.local_tools_notice,
+        at: event.ts,
+      });
+      this.notices.set(id, rows);
+    }
+    if (
       event.kind === 'run_error' &&
       event.payload.interrupted &&
       !event.payload.compaction_operation_id
