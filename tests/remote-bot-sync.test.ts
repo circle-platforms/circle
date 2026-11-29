@@ -29,98 +29,107 @@ async function waitIdle(host: RemoteBot, owner: string, conv: string) {
   throw new Error('timed out waiting for idle');
 }
 
-test('S18-2/S18-5: list, search by time/mindmap/keyword, and switch keep strict member isolation', async (t) => {
-  const home = mkdtempSync(join(tmpdir(), 'bot-conv-list-'));
-  t.after(() => rmSync(home, { recursive: true, force: true }));
+// The host is the Hub's machine, macOS or Linux
+const windows = {
+  skip: process.platform === 'win32' && 'the bot host does not run on Windows',
+};
 
-  const host = new RemoteBot(home, async (_h, _c, msgs) => {
-    const last = msgs.at(-1)!.content;
-    return `reply:${last}`;
-  });
-  t.after(() => host.close());
+test(
+  'S18-2/S18-5: list, search by time/mindmap/keyword, and switch keep strict member isolation',
+  windows,
+  async (t) => {
+    const home = mkdtempSync(join(tmpdir(), 'bot-conv-list-'));
+    t.after(() => rmSync(home, { recursive: true, force: true }));
 
-  const { current: c1 } = host.run('alice', { action: 'discover' });
-  const bytes = Buffer.from('ospf-mindmap-data', 'utf8');
-  const sha = createHash('sha256').update(bytes).digest('hex');
-  const dir = join(home, 'files', ownerHashHex('alice'));
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
-  writeFileSync(join(dir, sha), bytes);
+    const host = new RemoteBot(home, async (_h, _c, msgs) => {
+      const last = msgs.at(-1)!.content;
+      return `reply:${last}`;
+    });
+    t.after(() => host.close());
 
-  host.run(
-    'alice',
-    {
-      action: 'send',
-      conversation: c1,
+    const { current: c1 } = host.run('alice', { action: 'discover' });
+    const bytes = Buffer.from('ospf-mindmap-data', 'utf8');
+    const sha = createHash('sha256').update(bytes).digest('hex');
+    const dir = join(home, 'files', ownerHashHex('alice'));
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    writeFileSync(join(dir, sha), bytes);
+
+    host.run(
+      'alice',
+      {
+        action: 'send',
+        conversation: c1,
+        request: randomUUID(),
+        text: 'compile ospf suite',
+        files: [{ name: 'ospf-core.xmind', size: bytes.length, sha256: sha }],
+      },
+      config,
+    );
+    await waitIdle(host, 'alice', c1);
+
+    const { conversation: c2 } = host.run('alice', {
+      action: 'new',
       request: randomUUID(),
-      text: 'compile ospf suite',
-      files: [{ name: 'ospf-core.xmind', size: bytes.length, sha256: sha }],
-    },
-    config,
-  );
-  await waitIdle(host, 'alice', c1);
+    });
+    host.run(
+      'alice',
+      {
+        action: 'send',
+        conversation: c2,
+        request: randomUUID(),
+        text: 'compile bgp graceful restart',
+      },
+      config,
+    );
+    await waitIdle(host, 'alice', c2);
 
-  const { conversation: c2 } = host.run('alice', {
-    action: 'new',
-    request: randomUUID(),
-  });
-  host.run(
-    'alice',
-    {
-      action: 'send',
-      conversation: c2,
-      request: randomUUID(),
-      text: 'compile bgp graceful restart',
-    },
-    config,
-  );
-  await waitIdle(host, 'alice', c2);
+    // Another member's conversation never shows up in Alice's list or search.
+    const { current: bobConv } = host.run('bob', { action: 'discover' });
+    host.run(
+      'bob',
+      {
+        action: 'send',
+        conversation: bobConv,
+        request: randomUUID(),
+        text: 'bob private ospf query',
+      },
+      config,
+    );
+    await waitIdle(host, 'bob', bobConv);
 
-  // Another member's conversation never shows up in Alice's list or search.
-  const { current: bobConv } = host.run('bob', { action: 'discover' });
-  host.run(
-    'bob',
-    {
-      action: 'send',
-      conversation: bobConv,
-      request: randomUUID(),
-      text: 'bob private ospf query',
-    },
-    config,
-  );
-  await waitIdle(host, 'bob', bobConv);
+    const listRes = host.run('alice', { action: 'list' });
+    assert.equal(listRes.current, c2);
+    assert.equal(listRes.conversations.length, 2);
+    assert.ok(listRes.conversations.every((c) => c.id === c1 || c.id === c2));
 
-  const listRes = host.run('alice', { action: 'list' });
-  assert.equal(listRes.current, c2);
-  assert.equal(listRes.conversations.length, 2);
-  assert.ok(listRes.conversations.every((c) => c.id === c1 || c.id === c2));
+    const byMap = host.run('alice', { action: 'search', mindmap: 'ospf-core' });
+    assert.deepEqual(
+      byMap.conversations.map((c) => c.id),
+      [c1],
+    );
 
-  const byMap = host.run('alice', { action: 'search', mindmap: 'ospf-core' });
-  assert.deepEqual(
-    byMap.conversations.map((c) => c.id),
-    [c1],
-  );
+    const byKeyword = host.run('alice', {
+      action: 'search',
+      query: 'graceful restart',
+    });
+    assert.deepEqual(
+      byKeyword.conversations.map((c) => c.id),
+      [c2],
+    );
 
-  const byKeyword = host.run('alice', {
-    action: 'search',
-    query: 'graceful restart',
-  });
-  assert.deepEqual(
-    byKeyword.conversations.map((c) => c.id),
-    [c2],
-  );
+    const pastWindow = host.run('alice', {
+      action: 'search',
+      before: '2020-01-01T00:00:00.000Z',
+    });
+    assert.equal(pastWindow.conversations.length, 0);
 
-  const pastWindow = host.run('alice', {
-    action: 'search',
-    before: '2020-01-01T00:00:00.000Z',
-  });
-  assert.equal(pastWindow.conversations.length, 0);
+    const switched = host.run('alice', { action: 'switch', conversation: c1 });
+    assert.deepEqual(switched, { current: c1 });
+    assert.equal(host.run('alice', { action: 'discover' }).current, c1);
 
-  const switched = host.run('alice', { action: 'switch', conversation: c1 });
-  assert.deepEqual(switched, { current: c1 });
-  assert.equal(host.run('alice', { action: 'discover' }).current, c1);
-
-  assert.throws(
-    () => host.run('bob', { action: 'switch', conversation: c1 }),
-    /conversation not found/,
-  );
-});
+    assert.throws(
+      () => host.run('bob', { action: 'switch', conversation: c1 }),
+      /conversation not found/,
+    );
+  },
+);

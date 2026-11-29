@@ -293,8 +293,9 @@ test('loginToHub handles 200, 403 must_change_password, 403 account_disabled, 40
 
   const home = scratch(t);
   savePluginLoginTokens(home, stub.mcpUrl, ok.session);
-  const modeBits = statSync(mcpAuthPath(home)).mode & 0o777;
-  assert.equal(modeBits, 0o600);
+  // The mode of a file is a POSIX matter; on Windows the file is kept by the person's own profile folder
+  if (process.platform !== 'win32')
+    assert.equal(statSync(mcpAuthPath(home)).mode & 0o777, 0o600);
   const rawAuth = readFileSync(mcpAuthPath(home), 'utf8');
   assert.equal(rawAuth.includes(password), false);
   assert.equal(

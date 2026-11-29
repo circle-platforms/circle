@@ -373,7 +373,8 @@ test('401 on MCP tool call keeps session, prefills username for password-only /h
   assert.ok(statusAfterRelogin?.tools.includes('mcp__Hub__echo_pack'));
 
   // File permissions stay 0600 and neither password appears anywhere on disk or notices
-  assert.equal(statSync(mcpAuthPath(home)).mode & 0o777, 0o600);
+  if (process.platform !== 'win32')
+    assert.equal(statSync(mcpAuthPath(home)).mode & 0o777, 0o600);
   const authRaw = readFileSync(mcpAuthPath(home), 'utf8');
   assert.equal(authRaw.includes(firstPassword), false);
   assert.equal(authRaw.includes(secondPassword), false);

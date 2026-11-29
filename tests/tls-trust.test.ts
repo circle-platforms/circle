@@ -190,7 +190,8 @@ test(
     assert.equal(persistResult.persisted, true);
     const trustPath = trustedCertificatesPath(homePersist);
     assert.equal(existsSync(trustPath), true);
-    assert.equal(statSync(trustPath).mode & 0o777, 0o600);
+    if (process.platform !== 'win32')
+      assert.equal(statSync(trustPath).mode & 0o777, 0o600);
     assert.equal(
       isCertificateTrusted(
         homePersist,

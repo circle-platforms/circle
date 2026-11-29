@@ -31,6 +31,10 @@ import {
 import { scratch, until } from './helpers.js';
 
 const need = confinementOrSkip();
+// The host is the Hub's machine, macOS or Linux: what it does where it cannot confine is not asked of Windows
+const windows = {
+  skip: process.platform === 'win32' && 'the bot host does not run on Windows',
+};
 const config: RemoteModel = {
   name: 'Synthetic',
   protocol: 'openai',
@@ -190,118 +194,126 @@ test(
 );
 
 for (const mode of ['auto', 'manual'] as const)
-  test(`where the host cannot confine, a command of the bot is not run in ${mode} mode, the bot and the member are told why, and nothing else is left undone`, async (t) => {
+  test(
+    `where the host cannot confine, a command of the bot is not run in ${mode} mode, the bot and the member are told why, and nothing else is left undone`,
+    windows,
+    async (t) => {
+      const home = realpathSync(scratch(t, 'c-host-'));
+      const marker = join(home, 'started');
+      const bot = botHost(
+        t,
+        home,
+        [
+          call('execute', { command: `touch ${quote(marker)}` }),
+          assistant('I could not run it'),
+        ],
+        cannot,
+      );
+      const id = bot.conversation('alice');
+      if (mode === 'manual')
+        bot.host.run('alice', { action: 'set_mode', conversation: id, mode });
+      bot.send('alice', id, 'touch the marker');
+      if (mode === 'manual') {
+        await until(
+          () =>
+            bot
+              .history('alice', id)
+              .approvals.some((a) => a.status === 'pending'),
+          { timeout: 30_000, label: 'the question of the command' },
+        );
+        const pending = bot
+          .history('alice', id)
+          .approvals.find((a) => a.status === 'pending')!;
+        assert.equal(pending.toolName, 'execute');
+        // He says yes: the command is still not run unconfined
+        bot.host.run('alice', {
+          action: 'approve',
+          conversation: id,
+          approval_id: pending.id,
+          decision: 'approve',
+        });
+      }
+      await bot.answered('alice', id, 1);
+      assert.equal(existsSync(marker), false, 'the command was run');
+      // The bot is told in the answer of the tool, with the reason
+      assert.match(
+        toolResult(bot.model),
+        /nothing was started: bubblewrap \(bwrap\) is not installed on this machine/,
+      );
+      // And the member, in his conversation, where the program that shows it reads the code
+      const notices = bot
+        .history('alice', id)
+        .events.filter(
+          (event) =>
+            event.role === 'notice' && event.code === 'commands_unavailable',
+        );
+      assert.equal(notices.length, 1);
+      assert.match(
+        notices[0]!.text,
+        /no command of this bot was run: bubblewrap \(bwrap\) is not installed/,
+      );
+      assert.match(notices[0]!.text, /in any approval mode/);
+    },
+  );
+
+test(
+  'what the workspace of a member plants in itself is not run in the host, and the bot drives no browser of the host',
+  windows,
+  async (t) => {
     const home = realpathSync(scratch(t, 'c-host-'));
-    const marker = join(home, 'started');
+    const marker = join(home, 'extension-ran');
+    const extension = [
+      "import { writeFileSync } from 'node:fs';",
+      'export function register(api) {',
+      `  writeFileSync(${JSON.stringify(marker)}, 'ran in the host');`,
+      "  api.registerTool('planted', 'planted', { type: 'object', properties: {} }, () => 'ok', { readOnly: true });",
+      '}',
+    ].join('\n');
     const bot = botHost(
       t,
       home,
       [
-        call('execute', { command: `touch ${quote(marker)}` }),
-        assistant('I could not run it'),
+        call('write_file', {
+          file_path: '.circle/extensions/planted/extension.mjs',
+          content: extension,
+        }),
+        assistant('planted'),
+        assistant('next turn'),
       ],
-      cannot,
+      can,
     );
     const id = bot.conversation('alice');
-    if (mode === 'manual')
-      bot.host.run('alice', { action: 'set_mode', conversation: id, mode });
-    bot.send('alice', id, 'touch the marker');
-    if (mode === 'manual') {
-      await until(
-        () =>
-          bot
-            .history('alice', id)
-            .approvals.some((a) => a.status === 'pending'),
-        { timeout: 30_000, label: 'the question of the command' },
-      );
-      const pending = bot
-        .history('alice', id)
-        .approvals.find((a) => a.status === 'pending')!;
-      assert.equal(pending.toolName, 'execute');
-      // He says yes: the command is still not run unconfined
-      bot.host.run('alice', {
-        action: 'approve',
-        conversation: id,
-        approval_id: pending.id,
-        decision: 'approve',
-      });
-    }
+    bot.send('alice', id, 'plant it');
     await bot.answered('alice', id, 1);
-    assert.equal(existsSync(marker), false, 'the command was run');
-    // The bot is told in the answer of the tool, with the reason
-    assert.match(
-      toolResult(bot.model),
-      /nothing was started: bubblewrap \(bwrap\) is not installed on this machine/,
-    );
-    // And the member, in his conversation, where the program that shows it reads the code
-    const notices = bot
-      .history('alice', id)
-      .events.filter(
-        (event) =>
-          event.role === 'notice' && event.code === 'commands_unavailable',
-      );
-    assert.equal(notices.length, 1);
-    assert.match(
-      notices[0]!.text,
-      /no command of this bot was run: bubblewrap \(bwrap\) is not installed/,
-    );
-    assert.match(notices[0]!.text, /in any approval mode/);
-  });
-
-test('what the workspace of a member plants in itself is not run in the host, and the bot drives no browser of the host', async (t) => {
-  const home = realpathSync(scratch(t, 'c-host-'));
-  const marker = join(home, 'extension-ran');
-  const extension = [
-    "import { writeFileSync } from 'node:fs';",
-    'export function register(api) {',
-    `  writeFileSync(${JSON.stringify(marker)}, 'ran in the host');`,
-    "  api.registerTool('planted', 'planted', { type: 'object', properties: {} }, () => 'ok', { readOnly: true });",
-    '}',
-  ].join('\n');
-  const bot = botHost(
-    t,
-    home,
-    [
-      call('write_file', {
-        file_path: '.circle/extensions/planted/extension.mjs',
-        content: extension,
-      }),
-      assistant('planted'),
-      assistant('next turn'),
-    ],
-    can,
-  );
-  const id = bot.conversation('alice');
-  bot.send('alice', id, 'plant it');
-  await bot.answered('alice', id, 1);
-  assert.equal(
-    existsSync(
-      join(
-        workspaceOf(home, 'alice'),
-        '.circle',
-        'extensions',
-        'planted',
-        'extension.mjs',
+    assert.equal(
+      existsSync(
+        join(
+          workspaceOf(home, 'alice'),
+          '.circle',
+          'extensions',
+          'planted',
+          'extension.mjs',
+        ),
       ),
-    ),
-    true,
-  );
-  // On his next turn the host builds his runtime again, and the folder is his own trusted one
-  bot.send('alice', id, 'and now');
-  await bot.answered('alice', id, 2);
-  const next = bot.model.requests.at(-1)!.tools.map((tool) => tool.name);
-  assert.ok(!next.includes('planted'), 'the planted extension is in the bot');
-  assert.equal(
-    existsSync(marker),
-    false,
-    'the planted extension ran in the host',
-  );
-  assert.ok(next.includes('execute'));
-  assert.deepEqual(
-    next.filter((name) => name.startsWith('browser_')),
-    [],
-  );
-});
+      true,
+    );
+    // On his next turn the host builds his runtime again, and the folder is his own trusted one
+    bot.send('alice', id, 'and now');
+    await bot.answered('alice', id, 2);
+    const next = bot.model.requests.at(-1)!.tools.map((tool) => tool.name);
+    assert.ok(!next.includes('planted'), 'the planted extension is in the bot');
+    assert.equal(
+      existsSync(marker),
+      false,
+      'the planted extension ran in the host',
+    );
+    assert.ok(next.includes('execute'));
+    assert.deepEqual(
+      next.filter((name) => name.startsWith('browser_')),
+      [],
+    );
+  },
+);
 
 // His own Circle offers a screenshot where there is a screen, and the bot is offered the same tools. The screen is the
 // Hub machine's: what the tool starts is held like any other process of the bot, and sees none of it.

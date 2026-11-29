@@ -71,36 +71,46 @@ const available: () => ConfinementStatus = () => ({
   program: '/usr/bin/sandbox-exec',
 });
 
-test('the policy is the system folders a program needs and the member folders: nothing else is in it', () => {
-  const policy = linux();
-  assert.deepEqual(policy.write, [
-    '/srv/bot/workspaces/a',
-    '/srv/bot/scratch/a',
-    '/srv/bot/members/a/skill-data',
-  ]);
-  assert.deepEqual(policy.read, [
-    '/usr',
-    '/etc/ssl',
-    '/opt/circle/versions/1',
-    '/srv/bot/members/a/.agents/skills',
-  ]);
-  assert.deepEqual(policy.files, [
-    '/etc/hosts',
-    '/etc/resolv.conf',
-    '/etc/passwd',
-  ]);
-  assert.equal(policy.tmp, '/srv/bot/scratch/a/tmp');
-  assert.deepEqual(policy.links, [
-    ['/bin', 'usr/bin'],
-    ['/sbin', 'usr/sbin'],
-    ['/lib', 'usr/lib'],
-    ['/lib64', 'usr/lib64'],
-  ]);
-  // Neither the host's folder, another workspace nor a home folder is named anywhere
-  const text = JSON.stringify(policy);
-  for (const place of ['/srv/bot"', 'workspaces/b', '/home', '/root', '/Users'])
-    assert.ok(!text.includes(place), place + ' is in the policy');
-});
+test(
+  'the policy is the system folders a program needs and the member folders: nothing else is in it',
+  windows,
+  () => {
+    const policy = linux();
+    assert.deepEqual(policy.write, [
+      '/srv/bot/workspaces/a',
+      '/srv/bot/scratch/a',
+      '/srv/bot/members/a/skill-data',
+    ]);
+    assert.deepEqual(policy.read, [
+      '/usr',
+      '/etc/ssl',
+      '/opt/circle/versions/1',
+      '/srv/bot/members/a/.agents/skills',
+    ]);
+    assert.deepEqual(policy.files, [
+      '/etc/hosts',
+      '/etc/resolv.conf',
+      '/etc/passwd',
+    ]);
+    assert.equal(policy.tmp, '/srv/bot/scratch/a/tmp');
+    assert.deepEqual(policy.links, [
+      ['/bin', 'usr/bin'],
+      ['/sbin', 'usr/sbin'],
+      ['/lib', 'usr/lib'],
+      ['/lib64', 'usr/lib64'],
+    ]);
+    // Neither the host's folder, another workspace nor a home folder is named anywhere
+    const text = JSON.stringify(policy);
+    for (const place of [
+      '/srv/bot"',
+      'workspaces/b',
+      '/home',
+      '/root',
+      '/Users',
+    ])
+      assert.ok(!text.includes(place), place + ' is in the policy');
+  },
+);
 
 test('a path that is not absolute is not a scope', () => {
   assert.throws(
