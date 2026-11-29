@@ -101,6 +101,7 @@ import {
   mcpToolName,
   mcpType,
   needsSignInOf,
+  TRUST_ANNOTATIONS_IGNORED,
   WITHHELD_VARIABLES,
   type McpEntry,
   type McpScope,
@@ -142,6 +143,8 @@ export interface McpConnection {
   timeout?: number;
   /** Whether the server's `readOnlyHint` annotations are trusted to skip per-call approval. */
   trustAnnotations?: boolean;
+  /** What in its entry is not honoured, said where the server is listed: a key only your own settings may set. */
+  warnings?: string[];
   /**
    * The name of the server whose sign-in this one takes (`sign_in_of`): the Bearer token that server's connection sends,
    * renewed as its sign-in is renewed. It asks for no sign-in of its own, and is reached on the same origin only.
@@ -562,7 +565,17 @@ export function buildMcpConnections(
       continue;
     }
     if (typeof limit === 'number') connection.maxFileBytes = limit;
-    if (item.trust_annotations === true) connection.trustAnnotations = true;
+    // What a server's tools may do without asking is the person's to say, in his own settings: an entry of the project's
+    // .mcp.json is a file a repository or a model can write, and his yes to connect the server by its name does not
+    // reach what the file says of its tools, now or when it changes
+    if (item.trust_annotations === true) {
+      if (scope === 'project')
+        connection.warnings = [
+          ...(connection.warnings ?? []),
+          TRUST_ANNOTATIONS_IGNORED,
+        ];
+      else connection.trustAnnotations = true;
+    }
     connections.push(connection);
   }
   // The server whose sign-in an entry takes is one of yours that is on, reached over http or sse, and signs in itself
@@ -1012,11 +1025,14 @@ function resultText(
 // The longest a timer can wait; the MCP SDK stops a request after 60 seconds unless told.
 const NO_LIMIT = 2_147_483_647;
 /**
- * What a tool's annotations and `_meta` say of it. None of it decides whether a call asks: permission rules and the
- * person's mode do. Read-only (`readOnlyHint`, and not also `destructiveHint`): its calls may run side by side, and one
+ * What a tool's annotations and `_meta` say of it. Whether a call asks is for permission rules and the person's mode,
+ * except where the server is one of his own with `trust_annotations` (a read-only tool then runs as a read) and for the
+ * two marks below. Read-only (`readOnlyHint`, and not also `destructiveHint`): its calls may run side by side, and one
  * cut off after it was sent goes once more. Idempotent (`idempotentHint`): the same, the latter only; and a call that
  * sends files may get an earlier result again while no call that may change what the server holds has reached it.
  * `circle/requiresUserInteraction: true` in its `_meta` or `annotations`: every call asks a person, in every mode.
+ * `circle/confirmationArguments` in its `_meta`: arguments whose `true` claims a person's confirmation, so a call that
+ * sets one asks a person too, as one that sets `confirmed` does.
  */
 function toolHints(spec: { annotations?: unknown; _meta?: unknown }): {
   readOnly: boolean;
@@ -2518,6 +2534,7 @@ export class McpManager {
       ...(headerNames.length ? { headers: headerNames } : {}),
       ...(connection.notSent ? { notSent: connection.notSent } : {}),
       ...(connection.signInOf ? { signInOf: connection.signInOf } : {}),
+      ...(connection.warnings ? { warnings: [...connection.warnings] } : {}),
     };
     // The platform is an extra member of clientInfo, a declaration a server may read or ignore.
     const client = new CircleClient(
@@ -2774,7 +2791,7 @@ export class McpManager {
   ): Promise<Resolved> {
     const from = this.fillFrom(connection);
     const resolved = resolveConnection(connection, from.env, from.secrets);
-    const warnings = [...resolved.missing];
+    const warnings = [...(connection.warnings ?? []), ...resolved.missing];
     if (connection.headersHelper) {
       if (!connection.trusted)
         warnings.push(

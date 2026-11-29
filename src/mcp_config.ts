@@ -93,6 +93,14 @@ export function needsSignInOf(lender: string): string {
   return `needs the sign-in of ${lender}`;
 }
 
+/**
+ * What `/mcp` and the question about the project's `.mcp.json` say of a `trust_annotations` that file's entry sets: what a
+ * server's tools may do without asking is the person's to say in his own settings, not a file's that a repository or a
+ * model can write.
+ */
+export const TRUST_ANNOTATIONS_IGNORED =
+  "trust_annotations is read only in your own settings, not in the project's .mcp.json: it is ignored";
+
 /** The servers of an `mcpServers` object: each one's own entry, by name. */
 export function mcpServersOf(value: unknown): Record<string, McpServerConfig> {
   const out: Record<string, McpServerConfig> = {};
@@ -399,6 +407,9 @@ export function mcpjsonServersText(
       lines.push(
         `  headersHelper, a command run in a shell each time it connects: ${config.headersHelper}`,
       );
+    // Not what the server would run or send, but what the file says that the person's yes does not give it
+    if (config.trust_annotations === true)
+      lines.push(`  ${TRUST_ANNOTATIONS_IGNORED}`);
   }
   const where = [...references].map(([reference, remote]) => {
     const secret = reference.startsWith('secret:');

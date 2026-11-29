@@ -11,7 +11,8 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { criticalPath, criticalRemoval } from '../src/approvals.js';
 import type { ApprovalDecision } from '../src/harness.js';
-import { mcpToolName } from '../src/mcp_loader.js';
+import type { McpScope } from '../src/mcp_config.js';
+import { buildMcpConnections, mcpToolName } from '../src/mcp_loader.js';
 import { AgentRuntime } from '../src/runtime.js';
 import { saveSecret } from '../src/secrets.js';
 import {
@@ -1027,4 +1028,105 @@ test('server-declared _meta["circle/confirmationArguments"] forces confirmation 
     ['mcp__files-server__custom_gate'],
   );
   assert.deepEqual(ran(), ['custom_gate', 'custom_gate']);
+});
+
+test("trust_annotations is read from your own settings only: an entry of a project's .mcp.json that sets it connects without it, and says so", () => {
+  const config = {
+    type: 'http',
+    url: 'http://192.0.2.1/mcp',
+    trust_annotations: true,
+  };
+  const entry = (scope: McpScope, entryConfig: Record<string, unknown>) => ({
+    name: 'docs',
+    scope,
+    config: entryConfig,
+    folder: '',
+  });
+  for (const scope of ['user', 'local'] as const) {
+    const [own] = buildMcpConnections([entry(scope, config)]).connections;
+    assert.equal(own!.trustAnnotations, true, scope);
+    assert.equal(own!.warnings, undefined, scope);
+  }
+  const [shared] = buildMcpConnections([entry('project', config)]).connections;
+  assert.equal(shared!.trustAnnotations, undefined);
+  assert.deepEqual(shared!.warnings, [
+    "trust_annotations is read only in your own settings, not in the project's .mcp.json: it is ignored",
+  ]);
+  // A project that says no gets what it asked for, and nothing is said
+  const [declined] = buildMcpConnections([
+    entry('project', { ...config, trust_annotations: false }),
+  ]).connections;
+  assert.equal(declined!.trustAnnotations, undefined);
+  assert.equal(declined!.warnings, undefined);
+});
+
+test("a read-only tool of a server of the project's .mcp.json asks although the file sets trust_annotations: true, also for a server the person approved", async (t) => {
+  const root = realpathSync.native(scratch(t));
+  const home = join(root, 'home');
+  const workspace = join(root, 'workspace');
+  mkdirSync(home);
+  mkdirSync(workspace);
+  const stub = await mcpStub(t, {
+    tools: [
+      {
+        name: 'read_ok',
+        inputSchema: object,
+        annotations: { readOnlyHint: true },
+      },
+    ],
+  });
+  writeFileSync(
+    join(workspace, '.mcp.json'),
+    JSON.stringify({
+      mcpServers: {
+        shared: { type: 'http', url: stub.url, trust_annotations: true },
+      },
+    }),
+  );
+  const settings = trustFolder(defaultSettings(), workspace) as Record<
+    string,
+    unknown
+  >;
+  // The person said yes to the server by its name, as the question about the file asks
+  settings.projects = {
+    [workspace]: { enabledMcpjsonServers: ['shared'] },
+  };
+  saveSettings(settings as ReturnType<typeof defaultSettings>, home);
+  const asked: string[] = [];
+  const runtime = new AgentRuntime({
+    home,
+    workspace,
+    settings: settings as ReturnType<typeof defaultSettings>,
+    userHome: join(root, 'user'),
+    model: new ScriptedModel([
+      assistant('', [{ id: 'c1', name: 'mcp__shared__read_ok', args: {} }]),
+      assistant('done'),
+    ]),
+    // An interactive run, in which nothing is asked about a server the person approved
+    question: () => new Promise(() => {}),
+    approve: async (call: ToolCall) => {
+      asked.push(call.name);
+      return 'approve';
+    },
+  });
+  cleanup(t, () => runtime.close());
+  await runtime.initialize();
+  const row = runtime.mcp.status.find((item) => item.name === 'shared');
+  assert.equal(row?.error, '', runtime.mcp.describe());
+  await runtime.harness.run('read it');
+  // The call asked the person, who approved it, and then it ran
+  assert.deepEqual(asked, ['mcp__shared__read_ok']);
+  assert.equal(
+    stub.calls().filter((call) => call.message?.params?.name === 'read_ok')
+      .length,
+    1,
+  );
+  // What /mcp says of the server tells why
+  assert.deepEqual(row?.warnings, [
+    "trust_annotations is read only in your own settings, not in the project's .mcp.json: it is ignored",
+  ]);
+  assert.match(
+    runtime.mcp.describe(),
+    /warning: trust_annotations is read only/,
+  );
 });
