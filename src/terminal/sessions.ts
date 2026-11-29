@@ -799,8 +799,21 @@ export class TerminalSessions {
       (one) => one.name.toLowerCase() === profile.name.toLowerCase(),
     );
     const replaced = at >= 0;
-    if (replaced) list[at] = profile;
-    else list.push(profile);
+    // What the call has no argument for stays as the person set it: the device's own words that ask every time, and the
+    // window it starts at. A call is not a way to take those away.
+    const before = replaced ? list[at] : undefined;
+    const kept: TerminalProfile = before
+      ? {
+          ...profile,
+          cols: before.cols,
+          rows: before.rows,
+          ...(before.destructiveWords
+            ? { destructiveWords: before.destructiveWords }
+            : {}),
+        }
+      : profile;
+    if (replaced) list[at] = kept;
+    else list.push(kept);
     this.options.save(list);
     this.options.onChange(conversation);
     const own = this.conversations.get(conversation);
