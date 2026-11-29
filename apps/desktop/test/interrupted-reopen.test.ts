@@ -179,12 +179,7 @@ test('a folder the person has not trusted resumes no paused turn when he changes
   saveSettings(settings, home);
   saveCredentials({ api_key: 'a-key-the-quota-stopped' }, home);
   const store = new CheckpointStore(home);
-  const paused = crashed(
-    store,
-    workspace,
-    'a prompt the quota stopped',
-    false,
-  );
+  const paused = crashed(store, workspace, 'a prompt the quota stopped', false);
   store.setPausedTurn({
     sessionId: paused.id,
     head: store.get(paused.id)?.head ?? null,
