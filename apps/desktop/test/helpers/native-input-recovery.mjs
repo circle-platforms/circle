@@ -314,7 +314,9 @@ export async function runNativeInputRecovery({
     path: join(output, 'outbox-before-whole-app-quit.png'),
   });
   // ScriptedModel begins at reply zero in each process. The restarted process
-  // gets completions, while no request is allowed before an explicit UI action.
+  // gets completions. The turn the quit cut off goes on by itself, once
+  // (docs/sessions.md, "A turn that was cut off or stopped"); no input that
+  // waited behind it is sent before an explicit UI action.
   await writeFile(
     fixture,
     JSON.stringify({
@@ -341,11 +343,35 @@ export async function runNativeInputRecovery({
   assert.equal(recovered.items.length, 3);
   assert(recovered.items.every((i) => i.state === 'recovery_pending'));
   assert.equal((await current()).queue.length, 0);
+  await until(
+    async () => (await requests()).length > before.length,
+    'the turn the quit cut off goes on by itself',
+  );
   await page.waitForTimeout(300);
+  const onRestart = (await requests()).slice(before.length);
   assert.equal(
-    (await requests()).length,
-    before.length,
-    'restart must not call any model automatically',
+    onRestart.length,
+    1,
+    'a restart makes one model request, the cut-off turn going on, and no other',
+  );
+  const continued = JSON.stringify(onRestart);
+  for (const unsent of [
+    'OUTBOX_PLAIN_DISCARD',
+    'OUTBOX_LINE_0001',
+    'OUTBOX_IMAGE_RESUME',
+    'OUTBOX_UNSENT_DRAFT',
+    queuedImage.split(',')[1],
+    draftImage.split(',')[1],
+  ])
+    assert.equal(
+      continued.includes(unsent),
+      false,
+      'restart must not send any waiting input or draft automatically',
+    );
+  assert.equal(
+    (await query('inputs', 'list')).items.length,
+    3,
+    'the three inputs still wait for the person',
   );
   assert.equal(await composer().inputValue(), 'OUTBOX_UNSENT_DRAFT');
   assert(

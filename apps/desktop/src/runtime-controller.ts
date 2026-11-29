@@ -806,7 +806,8 @@ export class RuntimeController {
       this.active = this.runtime(workspace);
     }
   }
-  /** Load trusted startup integrations without starting a model turn. The worker
+  /** Load trusted startup integrations. No new turn starts here; a turn the last run left cut off or paused goes on, once,
+   * in a folder the person trusted (mayStartTurn). The worker
    * publishes its first frame before this work, so a slow MCP connection cannot
    * make a running core look disconnected. Commands remain serialized with it. */
   initialize(): Promise<void> {
