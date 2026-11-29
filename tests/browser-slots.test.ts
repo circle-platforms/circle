@@ -46,8 +46,9 @@ test('a slot whose record is still being written is held, not free', (t) => {
   writeFileSync(join(root, 'slot-0', 'pid'), '');
   assert.equal(takeSlot(root, 1), undefined);
   assert.equal(holder(join(root, 'slot-0')), '');
-  // Left that way long enough, its holder died between taking it and writing it
-  const slot = takeSlot(root, 1, -1);
+  // Left that way long enough, its holder died between taking it and writing it. Any age counts here: a file's time can
+  // run a few milliseconds ahead of Date.now() (the Windows timer is that coarse), so a bound of -1 is not always met.
+  const slot = takeSlot(root, 1, Number.NEGATIVE_INFINITY);
   assert.equal(slot, join(root, 'slot-0'));
   assert.equal(holder(slot), String(process.pid));
 });

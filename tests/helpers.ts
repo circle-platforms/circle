@@ -1,5 +1,10 @@
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import {
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  writeFileSync,
+} from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { createServer, type Socket } from 'node:net';
 import type { Server as HttpServer } from 'node:http';
@@ -58,7 +63,10 @@ export function scratch(
   prefix = 'circle-test-',
   parent = tmpdir(),
 ): string {
-  const root = mkdtempSync(join(parent, prefix));
+  // Under the name the system resolves it to. A temporary folder can be reached through another name (an 8.3 short
+  // name on Windows, a link on macOS), the code under test names a folder as the system resolves it, and a test
+  // compares the two.
+  const root = realpathSync.native(mkdtempSync(join(parent, prefix)));
   owned(t).roots.push(root);
   return root;
 }
