@@ -247,8 +247,13 @@ test('an answer that comes while the request runs is kept, and the server is con
   const open = new Promise<void>((resolve) => (release = resolve));
   // A failed assertion must not leave the reply held for ever
   cleanup(t, () => release());
+  // The request is on its way, with the tools it was made with, before he answers: an answer that came before the
+  // request was made would rightly connect the server for it, and that is another case than this one.
+  let started!: () => void;
+  const running = new Promise<void>((resolve) => (started = resolve));
   const turn = bot(t, [
     async () => {
+      started();
       await open;
       return says('reply one');
     },
@@ -258,6 +263,7 @@ test('an answer that comes while the request runs is kept, and the server is con
   turn.send('alice', 'go');
   const [card] = await turn.asked('alice');
   assert.equal(server.requests.length, 0);
+  await running;
   turn.decide('alice', card!, 'allow_session');
   await until(() => turn.kept('alice')?.agreed.length === 1, {
     label: 'his yes to be kept while the request runs',
