@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, realpathSync } from 'node:fs';
+import { mkdirSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import {
@@ -395,18 +395,29 @@ test('whether the system confines is found out once, by running a confined progr
 });
 
 test('the installations that programs run from are found from the program and the module', () => {
+  // The programs named here are on no machine: one that is there is followed to where it really is (the next test), and
+  // a machine with Node from Homebrew has /opt/homebrew/bin/node as a link into its Cellar
   assert.equal(
-    nodeInstallation('/usr/local/lib/node/bin/node'),
-    '/usr/local/lib/node',
+    nodeInstallation('/usr/local/lib/synthetic-node/bin/node'),
+    '/usr/local/lib/synthetic-node',
   );
-  assert.equal(nodeInstallation('/opt/tools/node'), '/opt/tools');
-  // Where the prefix is one that many programs share, the folder of the program and not the prefix
-  assert.equal(nodeInstallation('/usr/local/bin/node'), '/usr/local/bin');
-  assert.equal(nodeInstallation('/opt/homebrew/bin/node'), '/opt/homebrew/bin');
-  assert.equal(nodeInstallation('/usr/bin/node'), '/usr/bin');
   assert.equal(
-    nodeInstallation('/opt/homebrew/Cellar/node/24.1.0/bin/node'),
-    '/opt/homebrew/Cellar/node/24.1.0',
+    nodeInstallation('/opt/synthetic-tools/node'),
+    '/opt/synthetic-tools',
+  );
+  // Where the prefix is one that many programs share, the folder of the program and not the prefix
+  assert.equal(
+    nodeInstallation('/usr/local/bin/synthetic-node'),
+    '/usr/local/bin',
+  );
+  assert.equal(
+    nodeInstallation('/opt/homebrew/bin/synthetic-node'),
+    '/opt/homebrew/bin',
+  );
+  assert.equal(nodeInstallation('/usr/bin/synthetic-node'), '/usr/bin');
+  assert.equal(
+    nodeInstallation('/opt/homebrew/Cellar/synthetic-node/24.1.0/bin/node'),
+    '/opt/homebrew/Cellar/synthetic-node/24.1.0',
   );
   assert.equal(
     circleInstallation('/srv/circle/src/confinement.ts'),
@@ -421,3 +432,17 @@ test('the installations that programs run from are found from the program and th
     args: ['-c', 'echo hi'],
   });
 });
+
+test(
+  'a program that is a link is followed to the installation it is in',
+  windows,
+  (t) => {
+    const root = scratch(t, 'c-install-');
+    const installation = join(root, 'Cellar', 'synthetic-node', '1.0.0');
+    mkdirSync(join(installation, 'bin'), { recursive: true });
+    writeFileSync(join(installation, 'bin', 'node'), '');
+    mkdirSync(join(root, 'bin'));
+    symlinkSync(join(installation, 'bin', 'node'), join(root, 'bin', 'node'));
+    assert.equal(nodeInstallation(join(root, 'bin', 'node')), installation);
+  },
+);
