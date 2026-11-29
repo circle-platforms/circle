@@ -2,12 +2,14 @@
 // signing in again is one step, and the components follow it, also one the Hub lists since. A stand-in Hub on loopback
 // (hub-components-stub.ts).
 import assert from 'node:assert/strict';
-import { mkdirSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { X509Certificate } from 'node:crypto';
+import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
-import { HUB_SERVER } from '../src/hub_connection.js';
-import { keptFor } from '../src/mcp_auth.js';
+import { addHub, HUB_SERVER } from '../src/hub_connection.js';
+import { keptFor, savePluginLoginTokens } from '../src/mcp_auth.js';
 import { AgentRuntime } from '../src/runtime.js';
 import { submitAnswer } from '../src/secret_prompt.js';
 import {
@@ -17,6 +19,7 @@ import {
   trustFolder,
 } from '../src/settings.js';
 import { ScriptedModel } from '../src/testing.js';
+import { certificateSha256Base64, trustCertificate } from '../src/tls_trust.js';
 import { SessionApp } from '../src/tui/session_app.js';
 import { cleanup, scratch, until } from './helpers.js';
 import { hubStub } from './hub-components-stub.js';
@@ -150,3 +153,123 @@ test('signing in again at the terminal brings the components along: the one the 
   // No sign-in page: this was a sign-in with the person's user name and password
   assert.equal(hub.authorizations.length, 0);
 });
+
+const OPENSSL = spawnSync('openssl', ['version'], { encoding: 'utf8' });
+const skip =
+  OPENSSL.status === 0 ? false : 'openssl is not on PATH to make a test cert';
+
+/** A certificate that signs itself, as a Hub on an internal address has one. */
+function selfSigned(dir: string) {
+  mkdirSync(dir, { recursive: true });
+  const keyPath = join(dir, 'hub-key.pem');
+  const certPath = join(dir, 'hub-cert.pem');
+  execFileSync(
+    'openssl',
+    [
+      'req',
+      '-x509',
+      '-newkey',
+      'rsa:2048',
+      '-nodes',
+      '-keyout',
+      keyPath,
+      '-out',
+      certPath,
+      '-days',
+      '1',
+      '-subj',
+      '/CN=127.0.0.1/O=Circle Synthetic Test',
+    ],
+    { stdio: 'ignore' },
+  );
+  const cert = readFileSync(certPath, 'utf8');
+  return {
+    key: readFileSync(keyPath, 'utf8'),
+    cert,
+    fingerprint: certificateSha256Base64(new X509Certificate(cert).raw),
+  };
+}
+
+test(
+  'signing in again at the terminal reaches a Hub whose certificate the person trusted by its fingerprint',
+  { skip },
+  async (t) => {
+    const root = scratch(t);
+    const home = join(root, 'home');
+    const workspace = join(root, 'workspace');
+    mkdirSync(home, { recursive: true });
+    mkdirSync(workspace, { recursive: true });
+    const certificate = selfSigned(join(root, 'certs'));
+    const hub = await hubStub(t, {
+      tls: { key: certificate.key, cert: certificate.cert },
+    });
+    hub.accounts.set('alice', 'the-password-never-saved');
+
+    // The person trusted the Hub's certificate once, and signed in with his password; the Hub no longer takes that token
+    trustCertificate(home, hub.address, certificate.fingerprint, true);
+    savePluginLoginTokens(home, hub.mcpUrl, {
+      token: 'token-the-hub-forgot',
+      username: 'alice',
+    });
+    const settings = trustFolder(defaultSettings(), workspace);
+    settings.extensions = { ...settings.extensions, hub: { enabled: true } };
+    addHub(settings, hub.mcpUrl);
+    saveSettings(settings, home);
+
+    const app = new SessionApp(workspace, home, loadSettings(home));
+    const ui = app as unknown as {
+      screen: { render: () => void };
+      handle: (event: { type: 'key'; key: string; char: string }) => void;
+      off?: () => void;
+      offSignals?: () => void;
+      flashTimer?: NodeJS.Timeout;
+      input: { close: () => void };
+      views: Map<unknown, { interactions: { close: () => void } }>;
+    };
+    ui.screen.render = () => {};
+    await app.attach({
+      workspace,
+      home,
+      settings: loadSettings(home),
+      model: new ScriptedModel([]),
+      headless: false,
+      integrations: true,
+    });
+    cleanup(t, async () => {
+      ui.off?.();
+      ui.offSignals?.();
+      if (ui.flashTimer) clearTimeout(ui.flashTimer);
+      ui.input.close();
+      for (const view of ui.views.values()) view.interactions.close();
+      await app.runtime?.close();
+    });
+
+    // The Hub refused the token: the person is asked for the password, and types it
+    await until(() => Boolean(app.state.dialog), {
+      label: () => app.runtime?.mcp.describe() ?? 'a runtime',
+    });
+    assert.equal(app.state.dialog?.title, 'secret');
+    assert.match(app.state.dialog?.body ?? '', /alice/);
+    for (const ch of 'the-password-never-saved')
+      ui.handle({ type: 'key', key: ch, char: ch });
+    await delay(10);
+    ui.handle({ type: 'key', key: 'enter', char: '' });
+
+    // The sign-in went through the certificate he trusted: the Hub took the password and the conversation is connected again
+    await until(() =>
+      app.state.notices.some((line) =>
+        /^Hub (reconnected|re-login failed)/.test(line),
+      ),
+    );
+    assert.ok(
+      app.state.notices.includes(
+        'Hub reconnected as alice. Session preserved.',
+      ),
+      app.state.notices.join('\n'),
+    );
+    await until(() => Boolean(app.runtime?.mcp.isConnected(HUB_SERVER)), {
+      label: () => app.runtime?.mcp.describe() ?? 'a runtime',
+    });
+    assert.equal(hub.authorizations.length, 0);
+  },
+);

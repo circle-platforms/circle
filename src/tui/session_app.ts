@@ -2214,10 +2214,12 @@ export class SessionApp {
       return;
     }
     try {
+      // Through the certificates he trusted, as the sign-in at /hub is: a Hub that signs itself reached by its fingerprint
       const outcome = await loginToHub({
         addressOrEndpoint: connectionUrl,
         username,
         password,
+        fetcher: tlsAwareFetch({ home: this.home }),
         signal,
       });
       const serverKey = new URL(outcome.endpoint).href;
