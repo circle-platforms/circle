@@ -50,7 +50,7 @@ test('a profile-save links a device to a secret name, and a connect signs in by 
     {
       name: 'lab85',
       transport: 'ssh',
-      host: '172.16.6.85:22',
+      host: '192.0.2.85:22',
       user: 'admin',
       password_secret: 'DEV_85_PASS',
     },
@@ -59,7 +59,7 @@ test('a profile-save links a device to a secret name, and a connect signs in by 
   );
   assert.match(
     saved.text,
-    /^Saved profile lab85: ssh 172\.16\.6\.85:22 as admin, signing in with the secret DEV_85_PASS/,
+    /^Saved profile lab85: ssh 192\.0\.2\.85:22 as admin, signing in with the secret DEV_85_PASS/,
   );
   // The value never enters the file; only the secret name does
   assert.equal(readFileSync(path, 'utf8').includes('the-device-pass'), false);
@@ -71,7 +71,7 @@ test('a profile-save links a device to a secret name, and a connect signs in by 
       p.user,
       p.passwordSecret,
     ]),
-    [['lab85', '172.16.6.85', 22, 'admin', 'DEV_85_PASS']],
+    [['lab85', '192.0.2.85', 22, 'admin', 'DEV_85_PASS']],
   );
   // The model can now connect by the name: the connector sees the secret name
   const connected = await sessions.request(
@@ -90,7 +90,7 @@ test('a profile-save links a device to a secret name, and a connect signs in by 
     {
       name: 'LAB85',
       transport: 'ssh',
-      host: '172.16.6.85',
+      host: '192.0.2.85',
       port: 2222,
       user: 'admin',
       password_secret: 'DEV_85_PASS',
@@ -98,7 +98,7 @@ test('a profile-save links a device to a secret name, and a connect signs in by 
     signal,
     true,
   );
-  assert.match(again.text, /^Updated profile LAB85: ssh 172\.16\.6\.85:2222/);
+  assert.match(again.text, /^Updated profile LAB85: ssh 192\.0\.2\.85:2222/);
   assert.deepEqual(
     loadProfiles(path).map((p) => [p.name, p.port]),
     [['LAB85', 2222]],
@@ -112,7 +112,7 @@ test('a profile-save refuses what cannot sign in or is not a device', async (t) 
     sessions.request(
       'c1',
       'profile-save',
-      { name: 'x', transport: 'ssh', host: '172.16.6.85' },
+      { name: 'x', transport: 'ssh', host: '192.0.2.85' },
       signal,
       true,
     ),
@@ -126,7 +126,7 @@ test('a profile-save refuses what cannot sign in or is not a device', async (t) 
       {
         name: 'x',
         transport: 'ssh',
-        host: 'ssh://172.16.6.85',
+        host: 'ssh://192.0.2.85',
         password_secret: 'DEV_85_PASS',
       },
       signal,
@@ -276,7 +276,7 @@ test('a profile saved again by a call keeps what the call has no argument for: t
     {
       name: 'lab85',
       transport: 'ssh',
-      host: '172.16.6.85',
+      host: '192.0.2.85',
       port: 22,
       user: 'admin',
       passwordSecret: 'DEV_85_PASS',
@@ -292,7 +292,7 @@ test('a profile saved again by a call keeps what the call has no argument for: t
     {
       name: 'lab85',
       transport: 'ssh',
-      host: '172.16.6.99:2222',
+      host: '192.0.2.99:2222',
       user: 'operator',
       password_secret: 'DEV_85_PASS',
     },
@@ -301,11 +301,11 @@ test('a profile saved again by a call keeps what the call has no argument for: t
   );
   assert.match(
     saved.text,
-    /^Updated profile lab85: ssh 172\.16\.6\.99:2222 as operator/,
+    /^Updated profile lab85: ssh 192\.0\.2\.99:2222 as operator/,
   );
   const [profile] = loadProfiles(path);
   // What the call said is taken
-  assert.equal(profile!.host, '172.16.6.99');
+  assert.equal(profile!.host, '192.0.2.99');
   assert.equal(profile!.port, 2222);
   assert.equal(profile!.user, 'operator');
   // What only the person's file holds stays: a call must not be a way to take the device's own words away
