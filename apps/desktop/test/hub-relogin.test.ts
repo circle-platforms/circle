@@ -194,7 +194,6 @@ test('Desktop RuntimeController surfaces login required with prefilled username 
   const hub = await startDesktopReloginHub(t, firstPassword);
 
   const root = await mkdtemp(join(tmpdir(), 'circle-desktop-hub-relogin-'));
-  t.after(() => rm(root, { recursive: true, force: true }));
   const home = join(root, 'home');
   const workspace = join(root, 'workspace');
   await mkdir(home, { recursive: true });
@@ -258,7 +257,16 @@ test('Desktop RuntimeController surfaces login required with prefilled username 
     ]),
     emit: () => {},
   });
-  t.after(() => controller.close());
+  // The folder goes after the controller is closed: Windows does not remove a folder that holds an open database
+  t.after(async () => {
+    await controller.close();
+    await rm(root, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    });
+  });
   await controller.initialize();
   const initialSessionId = controller.snapshot().activeSessionId;
 
@@ -336,7 +344,8 @@ test('Desktop RuntimeController surfaces login required with prefilled username 
   const hubRowAfter = snapAfter.mcp.find((m) => m.name === 'Hub');
   assert.equal(hubRowAfter?.status, 'connected');
   assert.equal(hubRowAfter?.loginRequired, undefined);
-  assert.equal((await stat(mcpAuthPath(home))).mode & 0o777, 0o600);
+  if (process.platform !== 'win32')
+    assert.equal((await stat(mcpAuthPath(home))).mode & 0o777, 0o600);
   const rawAuth = await readFile(mcpAuthPath(home), 'utf8');
   assert.equal(rawAuth.includes(firstPassword), false);
   assert.equal(rawAuth.includes(secondPassword), false);

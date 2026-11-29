@@ -744,6 +744,26 @@ export function syncHubComponents(
 }
 
 /**
+ * syncHubComponents for a listing that was read while Circle went on. By the time the listing is in hand the Hub may have
+ * been removed, or its entry may name another Hub: its components go with its entry, so nothing is added or changed then,
+ * and undefined says so. (Removing the Hub while a listing was being read used to leave its components behind.)
+ */
+export function followHubComponents(
+  settings: CircleSettings,
+  endpoint: string,
+  components: HubComponent[],
+): HubComponentSync | undefined {
+  const kept = hubEndpoint(settings);
+  if (kept === undefined) return undefined;
+  try {
+    if (new URL(kept).origin !== new URL(endpoint).origin) return undefined;
+  } catch {
+    // An address written with variables: the entry is there, and it is followed as before
+  }
+  return syncHubComponents(settings, endpoint, components);
+}
+
+/**
  * Puts the Hub entry for `endpoint` into `settings` (as saveSettingsChange changes them), under HUB_SERVER in
  * `mcpServers`, and keeps the extension on. `components` is what the Hub lists, when that was read: the entries of
  * its components are brought in line with it (syncHubComponents), none at all for a Hub that lists none. Without it

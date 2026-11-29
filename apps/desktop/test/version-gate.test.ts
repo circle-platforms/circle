@@ -122,7 +122,6 @@ async function startSyntheticVersionHub(
 
 test('Desktop RuntimeController surfaces versionRequirement on hub-connect and list_task_packs respecting manual vs auto mode', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'circle-desktop-ver-'));
-  t.after(() => rm(root, { recursive: true, force: true }));
 
   const origin = await startSyntheticVersionHub(t, {
     minCircleVersion: '1.20.0',
@@ -162,7 +161,16 @@ test('Desktop RuntimeController surfaces versionRequirement on hub-connect and l
     clientVersion: '1.18.1',
     emit: () => {},
   });
-  t.after(() => controller.close());
+  // The folder goes after the controller is closed: Windows does not remove a folder that holds an open database
+  t.after(async () => {
+    await controller.close();
+    await rm(root, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    });
+  });
   await controller.initialize();
 
   const sessionId = controller.snapshot().activeSessionId;

@@ -219,7 +219,6 @@ async function startDesktopLoginHub(t: {
 
 test('Desktop RuntimeController hub-login connects Hub with 0600 mcp-auth and falls back to OAuth on must_change_password', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'circle-desktop-hub-login-'));
-  t.after(() => rm(root, { recursive: true, force: true }));
   const hub = await startDesktopLoginHub(t);
   const password = 'desktop-password-never-persisted';
 
@@ -236,7 +235,16 @@ test('Desktop RuntimeController hub-login connects Hub with 0600 mcp-auth and fa
     model: new ScriptedModel([]),
     emit: () => {},
   });
-  t.after(() => controller.close());
+  // The folder goes after the controller is closed: Windows does not remove a folder that holds an open database
+  t.after(async () => {
+    await controller.close();
+    await rm(root, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    });
+  });
   await controller.initialize();
   const sessionId = controller.snapshot().activeSessionId;
 
@@ -302,7 +310,9 @@ test('Desktop RuntimeController hub-login connects Hub with 0600 mcp-auth and fa
   assert.equal(okReply.ok, true, okReply.error);
   const mcpRow = controller.snapshot().mcp.find((m) => m.name === 'Hub');
   assert.equal(mcpRow?.status, 'connected');
-  assert.equal((await stat(mcpAuthPath(home))).mode & 0o777, 0o600);
+  // The mode of a file is a POSIX matter
+  if (process.platform !== 'win32')
+    assert.equal((await stat(mcpAuthPath(home))).mode & 0o777, 0o600);
   const authContent = await readFile(mcpAuthPath(home), 'utf8');
   assert.equal(authContent.includes(password), false);
   assert.equal(keptFor(home, hub.mcpUrl).login?.username, 'alice');

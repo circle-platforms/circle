@@ -189,7 +189,8 @@ test(
     });
     const trustPath = trustedCertificatesPath(home);
     assert.equal(existsSync(trustPath), true);
-    assert.equal(statSync(trustPath).mode & 0o777, 0o600);
+    if (process.platform !== 'win32')
+      assert.equal(statSync(trustPath).mode & 0o777, 0o600);
 
     hub.peer.deviceApproved = true;
     const connected = await call('hub-connect', { address: hub.host });

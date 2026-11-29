@@ -8,7 +8,12 @@ import { mkdirSync, readFileSync, statSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { HUB_SERVER } from '../src/hub_connection.js';
+import {
+  HUB_SERVER,
+  followHubComponents,
+  hubComponentEntries,
+  removeHub,
+} from '../src/hub_connection.js';
 import { keptFor, savePluginLoginTokens } from '../src/mcp_auth.js';
 import { AgentRuntime } from '../src/runtime.js';
 import { submitAnswer } from '../src/secret_prompt.js';
@@ -539,4 +544,42 @@ test('the stand-in Hub of the story tests lists components only when it is asked
   hub.components = [];
   await c.run(hub.address);
   assert.deepEqual(Object.keys(c.servers()), [HUB_SERVER]);
+});
+
+test('a listing read while the Hub was removed, or while its entry was pointed at another Hub, brings no component back', () => {
+  const endpoint = 'http://192.0.2.10:7420/mcp';
+  const listed = [
+    {
+      id: 'bed-manager',
+      title: 'Bed manager',
+      endpoint: 'http://192.0.2.10:7420/components/bed-manager/mcp',
+    },
+  ];
+  const connected = () => {
+    const settings = defaultSettings();
+    settings.mcpServers = {
+      mine: { type: 'stdio', command: 'synthetic-command' },
+      [HUB_SERVER]: { type: 'http', url: endpoint },
+    };
+    return settings;
+  };
+  // While the Hub's entry is there, the listing is followed
+  const kept = connected();
+  assert.deepEqual(followHubComponents(kept, endpoint, listed)?.added, [
+    'Hub-bed-manager',
+  ]);
+  assert.deepEqual(Object.keys(hubComponentEntries(kept)), ['Hub-bed-manager']);
+  // He removed the Hub while the listing was on its way: its components went with it and do not come back
+  removeHub(kept);
+  assert.deepEqual(Object.keys(kept.mcpServers), ['mine']);
+  assert.equal(followHubComponents(kept, endpoint, listed), undefined);
+  assert.deepEqual(Object.keys(kept.mcpServers), ['mine']);
+  // He connected another Hub meanwhile: the first one's listing is not brought into it
+  const moved = connected();
+  moved.mcpServers = {
+    ...moved.mcpServers,
+    [HUB_SERVER]: { type: 'http', url: 'http://192.0.2.20:7420/mcp' },
+  };
+  assert.equal(followHubComponents(moved, endpoint, listed), undefined);
+  assert.deepEqual(Object.keys(hubComponentEntries(moved)), []);
 });

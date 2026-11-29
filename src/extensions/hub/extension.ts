@@ -7,6 +7,7 @@ import {
   hubComponentsAt,
   hubEntryFor,
   loginToHub,
+  followHubComponents,
   syncHubComponents,
   type HubComponent,
   type HubComponents,
@@ -67,7 +68,8 @@ async function followListedComponents(api: ExtensionAPI): Promise<void> {
         );
         if (!read) return;
         await api.changeMcpServers((settings) => {
-          syncHubComponents(settings, endpoint, read.components);
+          // The Hub may have been removed while its listing was read: its components go with it
+          followHubComponents(settings, endpoint, read.components);
         });
       } catch {
         // Not answering, or a turn is running: nothing was changed
