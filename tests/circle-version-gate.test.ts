@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import {
@@ -267,8 +266,8 @@ test('AgentRuntime detects min_circle_version on /hub discovery and engines.circ
 });
 
 test('SessionApp auto triggers upgrade directly while manual and accept-edits ask confirmation once', async (t) => {
-  const root = mkdtempSync(join(tmpdir(), 'circle-session-ver-'));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  // The folder goes after the sessions in it are closed: Windows does not remove a folder that holds an open database
+  const root = scratch(t, 'circle-session-ver-');
 
   const setupApp = async (mode: 'auto' | 'manual' | 'accept-edits') => {
     const sub = join(root, mode);
@@ -303,7 +302,7 @@ test('SessionApp auto triggers upgrade directly while manual and accept-edits as
       model: new ScriptedModel([]),
       clientVersion: '1.18.1',
     });
-    t.after(() => app.close());
+    cleanup(t, () => app.close());
     return { app, upgrades };
   };
 
