@@ -15,7 +15,12 @@ import type {
   ToolContext,
   ToolModelCall,
 } from './types.js';
-import { emptyUsage, addUsage, sortTools, UNSIGNED_GEMINI_CALL } from './types.js';
+import {
+  emptyUsage,
+  addUsage,
+  sortTools,
+  UNSIGNED_GEMINI_CALL,
+} from './types.js';
 import { EventBus } from './events.js';
 import { ApprovalPolicy, wildcard, type ApprovalMode } from './approvals.js';
 import { CheckpointStore, type Session } from './checkpoint_store.js';
