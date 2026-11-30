@@ -880,7 +880,7 @@ export class LiveRuntime implements RuntimePort {
       if (item.title !== previous.title)
         add('rename-session', { id: item.id, title: item.title }, item.id);
       if (item.model !== previous.model)
-        add('set-model', { modelId: item.model }, item.id);
+        add('set-model', { modelId: item.model, listed: true }, item.id);
       if (item.effort !== previous.effort)
         add('set-effort', { effort: item.effort }, item.id);
       if (item.readOnly !== previous.readOnly)
@@ -1071,7 +1071,7 @@ export class LiveRuntime implements RuntimePort {
       display: commandInput ? text : folded.display,
       ...(commandInput ? { prepareOnly: true } : {}),
       ...(folded.attachments.length ? { attachments: folded.attachments } : {}),
-      ...(input.model ? { modelId: input.model } : {}),
+      ...(input.model ? { modelId: input.model, listed: true } : {}),
       ...(input.effort ? { effort: input.effort } : {}),
       ...(input.mode ? { mode: input.mode } : {}),
     })) as { sessionId: string };
@@ -1487,7 +1487,7 @@ export class LiveRuntime implements RuntimePort {
       return {};
     }
     if (name === 'models' && args) {
-      await native('set-model', { modelId: args });
+      await native('set-model', { modelId: args, listed: false });
       return {};
     }
     if (name === 'themes' && args) {

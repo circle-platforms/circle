@@ -4004,13 +4004,18 @@ export class SessionApp {
   private scopedModels(): string[] {
     const runtime = this.runtime!;
     this.runScopeOnly ??= Boolean(runtime.runOptions.models.length);
-    return modelScope(
-      this.knownModels ?? [],
+    const known = this.knownModels ?? [];
+    const scope = modelScope(
+      known,
       this.runScopeOnly
         ? runtime.runOptions.models
         : this.settings.enabled_models,
       runtime.harness.model.model,
     );
+    if (this.runScopeOnly || !known.length) return scope;
+    const available = new Set([runtime.harness.model.model, ...known]);
+    const enabled = scope.filter((id) => available.has(id));
+    return enabled.length ? enabled : [...available];
   }
   private modelsEndpoint(runtime: AgentRuntime): string {
     const auth = runtime.options.settings.auth;
@@ -4018,14 +4023,19 @@ export class SessionApp {
   }
   private async loadModels(runtime = this.runtime!): Promise<ConnectionModels> {
     const settings = runtime.options.settings;
+    const endpoint = this.modelsEndpoint(runtime);
     const result = await availableModels(
       settings.auth,
       await connectionKey(settings, this.home),
+      undefined,
+      runtime.catalog,
     );
+    if (endpoint !== this.modelsEndpoint(runtime))
+      throw Error('connection changed during model discovery');
     this.knownModels = result.models;
     this.knownModelsStatus = result.status;
     this.knownModelsDetail = result.detail;
-    this.knownModelsEndpoint = this.modelsEndpoint(runtime);
+    this.knownModelsEndpoint = endpoint;
     return {
       ...result,
       models:
@@ -4210,8 +4220,8 @@ export class SessionApp {
       if (args.trim()) {
         const model = args.trim();
         let extra = '';
+        const endpoint = this.modelsEndpoint(runtime);
         try {
-          const endpoint = this.modelsEndpoint(runtime);
           // alt+m calls this with an id from the list just loaded. Ask the
           // endpoint again only when that list is missing.
           if (!this.knownModels || this.knownModelsEndpoint !== endpoint)
@@ -4228,7 +4238,8 @@ export class SessionApp {
         } catch {
           extra = '';
         }
-        choose(model, extra);
+        if (!runtime.isClosing && endpoint === this.modelsEndpoint(runtime))
+          choose(model, extra);
       } else {
         const found = await this.loadModels(runtime);
         const models = found.models;

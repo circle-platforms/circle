@@ -4893,7 +4893,10 @@ export class AgentRuntime {
   setModel(model: string): void {
     if (this.busy) throw new Error('a turn is running');
     if (!model.trim()) throw new Error('model ID is required');
-    const effort = this.thinkingLevel;
+    const effort =
+      this.baseModel instanceof GatewayModel
+        ? this.baseModel.effort
+        : this.thinkingLevel;
     const nextModel = this.gatewayModel(this.options.settings, model);
     nextModel.effort = effort;
     this.baseModel = nextModel;
@@ -4913,8 +4916,15 @@ export class AgentRuntime {
             throw new Error('connect an API URL, key and model first');
           },
         };
-    if (nextModel instanceof GatewayModel)
-      nextModel.effort = this.thinkingLevel;
+    // A user-selected depth survives a reconnect. An implicit default belongs to its protocol.
+    if (
+      nextModel instanceof GatewayModel &&
+      this.options.settings.default_thinking
+    )
+      nextModel.effort =
+        this.baseModel instanceof GatewayModel
+          ? this.baseModel.effort
+          : this.options.settings.default_thinking;
     this.options.settings = nextSettings;
     this.options.modelOverride = undefined;
     this.options.model = ready ? undefined : nextModel;
@@ -4988,9 +4998,14 @@ export class AgentRuntime {
       return gateway;
     });
   }
+  get thinkingLevels(): readonly string[] {
+    return this.baseModel instanceof GatewayModel
+      ? (this.baseModel.modelFacts.effortLevels ?? EFFORT_LEVELS)
+      : EFFORT_LEVELS;
+  }
   get thinkingLevel(): string {
     return this.baseModel instanceof GatewayModel
-      ? this.baseModel.effort
+      ? this.baseModel.effectiveEffort
       : this.options.settings.default_thinking;
   }
   setThinkingLevel(level: string): void {

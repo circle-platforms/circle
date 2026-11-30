@@ -42,7 +42,7 @@ import { CertificateTrustPrompt } from '../components/HubSignIn';
 import {
   COMMAND_UI,
   currentSession,
-  EFFORTS,
+  modelEfforts,
   MODES,
   sessionMode,
   sessionTitle,
@@ -242,14 +242,18 @@ export function ModelsPage({ onDialog }: { onDialog: Props['onDialog'] }) {
   const models = snapshot.models.filter((model) =>
     (model.id + ' ' + model.provider).includes(query),
   );
-  const choose = (id: string) =>
+  const choose = (id: string, listed = true) =>
     perform(async () => {
       if (session.state === 'waiting')
         throw Error(
           t('pause the current conversation before switching models'),
         );
       if (runtime.mode === 'live') {
-        await runtime.request('set-model', { modelId: id, saveDefault });
+        await runtime.request('set-model', {
+          modelId: id,
+          saveDefault,
+          listed,
+        });
         notify(t('model selected'));
         return;
       }
@@ -322,9 +326,12 @@ export function ModelsPage({ onDialog }: { onDialog: Props['onDialog'] }) {
         <Choice
           label={t('thinking depth')}
           value={snapshot.settings.defaultEffort}
-          options={(['default', ...EFFORTS] as Effort[]).map(
-            (value) => [value, EFFORT_TEXT[value].label()] as const,
-          )}
+          options={(
+            [
+              'default',
+              ...modelEfforts(snapshot.models, snapshot.settings.defaultModel),
+            ] as Effort[]
+          ).map((value) => [value, EFFORT_TEXT[value].label()] as const)}
           onChange={(value) =>
             perform(() =>
               runtime.change((state) => {
@@ -405,8 +412,8 @@ export function ModelsPage({ onDialog }: { onDialog: Props['onDialog'] }) {
               </Button>
             </div>
           ))}
-          {!models.length && query.trim() && (
-            <Button onClick={() => choose(query.trim())}>
+          {!snapshot.modelsListed && !models.length && query.trim() && (
+            <Button onClick={() => choose(query.trim(), false)}>
               {t('use “{model}”', { model: query.trim() })}
             </Button>
           )}
@@ -420,7 +427,7 @@ export function ModelsPage({ onDialog }: { onDialog: Props['onDialog'] }) {
           )}
         </p>
         <div className="effort-options">
-          {EFFORTS.map((effort) => (
+          {modelEfforts(snapshot.models, session.model).map((effort) => (
             <button
               key={effort}
               className={session.effort === effort ? 'active' : ''}

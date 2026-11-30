@@ -38,6 +38,12 @@ export const EFFORTS: Effort[] = [
   'xhigh',
   'max',
 ];
+export function modelEfforts(
+  models: WorkbenchSnapshot['models'],
+  id: string,
+): Effort[] {
+  return models.find((model) => model.id === id)?.effortLevels ?? EFFORTS;
+}
 export const MODES: SessionMode[] = ['manual', 'accept-edits', 'plan', 'auto'];
 /** The session's approval mode; older snapshots only had the plan and auto flags. */
 export const sessionMode = (session: Session): SessionMode =>

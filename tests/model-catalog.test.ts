@@ -16,6 +16,7 @@ import {
   validCatalog,
   windowOverrides,
   CATALOG_SCHEMA,
+  CATALOG_URL,
   FALLBACK_WINDOW,
 } from '../src/model_catalog.js';
 import {
@@ -24,6 +25,7 @@ import {
   saveCredentials,
 } from '../src/settings.js';
 import { GatewayModel } from '../src/model.js';
+import { ROUTES_URL, slimRoutes } from '../src/catalog_routes.js';
 import { modelProfile, fitEffort } from '../src/model_profiles.js';
 import {
   priceCall,
@@ -412,12 +414,12 @@ test('offline snapshots work without network; an invalid fresh cache does not su
 });
 test('refresh is single-flight, writes a private atomic cache, honors freshness, and preserves data on failures', async (t) => {
   const root = scratch(t);
-  let calls = 0;
+  const calls: string[] = [];
   const catalog = new ModelCatalog(root, {
     data: slimCatalog(RAW),
     env: {},
-    request: async () => {
-      calls++;
+    request: async (url) => {
+      calls.push(String(url));
       await delay(10);
       return Response.json(RAW);
     },
@@ -426,7 +428,7 @@ test('refresh is single-flight, writes a private atomic cache, honors freshness,
   const b = catalog.refresh();
   assert.equal(a, b);
   assert.equal(await a, true);
-  assert.equal(calls, 1);
+  assert.deepEqual(calls, [CATALOG_URL, ROUTES_URL]);
   assert.equal(catalog.refreshIfStale(), undefined);
   const bytes = readFileSync(catalog.cachePath);
   const failed = new ModelCatalog(root, {
@@ -440,7 +442,7 @@ test('refresh is single-flight, writes a private atomic cache, honors freshness,
   const stale = new Date(Date.now() - 90_000_000);
   utimesSync(catalog.cachePath, stale, stale);
   assert.equal(await catalog.refreshIfStale(), true);
-  assert.equal(calls, 2);
+  assert.deepEqual(calls, [CATALOG_URL, ROUTES_URL, CATALOG_URL, ROUTES_URL]);
   const disabled = new ModelCatalog(root, {
     env: { CIRCLE_NO_MODELS_REFRESH: '1' },
   });
@@ -824,4 +826,129 @@ test('native subagent usage and price receipts remain part of the owning convers
   cleanup(t, () => resumed.close());
   assert.deepEqual(resumed.stats().usage, stats.usage);
   assert.deepEqual(resumed.stats().costs, stats.costs);
+});
+
+test('reasoning controls follow exact endpoint, protocol and model through a catalog refresh', async (t) => {
+  const home = scratch(t);
+  const route = (path: string, values: string[], toggle = false) => ({
+    api: 'https://models.example' + path,
+    npm: '@ai-sdk/openai-compatible',
+    models: {
+      model: {
+        reasoning: true,
+        reasoning_options: [
+          { type: 'effort', values },
+          ...(toggle ? [{ type: 'toggle' }] : []),
+        ],
+      },
+    },
+  });
+  const raw = {
+    standard: route('/v1', ['low', 'high']),
+    plan: route('/plan/v1', ['medium', 'max'], true),
+  };
+  const catalog = new ModelCatalog(home, {
+    data: slimCatalog(raw),
+    request: async () =>
+      Response.json({ ...raw, standard: route('/v1', ['high', 'max']) }),
+  });
+  const general = settings(raw.standard.api);
+  general.auth.protocol = 'openai';
+  const plan = {
+    ...general,
+    auth: { ...general.auth, base_url: raw.plan.api },
+  };
+  assert.deepEqual(catalog.facts('model', general).effortLevels, [
+    'low',
+    'high',
+  ]);
+  assert.equal(catalog.facts('model', general).canDisableThinking, false);
+  assert.deepEqual(catalog.facts('model', plan).effortLevels, [
+    'medium',
+    'max',
+  ]);
+  assert.equal(catalog.facts('model', plan).canDisableThinking, true);
+  for (const changed of [
+    { protocol: 'responses' },
+    { base_url: raw.standard.api + '/other' },
+    { base_url: 'https://models.example:444/v1' },
+  ]) {
+    assert.equal(
+      catalog.facts('model', {
+        ...general,
+        auth: { ...general.auth, ...changed },
+      }).effortLevels,
+      undefined,
+    );
+  }
+  assert.equal(catalog.facts('foreign/model', general).effortLevels, undefined);
+  assert.equal(await catalog.refresh(), true);
+  assert.deepEqual(catalog.facts('model', general).effortLevels, [
+    'high',
+    'max',
+  ]);
+});
+
+test('each published protocol lists its own chat models and reasoning controls', async (t) => {
+  const home = scratch(t);
+  const base = 'https://open.bigmodel.cn/api/coding/paas/v4';
+  const messages = 'https://open.bigmodel.cn/api/anthropic';
+  const chat = { 'chat-completions': { base_url: base } };
+  const model = {
+    type: 'chat',
+    modalities: { input: ['text'], output: ['text'] },
+    capabilities: {
+      reasoning: { supported: true, effort: ['low', 'high', 'max'] },
+    },
+  };
+  const routes = slimRoutes({
+    'zhipuai-coding-plan': {
+      models: {
+        shared: {
+          ...model,
+          api: {
+            ...chat,
+            messages: {
+              base_url: messages + '/v1',
+              capabilities: {
+                reasoning: { effort: ['medium', 'high'], toggle: true },
+              },
+            },
+          },
+        },
+        'chat-only': { ...model, api: chat },
+      },
+    },
+  });
+  const catalog = new ModelCatalog(home, {
+    data: { ...slimCatalog(RAW), routes },
+    request: async (url) =>
+      String(url) === ROUTES_URL
+        ? new Response('unavailable', { status: 503 })
+        : Response.json(RAW),
+  });
+  const state = () => {
+    assert.deepEqual(
+      catalog.facts('shared', settings(base, 'openai')).effortLevels,
+      ['low', 'high', 'max'],
+    );
+    const current = catalog.facts('shared', settings(messages, 'anthropic'));
+    assert.deepEqual(current.effortLevels, ['medium', 'high']);
+    assert.equal(current.canDisableThinking, true);
+    assert.equal(
+      catalog.facts('chat-only', settings(messages, 'anthropic')).effortLevels,
+      undefined,
+    );
+  };
+  state();
+  assert.equal(await catalog.refresh(), true);
+  state();
+  const { providerPreset } = await import('../src/providers.js');
+  assert.deepEqual(catalog.presetModels(providerPreset('zhipu-anthropic')), [
+    'shared',
+  ]);
+  assert.deepEqual(
+    catalog.presetModels(providerPreset('zhipu-coding-plan')).sort(),
+    ['chat-only', 'shared'],
+  );
 });

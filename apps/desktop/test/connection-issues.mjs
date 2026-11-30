@@ -22,11 +22,6 @@ await mkdir(output, { recursive: true });
 const dataDir = join(temp, 'data');
 const home = join(dataDir, 'runtime-home');
 await mkdir(join(home, 'cache'), { recursive: true });
-// A fresh synthetic catalog also prevents a background models.dev request.
-await writeFile(
-  join(home, 'cache', 'models-dev.json'),
-  JSON.stringify({ schema: 'circle.models-dev/v1', providers: {} }),
-);
 const selected = 'claude-page-21';
 const requests = [];
 const titleRequests = [];
@@ -125,6 +120,23 @@ const gateway = createServer(async (req, res) => {
 });
 await new Promise((done) => gateway.listen(0, '127.0.0.1', done));
 const base = `http://127.0.0.1:${gateway.address().port}`;
+const controls = {
+  effortLevels: ['low', 'high', 'max'],
+  canDisableThinking: false,
+};
+await writeFile(
+  join(home, 'cache', 'models-dev.json'),
+  JSON.stringify({
+    schema: 'circle.models-dev/v2',
+    providers: {
+      fixture: {
+        api: base + '/qwen/anthropic',
+        protocol: 'anthropic',
+        models: { 'qwen3.7-plus': controls, 'qwen3.8-flash': controls },
+      },
+    },
+  }),
+);
 const env = {
   ...process.env,
   CIRCLE_HOME: join(temp, 'circle-home'),
@@ -392,6 +404,39 @@ try {
     .getByRole('button', { name: 'refresh models', exact: true })
     .click();
   await page.getByText('models refreshed', { exact: true }).waitFor();
+  for (const theme of ['dark', 'light']) {
+    await command('save-settings', { settings: { theme } });
+    await page.waitForFunction(
+      (theme) => document.documentElement.dataset.theme === theme,
+      theme,
+    );
+    assert.equal(
+      await page.locator('.model-row').filter({ hasText: selected }).count(),
+      0,
+    );
+    assert.equal(
+      await page
+        .locator('.model-row')
+        .filter({ hasText: 'claude-page-20' })
+        .count(),
+      0,
+    );
+    const depths = await page
+      .locator('.effort-options button')
+      .allTextContents();
+    assert.deepEqual(
+      depths.map((label) => label.toLowerCase()),
+      ['low', 'high', 'maximum'],
+    );
+    await page.screenshot({
+      path: join(output, `new-connection-${theme}.png`),
+    });
+  }
+  const staleChoice = await command('set-model', {
+    modelId: selected,
+    listed: true,
+  });
+  assert.equal(staleChoice.ok, false);
   const presetRow = page
     .locator('.model-row')
     .filter({ hasText: 'qwen3.7-plus' });
@@ -406,6 +451,8 @@ try {
     (await state()).activeSessionId,
   );
   await page.getByRole('textbox', { name: 'message', exact: true }).waitFor();
+  const depth = await command('set-effort', { effort: 'medium' });
+  assert.equal(depth.ok, true);
   await send('use the switched Qwen preset');
   await page.getByText('native preset switched', { exact: true }).waitFor();
   assert.deepEqual(
@@ -414,6 +461,10 @@ try {
     'preset setup, refresh and switching never request a model list',
   );
   assert.equal(requests.at(-1).body.model, 'qwen3.7-plus');
+  assert.equal(requests.at(-1).body.output_config.effort, 'high');
+  checks.push(
+    'previous API models are absent, stale selection is refused, and the new model receives a supported effort',
+  );
   assert.equal(requests.at(-1).headers['x-api-key'], 'qwen-local-key');
   checks.push(
     'Qwen presets persist their provider, refresh without discovery and switch the next actual SDK request',

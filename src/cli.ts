@@ -477,7 +477,9 @@ async function listModels(search: string, home: string): Promise<number> {
       'Circle is not set up yet. Run `circle` in a terminal first.',
     );
   const key = await connectionKey(settings, home);
-  const found = key ? await availableModels(settings.auth, key) : undefined;
+  const found = key
+    ? await availableModels(settings.auth, key, undefined, home)
+    : undefined;
   const models = found?.models ?? [];
   if (!models.length)
     throw new Error(

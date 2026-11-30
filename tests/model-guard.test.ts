@@ -751,3 +751,170 @@ test('a rate limit that lifts after the last try fails at once with what the end
     'a limit within the patience is waited out',
   );
 });
+
+test('the selected endpoint determines the effort sent by normal and title calls', async (t) => {
+  const calls: unknown[] = [];
+  const base = await gateway(t, (_req, res, body) => {
+    calls.push(body.reasoning_effort);
+    if (!['low', 'high', 'max'].includes(String(body.reasoning_effort))) {
+      res.writeHead(400, { 'Content-Type': 'application/json' });
+      res.end(
+        JSON.stringify({
+          error: {
+            message:
+              '该模型始终思考，不支持关闭思考；请使用 low、high 或 max。',
+          },
+        }),
+      );
+      return;
+    }
+    res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+    chunk(res, { content: 'answer' }, 'stop');
+    res.end('data: [DONE]\n\n');
+  });
+  const home = scratch(t);
+  const settings = defaultSettings();
+  settings.auth.base_url = base;
+  settings.auth.model = 'glm-5.3';
+  settings.default_thinking = 'medium';
+  const { ModelCatalog, slimCatalog } = await import('../src/model_catalog.js');
+  const data = slimCatalog({
+    fixture: {
+      api: base,
+      npm: '@ai-sdk/openai-compatible',
+      models: {
+        'glm-5.3': {
+          limit: { context: 10000 },
+          reasoning: true,
+          reasoning_options: [
+            { type: 'effort', values: ['low', 'high', 'max'] },
+          ],
+        },
+      },
+    },
+  });
+  const catalog = new ModelCatalog(home, { data });
+  const client = new GatewayModel(
+    settings,
+    home,
+    undefined,
+    {},
+    catalog,
+    'fixture',
+  );
+  assert.equal((await client.complete(request())).message.content, 'answer');
+  await client.complete({ ...request(), effort: '' });
+  assert.deepEqual(calls, ['high', 'low']);
+});
+
+test('the Chinese resource package failure stops on the first 429', async (t) => {
+  let calls = 0;
+  const base = await gateway(t, (_req, res) => {
+    calls++;
+    res.writeHead(429, { 'Content-Type': 'application/json' });
+    res.end(
+      JSON.stringify({
+        error: { code: '1113', message: '余额不足或无可用资源包,请充值。' },
+      }),
+    );
+  });
+  await assert.rejects(
+    model(t, base, async () => {}).complete(request()),
+    /余额不足/,
+  );
+  assert.equal(calls, 1);
+});
+
+test('the same DeepSeek model sends different documented efforts on the native API and Bailian', async (t) => {
+  const home = scratch(t);
+  const calls: { url: string; effort: unknown }[] = [];
+  t.mock.method(
+    globalThis,
+    'fetch',
+    async (url: string | URL | Request, init: RequestInit) => {
+      calls.push({
+        url: String(url),
+        effort: JSON.parse(String(init.body)).reasoning_effort,
+      });
+      const event = JSON.stringify({
+        choices: [
+          { index: 0, delta: { content: 'answer' }, finish_reason: 'stop' },
+        ],
+      });
+      return new Response('data: ' + event + '\n\ndata: [DONE]\n\n', {
+        headers: { 'content-type': 'text/event-stream' },
+      });
+    },
+  );
+  for (const base of [
+    'https://api.deepseek.com',
+    'https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1',
+  ]) {
+    const settings = defaultSettings();
+    Object.assign(settings.auth, {
+      base_url: base,
+      model: 'deepseek-v4-pro',
+      protocol: 'openai',
+    });
+    settings.default_thinking = 'xhigh';
+    const client = new GatewayModel(
+      settings,
+      home,
+      undefined,
+      {},
+      undefined,
+      'fake',
+    );
+    assert.equal((await client.complete(request())).message.content, 'answer');
+  }
+  assert.deepEqual(calls, [
+    { url: 'https://api.deepseek.com/chat/completions', effort: 'high' },
+    {
+      url: 'https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1/chat/completions',
+      effort: 'max',
+    },
+  ]);
+});
+
+test('title requests send the off switch declared for the configured API', async (t) => {
+  const home = scratch(t);
+  const observed: unknown[] = [];
+  t.mock.method(
+    globalThis,
+    'fetch',
+    async (_url: unknown, init: RequestInit) => {
+      const { reasoning_effort, thinking } = JSON.parse(String(init.body));
+      observed.push([reasoning_effort, thinking]);
+      const event = JSON.stringify({
+        choices: [
+          { index: 0, delta: { content: 'title' }, finish_reason: 'stop' },
+        ],
+      });
+      return new Response('data: ' + event + '\n\ndata: [DONE]\n\n', {
+        headers: { 'Content-Type': 'text/event-stream' },
+      });
+    },
+  );
+  for (const [base_url, model] of [
+    ['https://api.openai.com/v1', 'gpt-5.4'],
+    ['https://api.deepseek.com', 'deepseek-v4-pro'],
+    ['https://open.bigmodel.cn/api/coding/paas/v4', 'glm-5.4'],
+  ]) {
+    const settings = defaultSettings();
+    Object.assign(settings.auth, { base_url, model, protocol: 'openai' });
+    const client = new GatewayModel(
+      settings,
+      home,
+      undefined,
+      {},
+      undefined,
+      'fixture',
+    );
+    await client.complete({ ...request(), effort: '' });
+  }
+  assert.deepEqual(observed, [
+    ['none', undefined],
+    [undefined, { type: 'disabled' }],
+    ['low', undefined],
+  ]);
+});

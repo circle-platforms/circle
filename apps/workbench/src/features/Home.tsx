@@ -22,7 +22,7 @@ import type {
   Session,
   SessionMode,
 } from '../model/types';
-import { currentSession, sessionMode } from '../model/state';
+import { currentSession, modelEfforts, sessionMode } from '../model/state';
 import {
   claimComposerFocus,
   composerFocusPending,
@@ -102,19 +102,26 @@ export function Home({
     setDismissed(false);
   }, [draft]);
   const [projectsOpen, setProjectsOpen] = useState(false);
-  const [model, setModelId] = useState(
+  const [chosenModel, setModelId] = useState(
     () =>
       remembered.current?.model ||
       active?.model ||
       snapshot.settings.defaultModel,
   );
-  const [effort, setEffort] = useState<Effort>(
+  const model = snapshot.models.some((item) => item.id === chosenModel)
+    ? chosenModel
+    : snapshot.models.some((item) => item.id === active?.model)
+      ? active!.model
+      : snapshot.settings.defaultModel;
+  const [chosenEffort, setEffort] = useState<Effort>(
     () =>
       remembered.current?.effort ||
       active?.effort ||
       snapshot.settings.defaultEffort ||
       'default',
   );
+  const levels = modelEfforts(snapshot.models, model);
+  const effort = levels.includes(chosenEffort) ? chosenEffort : 'default';
   const [mode, setMode] = useState<SessionMode>(
     () => remembered.current?.mode || (active ? sessionMode(active) : 'manual'),
   );
@@ -628,6 +635,7 @@ export function Home({
               />
             )}
             <EffortMenu
+              levels={levels}
               session={controls}
               onEffort={setEffort}
               side="bottom"

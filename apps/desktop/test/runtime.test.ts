@@ -8383,3 +8383,59 @@ test("closing the desktop's question about a project's .mcp.json decides nothing
     'pending',
   );
 });
+
+test('switching API paths keeps former session models out of the desktop picker', async (t) => {
+  const s = await setup(t, []);
+  const old = 'previous-api-only';
+  const fresh = 'current-api-only';
+  const server = createServer((req, res) => {
+    res.setHeader('Content-Type', 'application/json');
+    res.end(
+      JSON.stringify({
+        data: [{ id: req.url?.startsWith('/plan/') ? fresh : old }],
+      }),
+    );
+  });
+  await new Promise<void>((ready) => server.listen(0, '127.0.0.1', ready));
+  t.after(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+  const origin =
+    'http://127.0.0.1:' + (server.address() as { port: number }).port;
+  for (const [path, model] of [
+    ['/standard/v1', old],
+    ['/plan/v1', fresh],
+  ] as const) {
+    const endpoint = origin + path;
+    const probe = await s.call('probe-connection', {
+      endpoint,
+      apiKey: 'fixture',
+      provider: 'custom',
+    });
+    assert.equal(probe.ok, true, probe.error);
+    const saved = await s.call('configure', {
+      endpoint,
+      provider: 'custom',
+      protocol: 'openai',
+      model,
+      apiKey: 'fixture',
+    });
+    assert.equal(saved.ok, true, saved.error);
+    if (model === old) {
+      const store = new CheckpointStore(s.home);
+      try {
+        store.create(s.workspace, old);
+      } finally {
+        store.close();
+      }
+    }
+  }
+  assert.ok(s.controller.snapshot().sessions.some((s) => s.model === old));
+  assert.deepEqual(
+    s.controller.snapshot().models.map((m) => m.id),
+    [fresh],
+  );
+  const stale = await s.call('set-model', { modelId: old });
+  assert.equal(stale.ok, false);
+});

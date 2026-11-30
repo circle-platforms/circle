@@ -85,7 +85,7 @@ import {
 // What a Chat Completions tool row says when the tool returned no text. Strict
 // gateways such as DashScope reject a message whose content is empty.
 const EMPTY_TOOL_RESULT = '(no output)';
-import { EFFORT_LEVELS } from './effort.js';
+import { EFFORT_LEVELS, supportedEffort } from './effort.js';
 export { EFFORT_LEVELS };
 function completion(
   protocol: 'openai' | 'anthropic' | 'responses',
@@ -632,11 +632,28 @@ export class GatewayModel implements ChatModel {
       ),
     );
   }
+  get effectiveEffort(): string {
+    const facts = this.modelFacts;
+    return supportedEffort(
+      this.effort,
+      facts.effortLevels,
+      facts.connectionProvider,
+    );
+  }
   private effortFor(request: ModelRequest): string {
     const chosen = request.effort ?? this.effort;
-    if (chosen && !(EFFORT_LEVELS as readonly string[]).includes(chosen))
-      return this.effort;
-    return chosen;
+    const { effortLevels, canDisableThinking, connectionProvider, offEffort } =
+      this.modelFacts;
+    if (request.effort === '' && !this.anthropic && offEffort) return offEffort;
+    if (request.effort === '' && canDisableThinking === false)
+      return effortLevels?.[0] ?? '';
+    return supportedEffort(
+      chosen && !(EFFORT_LEVELS as readonly string[]).includes(chosen)
+        ? this.effort
+        : chosen,
+      effortLevels,
+      connectionProvider,
+    );
   }
   private sent(parameter: string): boolean {
     return this.sentParameters.getStore()?.has(parameter) ?? false;
@@ -824,6 +841,12 @@ export class GatewayModel implements ChatModel {
     if (effort)
       body.reasoning_effort =
         effort as ChatCompletionCreateParamsStreaming['reasoning_effort'];
+    else if (
+      request.effort === '' &&
+      this.modelFacts.connectionProvider === 'deepseek' &&
+      this.modelFacts.canDisableThinking
+    )
+      Object.assign(body, { thinking: { type: 'disabled' } });
     const output =
       request.maxTokens ??
       (request.enforceBudget ? this.outputBudget : undefined);
@@ -1613,9 +1636,12 @@ export class GatewayModel implements ChatModel {
       max_tokens: request.maxTokens ?? this.outputBudget ?? 32000,
     };
     const effort = this.effortFor(request);
-    if (request.effort === '') {
-      // Omitting `thinking` leaves glm-5.3 free to reason until max_tokens.
-      // `{type: 'disabled'}` is the switch it accepts.
+    if (
+      request.effort === '' &&
+      !effort &&
+      this.modelFacts.canDisableThinking !== false
+    ) {
+      // Messages uses an explicit switch for a side request that asks to skip reasoning.
       body.thinking = { type: 'disabled' };
     } else if (effort) {
       const profile = modelProfile('anthropic', this.model);

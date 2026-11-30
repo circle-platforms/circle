@@ -99,8 +99,10 @@ export function isQuotaFailureText(
     )
   )
     return true;
-  return [parsed.text, parsed.detail, ...extraMessages].some((value) =>
-    QUOTA_TEXT_PATTERN.test(value),
+  return [parsed.text, parsed.detail, ...extraMessages].some(
+    (value) =>
+      QUOTA_TEXT_PATTERN.test(value) ||
+      (status === 429 && value.includes('余额不足或无可用资源包')),
   );
 }
 

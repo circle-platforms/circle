@@ -218,6 +218,7 @@ export class SetupFlow {
   }
   /** Ask the endpoint for its models; it can take seconds (2.5 s per request). */
   async runProbe(): Promise<void> {
+    const { baseUrl, apiKey, providerId } = this;
     let found: ConnectionModels | undefined;
     try {
       found = await connectionModels(
@@ -225,11 +226,18 @@ export class SetupFlow {
         this.apiKey,
         this.providerId,
         this.probe,
+        this.home,
       );
     } catch {
       found = undefined; // a probe that breaks is a failed probe
     }
-    if (this.step === 'probing') this.applyProbe(found);
+    if (
+      this.step === 'probing' &&
+      this.baseUrl === baseUrl &&
+      this.apiKey === apiKey &&
+      this.providerId === providerId
+    )
+      this.applyProbe(found);
   }
   applyProbe(found?: ConnectionModels): void {
     found ??= {
