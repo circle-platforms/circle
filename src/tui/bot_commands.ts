@@ -15,6 +15,12 @@ function notice(host: CommandHost, text: string): void {
   host.notice(terminalText(text));
 }
 
+// A command that cannot reach the bot has failed, and the person has to read why and what to do: that is a line of the
+// conversation (a failure, as the interface's contract has it), not the footer's flash, which goes after a second or two.
+function failure(host: CommandHost, text: string): void {
+  host.fail(terminalText(text));
+}
+
 function formatHistoryLines(
   discover: BotDiscoverResponse,
   history: BotHistoryResponse,
@@ -91,7 +97,7 @@ export async function botCommand(
   try {
     port = remoteBotPort(host.home);
   } catch (error) {
-    host.flash(describeBotUnavailable(error));
+    failure(host, describeBotUnavailable(error));
     return;
   }
   const fetcher = tlsAwareFetch({ home: host.home });
@@ -241,6 +247,6 @@ export async function botCommand(
 
     host.flash('Usage: /bot [status|history|new|send <message>|stop]');
   } catch (error) {
-    host.flash(describeBotUnavailable(error));
+    failure(host, describeBotUnavailable(error));
   }
 }

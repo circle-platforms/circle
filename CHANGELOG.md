@@ -4,6 +4,9 @@ All notable changes to Circle are listed here, newest first. Circle generally fo
 
 ## Unreleased
 
+### Fixed
+- **`/bot` in the terminal keeps what it says when your bot cannot be reached.** No Hub connected, a sign-in the Hub did not take, a disabled bot and a Hub that did not answer were said in the footer and gone after a second or two. They are now a `✖` line of the conversation, as other failures are, and stay in it, with the next step where there is one. See [Slash commands](docs/slash-commands.md).
+
 ## 1.19.1 - 2026-11-30
 
 ### Fixed
