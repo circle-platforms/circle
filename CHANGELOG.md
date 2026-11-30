@@ -4,7 +4,12 @@ All notable changes to Circle are listed here, newest first. Circle generally fo
 
 ## Unreleased
 
+## 1.19.1 - 2026-11-30
+
 ### Fixed
+- **Changing API connections refreshes the model picker.** Models from old conversations stay in their history. The desktop rejects stale selections, and a late terminal discovery response cannot replace the new connection's list. Zhipu's standard API and Coding Plan have separate model lists.
+- **Thinking depth follows the model and the API protocol.** Circle offers the published levels for the active connection and adapts a saved choice for each request. Switching back restores the original preference. Title requests use the supported off setting or the lowest published depth for an always-thinking model. See [Models](docs/models.md#thinking-depth).
+- **A Chinese 429 reporting insufficient balance or no usable resource package now stops after the first request.** Temporary rate limits keep their usual retry policy.
 - **A tool call by a Gemini 3 model no longer ends the turn with a 400.** With the `Gemini` provider (Gemini's OpenAI-compatible route) the request after a tool call failed with `Function call is missing a thought_signature in functionCall parts`, and calls made in parallel were merged into one broken call. Circle now keeps what Gemini sends with a call (`extra_content`, where the thought signature is), saves it with the session and sends it back on that call, and only to the same API address, key and model. A stream that sends each call whole and without an index is read as separate calls. When Circle rewrites a call of a step (a refused knowledge or memory write), the step goes back without its signature, with the value Google documents for a call its API did not write. A step that has nothing to send back, or a relay that refuses `extra_content`, is sent once more. Not tried against a real Gemini endpoint. (#604)
 
 ## 1.19.0 - 2026-11-30
