@@ -166,6 +166,7 @@ import type { TerminalApproval } from '../terminal/protocol.js';
 import { loadSecrets } from '../secrets.js';
 import { KnowledgeService } from '../knowledge/service.js';
 import { knowledgeLamp, knowledgeSyncNotice } from './knowledge_view.js';
+import { signInEnded } from './sign_in_notice.js';
 import { PROTOCOLS } from '../protocols.js';
 import { JobWake, unsaidNotices, waitingSentence } from '../job_wake.js';
 import {
@@ -209,6 +210,8 @@ interface SessionView {
   failed?: boolean;
   hubReloginKey?: string;
   hubReloginRunning?: boolean;
+  /** The MCP servers that waited for the person to sign in at the last change of their status. */
+  signInWaiting?: Set<string>;
 }
 export class SessionApp {
   private view!: SessionView;
@@ -1419,6 +1422,8 @@ export class SessionApp {
     } finally {
       this.connecting = false;
     }
+    // Loading the integrations reports no change of status: take note of the servers that wait for a sign-in now
+    this.noticeSignIns(this.view);
     this.maybePromptHubRelogin(this.view);
     if (runtime.viewOnly)
       this.notice(
@@ -1533,6 +1538,7 @@ export class SessionApp {
       onMcpStatus: () =>
         this.inView(view, () => {
           this.requestRender();
+          this.noticeSignIns(view);
           this.maybePromptHubRelogin(view);
         }),
       onStoreBusy: () => {
@@ -1916,6 +1922,7 @@ export class SessionApp {
     }
     this.view = this.views.get(runtime)!;
     this.selectedView = this.view;
+    this.noticeSignIns(this.view);
     this.maybePromptHubRelogin(this.view);
     if (old && old !== runtime.session.id) this.previousSession = old;
     this.commandList = undefined;
@@ -2161,6 +2168,22 @@ export class SessionApp {
     } finally {
       view.secretReady = undefined;
     }
+  }
+  /**
+   * A sign-in in the browser, or by a code, ends while the person is on another page, long after the command that started
+   * it returned: the conversation says when it did, and how many tools the server offers then.
+   */
+  private noticeSignIns(view: SessionView): void {
+    const runtime = view.runtime;
+    if (this.ended || !runtime || runtime.isClosing) return;
+    const ended = signInEnded(
+      view.signInWaiting ?? new Set(),
+      runtime.mcp.status,
+    );
+    view.signInWaiting = ended.waiting;
+    for (const { text, failed } of ended.notices)
+      if (failed) this.fail(text);
+      else this.notice(text);
   }
   private maybePromptHubRelogin(view: SessionView): void {
     const runtime = view.runtime;

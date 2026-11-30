@@ -347,7 +347,8 @@ export async function serveRemoteBot(directory: string) {
             return answer(response, 200, { tested: true, version: VERSION });
           }
           // The Hub asks which members have a request queued or running, and renews the credential of each: no call of a
-          // member, so nothing of his is changed, and nothing is kept but the token
+          // member, so nothing of his is changed, and nothing is kept but the token. `since` dates the earliest request of
+          // each; a Hub that does not read it goes by `members`.
           if (frame.op.action === 'working') {
             if (frame.owner !== HUB_OWNER)
               throw new BotError(
@@ -355,7 +356,10 @@ export async function serveRemoteBot(directory: string) {
                 'invalid_request',
                 'only the Hub asks which members work',
               );
-            return answer(response, 200, { members: host.working() });
+            return answer(response, 200, {
+              members: host.working(),
+              since: host.workingSince(),
+            });
           }
           if (frame.op.action === 'renew')
             return answer(response, 200, {

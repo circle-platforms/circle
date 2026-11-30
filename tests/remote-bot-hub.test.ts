@@ -815,6 +815,217 @@ test('working names the members who have a request queued or running, and one a 
   });
 });
 
+// ---- since when a member has had a request queued or running -----------------------------------------------------------------
+
+// The clock of the host is the test's: it moves it a minute at a time, so that the instant each request is accepted at is exact
+const START = Date.UTC(2031, 0, 5, 8, 0, 0);
+const MINUTE = 60_000;
+const minute = (n: number) => new Date(START + n * MINUTE).toISOString();
+
+/** Waits for a state the host reaches by itself, in turns of the loop: with the clock stopped, nothing else can say when to give up. */
+async function settles(condition: () => boolean, what: string): Promise<void> {
+  const stop = process.hrtime.bigint() + 20_000_000_000n;
+  while (!condition()) {
+    if (process.hrtime.bigint() > stop)
+      throw new Error('timed out waiting for ' + what);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+  }
+}
+
+test('working says since when each member has had a request queued or running: the earliest of them as it was accepted, and nothing for a member who has none', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: START });
+  const holds = new Map<string, ReturnType<typeof gate>>();
+  const underWay: string[] = [];
+  const bot = new RemoteBot(
+    scratch(t, 'hub-since-'),
+    async (_h, _c, messages, signal) => {
+      const text = messages.at(-1)!.content;
+      underWay.push(text);
+      await holds.get(text)!.wait(signal);
+      signal.throwIfAborted();
+      return 'done: ' + text;
+    },
+    { maxConcurrentRuns: 1 },
+  );
+  cleanup(t, async () => {
+    for (const hold of holds.values()) hold.open();
+    await bot.close();
+    t.mock.timers.reset();
+  });
+  const run = runner(bot);
+  const aliceA = discover(run, 'alice').current;
+  const aliceB = run('alice', {
+    action: 'new',
+    request: randomUUID(),
+  }).conversation;
+  const bobA = discover(run, 'bob').current;
+  discover(run, 'carol');
+  const send = (owner: string, conversation: string, text: string) => {
+    holds.set(text, gate());
+    return run(owner, {
+      action: 'send',
+      conversation,
+      request: randomUUID(),
+      text,
+    });
+  };
+  const messageAt = (text: string) =>
+    (
+      bot.db
+        .prepare("SELECT at FROM event WHERE role='user' AND text=?")
+        .get(text) as { at: string }
+    ).at;
+
+  assert.deepEqual(
+    bot.workingSince(),
+    {},
+    'with no request the answer is empty',
+  );
+
+  // Minute 0: the first request of alice runs. Minute 5: the limit is one, so bob's waits in the queue. Minute 10: a second of
+  // alice's, in another conversation, waits too: she has one that runs and one that queues, and hers is the earlier
+  send('alice', aliceA, 'alice one');
+  assert.deepEqual(bot.workingSince(), { alice: minute(0) });
+  t.mock.timers.tick(5 * MINUTE);
+  assert.equal(send('bob', bobA, 'bob one').queued, true);
+  assert.deepEqual(bot.workingSince(), { alice: minute(0), bob: minute(5) });
+  t.mock.timers.tick(5 * MINUTE);
+  assert.equal(send('alice', aliceB, 'alice two').queued, true);
+  assert.deepEqual(
+    bot.workingSince(),
+    { alice: minute(0), bob: minute(5) },
+    "the one that runs is the earlier of alice's two",
+  );
+  assert.deepEqual(
+    bot.working(),
+    ['alice', 'bob'],
+    'carol has no request: she is named in neither',
+  );
+
+  // Minute 15: the first ends. The request that waited longest starts, and it is dated by when bob sent it, not by when it
+  // started: alice's own is the one that waits now
+  t.mock.timers.tick(5 * MINUTE);
+  await settles(() => underWay.includes('alice one'), 'the first request');
+  holds.get('alice one')!.open();
+  await settles(() => underWay.includes('bob one'), 'the request that waited');
+  assert.equal(
+    messageAt('bob one'),
+    minute(15),
+    'its message is written when it starts',
+  );
+  assert.deepEqual(bot.workingSince(), {
+    alice: minute(10),
+    bob: minute(5),
+  });
+
+  // Minute 20: bob's ends and alice's second starts: nobody but alice has one
+  t.mock.timers.tick(5 * MINUTE);
+  holds.get('bob one')!.open();
+  await settles(() => underWay.includes('alice two'), 'the second of alice');
+  assert.equal(messageAt('alice two'), minute(20));
+  assert.deepEqual(bot.workingSince(), { alice: minute(10) });
+
+  // Minute 25: the last ends, and nobody is named
+  t.mock.timers.tick(5 * MINUTE);
+  holds.get('alice two')!.open();
+  await settles(() => bot.working().length === 0, 'the last request to end');
+  assert.deepEqual(bot.workingSince(), {});
+});
+
+test('a request a restart cut off is dated by when it was accepted, once it runs again or waits for a place, and not before a call of its member brings it back', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: START });
+  const home = scratch(t, 'hub-since-restart-');
+  const stuck = gate();
+  cleanup(t, () => stuck.open());
+  const first = new RemoteBot(
+    home,
+    async (_h, _c, _m, signal) => {
+      await stuck.wait(signal);
+      signal.throwIfAborted();
+      return 'unreachable';
+    },
+    { maxConcurrentRuns: 1 },
+  );
+  const run1 = runner(first);
+  const conversations: Record<string, string> = {};
+  for (const owner of ['alice', 'bob', 'carol'])
+    conversations[owner] = discover(run1, owner).current;
+  // Alice's request runs from minute 0; bob's, at minute 1, and carol's, at minute 2, wait behind it in the queue
+  for (const owner of ['alice', 'bob', 'carol']) {
+    run1(owner, {
+      action: 'send',
+      conversation: conversations[owner],
+      request: randomUUID(),
+      text: 'compile for ' + owner,
+    });
+    t.mock.timers.tick(MINUTE);
+  }
+  assert.deepEqual(first.workingSince(), {
+    alice: minute(0),
+    bob: minute(1),
+    carol: minute(2),
+  });
+  await first.close();
+
+  // The host is down until minute 13 and starts again under a limit of one run
+  t.mock.timers.tick(10 * MINUTE);
+  const release = gate();
+  cleanup(t, () => release.open());
+  const second = new RemoteBot(
+    home,
+    async (_h, _c, _m, signal) => {
+      await release.wait(signal);
+      return 'done';
+    },
+    { maxConcurrentRuns: 1, workspaceRuntime: true },
+  );
+  cleanup(t, async () => {
+    await second.close();
+    t.mock.timers.reset();
+  });
+  second.configure(config, 1, true);
+  assert.deepEqual(
+    second.workingSince(),
+    {},
+    'what it cut off waits for a call of each member, and none is named before',
+  );
+  const hub = { url: 'http://127.0.0.1:1/mcp', token: 'cbd_member' };
+  second.noteContext('alice', { hub });
+  assert.deepEqual(
+    second.workingSince(),
+    { alice: minute(0) },
+    'alice runs again, dated by her message',
+  );
+  second.noteContext('bob', { hub });
+  second.noteContext('carol', { hub });
+  assert.deepEqual(
+    second.workingSince(),
+    { alice: minute(0), bob: minute(1), carol: minute(2) },
+    'bob and carol wait for a place, as they waited in the queue: the restart is not the time they were accepted',
+  );
+  // A message that comes now waits behind them, and is dated by the minute it came
+  const run2 = runner(second);
+  const dave = discover(run2, 'dave').current;
+  assert.equal(
+    run2('dave', {
+      action: 'send',
+      conversation: dave,
+      request: randomUUID(),
+      text: 'compile for dave',
+    }).queued,
+    true,
+  );
+  assert.deepEqual(second.workingSince(), {
+    alice: minute(0),
+    bob: minute(1),
+    carol: minute(2),
+    dave: minute(13),
+  });
+  release.open();
+  await settles(() => second.working().length === 0, 'the requests to end');
+  assert.deepEqual(second.workingSince(), {});
+});
+
 test('a renewal takes the place of the credential he brought, for the address it came with, while a request of his is queued or running', async (t) => {
   const midway = gate();
   cleanup(t, () => midway.open());
