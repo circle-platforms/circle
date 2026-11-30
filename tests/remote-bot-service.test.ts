@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { request } from 'node:http';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { DatabaseSync } from 'node:sqlite';
 import {
   encodeMemberSecretKey,
   newMemberSecretKey,
@@ -292,7 +293,7 @@ test('a renewal brings the token and nothing else: the address is what his last 
 });
 
 test(
-  'over its socket the host says who has a request to the Hub alone, and takes a renewal only as a token for a member who has one',
+  'over its socket the host says who has a request, and since when, to the Hub alone, and takes a renewal only as a token for a member who has one',
   { skip: process.platform === 'win32' },
   async (t) => {
     const dir = scratch(t, 'rb-svc-');
@@ -327,14 +328,47 @@ test(
           req.end(payload);
         },
       );
-    // Nobody has a request: the Hub is told so, and a member's frame is not the Hub's to ask with
+    // Nobody has a request: the Hub is told so, with no one to say since when, and a member's frame is not the Hub's to ask with
     assert.deepEqual(await call({ owner: '_hub', op: { action: 'working' } }), {
       status: 200,
-      body: { members: [] },
+      body: { members: [], since: {} },
     });
     const refused = await call({ owner: 'member', op: { action: 'working' } });
     assert.equal(refused.status, 400);
     assert.equal(refused.body.code, 'invalid_request');
+    // Another member has two requests waiting in the queue, accepted at two instants: the Hub is told he has them, and since
+    // the earlier. One more has a request with no time that can be read: he is named, with nothing said of since when. The
+    // member with none is still not named. The queue is the host's own file, which a second connection fills
+    const queue = new DatabaseSync(join(dir, 'chat.sqlite'));
+    try {
+      const bot = queue.prepare(
+        'INSERT INTO bot(owner,id,current) VALUES(?,?,?)',
+      );
+      const conversation = queue.prepare(
+        'INSERT INTO conversation(id,owner,request) VALUES(?,?,?)',
+      );
+      const wait = queue.prepare(
+        'INSERT INTO queued(conversation,request,body,at) VALUES(?,?,?,?)',
+      );
+      const body = JSON.stringify({ text: 'compile', files: [] });
+      bot.run('waiting', 'bot-waiting', 'conversation-1');
+      conversation.run('conversation-1', 'waiting', 'first');
+      conversation.run('conversation-2', 'waiting', 'second');
+      wait.run('conversation-1', 'later', body, '2031-01-05T08:10:00.000Z');
+      wait.run('conversation-2', 'earlier', body, '2031-01-05T08:05:00.000Z');
+      bot.run('undated', 'bot-undated', 'conversation-3');
+      conversation.run('conversation-3', 'undated', 'third');
+      wait.run('conversation-3', 'unread', body, 'not a time');
+    } finally {
+      queue.close();
+    }
+    assert.deepEqual(await call({ owner: '_hub', op: { action: 'working' } }), {
+      status: 200,
+      body: {
+        members: ['undated', 'waiting'],
+        since: { waiting: '2031-01-05T08:05:00.000Z' },
+      },
+    });
     // A renewal for a member with no request is not taken
     const token = { token: 'cbd_renewed' };
     assert.deepEqual(

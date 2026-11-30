@@ -68,6 +68,16 @@ interface PromptQuestion {
   text: string;
 }
 
+/** A request that is queued or running: whose it is, and what tells when it was accepted. */
+interface LiveRequest {
+  owner: string;
+  conversation: string;
+  /** Not named for a request a restart cut off that waits for a place: it is the latest one of its conversation. */
+  request?: string;
+  /** When it joined the queue, for a request that waited there; otherwise its message tells. */
+  acceptedAt?: string;
+}
+
 export type BotCompleteFn = (
   home: string,
   config: RemoteModel,
@@ -596,6 +606,8 @@ export class RemoteBot {
     {
       owner: string;
       request: string;
+      /** When the request was accepted, if it waited in the queue: its message is written only when it starts, which is later. */
+      acceptedAt?: string;
       abort: AbortController;
       draft: string;
       activeStep: string | null;
@@ -1457,21 +1469,92 @@ export class RemoteBot {
   }
 
   /**
-   * The members who have a request queued or running now: the Hub asks for them to renew the credential of each while his
-   * request lasts. A request a restart cut off, which waits for a call of the member, is none of them: it has no credential
-   * yet, and his next call brings one.
+   * The requests queued or running now. A request a restart cut off, which waits for a call of the member, is none of them:
+   * it has no credential yet, and his next call brings one.
    */
-  working(): string[] {
-    const owners = new Set<string>();
-    for (const job of this.active.values()) owners.add(job.owner);
-    for (const item of this.resumeWaiting) owners.add(item.owner);
+  private liveRequests(): LiveRequest[] {
+    const found: LiveRequest[] = [];
+    for (const [conversation, job] of this.active)
+      found.push({
+        owner: job.owner,
+        conversation,
+        request: job.request,
+        acceptedAt: job.acceptedAt,
+      });
+    for (const item of this.resumeWaiting)
+      found.push({ owner: item.owner, conversation: item.conversation });
     const waiting = this.db
       .prepare(
-        'SELECT DISTINCT c.owner AS owner FROM queued q JOIN conversation c ON c.id=q.conversation',
+        'SELECT c.owner AS owner, q.conversation AS conversation, q.request AS request, q.at AS at FROM queued q JOIN conversation c ON c.id=q.conversation',
       )
-      .all() as Array<{ owner: string }>;
-    for (const row of waiting) owners.add(row.owner);
-    return [...owners].sort();
+      .all() as Array<{
+      owner: string;
+      conversation: string;
+      request: string;
+      at: string;
+    }>;
+    for (const row of waiting)
+      found.push({
+        owner: row.owner,
+        conversation: row.conversation,
+        request: row.request,
+        acceptedAt: row.at,
+      });
+    return found;
+  }
+
+  /**
+   * The members who have a request queued or running now: the Hub asks for them to renew the credential of each while his
+   * request lasts.
+   */
+  working(): string[] {
+    return [...new Set(this.liveRequests().map((live) => live.owner))].sort();
+  }
+
+  /**
+   * Since when each member that `working()` names has had a request queued or running, for the Hub to say so: the UTC
+   * instant, ending in Z, at which the earliest of them was accepted. A request is accepted when the host takes its message
+   * up, or when it joins the queue if it has to wait for a place: its message is written later, when it starts. A member
+   * with no such request is absent, and so is one whose requests carry no time that can be read. How long a request waited
+   * in the queue is kept in memory only: one that waited and runs on through a restart of the host is dated by its message
+   * from then on, which is when it started.
+   */
+  workingSince(): Record<string, string> {
+    const earliest = new Map<string, number>();
+    for (const live of this.liveRequests()) {
+      const accepted =
+        live.acceptedAt ?? this.messageTime(live.conversation, live.request);
+      const ms = accepted === undefined ? Number.NaN : Date.parse(accepted);
+      const kept = earliest.get(live.owner);
+      if (!Number.isNaN(ms) && (kept === undefined || ms < kept))
+        earliest.set(live.owner, ms);
+    }
+    return Object.fromEntries(
+      [...earliest.keys()]
+        .sort()
+        .map((owner) => [owner, new Date(earliest.get(owner)!).toISOString()]),
+    );
+  }
+
+  /** The time the message of a request was written, which is when the host took it up; of the latest one of the conversation when none is named. */
+  private messageTime(
+    conversation: string,
+    request?: string,
+  ): string | undefined {
+    const row = (
+      request === undefined
+        ? this.db
+            .prepare(
+              "SELECT at FROM event WHERE conversation=? AND role='user' ORDER BY cursor DESC LIMIT 1",
+            )
+            .get(conversation)
+        : this.db
+            .prepare(
+              "SELECT at FROM event WHERE conversation=? AND request=? AND role='user'",
+            )
+            .get(conversation, request)
+    ) as { at: string } | undefined;
+    return row?.at;
   }
 
   /**
@@ -2197,6 +2280,8 @@ export class RemoteBot {
     route?: ChatRoute;
     /** The request was cut off by a restart and goes on: the model is told what it had done before. */
     resumed?: boolean;
+    /** When it joined the queue, for a request that waited there. */
+    acceptedAt?: string;
   }) {
     const {
       owner,
@@ -2207,10 +2292,12 @@ export class RemoteBot {
       currentFiles,
       route,
       resumed,
+      acceptedAt,
     } = params;
     const running: {
       owner: string;
       request: string;
+      acceptedAt?: string;
       abort: AbortController;
       draft: string;
       activeStep: string | null;
@@ -2227,6 +2314,7 @@ export class RemoteBot {
     } = {
       owner,
       request,
+      acceptedAt,
       abort: new AbortController(),
       draft: '',
       activeStep: null,
@@ -2973,9 +3061,11 @@ export class RemoteBot {
       throw new BotError(409, 'invalid_request', 'question already closed');
     const queuedBody = JSON.stringify({ text: op.text, files: op.files ?? [] });
     const queued = this.db
-      .prepare('SELECT seq,body FROM queued WHERE conversation=? AND request=?')
+      .prepare(
+        'SELECT seq,body,at FROM queued WHERE conversation=? AND request=?',
+      )
       .get(conversation, op.request) as
-      { seq: number; body: string } | undefined;
+      { seq: number; body: string; at: string } | undefined;
     if (queued && !promoted) {
       if (queued.body !== queuedBody)
         throw new BotError(
@@ -3111,6 +3201,7 @@ export class RemoteBot {
       historyAttachments,
       currentFiles: op.files ?? [],
       route,
+      acceptedAt: promoted ? queued?.at : undefined,
     });
   }
 
