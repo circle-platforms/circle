@@ -286,6 +286,7 @@ export async function saveRemoteFile(
     if (hash.digest('hex') !== descriptor.sha256 || size !== descriptor.size)
       throw new Error('file digest mismatch');
     port.assertActive();
+    await handle.close();
     await rename(temp, path);
   } catch (error) {
     sanitizeFileSystemError(error, 'save');

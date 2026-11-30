@@ -291,4 +291,18 @@ export const model: Record<string, string> = {
   'Hand a device console to the user': '把设备控制台交给使用者',
   'Give the person a console to type on; the model waits until they give it back and then sees the screen as they left it, never what they typed.':
     '交出控制台供人工输入；模型等待交还后读取最终画面，不读取人工输入过程。',
+  'Run environment precheck across jump host and devices':
+    '对跳板机与设备执行只读环境预检查',
+  'Strictly read-only pre-compile and pre-dispatch check reporting all issues and residual items at once without revealing secrets.':
+    '严格只读的编译前与派发前环境检查，一次列出全部问题与残留项，且不暴露任何密钥值。',
+  'Clear disclosed device residual configurations': '清理已披露的设备残留配置',
+  'Clears residual device items only after full disclosure and explicit user confirmation in every mode.':
+    '仅在完整披露残留清单并在任意模式下获得使用者明确确认后执行清理。',
+  'Scan jump host for foreign processes and sessions':
+    '只读扫描跳板机上的外来进程与会话',
+  'Strictly read-only pre-onboarding scan for active foreign processes, user sessions, locks, or gateways.':
+    '接入前严格只读检查仍在运行的其他系统进程、登录会话、占用锁或网关，绝不触动其他活动。',
+  'Read or update onboarding resume checkpoint': '读取或更新环境接入断点进度',
+  'Reads or persists onboarding progress keyed by bed_endpoint so interrupted onboarding resumes across sessions.':
+    '按接入端点读取或保存初始化进度，使中断后的接入可跨会话接着做。',
 };

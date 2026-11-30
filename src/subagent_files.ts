@@ -310,7 +310,8 @@ function readFields(
     const background = flag('background');
     for (const read of [sessionPrompt, background])
       if (read.error) return read.error;
-    if (sessionPrompt.value === false) found.sessionPrompt = false;
+    if (sessionPrompt.value !== undefined)
+      found.sessionPrompt = sessionPrompt.value;
     if (background.value) found.background = true;
   } catch (error) {
     return error instanceof Error ? error.message : String(error);
@@ -419,12 +420,16 @@ export function readSubagentFolder(
       continue;
     }
     takenHere.add(claimed);
+    const model =
+      basics.model?.trim() && basics.model.trim().toLowerCase() !== 'inherit'
+        ? basics.model.trim()
+        : undefined;
     agents.push({
       spec: {
         name: claimed,
         description: description.slice(0, 1024),
         system_prompt: prompt,
-        ...(basics.model?.trim() ? { model: basics.model.trim() } : {}),
+        ...(model ? { model } : {}),
         ...(effort ? { effort } : {}),
       },
       ...fields,

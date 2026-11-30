@@ -2,13 +2,14 @@ import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Ajv, type ValidateFunction } from 'ajv';
+import type { ProcessConfinement } from './confinement.js';
 import type { JobOwner, JobRegistry } from './jobs.js';
 import { LIMITS, verifyInstalled } from './local_skills.js';
 import { prefixedToolName } from './mcp_config.js';
 import { isSafePackPath } from './pack_files.js';
 import { identityEnvironment } from './sandbox.js';
 import { runScript } from './script_runs.js';
-import { expandVariables } from './secrets.js';
+import { expandVariables, secretsNamedIn } from './secrets.js';
 import type { Tool, ToolContext } from './types.js';
 
 export const PACK_TOOLS_FILE = 'tools.json';
@@ -170,7 +171,7 @@ export function parsePackTools(
 ): PackToolDeclaration[] {
   let value: unknown;
   try {
-    value = JSON.parse(text);
+    value = JSON.parse(text.replace(/^\uFEFF/, ''));
   } catch {
     throw new Error(`${PACK_TOOLS_FILE} is not JSON`);
   }
@@ -301,6 +302,8 @@ export function packTool(options: {
   nodeExecutable?: string;
   jobs?: JobRegistry;
   jobOwner?: (context: ToolContext) => JobOwner;
+  /** Where the bot of a member runs: the script is started through it, or not at all. */
+  confinement?: ProcessConfinement;
 }): Tool {
   const { root, pack, declaration } = options;
   const schema = declaration.input_schema;
@@ -317,6 +320,9 @@ export function packTool(options: {
     effect: 'execute',
     // Keep %NAME% literals unexpanded in the harness so secrets expand only in declared env slots.
     variables: false,
+    // The secrets its call takes are those its declared environment names: the harness is told, for the host that asks about them
+    secretsUsed: (_args, known) =>
+      secretsNamedIn(Object.values(declaration.env), known),
     run: async (args, context) => {
       const { timeout, background, ...input } = args;
       const variables = options.variables();
@@ -366,6 +372,7 @@ export function packTool(options: {
           },
           signal: context.signal,
           cwd: options.workspace,
+          ...(options.confinement ? { confinement: options.confinement } : {}),
           ...(typeof timeout === 'number' ? { timeout } : {}),
           ...(background === true ? { background: true } : {}),
         },

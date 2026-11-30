@@ -8,6 +8,7 @@ import { delimiter, extname, isAbsolute, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { Tool } from './types.js';
 import { Sandbox, shellEnvironment } from './sandbox.js';
+import type { ProcessConfinement } from './confinement.js';
 import { loadToolPrompt } from './system_prompt.js';
 
 export interface LspServer {
@@ -72,15 +73,30 @@ export class LspClient {
     server: LspServer,
     readonly workspace: string,
     readonly timeout = 8000,
+    /** Where the bot of a member runs: the language server is started through it, or not at all. */
+    confinement?: ProcessConfinement,
   ) {
     const command = findExecutable(server.command) || server.command;
-    this.child = spawn(command, server.args, {
+    const confined = confinement?.wrap({
+      file: command,
+      args: server.args,
+      env: {},
       cwd: workspace,
-      env: shellEnvironment(),
-      stdio: ['pipe', 'pipe', 'pipe'],
-      detached: process.platform !== 'win32',
-      shell: process.platform === 'win32' && /\.(cmd|bat)$/i.test(command),
     });
+    this.child = confined
+      ? spawn(confined.file, confined.args, {
+          cwd: confined.cwd,
+          env: confined.env,
+          stdio: ['pipe', 'pipe', 'pipe'],
+          detached: true,
+        })
+      : spawn(command, server.args, {
+          cwd: workspace,
+          env: shellEnvironment(),
+          stdio: ['pipe', 'pipe', 'pipe'],
+          detached: process.platform !== 'win32',
+          shell: process.platform === 'win32' && /\.(cmd|bat)$/i.test(command),
+        });
     this.child.stdout.on('data', (chunk: Buffer) => this.read(chunk));
     this.child.stderr.on('data', () => {});
     this.child.stdin.on('error', (error) => this.fail(error));
@@ -373,7 +389,12 @@ export class LspManager {
         const key = JSON.stringify(server);
         let client = this.clients.get(key);
         if (!client) {
-          client = new LspClient(server, this.sandbox.workspace, this.timeout);
+          client = new LspClient(
+            server,
+            this.sandbox.workspace,
+            this.timeout,
+            this.sandbox.confinement,
+          );
           this.clients.set(key, client);
         }
         await client.initialize(context.signal);

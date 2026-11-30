@@ -23,6 +23,13 @@ import {
   serveChannel,
 } from './adapter.ts';
 import { transferHubFile } from './hub-client.ts';
+import type { DeliveryItem } from './protocol.ts';
+import {
+  hostKeySummary,
+  mcpEntrySummary,
+  secretHostSummary,
+  secretsSentence,
+} from '../../src/remote_bot_approval.ts';
 import {
   loginUrl,
   WeComApiError,
@@ -1544,6 +1551,131 @@ test('outbound delivery aborts and reports not_dispatched when intent text, file
     await adapter.close();
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test('formatChannelNotice says in Chinese that the tools of the Hub or the commands of the bot were not available', () => {
+  // The host writes these two with the reason after a colon, so the text differs from one request to the next: the code decides
+  const notices = [
+    [
+      'hub_tools_unavailable',
+      "the Hub's tools are not available for this request: the Hub gave this bot no address for its tools",
+      /Hub 的工具.*请联系管理员/,
+    ],
+    [
+      'commands_unavailable',
+      "no command of this bot was run: bubblewrap is not installed; none is run that the operating system does not hold to the member's own folders, in any approval mode",
+      /命令都没有执行.*请联系管理员/,
+    ],
+  ] as const;
+  for (const [code, raw, words] of notices) {
+    const formatted = formatChannelNotice(code, raw);
+    assert.match(formatted, words, code);
+    assert.ok(!formatted.includes('系统提示：'), code);
+    assert.ok(!/[a-z]{4,} [a-z]{4,}/.test(formatted), code);
+  }
+});
+
+test('formatChannelNotice says in Chinese how far a request is, with the step it is at and the steps that are done, as it does for a stop', () => {
+  // The host writes both in one form; the steps are the tools' own words, and the code decides which sentence they stand in
+  assert.equal(
+    formatChannelNotice(
+      'reply_progress',
+      'reply in progress at step "start_run (Hub)"; completed: get_nodes (Hub), glob',
+    ),
+    '仍在处理（当前步骤「start_run (Hub)」，已完成：get_nodes (Hub), glob）。',
+  );
+  assert.equal(
+    formatChannelNotice(
+      'reply_stopped',
+      'reply stopped at step "start_run (Hub)"; completed: get_nodes (Hub), glob',
+    ),
+    '已停止回复（停在步骤「start_run (Hub)」，已完成：get_nodes (Hub), glob）。',
+  );
+  assert.equal(
+    formatChannelNotice(
+      'reply_progress',
+      'reply in progress; completed: get_nodes (Hub)',
+    ),
+    '仍在处理（已完成：get_nodes (Hub)）。',
+  );
+  assert.equal(
+    formatChannelNotice(
+      'reply_progress',
+      'reply in progress at step "running turn"',
+    ),
+    '仍在处理（当前步骤「生成回答」）。',
+  );
+  // With no step to name, and with words the host did not write in this form, no English reaches the member
+  for (const raw of ['reply in progress', 'still going', ''])
+    assert.equal(
+      formatChannelNotice('reply_progress', raw),
+      '仍在处理，请稍候。',
+    );
+});
+
+test('formatChannelNotice tells the steps that failed or were refused apart from those that are done, in a part of its own, for a stop and for how far a request is', () => {
+  // The host writes the steps that failed after those that are done; no English reaches the member
+  assert.equal(
+    formatChannelNotice(
+      'reply_progress',
+      'reply in progress at step "start_run (Hub)"; completed: get_nodes (Hub), glob; failed: write_file, read_file',
+    ),
+    '仍在处理（当前步骤「start_run (Hub)」，已完成：get_nodes (Hub), glob，未成功：write_file, read_file）。',
+  );
+  assert.equal(
+    formatChannelNotice(
+      'reply_stopped',
+      'reply stopped at step "start_run (Hub)"; completed: get_nodes (Hub), glob; failed: read_file',
+    ),
+    '已停止回复（停在步骤「start_run (Hub)」，已完成：get_nodes (Hub), glob，未成功：read_file）。',
+  );
+  // Only the steps that failed, with and without the step it is at
+  assert.equal(
+    formatChannelNotice(
+      'reply_progress',
+      'reply in progress; failed: read_file',
+    ),
+    '仍在处理（未成功：read_file）。',
+  );
+  assert.equal(
+    formatChannelNotice(
+      'reply_stopped',
+      'reply stopped at step "running turn"; failed: delete',
+    ),
+    '已停止回复（停在步骤「生成回答」，未成功：delete）。',
+  );
+  // The steps that are done are still told as they were where nothing failed
+  assert.equal(
+    formatChannelNotice(
+      'reply_stopped',
+      'reply stopped at step "fetch"; completed: init, parse',
+    ),
+    '已停止回复（停在步骤「fetch」，已完成：init, parse）。',
+  );
+});
+
+test("formatChannelNotice names the host's own steps in Chinese and leaves a tool's name as it is", () => {
+  assert.equal(
+    formatChannelNotice(
+      'reply_progress',
+      'reply in progress at step "running turn"',
+    ),
+    '仍在处理（当前步骤「生成回答」）。',
+  );
+  assert.equal(
+    formatChannelNotice(
+      'reply_stopped',
+      'reply stopped at step "preparing workspace"',
+    ),
+    '已停止回复（停在步骤「准备工作区」）。',
+  );
+  assert.equal(
+    formatChannelNotice(
+      'reply_progress',
+      'reply in progress at step "start_run (Hub)"; completed: get_nodes (Hub)',
+    ),
+    '仍在处理（当前步骤「start_run (Hub)」，已完成：get_nodes (Hub)）。',
+  );
 });
 
 test('R1: formatChannelNotice translates all 23 host notice codes after verifyDeliveryIntent passes and aborts tampered notices', async () => {
@@ -4629,4 +4761,507 @@ test('S2: formatChannelNotice maps message_not_processed and English fallback to
     await adapter.close();
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test('S19: WeCom approval prompts, interactive decision replies, quota/step notices, and QR bind / disabled 403 guidance avoid "Hub"', async () => {
+  assert.equal(
+    formatChannelNotice('model_quota_exceeded', 'model quota exceeded'),
+    '模型配额或余额不足，请联系管理员检查配置或额度。',
+  );
+  assert.equal(
+    formatChannelNotice(undefined, 'model quota exceeded'),
+    '模型配额或余额不足，请联系管理员检查配置或额度。',
+  );
+  const approvalCard = formatChannelNotice(
+    'approval_required',
+    'approval required for Bash: run build [approval_id=appr-1; conversation=5f1d1f3e-3b0a-4c1e-8a5d-0a1b2c3d4e51]',
+  );
+  assert.match(approvalCard, /工具「Bash」/);
+  assert.match(approvalCard, /1\. 同意（本次）/);
+  assert.match(approvalCard, /2\. 始终同意（本会话）/);
+  assert.match(approvalCard, /3\. 拒绝/);
+  assert.equal(approvalCard.includes('Hub'), false);
+  assert.equal(
+    formatChannelNotice('approval_granted', 'approval granted for Bash'),
+    '已同意工具「Bash」的执行。',
+  );
+  assert.equal(
+    formatChannelNotice('approval_rejected', 'approval rejected for Bash'),
+    '已拒绝工具「Bash」的执行。',
+  );
+  const stoppedDetail = formatChannelNotice(
+    'reply_stopped',
+    'reply stopped at step "fetch"; completed: init, parse',
+  );
+  assert.match(stoppedDetail, /已停止回复/);
+  assert.match(stoppedDetail, /fetch/);
+  assert.match(stoppedDetail, /init, parse/);
+
+  const dir = await mkdtemp(join(tmpdir(), 'wecom-s19-approval-'));
+  const sentNotices: Array<{ to: string; content: string }> = [];
+  const postedOps: Array<Record<string, unknown>> = [];
+  const emitter = new EventEmitter();
+  const sdk = Object.assign(emitter, {
+    connect() {
+      emitter.emit('authenticated');
+    },
+    disconnect() {},
+    async sendMessage(to: string, body: { markdown?: { content?: string } }) {
+      sentNotices.push({ to, content: body.markdown?.content ?? '' });
+      return { headers: { req_id: `req-${sentNotices.length}` }, errcode: 0 };
+    },
+  });
+
+  const nextQueue: DeliveryItem[] = [];
+  let inboundStatusMode: 'ok' | 'unbound_403' | 'disabled_channel_403' = 'ok';
+  let approveStatus = 200;
+
+  const adapter = new ChannelSession(
+    dir,
+    () => sdk as unknown as WSClient,
+    async (input, init) => {
+      const url = new URL(String(input));
+      if (url.hostname === 'qyapi.weixin.qq.com') {
+        if (url.pathname.endsWith('/gettoken')) {
+          return Response.json({
+            errcode: 0,
+            access_token: 'tok',
+            expires_in: 7200,
+          });
+        }
+        const id = JSON.parse(String(init?.body)).open_userid_list[0];
+        return Response.json({
+          errcode: 0,
+          userid_list: [{ open_userid: id, userid: 'u-' + id }],
+        });
+      }
+      const op = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      if (op.action === 'next') {
+        const delivery = nextQueue.shift() ?? null;
+        return Response.json({ delivery });
+      }
+      if (op.action === 'receipt') return Response.json({});
+      postedOps.push(op);
+      if (op.action === 'decide') {
+        return Response.json(
+          approveStatus === 409 ? { code: 'ALREADY_DECIDED' } : {},
+          { status: approveStatus },
+        );
+      }
+      if (op.action === 'inbound') {
+        if (inboundStatusMode === 'unbound_403') {
+          return Response.json({}, { status: 403 });
+        }
+        if (inboundStatusMode === 'disabled_channel_403') {
+          return Response.json({ code: 'CHANNEL_DISABLED' }, { status: 403 });
+        }
+        return Response.json({ request: 'req-ok' });
+      }
+      return Response.json({});
+    },
+    () => 1_000_000,
+  );
+
+  try {
+    adapter.configure(channel, identity);
+
+    // 1. Outbound approval_required stores pending approval and formats Chinese numbered choices.
+    const promptText =
+      'approval required for write_file: edit report.md [approval_id=appr-99; conversation=5f1d1f3e-3b0a-4c1e-8a5d-0a1b2c3d4e51]';
+    const promptIntent = makeDeliveryIntent(promptText);
+    nextQueue.push({
+      subject: 'u-peer-a',
+      receipt: '11111111-1111-4111-8111-111111111111',
+      role: 'notice',
+      code: 'approval_required',
+      text: promptText,
+      sha256: promptIntent.sha256,
+      size: promptIntent.size,
+      file: null,
+      intent: promptIntent,
+    });
+    await adapter.flush();
+    assert.match(sentNotices.at(-1)?.content ?? '', /write_file/);
+    assert.match(sentNotices.at(-1)?.content ?? '', /1\. 同意（本次）/);
+
+    // 2. Numeric/Chinese reply "1" is the member's yes to this one thing: the Hub is told which conversation and which approval.
+    sdk.emit('message', {
+      body: {
+        chattype: 'single',
+        aibotid: 'bot',
+        from: { userid: 'peer-a' },
+        msgtype: 'text',
+        msgid: 'appr-reply-1',
+        text: { content: '1' },
+      },
+    });
+    await adapter.flush();
+    assert.deepEqual(postedOps.at(-1), {
+      action: 'decide',
+      subject: 'u-peer-a',
+      platformId: 'appr-reply-1',
+      conversation: '5f1d1f3e-3b0a-4c1e-8a5d-0a1b2c3d4e51',
+      interactionId: 'appr-99',
+      decision: 'allow_once',
+    });
+
+    // 3. Second approval supports "始终同意" -> 'allow_session'.
+    const prompt2Text =
+      'approval required for Bash: npm test [approval_id=appr-100; conversation=5f1d1f3e-3b0a-4c1e-8a5d-0a1b2c3d4e52]';
+    const prompt2Intent = makeDeliveryIntent(prompt2Text);
+    nextQueue.push({
+      subject: 'u-peer-a',
+      receipt: '22222222-2222-4222-8222-222222222222',
+      role: 'notice',
+      code: 'approval_required',
+      text: prompt2Text,
+      sha256: prompt2Intent.sha256,
+      size: prompt2Intent.size,
+      file: null,
+      intent: prompt2Intent,
+    });
+    await adapter.flush();
+    sdk.emit('message', {
+      body: {
+        chattype: 'single',
+        aibotid: 'bot',
+        from: { userid: 'peer-a' },
+        msgtype: 'text',
+        msgid: 'appr-reply-2',
+        text: { content: '始终同意' },
+      },
+    });
+    await adapter.flush();
+    assert.equal(postedOps.at(-1)?.action, 'decide');
+    assert.equal(
+      postedOps.at(-1)?.conversation,
+      '5f1d1f3e-3b0a-4c1e-8a5d-0a1b2c3d4e52',
+    );
+    assert.equal(postedOps.at(-1)?.interactionId, 'appr-100');
+    assert.equal(postedOps.at(-1)?.decision, 'allow_session');
+
+    // 4. Stale approval (409) clears pending_approval, notifies member, and lets next "1" go as normal inbound text.
+    const prompt3Text =
+      'approval required for Bash: ls [approval_id=appr-101; conversation=5f1d1f3e-3b0a-4c1e-8a5d-0a1b2c3d4e53]';
+    const prompt3Intent = makeDeliveryIntent(prompt3Text);
+    nextQueue.push({
+      subject: 'u-peer-a',
+      receipt: '33333333-3333-4333-8333-333333333333',
+      role: 'notice',
+      code: 'approval_required',
+      text: prompt3Text,
+      sha256: prompt3Intent.sha256,
+      size: prompt3Intent.size,
+      file: null,
+      intent: prompt3Intent,
+    });
+    await adapter.flush();
+    approveStatus = 409;
+    sdk.emit('message', {
+      body: {
+        chattype: 'single',
+        aibotid: 'bot',
+        from: { userid: 'peer-a' },
+        msgtype: 'text',
+        msgid: 'appr-reply-3-stale',
+        text: { content: '拒绝' },
+      },
+    });
+    await adapter.flush();
+    assert.match(sentNotices.at(-1)?.content ?? '', /审批请求已失效/);
+
+    sdk.emit('message', {
+      body: {
+        chattype: 'single',
+        aibotid: 'bot',
+        from: { userid: 'peer-a' },
+        msgtype: 'text',
+        msgid: 'after-stale-msg',
+        text: { content: '1' },
+      },
+    });
+    await adapter.flush();
+    assert.equal(postedOps.at(-1)?.action, 'inbound');
+    assert.equal(postedOps.at(-1)?.text, '1');
+
+    // 4b. A prompt that does not say which conversation it waits in cannot be answered from here: nothing goes to the Hub
+    const prompt4Text =
+      'approval required for Bash: pwd [approval_id=appr-102]';
+    const prompt4Intent = makeDeliveryIntent(prompt4Text);
+    nextQueue.push({
+      subject: 'u-peer-a',
+      receipt: '44444444-4444-4444-8444-444444444444',
+      role: 'notice',
+      code: 'approval_required',
+      text: prompt4Text,
+      sha256: prompt4Intent.sha256,
+      size: prompt4Intent.size,
+      file: null,
+      intent: prompt4Intent,
+    });
+    await adapter.flush();
+    approveStatus = 200;
+    const decided = postedOps.filter((op) => op.action === 'decide').length;
+    sdk.emit('message', {
+      body: {
+        chattype: 'single',
+        aibotid: 'bot',
+        from: { userid: 'peer-a' },
+        msgtype: 'text',
+        msgid: 'appr-reply-4',
+        text: { content: '1' },
+      },
+    });
+    await adapter.flush();
+    assert.equal(
+      postedOps.filter((op) => op.action === 'decide').length,
+      decided,
+    );
+    // It is gone, as a stale one is: the next "1" is an ordinary message
+    sdk.emit('message', {
+      body: {
+        chattype: 'single',
+        aibotid: 'bot',
+        from: { userid: 'peer-a' },
+        msgtype: 'text',
+        msgid: 'after-nameless-msg',
+        text: { content: '1' },
+      },
+    });
+    await adapter.flush();
+    assert.equal(postedOps.at(-1)?.action, 'inbound');
+    assert.equal(postedOps.at(-1)?.text, '1');
+
+    // 5. Unbound 403 mentions QR scan guidance (zero "Hub"), and CHANNEL_DISABLED 403 mentions channel disabled (zero "Hub").
+    inboundStatusMode = 'unbound_403';
+    sdk.emit('message', {
+      body: {
+        chattype: 'single',
+        aibotid: 'bot',
+        from: { userid: 'peer-a' },
+        msgtype: 'text',
+        msgid: 'unbound-qr-403',
+        text: { content: 'hello' },
+      },
+    });
+    await adapter.flush();
+    const qrNotice = sentNotices.at(-1)?.content ?? '';
+    assert.match(qrNotice, /尚未绑定机器人或访问权限已停用/);
+    assert.match(qrNotice, /二维码/);
+    assert.equal(qrNotice.includes('Hub'), false);
+
+    inboundStatusMode = 'disabled_channel_403';
+    sdk.emit('message', {
+      body: {
+        chattype: 'single',
+        aibotid: 'bot',
+        from: { userid: 'peer-a' },
+        msgtype: 'text',
+        msgid: 'disabled-ch-403',
+        text: { content: 'hello again' },
+      },
+    });
+    await adapter.flush();
+    const disabledNotice = sentNotices.at(-1)?.content ?? '';
+    assert.match(disabledNotice, /企业微信通道当前未启用/);
+    assert.equal(disabledNotice.includes('Hub'), false);
+  } finally {
+    await adapter.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('S19: what the bot host asks is said in Chinese, with the tool, the command, the names and the addresses exactly as they came', () => {
+  const conversation = '5f1d1f3e-3b0a-4c1e-8a5d-0a1b2c3d4e51';
+  const asked = (tool: string, summary: string) =>
+    formatChannelNotice(
+      'approval_required',
+      `approval required for ${tool}: ${summary} [approval_id=appr-1; conversation=${conversation}]`,
+    );
+  const options =
+    '\n请直接回复：\n1. 同意（本次）\n2. 始终同意（本会话）\n3. 拒绝';
+  const cases: [string, string, string][] = [
+    [
+      'execute',
+      'run printf %s %JUMP_PW% > out.txt (save it)' +
+        secretsSentence(['JUMP_PW']),
+      '运行命令 printf %s %JUMP_PW% > out.txt (save it)；会带入已保存的密钥 JUMP_PW，每次都会询问',
+    ],
+    ['execute', 'run ls -la /tmp', '运行命令 ls -la /tmp'],
+    [
+      'mcp__own__send',
+      'send (own) {"text":"pw=%JUMP_PW%"}' +
+        secretsSentence(['JUMP_PW', 'OTHER_PW']),
+      'send (own) {"text":"pw=%JUMP_PW%"}；会带入已保存的密钥 JUMP_PW, OTHER_PW，每次都会询问',
+    ],
+    [
+      'execute',
+      'run ls' +
+        secretsSentence(Array.from({ length: 10 }, (_, i) => 'SECRET_' + i)),
+      '运行命令 ls；会带入已保存的密钥 SECRET_0, SECRET_1, SECRET_2, SECRET_3, SECRET_4, SECRET_5, SECRET_6, SECRET_7 及另外 2 个，每次都会询问',
+    ],
+    [
+      'terminal_connect',
+      hostKeySummary('ssh-ed25519', 'SHA256:abc', '192.0.2.10:22'),
+      '信任 192.0.2.10:22 的 ssh-ed25519 主机密钥 SHA256:abc',
+    ],
+    [
+      'terminal_connect',
+      hostKeySummary('', 'SHA256:abc', '192.0.2.10:22'),
+      '信任 192.0.2.10:22 的主机密钥 SHA256:abc',
+    ],
+    [
+      'terminal_send',
+      secretHostSummary(['DEVICE_PASS'], '192.0.2.20:23'),
+      '在 192.0.2.20:23 上使用已保存的密码 DEVICE_PASS；同意会保留，只对这个密码和这台设备有效',
+    ],
+    [
+      'terminal_send',
+      secretHostSummary(['A_PW', 'B_PW'], '192.0.2.20:23'),
+      '在 192.0.2.20:23 上使用已保存的密码 A_PW, B_PW；同意会保留，只对其中每个密码和这台设备有效',
+    ],
+    [
+      'mcp_connect',
+      mcpEntrySummary('docs', {
+        type: 'http',
+        url: 'https://192.0.2.30/mcp',
+        headers: { Authorization: 'Bearer ${secret:JUMP_PW}' },
+      }),
+      '连接 MCP 服务器 "docs"（来自 .mcp.json）：将连接 https://192.0.2.30/mcp [headers Authorization: Bearer ${secret:JUMP_PW}]；同意前不会连接；同意会保留，只对这一份完全相同的定义有效',
+    ],
+    [
+      'mcp_connect',
+      mcpEntrySummary('tools', { command: 'npx', args: ['-y', 'pkg@1'] }),
+      '连接 MCP 服务器 "tools"（来自 .mcp.json）：将运行 npx -y pkg@1；同意前不会连接；同意会保留，只对这一份完全相同的定义有效',
+    ],
+    // Words of an older host, or of a tool that has none of its own, are shown as they came
+    ['read_file', 'read_file {"path":"a.txt"}', 'read_file {"path":"a.txt"}'],
+    [
+      'terminal_connect',
+      'trust the key of the device',
+      'trust the key of the device',
+    ],
+  ];
+  for (const [tool, summary, chinese] of cases)
+    assert.equal(
+      asked(tool, summary),
+      `需要审批后才能继续使用工具「${tool}」：${chinese}${options}`,
+    );
+  // What the model wrote is not read as the host's words: a command that spells one of the sentences stays a command
+  const fake = secretHostSummary(['DEVICE_PASS'], '192.0.2.20:23');
+  assert.equal(
+    asked('execute', 'run ' + fake),
+    `需要审批后才能继续使用工具「execute」：运行命令 ${fake}${options}`,
+  );
+  // A command of several lines, as commands often are, is still an approval he can answer
+  assert.equal(
+    asked('execute', 'run printf a\nprintf b'),
+    `需要审批后才能继续使用工具「execute」：运行命令 printf a\nprintf b${options}`,
+  );
+});
+
+test('S19: a question about a command of several lines is stored with its approval id and conversation, and his reply decides it', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'wecom-s19-multiline-'));
+  const sent: string[] = [];
+  const posted: Record<string, unknown>[] = [];
+  const emitter = new EventEmitter();
+  const sdk = Object.assign(emitter, {
+    connect() {
+      emitter.emit('authenticated');
+    },
+    disconnect() {},
+    async sendMessage(_to: string, body: { markdown?: { content?: string } }) {
+      sent.push(body.markdown?.content ?? '');
+      return { headers: { req_id: `req-${sent.length}` }, errcode: 0 };
+    },
+  });
+  const queue: DeliveryItem[] = [];
+  const adapter = new ChannelSession(
+    dir,
+    () => sdk as unknown as WSClient,
+    async (input, init) => {
+      const url = new URL(String(input));
+      if (url.hostname === 'qyapi.weixin.qq.com') {
+        if (url.pathname.endsWith('/gettoken'))
+          return Response.json({
+            errcode: 0,
+            access_token: 'tok',
+            expires_in: 7200,
+          });
+        const id = JSON.parse(String(init?.body)).open_userid_list[0];
+        return Response.json({
+          errcode: 0,
+          userid_list: [{ open_userid: id, userid: 'u-' + id }],
+        });
+      }
+      const op = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      if (op.action === 'next')
+        return Response.json({ delivery: queue.shift() ?? null });
+      if (op.action === 'receipt') return Response.json({});
+      posted.push(op);
+      return op.action === 'inbound'
+        ? Response.json({ request: 'req-ok' })
+        : Response.json({});
+    },
+    () => 1_000_000,
+  );
+  try {
+    adapter.configure(channel, identity);
+    const text =
+      'approval required for execute: run printf a\nprintf b (two lines) [approval_id=appr-ml; conversation=5f1d1f3e-3b0a-4c1e-8a5d-0a1b2c3d4e51]';
+    const intent = makeDeliveryIntent(text);
+    queue.push({
+      subject: 'u-peer-a',
+      receipt: '55555555-5555-4555-8555-555555555555',
+      role: 'notice',
+      code: 'approval_required',
+      text,
+      sha256: intent.sha256,
+      size: intent.size,
+      file: null,
+      intent,
+    });
+    await adapter.flush();
+    assert.match(
+      sent.at(-1) ?? '',
+      /运行命令 printf a\nprintf b \(two lines\)\n请直接回复/,
+    );
+    sdk.emit('message', {
+      body: {
+        chattype: 'single',
+        aibotid: 'bot',
+        from: { userid: 'peer-a' },
+        msgtype: 'text',
+        msgid: 'ml-reply',
+        text: { content: '1' },
+      },
+    });
+    await adapter.flush();
+    assert.deepEqual(posted.at(-1), {
+      action: 'decide',
+      subject: 'u-peer-a',
+      platformId: 'ml-reply',
+      conversation: '5f1d1f3e-3b0a-4c1e-8a5d-0a1b2c3d4e51',
+      interactionId: 'appr-ml',
+      decision: 'allow_once',
+    });
+  } finally {
+    await adapter.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("S19: the notice that the tools of the Hub's components are not in this request is said in Chinese, from its code", () => {
+  assert.equal(
+    formatChannelNotice(
+      'hub_components_unavailable',
+      "the tools of the Hub's components are not available for this request; sending the request again later may bring them back",
+    ),
+    '这次请求里机器人用不了 Hub 组件的工具。稍后重新发送请求，可能就能用上了。',
+  );
+  // The code decides, whatever the text
+  assert.equal(
+    formatChannelNotice('hub_components_unavailable', 'anything'),
+    '这次请求里机器人用不了 Hub 组件的工具。稍后重新发送请求，可能就能用上了。',
+  );
 });

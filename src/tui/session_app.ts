@@ -53,6 +53,12 @@ import {
 } from '../connection_models.js';
 import { PROVIDER_PRESETS } from '../providers.js';
 import { SetupCard, SetupFlow } from './setup_flow.js';
+import {
+  formatCertificatePrompt,
+  tlsAwareFetch,
+  trustCertificate,
+  type UntrustedCertificateChallenge,
+} from '../tls_trust.js';
 import { InputParser, type InputEvent } from '../ink/parse_keypress.js';
 import { ThemeWatch } from '../ink/theme_watch.js';
 import { palette } from '../ink/theme.js';
@@ -124,9 +130,15 @@ import { projectDataDir } from '../paths.js';
 import { VERSION } from '../version.js';
 import {
   availableUpdate,
+  runCircleTerminalUpgrade,
   updateCheckEnabled,
   updateNotice,
 } from '../update.js';
+import type {
+  CircleVersionRequirement,
+  TerminalUpgradeResult,
+} from '../circle_version_gate.js';
+import type { SessionMode } from '../approvals.js';
 import { PlanPanel } from '../ink/components/plan_panel.js';
 import { stripAnsi, truncate } from '../ink/string_width.js';
 import { modelScope, sameModel } from '../model_scope.js';
@@ -144,6 +156,7 @@ import type {
 import { sizeText } from '../browser/files.js';
 import { TerminalSessions } from '../terminal/sessions.js';
 import { terminalTools, runtimeTerminalOptions } from '../terminal/tools.js';
+import { onboardingTools } from '../onboarding_tools.js';
 import { sshConnector } from '../terminal/ssh.js';
 import { telnetConnector } from '../terminal/telnet.js';
 import { loadProfiles, saveProfiles } from '../terminal/profiles.js';
@@ -155,6 +168,13 @@ import { KnowledgeService } from '../knowledge/service.js';
 import { knowledgeLamp, knowledgeSyncNotice } from './knowledge_view.js';
 import { PROTOCOLS } from '../protocols.js';
 import { JobWake, unsaidNotices, waitingSentence } from '../job_wake.js';
+import {
+  HUB_SERVER,
+  hubComponentsAt,
+  loginToHub,
+  syncHubComponents,
+} from '../hub_connection.js';
+import { forgetAuthorization, savePluginLoginTokens } from '../mcp_auth.js';
 export { VERSION } from '../version.js';
 interface DialogPending {
   complete: (answer: unknown) => void;
@@ -187,6 +207,8 @@ interface SessionView {
   handoffDialog?: NonNullable<ScreenState['dialog']>;
   // The last turn ended with an error, not a stop; the next turn clears it.
   failed?: boolean;
+  hubReloginKey?: string;
+  hubReloginRunning?: boolean;
 }
 export class SessionApp {
   private view!: SessionView;
@@ -218,6 +240,11 @@ export class SessionApp {
   private knownModelsStatus?: ConnectionModels['status'];
   private knownModelsDetail = '';
   private runScopeOnly?: boolean;
+  /** Optional override for running terminal upgrades in tests. */
+  upgradeRunner?: (
+    requirement: CircleVersionRequirement,
+  ) => Promise<TerminalUpgradeResult>;
+  private versionHandling = Promise.resolve();
   get runtime(): AgentRuntime | undefined {
     return this.view.runtime;
   }
@@ -1250,6 +1277,74 @@ export class SessionApp {
     const found = await availableUpdate(this.home, VERSION, latest);
     if (found && !this.ended) this.notice(updateNotice(found));
   }
+  private enqueueVersionRequirement(
+    view: SessionView,
+    requirement: CircleVersionRequirement,
+    mode: SessionMode,
+  ): Promise<void> {
+    const task = this.versionHandling.then(() =>
+      this.handleVersionRequirement(view, requirement, mode),
+    );
+    this.versionHandling = task.catch(() => {});
+    return task;
+  }
+  private async handleVersionRequirement(
+    view: SessionView,
+    requirement: CircleVersionRequirement,
+    mode: SessionMode,
+  ): Promise<void> {
+    if (this.ended) return;
+    const runUpgrade = this.upgradeRunner ?? runCircleTerminalUpgrade;
+    if (mode === 'auto') {
+      this.inView(view, () =>
+        this.notice(
+          `Circle ${requirement.currentVersion} is older than minimum version ${requirement.requiredVersion} required by ${requirement.sourceName}. Running \`circle update\` automatically; restart Circle afterwards.`,
+        ),
+      );
+      const outcome = await runUpgrade(requirement);
+      if (!this.ended) this.inView(view, () => this.notice(outcome.message));
+      return;
+    }
+    const controller = new AbortController();
+    const answer = await view.interactions.run(
+      () =>
+        this.inView(view, () =>
+          this.showCard(
+            new QuestionCard([
+              {
+                header: 'Circle update',
+                question: `Circle ${requirement.currentVersion} is older than minimum version ${requirement.requiredVersion} required by ${requirement.sourceName}. Run \`circle update\` now? Restart Circle after upgrading.`,
+                options: [
+                  {
+                    label: 'Update now',
+                    description: `Run circle update (${requirement.currentVersion} -> >= ${requirement.requiredVersion}, restart required)`,
+                  },
+                  {
+                    label: 'Later',
+                    description: 'Keep current version for now',
+                  },
+                ],
+                multiple: false,
+                custom: false,
+              },
+            ]),
+            controller.signal,
+          ),
+        ),
+      controller.signal,
+    );
+    if (this.ended) return;
+    if (answer?.[0]?.includes('Update now')) {
+      const outcome = await runUpgrade(requirement);
+      if (!this.ended) this.inView(view, () => this.notice(outcome.message));
+    } else {
+      this.inView(view, () =>
+        this.notice(
+          `Kept Circle ${requirement.currentVersion} (minimum required: ${requirement.requiredVersion} by ${requirement.sourceName}). Run \`circle update\` and restart when ready.`,
+        ),
+      );
+    }
+  }
   // The project's .circle/settings.json and `--model` over the saved settings, in memory only.
   // Runs once the folder is trusted.
   applyRunSettings(modelOverride?: string): void {
@@ -1271,7 +1366,9 @@ export class SessionApp {
     }
   }
   async attach(
-    options: Omit<RuntimeOptions, 'approve' | 'question'>,
+    options: Omit<RuntimeOptions, 'approve' | 'question'> & {
+      suppressInterruptedContinue?: boolean;
+    },
   ): Promise<void> {
     this.connecting = true;
     this.runtimeOptions = options;
@@ -1322,12 +1419,20 @@ export class SessionApp {
     } finally {
       this.connecting = false;
     }
+    this.maybePromptHubRelogin(this.view);
     if (runtime.viewOnly)
       this.notice(
         `Open in another terminal · view only · circle --fork ${runtime.session.id} copies it here`,
       );
     runtime.repairRecentTitles();
     this.repaint();
+    if (
+      (options.continue || options.session) &&
+      !options.suppressInterruptedContinue
+    )
+      if (!this.maybeContinueInterruptedTurn(runtime))
+        if (!this.maybeResumePausedTurn())
+          this.maybeContinueNetworkInterruptedTurn(runtime);
   }
   private createRuntime(
     options: Omit<RuntimeOptions, 'approve' | 'question'>,
@@ -1395,6 +1500,12 @@ export class SessionApp {
             ),
           ...runtimeTerminalOptions(() => runtime),
         }),
+        ...onboardingTools({
+          home: () => this.home,
+          secrets: () => loadSecrets(this.home),
+          profiles: () => loadProfiles(profilesFile),
+          terminal: terminals,
+        }),
       ],
       // Browser manuals are thousands of tokens. A greeting does not send them;
       // the turn that asks for a page, or one that already used the browser, does.
@@ -1419,6 +1530,11 @@ export class SessionApp {
       },
       ...this.cardHooks(view),
       onExtensionStatus: () => this.inView(view, () => this.requestRender()),
+      onMcpStatus: () =>
+        this.inView(view, () => {
+          this.requestRender();
+          this.maybePromptHubRelogin(view);
+        }),
       onStoreBusy: () => {
         this.state.storeWait = true;
         this.repaint();
@@ -1427,6 +1543,8 @@ export class SessionApp {
         await openInBrowser(url);
         this.inView(view, () => this.flash('Opened in the browser'));
       },
+      onVersionRequirement: (requirement, mode) =>
+        this.enqueueVersionRequirement(view, requirement, mode),
     });
     view.runtime = runtime;
     if (this.state.storeWait) {
@@ -1622,11 +1740,29 @@ export class SessionApp {
               !event.payload.completion_failure ||
               persisted?.code !== event.payload.completion_failure
             ) {
-              const status = Number(event.payload.status);
+              const rawStatus = event.payload.status;
+              const parsedStatus =
+                typeof rawStatus === 'number'
+                  ? Number.isFinite(rawStatus)
+                    ? rawStatus
+                    : undefined
+                  : typeof rawStatus === 'string' && rawStatus.trim() !== ''
+                    ? Number(rawStatus)
+                    : undefined;
+              const status =
+                parsedStatus !== undefined && Number.isFinite(parsedStatus)
+                  ? parsedStatus
+                  : undefined;
+              const friendly = friendlyModelError(
+                String(event.payload.message),
+                status,
+              );
               this.addNotice(
                 '✖ ' +
-                  friendlyModelError(String(event.payload.message), status) +
-                  ([401, 403].includes(status)
+                  friendly +
+                  (status !== undefined &&
+                  [401, 403].includes(status) &&
+                  !friendly.includes('/login')
                     ? ' · /login to change the key'
                     : ''),
               );
@@ -1677,6 +1813,12 @@ export class SessionApp {
               this.flash('Retrying model request');
             }
             // Completion failures are rendered from saved evidence and run_error once.
+          } else if (
+            event.kind === 'info' &&
+            typeof event.payload.local_tools_notice === 'string'
+          ) {
+            // What a Hub's local tools could not be installed for: said once by the runtime, kept in the conversation
+            this.addNotice(event.payload.local_tools_notice);
           } else if (
             event.kind === 'info' &&
             typeof event.payload.knowledge_sync === 'string'
@@ -1753,6 +1895,7 @@ export class SessionApp {
     const text = 'this session is writable again';
     if (this.state.notices.at(-1) !== text) this.notice(text);
     else this.repaint();
+    this.maybeContinueInterruptedTurn(runtime);
   }
   private async selectRuntime(runtime: AgentRuntime): Promise<void> {
     await runtime.initialize();
@@ -1773,6 +1916,7 @@ export class SessionApp {
     }
     this.view = this.views.get(runtime)!;
     this.selectedView = this.view;
+    this.maybePromptHubRelogin(this.view);
     if (old && old !== runtime.session.id) this.previousSession = old;
     this.commandList = undefined;
     this.subagentCache = undefined;
@@ -1817,6 +1961,8 @@ export class SessionApp {
         runtime = this.openOccupied(id);
       }
       await this.selectRuntime(runtime);
+      if (id && this.runtime === runtime)
+        this.maybeContinueInterruptedTurn(runtime);
     });
     this.selecting = work.catch(() => {});
     return work;
@@ -2014,6 +2160,107 @@ export class SessionApp {
       this.inView(view, () => this.flash('Collected · not shown'));
     } finally {
       view.secretReady = undefined;
+    }
+  }
+  private maybePromptHubRelogin(view: SessionView): void {
+    const runtime = view.runtime;
+    if (this.ended || !runtime || runtime.isClosing) return;
+    const row = runtime.mcp.status.find((item) => item.name === HUB_SERVER);
+    const username = row?.loginRequired?.username;
+    if (!row || !username) {
+      view.hubReloginKey = undefined;
+      return;
+    }
+    const key = `${row.connection}|${username}`;
+    if (view.hubReloginRunning || view.hubReloginKey === key) return;
+    view.hubReloginKey = key;
+    view.hubReloginRunning = true;
+    const ac = new AbortController();
+    void view.interactions
+      .run(
+        () =>
+          this.inView(view, () =>
+            this.promptHubRelogin(view, row.connection, username, ac.signal),
+          ),
+        ac.signal,
+      )
+      .catch(() => {})
+      .finally(() => {
+        view.hubReloginRunning = false;
+      });
+  }
+  private async promptHubRelogin(
+    view: SessionView,
+    connectionUrl: string,
+    username: string,
+    signal: AbortSignal,
+  ): Promise<void> {
+    const runtime = view.runtime;
+    if (!runtime || runtime.isClosing || signal.aborted) return;
+    let origin = connectionUrl;
+    try {
+      origin = new URL(connectionUrl).origin;
+    } catch {
+      // Keep original connection label when non-URL.
+    }
+    this.addNotice(
+      `Hub sign-in expired (HTTP 401) for ${username}. Enter your password to reconnect in place without losing this session.`,
+    );
+    const password = await this.showCard(
+      new SecretCard(
+        `Hub sign-in required (HTTP 401)\nUser name: ${username} (prefilled)\nHub: ${origin}\nEnter password:`,
+        true,
+      ),
+      signal,
+    );
+    if (!password) {
+      this.addNotice(
+        'Hub re-login cancelled. Use /hub login to sign in again when ready.',
+      );
+      return;
+    }
+    try {
+      // Through the certificates he trusted, as the sign-in at /hub is: a Hub that signs itself reached by its fingerprint
+      const outcome = await loginToHub({
+        addressOrEndpoint: connectionUrl,
+        username,
+        password,
+        fetcher: tlsAwareFetch({ home: this.home }),
+        signal,
+      });
+      const serverKey = new URL(outcome.endpoint).href;
+      if (outcome.kind === 'must_change_password') {
+        forgetAuthorization(this.home, serverKey);
+        await runtime.reloadMcpServer(HUB_SERVER);
+        this.addNotice(
+          `${outcome.message} Opening browser sign-in to change your password…`,
+        );
+        return;
+      }
+      savePluginLoginTokens(this.home, serverKey, outcome.session);
+      // What the Hub lists now: the entries of its components follow, as when it was connected
+      const listed = await hubComponentsAt(
+        serverKey,
+        tlsAwareFetch({ home: this.home }),
+        AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
+      );
+      if (listed)
+        saveSettingsChange(this.home, (saved) => {
+          syncHubComponents(saved, serverKey, listed.components);
+        });
+      await runtime.reloadMcpServer(HUB_SERVER);
+      view.hubReloginKey = undefined;
+      this.addNotice(
+        `Hub reconnected as ${outcome.session.username}. Session preserved.`,
+      );
+      if (listed?.leftOut.length)
+        this.addNotice(
+          `Hub components left out: ${listed.leftOut.join('; ')}.`,
+        );
+    } catch (error) {
+      this.addNotice(
+        `Hub re-login failed: ${error instanceof Error ? error.message : String(error)}. Run /hub login to try again.`,
+      );
     }
   }
   private askChoice(
@@ -3714,7 +3961,31 @@ export class SessionApp {
             .filter((message) => message.role === 'assistant' && message.usage)
             .at(-1)?.id ?? '';
       },
+      confirmCertificate: (challenge, signal) =>
+        this.inView(owner, () => this.confirmTlsCertificate(challenge, signal)),
     };
+  }
+  /** Prompts once for an untrusted HTTPS certificate and stores trust for this host. */
+  private async confirmTlsCertificate(
+    challenge: UntrustedCertificateChallenge,
+    signal?: AbortSignal,
+  ): Promise<'once' | 'always' | 'reject'> {
+    const always = 'always trust this certificate on this host';
+    const choice = await this.askChoice(
+      'certificate',
+      formatCertificatePrompt(challenge),
+      ['allow once', ...(challenge.privateHost ? [always] : []), 'reject'],
+      signal ?? new AbortController().signal,
+    );
+    if (choice !== 'allow once' && choice !== always) return 'reject';
+    const permanent = choice === always;
+    trustCertificate(
+      this.home,
+      challenge.host,
+      challenge.fingerprint,
+      permanent,
+    );
+    return permanent ? 'always' : 'once';
   }
   // The screen before a turn, which /undo goes back to. The turn's own message is saved
   // before the turn starts, so it is left out.
@@ -3860,6 +4131,63 @@ export class SessionApp {
       );
     }
   }
+  private launchAutoRecoveryTurn(
+    runtime: AgentRuntime | undefined,
+    notice: string,
+    canRun: (target: AgentRuntime) => boolean,
+    run: (target: AgentRuntime) => Promise<unknown>,
+  ): boolean {
+    if (
+      this.ended ||
+      this.settingUp ||
+      this.connectionBusy() ||
+      !runtime ||
+      runtime !== this.runtime ||
+      !canRun(runtime)
+    )
+      return false;
+    let errorReported = false;
+    const off = runtime.bus.subscribe((event) => {
+      if (event.kind === 'run_error' && !event.tags.subagent)
+        errorReported = true;
+    });
+    this.notice(notice);
+    void run(runtime)
+      .catch((error) => {
+        if (!errorReported && !this.ended && !runtime.isClosing)
+          this.fail(error);
+      })
+      .finally(() => off());
+    return true;
+  }
+  private maybeResumePausedTurn(): boolean {
+    return this.launchAutoRecoveryTurn(
+      this.runtime,
+      'Resuming paused turn',
+      (runtime) => runtime.canResumePausedTurn(),
+      (runtime) => runtime.resumePausedTurn(),
+    );
+  }
+  private maybeContinueInterruptedTurn(
+    runtime: AgentRuntime | undefined = this.runtime,
+  ): boolean {
+    return this.launchAutoRecoveryTurn(
+      runtime,
+      'Continuing interrupted turn',
+      (target) => target.canContinueInterruptedTurn(),
+      (target) => target.continueInterruptedTurn(),
+    );
+  }
+  private maybeContinueNetworkInterruptedTurn(
+    runtime: AgentRuntime | undefined = this.runtime,
+  ): boolean {
+    return this.launchAutoRecoveryTurn(
+      runtime,
+      'Continuing interrupted turn',
+      (target) => target.canContinueNetworkInterruptedTurn(),
+      (target) => target.continueNetworkInterruptedTurn(),
+    );
+  }
   // The commands that open SessionApp's own lists and dialogs.
   private async ownCommand(name: string, args: string): Promise<void> {
     const runtime = this.runtime;
@@ -3877,6 +4205,7 @@ export class SessionApp {
         );
         this.notice(line);
         this.flash(`${line} (alt+d in /models saves it)`, 4000);
+        this.maybeResumePausedTurn();
       };
       if (args.trim()) {
         const model = args.trim();
@@ -3952,6 +4281,7 @@ export class SessionApp {
                 });
                 this.state.picker = undefined;
                 this.notice(`Model → ${item.key} · saved as the default`);
+                this.maybeResumePausedTurn();
               },
               tab: (item) => {
                 if (!item) return;
@@ -4010,12 +4340,19 @@ export class SessionApp {
       if (this.ended || runtime.isClosing) return;
       this.inView(view, () => {
         this.settings = structuredClone(runtime.options.settings);
-        runtime.setModel(this.settings.auth.model);
+        if (
+          runtime.pausedTurn &&
+          runtime.usesGatewayModel &&
+          isReady(this.settings)
+        )
+          runtime.refreshConnection(this.settings);
+        else runtime.setModel(this.settings.auth.model);
         if (this.theme.mode !== this.settings.theme) {
           this.theme.mode = this.settings.theme;
           this.theme.apply();
         }
         this.notice('Reloaded settings and the model');
+        this.maybeResumePausedTurn();
       });
       this.repaint();
       return;
@@ -4109,6 +4446,7 @@ export class SessionApp {
               ? `Signed in with ChatGPT · model ${this.settings.auth.model}`
               : `Signed in to ${endpointName(this.settings.auth.base_url)} · model ${this.settings.auth.model}`,
           );
+          this.maybeResumePausedTurn();
         } else if (flow.step === 'probing') {
           this.picker(
             title(),
@@ -4485,7 +4823,10 @@ export async function runTui(
   try {
     if (!(await app.initialize(options.init, options.trust))) return 0;
     app.applyRunSettings(options.modelOverride);
-    await app.attach(options);
+    await app.attach({
+      ...options,
+      suppressInterruptedContinue: Boolean(options.prompts?.length),
+    });
     void app.checkForUpdate();
     if (options.pickSession) await app.command('resume', '');
     // The first message starts a turn; the others follow it, one turn each.

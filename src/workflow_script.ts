@@ -6,6 +6,8 @@ export interface WorkflowMeta {
   description: string;
   whenToUse?: string;
   phases: { title: string; detail?: string; model?: string }[];
+  commands?: string[];
+  tools?: string[];
 }
 export class WorkflowScriptError extends Error {
   constructor(message: string) {
@@ -231,6 +233,28 @@ function readMeta(value: unknown, text: string, at: number): WorkflowMeta {
         : {}),
     });
   }
+  const stringList = (field: 'commands' | 'tools'): string[] | undefined => {
+    const entries = raw[field];
+    if (entries === undefined) return undefined;
+    if (!Array.isArray(entries))
+      throw new WorkflowScriptError(`${where}: meta.${field} must be a list`);
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const item of entries) {
+      if (typeof item !== 'string' || !item.trim())
+        throw new WorkflowScriptError(
+          `${where}: each entry of meta.${field} must be a non-empty string`,
+        );
+      const trimmed = item.trim();
+      if (!seen.has(trimmed)) {
+        seen.add(trimmed);
+        out.push(trimmed);
+      }
+    }
+    return out.length ? out : undefined;
+  };
+  const commands = stringList('commands');
+  const tools = stringList('tools');
   return {
     name,
     description: description.slice(0, 1024),
@@ -238,6 +262,8 @@ function readMeta(value: unknown, text: string, at: number): WorkflowMeta {
       ? { whenToUse: raw.whenToUse.trim().slice(0, 1024) }
       : {}),
     phases,
+    ...(commands ? { commands } : {}),
+    ...(tools ? { tools } : {}),
   };
 }
 

@@ -95,6 +95,7 @@ export const COMMAND_UI: Record<string, string> = {
   secrets: 'variables',
   hooks: 'hooks',
   mcp: 'mcp',
+  bot: 'remote-bot',
   knowledge: 'knowledge',
   extensions: 'extensions',
   approvals: 'approvals',
@@ -737,6 +738,7 @@ export class PreviewRuntime implements RuntimePort {
         notice:
           'the editor bridge is the terminal’s · run /bridge start in circle',
       };
+    if (name === 'bot' || name === 'remote-bot') return { page: 'remote-bot' };
     if (name === 'knowledge') return { page: 'knowledge' };
     if (name === 'memory') {
       if (

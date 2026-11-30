@@ -1,6 +1,8 @@
 // Issue #140: the runtime process dies in the middle of a long turn. The app
 // must say the runtime stopped, keep the saved connection, start the runtime
-// again by itself once, and carry on with the same endpoint and history.
+// again by itself once, and go on with the cut-off turn by itself, once, with
+// the same endpoint and history (docs/sessions.md, "A turn that was cut off or
+// stopped"): the person's next message then follows it.
 // Native app, restricted bridge, real utility process and a local Anthropic
 // gateway; the runtime is killed from outside, as a crash would end it.
 import { _electron as electron } from 'playwright';
@@ -131,10 +133,15 @@ const gateway = createServer(async (req, res) => {
     hanging = res;
     return;
   }
+  // The third request is the cut-off turn going on by itself; the one after it answers the person's next message.
   res.end(
     sse([
       start('msg-after'),
-      ...text('answered after the restart'),
+      ...text(
+        requests.length === 3
+          ? 'went on after the restart'
+          : 'answered after the restart',
+      ),
       ...finish('end_turn'),
     ]),
   );
@@ -285,11 +292,19 @@ try {
     sessionId,
     'the same session is open, not a new one',
   );
-  const reopened = restarted.sessions.find((row) => row.id === sessionId);
-  assert.equal(reopened.turn, undefined);
-  assert.equal(reopened.state === 'running', false);
+  // The restarted runtime goes on with the cut-off turn by itself: the person does not have to ask.
+  await page.getByText('went on after the restart', { exact: true }).waitFor();
+  await until(async () => {
+    const row = (await state()).sessions.find((one) => one.id === sessionId);
+    return row.turn === undefined && row.state !== 'running';
+  }, 'the turn that went on ended');
+  const reopened = (await state()).sessions.find((row) => row.id === sessionId);
   const texts = reopened.messages.map((message) => message.text ?? '');
-  assert(texts.includes('start the long task'));
+  assert.equal(
+    texts.filter((one) => one === 'start the long task').length,
+    1,
+    'the prompt is in the conversation once',
+  );
   assert(
     reopened.messages.some((message) => message.tool?.name === 'read_file'),
   );
@@ -303,14 +318,36 @@ try {
     async () => (await status.innerText()).trim() === model,
     'the composer shows the model again',
   );
+  assert.equal(requests.length, 3, 'one request goes on with the cut-off turn');
+  const continued = requests.at(-1);
+  assert.equal(continued.url, '/anthropic/v1/messages');
+  assert.equal(continued.headers['x-api-key'], key);
+  assert.equal(continued.body.model, model);
+  const carried = JSON.stringify(continued.body.messages);
+  for (const piece of [
+    'start the long task',
+    'restart fixture',
+    'The previous turn was interrupted before a reply was saved',
+  ])
+    assert(carried.includes(piece), `the continuing request carries: ${piece}`);
+  assert.equal(
+    carried.split('"type":"tool_use"').length - 1,
+    1,
+    'the read that had finished is carried, not made again',
+  );
+  assert.equal(
+    carried.includes('continue after the restart'),
+    false,
+    'nothing the person has not sent yet is in it',
+  );
   checks.push(
-    'the runtime restarts once by itself into the same session, idle, with the cut-off turn marked interrupted',
+    'the runtime restarts once by itself into the same session and goes on with the cut-off turn, marked interrupted: one request to the same endpoint with the same key and model, with the stored history and the read that had finished',
   );
 
   await send('continue after the restart');
   await page.getByText('answered after the restart', { exact: true }).waitFor();
   const next = requests.at(-1);
-  assert.equal(requests.length, 3);
+  assert.equal(requests.length, 4);
   assert.equal(next.url, '/anthropic/v1/messages');
   assert.equal(next.headers['x-api-key'], key);
   assert.equal(next.body.model, model);
@@ -318,12 +355,12 @@ try {
   for (const piece of [
     'start the long task',
     'restart fixture',
-    'The previous turn was interrupted before a reply was saved',
+    'went on after the restart',
     'continue after the restart',
   ])
     assert(sent.includes(piece), `the next request carries: ${piece}`);
   checks.push(
-    'the next model request goes to the same endpoint with the same key and model, and carries the stored history with the interruption',
+    "the person's next message follows the turn that went on: to the same endpoint with the same key and model, with the stored history",
   );
 
   const log = await readFile(join(dataDir, 'logs', 'runtime.log'), 'utf8');

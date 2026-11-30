@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { spawn, execFile } from 'node:child_process';
 import { isAbsolute, posix, relative, resolve, sep, win32 } from 'node:path';
 import { canonicalPath, expandUser } from './paths.js';
@@ -8,6 +9,7 @@ import {
 } from './approvals.js';
 import { decodeOutput } from './output_encoding.js';
 import { PLAN_FOLDER } from './plan_file.js';
+import { shellProgram, type ProcessConfinement } from './confinement.js';
 /** The folder of a project's workflow runs in its data folder, which the model names `/workflow_runs/…`. */
 export const WORKFLOW_RUNS_FOLDER = 'workflow_runs';
 /**
@@ -38,14 +40,29 @@ export function secretLookingName(name: string): boolean {
         ) || /(PASS|PASSWORD|PASSWD|TOKEN|SECRET|APIKEY)$/.test(part),
     );
 }
-/** Who a call runs for: the conversation's session, and in a subagent that agent's own session (#551). */
+function nonZeroHex(bytes: number): string {
+  for (;;) {
+    const value = randomBytes(bytes).toString('hex');
+    if (/[^0]/.test(value)) return value;
+  }
+}
+/** A fresh 32-hex W3C trace id (never all zeros). */
+export function newTraceId(): string {
+  return nonZeroHex(16);
+}
+/** A W3C `traceparent` header sharing `traceId` (or a new trace id) with a fresh 16-hex span id. */
+export function formatTraceparent(traceId = newTraceId()): string {
+  return `00-${traceId}-${nonZeroHex(8)}-01`;
+}
+/** Who a call runs for: the conversation's session, in a subagent its own session (#551), and any workflow trace. */
 export interface CallIdentity {
   sessionId: string;
   agentId?: string;
+  traceId?: string;
 }
 /**
- * What a process started for a call is told of it: `CIRCLE_SESSION_ID`, and `CIRCLE_AGENT_ID` in a subagent. An
- * unset value removes one the process would otherwise inherit from Circle's own environment.
+ * What a process started for a call is told of it: `CIRCLE_SESSION_ID`, `CIRCLE_AGENT_ID` in a subagent, and
+ * `TRACEPARENT` during a traced workflow run. An unset session/agent value removes any inherited one.
  */
 export function identityEnvironment(
   identity?: CallIdentity,
@@ -53,6 +70,9 @@ export function identityEnvironment(
   return {
     CIRCLE_SESSION_ID: identity?.sessionId,
     CIRCLE_AGENT_ID: identity?.agentId,
+    ...(identity?.traceId
+      ? { TRACEPARENT: formatTraceparent(identity.traceId) }
+      : {}),
   };
 }
 export function shellEnvironment(
@@ -69,8 +89,28 @@ const OUTPUT_BYTES = 8_000_000;
 function resolvedTarget(path: string): string {
   return canonicalPath(path);
 }
+/** Whether `path` is `root` or inside it, both already resolved. */
+function within(root: string, path: string): boolean {
+  const rel = relative(root, path);
+  return (
+    rel === '' ||
+    (rel !== '..' && !rel.startsWith('..' + sep) && !isAbsolute(rel))
+  );
+}
 export class Sandbox {
   readonly workspace: string;
+  /**
+   * Set by a host that runs the bots of several members side by side (circle remote-bot): a path that is neither in the
+   * workspace nor in Circle's own output folders is refused where every path is resolved, whatever tool names it and
+   * whatever the approval mode says. It covers the file tools; what a bot starts is held by `confinement`.
+   */
+  confined = false;
+  /**
+   * Set by the same host: every process started for a call (a shell command, a script, a hook, a language server)
+   * goes through it, so that the operating system holds it to this member's own folders. Where the system offers none,
+   * no process is started. Unset, as in a member's own Circle, a process starts as it always did.
+   */
+  confinement?: ProcessConfinement;
   constructor(
     workspace: string,
     readonly offloadRoot?: string,
@@ -107,7 +147,16 @@ export class Sandbox {
       full = isHostAbsolutePath(raw)
         ? resolve(expandUser(raw))
         : resolve(this.workspace, virtual);
-    return resolvedTarget(full);
+    const target = resolvedTarget(full);
+    if (
+      this.confined &&
+      !within(this.workspace, target) &&
+      !(this.offloadRoot && within(resolvedTarget(this.offloadRoot), target))
+    )
+      throw new Error(
+        `Denied: ${raw} is outside the workspace, and this bot works only in its own member's workspace`,
+      );
+    return target;
   }
   /**
    * Set by a runtime whose file tools keep to the workspace (the desktop's): the other
@@ -231,14 +280,26 @@ export class Sandbox {
     if (found.verdict === 'DENY')
       throw new Error(found.message || found.reason);
     signal.throwIfAborted();
+    const confined = this.confinement?.wrap({
+      ...shellProgram(command),
+      env: identityEnvironment(identity),
+      cwd: this.workspace,
+    });
     return new Promise((resolveResult, reject) => {
-      const child = spawn(command, {
-        cwd: this.workspace,
-        env: { ...shellEnvironment(), ...identityEnvironment(identity) },
-        shell: true,
-        detached: process.platform !== 'win32',
-        stdio: ['ignore', 'pipe', 'pipe'],
-      });
+      const child = confined
+        ? spawn(confined.file, confined.args, {
+            cwd: confined.cwd,
+            env: confined.env,
+            detached: true,
+            stdio: ['ignore', 'pipe', 'pipe'],
+          })
+        : spawn(command, {
+            cwd: this.workspace,
+            env: { ...shellEnvironment(), ...identityEnvironment(identity) },
+            shell: true,
+            detached: process.platform !== 'win32',
+            stdio: ['ignore', 'pipe', 'pipe'],
+          });
       // Bytes, decoded once at the end, so no character is split between two reads.
       let chunks: Buffer[] = [];
       let size = 0;

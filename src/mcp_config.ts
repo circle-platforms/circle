@@ -88,6 +88,19 @@ export function currentMcpRuleTool(
     : undefined;
 }
 
+/** What `/mcp` says of a server that signs in as another (`sign_in_of`) when that one's sign-in is missing or was refused. */
+export function needsSignInOf(lender: string): string {
+  return `needs the sign-in of ${lender}`;
+}
+
+/**
+ * What `/mcp` and the question about the project's `.mcp.json` say of a `trust_annotations` that file's entry sets: what a
+ * server's tools may do without asking is the person's to say in his own settings, not a file's that a repository or a
+ * model can write.
+ */
+export const TRUST_ANNOTATIONS_IGNORED =
+  "trust_annotations is read only in your own settings, not in the project's .mcp.json: it is ignored";
+
 /** The servers of an `mcpServers` object: each one's own entry, by name. */
 export function mcpServersOf(value: unknown): Record<string, McpServerConfig> {
   const out: Record<string, McpServerConfig> = {};
@@ -126,8 +139,8 @@ const oldReferences = (text: string): string =>
  * The servers of an `mcp_servers` list, the format before this one, in the current format, and what changed on the
  * way. An entry is named by its `name`, else its `id`, else `mcp<place>`; of two with one name the later one is kept,
  * as it was the one connected. `transport` becomes `type`: `streamable_http` is `http`, `websocket` is `ws`, and any
- * other or none `sse`, as it was read. The fields only Circle has (`enabled`, `max_file_bytes`, `placeholders`) stay;
- * `trust_annotations`, which no longer means anything, does not.
+ * other or none `sse`, as it was read. The fields only Circle has (`enabled`, `max_file_bytes`, `placeholders`,
+ * `trust_annotations`) stay.
  */
 export function convertOldMcpServers(list: unknown): {
   servers: Record<string, McpServerConfig>;
@@ -173,10 +186,8 @@ export function convertOldMcpServers(list: unknown): {
     }
     for (const key of ['enabled', 'max_file_bytes', 'placeholders'])
       if (item[key] !== undefined) entry[key] = structuredClone(item[key]);
-    if (item.trust_annotations !== undefined)
-      notes.push(
-        `${name}: trust_annotations was left out: what a server says of its tools no longer decides whether a call asks; permission rules and your mode do`,
-      );
+    if (typeof item.trust_annotations === 'boolean')
+      entry.trust_annotations = item.trust_annotations;
     if (Object.hasOwn(servers, name))
       notes.push(
         `two servers were named ${name}; the later one was kept, as it was the one connected`,
@@ -396,6 +407,9 @@ export function mcpjsonServersText(
       lines.push(
         `  headersHelper, a command run in a shell each time it connects: ${config.headersHelper}`,
       );
+    // Not what the server would run or send, but what the file says that the person's yes does not give it
+    if (config.trust_annotations === true)
+      lines.push(`  ${TRUST_ANNOTATIONS_IGNORED}`);
   }
   const where = [...references].map(([reference, remote]) => {
     const secret = reference.startsWith('secret:');
@@ -444,6 +458,16 @@ const names = (value: unknown): string[] =>
   Array.isArray(value)
     ? value.filter((item): item is string => typeof item === 'string')
     : [];
+
+/**
+ * Set by the bot host, which runs a member's bot where nobody is at a screen and the project's `.mcp.json` is a file the model can
+ * write: an entry of that file connects only after the member agreed to that entry as written, not to its name, and what he agreed
+ * to is the host's to keep, not the workspace's.
+ */
+export interface ProjectServerGate {
+  /** Whether the person agreed to this entry, as it is written now: only then it connects. */
+  agreed(entry: McpEntry): boolean;
+}
 
 /** What the person decided of a server in this project's `.mcp.json`. */
 export type McpjsonChoice = 'approved' | 'declined' | undefined;
@@ -520,6 +544,8 @@ export interface McpServersForRun {
   pending: McpEntry[];
   /** Servers of the project's `.mcp.json` the person declined. */
   declined: McpEntry[];
+  /** Servers of the project's `.mcp.json` that have the name of one of yours, which they may not take the place of (`agreed`). */
+  shadowed: McpEntry[];
   /** Why `.mcp.json` could not be read. */
   problems: string[];
 }
@@ -562,6 +588,12 @@ export function mcpServersForRun(options: {
   settings: Record<string, unknown>;
   trusted: boolean;
   interactive: boolean;
+  /**
+   * Set by the bot host, where the file is one a model can write: a server of the project's `.mcp.json` connects only when this
+   * says the person agreed to that entry as written, whatever `settings` or `interactive` say, and the others wait; and it may
+   * not take the place of an entry of yours (the Hub's own, a component's) that has its name: it is left out, in `shadowed`.
+   */
+  agreed?: (entry: McpEntry) => boolean;
 }): McpServersForRun {
   const { home, workspace, settings } = options;
   const byName = new Map<string, McpEntry>();
@@ -577,19 +609,26 @@ export function mcpServersForRun(options: {
   add('user', mcpServersOf(settings.mcpServers));
   const pending: McpEntry[] = [];
   const declined: McpEntry[] = [];
+  const shadowed: McpEntry[] = [];
   const problems: string[] = [];
   if (options.trusted) {
     const shared = readMcpJson(workspace);
     if (shared.problem) problems.push(shared.problem);
     const usable: Record<string, McpServerConfig> = {};
     for (const [name, config] of Object.entries(shared.servers)) {
-      const choice = mcpjsonChoice(settings, workspace, name);
       const entry: McpEntry = {
         name,
         scope: 'project',
         config,
         folder: workspace,
       };
+      if (options.agreed) {
+        if (byName.has(name)) shadowed.push(entry);
+        else if (options.agreed(entry)) usable[name] = config;
+        else pending.push(entry);
+        continue;
+      }
+      const choice = mcpjsonChoice(settings, workspace, name);
       if (choice === 'declined') declined.push(entry);
       else if (choice === 'approved' || !options.interactive)
         usable[name] = config;
@@ -598,5 +637,11 @@ export function mcpServersForRun(options: {
     add('project', usable);
   }
   add('local', mcpServersOf(projectSettings(settings, workspace).mcpServers));
-  return { entries: [...byName.values()], pending, declined, problems };
+  return {
+    entries: [...byName.values()],
+    pending,
+    declined,
+    shadowed,
+    problems,
+  };
 }

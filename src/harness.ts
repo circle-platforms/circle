@@ -15,7 +15,7 @@ import type {
   ToolContext,
   ToolModelCall,
 } from './types.js';
-import { emptyUsage, addUsage, UNSIGNED_GEMINI_CALL } from './types.js';
+import { emptyUsage, addUsage, sortTools, UNSIGNED_GEMINI_CALL } from './types.js';
 import { EventBus } from './events.js';
 import { ApprovalPolicy, wildcard, type ApprovalMode } from './approvals.js';
 import { CheckpointStore, type Session } from './checkpoint_store.js';
@@ -29,11 +29,12 @@ import {
   expandVariables,
   redactSecrets,
   secretRedactor,
+  secretsNamedOutside,
   written,
   type Redactor,
 } from './secrets.js';
 import { httpStatus } from './model_guard.js';
-import { isNetworkFailure } from './net.js';
+import { isNetworkFailure, networkErrorReason } from './net.js';
 import {
   occupiedSessionMessage,
   SessionOccupiedError,
@@ -161,6 +162,14 @@ export interface HarnessOptions {
   /** The saved secrets, read for each call: variables whose values the model never sees. */
   secrets?: () => Record<string, string>;
   /**
+   * Set by the bot host (circle remote-bot): a call that would put a saved secret's value into anything but what a device console
+   * types (a command, a script's arguments or standard input, a tool's arguments, a console tool's other arguments) always asks a
+   * person, in every approval mode and each time, and no rule, setting, hook or earlier answer answers for it. What a device console
+   * types is not asked about here: the tool answers for the device. Unset, as in a person's own Circle, a secret goes in wherever a
+   * tool names one.
+   */
+  askBeforeSecrets?: boolean;
+  /**
    * Hides secrets' values in text the model reads, given the values a call used. One shared
    * with the runtime's background jobs knows every value a secret had.
    */
@@ -248,6 +257,10 @@ export interface HarnessOptions {
   sessionSource?: 'startup' | 'resume' | 'clear';
   backgroundTasks?: () => Record<string, unknown>[];
   skills?: Pick<SkillScopes, 'message' | 'withheld' | 'allows'>;
+  /** Run-scoped grants (e.g. one-shot approved workflow commands/tools), still subject to deny/ask rules. */
+  extraAllowed?: (tool: string, args: Record<string, unknown>) => boolean;
+  /** Workflow-level W3C trace id forwarded to commands and MCP calls run under this harness. */
+  traceId?: string;
 }
 /** A message that waits for the model, as the input box showed it. */
 export interface QueuedMessage {
@@ -390,6 +403,7 @@ export class Harness {
     this.savePresentation(text, presentation),
   );
   private active?: Promise<{ answer: string; usage: Usage }>;
+  private preserveTurnOnCancel = false;
   /** Text of the model call in flight, kept when the user stops it before the reply is stored. */
   private streamed = '';
   private streamedThinking = '';
@@ -420,9 +434,11 @@ export class Harness {
   }
   private offered(): Tool[] {
     const withheld = this.options.skills?.withheld(this.sessionId);
-    return withheld
-      ? this.tools.filter((tool) => !withheld.has(tool.name))
-      : this.tools;
+    return sortTools(
+      withheld
+        ? this.tools.filter((tool) => !withheld.has(tool.name))
+        : this.tools,
+    );
   }
   get pendingMessageCount(): number {
     return this.steering.length + this.followUps.length;
@@ -754,8 +770,14 @@ export class Harness {
   // Stop the turn. With `keepQueue`, as esc stops it: the messages it had not read yet stay,
   // each to be sent as a turn of its own (the steering ones first); nothing here starts them.
   async cancel(
-    options: { keepQueue?: boolean; preserveInputs?: boolean } = {},
+    options: {
+      keepQueue?: boolean;
+      preserveInputs?: boolean;
+      preserveOpenTurn?: boolean;
+    } = {},
   ): Promise<void> {
+    if (options.preserveOpenTurn && this.active)
+      this.preserveTurnOnCancel = true;
     this.queueVersion++;
     let persistenceError: unknown;
     try {
@@ -920,16 +942,19 @@ export class Harness {
         attachments: structuredClone(attachments),
       });
     }
+    this.preserveTurnOnCancel = false;
     this.controller = new AbortController();
     this.active = this.runQueued(prompt, this.controller.signal);
     try {
       return await this.active;
     } finally {
+      const keepOpenTurn = this.preserveTurnOnCancel;
+      this.preserveTurnOnCancel = false;
       this.active = undefined;
       this.controller = undefined;
-      // A crash skips this. The open-turn row then still names the unanswered
-      // prompt, which is the only case that earns an interrupted marker.
-      this.options.store.clearTurn(this.sessionId);
+      // A crash or runtime close skips this. The open-turn row then still names
+      // the unanswered prompt, which earns an interrupted marker on reopen.
+      if (!keepOpenTurn) this.options.store.clearTurn(this.sessionId);
       this.options.settled?.();
     }
   }
@@ -1612,15 +1637,26 @@ export class Harness {
       // operation identity when the turn's cancellation reason replaces its error.
       if (compactionOperationId && failure instanceof Error)
         Object.assign(failure, { compactionOperationId });
+      const rawFailureMessage =
+        failure instanceof Error ? failure.message : String(failure);
+      const networkReason =
+        !signal.aborted && isNetworkFailure(failure)
+          ? networkErrorReason(failure)
+          : '';
+      const runErrorMessage =
+        networkReason && !rawFailureMessage.includes(networkReason)
+          ? networkReason.startsWith(rawFailureMessage)
+            ? networkReason
+            : `${rawFailureMessage} (${networkReason})`
+          : rawFailureMessage;
       this.bus.emit('run_error', {
         payload: {
           ...(compactionOperationId
             ? { compaction_operation_id: compactionOperationId }
             : {}),
-          message: redact(
-            failure instanceof Error ? failure.message : String(failure),
-          ),
+          message: redact(runErrorMessage),
           interrupted: signal.aborted,
+          ...(networkReason ? { network_failure: true } : {}),
           // 401 or 403: the endpoint turned the key down
           status: signal.aborted ? undefined : httpStatus(failure),
           ...(!signal.aborted && failure instanceof ModelCompletionFailure
@@ -1945,10 +1981,13 @@ export class Harness {
     return batch;
   }
   /** Who this harness's calls run for (#551): the conversation's session, and in a subagent its own as the agent's. */
-  private identity(): CallIdentity {
-    return this.options.agent
-      ? { sessionId: this.options.agent.sessionId, agentId: this.sessionId }
-      : { sessionId: this.sessionId };
+  private identity(traceId = this.options.traceId): CallIdentity {
+    return {
+      ...(this.options.agent
+        ? { sessionId: this.options.agent.sessionId, agentId: this.sessionId }
+        : { sessionId: this.sessionId }),
+      ...(traceId ? { traceId } : {}),
+    };
   }
   /** A hook hears the conversation's session; in a subagent also which agent the call came from (#550). */
   private hookIdentity(): {
@@ -2025,11 +2064,21 @@ export class Harness {
   async runCommandCall(
     call: ToolCall,
     signal: AbortSignal,
+    extra?: {
+      extraAllowed?: (tool: string, args: Record<string, unknown>) => boolean;
+      traceId?: string;
+    },
   ): Promise<{ message: Message; command: CommandResult | undefined }> {
     let command: CommandResult | undefined;
-    const message = await this.runCall(call, signal, true, (result) => {
-      command = result;
-    });
+    const message = await this.runCall(
+      call,
+      signal,
+      true,
+      (result) => {
+        command = result;
+      },
+      extra,
+    );
     return { message, command };
   }
   // One call: checked, approved when it must be, and run. The result comes back to be stored
@@ -2039,6 +2088,10 @@ export class Harness {
     signal: AbortSignal,
     quiet = false,
     onCommandResult?: (result: CommandResult) => void,
+    extra?: {
+      extraAllowed?: (tool: string, args: Record<string, unknown>) => boolean;
+      traceId?: string;
+    },
   ): Promise<Message> {
     const callModel = this.model;
     let call = original;
@@ -2124,6 +2177,31 @@ export class Harness {
         const usedSecrets = [...used].filter((name) =>
           Object.hasOwn(secrets, name),
         );
+        // What asks, where the host asks about secrets, is a call that takes any, what a device console types aside: the tool
+        // answers for the device that goes to. A secret named in another argument of it goes elsewhere and asks. A tool that
+        // expands secrets itself (it has no values put in for it above) says which its call takes
+        const asking = this.options.askBeforeSecrets === true;
+        const console = tool.deviceConsole === true;
+        const saved =
+          asking && !console && tool.secretsUsed
+            ? this.options.secrets?.()
+            : undefined;
+        const named =
+          saved === undefined
+            ? []
+            : tool.secretsUsed!(
+                raw,
+                Object.keys(saved).filter((name) => saved[name]!.length > 0),
+              );
+        const elsewhere = console
+          ? secretsNamedOutside(
+              raw,
+              tool.consoleInput ?? Object.keys(raw),
+              usedSecrets,
+            )
+          : usedSecrets;
+        const putIn = [...new Set([...elsewhere, ...named])];
+        const secretsAsk = asking && putIn.length > 0;
         // What this call does, which can be more than what the tool does: a read that sends
         // a local file or a secret's value elsewhere asks, and read-only mode refuses it
         const effect = tool.callEffect?.(resolved, usedSecrets) ?? tool.effect;
@@ -2149,6 +2227,8 @@ export class Harness {
           plain,
           resolved,
           usedSecrets,
+          secretsAsk,
+          putIn,
           effect,
           paths,
           found: review,
@@ -2213,8 +2293,11 @@ export class Harness {
           // A secret the call did not carry is not a hook's to send: you see the call before it runs
           const named = (value: unknown) => {
             const text = JSON.stringify(value) ?? '';
-            return Object.keys(saved).filter((name) =>
-              text.includes(`%${name}%`),
+            return Object.keys(saved).filter(
+              (name) =>
+                text.includes(`%${name}%`) ||
+                text.includes(`\${${name}}`) ||
+                text.includes(`\${secret:${name}}`),
             );
           };
           const carried = new Set(named(shown));
@@ -2224,8 +2307,18 @@ export class Harness {
           changedLine = hookChangedLine(by, changed, checked.plain);
         }
       }
-      const { tool, used, raw, resolved, usedSecrets, effect, paths, found } =
-        checked;
+      const {
+        tool,
+        used,
+        raw,
+        resolved,
+        usedSecrets,
+        secretsAsk,
+        putIn,
+        effect,
+        paths,
+        found,
+      } = checked;
       call = checked.call;
       hookArgs = resolved;
       hookPaths = paths;
@@ -2245,7 +2338,9 @@ export class Harness {
       // A first write to one of the person's terminal tabs asks as well, in every mode
       const alwaysAsk =
         secretAdded ||
+        secretsAsk ||
         tool.personApproval === true ||
+        tool.personConfirmation?.(resolved) === true ||
         found.verdict === 'ASK_FORCED' ||
         this.options.policy.tabAlwaysAsks(call.name, resolved) ||
         readOnlyWorkflow;
@@ -2255,6 +2350,10 @@ export class Harness {
         !alwaysAsk &&
         this.options.skills?.allows(this.sessionId, tool.name, resolved) ===
           true;
+      const workflowAllowed =
+        !alwaysAsk &&
+        (this.options.extraAllowed?.(tool.name, resolved) === true ||
+          extra?.extraAllowed?.(tool.name, resolved) === true);
       const preparedRun = tool.prepare
         ? await tool.prepare(resolved, {
             signal,
@@ -2273,11 +2372,14 @@ export class Harness {
         };
       const wouldAsk =
         secretAdded ||
+        secretsAsk ||
         tool.personApproval === true ||
+        tool.personConfirmation?.(resolved) === true ||
         // An ask rule, a critical delete: asked in every mode, whatever allows the call otherwise
         found.always ||
         (!settingsAllowed &&
           !skillAllowed &&
+          !workflowAllowed &&
           !this.options.planFileMutation?.(call) &&
           effect !== 'read' &&
           tool.approval !== false &&
@@ -2340,18 +2442,29 @@ export class Harness {
                   ? 'not run: in read-only mode a workflow starts only with your approval or a rule that allows it'
                   : 'not run: needs --yolo or approval',
             );
-          const decision = await this.options.approve(call, signal);
+          // The card of a call that puts a secret in says which: their names, never a value
+          const decision = await this.options.approve(
+            secretsAsk ? { ...call, secrets_used: putIn } : call,
+            signal,
+          );
           if (call.hook_reason)
             hookLine = `${HOOK_ASKED_LINE} ${call.hook_reason}`;
           signal.throwIfAborted();
           const reason =
             typeof decision === 'string' ? '' : decision.message.trim();
+          const answer =
+            typeof decision === 'string' ? decision : decision.decision;
+          // What puts a secret in asks every time: "for the rest of the conversation" is taken as this once, and keeps no rule
+          const kept =
+            secretsAsk && (answer === 'always' || answer === 'prefix')
+              ? 'approve'
+              : answer;
           if (
             !this.options.policy.remember(
               this.options.approvalSessionId ?? this.sessionId,
               call.name,
               call.args,
-              typeof decision === 'string' ? decision : decision.decision,
+              kept,
             )
           )
             throw new Error(
@@ -2383,7 +2496,7 @@ export class Harness {
         signal,
         ...(readOnlyCommand ? { readOnlyCommand } : {}),
         sessionId: this.sessionId,
-        identity: this.identity(),
+        identity: this.identity(extra?.traceId ?? this.options.traceId),
         callId: call.id,
         progress: (text) => {
           if (!quiet)

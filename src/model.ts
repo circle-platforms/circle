@@ -27,7 +27,7 @@ import type {
   ModelCompletion,
   ToolCall,
 } from './types.js';
-import { emptyUsage, UNSIGNED_GEMINI_CALL } from './types.js';
+import { emptyUsage, sortTools, UNSIGNED_GEMINI_CALL } from './types.js';
 import { commandExecutionModelContent } from './command_process.js';
 import { loadCredentials, type CircleSettings } from './settings.js';
 import {
@@ -801,23 +801,25 @@ export class GatewayModel implements ChatModel {
     }
     flushToolMedia();
     flushPendingNotes();
+    const tools: ChatCompletionCreateParamsStreaming['tools'] = sortTools(
+      request.tools,
+    ).map((tool) => ({
+      type: 'function',
+      function: {
+        name: tool.name,
+        description: tool.description,
+        parameters: tool.parameters,
+      },
+    }));
     const body: ChatCompletionCreateParamsStreaming = {
       model: this.model,
+      ...(tools.length ? { tools } : {}),
       messages,
       stream: true,
       stream_options: { include_usage: true },
       // See `responsesBody`: the conversation's steps reach the machine that cached it.
       ...(request.cacheKey ? { prompt_cache_key: request.cacheKey } : {}),
     };
-    if (request.tools.length)
-      body.tools = request.tools.map((tool) => ({
-        type: 'function',
-        function: {
-          name: tool.name,
-          description: tool.description,
-          parameters: tool.parameters,
-        },
-      }));
     const effort = this.effortFor(request);
     if (effort)
       body.reasoning_effort =
@@ -1170,7 +1172,7 @@ export class GatewayModel implements ChatModel {
       // conversation that starts with the same prompt.
       ...(request.cacheKey ? { prompt_cache_key: request.cacheKey } : {}),
     };
-    const functions = request.tools.map((tool) => ({
+    const functions = sortTools(request.tools).map((tool) => ({
       type: 'function' as const,
       name: tool.name,
       description: tool.description,
@@ -1596,18 +1598,20 @@ export class GatewayModel implements ChatModel {
         previous.content.push(...content);
       else messages.push({ role, content });
     }
+    const tools: MessageCreateParamsNonStreaming['tools'] = sortTools(
+      request.tools,
+    ).map((tool) => ({
+      name: tool.name,
+      description: tool.description,
+      input_schema: { ...tool.parameters, type: 'object' },
+    }));
     const body: MessageCreateParamsNonStreaming = {
       model: this.model,
+      ...(tools.length ? { tools } : {}),
       system,
       messages,
       max_tokens: request.maxTokens ?? this.outputBudget ?? 32000,
     };
-    if (request.tools.length)
-      body.tools = request.tools.map((tool) => ({
-        name: tool.name,
-        description: tool.description,
-        input_schema: { ...tool.parameters, type: 'object' },
-      }));
     const effort = this.effortFor(request);
     if (request.effort === '') {
       // Omitting `thinking` leaves glm-5.3 free to reason until max_tokens.

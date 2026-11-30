@@ -76,6 +76,13 @@ snapshot.mcp = [hub, other];
 let update: RuntimeUpdate = { seq: 0, connected: true, snapshot };
 let listener: ((value: RuntimeUpdate) => void) | undefined;
 const commands: RuntimeCommand[] = [];
+const updateActions: string[] = [];
+let updateState: import('../../desktop/src/contracts').UpdateState = {
+  phase: 'idle',
+};
+let updateListener:
+  | ((value: import('../../desktop/src/contracts').UpdateState) => void)
+  | undefined;
 function emit() {
   update = {
     seq: update.seq + 1,
@@ -83,6 +90,11 @@ function emit() {
     snapshot: structuredClone(snapshot),
   };
   listener?.(update);
+}
+function emitUpdate(next: import('../../desktop/src/contracts').UpdateState) {
+  updateState = next;
+  updateListener?.(next);
+  return next;
 }
 const host = {
   runtimeState: async () => structuredClone(update),
@@ -92,6 +104,38 @@ const host = {
       listener = undefined;
     };
   },
+  updateState: async () => updateState,
+  onUpdate: (
+    callback: (
+      value: import('../../desktop/src/contracts').UpdateState,
+    ) => void,
+  ) => {
+    updateListener = callback;
+    return () => {
+      updateListener = undefined;
+    };
+  },
+  update: async (
+    action: import('../../desktop/src/contracts').UpdateAction,
+  ) => {
+    updateActions.push(action);
+    if (action === 'check')
+      return emitUpdate({
+        phase: 'available',
+        version: snapshot.versionRequirement?.requiredVersion ?? '1.20.0',
+      });
+    if (action === 'download')
+      return emitUpdate({
+        phase: 'ready',
+        version: snapshot.versionRequirement?.requiredVersion ?? '1.20.0',
+      });
+    if (action === 'install')
+      return emitUpdate({
+        phase: 'installing',
+        version: snapshot.versionRequirement?.requiredVersion ?? '1.20.0',
+      });
+    return updateState;
+  },
   onTerminalEvent: () => () => {},
   onBrowserEvent: () => () => {},
   onAction: () => () => {},
@@ -99,14 +143,123 @@ const host = {
   browserState: async () => ({ sessionId: 'none' }),
   runtimeCommand: async (command: RuntimeCommand) => {
     if (command.name !== 'workspace-service') commands.push(command);
+    if (
+      command.name === 'confirm-version-upgrade' &&
+      snapshot.versionRequirement
+    ) {
+      snapshot.versionRequirement = {
+        ...snapshot.versionRequirement,
+        status: 'updating',
+      };
+      emit();
+      return { id: command.id, ok: true };
+    }
+    if (
+      command.name === 'dismiss-version-requirement' &&
+      snapshot.versionRequirement
+    ) {
+      snapshot.versionRequirement = {
+        ...snapshot.versionRequirement,
+        status: 'dismissed',
+      };
+      emit();
+      return { id: command.id, ok: true };
+    }
     // No Hub answers at the address typed: what findHub says when every candidate is silent
-    if (command.name === 'hub-connect')
+    if (command.name === 'hub-connect') {
+      if (command.payload.address === 'https://192.0.2.20:7420') {
+        const trusted = commands.some(
+          (entry) =>
+            entry.name === 'trust-certificate' &&
+            entry.payload.host === '192.0.2.20:7420' &&
+            entry.payload.fingerprint ===
+              'SHA256:syntheticHashBase64ForTest1234567890abcdef',
+        );
+        if (!trusted) {
+          return {
+            id: command.id,
+            ok: false,
+            errorCode: 'UNTRUSTED_CERTIFICATE',
+            errorCertificate: {
+              url: 'https://192.0.2.20:7420/',
+              host: '192.0.2.20:7420',
+              fingerprint: 'SHA256:syntheticHashBase64ForTest1234567890abcdef',
+              fingerprint256: 'AA:BB:CC:DD',
+              subject: 'CN=192.0.2.20',
+              issuer: 'CN=192.0.2.20',
+              validTo: 'Jan  1 00:00:00 2030 GMT',
+              privateHost: true,
+              reason: 'self-signed certificate',
+            },
+            error:
+              'TLS certificate for 192.0.2.20:7420 is not trusted (SHA256:syntheticHashBase64ForTest1234567890abcdef)',
+          };
+        }
+        snapshot.mcp = [{ ...hub, url: 'https://192.0.2.20:7420/mcp' }, other];
+        emit();
+        return {
+          id: command.id,
+          ok: true,
+          data: { endpoint: 'https://192.0.2.20:7420/mcp' },
+        };
+      }
       return {
         id: command.id,
         ok: false,
         error:
           'no Circle Hub answers at https://192.0.2.10, http://192.0.2.10, https://192.0.2.10:7420 or http://192.0.2.10:7420',
       };
+    }
+    if (command.name === 'hub-login') {
+      const payload = (command.payload ?? {}) as {
+        username?: string;
+        password?: string;
+      };
+      if (payload.password === 'bad-pass') {
+        return {
+          id: command.id,
+          ok: false,
+          error: '用户名或密码错误',
+        };
+      }
+      if (payload.password === 'init-secret') {
+        snapshot.mcp = [
+          {
+            ...hub,
+            status: 'not connected',
+            tools: [],
+            signIn: {
+              url: 'http://192.0.2.10:7420/oauth/authorize',
+            },
+          },
+          other,
+        ];
+        emit();
+        return {
+          id: command.id,
+          ok: true,
+          data: {
+            endpoint: 'http://192.0.2.10:7420/mcp',
+            mustChangePassword: true,
+            message:
+              'You must change your initial password on the Hub page before connecting.',
+            signIn: {
+              url: 'http://192.0.2.10:7420/oauth/authorize',
+            },
+          },
+        };
+      }
+      snapshot.mcp = [hub, other];
+      emit();
+      return {
+        id: command.id,
+        ok: true,
+        data: {
+          endpoint: 'http://192.0.2.10:7420/mcp',
+          username: payload.username,
+        },
+      };
+    }
     return { id: command.id, ok: true };
   },
 } as unknown as DesktopBridge;
@@ -115,7 +268,16 @@ const runtime = new LiveRuntime(host, update);
 Object.assign(window, {
   hubExtensionFixture: {
     commands,
+    updateActions,
     snapshot: () => runtime.getSnapshot(),
+    setVersionRequirement: (
+      req?: import('../src/model/types').VersionRequirementView,
+    ) => {
+      updateActions.length = 0;
+      emitUpdate({ phase: 'idle' });
+      snapshot.versionRequirement = req;
+      emit();
+    },
     // No Hub yet: its page asks for the IP address
     removeHub: () => {
       snapshot.mcp = [other];
@@ -145,6 +307,20 @@ Object.assign(window, {
           status: 're-authorization required',
           error: 're-authorization required',
           tools: mcpConnected ? hub.tools : [],
+        },
+        other,
+      ];
+      emit();
+    },
+    loginRequired: (username = 'alice') => {
+      snapshot.mcp = [
+        {
+          ...hub,
+          mcpConnected: false,
+          status: 'login required',
+          error: 'login required',
+          loginRequired: { username },
+          tools: [],
         },
         other,
       ];

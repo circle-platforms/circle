@@ -54,13 +54,11 @@ export function removeSecret(home: string, name: string): boolean {
   return true;
 }
 
-const reference = (names: string[]): RegExp | undefined =>
-  names.length
-    ? new RegExp(
-        `%(${[...names].sort((a, b) => b.length - a.length).join('|')})%`,
-        'g',
-      )
-    : undefined;
+const reference = (names: string[]): RegExp | undefined => {
+  if (!names.length) return undefined;
+  const alt = [...names].sort((a, b) => b.length - a.length).join('|');
+  return new RegExp(`(?:%(${alt})%|\\$\\{(?:secret:)?(${alt})\\})`, 'g');
+};
 export function expandVariables<T>(
   value: T,
   values: Record<string, string>,
@@ -71,10 +69,14 @@ export function expandVariables<T>(
 ): T {
   if (!pattern) return value;
   if (typeof value === 'string')
-    return value.replace(pattern, (_whole, name: string) => {
-      used.add(name);
-      return values[name]!;
-    }) as T;
+    return value.replace(
+      pattern,
+      (_whole, percentName?: string, braceName?: string) => {
+        const name = percentName ?? braceName!;
+        used.add(name);
+        return values[name]!;
+      },
+    ) as T;
   if (Array.isArray(value))
     return value.map((item) =>
       expandVariables(item, values, used, pattern),
@@ -87,6 +89,38 @@ export function expandVariables<T>(
       ]),
     ) as T;
   return value;
+}
+/**
+ * The names among `names` that a value refers to, as `%NAME%`, `${NAME}` or `${secret:NAME}` anywhere in it: the
+ * secrets `expandVariables` would put a value in for, found without any value.
+ */
+export function secretsNamedIn(
+  value: unknown,
+  names: readonly string[],
+): string[] {
+  const used = new Set<string>();
+  expandVariables(
+    value,
+    Object.fromEntries(names.map((name) => [name, name])),
+    used,
+  );
+  return [...used];
+}
+/**
+ * The names among `names` that the values of `args` refer to, leaving out the arguments called `except`: where else than in
+ * those a call puts a secret in.
+ */
+export function secretsNamedOutside(
+  args: Record<string, unknown>,
+  except: readonly string[],
+  names: readonly string[],
+): string[] {
+  return secretsNamedIn(
+    Object.fromEntries(
+      Object.entries(args).filter(([key]) => !except.includes(key)),
+    ),
+    names,
+  );
 }
 export function replaceLongest(
   text: string,

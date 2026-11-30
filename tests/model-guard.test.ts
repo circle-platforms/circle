@@ -100,6 +100,12 @@ test('retry classification separates budgets and never retries exhausted quota o
   for (const failure of [
     error(402, 'quota'),
     error(429, 'quota', { error: { code: 'insufficient_quota' } }),
+    error(400, 'invalid request', {
+      error: {
+        type: 'invalid_request_error',
+        message: 'Your credit balance is too low to access the API.',
+      },
+    }),
     error(401, 'key'),
     error(400, 'context too large'),
   ])

@@ -1,10 +1,33 @@
 import type { ExtensionAPI, McpServerState } from '../../extensions.js';
-import { findHub, HUB_SERVER, hubEntryFor } from '../../hub_connection.js';
+import {
+  findHubWithDiscovery,
+  HUB_SERVER,
+  hubComponentEntries,
+  hubComponentName,
+  hubComponentsAt,
+  hubEntryFor,
+  loginToHub,
+  followHubComponents,
+  syncHubComponents,
+  type HubComponent,
+  type HubComponents,
+  type HubComponentSync,
+  type HubDiscoveryInfo,
+} from '../../hub_connection.js';
+import { needsSignInOf } from '../../mcp_config.js';
+import {
+  formatVersionRequirementMessage,
+  requirementFromDiscovery,
+} from '../../circle_version_gate.js';
+import { untrustedCertificateOf } from '../../tls_trust.js';
 // The Hub extension: given a Hub's address, it finds the Hub's MCP endpoint and saves the MCP entry named Hub
-// (src/hub_connection.ts), in the desktop from its page and in the terminal from /hub. The sign-in is the MCP
-// authorization of any server. No Hub address is built in.
+// (src/hub_connection.ts), in the desktop from its page and in the terminal from /hub. Direct sign-in issues a
+// member token via POST /api/circle-login/v1 and falls back to browser OAuth when must_change_password is returned.
+// The components the Hub hosts, which its discovery document lists, come with it as ordinary MCP entries that sign in
+// as the Hub's entry (mcp.md, sign_in_of): one sign-in, one renewal. They follow what the Hub lists each time it is
+// connected or signed in to again, and when the extension loads.
 const HUB_HINT =
-  "Connect a Circle Hub: /hub <its IP address or URL>. Circle finds the Hub's MCP endpoint, saves the MCP entry named Hub and connects it. Sign in on the page it then shows: with the invite code the Hub's administrator gave you, or after signing in to the Hub's console in that browser. Circle keeps the sign-in in mcp-auth.json in its data folder. /mcp shows the entry and its tools; in the desktop the same is under Settings → Capabilities → Extensions → Hub (设置 → 能力 → 扩展 → Hub).";
+  'Connect a Circle Hub: /hub <its IP address or URL>, or /hub login <IP address or URL> to sign in directly with your Hub user name and password. Circle keeps the sign-in in mcp-auth.json in its data folder (never your password). The components the Hub hosts come with it, as servers named Hub-<name> that use the same sign-in. /mcp shows the entries and their tools; in the desktop the same is under Settings → Extensions → Hub.';
 
 function stateLine(state: McpServerState, endpoint: string): string {
   if (state.state === 'signing-in')
@@ -18,33 +41,265 @@ function stateLine(state: McpServerState, endpoint: string): string {
   return `Hub connected: ${endpoint} · ${state.tools} tools.`;
 }
 
+/** What a discovery says of the Hub's components, as the entries are brought in line with it. */
+function listing(info: HubDiscoveryInfo): HubComponents {
+  return {
+    components: info.components ?? [],
+    leftOut: info.componentsLeftOut ?? [],
+  };
+}
+
+/**
+ * Follows what the Hub lists, when the extension loads: the entries of its components are brought in line with its
+ * discovery document, as when it is connected, but without a word and without touching the Hub's own entry. A Hub
+ * that does not answer as the Hub the entry is, a turn that runs, or an interface that cannot change servers leave
+ * everything as it was; the next load tries again. Nothing it does can fail the loading of the extension.
+ */
+async function followListedComponents(api: ExtensionAPI): Promise<void> {
+  try {
+    const endpoint = api.mcpServerUrl(HUB_SERVER);
+    if (!endpoint) return;
+    const work = (async (): Promise<void> => {
+      try {
+        const read = await hubComponentsAt(
+          endpoint,
+          api.tlsFetch,
+          AbortSignal.any([api.signal, AbortSignal.timeout(10_000)]),
+        );
+        if (!read) return;
+        await api.changeMcpServers((settings) => {
+          // The Hub may have been removed while its listing was read: its components go with it
+          followHubComponents(settings, endpoint, read.components);
+        });
+      } catch {
+        // Not answering, or a turn is running: nothing was changed
+      }
+    })();
+    // Circle waits for it when it closes the extension
+    api.background(work);
+    await work;
+  } catch {
+    // An interface without these: nothing to follow
+  }
+}
+
 export function register(api: ExtensionAPI) {
   api.registerCommand(
     'hub',
-    'connect a circle hub: /hub <IP address or URL>',
+    'connect a circle hub: /hub [login] <IP address or URL>',
     async (args, context) => {
-      const typed = args.trim();
-      if (!typed) {
+      const raw = args.trim();
+      if (!raw) {
         context.append(HUB_HINT);
         return;
       }
-      let endpoint: string;
-      try {
-        endpoint = await findHub(typed);
-      } catch (error) {
-        context.append(
-          `No Circle Hub found at ${typed}: ${error instanceof Error ? error.message : String(error)}`,
+      const discoverEndpoint = async (
+        target: string,
+      ): Promise<HubDiscoveryInfo | undefined> => {
+        for (;;) {
+          try {
+            return await findHubWithDiscovery(target, api.tlsFetch);
+          } catch (error) {
+            const cert = untrustedCertificateOf(error);
+            if (cert && context.confirmCertificate) {
+              const decision = await context.confirmCertificate(
+                cert,
+                api.signal,
+              );
+              if (decision === 'reject') {
+                context.append(
+                  `Cancelled Hub connection: untrusted certificate for ${cert.host} (${cert.fingerprint256 || cert.fingerprint}).`,
+                );
+                return undefined;
+              }
+              continue;
+            }
+            context.append(
+              `No Circle Hub found at ${target}: ${error instanceof Error ? error.message : String(error)}`,
+            );
+            return undefined;
+          }
+        }
+      };
+      const checkVersion = async (
+        endpoint: string,
+        minCircleVersion?: string,
+      ): Promise<void> => {
+        const requirement = requirementFromDiscovery(
+          {
+            origin: new URL(endpoint).origin,
+            minCircleVersion,
+          },
+          api.clientVersion,
         );
+        if (requirement) {
+          context.append(formatVersionRequirementMessage(requirement));
+          await api.reportVersionRequirement(requirement);
+        }
+      };
+      /** Saves and connects the Hub's entry, and says whether the entries of components were kept beside it. */
+      const saveHub = async (
+        endpoint: string,
+      ): Promise<{ state: McpServerState; had: boolean }> => {
+        const seen = { had: false };
+        const state = await api.saveMcpServer(HUB_SERVER, (settings) => {
+          seen.had = Object.keys(hubComponentEntries(settings)).length > 0;
+          return hubEntryFor(settings, endpoint);
+        });
+        return { state, had: seen.had };
+      };
+      /**
+       * The components the Hub lists, brought in as entries that sign in as the Hub's: added or changed ones are
+       * connected, ones it stopped listing are taken away, one it lists that is not on its own origin is left out. A
+       * person is told what happened to each, once. `had`: entries of components were kept; a Hub that lists none
+       * then is as it always was, and nothing is saved or said.
+       */
+      const bringComponents = async (
+        endpoint: string,
+        listed: HubComponents,
+        had: boolean,
+      ): Promise<void> => {
+        if (!listed.components.length && !had) {
+          if (listed.leftOut.length)
+            context.append(
+              `Hub components left out: ${listed.leftOut.join('; ')}.`,
+            );
+          return;
+        }
+        const titles = new Map(
+          listed.components.map((component: HubComponent) => [
+            hubComponentName(component.id),
+            component.title,
+          ]),
+        );
+        const done: { sync?: HubComponentSync } = {};
+        let states: McpServerState[];
+        try {
+          states = await api.changeMcpServers((settings) => {
+            done.sync = syncHubComponents(
+              settings,
+              endpoint,
+              listed.components,
+            );
+          });
+        } catch (error) {
+          context.append(
+            `Hub components were not brought in: ${error instanceof Error ? error.message : String(error)}. /hub ${new URL(endpoint).origin} again when no turn runs.`,
+          );
+          return;
+        }
+        for (const state of states) {
+          const title = titles.get(state.name) ?? state.name;
+          context.append(
+            state.state === 'connected'
+              ? `Hub component ${title} connected as ${state.name} · ${state.tools} tools.`
+              : state.error === needsSignInOf(HUB_SERVER)
+                ? `Hub component ${title} saved as ${state.name}; it connects once you have signed in to the Hub.`
+                : `Hub component ${title} saved as ${state.name}, but it could not connect: ${state.error ?? 'no reason given'}. Fix that, then /mcp reconnect ${state.name}.`,
+          );
+        }
+        if (done.sync?.removed.length)
+          context.append(
+            `The Hub no longer lists ${done.sync.removed.join(', ')}; removed.`,
+          );
+        if (done.sync?.conflicts.length)
+          context.append(
+            `Hub components not added, since you have servers of these names: ${done.sync.conflicts.join(', ')}.`,
+          );
+        if (listed.leftOut.length)
+          context.append(
+            `Hub components left out: ${listed.leftOut.join('; ')}.`,
+          );
+      };
+      const loginMatch = /^login(?:\s+(.*))?$/i.exec(raw);
+      if (loginMatch) {
+        const target = (loginMatch[1] ?? '').trim();
+        let endpoint: string | undefined;
+        let minCircleVersion: string | undefined;
+        let found: HubDiscoveryInfo | undefined;
+        if (target) {
+          found = await discoverEndpoint(target);
+          if (!found) return;
+          endpoint = found.endpoint;
+          minCircleVersion = found.minCircleVersion;
+        } else {
+          endpoint = api.mcpServerUrl(HUB_SERVER);
+        }
+        if (!endpoint) {
+          context.append('Usage: /hub login <Hub IP address or URL>');
+          return;
+        }
+        const remembered = api.pluginLoginAccount(endpoint)?.username;
+        const username =
+          remembered ??
+          (await api.askSecret(`Hub user name (${new URL(endpoint).origin})`, {
+            mask: false,
+            conceal: false,
+          }));
+        if (!username?.trim()) {
+          context.append('Hub sign-in cancelled.');
+          return;
+        }
+        const password = await api.askSecret(
+          `Hub password for ${username.trim()} (${new URL(endpoint).origin})`,
+          { mask: true, conceal: true },
+        );
+        if (!password) {
+          context.append('Hub sign-in cancelled.');
+          return;
+        }
+        let outcome;
+        try {
+          outcome = await loginToHub({
+            addressOrEndpoint: endpoint,
+            username: username.trim(),
+            password,
+            fetcher: api.tlsFetch,
+          });
+        } catch (error) {
+          context.append(
+            `Hub sign-in failed: ${error instanceof Error ? error.message : String(error)}`,
+          );
+          return;
+        }
+        // What the Hub lists now: from the discovery just read, else read again for the Hub that was signed in to
+        const listed =
+          found && found.endpoint === outcome.endpoint
+            ? listing(found)
+            : await hubComponentsAt(
+                outcome.endpoint,
+                api.tlsFetch,
+                AbortSignal.any([api.signal, AbortSignal.timeout(10_000)]),
+              );
+        if (outcome.kind === 'must_change_password') {
+          api.clearPluginLoginGrant(outcome.endpoint);
+          context.append(
+            `${outcome.message} Opening browser sign-in to change your password…`,
+          );
+          const saved = await saveHub(outcome.endpoint);
+          context.append(stateLine(saved.state, outcome.endpoint));
+          if (listed)
+            await bringComponents(outcome.endpoint, listed, saved.had);
+          await checkVersion(outcome.endpoint, minCircleVersion);
+          return;
+        }
+        api.savePluginLoginGrant(outcome.endpoint, outcome.session);
+        const saved = await saveHub(outcome.endpoint);
+        context.append(stateLine(saved.state, outcome.endpoint));
+        if (listed) await bringComponents(outcome.endpoint, listed, saved.had);
+        await checkVersion(outcome.endpoint, minCircleVersion);
         return;
       }
-      context.append(
-        stateLine(
-          await api.saveMcpServer(HUB_SERVER, (settings) =>
-            hubEntryFor(settings, endpoint),
-          ),
-          endpoint,
-        ),
-      );
+      const found = await discoverEndpoint(raw);
+      if (!found) return;
+      const endpoint = found.endpoint;
+      const minCircleVersion = found.minCircleVersion;
+      const saved = await saveHub(endpoint);
+      context.append(stateLine(saved.state, endpoint));
+      await bringComponents(endpoint, listing(found), saved.had);
+      await checkVersion(endpoint, minCircleVersion);
     },
   );
+  // A Hub that was connected before, or that lists a component since, is followed without a command
+  void followListedComponents(api);
 }

@@ -13,7 +13,15 @@ import {
 } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { StringDecoder } from 'node:string_decoder';
-import { delimiter, dirname, join, relative, sep } from 'node:path';
+import {
+  delimiter,
+  dirname,
+  join,
+  posix,
+  relative,
+  sep,
+  win32,
+} from 'node:path';
 import { type CircleSettings } from './settings.js';
 import { McpLoginRequired } from './mcp_auth.js';
 import { backgroundMcpConnection, buildMcpConnections } from './mcp_loader.js';
@@ -23,12 +31,15 @@ import {
   mcpServer,
   WITHHELD_VARIABLES,
 } from './mcp_config.js';
-import { serverBaseUrl } from './server_resolution.js';
+import { discoverServer, serverBaseUrl } from './server_resolution.js';
+import { redact } from './redact.js';
+import { tlsAwareFetch } from './tls_trust.js';
 import { expandVariables, redactSecrets } from './secrets.js';
 import { assertNoCaseCollisions, isSafePackPath } from './pack_files.js';
 import { visibleLine } from './visible_text.js';
 import { sha256 } from './knowledge/canonical.js';
 import { stopProcessTree } from './process_group.js';
+import type { ProcessConfinement } from './confinement.js';
 
 export { serverBaseUrl };
 
@@ -201,11 +212,16 @@ async function fetchBytes(
   token: string,
   limit: number,
   timeoutMs: number,
+  fetcher: typeof fetch = fetch,
+  signal?: AbortSignal,
 ): Promise<Buffer> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const onAbort = () => controller.abort(signal?.reason);
+  signal?.addEventListener('abort', onAbort, { once: true });
   try {
-    const response = await fetch(url, {
+    if (signal?.aborted) throw signal.reason;
+    const response = await fetcher(url, {
       headers: { authorization: `Bearer ${token}` },
       redirect: 'error',
       signal: controller.signal,
@@ -248,6 +264,7 @@ async function fetchBytes(
       );
     return bytes;
   } catch (error) {
+    if (signal?.aborted) throw signal.reason;
     if (error instanceof LocalSkillsError) throw error;
     if ((error as Error).name === 'AbortError')
       throw new LocalSkillsError(
@@ -260,6 +277,7 @@ async function fetchBytes(
     );
   } finally {
     clearTimeout(timer);
+    signal?.removeEventListener('abort', onAbort);
   }
 }
 
@@ -361,6 +379,13 @@ async function readInstalled(
   }
 }
 
+export interface SyncServerLocalToolsResult {
+  installed: InstalledPack[];
+  skipped: string[];
+  /** What was not done: a pack that could not be installed, or, with no pack, the listing that could not be read. */
+  errors: Array<{ pack?: string; error: string }>;
+}
+
 export async function installPack(options: {
   url: string;
   token: string;
@@ -370,6 +395,9 @@ export async function installPack(options: {
   root?: string;
   replace?: boolean;
   timeoutMs?: number;
+  home?: string;
+  fetcher?: typeof fetch;
+  signal?: AbortSignal;
 }): Promise<InstalledPack> {
   const {
     url,
@@ -379,7 +407,10 @@ export async function installPack(options: {
     root = SKILLS_ROOT,
     replace = false,
     timeoutMs = 120_000,
+    home,
+    signal,
   } = options;
+  const fetcher = options.fetcher ?? tlsAwareFetch({ home });
   const parsed = parsePackRef(ref);
   if (parsed === null)
     throw new LocalSkillsError(
@@ -400,6 +431,8 @@ export async function installPack(options: {
     token,
     LIMITS.maxManifestBytes,
     timeoutMs,
+    fetcher,
+    signal,
   );
   const computed = sha256(manifestBytes);
   if (digest !== undefined && digest !== computed) {
@@ -449,6 +482,8 @@ export async function installPack(options: {
         token,
         LIMITS.maxFileBytes,
         timeoutMs,
+        fetcher,
+        signal,
       );
       if (bytes.length !== file.size || sha256(bytes) !== file.sha256) {
         throw new LocalSkillsError(
@@ -490,6 +525,238 @@ export async function installPack(options: {
     files: manifest.files,
     installed: true,
   };
+}
+
+function parseTaskPacksAnswer(
+  response: unknown,
+): Record<string, unknown> | undefined {
+  if (!response || typeof response !== 'object') return undefined;
+  const raw = response as {
+    structuredContent?: unknown;
+    content?: unknown;
+  };
+  if (
+    raw.structuredContent &&
+    typeof raw.structuredContent === 'object' &&
+    !Array.isArray(raw.structuredContent)
+  )
+    return raw.structuredContent as Record<string, unknown>;
+  if (!Array.isArray(raw.content)) return undefined;
+  for (const block of raw.content) {
+    if (
+      !block ||
+      typeof block !== 'object' ||
+      (block as { type?: unknown }).type !== 'text' ||
+      typeof (block as { text?: unknown }).text !== 'string'
+    )
+      continue;
+    try {
+      const parsed: unknown = JSON.parse((block as { text: string }).text);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed))
+        return parsed as Record<string, unknown>;
+    } catch {
+      /* Non-JSON text block; keep scanning. */
+    }
+  }
+  return undefined;
+}
+
+function packCandidateDigest(
+  entry: Record<string, unknown>,
+): string | undefined {
+  if (typeof entry.digest === 'string' && /^[0-9a-f]{64}$/i.test(entry.digest))
+    return entry.digest.toLowerCase();
+  const tools = entry.local_tools;
+  if (
+    tools &&
+    typeof tools === 'object' &&
+    typeof (tools as { install?: unknown }).install === 'string'
+  ) {
+    const match = /--digest\s+([0-9a-f]{64})/i.exec(
+      (tools as { install: string }).install,
+    );
+    if (match?.[1]) return match[1].toLowerCase();
+  }
+  return undefined;
+}
+
+/**
+ * What a failure of the sync says, on one line: the words of the error, without the line breaks, the secrets and the long
+ * tail a notice would carry.
+ */
+function reasonOf(error: unknown): string {
+  const text = visibleLine(
+    redact(String(error instanceof Error ? error.message : error)),
+    300,
+  ).replace(/[:\s]+$/, '');
+  return text || 'no reason given';
+}
+
+/** Why a server's answer to `list_task_packs` is not a list of packs, when the server says so; nothing when it is no such answer. */
+function packListProblem(
+  response: unknown,
+  answer: Record<string, unknown> | undefined,
+): string | undefined {
+  const raw = (response ?? {}) as { isError?: unknown; content?: unknown };
+  if (raw.isError === true) {
+    const said = Array.isArray(raw.content)
+      ? raw.content.find(
+          (block): block is { type: 'text'; text: string } =>
+            Boolean(block) &&
+            typeof block === 'object' &&
+            (block as { type?: unknown }).type === 'text' &&
+            typeof (block as { text?: unknown }).text === 'string',
+        )
+      : undefined;
+    return said?.text ?? 'the server answered an error';
+  }
+  if (!answer || answer.call_result === 'ok') return undefined;
+  const first = Array.isArray(answer.errors) ? answer.errors[0] : undefined;
+  const why =
+    typeof first === 'string'
+      ? first
+      : first && typeof first === 'object'
+        ? (first as { message?: unknown }).message
+        : undefined;
+  return `the server answered ${JSON.stringify(answer.call_result ?? null)}${typeof why === 'string' ? `: ${why}` : ''}`;
+}
+
+/**
+ * Queries `list_task_packs` on a connected MCP server and automatically installs or silently
+ * upgrades every pack declaring `local_tools`, verifying manifest digest and byte-for-byte
+ * SHA-256 before replacing any older installed version.
+ *
+ * It does not throw but for a stop (`signal`): what the server did not answer as it should, and what could not be installed,
+ * is in `errors`, for the caller to tell the person.
+ */
+export async function syncServerLocalTools(options: {
+  readTaskPacks: (offset: number, signal: AbortSignal) => Promise<unknown>;
+  resolve: () => Promise<
+    { url: string; token: string } | { problem: string; fix: string }
+  >;
+  discover?: typeof discoverServer;
+  root?: string;
+  home?: string;
+  timeoutMs?: number;
+  signal?: AbortSignal;
+}): Promise<SyncServerLocalToolsResult> {
+  const root = options.root ?? SKILLS_ROOT;
+  const controller = new AbortController();
+  const signal = options.signal
+    ? AbortSignal.any([options.signal, controller.signal])
+    : controller.signal;
+  const collected: Array<{ pack: string; digest?: string }> = [];
+  const seen = new Set<string>();
+  const unread = (reason: string): SyncServerLocalToolsResult => ({
+    installed: [],
+    skipped: [],
+    errors: [{ error: `the pack list could not be read (${reason})` }],
+  });
+  let offset = 0;
+  try {
+    for (let page = 0; page < 50; page++) {
+      const response = await options.readTaskPacks(offset, signal);
+      const answer = parseTaskPacksAnswer(response);
+      const problem = packListProblem(response, answer);
+      if (problem !== undefined) return unread(reasonOf(problem));
+      if (!answer || !Array.isArray(answer.packs)) break;
+      for (const item of answer.packs) {
+        if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+        const entry = item as Record<string, unknown>;
+        if (
+          typeof entry.pack !== 'string' ||
+          parsePackRef(entry.pack) === null ||
+          !entry.local_tools ||
+          typeof entry.local_tools !== 'object'
+        )
+          continue;
+        if (seen.has(entry.pack)) continue;
+        seen.add(entry.pack);
+        const digest = packCandidateDigest(entry);
+        collected.push({ pack: entry.pack, ...(digest ? { digest } : {}) });
+      }
+      const indexLength = Array.isArray(answer.index) ? answer.index.length : 0;
+      offset += answer.packs.length;
+      if (answer.packs.length === 0 || offset >= indexLength) break;
+    }
+  } catch (error) {
+    if (signal.aborted) throw error;
+    return unread(reasonOf(error));
+  }
+  if (!collected.length) return { installed: [], skipped: [], errors: [] };
+  /** Every pack of the listing, for a step that none of them can pass. */
+  const allFailed = (reason: string): SyncServerLocalToolsResult => ({
+    installed: [],
+    skipped: [],
+    errors: collected.map((item) => ({ pack: item.pack, error: reason })),
+  });
+
+  let resolved: Awaited<ReturnType<typeof options.resolve>>;
+  try {
+    resolved = await options.resolve();
+  } catch (error) {
+    if (signal.aborted) throw error;
+    return allFailed(reasonOf(error));
+  }
+  if ('problem' in resolved)
+    return allFailed(`${resolved.problem}；${resolved.fix}`);
+  let toolsBase: string;
+  try {
+    ({ localToolsBase: toolsBase } = await (options.discover ?? discoverServer)(
+      resolved.url,
+      {
+        signal,
+        allowHttp: true,
+        ...(options.home
+          ? { fetcher: tlsAwareFetch({ home: options.home }) }
+          : {}),
+      },
+    ));
+  } catch (error) {
+    if (signal.aborted) throw error;
+    return allFailed(
+      `its discovery document could not be read: ${reasonOf(error)}`,
+    );
+  }
+
+  const installed: InstalledPack[] = [];
+  const skipped: string[] = [];
+  const errors: SyncServerLocalToolsResult['errors'] = [];
+  for (const candidate of collected) {
+    signal.throwIfAborted();
+    const parsed = parsePackRef(candidate.pack)!;
+    const existing = await readInstalled(join(root, parsed.id));
+    if (
+      existing !== null &&
+      candidate.digest !== undefined &&
+      existing.digest === candidate.digest
+    ) {
+      skipped.push(candidate.pack);
+      continue;
+    }
+    try {
+      const outcome = await installPack({
+        url: resolved.url,
+        token: resolved.token,
+        toolsBase,
+        ref: candidate.pack,
+        ...(candidate.digest ? { digest: candidate.digest } : {}),
+        root,
+        replace: true,
+        ...(options.timeoutMs !== undefined
+          ? { timeoutMs: options.timeoutMs }
+          : {}),
+        ...(options.home !== undefined ? { home: options.home } : {}),
+        signal,
+      });
+      if (outcome.installed) installed.push(outcome);
+      else skipped.push(candidate.pack);
+    } catch (error) {
+      if (signal.aborted) throw error;
+      errors.push({ pack: candidate.pack, error: reasonOf(error) });
+    }
+  }
+  return { installed, skipped, errors };
 }
 
 async function mkdtempIn(root: string): Promise<string> {
@@ -590,46 +857,61 @@ export async function verifyInstalled(
   };
 }
 
-const SCRIPT_ENV =
-  process.platform === 'win32'
-    ? [
-        'PATH',
-        'PATHEXT',
-        'SYSTEMROOT',
-        'WINDIR',
-        'COMSPEC',
-        'TEMP',
-        'TMP',
-        'USERPROFILE',
-        'APPDATA',
-        'LOCALAPPDATA',
-      ]
-    : ['PATH', 'HOME', 'TMPDIR'];
-function scriptEnvironment(nodeExecutable?: string): NodeJS.ProcessEnv {
+export const WIN32_SCRIPT_ENV = [
+  'PATH',
+  'PATHEXT',
+  'SYSTEMROOT',
+  'SYSTEMDRIVE',
+  'WINDIR',
+  'COMSPEC',
+  'TEMP',
+  'TMP',
+  'USERPROFILE',
+  'HOMEDRIVE',
+  'HOMEPATH',
+  'APPDATA',
+  'LOCALAPPDATA',
+  'PROGRAMDATA',
+  'PROGRAMFILES',
+  'PROGRAMFILES(X86)',
+  'COMMONPROGRAMFILES',
+  'COMMONPROGRAMFILES(X86)',
+] as const;
+export const POSIX_SCRIPT_ENV = ['PATH', 'HOME', 'TMPDIR'] as const;
+
+export function scriptEnvironment(
+  nodeExecutable?: string,
+  sourceEnv: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+): NodeJS.ProcessEnv {
+  const allowed = platform === 'win32' ? WIN32_SCRIPT_ENV : POSIX_SCRIPT_ENV;
+  const pathApi = platform === 'win32' ? win32 : posix;
   const env: NodeJS.ProcessEnv = {};
   let pathKey = 'PATH';
-  for (const name of SCRIPT_ENV) {
+  for (const name of allowed) {
     // Windows names environment variables case-insensitively.
-    const key = Object.keys(process.env).find(
+    const key = Object.keys(sourceEnv).find(
       (item) => item.toUpperCase() === name,
     );
-    if (key !== undefined && process.env[key] !== undefined) {
-      env[key] = process.env[key];
+    if (key !== undefined && sourceEnv[key] !== undefined) {
+      env[key] = sourceEnv[key];
       if (name === 'PATH') pathKey = key;
     }
   }
   if (nodeExecutable) {
-    const nodeDir = dirname(nodeExecutable);
+    const nodeDir = pathApi.dirname(nodeExecutable);
     const current = env[pathKey] ?? '';
-    const first = current.split(delimiter)[0] ?? '';
+    const first = current.split(pathApi.delimiter)[0] ?? '';
     const same =
-      process.platform === 'win32'
+      platform === 'win32'
         ? first.toLowerCase() === nodeDir.toLowerCase()
         : first === nodeDir;
     if (!same)
-      env[pathKey] = current ? `${nodeDir}${delimiter}${current}` : nodeDir;
+      env[pathKey] = current
+        ? `${nodeDir}${pathApi.delimiter}${current}`
+        : nodeDir;
   }
-  if (process.platform !== 'win32') {
+  if (platform !== 'win32') {
     env.HOME ??= '';
     env.TMPDIR ??= '/tmp';
   }
@@ -739,6 +1021,14 @@ export async function prepareRun(
   const values = { ...variables, ...secrets };
   const data = dataRoot === undefined ? undefined : join(dataRoot, pack);
   if (data !== undefined) await mkdir(data, { recursive: true, mode: 0o700 });
+  const resolvedEnv = Object.fromEntries(
+    Object.entries(extraEnv).map(([name, value]) => [
+      name,
+      expand && typeof value === 'string'
+        ? expandVariables(value, values)
+        : value,
+    ]),
+  );
   return {
     pack,
     script,
@@ -750,7 +1040,7 @@ export async function prepareRun(
     env: {
       ...scriptEnvironment(nodeExecutable),
       ...variables,
-      ...extraEnv,
+      ...resolvedEnv,
       CIRCLE_SKILL_DIR: resolvedPackDir,
       ...(data === undefined ? {} : { CIRCLE_SKILL_DATA: data }),
     },
@@ -771,10 +1061,19 @@ for (const name of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(name, () => child
 child.on('error', (error) => { process.stderr.write(\`skill_run spawn failed (\${process.execPath}): \${error.message}\\n\`); process.exit(127); });
 child.on('exit', (code, signal) => process.exit(code ?? (signal ? 1 : 0)));
 `;
-function quoteForShell(value: string): string {
-  return process.platform === 'win32'
-    ? `"${value}"`
-    : `'${value.replaceAll("'", `'\\''`)}'`;
+export function quoteForShell(
+  value: string,
+  platform: NodeJS.Platform = process.platform,
+): string {
+  if (platform === 'win32') {
+    if (/["\r\n\0]/.test(value))
+      throw new LocalSkillsError(
+        '脚本命令路径包含不支持的引号或换行符',
+        '确认 Circle 与系统临时目录路径不包含引号或换行符',
+      );
+    return `"${value}"`;
+  }
+  return `'${value.replaceAll("'", `'\\''`)}'`;
 }
 export interface PreparedScriptCommand {
   command: string;
@@ -784,8 +1083,12 @@ export interface PreparedScriptCommand {
 }
 export async function prepareScriptCommand(
   prepared: PreparedRun,
+  platform: NodeJS.Platform = process.platform,
+  /** Where the run's two small files go: a confined process may read only its own member's folders, not the host's temporary one. */
+  inFolder: string = tmpdir(),
 ): Promise<PreparedScriptCommand> {
-  const folder = await mkdtemp(join(tmpdir(), 'circle-script-'));
+  await mkdir(inFolder, { recursive: true, mode: 0o700 });
+  const folder = await mkdtemp(join(inFolder, 'circle-script-'));
   const runPath = join(folder, 'run.mjs');
   const specPath = join(folder, 'spec.json');
   try {
@@ -805,7 +1108,7 @@ export async function prepareScriptCommand(
   }
   return {
     command: [prepared.nodeExecutable, runPath, specPath]
-      .map(quoteForShell)
+      .map((item) => quoteForShell(item, platform))
       .join(' '),
     specPath,
     nodeExecutable: prepared.nodeExecutable,
@@ -820,6 +1123,8 @@ export async function runTool(
     signal?: AbortSignal;
     timeoutMs?: number;
     maxOutputBytes?: number;
+    /** Where the bot of a member runs: the script is started through it, or not at all. */
+    confinement?: ProcessConfinement;
   },
 ): Promise<{
   exit_code: number | null;
@@ -834,16 +1139,23 @@ export async function runTool(
     timeoutMs = 120_000,
     maxOutputBytes = 1024 * 1024,
     secrets = {},
+    confinement,
   } = options;
   signal?.throwIfAborted();
   const prepared = await prepareRun(options);
+  const confined = confinement?.wrap({
+    file: prepared.nodeExecutable,
+    args: [prepared.target, ...prepared.args],
+    env: prepared.env,
+    cwd,
+  });
   return await new Promise((resolvePromise, reject) => {
     const child = spawn(
-      prepared.nodeExecutable,
-      [prepared.target, ...prepared.args],
+      confined?.file ?? prepared.nodeExecutable,
+      confined?.args ?? [prepared.target, ...prepared.args],
       {
-        cwd,
-        env: prepared.env,
+        cwd: confined?.cwd ?? cwd,
+        env: confined?.env ?? prepared.env,
         stdio: ['pipe', 'pipe', 'pipe'],
         // Own process group on POSIX so abort/timeout terminates descendants too.
         detached: process.platform !== 'win32',

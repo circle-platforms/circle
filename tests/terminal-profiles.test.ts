@@ -176,3 +176,20 @@ test('parseTarget takes a plain host, a port written after it, and an explicit p
   // A bare IPv6 without brackets stays refused: the brackets tell the port apart
   assert.equal(parseTarget('ssh', 'fe80::1'), undefined);
 });
+
+test('11-1: optional device-specific destructive_words round-trips only when configured', (t) => {
+  const path = file(t);
+  const withWords: TerminalProfile = {
+    ...profile,
+    destructiveWords: ['zeroize nvram', 'clear flash config'],
+  };
+  saveProfiles(path, [withWords]);
+  assert.deepEqual(loadProfiles(path), [withWords]);
+  const stored = JSON.parse(readFileSync(path, 'utf8')) as {
+    sessions: Record<string, unknown>[];
+  };
+  assert.deepEqual(stored.sessions[0]!.destructive_words, [
+    'zeroize nvram',
+    'clear flash config',
+  ]);
+});

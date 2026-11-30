@@ -41,6 +41,59 @@ function commandPatterns(pattern: string): string[] {
     : [text];
 }
 
+function grantMatchesTool(grantTool: string, tool: string): boolean {
+  if (grantTool === tool) return true;
+  if (!grantTool.endsWith('__*')) return false;
+  const prefix = grantTool.slice(0, -1);
+  return tool.startsWith(prefix) && !tool.slice(prefix.length).includes('__');
+}
+
+export function grantsAllow(
+  grants: readonly ToolGrant[],
+  tool: string,
+  args: Record<string, unknown>,
+  workspace: string,
+): boolean {
+  for (const grant of grants) {
+    if (!grantMatchesTool(grant.tool, tool)) continue;
+    if (!grant.patterns) return true;
+    if (
+      grant.tool === 'execute' &&
+      typeof args.command === 'string' &&
+      commandAllowed(args.command, grant.patterns, workspace)
+    )
+      return true;
+  }
+  return false;
+}
+
+/** Compiles workflow `meta.commands` and `meta.tools` declarations into scoped run-level grants. */
+export function compileWorkflowGrants(
+  commands: readonly string[] = [],
+  tools: readonly string[] = [],
+): ToolGrant[] {
+  const grants: ToolGrant[] = [];
+  for (const command of commands) {
+    if (command.trim())
+      grants.push({ tool: 'execute', patterns: commandPatterns(command) });
+  }
+  for (const raw of tools) {
+    const found = ENTRY.exec(raw.trim());
+    if (!found || found[2]?.trim() === '') continue;
+    const rawName = found[1]!;
+    const tool = Object.hasOwn(CLAUDE_TOOL_NAMES, rawName)
+      ? CLAUDE_TOOL_NAMES[rawName]!
+      : rawName;
+    const pattern = found[2]?.trim();
+    grants.push(
+      pattern !== undefined
+        ? { tool, patterns: commandPatterns(pattern) }
+        : { tool },
+    );
+  }
+  return grants;
+}
+
 export function resolveSkillTools(
   skill: Pick<SkillInfo, 'name' | 'allowed_tools' | 'disallowed_tools'>,
   known: ReadonlyMap<string, Effect>,
@@ -171,15 +224,7 @@ export class SkillScopes {
     const now = this.scopes.get(sessionId)?.now;
     if (!now?.size) return false;
     for (const tools of now.values())
-      for (const grant of tools.allowed) {
-        if (grant.tool !== tool) continue;
-        if (!grant.patterns) return true;
-        if (
-          typeof args.command === 'string' &&
-          commandAllowed(args.command, grant.patterns, this.workspace)
-        )
-          return true;
-      }
+      if (grantsAllow(tools.allowed, tool, args, this.workspace)) return true;
     return false;
   }
   state(sessionId: string): { now: string[]; next: string[] } {

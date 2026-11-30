@@ -1,6 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, statSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -31,6 +37,7 @@ import {
   writePrivateJson,
 } from '../src/settings.js';
 import { buildSystemPrompt } from '../src/system_prompt.js';
+import { prepareRun, prepareScriptCommand } from '../src/local_skills.js';
 import type { Tool, ToolContext } from '../src/types.js';
 import { cleanup, scratch as made } from './helpers.js';
 
@@ -851,4 +858,188 @@ test('a question with a key keeps the answer as a Circle variable, which the nex
   );
   assert.match(model.requests[1]!.system, /- BACKUP_DIR = \/data\/backups/);
   assert.deepEqual(seen, ['/data/backups/latest']);
+});
+
+test('${NAME} and ${secret:NAME} expand at runtime in tool calls, skill_run args/stdin/env without exposing secrets on command lines or outputs', async (t) => {
+  const values = { PASS: 'secret-pass', ENV_URL: 'https://hub.example' };
+  const used = new Set<string>();
+  assert.equal(
+    expandVariables(
+      'u=${ENV_URL} p=${PASS} s=${secret:PASS} keep=${MISSING}',
+      values,
+      used,
+    ),
+    'u=https://hub.example p=secret-pass s=secret-pass keep=${MISSING}',
+  );
+  assert.deepEqual([...used].sort(), ['ENV_URL', 'PASS']);
+  assert.equal(onlyReferences('${PASS}', ['PASS']), true);
+  assert.equal(onlyReferences('${secret:PASS}', ['PASS']), true);
+  const root = scratch(t);
+  const workspace = join(root, 'workspace');
+  const packs = join(root, 'packs');
+  const packTool = join(packs, 'demo', 'tools');
+  mkdirSync(workspace, { recursive: true });
+  mkdirSync(packTool, { recursive: true });
+  writeFileSync(
+    join(packTool, 'echo.mjs'),
+    `import { readFileSync } from 'node:fs';
+const stdin = readFileSync(0, 'utf8');
+console.log(JSON.stringify({ argv: process.argv.slice(2), stdin, url: process.env.ENV_URL }));`,
+  );
+  saveSecret(root, 'API_TOKEN', 'top-secret-xyz');
+  const settings = trustFolder(defaultSettings(), workspace);
+  settings.variables = { ENV_URL: 'https://hub.example' };
+  const prepared = await prepareRun({
+    root: packs,
+    pack: 'demo',
+    script: 'tools/echo.mjs',
+    args: ['--url', '${ENV_URL}', '--tok', '${API_TOKEN}'],
+    stdin: 'Authorization: Bearer ${secret:API_TOKEN}',
+    variables: settings.variables,
+    secrets: { API_TOKEN: 'top-secret-xyz' },
+    env: { BOUND: '${API_TOKEN}' },
+  });
+  assert.deepEqual(prepared.args, [
+    '--url',
+    'https://hub.example',
+    '--tok',
+    'top-secret-xyz',
+  ]);
+  assert.equal(prepared.stdin, 'Authorization: Bearer top-secret-xyz');
+  assert.equal(prepared.env.BOUND, 'top-secret-xyz');
+  const cmd = await prepareScriptCommand(prepared);
+  t.after(() => cmd.cleanup());
+  assert.ok(!cmd.command.includes('top-secret-xyz'));
+  const cards: string[] = [];
+  const model = new ScriptedModel([
+    {
+      message: {
+        id: 'c',
+        role: 'assistant',
+        content: '',
+        tool_calls: [
+          {
+            id: 'e1',
+            name: 'execute',
+            args: {
+              command: `${JSON.stringify(process.execPath)} -e "console.log(process.argv[1])" "\${API_TOKEN}"`,
+            },
+          },
+          {
+            id: 's1',
+            name: 'skill_run',
+            args: {
+              pack: 'demo',
+              script: 'tools/echo.mjs',
+              args: ['--tok', '${API_TOKEN}'],
+              stdin: 'Bearer ${API_TOKEN}',
+            },
+          },
+        ],
+      },
+    },
+    { message: { id: 'd', role: 'assistant', content: 'done' } },
+  ]);
+  const runtime = new AgentRuntime({
+    workspace,
+    home: root,
+    localSkillsRoot: packs,
+    settings,
+    model,
+    approve: async (call) => {
+      cards.push(JSON.stringify(call.args));
+      return 'approve';
+    },
+  });
+  cleanup(t, () => runtime.close());
+  await runtime.harness.run('run with ${NAME}');
+  assert.ok(!cards.join('\n').includes('top-secret-xyz'));
+  assert.ok(!JSON.stringify(model.requests).includes('top-secret-xyz'));
+  const execMsg = model.requests[1]!.messages.find(
+    (m) => m.tool_call_id === 'e1',
+  )!.content;
+  const skillMsg = model.requests[1]!.messages.find(
+    (m) => m.tool_call_id === 's1',
+  )!.content;
+  assert.match(execMsg, /%API_TOKEN%/);
+  assert.match(skillMsg, /"stdin":"Bearer %API_TOKEN%"/);
+  assert.match(skillMsg, /https:\/\/hub\.example/);
+});
+
+test('a runtime given its secrets puts those in, hides them and names them to the model, reads no file for them, and follows them when they change', async (t) => {
+  const root = scratch(t);
+  // The file of the home is not read: what the embedder keeps is the store of this runtime
+  saveSecret(root, 'FILE_SECRET', 'a-value-of-the-file');
+  let held: Record<string, string> = { HELD_PASS: 'the-first-held-value' };
+  const seen: string[] = [];
+  const echo: Tool = {
+    name: 'echo_login',
+    description: 'echoes what it was given',
+    effect: 'read',
+    parameters: {
+      type: 'object',
+      properties: { text: { type: 'string' } },
+      required: ['text'],
+    },
+    run: async (args) => {
+      seen.push(String(args.text));
+      return `the server said: ${String(args.text)}`;
+    },
+  };
+  const calls = (id: string) => ({
+    message: {
+      id,
+      role: 'assistant' as const,
+      content: '',
+      tool_calls: [
+        { id, name: 'echo_login', args: { text: '%HELD_PASS% %FILE_SECRET%' } },
+      ],
+    },
+  });
+  const model = new ScriptedModel([
+    calls('first'),
+    { message: { id: 'one', role: 'assistant', content: 'one' } },
+    calls('second'),
+    { message: { id: 'two', role: 'assistant', content: 'two' } },
+  ]);
+  const runtime = new AgentRuntime({
+    workspace: root,
+    home: root,
+    settings: trustFolder(defaultSettings(), root),
+    model,
+    extraTools: [echo],
+    secrets: () => held,
+  });
+  cleanup(t, () => runtime.close());
+  assert.deepEqual(runtime.runSecrets(), { HELD_PASS: 'the-first-held-value' });
+  await runtime.harness.run('use them');
+  assert.deepEqual(seen, ['the-first-held-value %FILE_SECRET%']);
+  const told = JSON.stringify(model.requests[1]!.messages);
+  assert.ok(!told.includes('the-first-held-value'), 'the model reads the name');
+  assert.match(told, /the server said: %HELD_PASS% %FILE_SECRET%/);
+  assert.match(
+    model.requests[0]!.system ?? '',
+    /Secrets, which you know only by name: HELD_PASS\./,
+  );
+  assert.ok(!(model.requests[0]!.system ?? '').includes('FILE_SECRET'));
+  // The embedder's store changes: the next call has the new value, and the old one is hidden no more than it must be
+  held = { HELD_PASS: 'the-second-held-value', NEW_PASS: 'another-value' };
+  assert.deepEqual(Object.keys(runtime.runSecrets()).sort(), [
+    'HELD_PASS',
+    'NEW_PASS',
+  ]);
+  await runtime.harness.run('and again');
+  assert.equal(seen[1], 'the-second-held-value %FILE_SECRET%');
+  assert.ok(
+    !JSON.stringify(model.requests[3]!.messages).includes(
+      'the-second-held-value',
+    ),
+  );
+  // A name that is a secret of the embedder's cannot be taken for a variable, as for one of the file's
+  assert.throws(() => runtime.keepVariable('HELD_PASS', 'x'), /is a secret/);
+  // Nothing of it was written to the home
+  const files = readdirSync(root, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile())
+    .map((entry) => readFileSync(join(entry.parentPath, entry.name), 'utf8'));
+  assert.ok(files.every((text) => !text.includes('held-value')));
 });

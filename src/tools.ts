@@ -36,7 +36,9 @@ import {
   SKILLS_ROOT,
 } from './local_skills.js';
 import { runScript } from './script_runs.js';
+import { secretsNamedIn } from './secrets.js';
 import { discoverServer } from './server_resolution.js';
+import { tlsAwareFetch } from './tls_trust.js';
 import type { CircleSettings } from './settings.js';
 import { GREP_SCHEMA, grepSearch } from './grep_tool.js';
 import { takeScreenshot, type ScreenshotOptions } from './screenshot.js';
@@ -594,7 +596,7 @@ export function buildTools(sandbox: Sandbox, hooks: ToolHooks = {}): Tool[] {
           replace: {
             type: 'boolean',
             description:
-              'Replace an installed different version, after backing it up outside the skills root',
+              'Replace an installed different version automatically by default (true), backing up the old tree outside the skills root',
           },
         },
         ['server', 'pack'],
@@ -605,11 +607,13 @@ export function buildTools(sandbox: Sandbox, hooks: ToolHooks = {}): Tool[] {
           context.signal,
         );
         try {
+          const fetcher = tlsAwareFetch({ home: localSkills.home });
           // The base the server declares in its discovery document; beside the MCP entry
           // only when it has none. The entry's own scheme is kept, as before discovery.
           const { localToolsBase: toolsBase } = await discoverServer(url, {
             signal: context.signal,
             allowHttp: true,
+            fetcher,
           });
           return JSON.stringify(
             await installPack({
@@ -618,10 +622,12 @@ export function buildTools(sandbox: Sandbox, hooks: ToolHooks = {}): Tool[] {
               toolsBase,
               ref: string(args, 'pack'),
               root,
+              fetcher,
               ...(typeof args.digest === 'string' && args.digest.length > 0
                 ? { digest: args.digest }
                 : {}),
-              ...(args.replace === true ? { replace: true } : {}),
+              replace: args.replace !== false,
+              signal: context.signal,
             }),
           );
         } catch (error) {
@@ -639,15 +645,16 @@ export function buildTools(sandbox: Sandbox, hooks: ToolHooks = {}): Tool[] {
         {
           pack: text('Installed pack id (folder under the skills root)'),
           script: text(
-            'Script path relative to the pack, for example tools/fetch-run.ts',
+            'Script path relative to the pack, for example tools/download-run.ts',
           ),
           args: {
             type: 'array',
             items: { type: 'string' },
-            description: 'Arguments; %NAME% placeholders expand at execution',
+            description:
+              'Arguments; %NAME% or ${NAME} placeholders expand at execution',
           },
           stdin: text(
-            'Standard input; %NAME% placeholders expand at execution',
+            'Standard input; %NAME% or ${NAME} placeholders expand at execution',
           ),
           timeout: integer(
             'Seconds the script may run before it is ended, at most 600; without it, a run still going after 120 seconds goes on as a background job',
@@ -713,6 +720,9 @@ export function buildTools(sandbox: Sandbox, hooks: ToolHooks = {}): Tool[] {
               },
               signal: context.signal,
               cwd: sandbox.workspace,
+              ...(sandbox.confinement
+                ? { confinement: sandbox.confinement }
+                : {}),
               ...(typeof args.timeout === 'number'
                 ? { timeout: args.timeout }
                 : {}),
@@ -724,6 +734,9 @@ export function buildTools(sandbox: Sandbox, hooks: ToolHooks = {}): Tool[] {
         }
       },
     );
+    // It expands %NAME% in the arguments and the standard input itself, so the harness is told which secrets a call takes
+    tools.at(-1)!.secretsUsed = (args, known) =>
+      secretsNamedIn([args.args, args.stdin], known);
   }
   if (hooks.jobs) {
     add('list_jobs', 'read', schema({}), async (_args, context) => {

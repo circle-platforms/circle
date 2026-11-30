@@ -319,3 +319,58 @@ export function loadSkillBody(
     .replaceAll('${CIRCLE_SKILL_DIR}', dirname(skill.path));
   return `<skill_content name="${skill.name}">\n${text}\n\nBase directory for this skill: ${dirname(skill.path)}\nRelative paths in this skill are relative to this base directory.\n</skill_content>`;
 }
+
+const AGENT_SKILL_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const AGENT_SKILL_SUBDIRS = new Set(['scripts', 'references', 'assets']);
+
+/** Validate a skill folder against the Agent Skills specification (name/dir match, frontmatter, <=500 lines, 1-level optional subdirs). */
+export function validateAgentSkillDir(directory: string): {
+  ok: boolean;
+  errors: string[];
+} {
+  const errors: string[] = [];
+  const skillFile = join(directory, 'SKILL.md');
+  if (!existsSync(skillFile) || !statSync(skillFile).isFile()) {
+    errors.push('missing SKILL.md');
+    return { ok: false, errors };
+  }
+  const text = readFileSync(skillFile, 'utf8');
+  if (text.split(/\r?\n/).length > 500)
+    errors.push('SKILL.md exceeds 500 lines');
+  const { block } = splitFrontmatter(text);
+  if (block === undefined) {
+    errors.push('SKILL.md must start with YAML frontmatter');
+  } else {
+    const { meta } = parseFrontmatter(text);
+    const dirName = basename(directory);
+    if (!meta.name) errors.push('frontmatter missing required name');
+    else {
+      if (!AGENT_SKILL_NAME.test(meta.name) || meta.name.length > 64)
+        errors.push(`invalid skill name '${meta.name}'`);
+      if (meta.name !== dirName)
+        errors.push(
+          `skill name '${meta.name}' must match directory '${dirName}'`,
+        );
+    }
+    if (!meta.description || !meta.description.trim())
+      errors.push('frontmatter missing required description');
+    else if (meta.description.length > 1024)
+      errors.push('frontmatter description exceeds 1024 characters');
+  }
+  for (const entry of readdirSync(directory, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    if (!AGENT_SKILL_SUBDIRS.has(entry.name)) {
+      errors.push(`unexpected subdirectory '${entry.name}'`);
+      continue;
+    }
+    const sub = readdirSync(join(directory, entry.name), {
+      withFileTypes: true,
+    });
+    for (const child of sub)
+      if (child.isDirectory())
+        errors.push(
+          `nested subdirectory '${entry.name}/${child.name}' exceeds one level`,
+        );
+  }
+  return { ok: errors.length === 0, errors };
+}

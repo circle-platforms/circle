@@ -170,6 +170,62 @@ try {
           ),
           [{ name: 'mcp-reload-server', payload: { name: 'Hub' } }],
         );
+        // 401 on plugin-login account: shows 'sign-in required' chip and prefills username for password-only re-login
+        await page.evaluate(() =>
+          window.hubExtensionFixture.loginRequired('alice'),
+        );
+        await hub
+          .getByRole('status')
+          .getByText(label('sign-in required', '需要登录'), { exact: true })
+          .waitFor();
+        assert.equal(
+          await hub
+            .getByRole('textbox', {
+              name: label('user name', '用户名'),
+              exact: true,
+            })
+            .inputValue(),
+          'alice',
+        );
+        // Active conversation keeps messages and composer draft intact across inline 401 re-login
+        await open('/');
+        const composer = page.locator('.composer textarea');
+        await composer.waitFor();
+        await composer.fill('keep this draft message');
+        await page.evaluate(() =>
+          window.hubExtensionFixture.loginRequired('alice'),
+        );
+        const banner = page.locator('.hub-relogin-banner');
+        await banner.waitFor();
+        assert.equal(
+          await banner
+            .getByRole('textbox', {
+              name: label('user name', '用户名'),
+              exact: true,
+            })
+            .inputValue(),
+          'alice',
+        );
+        await banner
+          .getByLabel(label('password', '密码'), { exact: true })
+          .fill('fresh-secret');
+        await banner
+          .getByRole('button', {
+            name: label('sign in', '登录'),
+            exact: true,
+          })
+          .click();
+        await banner.waitFor({ state: 'detached' });
+        assert.equal(await composer.inputValue(), 'keep this draft message');
+        assert.equal(
+          await page.evaluate(() =>
+            window.hubExtensionFixture.commands.some(
+              (c) => c.name === 'new-session',
+            ),
+          ),
+          false,
+        );
+        await open('/page/extensions?plugin=hub');
         await page.evaluate(() =>
           window.hubExtensionFixture.liveSignInFailed(),
         );
@@ -262,6 +318,141 @@ try {
           connect.map((command) => command.payload),
           [{ address: '192.0.2.10' }],
         );
+        // Self-signed Hub TLS certificate: shows host + SHA-256 fingerprint, confirms once, connects cleanly
+        await address.fill('https://192.0.2.20:7420');
+        await hub
+          .getByRole('button', { name: label('connect', '连接'), exact: true })
+          .click();
+        await hub
+          .getByText(
+            label(
+              'Verify the certificate before connecting.',
+              '连接前请先核对证书指纹。',
+            ),
+            { exact: true },
+          )
+          .waitFor();
+        await hub
+          .getByText('AA:BB:CC:DD', {
+            exact: true,
+          })
+          .waitFor();
+        await hub
+          .getByRole('button', {
+            name: label('Trust permanently and connect', '永久信任并连接'),
+            exact: true,
+          })
+          .click();
+        await hub
+          .getByText(
+            label(
+              'Hub: https://192.0.2.20:7420',
+              'Hub：https://192.0.2.20:7420',
+            ),
+            {
+              exact: false,
+            },
+          )
+          .waitFor()
+          .catch(() => {});
+        await hub
+          .getByRole('status')
+          .getByText(label('connected', '已连接'), { exact: true })
+          .waitFor();
+        const certCmds = await page.evaluate(() =>
+          window.hubExtensionFixture.commands.filter(
+            (command) => command.name === 'trust-certificate',
+          ),
+        );
+        assert.deepEqual(
+          certCmds.map((command) => command.payload),
+          [
+            {
+              host: '192.0.2.20:7420',
+              fingerprint: 'SHA256:syntheticHashBase64ForTest1234567890abcdef',
+              permanent: true,
+              reload: false,
+            },
+          ],
+        );
+        await page.evaluate(() => window.hubExtensionFixture.removeHub());
+        await address.waitFor();
+        // Direct account login fields on the same card: missing password validates locally, bad password clears
+        // password without saving, and must_change_password falls back to browser OAuth.
+        await address.fill('192.0.2.10');
+        const usernameInput = hub.getByRole('textbox', {
+          name: label('user name', '用户名'),
+          exact: true,
+        });
+        const passwordInput = hub.getByLabel(label('password', '密码'), {
+          exact: true,
+        });
+        await usernameInput.waitFor();
+        assert.equal(await passwordInput.getAttribute('type'), 'password');
+        await usernameInput.fill('alice');
+        await hub
+          .getByRole('button', { name: label('connect', '连接'), exact: true })
+          .click();
+        await hub
+          .getByRole('alert')
+          .getByText(
+            label(
+              'Enter both Hub user name and password, or leave both empty to sign in in the browser.',
+              '请输入 Hub 用户名和密码，或留空并在浏览器网页中登录。',
+            ),
+            { exact: true },
+          )
+          .waitFor();
+        await passwordInput.fill('bad-pass');
+        await hub
+          .getByRole('button', { name: label('connect', '连接'), exact: true })
+          .click();
+        await hub
+          .getByRole('alert')
+          .getByText('用户名或密码错误', { exact: true })
+          .waitFor();
+        assert.equal(await passwordInput.inputValue(), '');
+        await passwordInput.fill('init-secret');
+        await hub
+          .getByRole('button', { name: label('connect', '连接'), exact: true })
+          .click();
+        await hub
+          .getByText(
+            label(
+              'You must change your initial password on the Hub page before connecting.',
+              '初次登录前需先在 Hub 网页修改初始密码。',
+            ),
+            { exact: true },
+          )
+          .waitFor();
+        await hub
+          .getByRole('status')
+          .getByText(label('waiting for sign-in', '等待登录中'), {
+            exact: true,
+          })
+          .waitFor();
+        const logins = await page.evaluate(() =>
+          window.hubExtensionFixture.commands.filter(
+            (command) => command.name === 'hub-login',
+          ),
+        );
+        assert.deepEqual(
+          logins.map((command) => command.payload),
+          [
+            {
+              address: '192.0.2.10',
+              username: 'alice',
+              password: 'bad-pass',
+            },
+            {
+              address: '192.0.2.10',
+              username: 'alice',
+              password: 'init-secret',
+            },
+          ],
+        );
+        await page.evaluate(() => window.hubExtensionFixture.removeHub());
+        await address.fill('192.0.2.10');
         await page.screenshot({
           path: join(output, `${name}-hub-address.png`),
         });
@@ -289,6 +480,46 @@ try {
         await page.screenshot({
           path: join(output, `${name}-hub-sign-in.png`),
         });
+        // Version gate banner: manual asks confirmation before triggering Updater; confirming/auto drives Updater through install
+        await page.evaluate(() =>
+          window.hubExtensionFixture.setVersionRequirement({
+            currentVersion: '1.18.1',
+            requiredVersion: '1.20.0',
+            source: 'hub-discovery',
+            sourceName: 'http://192.0.2.10:7420',
+            mode: 'manual',
+            status: 'pending',
+          }),
+        );
+        await page
+          .locator('.version-requirement-banner')
+          .getByText(
+            label(
+              'Circle 1.18.1 is older than 1.20.0 required by http://192.0.2.10:7420. Restart Circle after upgrading.',
+              '当前 Circle 1.18.1 低于 http://192.0.2.10:7420 要求的最低版本 1.20.0，升级后需要重启 Circle。',
+            ),
+            { exact: true },
+          )
+          .waitFor();
+        assert.deepEqual(
+          await page.evaluate(() => window.hubExtensionFixture.updateActions),
+          [],
+        );
+        await page
+          .locator('.version-requirement-banner')
+          .getByRole('button', {
+            name: label('update now', '立即更新'),
+            exact: true,
+          })
+          .click();
+        await page.waitForFunction(
+          () =>
+            JSON.stringify(window.hubExtensionFixture.updateActions) ===
+            JSON.stringify(['check', 'download', 'install']),
+        );
+        await page.evaluate(() =>
+          window.hubExtensionFixture.setVersionRequirement(undefined),
+        );
         assert.deepEqual(errors, []);
         receipts.push(name);
         await page.close();

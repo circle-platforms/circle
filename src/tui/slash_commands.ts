@@ -67,6 +67,12 @@ export const BUILTIN_SLASH: SlashCommand[] = [
   },
   { name: 'mcp', description: 'List / reload MCP servers and tools' },
   {
+    name: 'bot',
+    description:
+      'Chat with your personal Hub bot: /bot [status|history|new|send <message>|stop]',
+    aliases: ['remote-bot'],
+  },
+  {
     name: 'knowledge',
     description:
       'Local knowledge and its sync server: /knowledge [status|list|search|conflicts|connect|sync|mode synced|mode local|login]',

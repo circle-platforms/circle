@@ -8,6 +8,7 @@ import {
   mkdtemp,
   mkdir,
   readdir,
+  realpath,
   rm,
   readFile,
   writeFile,
@@ -27,7 +28,11 @@ const standalone = !hubRepo;
 const afterExit = 'finish after desktop exits';
 const held = Promise.withResolvers();
 const issued = [];
-const scratch = await mkdtemp(join(tmpdir(), 'circle-bot-native-'));
+// Under the name the system resolves it to: the application names its settings file that way, and on Windows the temporary
+// folder is reached through an 8.3 short name, so the path the page shows would not contain the one made here.
+const scratch = await realpath(
+  await mkdtemp(join(tmpdir(), 'circle-bot-native-')),
+);
 
 async function startStandaloneBackend() {
   const auth = new AuthorizedServer(join(scratch, 'peer'));

@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { loadToolPrompt } from '../system_prompt.js';
 import type { Effect, Tool, ToolContext } from '../types.js';
 import type { AgentRuntime } from '../runtime.js';
-import { standsIn } from '../secrets.js';
+import { secretsNamedIn, standsIn } from '../secrets.js';
 import {
   isLocalTerminal,
   TERMINAL_KEYS,
@@ -29,6 +29,14 @@ export interface TerminalPort {
     args: Record<string, unknown>,
     signal: AbortSignal,
   ): Promise<TerminalResult>;
+  /**
+   * The device a console of this conversation sits on, by its id or its name, and how it is reached: `host:port` and the
+   * transport. A port that types a saved secret only where the person agreed (TerminalToolOptions.secretHosts) has it.
+   */
+  target?(
+    conversation: string,
+    session: string,
+  ): { transport: 'ssh' | 'telnet' | 'local'; target: string } | undefined;
 }
 
 /** The runtime's side of the device terminals, over the utility process's port. */
@@ -159,12 +167,46 @@ export interface TerminalTabFacts {
   ): Record<string, unknown>;
 }
 
+/**
+ * Where a saved secret may be typed into a console that has no host key to confirm. The bot host gives it: the person's agreement
+ * is for a secret on a device, kept for him alone, and a device without one asks.
+ */
+export interface SecretHostChecks {
+  /** Whether the person agreed to typing this secret into this device (`host:port`). */
+  agreed(secret: string, host: string): boolean;
+  /**
+   * Asks the person whether these secrets may be typed into this device, and keeps his yes for each. False when he said no,
+   * or the call was stopped: nothing is typed.
+   */
+  ask(
+    secrets: readonly string[],
+    host: string,
+    signal: AbortSignal,
+  ): Promise<boolean>;
+}
+
 export interface TerminalToolOptions {
   confirm?: TerminalConfirm;
+  /**
+   * Set where the host asks about every call that puts a saved secret in (HarnessOptions.askBeforeSecrets): an SSH console has
+   * a host key the person confirmed, and takes a saved secret with no question of its own; a Telnet console has none, and takes
+   * it only on a device the person agreed to for that secret. Needs `port.target`.
+   */
+  secretHosts?: SecretHostChecks;
   /** The person's saved device profiles, read the way the manager reads them. */
   profiles?: () => TerminalProfile[];
   /** The person's terminal tabs, as `local:<id>` sessions beside the devices. */
   tabs?: TerminalTabFacts;
+  /**
+   * Optional device-specific destructive commands supplied from environment metadata.
+   * Circle's built-in list stays generic; device-specific clear/reset phrases arrive here.
+   */
+  destructiveWords?:
+    | readonly string[]
+    | ((target: {
+        host: string;
+        profile?: string;
+      }) => readonly string[] | undefined);
 }
 
 // What the tools say of the person's terminal tabs, where the host has them.
@@ -201,9 +243,19 @@ const DESTRUCTIVE_WORDS = [
   'reset',
 ];
 
-function destructiveWord(text: string): string {
+/** Read-only view of Circle's generic device destructive word list. */
+export const GENERIC_DESTRUCTIVE_WORDS: readonly string[] = DESTRUCTIVE_WORDS;
+
+function destructiveWord(text: string, extra: readonly string[] = []): string {
   const lower = text.toLowerCase();
   for (const word of DESTRUCTIVE_WORDS) if (standsIn(lower, word)) return word;
+  if (!extra.length) return '';
+  const normalized = lower.replace(/\s+/g, ' ');
+  for (const entry of extra) {
+    const clean = entry.trim().replace(/\s+/g, ' ');
+    if (!clean) continue;
+    if (standsIn(normalized, clean.toLowerCase())) return clean;
+  }
   return '';
 }
 
@@ -215,17 +267,65 @@ export function terminalTools(
   port: TerminalPort,
   options: TerminalToolOptions = {},
 ): Tool[] {
-  const { confirm, profiles = () => [], tabs } = options;
+  const {
+    confirm,
+    profiles = () => [],
+    tabs,
+    destructiveWords,
+    secretHosts,
+  } = options;
+  if (secretHosts && !port.target)
+    throw Error(
+      'a port that asks where a secret goes tells which device a console is',
+    );
   // Each conversation's devices: the host of every session the model has seen, and the
   // last one, kept from each result like the browser keeps the site of its page
   const hosts = new Map<string, Map<string, string>>();
-  const remember = (sessionId: string, result: TerminalResult) => {
+  const sessionProfiles = new Map<string, Map<string, string>>();
+  const remember = (
+    sessionId: string,
+    result: TerminalResult,
+    profileName?: string,
+  ) => {
     if (typeof result.host !== 'string' || !result.host) return;
     let own = hosts.get(sessionId);
     if (!own) hosts.set(sessionId, (own = new Map()));
-    if (typeof result.session === 'string' && result.session)
+    if (typeof result.session === 'string' && result.session) {
       own.set(result.session, result.host);
+      if (profileName) {
+        let names = sessionProfiles.get(sessionId);
+        if (!names) sessionProfiles.set(sessionId, (names = new Map()));
+        names.set(result.session, profileName);
+      }
+    }
     own.set('*', result.host);
+  };
+  const extraDestructiveWords = (
+    host: string,
+    sessionId: string,
+    sessionName: unknown,
+  ): string[] => {
+    const remembered =
+      typeof sessionName === 'string'
+        ? sessionProfiles.get(sessionId)?.get(sessionName)
+        : undefined;
+    const matchedProfile = remembered
+      ? profiles().find(
+          (one) => one.name.toLowerCase() === remembered.toLowerCase(),
+        )
+      : host
+        ? profiles().find((one) => profileTarget(one) === host)
+        : undefined;
+    const fromProfile = matchedProfile?.destructiveWords ?? [];
+    const fromOption =
+      typeof destructiveWords === 'function'
+        ? (destructiveWords({
+            host,
+            ...(matchedProfile?.name ? { profile: matchedProfile.name } : {}),
+          }) ?? [])
+        : (destructiveWords ?? []);
+    if (!fromProfile.length && !fromOption.length) return [];
+    return [...fromProfile, ...fromOption];
   };
   /** The device an action acts on, for its approval, known before anything runs. */
   const hostFor = (
@@ -315,8 +415,42 @@ export function terminalTools(
         context.signal,
       );
     }
-    remember(context.sessionId, result);
+    remember(
+      context.sessionId,
+      result,
+      action === 'connect' && typeof args.profile === 'string' && args.profile
+        ? args.profile
+        : undefined,
+    );
     return result;
+  };
+  /**
+   * Where this call types a saved secret: into a Telnet console the person has not agreed to for it, nothing is typed. An SSH
+   * console has had its host key confirmed, or no console of it could be open; a terminal tab of the person's own is theirs.
+   */
+  const agreeSecretHosts = async (
+    args: Record<string, unknown>,
+    context: ToolContext,
+  ): Promise<void> => {
+    if (!secretHosts) return;
+    // Only what the call types: another argument that names a secret was asked about before the tool ran
+    const named = secretsNamedIn(
+      context.rawArgs?.text,
+      context.secretNames ?? [],
+    );
+    if (!named.length) return;
+    const where = port.target?.(context.sessionId, String(args.session ?? ''));
+    if (where?.transport !== 'telnet') return;
+    const unagreed = named.filter(
+      (secret) => !secretHosts.agreed(secret, where.target),
+    );
+    if (
+      unagreed.length &&
+      !(await secretHosts.ask(unagreed, where.target, context.signal))
+    )
+      throw Error(
+        `the user did not agree to use the saved password${unagreed.length > 1 ? 's' : ''} ${unagreed.join(', ')} on ${where.target}; nothing was sent`,
+      );
   };
   const tool = (
     name: string,
@@ -329,6 +463,10 @@ export function terminalTools(
     description: loadToolPrompt(name) + (tabs ? (TAB_NOTES[name] ?? '') : ''),
     effect,
     subagents: false,
+    // What it types goes to a device console: the one place a saved secret goes in without a question of the harness's own. The
+    // tool asks for a device that has no host key to confirm; a secret named in an argument it does not type asks as anywhere else
+    deviceConsole: true,
+    consoleInput: action === 'send' ? ['text'] : [],
     ...(effect === 'read'
       ? {}
       : {
@@ -344,7 +482,12 @@ export function terminalTools(
             // What the line can destroy on the device, from the text as it will run
             // (secrets already expanded); only the matched word is ever named
             const removes =
-              action === 'send' ? destructiveWord(String(args.text ?? '')) : '';
+              action === 'send'
+                ? destructiveWord(
+                    String(args.text ?? ''),
+                    extraDestructiveWords(host, sessionId, args.session),
+                  )
+                : '';
             return host || removes
               ? {
                   ...(host ? { host } : {}),
@@ -360,6 +503,7 @@ export function terminalTools(
       additionalProperties: false,
     },
     async run(args, context) {
+      if (action === 'send') await agreeSecretHosts(args, context);
       const result = await perform(action, args, context);
       return result.text;
     },

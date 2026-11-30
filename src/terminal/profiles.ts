@@ -19,6 +19,8 @@ export interface TerminalProfile {
   passphraseSecret?: string;
   cols: number;
   rows: number;
+  /** Optional device-specific destructive command phrases supplied by environment data. */
+  destructiveWords?: string[];
 }
 
 export const DEFAULT_COLS = 80;
@@ -47,6 +49,25 @@ export interface LoadedProfile {
   auth?: unknown;
   cols?: unknown;
   rows?: unknown;
+  destructive_words?: unknown;
+  destructiveWords?: unknown;
+}
+
+function parseDestructiveWords(raw: unknown): string[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const seen = new Set<string>();
+  const words: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== 'string') continue;
+    const clean = item.trim().replace(/\s+/g, ' ');
+    if (!clean || clean.length > 128 || /[\x00-\x1f\x7f]/.test(clean)) continue;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    words.push(clean);
+    if (words.length >= 128) break;
+  }
+  return words.length ? words : undefined;
 }
 
 /**
@@ -78,6 +99,9 @@ export function parseProfile(
     !/[\x00-\x1f\x7f]/.test(value)
       ? value
       : undefined;
+  const destructiveWords = parseDestructiveWords(
+    entry.destructive_words ?? entry.destructiveWords,
+  );
   return {
     name: entry.name,
     transport: entry.transport,
@@ -103,6 +127,7 @@ export function parseProfile(
       entry.rows <= 200
         ? entry.rows
         : DEFAULT_ROWS,
+    ...(destructiveWords ? { destructiveWords } : {}),
   };
 }
 
@@ -154,6 +179,9 @@ function savedProfile(profile: TerminalProfile): Record<string, unknown> {
       : {}),
     ...(profile.cols !== DEFAULT_COLS ? { cols: profile.cols } : {}),
     ...(profile.rows !== DEFAULT_ROWS ? { rows: profile.rows } : {}),
+    ...(profile.destructiveWords?.length
+      ? { destructive_words: profile.destructiveWords }
+      : {}),
   };
 }
 

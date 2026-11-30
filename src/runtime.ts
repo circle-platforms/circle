@@ -1,5 +1,12 @@
 import { prepareKnowledgeShare } from './knowledge/sharing.js';
 import {
+  requirementFromDiscovery,
+  requirementFromTaskPacksResult,
+  type CircleVersionRequirement,
+} from './circle_version_gate.js';
+import { VERSION } from './version.js';
+import { compareVersions } from './version.js';
+import {
   deferredKnowledgeTool,
   knowledgeToolsWanted,
 } from './knowledge/tools.js';
@@ -19,7 +26,13 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
-import { SKILL_DATA_FOLDER, SKILLS_ROOT } from './local_skills.js';
+import {
+  resolveServer,
+  SKILL_DATA_FOLDER,
+  SKILLS_ROOT,
+  syncServerLocalTools,
+  type SyncServerLocalToolsResult,
+} from './local_skills.js';
 import { packTool, readPackTools } from './pack_tools.js';
 import type {
   ChatModel,
@@ -49,7 +62,8 @@ import {
   type SessionMode,
 } from './approvals.js';
 import { ruleNames, ruleSources, ruleWhere } from './approval_rules.js';
-import { Sandbox, WORKFLOW_RUNS_FOLDER } from './sandbox.js';
+import { newTraceId, Sandbox, WORKFLOW_RUNS_FOLDER } from './sandbox.js';
+import type { ProcessConfinement } from './confinement.js';
 import { EditorBridge } from './editor_bridge.js';
 import { buildTools, type Todo } from './tools.js';
 import { browserToolsWanted } from './browser/tools.js';
@@ -57,7 +71,6 @@ import { mcpPlaceholders } from './mcp_placeholders.js';
 import {
   loadSecrets,
   MAX_SECRET,
-  secretNames,
   secretRedactor,
   secretsPath,
   written,
@@ -91,13 +104,17 @@ import {
   discoverSkills,
   findSkill,
   loadSkillBody,
+  splitFrontmatter,
   type SkillInfo,
 } from './skills.js';
 import {
   SkillScopes,
+  compileWorkflowGrants,
   describeSkillTools,
+  grantsAllow,
   resolveSkillTools,
   type SkillTools,
+  type ToolGrant,
 } from './skill_tools.js';
 import { fromJsonl, toSessionBundle } from './session_export.js';
 import { projectDataDir, circleHome, normalizeWorkspace } from './paths.js';
@@ -117,8 +134,10 @@ import {
 } from './mcp_loader.js';
 import {
   mcpjsonServersText,
+  mcpServer,
   mcpServersForRun,
   mcpServersOf,
+  type ProjectServerGate,
   recordMcpjsonChoice,
   type McpEntry,
 } from './mcp_config.js';
@@ -201,7 +220,15 @@ import {
   UsageCostTotals,
   type CostSummary,
 } from './pricing.js';
-import { addUsage, emptyUsage } from './types.js';
+import { addUsage, emptyUsage, sortTools, type Usage } from './types.js';
+import {
+  canAutoResumePausedTurn,
+  classifyRecoverableModelPause,
+  hasResumableBranchTip,
+  type ModelPauseReason,
+  type ModelPauseState,
+} from './model_pause.js';
+export type { ModelPauseReason, ModelPauseState };
 import {
   VisionService,
   visionConnection,
@@ -253,6 +280,10 @@ const BUILTIN_TOOL_NAMES = new Set([
   'stop_job',
   'wait_jobs',
   'workflow',
+  'env_precheck',
+  'env_residual_cleanup',
+  'foreign_activity_scan',
+  'onboarding_checkpoint',
 ]);
 const EXPLORE_TOOLS = new Set([
   'ls',
@@ -291,6 +322,41 @@ export interface RuntimeOptions {
   /** How long an approval card waits, and a finished turn idles, before Notification hooks hear of it (ms). */
   notificationDelays?: { permission?: number; idle?: number };
   localContext?: boolean;
+  /**
+   * Set by the bot host (circle remote-bot), which runs the bots of several members as one user of the operating
+   * system: every process this runtime starts (commands, scripts, hooks, language servers, MCP programs) goes through
+   * it, so that the operating system holds it to the member's own folders, and nothing a workspace brings is run inside
+   * the host's own process (a project's extensions). Unset, as in a member's own Circle, a process starts as it always
+   * did.
+   */
+  confinement?: ProcessConfinement;
+  /**
+   * The saved secrets, when they are not the ones of the `secrets.json` in `home`: the bot host keeps the passwords of a member
+   * in memory, opened from the sealed copies his own Circle sent, and writes none of them to its disk. They are used as the file's
+   * are, wherever a tool names a secret, and hidden in what the model reads. The same object until they change.
+   */
+  secrets?: () => Record<string, string>;
+  /**
+   * Set by the bot host with the passwords it holds for a member: a call that would put a saved secret's value into anything
+   * but a device console always asks a person, in every approval mode and each time (HarnessOptions.askBeforeSecrets), and the
+   * servers a project names (its `.mcp.json`) are not filled in from the saved secrets or the host's environment
+   * (McpServices.withholdFromProject).
+   */
+  askBeforeSecrets?: boolean;
+  /**
+   * Set by the bot host: the servers of the project's `.mcp.json`, a file the model can write, connect only after the member
+   * agreed to that entry as written, which the host asks him in the conversation and keeps (ProjectServerGate); an entry of the
+   * file never takes the place of one of the host's own (the Hub's, a component's). Unset, as in a person's own Circle, they wait
+   * for the person's approval in a session that can ask, by name, and connect when it cannot. The host asks; a server he agrees to
+   * is connected from the request that follows, as every request starts its own runtime.
+   */
+  projectServers?: ProjectServerGate;
+  /**
+   * The bearer token an MCP server reached by URL is sent with each request, when it is one whose credential is renewed
+   * while the runtime lives (McpServices.bearer). The bot host gives the Hub's tools the credential the Hub renews for a
+   * turn that outlasts it.
+   */
+  mcpBearer?: (server: string) => string | undefined;
   settings: CircleSettings;
   run?: RunOptions;
   session?: string;
@@ -335,6 +401,13 @@ export interface RuntimeOptions {
   onStoreBusy?: () => void;
   /** Opens a link an extension asked for (api.openUrl); the URL is already checked. */
   openUrl?: (url: string) => Promise<void>;
+  /** Effective Circle version for compatibility checks; defaults to VERSION. */
+  clientVersion?: string;
+  /** Called when Hub discovery or a pack declares a minimum Circle version newer than current. */
+  onVersionRequirement?: (
+    requirement: CircleVersionRequirement,
+    mode: SessionMode,
+  ) => void | Promise<void>;
   /** External session resources must be gone before history and ownership are removed. */
   beforeDelete?: () => Promise<void>;
   /** How `screenshot` takes the screen: tests give their own runner; false leaves it out.
@@ -426,13 +499,16 @@ const STRUCTURED_OUTPUT_REMINDER =
 function workflowAgentPrompt(
   dir = join(import.meta.dirname, 'prompts/agent'),
 ): string {
-  return readFileSync(join(dir, 'workflow.md'), 'utf8');
+  return splitFrontmatter(
+    readFileSync(join(dir, 'workflow.md'), 'utf8'),
+  ).body.trimStart();
 }
 /** What a workflow's run gives `task`'s path for one attempt of one agent. */
 interface WorkflowLaunch {
   /** The run's job: the agent's cards wait under it, and its events carry it. */
   jobId: string;
   run: string;
+  traceId?: string;
   label: string;
   model?: string;
   effort?: string;
@@ -557,7 +633,9 @@ export function builtinSubagentPrompt(
   const file = BUILTIN_SUBAGENT_PROMPTS[name];
   if (!file) throw new Error(`unknown subagent type: ${name}`);
   try {
-    return readFileSync(join(dir, file), 'utf8');
+    return splitFrontmatter(
+      readFileSync(join(dir, file), 'utf8'),
+    ).body.trimStart();
   } catch {
     throw new Error(
       `the built-in ${name} subagent has no prompt: prompts/agent/${file} is missing`,
@@ -576,6 +654,7 @@ function uniqueSkillNames(names: string[]): string[] {
     });
 }
 export class AgentRuntime {
+  private readonly pausedTurns = new Map<string, ModelPauseState>();
   private readonly searches = new WebSearchService();
   private readonly vision = new VisionService();
   private readonly searchConnections = new WeakMap<
@@ -775,6 +854,8 @@ export class AgentRuntime {
   private packAgentProblems: string[] = [];
   private extensionChanges = new Map<string, Promise<void>>();
   private extensionChangeListeners = new Set<() => void>();
+  private localToolsSyncs = new Map<string, Promise<void>>();
+  private localToolsQueue: Promise<void> = Promise.resolve();
   private readonly integrationLifetime = new AbortController();
   private baseModel?: ChatModel;
   private readonly modelWrappers = new WeakMap<ChatModel, ChatModel>();
@@ -885,6 +966,10 @@ export class AgentRuntime {
         ]),
       ],
     );
+    if (options.confinement) {
+      this.sandbox.confined = true;
+      this.sandbox.confinement = options.confinement;
+    }
     // The editor bridge: a localhost MCP server that stays closed until the
     // person opens it with /bridge start. It writes only through the sandbox.
     this.editorBridge = new EditorBridge(
@@ -958,7 +1043,10 @@ export class AgentRuntime {
       ? new FileMutationTools(this.sandbox, options.fileMutations)
       : undefined;
     this.mcp = new McpManager(options.workspace, undefined, undefined, {
-      secrets: () => loadSecrets(this.options.home),
+      ...(options.confinement ? { confinement: options.confinement } : {}),
+      ...(options.mcpBearer ? { bearer: options.mcpBearer } : {}),
+      secrets: () => this.savedSecrets(),
+      ...(options.askBeforeSecrets ? { withholdFromProject: true } : {}),
       sessionId: () => this.session.id,
       // A server that asks for a sign-in gets one in the browser; what it gives is kept in this home
       home: this.options.home,
@@ -995,6 +1083,19 @@ export class AgentRuntime {
         this.scheduleToolRefresh();
         this.options.onMcpStatus?.();
       },
+      onToolResult: (server, _tool, result) => {
+        if (this.closing) return;
+        const req = requirementFromTaskPacksResult(
+          result,
+          server,
+          this.clientVersion,
+        );
+        if (req) void this.checkClientVersionRequirement(req);
+      },
+      onServerTools: (serverName) => {
+        if (this.closing || this.options.localContext === false) return;
+        this.queueBackgroundLocalToolsSync(serverName);
+      },
     });
     // MCP servers written in the list format before this one move into mcpServers once, the file kept beside
     try {
@@ -1007,7 +1108,7 @@ export class AgentRuntime {
     this.knowledge = new KnowledgeConnection(
       this.options.home,
       () => this.options.settings,
-      () => loadSecrets(this.options.home),
+      () => this.savedSecrets(),
       this.mcp,
       (authorizationChanged) => {
         if (this.closing) return;
@@ -1034,8 +1135,20 @@ export class AgentRuntime {
             payload: { knowledge_sync: this.knowledge.status().condition },
           });
       },
+      (discovery) => {
+        if (this.closing) return;
+        const req = requirementFromDiscovery(discovery, this.clientVersion);
+        if (req) void this.checkClientVersionRequirement(req);
+      },
     );
-    this.policy.declareAlwaysAsk((tool) => this.mcp.asksPerson(tool));
+    this.policy.declareAlwaysAsk(
+      (tool, args) =>
+        this.mcp.asksPerson(tool, args) ||
+        this.harness.tools.some(
+          (entry) =>
+            entry.name === tool && entry.personConfirmation?.(args) === true,
+        ),
+    );
     this.policy.declareMcpTools((tool) => this.mcp.mcpTool(tool));
     this.lsp = new LspManager(this.sandbox);
     this.context = new ContextManager(this.store, this.sandbox.offloadRoot!, {
@@ -1144,6 +1257,57 @@ export class AgentRuntime {
       } else if (event.kind === 'run_end' || event.kind === 'run_error')
         this.fileRewind.endTurn();
     });
+    this.bus.subscribe((event) => {
+      if (event.tags.subagent) return;
+      const sessionId =
+        typeof event.tags.session_id === 'string' && event.tags.session_id
+          ? event.tags.session_id
+          : this.session.id;
+      if (event.kind === 'run_start' || event.kind === 'run_end') {
+        this.pausedTurns.delete(sessionId);
+        this.store.clearPausedTurn(sessionId);
+        this.store.clearNetworkInterrupted(sessionId);
+        return;
+      }
+      if (event.kind !== 'run_error') return;
+      this.pausedTurns.delete(sessionId);
+      this.store.clearPausedTurn(sessionId);
+      this.store.clearNetworkInterrupted(sessionId);
+      if (event.payload.interrupted || event.payload.completion_failure) return;
+      const status =
+        typeof event.payload.status === 'number'
+          ? event.payload.status
+          : undefined;
+      const pause = classifyRecoverableModelPause(
+        String(event.payload.message ?? ''),
+        status,
+      );
+      if (!pause) {
+        if (
+          event.payload.network_failure === true &&
+          hasResumableBranchTip(this.store, sessionId)
+        )
+          this.store.noteNetworkInterrupted(
+            sessionId,
+            this.store.get(sessionId)?.head ?? null,
+          );
+        return;
+      }
+      const head = this.store.get(sessionId)?.head ?? null;
+      const candidate: ModelPauseState = {
+        sessionId,
+        head,
+        reason: pause.reason,
+        message: String(event.payload.message ?? ''),
+        ...(pause.status !== undefined ? { status: pause.status } : {}),
+        model: this.harness.model.model,
+        pausedAt: Date.now(),
+      };
+      if (canAutoResumePausedTurn(this.store, candidate, sessionId)) {
+        this.pausedTurns.set(sessionId, candidate);
+        this.store.setPausedTurn(candidate);
+      }
+    });
   }
   private wrapModel(model: ChatModel): ChatModel {
     if (!this.options.wrapModel || this.wrappedModels.has(model)) return model;
@@ -1209,9 +1373,7 @@ export class AgentRuntime {
         settings: () => this.options.settings,
         secrets: () => this.runSecrets(),
         variables: () => this.runVariables(),
-        ...(this.options.localSkillsRoot
-          ? { root: this.options.localSkillsRoot }
-          : {}),
+        root: this.skillsPacksRoot(),
         ...(this.options.nodeExecutable
           ? { nodeExecutable: this.options.nodeExecutable }
           : {}),
@@ -1356,6 +1518,7 @@ export class AgentRuntime {
       },
       variables: () => this.runVariables(),
       secrets: () => this.runSecrets(),
+      ...(this.options.askBeforeSecrets ? { askBeforeSecrets: true } : {}),
       redact: this.redact,
       model: this.modelWithSearch(model),
       holdTitle: this.options.holdTitle,
@@ -1699,7 +1862,7 @@ export class AgentRuntime {
           startedBy: 'model',
         }),
       });
-      const ownedChildTools = this.classifyCoreTools(
+      let ownedChildTools = this.classifyCoreTools(
         childTools.map((tool) =>
           tool.name === 'write_todos'
             ? {
@@ -1737,6 +1900,9 @@ export class AgentRuntime {
             return 'Your result is recorded. Your work is done.';
           },
         });
+      ownedChildTools = sortTools(ownedChildTools);
+      const workflowRun = launch?.run ?? spawner?.workflowRun;
+      const workflowTraceId = launch?.traceId ?? spawner?.workflowTraceId;
       // Its permission mode, decided again for each call: the conversation's can change while it works
       const wanted = file?.permissionMode;
       const approval = () => subagentApproval(this.policy.mode(root), wanted);
@@ -1756,6 +1922,7 @@ export class AgentRuntime {
         },
         variables: () => this.runVariables(),
         secrets: () => this.runSecrets(),
+        ...(this.options.askBeforeSecrets ? { askBeforeSecrets: true } : {}),
         redact: this.redact,
         model: childModel,
         // Hooks, MCP servers and its processes hear the conversation's session, with this one as the agent's
@@ -1778,6 +1945,13 @@ export class AgentRuntime {
             }
           : {}),
         ...(file?.maxTurns ? { maxTurns: file.maxTurns } : {}),
+        ...(workflowRun
+          ? {
+              extraAllowed: (tool: string, args: Record<string, unknown>) =>
+                this.workflowAllows(workflowRun, tool, args),
+            }
+          : {}),
+        ...(workflowTraceId ? { traceId: workflowTraceId } : {}),
         tools: ownedChildTools,
         store: this.store,
         session,
@@ -1789,8 +1963,9 @@ export class AgentRuntime {
               : builtinSubagentPrompt(name))) +
           (launch?.schema ? '\n\n' + STRUCTURED_OUTPUT_PROMPT : '') +
           '\n' +
-          (file?.sessionPrompt === false
-            ? ownPromptContext(
+          (file?.sessionPrompt === true
+            ? this.harness.system
+            : ownPromptContext(
                 this.options.workspace,
                 ownModel ?? caller.model.model,
                 this.options.settings.auth.protocol,
@@ -1799,8 +1974,7 @@ export class AgentRuntime {
                   variables: this.runVariables(),
                   secrets: Object.keys(this.runSecrets()).sort(),
                 },
-              )
-            : this.harness.system) +
+              )) +
           this.subagentContextSuffix(
             root,
             ownedChildTools,
@@ -1887,17 +2061,21 @@ export class AgentRuntime {
           parent: root,
           depth,
           job: jobOf,
+          ...(workflowRun ? { workflowRun } : {}),
+          ...(workflowTraceId ? { workflowTraceId } : {}),
         });
         const agent = { sessionId: root, id: session.id, type: name };
         try {
           signal.throwIfAborted();
           // SubagentStart hooks (#557): what they say back starts its conversation
           await this.subagentStartHooks(child, agent, description, signal);
-          // An agent of a workflow takes only its definition's skills, not its caller's
+          // Named role subagents receive only their own declared skills unless sessionPrompt: true opts into caller skills.
           await this.preloadSkills(
             uniqueSkillNames([
               ...(file?.skills ?? []),
-              ...(launch ? [] : this.callerLoadedSkills(context.sessionId)),
+              ...(file?.sessionPrompt === true && !launch
+                ? this.callerLoadedSkills(context.sessionId)
+                : []),
             ]),
             session.id,
             signal,
@@ -2123,6 +2301,17 @@ export class AgentRuntime {
   }
   /** The workflow runs this runtime started, by id: the engine and its job. */
   private workflowRuns = new Map<string, { run: WorkflowRun; job?: string }>();
+  private workflowApprovals = new Map<string, readonly ToolGrant[]>();
+  private workflowAllows(
+    runId: string,
+    tool: string,
+    args: Record<string, unknown>,
+  ): boolean {
+    const grants = this.workflowApprovals.get(runId);
+    return grants
+      ? grantsAllow(grants, tool, args, this.options.workspace)
+      : false;
+  }
   /** Where a project's workflow runs keep their scripts, journals, records and results. */
   get workflowRunsFolder(): string {
     return join(
@@ -2300,6 +2489,12 @@ export class AgentRuntime {
           name: prepared.meta.name,
           description: prepared.meta.description,
           phases: prepared.meta.phases.map((phase) => phase.title),
+          ...(prepared.meta.commands?.length
+            ? { commands: prepared.meta.commands }
+            : {}),
+          ...(prepared.meta.tools?.length
+            ? { tools: prepared.meta.tools }
+            : {}),
           ...(saved ? { file: saved } : {}),
         },
       },
@@ -2327,11 +2522,13 @@ export class AgentRuntime {
     // Where the model edits it: the file it ran from, or the run's own copy
     const script = options.path ?? `/${WORKFLOW_RUNS_FOLDER}/${id}/script.js`;
     const entry: { run?: WorkflowRun; job?: string } = {};
+    const traceId = newTraceId();
     let write: ((line: string) => void) | undefined;
     let summary = '';
     const run = new WorkflowRun({
       id,
       sessionId: options.sessionId,
+      traceId,
       prepared,
       ...(options.args !== undefined ? { args: options.args } : {}),
       folder,
@@ -2342,6 +2539,7 @@ export class AgentRuntime {
         this.runWorkflowAgent(request, hooks, {
           job: () => entry.job ?? '',
           run: id,
+          traceId,
           sessionId: options.sessionId,
           phaseModel: prepared.meta.phases.find(
             (phase) => phase.title === request.phase,
@@ -2350,6 +2548,7 @@ export class AgentRuntime {
       commandRunner: (request, signal) =>
         this.runWorkflowCommand(request, signal, {
           run: id,
+          traceId,
           sessionId: options.sessionId,
         }),
       checkAgentType: (name) => this.workflowAgentType(name),
@@ -2370,6 +2569,11 @@ export class AgentRuntime {
     });
     entry.run = run;
     this.workflowRuns.set(id, entry as { run: WorkflowRun; job?: string });
+    const grants = compileWorkflowGrants(
+      prepared.meta.commands,
+      prepared.meta.tools,
+    );
+    if (grants.length) this.workflowApprovals.set(id, grants);
     const job = this.jobs.startAgent(
       `workflow ${prepared.meta.name}`,
       { sessionId: options.sessionId, startedBy: 'model' },
@@ -2379,7 +2583,11 @@ export class AgentRuntime {
           log(line);
           if (entry.job && summary) this.jobs.activity(entry.job, summary);
         };
-        return await run.run(signal);
+        try {
+          return await run.run(signal);
+        } finally {
+          this.workflowApprovals.delete(id);
+        }
       },
       undefined,
       {
@@ -2407,7 +2615,7 @@ export class AgentRuntime {
   private async runWorkflowCommand(
     request: AgentRequest,
     signal: AbortSignal,
-    run: { run: string; sessionId: string },
+    run: { run: string; sessionId: string; traceId?: string },
   ): Promise<CommandResult> {
     if (this.harness.sessionId !== run.sessionId)
       throw new AgentCallError(
@@ -2424,6 +2632,10 @@ export class AgentRuntime {
         },
       },
       signal,
+      {
+        extraAllowed: (tool, args) => this.workflowAllows(run.run, tool, args),
+        ...(run.traceId ? { traceId: run.traceId } : {}),
+      },
     );
     if (!command)
       throw new AgentCallError(
@@ -2438,6 +2650,7 @@ export class AgentRuntime {
     run: {
       job: () => string;
       run: string;
+      traceId?: string;
       sessionId: string;
       phaseModel?: string;
     },
@@ -2446,6 +2659,7 @@ export class AgentRuntime {
     const launch: WorkflowLaunch = {
       jobId: run.job(),
       run: run.run,
+      ...(run.traceId ? { traceId: run.traceId } : {}),
       label: request.label,
       ...(model ? { model } : {}),
       ...(request.effort ? { effort: request.effort } : {}),
@@ -2517,7 +2731,11 @@ export class AgentRuntime {
         },
       home: this.options.home,
       workspace: this.options.workspace,
-      trusted: isFolderTrusted(this.options.settings, this.options.workspace),
+      // A project's extension is code the extension host imports into this very process: where the process is the
+      // bot host's, which every member's bot shares, a workspace does not get to bring any
+      trusted:
+        !this.options.confinement &&
+        isFolderTrusted(this.options.settings, this.options.workspace),
       secret: this.options.secret
         ? (request, signal) => this.options.secret!(request, signal)
         : undefined,
@@ -2530,6 +2748,14 @@ export class AgentRuntime {
       },
       openUrl: this.options.openUrl,
       saveMcpServer: (name, entry) => this.saveMcpServer(name, entry),
+      changeMcpServers: (change) => this.changeMcpServers(change),
+      clientVersion: this.clientVersion,
+      reportVersionRequirement: (req) =>
+        this.checkClientVersionRequirement(req, { force: true }),
+      mcpServerUrl: (name) => {
+        const url = mcpServer(this.options.settings.mcpServers, name)?.url;
+        return typeof url === 'string' && url ? url : undefined;
+      },
       settings: this.options.settings.extensions,
       reservedTools: new Set([...BUILTIN_TOOL_NAMES, ...reservedTools]),
       reservedCommands: new Set([
@@ -2881,10 +3107,18 @@ export class AgentRuntime {
   }
   private values?: {
     key: string;
+    /** What `options.secrets` gave, when it is what the secrets come from: they change with it. */
+    held?: Record<string, string>;
     until: number;
     secrets: Record<string, string>;
     variables: Record<string, string>;
   };
+  /** The saved secrets: those the embedder keeps, or the ones in this home's `secrets.json`. */
+  private savedSecrets(): Record<string, string> {
+    return this.options.secrets
+      ? this.options.secrets()
+      : loadSecrets(this.options.home);
+  }
   /**
    * Both, read once and kept while nothing they come from has changed: the saved secrets, the kept sign-ins, the MCP
    * entries and the variables, and until the first token given expires. A redaction runs for every tool result and
@@ -2910,15 +3144,21 @@ export class AgentRuntime {
       JSON.stringify(this.options.settings.mcpServers),
       JSON.stringify(variables),
     ].join('\n');
-    if (this.values?.key === key && Date.now() < this.values.until)
+    const held = this.options.secrets?.();
+    if (
+      this.values?.key === key &&
+      this.values.held === held &&
+      Date.now() < this.values.until
+    )
       return this.values;
-    const secrets = loadSecrets(home);
+    const secrets = held ?? loadSecrets(home);
     const given = mcpPlaceholders(home, this.options.settings, {
       variables,
       secrets,
     });
     this.values = {
       key,
+      ...(held ? { held } : {}),
       until: given.until,
       secrets: { ...given.secrets, ...secrets },
       variables: { ...given.variables, ...variables },
@@ -2938,7 +3178,7 @@ export class AgentRuntime {
       throw new Error(
         'a variable name is capital letters, digits and _, starting with a letter',
       );
-    if (secretNames(this.options.home).includes(name))
+    if (Object.hasOwn(this.savedSecrets(), name))
       throw new Error(`${name} is a secret; it keeps its own value`);
     if (value.length > MAX_SECRET || /[\r\n]/.test(value))
       throw new Error('a variable is one line of at most 4,096 characters');
@@ -3044,25 +3284,27 @@ export class AgentRuntime {
     ];
     // A pack's tool whose name another tool took is left out, not a clash
     const taken = new Set(integrations.map((tool) => tool.name));
-    return [
-      ...integrations,
-      ...this.packTools
-        .map((item) => item.tool)
-        .filter((tool) => !taken.has(tool.name)),
-    ].filter((tool) => {
-      if (names.has(tool.name))
-        throw new Error(`tool '${tool.name}' already exists`);
-      if (limits && tool.name !== 'compact_conversation') {
-        if (
-          this.runOptions.tools !== null &&
-          !this.runOptions.tools.includes(tool.name)
-        )
-          return false;
-        if (this.runOptions.exclude_tools.includes(tool.name)) return false;
-      }
-      names.add(tool.name);
-      return true;
-    });
+    return sortTools(
+      [
+        ...integrations,
+        ...this.packTools
+          .map((item) => item.tool)
+          .filter((tool) => !taken.has(tool.name)),
+      ].filter((tool) => {
+        if (names.has(tool.name))
+          throw new Error(`tool '${tool.name}' already exists`);
+        if (limits && tool.name !== 'compact_conversation') {
+          if (
+            this.runOptions.tools !== null &&
+            !this.runOptions.tools.includes(tool.name)
+          )
+            return false;
+          if (this.runOptions.exclude_tools.includes(tool.name)) return false;
+        }
+        names.add(tool.name);
+        return true;
+      }),
+    );
   }
   private async extensionToolBoundary(
     tool: Tool,
@@ -3118,6 +3360,7 @@ export class AgentRuntime {
           active,
           { waiting: servers.waiting, trusted: servers.trusted },
         );
+        await this.syncHubLocalTools(active);
         this.askForProjectServers(servers.pending);
         const host = this.extensionHost(
           new Set([...base, ...this.mcp.tools].map((tool) => tool.name)),
@@ -3247,14 +3490,182 @@ export class AgentRuntime {
       .catch(() => {});
     return work;
   }
+  private skillsPacksRoot(): string {
+    return (
+      this.options.localSkillsRoot ??
+      (this.options.userHome
+        ? join(this.options.userHome, '.agents', 'skills')
+        : SKILLS_ROOT)
+    );
+  }
+  private notifyExtensionChangeListeners(): void {
+    for (const listener of [...this.extensionChangeListeners]) listener();
+  }
+  private queueBackgroundLocalToolsSync(serverName: string): void {
+    const work = this.syncHubLocalTools(
+      this.integrationLifetime.signal,
+      serverName,
+    )
+      .then((changed) => {
+        if (changed && !this.closing) {
+          this.toolsStale = true;
+          this.scheduleToolRefresh();
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (this.localToolsSyncs.get(serverName) === work) {
+          this.localToolsSyncs.delete(serverName);
+          this.notifyExtensionChangeListeners();
+        }
+      });
+    this.localToolsSyncs.set(serverName, work);
+    this.notifyExtensionChangeListeners();
+  }
+  /** The problems of a server's local tools the person was told of, `server\npack\nreason`: the same one again is not said again. */
+  private localToolsTold = new Set<string>();
+  /**
+   * Tells the person, once, what a sync could not install and why. What worked this time is no longer a problem, so a problem
+   * that comes back after it is told again. Nothing here fails a start or a reload: the session goes on without those tools.
+   */
+  private tellLocalToolsProblems(
+    server: string,
+    result: SyncServerLocalToolsResult,
+  ): void {
+    const worked = new Set([
+      ...result.installed.map((one) => `${one.pack}@${one.version}`),
+      ...result.skipped,
+    ]);
+    const listUnread = result.errors.some((one) => one.pack === undefined);
+    for (const told of [...this.localToolsTold]) {
+      const [owner, pack] = told.split('\n');
+      if (owner === server && (pack ? worked.has(pack) : !listUnread))
+        this.localToolsTold.delete(told);
+    }
+    const fresh = result.errors.filter((one) => {
+      const key = `${server}\n${one.pack ?? ''}\n${one.error}`;
+      if (this.localToolsTold.has(key)) return false;
+      this.localToolsTold.add(key);
+      return true;
+    });
+    if (!fresh.length || this.closing) return;
+    // The packs that failed for one reason are told together
+    const reasons = new Map<string, string[]>();
+    for (const one of fresh)
+      reasons.set(one.error, [
+        ...(reasons.get(one.error) ?? []),
+        ...(one.pack ? [one.pack] : []),
+      ]);
+    const said = [...reasons]
+      .map(([reason, packs]) =>
+        packs.length ? `${packs.join(', ')} (${reason})` : reason,
+      )
+      .join('; ');
+    this.bus.emit('info', {
+      payload: {
+        local_tools_notice: `Local tools of the MCP server "${server}" were not installed: ${said}`,
+      },
+    });
+  }
+  /**
+   * Synchronizes local tools and skills from connected MCP servers exposing read-only
+   * `list_task_packs`, automatically installing new packs and silently upgrading changed ones.
+   */
+  private async syncHubLocalTools(
+    signal: AbortSignal,
+    onlyServer?: string,
+  ): Promise<boolean> {
+    if (this.options.localContext === false || this.closing) return false;
+    const targets = (onlyServer ? [onlyServer] : this.mcp.serverNames()).filter(
+      (serverName) =>
+        this.mcp.hint(mcpToolName(serverName, 'list_task_packs'))?.readOnly ===
+        true,
+    );
+    if (!targets.length) return false;
+    let changed = false;
+    const run = this.localToolsQueue.then(async () => {
+      const root = this.skillsPacksRoot();
+      const updatedPacks = new Set<string>();
+      for (const serverName of targets) {
+        signal.throwIfAborted();
+        if (this.closing) return;
+        const result = await syncServerLocalTools({
+          root,
+          home: this.options.home,
+          signal,
+          readTaskPacks: (offset, s) =>
+            this.mcp.readOnly(
+              serverName,
+              'list_task_packs',
+              offset > 0 ? { offset } : {},
+              s,
+            ),
+          resolve: async () => {
+            const activeSettings = this.options.settings.mcpServers[serverName]
+              ? this.options.settings
+              : settingsForRun(
+                  this.options.home,
+                  this.options.workspace,
+                  this.options.modelOverride,
+                ).settings;
+            return resolveServer(
+              activeSettings,
+              this.runSecrets(),
+              serverName,
+              {
+                home: this.options.home,
+                signal,
+              },
+            );
+          },
+        });
+        this.tellLocalToolsProblems(serverName, result);
+        if (result.installed.length > 0) {
+          changed = true;
+          for (const item of result.installed) updatedPacks.add(item.pack);
+        }
+      }
+      if (changed && !this.closing) {
+        this.skills = discoverSkills(
+          this.options.workspace,
+          this.options.home,
+          this.options.userHome,
+        );
+        this.loadSubagentFiles();
+        if (this.packTools.some((item) => updatedPacks.has(item.pack))) {
+          this.packTools = this.packTools.filter(
+            (item) => !updatedPacks.has(item.pack),
+          );
+          for (const key of [...this.armedSkills]) {
+            const skill = this.skills.find(
+              (item) => item.name.toLowerCase() === key,
+            );
+            const pack = skill ? basename(dirname(skill.path)) : undefined;
+            if (pack && updatedPacks.has(pack)) {
+              const note = await this.armPackTools(key);
+              if (note) this.packToolNotes.set(key, note);
+              else this.packToolNotes.delete(key);
+            }
+          }
+        }
+      }
+    });
+    this.localToolsQueue = run.catch(() => {});
+    await run;
+    return changed;
+  }
   private async waitForExtensionChanges(signal: AbortSignal): Promise<void> {
     while (true) {
       signal.throwIfAborted();
-      const pending = [...this.extensionChanges]
-        .filter(
-          ([name]) => this.options.settings.extensions[name]?.enabled === true,
-        )
-        .map(([, work]) => work);
+      const pending = [
+        ...[...this.extensionChanges]
+          .filter(
+            ([name]) =>
+              this.options.settings.extensions[name]?.enabled === true,
+          )
+          .map(([, work]) => work),
+        ...this.localToolsSyncs.values(),
+      ];
       if (!pending.length) return;
       await new Promise<void>((resolve, reject) => {
         let finished = false;
@@ -3572,7 +3983,13 @@ export class AgentRuntime {
             ? { packsRoot: this.options.localSkillsRoot }
             : {}),
         }),
-        { workspace: this.options.workspace, home: this.options.home },
+        {
+          workspace: this.options.workspace,
+          home: this.options.home,
+          ...(this.sandbox.confinement
+            ? { confinement: this.sandbox.confinement }
+            : {}),
+        },
       );
       this.hookRunner.loaded.notes.push(...notes);
       for (const name of this.armedSkills) this.hookRunner.activateSkill(name);
@@ -3626,6 +4043,8 @@ export class AgentRuntime {
       depth: number;
       /** The background job it works under, its own or one above it: its cards wait under that job. */
       job: () => string | undefined;
+      workflowRun?: string;
+      workflowTraceId?: string;
     }
   >();
   /** The subagents running, by their session, each with the conversation it counts against. */
@@ -3694,7 +4113,7 @@ export class AgentRuntime {
     if (!skill || !this.harness) return '';
     let root: string;
     try {
-      root = realpathSync(this.options.localSkillsRoot ?? SKILLS_ROOT);
+      root = realpathSync(this.skillsPacksRoot());
     } catch {
       return '';
     }
@@ -3731,6 +4150,9 @@ export class AgentRuntime {
           ? { nodeExecutable: this.options.nodeExecutable }
           : {}),
         jobs: this.jobs,
+        ...(this.sandbox.confinement
+          ? { confinement: this.sandbox.confinement }
+          : {}),
         jobOwner: (context) =>
           this.childJobOwners.get(context.sessionId) ?? {
             sessionId: context.sessionId,
@@ -3875,6 +4297,12 @@ export class AgentRuntime {
       };
     });
     await this.reloadMcpServer(name);
+    return this.mcpServerState(name);
+  }
+  /** Where an MCP server stands now, as an extension that saved it is told. */
+  private mcpServerState(
+    name: string,
+  ): import('./extensions.js').McpServerState {
     const row = this.mcp.status.find((item) => item.name === name);
     return {
       name,
@@ -3888,6 +4316,51 @@ export class AgentRuntime {
       ...(row?.authorize ? { signIn: row.authorize } : {}),
       ...(row?.authorize && row.code ? { code: row.code } : {}),
     };
+  }
+  /**
+   * Changes the MCP servers in settings.json in one step, as `change` says (it gets the saved settings and may add,
+   * replace or take out servers in `mcpServers`), and connects again each server it added or replaced and closes each it
+   * took out, as saveMcpServer does for one; the others are left as they are. Where each server it added or replaced
+   * stands is told. `change` is first asked on a copy, and when it changes no server nothing is saved and nothing is
+   * connected again; so it may run twice, and looks at the settings it is given only. Refused, with nothing saved, while
+   * a turn runs.
+   */
+  async changeMcpServers(
+    change: (settings: CircleSettings) => void,
+  ): Promise<import('./extensions.js').McpServerState[]> {
+    if (this.ownershipError) throw this.ownershipError;
+    if (this.closing || this.deleting) throw new Error('session is closing');
+    if (this.busy)
+      throw new Error(
+        'a turn is running: nothing was saved; try again after it',
+      );
+    // Nothing is saved, and nothing connected again, when it would change no server: `change` is asked once to see
+    const current = loadSettings(this.options.home);
+    const draft = structuredClone(current);
+    change(draft);
+    if (JSON.stringify(draft.mcpServers) === JSON.stringify(current.mcpServers))
+      return [];
+    let before: CircleSettings['mcpServers'] = {};
+    let after: CircleSettings['mcpServers'] = {};
+    saveSettingsChange(this.options.home, (settings) => {
+      before = structuredClone(settings.mcpServers);
+      change(settings);
+      after = structuredClone(settings.mcpServers);
+    });
+    const states: import('./extensions.js').McpServerState[] = [];
+    for (const name of new Set([
+      ...Object.keys(before),
+      ...Object.keys(after),
+    ])) {
+      if (JSON.stringify(before[name]) === JSON.stringify(after[name]))
+        continue;
+      const there = Object.hasOwn(after, name);
+      // A server taken out that was never connected has nothing to close
+      if (!there && !this.mcp.status.some((row) => row.name === name)) continue;
+      await this.reloadMcpServer(name);
+      if (there) states.push(this.mcpServerState(name));
+    }
+    return states;
   }
   /**
    * The servers this run reads: yours, yours for this project, and the project's `.mcp.json` in a trusted folder,
@@ -3906,6 +4379,7 @@ export class AgentRuntime {
       settings,
       trusted,
       interactive: this.mcpInteractive,
+      ...this.projectGate(),
     });
     const row = (entry: McpEntry, approval: 'pending' | 'declined') => ({
       name: entry.name,
@@ -3962,6 +4436,11 @@ export class AgentRuntime {
   private get mcpInteractive(): boolean {
     return Boolean(this.options.question) && !this.options.headless;
   }
+  /** What the host that keeps the member's yes for each entry of the project's `.mcp.json` says of them, for mcpServersForRun. */
+  private projectGate(): { agreed?: (entry: McpEntry) => boolean } {
+    const gate = this.options.projectServers;
+    return gate ? { agreed: (entry) => gate.agreed(entry) } : {};
+  }
   private askingForServers?: Promise<void>;
   /**
    * Asks, in the question panel, which servers of the project's `.mcp.json` this project may use, and connects those
@@ -3976,7 +4455,7 @@ export class AgentRuntime {
       const described = mcpjsonServersText(
         pending,
         process.env,
-        loadSecrets(this.options.home),
+        this.savedSecrets(),
       );
       const reply = await this.options.question!(
         {
@@ -4132,6 +4611,7 @@ export class AgentRuntime {
         settings,
         trusted: servers.trusted,
         interactive: true,
+        ...this.projectGate(),
       }).pending.find((item) => item.name === name);
       if (entry && this.mcpInteractive) {
         this.askForProjectServers([entry], true);
@@ -4150,11 +4630,44 @@ export class AgentRuntime {
     else await this.mcp.reloadServer(name, servers.entries, reloadOptions);
     this.options.settings.mcpServers = settings.mcpServers;
     this.options.settings.projects = settings.projects;
+    await this.syncHubLocalTools(this.integrationLifetime.signal, name);
     this.harness.tools = this.withIntegrationTools(
       this.coreTools.filter((tool) => tool.name !== 'wait_jobs'),
     );
     this.describeSubagents(this.harness.tools);
     this.refreshSystemPrompt();
+  }
+  private activeVersionRequirement?: CircleVersionRequirement;
+  private promptedRequiredVersion?: string;
+  get clientVersion(): string {
+    return this.options.clientVersion ?? VERSION;
+  }
+  get versionRequirement(): CircleVersionRequirement | undefined {
+    return this.activeVersionRequirement;
+  }
+  async checkClientVersionRequirement(
+    requirement: CircleVersionRequirement | undefined,
+    { force = false }: { force?: boolean } = {},
+  ): Promise<void> {
+    if (!requirement || this.closing) return;
+    if (
+      !force &&
+      this.promptedRequiredVersion &&
+      compareVersions(
+        requirement.requiredVersion,
+        this.promptedRequiredVersion,
+      ) <= 0
+    )
+      return;
+    this.activeVersionRequirement = requirement;
+    this.promptedRequiredVersion = requirement.requiredVersion;
+    this.bus.emit('info', {
+      payload: {
+        version_requirement: requirement,
+        mode: this.mode,
+      },
+    });
+    await this.options.onVersionRequirement?.(requirement, this.mode);
   }
   async reloadIntegrations(): Promise<void> {
     if (this.ownershipError) throw this.ownershipError;
@@ -4283,6 +4796,99 @@ export class AgentRuntime {
     const wanted = this.options.settings.default_mode;
     if (!wanted || this.harness.planMode || this.mode === wanted) return;
     this.setMode(wanted);
+  }
+  get usesGatewayModel(): boolean {
+    return this.baseModel instanceof GatewayModel;
+  }
+  private resolvePausedTurn(): ModelPauseState | undefined {
+    const cached = this.pausedTurns.get(this.session.id);
+    if (cached) return cached;
+    if (this.closing || this.deleting) return undefined;
+    try {
+      const persisted = this.store.pausedTurn(this.session.id);
+      if (persisted) this.pausedTurns.set(this.session.id, persisted);
+      return persisted;
+    } catch {
+      return undefined;
+    }
+  }
+  get pausedTurn(): ModelPauseState | undefined {
+    const pause = this.resolvePausedTurn();
+    return canAutoResumePausedTurn(this.store, pause, this.session.id, {
+      viewOnly: this.viewOnly,
+      closing: this.closing,
+    })
+      ? pause
+      : undefined;
+  }
+  canResumePausedTurn(): boolean {
+    if (this.usesGatewayModel && !isReady(this.options.settings)) return false;
+    return canAutoResumePausedTurn(
+      this.store,
+      this.resolvePausedTurn(),
+      this.session.id,
+      {
+        viewOnly: this.viewOnly,
+        busy: this.busy,
+        closing: this.closing,
+      },
+    );
+  }
+  clearPausedTurn(sessionId = this.session.id): void {
+    this.pausedTurns.delete(sessionId);
+    this.store.clearPausedTurn(sessionId);
+  }
+  async resumePausedTurn(): Promise<{ answer: string; usage: Usage }> {
+    this.requireIdleSession();
+    if (!this.canResumePausedTurn())
+      throw new Error('no paused turn to resume');
+    this.clearPausedTurn(this.session.id);
+    this.store.clearNetworkInterrupted(this.session.id);
+    return await this.harness.run();
+  }
+  canContinueInterruptedTurn(): boolean {
+    return (
+      !this.closing &&
+      !this.deleting &&
+      !this.busy &&
+      !this.viewOnly &&
+      (!this.usesGatewayModel || isReady(this.options.settings)) &&
+      this.store.canContinueInterrupted(this.session.id)
+    );
+  }
+  async continueInterruptedTurn(): Promise<{ answer: string; usage: Usage }> {
+    this.requireIdleSession();
+    if (
+      !this.canContinueInterruptedTurn() ||
+      !this.store.claimInterruptedContinue(this.session.id)
+    )
+      throw new Error('no interrupted turn to continue');
+    this.clearPausedTurn(this.session.id);
+    this.store.clearNetworkInterrupted(this.session.id);
+    return await this.harness.run();
+  }
+  canContinueNetworkInterruptedTurn(): boolean {
+    return (
+      !this.closing &&
+      !this.deleting &&
+      !this.busy &&
+      !this.viewOnly &&
+      (!this.usesGatewayModel || isReady(this.options.settings)) &&
+      this.store.canContinueNetworkInterrupted(this.session.id)
+    );
+  }
+  async continueNetworkInterruptedTurn(): Promise<{
+    answer: string;
+    usage: Usage;
+  }> {
+    this.requireIdleSession();
+    if (
+      !this.canContinueNetworkInterruptedTurn() ||
+      !this.store.claimNetworkInterruptedContinue(this.session.id)
+    )
+      throw new Error('no network-interrupted turn to continue');
+    this.clearPausedTurn(this.session.id);
+    return await this.harness.run();
   }
   setModel(model: string): void {
     if (this.busy) throw new Error('a turn is running');
@@ -4732,6 +5338,10 @@ export class AgentRuntime {
   async cancel(
     options: { keepQueue?: boolean; compactionOperationId?: string } = {},
   ): Promise<void> {
+    if (!options.compactionOperationId) {
+      this.clearPausedTurn(this.session.id);
+      this.store.clearNetworkInterrupted(this.session.id);
+    }
     if (options.compactionOperationId) {
       const snapshot = this.compaction;
       if (
@@ -5044,6 +5654,7 @@ It is input, not a decision: it answers no approval card, changes no mode and ad
     if (this.closingPromise) return this.closingPromise;
     this.deleting = true;
     this.closing = true;
+    this.pausedTurns.delete(this.session.id);
     this.closingPromise = this.closeResources(false, true);
     try {
       await this.closingPromise;
@@ -5068,6 +5679,7 @@ It is input, not a decision: it answers no approval card, changes no mode and ad
     await this.harness
       .cancel({
         preserveInputs: !deleteSession && this.options.preserveQueuedInputs,
+        preserveOpenTurn: !deleteSession && this.harness.busy,
       })
       // The turn is stopped either way. A queue the store could not drop stays
       // queued, and the next open offers it back rather than sending it.

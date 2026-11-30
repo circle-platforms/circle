@@ -1,32 +1,52 @@
 import { desktopHost } from '../host';
 import type { ChatFile } from '../../../../src/remote_bot_protocol';
+import type { CertificateChallenge } from '../model/types';
 import { Link } from 'react-router-dom';
 import { useEffect, useRef, useState } from 'react';
 import { useRuntime } from '../app/context';
 import { useStableCallback } from '../app/stable-callback';
 import { MessageView } from '../components/MessageView';
 import { Button, FileChip } from '../components/common';
-import { HubSignInButtons, HubSignInGuidance } from '../components/HubSignIn';
+import {
+  CertificateTrustPrompt,
+  HubReloginForm,
+  HubSignInButtons,
+  HubSignInGuidance,
+} from '../components/HubSignIn';
 import { t, useLocale } from '../i18n';
 import {
   HUB_SERVER,
   botIdentityKey,
   classifyRemoteBotFailure,
+  answeredDecision,
   deliveryText,
   findHubConnection,
+  formatApprovalSummary,
   formatRemoteBotNotice,
   isHubConnected,
   mergeDeliveryStates,
   nextBotRetryDelay,
   translateBotTransferError,
+  type BotApprovalDecision,
+  type BotApprovalMode,
+  type BotConversationSummary,
+  type BotDeliverable,
   type BotDiscovery,
   type BotHistory,
+  type BotPendingAnswer,
+  type PendingBotApproval,
   type RemoteBotFailure,
   type RemoteEvent,
 } from '../model/remote-bot';
 
 function errorMessage(reason: unknown, fallback: string) {
   return translateBotTransferError(reason, fallback);
+}
+
+/** The words of a choice on an approval, as its button says them. */
+function choiceLabel(choice: BotApprovalDecision): string {
+  if (choice === 'approve') return t('approve once');
+  return choice === 'always' ? t('always approve') : t('reject');
 }
 
 export function RemoteBotLink() {
@@ -42,11 +62,19 @@ export function RemoteBotLink() {
 function DisconnectedPanel({
   detail,
   signIn,
+  certificate,
+  onTrustCertificate,
+  loginRequired,
+  address,
   reconnecting,
   onRetry,
 }: {
   detail?: string;
   signIn?: { url: string; code?: string };
+  certificate?: CertificateChallenge;
+  onTrustCertificate?: (permanent: boolean) => void;
+  loginRequired?: { username: string };
+  address?: string;
   reconnecting: boolean;
   onRetry: () => void;
 }) {
@@ -62,6 +90,19 @@ function DisconnectedPanel({
             'Check “Allow this client to use my bot” on the Hub confirmation page.',
           )}
         />
+      ) : certificate && onTrustCertificate ? (
+        <CertificateTrustPrompt
+          certificate={certificate}
+          busy={reconnecting}
+          connectAfterTrust={false}
+          onTrust={onTrustCertificate}
+        />
+      ) : loginRequired ? (
+        <HubReloginForm
+          username={loginRequired.username}
+          address={address}
+          onSuccess={onRetry}
+        />
       ) : (
         <>
           <p role="status">{t('Hub is not connected right now.')}</p>
@@ -72,7 +113,9 @@ function DisconnectedPanel({
           </p>
         </>
       )}
-      {detail && !signIn && <p className="muted small">{detail}</p>}
+      {detail && !signIn && !certificate && !loginRequired && (
+        <p className="muted small">{detail}</p>
+      )}
       {openError && (
         <p className="muted small" role="alert">
           {openError}
@@ -82,9 +125,11 @@ function DisconnectedPanel({
         {signIn && (
           <HubSignInButtons signIn={signIn} onOpenError={setOpenError} />
         )}
-        <Button type="button" disabled={reconnecting} onClick={onRetry}>
-          {t('retry')}
-        </Button>
+        {!loginRequired && (
+          <Button type="button" disabled={reconnecting} onClick={onRetry}>
+            {t('retry')}
+          </Button>
+        )}
       </span>
     </div>
   );
@@ -98,10 +143,18 @@ export function RemoteBotChat() {
   return connection ? (
     <Chat
       key={connection.url}
-      connected={isHubConnected(snapshot) && !connection.signIn}
+      connected={
+        isHubConnected(snapshot) &&
+        !connection.signIn &&
+        !connection.certificate &&
+        !connection.loginRequired
+      }
       connectionStatus={connection.status}
       connectionError={connection.error}
       signIn={connection.signIn}
+      certificate={connection.certificate}
+      loginRequired={connection.loginRequired}
+      address={connection.url}
       hasAuthorizationHeader={connection.hasAuthorizationHeader}
       settingsPath={connection.settingsPath}
       request={runtime.request}
@@ -125,6 +178,9 @@ function Chat({
   connectionStatus,
   connectionError,
   signIn,
+  certificate,
+  loginRequired,
+  address,
   hasAuthorizationHeader,
   settingsPath,
 }: {
@@ -132,6 +188,9 @@ function Chat({
   connectionStatus: string;
   connectionError?: string;
   signIn?: { url: string; code?: string };
+  certificate?: CertificateChallenge;
+  loginRequired?: { username: string };
+  address?: string;
   hasAuthorizationHeader?: boolean;
   settingsPath?: string;
   request: ReturnType<typeof useRuntime>['runtime']['request'];
@@ -142,6 +201,18 @@ function Chat({
   const [events, setEvents] = useState<RemoteEvent[]>([]);
   const [queued, setQueued] = useState<NonNullable<BotHistory['queued']>>([]);
   const [active, setActive] = useState<BotHistory['active']>(null);
+  const [mode, setMode] = useState<BotApprovalMode>('auto');
+  const [approvals, setApprovals] = useState<PendingBotApproval[]>([]);
+  const [pendingAnswer, setPendingAnswer] = useState<BotPendingAnswer | null>(
+    null,
+  );
+  const [deliverables, setDeliverables] = useState<BotDeliverable[]>([]);
+  const [showList, setShowList] = useState(false);
+  const [conversations, setConversations] = useState<BotConversationSummary[]>(
+    [],
+  );
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchMindmap, setSearchMindmap] = useState('');
   const [files, setFiles] = useState<ChatFile[]>([]);
   const [question, setQuestion] = useState<string | null>(null);
   const [text, setText] = useState('');
@@ -158,6 +229,9 @@ function Chat({
     | undefined
   >(undefined);
   const nextConversation = useRef<string | undefined>(undefined);
+  // The conversation he opened from the list in this window. The Hub's contract has no operation that moves the bot's own
+  // current conversation, so what he opened is this window's: it is read, and written to, by its own id
+  const opened = useRef<string | undefined>(undefined);
   const invoke = useStableCallback((value: Record<string, unknown>) =>
     request('remote-bot', value),
   );
@@ -176,7 +250,8 @@ function Chat({
     async function read() {
       let nextDelay: number | undefined = 1000;
       try {
-        const current = (await invoke({ action: 'discover' })) as BotDiscovery;
+        const found = (await invoke({ action: 'discover' })) as BotDiscovery;
+        const current = { ...found, current: opened.current ?? found.current };
         if (closed) return;
         const key = botIdentityKey(current);
         if (identity.current !== key) {
@@ -199,6 +274,10 @@ function Chat({
         if (closed) return;
         setQueued(history.queued ?? []);
         setDelivery(mergeDeliveryStates(history));
+        setMode(history.mode === 'manual' ? 'manual' : 'auto');
+        setApprovals(history.approvals ?? []);
+        setPendingAnswer(history.pending_answer ?? null);
+        setDeliverables(history.deliverables ?? []);
         if (history.events.length) {
           cursor.current = history.events[history.events.length - 1]!.cursor;
           setEvents((old) => old.concat(history.events));
@@ -270,6 +349,8 @@ function Chat({
         nextConversation.current ??= crypto.randomUUID();
         await invoke({ ...base, request: nextConversation.current });
         nextConversation.current = undefined;
+        // A new conversation is the bot's current one, and this window shows it
+        opened.current = undefined;
       } else if (active) {
         await invoke({
           ...base,
@@ -285,11 +366,108 @@ function Chat({
     }
   }
 
+  async function loadConversationList(
+    query = searchQuery,
+    mindmap = searchMindmap,
+  ) {
+    if (!bot) return;
+    setError('');
+    try {
+      const hasFilter = Boolean(query.trim() || mindmap.trim());
+      const res = (await invoke(
+        hasFilter
+          ? {
+              action: 'search',
+              binding: bot.binding,
+              ...(query.trim() ? { query: query.trim() } : {}),
+              ...(mindmap.trim() ? { mindmap: mindmap.trim() } : {}),
+            }
+          : { action: 'list', binding: bot.binding },
+      )) as { conversations?: BotConversationSummary[] };
+      setConversations(res.conversations ?? []);
+    } catch (reason) {
+      setError(errorMessage(reason, t('remote bot disconnected')));
+    }
+  }
+
+  async function decideApproval(
+    approvalId: string,
+    decision: BotApprovalDecision,
+  ) {
+    if (!bot || sending) return;
+    setSending(true);
+    setError('');
+    try {
+      await invoke({
+        action: 'approve',
+        conversation: bot.current,
+        binding: bot.binding,
+        approval_id: approvalId,
+        decision,
+      });
+      setEpoch((n) => n + 1);
+    } catch (reason) {
+      setError(errorMessage(reason, t('remote bot disconnected')));
+    } finally {
+      setSending(false);
+    }
+  }
+
+  async function toggleApprovalMode(nextMode: BotApprovalMode) {
+    if (!bot || sending) return;
+    setSending(true);
+    setError('');
+    try {
+      await invoke({
+        action: 'set_mode',
+        conversation: bot.current,
+        binding: bot.binding,
+        mode: nextMode,
+      });
+      setMode(nextMode);
+      setEpoch((n) => n + 1);
+    } catch (reason) {
+      setError(errorMessage(reason, t('remote bot disconnected')));
+    } finally {
+      setSending(false);
+    }
+  }
+
+  function switchConversation(conversationId: string) {
+    if (!bot || sending) return;
+    opened.current = conversationId;
+    setShowList(false);
+    setEpoch((n) => n + 1);
+  }
+
   if (!connected)
     return (
       <DisconnectedPanel
         detail={connectionError}
         signIn={signIn}
+        certificate={certificate}
+        onTrustCertificate={
+          certificate
+            ? (permanent) => {
+                setReconnecting(true);
+                void Promise.resolve(
+                  request('trust-certificate', {
+                    host: certificate.host,
+                    fingerprint: certificate.fingerprint,
+                    permanent,
+                    server: HUB_SERVER,
+                  }),
+                )
+                  .catch(() => {})
+                  .finally(() => {
+                    setReconnecting(false);
+                    setEpoch((n) => n + 1);
+                  });
+              }
+            : undefined
+        }
+        loginRequired={loginRequired}
+        address={address}
         reconnecting={reconnecting}
         onRetry={() => {
           setReconnecting(true);
@@ -320,6 +498,13 @@ function Chat({
         <p role="status">{view.cause}</p>
         <p className="muted small">{view.action}</p>
         {view.detail && <p className="muted small">{view.detail}</p>}
+        {view.kind === 'auth' && loginRequired && (
+          <HubReloginForm
+            username={loginRequired.username}
+            address={address}
+            onSuccess={() => setEpoch((n) => n + 1)}
+          />
+        )}
         <span className="empty-state-actions">
           {view.canReauthorize && (
             <Button
@@ -358,16 +543,98 @@ function Chat({
     );
   }
   const inputLabel = question ? t('answer the bot') : t('message your bot');
+  const pendingApprovals = approvals.filter((a) => a.status === 'pending');
   return (
     <section className="conversation" aria-label={t('my bot')}>
       <header className="conversation-heading">
         <h1>{bot?.name || t('my bot')}</h1>
         <div className="heading-actions">
+          <Button
+            type="button"
+            disabled={!bot || sending}
+            onClick={() =>
+              void toggleApprovalMode(mode === 'auto' ? 'manual' : 'auto')
+            }
+          >
+            {mode === 'auto' ? t('approval: auto') : t('approval: manual')}
+          </Button>
+          <Button
+            type="button"
+            disabled={!bot}
+            onClick={() => {
+              const next = !showList;
+              setShowList(next);
+              if (next) void loadConversationList();
+            }}
+          >
+            {showList ? t('hide conversations') : t('conversations')}
+          </Button>
           <Button disabled={!bot || sending} onClick={() => void act('new')}>
             {t('new bot conversation')}
           </Button>
         </div>
       </header>
+      {showList && (
+        <div className="bot-conversations-panel">
+          <form
+            className="bot-conversations-search"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void loadConversationList();
+            }}
+          >
+            <input
+              type="text"
+              placeholder={t('search by keyword or mind map')}
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+            />
+            <input
+              type="text"
+              placeholder={t('mind map name')}
+              value={searchMindmap}
+              onChange={(e) => setSearchMindmap(e.target.value)}
+            />
+            <Button type="submit">{t('search')}</Button>
+            <Button
+              type="button"
+              onClick={() => {
+                setSearchQuery('');
+                setSearchMindmap('');
+                void loadConversationList('', '');
+              }}
+            >
+              {t('clear')}
+            </Button>
+          </form>
+          {conversations.length === 0 ? (
+            <p className="muted small">{t('no matching bot conversations')}</p>
+          ) : (
+            <ul className="bot-conversations-list">
+              {conversations.map((item) => (
+                <li key={item.id}>
+                  <button
+                    type="button"
+                    disabled={item.id === bot?.current}
+                    onClick={() => switchConversation(item.id)}
+                  >
+                    <span>{item.title}</span>
+                    {item.id === bot?.current && (
+                      <span className="muted small"> · {t('current')}</span>
+                    )}
+                    {item.mindmapNames && item.mindmapNames.length > 0 && (
+                      <span className="muted small">
+                        {' '}
+                        · {item.mindmapNames.join(', ')}
+                      </span>
+                    )}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
       <div className="transcript">
         <div className="transcript-column">
           {events.map(
@@ -440,19 +707,106 @@ function Chat({
                 text: q.text,
                 parentId: null,
               }}
-              footer={t('queued')}
+              footer={
+                q.queue_position !== undefined
+                  ? t('queued · position {n}', { n: q.queue_position })
+                  : t('queued')
+              }
               showThinking={false}
             />
           ))}
-          {active?.draft && (
+          {pendingApprovals.map((card) => {
+            // An answer of his that the bot has not taken yet: the Hub takes the same one again and refuses another
+            const given = answeredDecision(pendingAnswer, card.id);
+            const offered = (choice: BotApprovalDecision) =>
+              given === undefined || given === choice;
+            return (
+              <div key={card.id} className="bot-approval-card" role="region">
+                <strong>{t('pending approval')}</strong>
+                <p>
+                  {card.toolName}:{' '}
+                  {formatApprovalSummary(card.toolName, card.summary)}
+                </p>
+                {given !== undefined && (
+                  <p className="bot-approval-answered">
+                    {t(
+                      'your answer ({answer}) is on record, and the bot has not received it yet. choose it again to send it.',
+                      { answer: choiceLabel(given) },
+                    )}
+                  </p>
+                )}
+                <div className="bot-approval-actions">
+                  <Button
+                    type="button"
+                    className="primary"
+                    disabled={sending || !offered('approve')}
+                    onClick={() => void decideApproval(card.id, 'approve')}
+                  >
+                    {t('approve once')}
+                  </Button>
+                  <Button
+                    type="button"
+                    disabled={sending || !offered('always')}
+                    onClick={() => void decideApproval(card.id, 'always')}
+                  >
+                    {t('always approve')}
+                  </Button>
+                  <Button
+                    type="button"
+                    disabled={sending || !offered('reject')}
+                    onClick={() => void decideApproval(card.id, 'reject')}
+                  >
+                    {t('reject')}
+                  </Button>
+                </div>
+              </div>
+            );
+          })}
+          {deliverables.length > 0 && (
+            <div className="bot-deliverables-bar">
+              <span>{t('deliverables')}:</span>
+              {deliverables.map((item) => (
+                <button
+                  key={`${item.sha256}:${item.path}`}
+                  type="button"
+                  className="file-chip"
+                  onClick={() => {
+                    if (bot) {
+                      void desktopHost()
+                        ?.saveBotFile?.(bot.binding, {
+                          name: item.name,
+                          size: item.size,
+                          sha256: item.sha256,
+                        })
+                        .catch((e) =>
+                          setError(
+                            errorMessage(e, t('remote bot disconnected')),
+                          ),
+                        );
+                    }
+                  }}
+                >
+                  {item.name} · {item.size} B
+                </button>
+              ))}
+            </div>
+          )}
+          {active && (active.draft || active.activeStep) && (
             <MessageView
               message={{
                 id: active.request,
                 at: '',
                 role: 'assistant',
-                text: active.draft,
+                text:
+                  active.draft ||
+                  t('step: {step}', { step: active.activeStep ?? '' }),
                 parentId: null,
               }}
+              footer={
+                active.activeStep
+                  ? t('step: {step}', { step: active.activeStep })
+                  : undefined
+              }
               interim
               showThinking={false}
             />

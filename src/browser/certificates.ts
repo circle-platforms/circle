@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { privateHost } from './hosts.js';
 
@@ -48,6 +48,7 @@ export class TrustedCertificates {
       ),
       { mode: 0o600 },
     );
+    if (process.platform !== 'win32') chmodSync(this.file, 0o600);
   }
 }
 const key = (host: string, fingerprint: string) =>

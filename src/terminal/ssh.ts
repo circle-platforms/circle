@@ -14,6 +14,7 @@ import type {
   Connector,
   HostKeyChallenge,
   LiveHostKey,
+  TerminalTarget,
   TerminalTransport,
 } from './transport.js';
 
@@ -98,15 +99,48 @@ class SshConsole implements TerminalTransport {
   }
 }
 
+const TIMEOUT_RE =
+  /^(?:no answer in time|nobody answered the host key question|the device did not finish the handshake in time)$/i;
+const AUTH_ERROR_RE =
+  /authenticat|password|passphrase|permission denied|publickey|keyboard-interactive/i;
+
+function targetSubject(target: TerminalTarget): string {
+  return target.profile
+    ? `${target.profile} (${target.target})`
+    : `the device ${target.target}`;
+}
+
+function classifySshConnectError(
+  target: TerminalTarget,
+  failure: Error | undefined,
+): Error {
+  const subject = targetSubject(target);
+  const message = failure?.message || '';
+  const code = (failure as NodeJS.ErrnoException | undefined)?.code;
+  const level = (failure as { level?: string } | undefined)?.level;
+  if (code === 'ETIMEDOUT' || TIMEOUT_RE.test(message)) {
+    return Error(`${subject} did not answer in time`);
+  }
+  if (level === 'client-authentication' || AUTH_ERROR_RE.test(message)) {
+    return Error(
+      `${subject} login failed: ${message || 'authentication rejected'}`,
+    );
+  }
+  return Error(
+    `${subject} refused the connection: ${message || 'no reason given'}`,
+  );
+}
+
 /** The connector the runtime uses for `transport: ssh`. */
 export const sshConnector: Connector = async (target, env) => {
   const client = new Client();
+  const subject = targetSubject(target);
   let password = '';
   if (target.passwordSecret) {
     password = env.secret(target.passwordSecret);
     if (!password)
       throw Error(
-        `no saved secret ${target.passwordSecret} for ${target.target}: ask the user to save it (/secrets)`,
+        `no saved secret ${target.passwordSecret} for ${subject}: ask the user to save it (/secrets)`,
       );
   }
   let privateKey: Buffer | undefined;
@@ -117,13 +151,13 @@ export const sshConnector: Connector = async (target, env) => {
       passphrase = env.secret(target.passphraseSecret) || undefined;
       if (!passphrase)
         throw Error(
-          `no saved secret ${target.passphraseSecret} for the key of ${target.target}`,
+          `no saved secret ${target.passphraseSecret} for the key of ${subject}`,
         );
     }
   }
   if (!password && !privateKey)
     throw Error(
-      `${target.target}: nothing to sign in with: SSH needs a saved profile carrying a password secret name or a key; save one with terminal_profile_save`,
+      `${subject}: nothing to sign in with: SSH needs a saved profile carrying a password secret name or a key; save one with terminal_profile_save`,
     );
   // The handshake ends three ways: the device let us in, the wire failed, or the
   // host key stopped the login and the person's answer is awaited on the open socket.
@@ -284,11 +318,7 @@ export const sshConnector: Connector = async (target, env) => {
     stopListening();
     seal();
     if (env.signal.aborted) throw failure ?? Error('stopped');
-    throw Error(
-      `the device ${target.target} refused the connection: ${
-        failure?.message || 'no reason given'
-      }`,
-    );
+    throw classifySshConnectError(target, failure);
   }
   if (!challenge) throw Error('no host key to ask about');
   const asked = challenge;

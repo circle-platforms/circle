@@ -3,6 +3,7 @@ import {
   knowledgeCommand,
   structuredMemoryCommand,
 } from './knowledge_commands.js';
+import { botCommand } from './bot_commands.js';
 // The slash commands of the full-screen interface. SessionApp keeps /models, /login, /reload
 // and /editor, which use its own state, and routes every command through runCommand.
 import { randomUUID } from 'node:crypto';
@@ -30,8 +31,25 @@ import {
   withConnectionLock,
   type CircleSettings,
 } from '../settings.js';
-import { removeSecret, saveSecret, secretNames } from '../secrets.js';
+import {
+  removeSecret,
+  saveSecret,
+  secretNames,
+  loadSecrets,
+} from '../secrets.js';
 import { loadProfiles, profileTarget } from '../terminal/profiles.js';
+import {
+  consoleForEndpoint,
+  listOnboardingCheckpoints,
+  runOnboardingForeignScan,
+  runOnboardingPrecheck,
+} from '../onboarding_tools.js';
+import {
+  describeCheckpoint,
+  loadOnboardingCheckpoint,
+  pendingOnboardingDevices,
+  summarizeCheckpoint,
+} from '../onboarding_checkpoint.js';
 import type {
   Picker,
   PickerItem,
@@ -86,6 +104,7 @@ import {
   removeMemory,
 } from '../memory_write.js';
 import { readPrompt } from '../system_prompt.js';
+import type { UntrustedCertificateChallenge } from '../tls_trust.js';
 import { formatHotkeys } from './hotkeys_text.js';
 import { BUILTIN_SLASH, variableCopy } from './slash_commands.js';
 import type { ScreenSnapshot, UndoHistory } from './undo_history.js';
@@ -159,6 +178,10 @@ export interface CommandHost {
   clearContextMeter(): void;
   // A value typed on a masked card, never in the input box; null when cancelled.
   secretValue(body: string): Promise<string | null>;
+  confirmCertificate?(
+    challenge: UntrustedCertificateChallenge,
+    signal?: AbortSignal,
+  ): Promise<'once' | 'always' | 'reject'>;
 }
 type Handler = (host: CommandHost, args: string) => Promise<void> | void;
 
@@ -173,6 +196,7 @@ const BUSY_OK = new Set([
   'themes',
   'agents',
   'mcp',
+  'bot',
   'hooks',
   'copy',
   'export',
@@ -353,6 +377,9 @@ export async function runCommand(
         sendUserMessage: (message) => {
           void host.send(message).catch((error) => host.fail(error));
         },
+        ...(host.confirmCertificate
+          ? { confirmCertificate: host.confirmCertificate }
+          : {}),
       });
     } catch (error) {
       host.fail(`/${name} failed: ${reason(error)}`);
@@ -2052,7 +2079,75 @@ function workflows(host: CommandHost, args: string): void {
 // Device terminals: this conversation's consoles on top (live, then ended), then the
 // person's saved profiles that are not open. Enter opens a console's page or connects a
 // profile; ctrl+d cuts a console after a question, as /jobs stops a job after one.
-function terminals(host: CommandHost, args: string): void {
+async function terminals(host: CommandHost, args: string): Promise<void> {
+  const parts = args.trim().split(/\s+/).filter(Boolean);
+  const verb = parts[0]?.toLowerCase() ?? '';
+  if (verb === 'precheck') {
+    const result = await runOnboardingPrecheck(
+      {
+        home: () => host.home,
+        secrets: () => loadSecrets(host.home),
+      },
+      { bed_id: parts[1] ?? 'default-bed' },
+      undefined,
+      { record: false },
+    );
+    host.notice(result.summary);
+    return;
+  }
+  if (verb === 'foreign') {
+    const endpoint = parts[1];
+    if (!endpoint) {
+      host.fail('Usage: /terminals foreign <endpoint>');
+      return;
+    }
+    // It reads through the console of this conversation that is connected to the endpoint. With none, it looks at nothing
+    // and says so: that the environment was not read is not the same as nothing running on it.
+    const manager = host.terminals?.();
+    const conversation = host.runtime.session.id;
+    const via = manager
+      ? consoleForEndpoint(manager.views(conversation), endpoint)
+      : undefined;
+    const { report } = await runOnboardingForeignScan(
+      {
+        home: () => host.home,
+        secrets: () => loadSecrets(host.home),
+        ...(manager ? { terminal: manager } : {}),
+      },
+      {
+        endpoint,
+        save_checkpoint: false,
+        ...(via ? { terminal_session: via } : {}),
+      },
+      { sessionId: conversation, signal: new AbortController().signal },
+      manager ? 'no_console_on_endpoint' : 'no_device_terminals',
+    );
+    host.notice(report.disclosure_zh);
+    return;
+  }
+  if (verb === 'checkpoint') {
+    const endpoint = parts[1];
+    if (endpoint) {
+      const record = loadOnboardingCheckpoint(endpoint, host.home);
+      if (!record) {
+        host.notice(`No onboarding checkpoint for ${endpoint}`);
+        return;
+      }
+      const pending = pendingOnboardingDevices(
+        record,
+        Object.keys(record.device_states),
+      );
+      host.notice(describeCheckpoint(record, pending));
+      return;
+    }
+    const all = listOnboardingCheckpoints(host.home);
+    if (!all.length) {
+      host.notice('No onboarding checkpoints saved');
+      return;
+    }
+    host.notice(all.map((item) => summarizeCheckpoint(item)).join('\n'));
+    return;
+  }
   const manager = host.terminals?.();
   if (!manager) {
     host.fail('Device terminals are not part of this build');
@@ -2845,6 +2940,7 @@ const HANDLERS: Record<string, Handler> = {
   session,
   approvals,
   mcp,
+  bot: botCommand,
   extensions,
   hooks,
   trust,

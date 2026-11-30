@@ -122,12 +122,31 @@ import {
 import {
   addHub,
   findHub,
+  findHubWithDiscovery,
   HUB_SERVER,
+  hubComponentsAt,
   hubEndpoint,
   keepHubPlaceholders,
+  loginToHub,
   removeHub,
+  type HubDiscoveryInfo,
 } from '../../../src/hub_connection.js';
-import { revokeAuthorization } from '../../../src/mcp_auth.js';
+import {
+  requirementFromDiscovery,
+  type CircleVersionRequirement,
+} from '../../../src/circle_version_gate.js';
+import {
+  forgetAuthorization,
+  revokeAuthorization,
+  savePluginLoginTokens,
+} from '../../../src/mcp_auth.js';
+import {
+  normalizeTlsHost,
+  tlsAwareFetch,
+  trustCertificate,
+  untrustedCertificateOf,
+  type UntrustedCertificateChallenge,
+} from '../../../src/tls_trust.js';
 import {
   discoverCustomCommands,
   substituteArguments,
@@ -158,6 +177,8 @@ import {
   runtimeTerminalOptions,
   type TerminalPort,
 } from '../../../src/terminal/tools.js';
+import { onboardingTools } from '../../../src/onboarding_tools.js';
+import { TrustedHostKeys } from '../../../src/terminal/hostkeys.js';
 import {
   isLocalTerminal,
   type TerminalHostKeyApproval,
@@ -182,7 +203,7 @@ import {
   pendingWhatsNew,
 } from '../../../src/whats_new_state.js';
 import type { WhatsNewNotice } from '../../../src/whats_new.js';
-import { isSessionMode } from '../../../src/approvals.js';
+import { isSessionMode, type SessionMode } from '../../../src/approvals.js';
 import { currentBranch } from '../../../src/git_info.js';
 import { cacheRateLabel, formatCosts } from '../../../src/pricing.js';
 import { TurnStatus } from '../../../src/tui/turn_status.js';
@@ -487,6 +508,13 @@ export interface ControllerOptions {
    */
   emitTerminalTabs?: (conversation: string, rows: LocalTerminalRow[]) => void;
   beforeDelete?: (sessionId: string) => Promise<void>;
+  /** Effective Circle version for compatibility checks; defaults to VERSION. */
+  clientVersion?: string;
+  /** Called when Hub discovery or a pack requires a newer Circle version. */
+  onVersionRequirement?: (
+    requirement: CircleVersionRequirement,
+    mode: SessionMode,
+  ) => void | Promise<void>;
 }
 
 /** A transcript row and what it was made of: the same parts give the same object back. */
@@ -706,6 +734,8 @@ export class RuntimeController {
   private defaultFolder?: { folder: string; stale?: string; at: number };
   /** Upgrade notes still waiting. Cleared when the home page dismisses them. */
   private whatsNew?: WhatsNewNotice;
+  /** Minimum Circle client version reported by Hub discovery or a task pack. */
+  private versionRequirement?: import('../../workbench/src/model/types').VersionRequirementView;
   constructor(readonly options: ControllerOptions) {
     this.home = options.home;
     mkdirSync(this.home, { recursive: true, mode: 0o700 });
@@ -776,7 +806,8 @@ export class RuntimeController {
       this.active = this.runtime(workspace);
     }
   }
-  /** Load trusted startup integrations without starting a model turn. The worker
+  /** Load trusted startup integrations. No new turn starts here; a turn the last run left cut off or paused goes on, once,
+   * in a folder the person trusted (mayStartTurn). The worker
    * publishes its first frame before this work, so a slow MCP connection cannot
    * make a running core look disconnected. Commands remain serialized with it. */
   initialize(): Promise<void> {
@@ -794,6 +825,10 @@ export class RuntimeController {
           this.error = error instanceof Error ? error.message : String(error);
       } finally {
         this.publish();
+        if (!this.closing && !this.error && this.active === runtime)
+          if (!this.maybeContinueInterruptedTurn(runtime))
+            if (!this.maybeResumePausedTurn(runtime))
+              this.maybeContinueNetworkInterruptedTurn(runtime);
       }
     });
     this.mutation = ready;
@@ -2686,6 +2721,22 @@ export class RuntimeController {
                 ...runtimeTerminalOptions(() => runtime),
               })
             : []),
+          ...onboardingTools({
+            home: () => this.home,
+            secrets: () => loadSecrets(this.home),
+            // The keys the person trusted when he connected are kept where the terminal panel keeps them, in the
+            // application's data folder: the environment check reads that record, not one in home
+            hostkeys: () =>
+              new TrustedHostKeys(
+                join(
+                  this.options.dataFolder ?? this.home,
+                  'terminal-host-keys.json',
+                ),
+              ),
+            ...(this.options.terminal
+              ? { terminal: this.terminalTabs.port(this.options.terminal) }
+              : {}),
+          }),
         ],
         approve: (call, signal, origin) =>
           this.approve(
@@ -2721,6 +2772,19 @@ export class RuntimeController {
         onExtensionStatus: () => this.publish(),
         // A server that signed in after the start, or went away, shows without waiting for a turn
         onMcpStatus: () => this.publish(),
+        clientVersion: this.options.clientVersion,
+        onVersionRequirement: async (requirement, mode) => {
+          this.versionRequirement = {
+            currentVersion: requirement.currentVersion,
+            requiredVersion: requirement.requiredVersion,
+            source: requirement.source,
+            sourceName: requirement.sourceName,
+            mode,
+            status: mode === 'auto' ? 'updating' : 'pending',
+          };
+          this.publish();
+          await this.options.onVersionRequirement?.(requirement, mode);
+        },
         openUrl: async (url) => {
           this.openRequest = {
             id: randomUUID(),
@@ -3838,12 +3902,17 @@ export class RuntimeController {
               : status
                 ? status.error === REAUTHORIZATION_REQUIRED
                   ? 're-authorization required'
-                  : // Tools that may be out of date are still the server's: the note says why, and it is connected
-                    status.error && status.error !== TOOLS_NOT_LISTED_AGAIN
-                    ? 'error'
-                    : 'connected'
+                  : status.loginRequired
+                    ? 'login required'
+                    : // Tools that may be out of date are still the server's: the note says why, and it is connected
+                      status.error && status.error !== TOOLS_NOT_LISTED_AGAIN
+                      ? 'error'
+                      : 'connected'
                 : 'not connected',
           error: status?.error === 'disabled' ? undefined : status?.error,
+          ...(status?.loginRequired
+            ? { loginRequired: status.loginRequired }
+            : {}),
           // A sign-in under way: its page, and the code to type there when it is a device sign-in
           ...(status?.authorize
             ? {
@@ -3853,6 +3922,7 @@ export class RuntimeController {
                 },
               }
             : {}),
+          ...(status?.certificate ? { certificate: status.certificate } : {}),
           tools: runtime.mcp.tools
             .filter((tool) => status?.tools.includes(tool.name))
             .map((tool) => ({
@@ -3901,6 +3971,9 @@ export class RuntimeController {
       uiPlugins: ['files', 'browser'],
       openUrl: this.openRequest,
       ...(this.whatsNew ? { whatsNew: this.whatsNew } : {}),
+      ...(this.versionRequirement
+        ? { versionRequirement: this.versionRequirement }
+        : {}),
       settings: {
         theme: savedSettings.theme,
         hideThinking: savedSettings.hide_thinking,
@@ -4250,6 +4323,21 @@ export class RuntimeController {
         text: `title failed · ${String(notice.message ?? '')
           .replace(/\s+/g, ' ')
           .slice(0, 120)}`,
+        at: event.ts,
+      });
+      this.notices.set(id, rows);
+    }
+    if (
+      event.kind === 'info' &&
+      !event.tags?.subagent &&
+      typeof event.payload.local_tools_notice === 'string'
+    ) {
+      // What a Hub's local tools could not be installed for: said once by the runtime, kept in the conversation
+      const rows = this.notices.get(id) ?? [];
+      rows.push({
+        id: `local-tools-${randomUUID()}`,
+        after: runtime.store.get(id)?.head ?? null,
+        text: event.payload.local_tools_notice,
         at: event.ts,
       });
       this.notices.set(id, rows);
@@ -4781,6 +4869,44 @@ export class RuntimeController {
       request,
     );
   }
+  /**
+   * Whether Circle may start a turn of its own in this runtime's folder. A person's message is refused in a folder he has not
+   * trusted; a turn Circle goes on with by itself is held to the same, and is not started until he has trusted the folder and
+   * the session is opened or selected again.
+   */
+  private mayStartTurn(runtime: AgentRuntime | undefined): boolean {
+    return (
+      Boolean(runtime) &&
+      !this.closing &&
+      !runtime!.isClosing &&
+      isFolderTrusted(loadSettings(this.home), runtime!.options.workspace)
+    );
+  }
+  private maybeResumePausedTurn(runtime: AgentRuntime | undefined): boolean {
+    if (!this.mayStartTurn(runtime) || !runtime!.canResumePausedTurn())
+      return false;
+    this.track(runtime!.resumePausedTurn(), runtime);
+    return true;
+  }
+  private maybeContinueInterruptedTurn(
+    runtime: AgentRuntime | undefined,
+  ): boolean {
+    if (!this.mayStartTurn(runtime) || !runtime!.canContinueInterruptedTurn())
+      return false;
+    this.track(runtime!.continueInterruptedTurn(), runtime);
+    return true;
+  }
+  private maybeContinueNetworkInterruptedTurn(
+    runtime: AgentRuntime | undefined,
+  ): boolean {
+    if (
+      !this.mayStartTurn(runtime) ||
+      !runtime!.canContinueNetworkInterruptedTurn()
+    )
+      return false;
+    this.track(runtime!.continueNetworkInterruptedTurn(), runtime);
+    return true;
+  }
   private track(
     task: Promise<unknown>,
     runtime = this.active,
@@ -4910,6 +5036,7 @@ export class RuntimeController {
                 total?: unknown;
                 fileName?: unknown;
                 reason?: unknown;
+                certificate?: unknown;
               })
             : undefined;
         const errorDetail =
@@ -4942,6 +5069,12 @@ export class RuntimeController {
             : {}),
           ...(typeof meta?.reason === 'string'
             ? { errorReason: meta.reason }
+            : {}),
+          ...(meta?.certificate && typeof meta.certificate === 'object'
+            ? {
+                errorCertificate:
+                  meta.certificate as UntrustedCertificateChallenge,
+              }
             : {}),
         };
       }
@@ -5411,23 +5544,29 @@ export class RuntimeController {
       const { binding, path, paths, action, file } = command.payload;
       if (typeof binding !== 'string') throw Error('invalid remote file');
       const port = remoteBotPort(this.home, binding);
+      const fetcher = tlsAwareFetch({ home: this.home });
       if (action === 'upload-batch') {
         if (!Array.isArray(paths) || paths.some((p) => typeof p !== 'string'))
           throw Error('invalid remote file');
-        return uploadSelectedBatch(port, paths as string[]);
+        return uploadSelectedBatch(port, paths as string[], fetcher);
       }
       if (typeof path !== 'string') throw Error('invalid remote file');
-      if (action === 'upload') return uploadSelected(port, path);
+      if (action === 'upload') return uploadSelected(port, path, fetcher);
       if (action === 'save')
         return saveRemoteFile(
           port,
           file as import('../../../src/remote_bot_protocol.js').ChatFile,
           path,
+          fetcher,
         );
       throw Error('invalid remote file operation');
     }
     if (command.name === 'remote-bot')
-      return remoteBotRequest(remoteBotPort(this.home), command.payload);
+      return remoteBotRequest(
+        remoteBotPort(this.home),
+        command.payload,
+        tlsAwareFetch({ home: this.home }),
+      );
     if (command.name === 'knowledge') {
       if (command.sessionId && command.sessionId !== this.selectedSessionId)
         throw Error('knowledge-changed');
@@ -5899,6 +6038,7 @@ export class RuntimeController {
             throw Error('session is closing');
           this.selectRuntime(owner);
           if (previous !== id) await this.dropUnused(previous);
+          this.maybeContinueInterruptedTurn(owner);
         } catch (error) {
           if (!(error instanceof SessionOccupiedError)) throw error;
           const leaving = this.runtimes.get(previous);
@@ -6139,6 +6279,7 @@ export class RuntimeController {
           });
           runtime.options.settings.auth.model = settings.auth.model;
         }
+        this.maybeResumePausedTurn(runtime);
         return {};
       }
       case 'set-effort': {
@@ -6231,6 +6372,7 @@ export class RuntimeController {
             enabled_models: [...settings.enabled_models],
           });
         }
+        this.maybeResumePausedTurn(this.runtimes.get(this.selectedSessionId));
         return {};
       }
       case 'probe-connection': {
@@ -6390,6 +6532,7 @@ export class RuntimeController {
             enabled_models: [...settings.enabled_models],
           });
         }
+        this.maybeResumePausedTurn(this.runtimes.get(this.selectedSessionId));
         return {};
       }
       case 'logout': {
@@ -6652,8 +6795,17 @@ export class RuntimeController {
         )
           throw Error('trust the workspace first');
         await runtime.reloadIntegrations();
-        if (!this.options.model && isReady(runtime.options.settings))
-          runtime.setModel(runtime.options.settings.auth.model);
+        if (!this.options.model && isReady(runtime.options.settings)) {
+          if (runtime.pausedTurn && runtime.usesGatewayModel)
+            runtime.refreshConnection(runtime.options.settings);
+          else runtime.setModel(runtime.options.settings.auth.model);
+        }
+        this.maybeResumePausedTurn(runtime);
+        return {};
+      }
+      case 'resume-paused-turn': {
+        if (!this.maybeResumePausedTurn(runtime))
+          throw Error('no paused turn to resume');
         return {};
       }
       case 'answer': {
@@ -7203,6 +7355,24 @@ export class RuntimeController {
         dismissWhatsNew(this.home);
         this.whatsNew = undefined;
         return {};
+      case 'confirm-version-upgrade':
+        if (this.versionRequirement) {
+          this.versionRequirement = {
+            ...this.versionRequirement,
+            status: 'updating',
+          };
+          this.publish();
+        }
+        return { versionRequirement: this.versionRequirement };
+      case 'dismiss-version-requirement':
+        if (this.versionRequirement) {
+          this.versionRequirement = {
+            ...this.versionRequirement,
+            status: 'dismissed',
+          };
+          this.publish();
+        }
+        return {};
       case 'link-opened':
         // The window opened this link; one that loads later must not open it again.
         if (this.openRequest?.id === text(p.id, 'link', 100))
@@ -7215,16 +7385,156 @@ export class RuntimeController {
           !isFolderTrusted(loadSettings(this.home), runtime.options.workspace)
         )
           throw Error('trust the workspace first');
-        const endpoint = await findHub(text(p.address, 'hub address', 2048));
+        let found: HubDiscoveryInfo;
+        try {
+          found = await findHubWithDiscovery(
+            text(p.address, 'hub address', 2048),
+            tlsAwareFetch({ home: this.home }),
+          );
+        } catch (error) {
+          const certificate = untrustedCertificateOf(error);
+          if (certificate) {
+            throw Object.assign(
+              new Error(
+                error instanceof Error
+                  ? error.message
+                  : 'TLS certificate is not trusted',
+              ),
+              {
+                code: 'UNTRUSTED_CERTIFICATE',
+                certificate,
+              },
+            );
+          }
+          throw error;
+        }
+        const endpoint = found.endpoint;
         const previous = hubEndpoint(loadSettings(this.home));
         // Another Hub's sign-in is not this one's
         if (previous && previous !== endpoint)
           await revokeAuthorization(this.home, new URL(previous).href);
-        saveSettingsChange(this.home, (settings) => addHub(settings, endpoint));
-        // The runtime reads its settings again and connects the entry
+        // The Hub's entry, and the entries of the components it lists: ordinary servers that sign in as the Hub's
+        saveSettingsChange(this.home, (settings) =>
+          addHub(settings, endpoint, found.components ?? []),
+        );
+        // The runtime reads its settings again and connects the entries
         await runtime.reloadIntegrations();
         await this.reloadOtherRuntimes(runtime);
-        return { endpoint };
+        const requirement = requirementFromDiscovery(
+          {
+            origin: new URL(endpoint).origin,
+            minCircleVersion: found.minCircleVersion,
+          },
+          runtime.clientVersion,
+        );
+        if (requirement)
+          await runtime.checkClientVersionRequirement(requirement, {
+            force: true,
+          });
+        return {
+          endpoint,
+          ...(requirement && this.versionRequirement
+            ? { versionRequirement: this.versionRequirement }
+            : {}),
+          ...(found.componentsLeftOut
+            ? { componentsLeftOut: found.componentsLeftOut }
+            : {}),
+        };
+      }
+      case 'trust-certificate': {
+        if (
+          !isFolderTrusted(loadSettings(this.home), runtime.options.workspace)
+        )
+          throw Error('trust the workspace first');
+        const host = normalizeTlsHost(text(p.host, 'certificate host', 512));
+        const fingerprint = text(p.fingerprint, 'certificate fingerprint', 256);
+        if (!/^SHA256:[A-Za-z0-9+/=]{16,128}$/.test(fingerprint))
+          throw Error('invalid certificate fingerprint');
+        const permanent = p.permanent === true;
+        const trusted = trustCertificate(
+          this.home,
+          host,
+          fingerprint,
+          permanent,
+        );
+        if (p.reload !== false) {
+          if (typeof p.server === 'string' && p.server.trim()) {
+            await runtime.reloadMcpServer(text(p.server, 'server', 200));
+          } else {
+            await runtime.reloadIntegrations();
+            await this.reloadOtherRuntimes(runtime);
+          }
+        }
+        return trusted;
+      }
+      case 'hub-login': {
+        if (
+          !isFolderTrusted(loadSettings(this.home), runtime.options.workspace)
+        )
+          throw Error('trust the workspace first');
+        const rawAddress =
+          typeof p.address === 'string' ? p.address.trim() : '';
+        const previous = hubEndpoint(loadSettings(this.home));
+        const targetAddress = rawAddress || previous || '';
+        if (!targetAddress) throw Error('type the IP address of your Hub');
+        const username = text(p.username, 'user name', 512);
+        const password = text(p.password, 'password', 2048);
+        const outcome = await loginToHub({
+          addressOrEndpoint: targetAddress,
+          username,
+          password,
+          fetcher: tlsAwareFetch({ home: this.home }),
+        });
+        const endpoint = outcome.endpoint;
+        const serverKey = new URL(endpoint).href;
+        if (previous && previous !== endpoint)
+          await revokeAuthorization(this.home, new URL(previous).href);
+        // What the Hub lists now: its components follow the sign-in, as when it is connected; unread, they stay as they are
+        const listed = await hubComponentsAt(
+          endpoint,
+          tlsAwareFetch({ home: this.home }),
+        );
+        const leftOut = listed?.leftOut.length
+          ? { componentsLeftOut: listed.leftOut }
+          : {};
+        if (outcome.kind === 'must_change_password') {
+          forgetAuthorization(this.home, serverKey);
+          saveSettingsChange(this.home, (settings) =>
+            addHub(settings, endpoint, listed?.components),
+          );
+          if (previous === endpoint) await runtime.reloadMcpServer(HUB_SERVER);
+          else await runtime.reloadIntegrations();
+          await this.reloadOtherRuntimes(runtime);
+          const status = runtime.mcp.status.find(
+            (item) => item.name === HUB_SERVER,
+          );
+          return {
+            endpoint,
+            mustChangePassword: true,
+            message: outcome.message,
+            ...(status?.authorize
+              ? {
+                  signIn: {
+                    url: status.authorize,
+                    ...(status.code ? { code: status.code } : {}),
+                  },
+                }
+              : {}),
+            ...leftOut,
+          };
+        }
+        savePluginLoginTokens(this.home, serverKey, outcome.session);
+        saveSettingsChange(this.home, (settings) =>
+          addHub(settings, endpoint, listed?.components),
+        );
+        if (previous === endpoint) await runtime.reloadMcpServer(HUB_SERVER);
+        else await runtime.reloadIntegrations();
+        await this.reloadOtherRuntimes(runtime);
+        return {
+          endpoint,
+          username: outcome.session.username,
+          ...leftOut,
+        };
       }
       case 'hub-disconnect': {
         const endpoint = hubEndpoint(loadSettings(this.home));

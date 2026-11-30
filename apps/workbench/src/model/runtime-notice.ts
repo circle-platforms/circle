@@ -1,4 +1,5 @@
 import { storedGitHubStatusNotice } from '../../../../src/runtime_notice';
+import { classifyModelConnectionFailure } from '../../../../src/model_error';
 import type { HookNotice } from '../../../../src/hooks';
 import type { Message, WorkbenchSnapshot } from './types';
 import { t } from '../i18n';
@@ -120,4 +121,66 @@ export function runtimeStoppedNotice(
   return `${what}${code} · ${
     stopped.restarting ? t('restarting…') : t('restart it from the sidebar')
   }`;
+}
+
+/** Actionable headline and fix guidance for model quota, network, DNS, proxy, timeout, TLS, and auth failures. */
+export function describeModelConnectionFailure(
+  text: string,
+  status?: number,
+): { headline: string; note: string } | undefined {
+  const diagnosis = classifyModelConnectionFailure(text, status);
+  if (!diagnosis) return undefined;
+  switch (diagnosis.kind) {
+    case 'quota':
+      return {
+        headline: t('quota or credit balance exhausted'),
+        note: t(
+          'Top up your account balance or open connection settings to switch to another API key or model. Steps that finished before the error stay done.',
+        ),
+      };
+    case 'dns':
+      return {
+        headline: t('could not resolve model endpoint (DNS)'),
+        note: t(
+          'Check your network connection, VPN, HTTPS_PROXY / HTTP_PROXY settings, and the API base URL in connection settings.',
+        ),
+      };
+    case 'proxy':
+      return {
+        headline: t('proxy could not reach model endpoint'),
+        note: t(
+          'Check HTTPS_PROXY / HTTP_PROXY, proxy authentication, VPN, and the API base URL in connection settings.',
+        ),
+      };
+    case 'timeout':
+      return {
+        headline: t('model request timed out'),
+        note: t(
+          'Check network stability, VPN or HTTPS_PROXY, and whether the model endpoint is responsive.',
+        ),
+      };
+    case 'tls':
+      return {
+        headline: t('TLS certificate or handshake failed'),
+        note: t(
+          'Check the API base URL, system trusted certificates, and any proxy or firewall intercepting HTTPS.',
+        ),
+      };
+    case 'network':
+      return {
+        headline: t('could not connect to model endpoint'),
+        note: t(
+          'Check your network connection, VPN, HTTPS_PROXY / HTTP_PROXY, and whether the API base URL is reachable.',
+        ),
+      };
+    case 'auth':
+      return {
+        headline: t('endpoint rejected the API key or permission'),
+        note: t(
+          'Open connection settings to check or replace the API key and account access.',
+        ),
+      };
+    default:
+      return undefined;
+  }
 }

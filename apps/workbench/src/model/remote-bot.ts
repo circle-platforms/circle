@@ -1,4 +1,22 @@
-import type { ChatFile } from '../../../../src/remote_bot_protocol.ts';
+import type {
+  BotApprovalDecision,
+  BotApprovalMode,
+  BotConversationSummary,
+  BotDeliverable,
+  ChatFile,
+  PendingBotApproval,
+} from '../../../../src/remote_bot_protocol.ts';
+export type {
+  BotApprovalDecision,
+  BotApprovalMode,
+  BotConversationSummary,
+  BotDeliverable,
+  PendingBotApproval,
+};
+import {
+  parseApprovalSummary,
+  type ApprovalSecrets,
+} from '../../../../src/remote_bot_approval.ts';
 import { t } from '../i18n/index.ts';
 import type { McpServer, Message, WorkbenchSnapshot } from './types.ts';
 
@@ -53,17 +71,27 @@ const REMOTE_BOT_NOTICE_LABELS: Readonly<Record<string, () => string>> = {
   bot_disabled_aborted: () => t('bot model was disabled; active reply stopped'),
   credential_blocked: () => t('message cannot contain bot credentials'),
   reply_stopped: () => t('reply stopped'),
+  reply_progress: () => t('reply in progress'),
   host_restarted_queued: () =>
-    t('host restarted while queued; message not executed'),
+    t('host restarted while queued; message runs again'),
   host_restarted_interrupted: () =>
     t('host restarted; previous request outcome unknown'),
   bot_not_enabled: () => t('bot model is not enabled'),
+  model_quota_exceeded: () =>
+    t(
+      'model quota or balance exhausted; please contact your Hub administrator',
+    ),
   model_invalid_question: () => t('model did not provide a valid question'),
   model_credentials_blocked: () => t('model reply contained credentials'),
   model_empty_reply: () => t('model returned an empty reply'),
-  model_auth_failed: () => t('model endpoint rejected credentials'),
-  model_id_unavailable: () => t('model id is unavailable'),
-  model_not_found: () => t('endpoint or model not found'),
+  model_auth_failed: () =>
+    t(
+      'model endpoint rejected credentials; please contact your Hub administrator',
+    ),
+  model_id_unavailable: () =>
+    t('model id is unavailable; please contact your Hub administrator'),
+  model_not_found: () =>
+    t('endpoint or model not found; please contact your Hub administrator'),
   model_unreachable: () => t('model endpoint unreachable or timed out'),
   model_invalid_reply: () => t('model did not return a valid reply'),
   attachment_integrity_failed: () => t('attachment integrity check failed'),
@@ -72,6 +100,22 @@ const REMOTE_BOT_NOTICE_LABELS: Readonly<Record<string, () => string>> = {
   message_not_processed: () =>
     t('message was not processed; you can resend it'),
   reply_interrupted: () => t('model reply interrupted; outcome unknown'),
+  approval_required: () => t('approval required before continuing'),
+  approval_granted: () => t('approval granted'),
+  approval_rejected: () => t('approval rejected'),
+  queued_position: () => t('queued waiting for an execution slot'),
+  hub_tools_unavailable: () =>
+    t(
+      "the Hub's tools are not available for this request; please contact your Hub administrator",
+    ),
+  hub_components_unavailable: () =>
+    t(
+      "the tools of the Hub's components are not available for this request; sending the request again later may bring them back",
+    ),
+  commands_unavailable: () =>
+    t(
+      'no command of this bot was run: the bot host cannot sandbox what the bot starts; please contact your Hub administrator',
+    ),
 };
 
 const REMOTE_BOT_NOTICE_FALLBACKS: Readonly<Record<string, string>> = {
@@ -84,10 +128,12 @@ const REMOTE_BOT_NOTICE_FALLBACKS: Readonly<Record<string, string>> = {
   'bot model was disabled; active reply stopped': 'bot_disabled_aborted',
   'message cannot contain bot credentials': 'credential_blocked',
   'reply stopped': 'reply_stopped',
-  'host restarted while queued; message not executed': 'host_restarted_queued',
+  'reply in progress': 'reply_progress',
+  'host restarted while queued; message runs again': 'host_restarted_queued',
   'host restarted; previous request outcome unknown':
     'host_restarted_interrupted',
   'bot model is not enabled': 'bot_not_enabled',
+  'model quota or balance exhausted': 'model_quota_exceeded',
   'model did not provide a valid question': 'model_invalid_question',
   'model reply contained credentials': 'model_credentials_blocked',
   'model returned an empty reply': 'model_empty_reply',
@@ -101,12 +147,53 @@ const REMOTE_BOT_NOTICE_FALLBACKS: Readonly<Record<string, string>> = {
   'attachment could not be read': 'attachment_unavailable',
   'message was not processed; you can resend it': 'message_not_processed',
   'model reply interrupted; outcome unknown': 'reply_interrupted',
+  'approval granted': 'approval_granted',
+  'approval rejected': 'approval_rejected',
 };
+
+// What the host says of a stop beyond the fact: the step it stopped at, the ones that were done, and the ones that failed or were refused
+const REPLY_STOPPED_DETAIL =
+  /^reply stopped(?: at step "(.+?)")?(?:; completed: (.+?))?(?:; failed: (.+))?$/;
+// What the host says of a request that runs, in the same form: the step it is at, the ones that were done and the ones that were not
+const REPLY_PROGRESS_DETAIL =
+  /^reply in progress(?: at step "(.+?)")?(?:; completed: (.+?))?(?:; failed: (.+))?$/;
+
+// The host's own words for where a turn is before and between its tools; a tool's own name is shown as it is
+const HOST_STEP_LABELS: Readonly<Record<string, () => string>> = {
+  'preparing workspace': () => t('preparing workspace'),
+  'running turn': () => t('running turn'),
+};
+const hostStepLabel = (step: string): string =>
+  Object.hasOwn(HOST_STEP_LABELS, step) ? HOST_STEP_LABELS[step]!() : step;
 
 export function formatRemoteBotNotice(
   code: string | undefined,
   fallbackText: string,
 ): string {
+  if (code === 'reply_stopped') {
+    const detail = REPLY_STOPPED_DETAIL.exec(fallbackText.trim());
+    if (detail && (detail[1] || detail[2] || detail[3]))
+      return [
+        t('reply stopped'),
+        ...(detail[1]
+          ? [t('at step {step}', { step: hostStepLabel(detail[1]) })]
+          : []),
+        ...(detail[2] ? [t('completed: {steps}', { steps: detail[2] })] : []),
+        ...(detail[3] ? [t('failed: {steps}', { steps: detail[3] })] : []),
+      ].join(' · ');
+  }
+  if (code === 'reply_progress') {
+    const detail = REPLY_PROGRESS_DETAIL.exec(fallbackText.trim());
+    if (detail && (detail[1] || detail[2] || detail[3]))
+      return [
+        t('reply in progress'),
+        ...(detail[1]
+          ? [t('step: {step}', { step: hostStepLabel(detail[1]) })]
+          : []),
+        ...(detail[2] ? [t('completed: {steps}', { steps: detail[2] })] : []),
+        ...(detail[3] ? [t('failed: {steps}', { steps: detail[3] })] : []),
+      ].join(' · ');
+  }
   if (code && Object.hasOwn(REMOTE_BOT_NOTICE_LABELS, code)) {
     return REMOTE_BOT_NOTICE_LABELS[code]!();
   }
@@ -120,6 +207,99 @@ export function formatRemoteBotNotice(
   return fallbackText;
 }
 
+/** Two parts of what the host asked, joined as the interface language joins clauses. */
+const joined = (first: string, then: string): string =>
+  t('{first}; {then}', { first, then });
+
+/** The secrets a card says a call puts in, in the language of the interface; the names stay as they are. */
+function secretsClause(secrets: ApprovalSecrets): string {
+  const list =
+    secrets.more > 0
+      ? t('{names} and {n} more', {
+          names: secrets.names.join(', '),
+          n: secrets.more,
+        })
+      : secrets.names.join(', ');
+  return secrets.names.length + secrets.more > 1
+    ? t('puts your saved secrets {names} in, and asks every time', {
+        names: list,
+      })
+    : t('puts your saved secret {names} in, and asks every time', {
+        names: list,
+      });
+}
+
+/**
+ * What the host asked, in the language of the interface. The host writes each question in English, and its fixed words are the only
+ * ones that change here: the tool's name, the command or the call as the model wrote it, a secret's name, a device's address and a
+ * server's name stay exactly as they are. Words it does not know, those of an older host, are shown as they came.
+ */
+export function formatApprovalSummary(
+  toolName: string,
+  summary: string,
+): string {
+  const parts = parseApprovalSummary(toolName, summary);
+  if (!parts) return summary;
+  if (parts.kind === 'host_key')
+    return parts.keyType
+      ? t('trust the {type} host key {fingerprint} of {host}', {
+          type: parts.keyType,
+          fingerprint: parts.fingerprint,
+          host: parts.host,
+        })
+      : t('trust the host key {fingerprint} of {host}', {
+          fingerprint: parts.fingerprint,
+          host: parts.host,
+        });
+  if (parts.kind === 'secret_host') {
+    const names = parts.names.join(', ');
+    return parts.names.length > 1
+      ? joined(
+          t('use the saved passwords {names} on {host}', {
+            names,
+            host: parts.host,
+          }),
+          t('your yes is kept for each of them on this host'),
+        )
+      : joined(
+          t('use the saved password {names} on {host}', {
+            names,
+            host: parts.host,
+          }),
+          t('your yes is kept for this password on this host'),
+        );
+  }
+  if (parts.kind === 'mcp_entry') {
+    const named = { name: JSON.stringify(parts.name), details: parts.details };
+    const lead =
+      parts.verb === 'run'
+        ? t(
+            'connect the MCP server {name} from .mcp.json: it would run {details}',
+            named,
+          )
+        : parts.verb === 'reach'
+          ? t(
+              'connect the MCP server {name} from .mcp.json: it would reach {details}',
+              named,
+            )
+          : t(
+              'connect the MCP server {name} from .mcp.json: it would use {details}',
+              named,
+            );
+    return joined(
+      lead,
+      t(
+        'not connected until you agree, and your yes is kept for exactly this definition',
+      ),
+    );
+  }
+  const body =
+    parts.kind === 'run'
+      ? t('run {command}', { command: parts.text })
+      : parts.text;
+  return parts.secrets ? joined(body, secretsClause(parts.secrets)) : body;
+}
+
 export interface BotDiscovery {
   id: string;
   current: string;
@@ -127,13 +307,55 @@ export interface BotDiscovery {
   name?: string;
 }
 
+/** His answer to the question a conversation waits on, which the Hub has on record and the bot has not taken yet. */
+export interface BotPendingAnswer {
+  interaction_id: string;
+  decision: string;
+}
+
 export interface BotHistory {
-  queued?: { request: string; at: string; text: string }[];
+  mode?: BotApprovalMode;
+  approvals?: PendingBotApproval[];
+  pending_answer?: BotPendingAnswer | null;
+  deliverables?: BotDeliverable[];
+  queued?: {
+    request: string;
+    at: string;
+    text: string;
+    queue_position?: number;
+  }[];
   fileDeliveries?: { id: string; slot: number; state: string }[];
   question?: string | null;
   events: RemoteEvent[];
   deliveries?: { id: string; state: string }[];
-  active: { request: string; draft: string } | null;
+  active: {
+    request: string;
+    draft: string;
+    activeStep?: string | null;
+    completedSteps?: string[];
+  } | null;
+}
+
+/** What the Hub's contract calls a decision on an approval, as the choice this page offers for it. */
+const OFFERED_DECISIONS: Readonly<Record<string, BotApprovalDecision>> = {
+  allow_once: 'approve',
+  allow_session: 'always',
+  deny: 'reject',
+};
+
+/**
+ * The choice he already made on this approval when the Hub has it on record and the bot has not taken it: the Hub takes
+ * the same choice again and refuses another one, so the page offers only that. Nothing when no answer of his waits for
+ * this approval.
+ */
+export function answeredDecision(
+  answer: BotPendingAnswer | null | undefined,
+  approvalId: string,
+): BotApprovalDecision | undefined {
+  if (!answer || answer.interaction_id !== approvalId) return undefined;
+  return Object.hasOwn(OFFERED_DECISIONS, answer.decision)
+    ? OFFERED_DECISIONS[answer.decision]
+    : undefined;
 }
 
 export function findHubConnection(
@@ -149,6 +371,7 @@ export function mcpDisplayStatus(row: McpServer | undefined): McpDisplayStatus {
   if (row.signIn) return 'waiting for sign-in';
   if (row.status === 're-authorization required')
     return 're-authorization required';
+  if (row.status === 'login required') return 'login required';
   if (row.status === 'reload required') return 'reload required';
   if (row.status === 'connected') return 'connected';
   if (row.status === 'error') return row.mcpConnected ? 'connected' : 'error';
@@ -375,7 +598,9 @@ export function classifyRemoteBotFailure(
       retryable: false,
       title: t('my bot is disabled'),
       cause: t('Your Hub administrator has disabled my bot access.'),
-      action: t('Ask your Hub administrator to enable it, then retry.'),
+      action: t(
+        'Ask your Hub administrator to enable it on the Hub "Bot 管理" page, then retry.',
+      ),
     };
   }
   if (status === 401) {

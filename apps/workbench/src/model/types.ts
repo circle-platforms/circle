@@ -412,6 +412,18 @@ export interface PromptCommand {
   scope: 'project' | 'user' | 'extension';
   template: string;
 }
+export interface CertificateChallenge {
+  url: string;
+  host: string;
+  fingerprint: string;
+  fingerprint256: string;
+  subject: string;
+  issuer: string;
+  validTo: string;
+  privateHost: boolean;
+  reason: string;
+}
+
 export interface McpServer {
   id: string;
   name: string;
@@ -429,11 +441,16 @@ export interface McpServer {
     | 'connected'
     | 'error'
     | 'reload required'
-    | 're-authorization required';
+    | 're-authorization required'
+    | 'login required';
   tools: { name: string; description: string; schema: unknown }[];
   error?: string;
   /** A sign-in under way: its page, and the code to type there when it is a device sign-in. */
   signIn?: { url: string; code?: string };
+  /** TLS certificate waiting for confirmation on an internal or unverified HTTPS server. */
+  certificate?: CertificateChallenge;
+  /** When plugin account sign-in expired (HTTP 401): remembered user name for password-only re-login. */
+  loginRequired?: { username: string };
 }
 export interface RuntimeExtension {
   id: string;
@@ -592,6 +609,16 @@ export interface WorkbenchSnapshot {
    * dismissed, and only drawn on the new-session home page.
    */
   whatsNew?: WhatsNewNotice;
+  /** Minimum Circle client version required by connected Hub discovery or a task pack. */
+  versionRequirement?: VersionRequirementView;
+}
+export interface VersionRequirementView {
+  currentVersion: string;
+  requiredVersion: string;
+  source: 'hub-discovery' | 'task-pack';
+  sourceName: string;
+  mode: SessionMode;
+  status: 'pending' | 'updating' | 'dismissed';
 }
 export interface CommandResult {
   openSession?: boolean;
