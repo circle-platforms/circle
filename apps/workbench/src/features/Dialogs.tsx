@@ -575,9 +575,11 @@ function ConnectionWizard({ onClose }: { onClose: () => void }) {
         <span>
           <i />
           {probe.status === 'preset'
-            ? t('provider presets ({date}); unverified', {
-                date: PROVIDER_PRESET_DATE,
-              })
+            ? provider.catalogId
+              ? t('provider models · access unverified')
+              : t('provider presets ({date}); unverified', {
+                  date: PROVIDER_PRESET_DATE,
+                })
             : manual
               ? probe.detail
                 ? t('model discovery failed ({detail})', {

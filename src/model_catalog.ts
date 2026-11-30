@@ -3,7 +3,17 @@ import { gunzipSync } from 'node:zlib';
 import { join } from 'node:path';
 import { isRecord, writePrivateJson, type CircleSettings } from './settings.js';
 import { apiFamily, isProtocol } from './protocols.js';
-export const CATALOG_SCHEMA = 'circle.models-dev/v1';
+import { EFFORT_LEVELS } from './effort.js';
+import { exactEndpointPreset, type ProviderPreset } from './providers.js';
+import {
+  ROUTES_URL,
+  slimRoutes,
+  validControls,
+  validRoutes,
+  type CatalogRoutes,
+  type ReasoningControls,
+} from './catalog_routes.js';
+export const CATALOG_SCHEMA = 'circle.models-dev/v2';
 export const FALLBACK_WINDOW = 128_000;
 export const CATALOG_URL = 'https://models.dev/api.json';
 export interface Rates {
@@ -13,22 +23,28 @@ export interface Rates {
   cache_write?: number;
   context_over_200k?: Rates;
 }
-export interface CatalogEntry {
+export interface CatalogEntry extends ReasoningControls {
   context?: number;
   input?: number;
   output?: number;
   cost?: Rates;
   /** models.dev lists image among the model's inputs; absent when it lists no inputs. */
   image?: boolean;
+  chat?: boolean;
 }
 export interface CatalogData {
   schema: typeof CATALOG_SCHEMA;
+  routes?: CatalogRoutes;
   providers: Record<
     string,
-    { api: string; models: Record<string, CatalogEntry> }
+    {
+      api: string;
+      protocol?: 'openai' | 'anthropic';
+      models: Record<string, CatalogEntry>;
+    }
   >;
 }
-export interface ModelFacts {
+export interface ModelFacts extends ReasoningControls {
   model: string;
   contextWindow: number;
   windowKnown: boolean;
@@ -38,6 +54,7 @@ export interface ModelFacts {
   rates?: Rates;
   provider: string;
   priceProvider: string;
+  connectionProvider?: string;
   /** Whether models.dev says the model reads images. */
   imageInput?: boolean;
 }
@@ -97,11 +114,54 @@ export function slimCatalog(raw: unknown): CatalogData {
         ? model.modalities.input
         : undefined;
       if (Array.isArray(inputs)) entry.image = inputs.includes('image');
+      const outputs = isRecord(model.modalities)
+        ? model.modalities.output
+        : undefined;
+      if (Array.isArray(inputs) && Array.isArray(outputs))
+        entry.chat =
+          (!model.type || model.type === 'chat') &&
+          inputs.includes('text') &&
+          outputs.includes('text');
+      if (model.reasoning === false) {
+        entry.effortLevels = [];
+        entry.canDisableThinking = false;
+      } else if (
+        model.reasoning === true &&
+        Array.isArray(model.reasoning_options)
+      ) {
+        const options = model.reasoning_options.filter(isRecord);
+        const effort = options.find((option) => option.type === 'effort');
+        if (Array.isArray(effort?.values)) {
+          const values: unknown[] = effort.values;
+          entry.effortLevels = EFFORT_LEVELS.filter((level) =>
+            values.includes(level),
+          );
+          if (values.includes('none')) entry.offEffort = 'none';
+          entry.canDisableThinking =
+            values.includes('none') ||
+            options.some((option) => option.type === 'toggle');
+        } else if (
+          model.reasoning_options.length === 0 ||
+          options.some((option) => option.type === 'toggle')
+        ) {
+          entry.canDisableThinking = options.some(
+            (option) => option.type === 'toggle',
+          );
+          if (!options.some((option) => option.type === 'budget_tokens'))
+            entry.effortLevels = [];
+        }
+      }
       if (Object.keys(entry).length) models[name] = entry;
     }
     if (Object.keys(models).length)
       providers[id] = {
         api: typeof provider.api === 'string' ? provider.api : '',
+        ...(provider.npm === '@ai-sdk/anthropic'
+          ? { protocol: 'anthropic' as const }
+          : provider.npm === '@ai-sdk/openai-compatible' ||
+              provider.npm === '@ai-sdk/openai'
+            ? { protocol: 'openai' as const }
+            : {}),
         models,
       };
   }
@@ -112,6 +172,7 @@ export function validCatalog(raw: unknown): raw is CatalogData {
     !isRecord(raw) ||
     raw.schema !== CATALOG_SCHEMA ||
     !isRecord(raw.providers) ||
+    (raw.routes !== undefined && !validRoutes(raw.routes)) ||
     !Object.keys(raw.providers).length
   )
     return false;
@@ -119,7 +180,10 @@ export function validCatalog(raw: unknown): raw is CatalogData {
     if (
       !isRecord(provider) ||
       typeof provider.api !== 'string' ||
-      !isRecord(provider.models)
+      !isRecord(provider.models) ||
+      (provider.protocol !== undefined &&
+        provider.protocol !== 'openai' &&
+        provider.protocol !== 'anthropic')
     )
       return false;
     for (const model of Object.values(provider.models)) {
@@ -128,7 +192,9 @@ export function validCatalog(raw: unknown): raw is CatalogData {
         ['context', 'input', 'output'].some(
           (key) => key in model && !whole(model[key]),
         ) ||
-        ('image' in model && typeof model.image !== 'boolean')
+        ('image' in model && typeof model.image !== 'boolean') ||
+        ('chat' in model && typeof model.chat !== 'boolean') ||
+        !validControls(model)
       )
         return false;
       if ('cost' in model) {
@@ -202,6 +268,41 @@ export interface CatalogOptions {
   request?: typeof fetch;
   env?: NodeJS.ProcessEnv;
 }
+async function fetchCatalog(
+  url: string,
+  request: typeof fetch,
+  signal: AbortSignal,
+): Promise<unknown> {
+  const response = await request(url, {
+    signal,
+    headers: { Accept: 'application/json', 'User-Agent': 'circle' },
+  });
+  if (!response.ok) throw Error('catalog unavailable');
+  // Stream a bounded body; corrupt or changed remote data never replaces a valid copy.
+  const reader = response.body?.getReader();
+  if (!reader) throw Error('empty catalog response');
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  const abort = (): void => {
+    void reader.cancel(signal.reason).catch(() => {});
+  };
+  signal.addEventListener('abort', abort, { once: true });
+  try {
+    while (true) {
+      signal.throwIfAborted();
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > 32_000_000) throw new Error('catalog too large');
+      chunks.push(value);
+    }
+  } finally {
+    signal.removeEventListener('abort', abort);
+    await reader.cancel().catch(() => {});
+    reader.releaseLock();
+  }
+  return JSON.parse(Buffer.concat(chunks).toString('utf8')) as unknown;
+}
 export class ModelCatalog {
   private data: CatalogData;
   source: 'cache' | 'snapshot' | 'injected' | 'none' = 'none';
@@ -246,6 +347,33 @@ export class ModelCatalog {
       ? structuredClone(data)
       : { schema: CATALOG_SCHEMA, providers: {} };
     if (!validCatalog(data)) this.source = 'none';
+  }
+  /** Wire controls belong to the exact endpoint and protocol. Price fallback is independent. */
+  private routeProvider(baseUrl: string, protocol: string): string | undefined {
+    const base = baseUrl.replace(/\/+$/, '');
+    if (!base) return undefined;
+    const matches = Object.entries(this.data.providers).filter(
+      ([, provider]) => {
+        const api = provider.api.replace(/\/+$/, '');
+        return (
+          provider.protocol === protocol &&
+          (protocol === 'anthropic'
+            ? api.replace(/\/v1$/, '') === base.replace(/\/v1$/, '')
+            : api === base)
+        );
+      },
+    );
+    return matches.length === 1 ? matches[0]![0] : undefined;
+  }
+  presetModels(preset: ProviderPreset): string[] {
+    const route = this.data.routes?.[preset.id];
+    if (route) return Object.keys(route.models);
+    const provider = preset.catalogId && this.data.providers[preset.catalogId];
+    if (!provider || provider.protocol !== preset.protocol)
+      return [...preset.models];
+    return Object.entries(provider.models)
+      .filter(([, model]) => model.chat === true)
+      .map(([name]) => name);
   }
   facts(
     model: string,
@@ -354,6 +482,23 @@ export class ModelCatalog {
       priceProvider:
         settings.auth.protocol === 'chatgpt' ? '' : (priceItem?.[0] ?? ''),
     };
+    const preset = exactEndpointPreset(
+      settings.auth.base_url,
+      settings.auth.protocol,
+    );
+    const published = preset && this.data.routes?.[preset.id];
+    const route =
+      published?.provider ??
+      this.routeProvider(settings.auth.base_url, settings.auth.protocol);
+    if (route) {
+      result.connectionProvider = route;
+      const models = published?.models ?? providers[route]?.models;
+      const entry =
+        models && Object.hasOwn(models, model) ? models[model] : undefined;
+      result.effortLevels = entry?.effortLevels;
+      result.canDisableThinking = entry?.canDisableThinking;
+      result.offEffort = entry?.offEffort;
+    }
     // Whether it reads images: `"models": {"name": {"images": true}}` in the settings where
     // models.dev is wrong; else what this endpoint's own entries say; else yes when any
     // provider says so, since a reseller that lists only text must not hide a vendor's
@@ -394,37 +539,14 @@ export class ModelCatalog {
     ]);
     this.refreshing = (async () => {
       try {
-        const response = await (this.options.request ?? fetch)(CATALOG_URL, {
-          signal,
-          headers: { Accept: 'application/json', 'User-Agent': 'circle' },
-        });
-        if (!response.ok) return false;
-        // Stream a bounded body; corrupt or changed remote data never replaces a valid copy.
-        const reader = response.body?.getReader();
-        if (!reader) return false;
-        const chunks: Uint8Array[] = [];
-        let size = 0;
-        const abort = (): void => {
-          void reader.cancel(signal.reason).catch(() => {});
-        };
-        signal.addEventListener('abort', abort, { once: true });
-        try {
-          while (true) {
-            signal.throwIfAborted();
-            const { done, value } = await reader.read();
-            if (done) break;
-            size += value.byteLength;
-            if (size > 32_000_000) throw new Error('catalog too large');
-            chunks.push(value);
-          }
-        } finally {
-          signal.removeEventListener('abort', abort);
-          await reader.cancel().catch(() => {});
-          reader.releaseLock();
-        }
-        const data = slimCatalog(
-          JSON.parse(Buffer.concat(chunks).toString('utf8')),
-        );
+        const request = this.options.request ?? fetch;
+        const [raw, protocols] = await Promise.all([
+          fetchCatalog(CATALOG_URL, request, signal).catch(() => undefined),
+          fetchCatalog(ROUTES_URL, request, signal).catch(() => undefined),
+        ]);
+        const data = slimCatalog(raw);
+        const routes = slimRoutes(protocols);
+        data.routes = Object.keys(routes).length ? routes : this.data.routes;
         if (!validCatalog(data) || signal.aborted || this.closed) return false;
         mkdirSync(join(this.home, 'cache'), { recursive: true });
         writePrivateJson(this.cachePath, data);

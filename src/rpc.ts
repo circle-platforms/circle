@@ -214,6 +214,8 @@ export async function runRpc(
           const discovered = await availableModels(
             settings.auth,
             await connectionKey(settings, runtime.options.home),
+            undefined,
+            runtime.catalog,
           );
           if (discovered.status === 'failed')
             throw new Error(discovered.detail);

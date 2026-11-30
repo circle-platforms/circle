@@ -488,7 +488,10 @@ export function withConnection(
     out = defaultSettings();
   }
   if (
-    out.auth.base_url.replace(/\/+$/, '') !== auth.base_url.replace(/\/+$/, '')
+    out.auth.base_url.replace(/\/+$/, '') !==
+      auth.base_url.replace(/\/+$/, '') ||
+    out.auth.protocol !== auth.protocol ||
+    out.auth.provider !== auth.provider
   )
     out.enabled_models = [];
   return { ...out, initialized: true, auth };

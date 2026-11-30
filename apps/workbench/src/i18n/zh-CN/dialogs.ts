@@ -15,6 +15,7 @@ export const dialogs: Record<string, string> = {
     '下一步会获取端点的线上模型列表，也可手填模型 ID。',
   'Enter your resource base URL and deployment name. Public model names are not deployment names.':
     '请填写资源的 API 地址和部署名。公开模型名不等于部署名。',
+  'provider models · access unverified': '提供商模型 · 访问权限未验证',
   'provider presets ({date}); unverified': '提供商预设（{date}）；未经验证',
   'These ids ship with Circle. Availability depends on your provider and account; you can enter another id.':
     '这些 ID 随 Circle 发布。能否使用取决于提供商和账号；也可填写其他 ID。',

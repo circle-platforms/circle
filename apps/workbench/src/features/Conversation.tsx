@@ -37,7 +37,7 @@ import { DropdownMenu } from 'radix-ui';
 import { BUILTIN_SLASH } from '../../../../src/tui/slash_commands';
 import { slashText } from '../model/slash-text';
 import { useRuntime } from '../app/context';
-import { currentSession, visibleMessages, EFFORTS } from '../model/state';
+import { currentSession, visibleMessages, modelEfforts } from '../model/state';
 import { showTurnClock } from '../model/turn-line';
 import { composerActivity } from '../model/composer-activity';
 import { workspaceLabel } from '../model/workspace-label';
@@ -653,8 +653,10 @@ export function Conversation({
           perform(() =>
             runtime.change((state) => {
               const target = currentSession(state);
-              target.effort =
-                EFFORTS[(EFFORTS.indexOf(target.effort) + 1) % EFFORTS.length]!;
+              const levels = modelEfforts(state.models, target.model);
+              if (levels.length)
+                target.effort =
+                  levels[(levels.indexOf(target.effort) + 1) % levels.length]!;
             }),
           );
         // The input box takes shift+tab itself; this is the key elsewhere, or another key
@@ -1587,6 +1589,7 @@ export function Conversation({
               )}
               <EffortMenu
                 session={session}
+                levels={modelEfforts(snapshot.models, session.model)}
                 onEffort={(effort) =>
                   perform(() =>
                     runtime.change((state) => {

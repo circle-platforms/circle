@@ -1725,18 +1725,25 @@ export function cycleThinking(host: CommandHost): void {
     host.flash(BUSY_WORDS.effort!);
     return;
   }
-  const levels = EFFORT_LEVELS as readonly string[];
+  const levels = host.runtime.thinkingLevels;
+  if (!levels.length) {
+    host.flash('this model has no selectable thinking depth');
+    return;
+  }
   const at = levels.indexOf(host.runtime.thinkingLevel);
   setThinking(host, levels[(at + 1) % levels.length]!);
 }
 function effort(host: CommandHost, args: string): void {
   const runtime = host.runtime;
   const level = args.trim().toLowerCase();
+  const levels = runtime.thinkingLevels;
+  if (!levels.length) {
+    host.flash('this model has no selectable thinking depth');
+    return;
+  }
   if (level) {
-    if (!(EFFORT_LEVELS as readonly string[]).includes(level)) {
-      host.fail(
-        `Unknown depth '${level}' · choose ${EFFORT_LEVELS.join(', ')}`,
-      );
+    if (!levels.includes(level)) {
+      host.fail(`Unknown depth '${level}' · choose ${levels.join(', ')}`);
       return;
     }
     setThinking(host, level);
@@ -1752,7 +1759,7 @@ function effort(host: CommandHost, args: string): void {
   }
   host.picker(
     'Thinking depth',
-    EFFORT_LEVELS.map((level) => ({
+    levels.map((level) => ({
       key: level,
       label: level,
       current: level === now,

@@ -40,6 +40,7 @@ import {
   availableModels,
   connectionModels,
   connectionSummary,
+  presetModelIds,
 } from '../../../src/connection_models.js';
 import { providerPreset } from '../../../src/providers.js';
 import { randomUUID, createHash } from 'node:crypto';
@@ -701,10 +702,16 @@ export class RuntimeController {
   >();
   private tasks = new Set<Promise<unknown>>();
   private cancelling = new Set<string>();
-  private discoveredModels: string[] = [];
+  private discoveredModels?: string[];
   // What the connection form's last probe found, so that saving that endpoint lists its
   // models. Never the key.
-  private probed?: { baseUrl: string; protocol: string; models: string[] };
+  private probed?: {
+    baseUrl: string;
+    protocol: string;
+    provider: string;
+    keyHash: string;
+    models: string[];
+  };
   // Whether a key is saved, read once and again after configure or logout.
   private keySaved?: boolean;
   /** The model list the last ChatGPT sign-in read from the account. */
@@ -3555,6 +3562,41 @@ export class RuntimeController {
     )
       await delay(10);
   }
+  private listedModels(runtime: AgentRuntime): string[] {
+    const preset = presetModelIds(
+      runtime.options.settings.auth,
+      runtime.catalog,
+    );
+    return preset.length ? preset : (this.discoveredModels ?? []);
+  }
+  private selectableModels(
+    runtime: AgentRuntime,
+    listed = this.listedModels(runtime),
+  ): string[] {
+    const settings = runtime.options.settings;
+    if (!isReady(settings) && !this.options.model) return [];
+    return [
+      ...new Set(
+        [settings.auth.model, ...listed, runtime.harness.model.model].filter(
+          Boolean,
+        ),
+      ),
+    ];
+  }
+  private chooseModel(
+    runtime: AgentRuntime,
+    id: string,
+    listed?: unknown,
+  ): void {
+    const choices = this.listedModels(runtime);
+    if (
+      listed !== false &&
+      (listed === true || choices.length) &&
+      !this.selectableModels(runtime, choices).includes(id)
+    )
+      throw Error('model is not listed for the current connection');
+    runtime.setModel(id);
+  }
   snapshot(): WorkbenchSnapshot {
     this.metadata.refresh();
     if (this.viewedSessionId && !this.store.get(this.viewedSessionId))
@@ -3615,7 +3657,7 @@ export class RuntimeController {
         executionBranch: executionRootValid ? this.branch(row.workspace) : '',
         model: selected ? owner.harness.model.model : row.model,
         effort: ((selected
-          ? owner.options.settings.default_thinking
+          ? owner.options.settings.default_thinking && owner.thinkingLevel
           : savedSettings.default_thinking) || 'default') as Effort,
         draft: '',
         attachments: [],
@@ -3666,27 +3708,19 @@ export class RuntimeController {
         updatedAt: new Date(row.updated).toISOString(),
       };
     });
-    const models = [
-      ...new Set([
-        settings.auth.model,
-        ...this.discoveredModels,
-        ...settings.enabled_models,
-        ...rows.map((row) => row.model),
-        runtime.harness.model.model,
-      ]),
-    ]
-      .filter(Boolean)
-      .map((id) => {
-        const facts = runtime.catalog.facts(id, settings);
-        return {
-          id,
-          provider: facts.provider,
-          contextWindow: facts.windowKnown ? facts.contextWindow : null,
-          inputPrice: facts.rates?.input ?? null,
-          outputPrice: facts.rates?.output ?? null,
-          vision: false,
-        };
-      });
+    const listedModels = this.listedModels(runtime);
+    const models = this.selectableModels(runtime, listedModels).map((id) => {
+      const facts = runtime.catalog.facts(id, settings);
+      return {
+        id,
+        provider: facts.connectionProvider ?? settings.auth.provider ?? '',
+        effortLevels: facts.effortLevels,
+        contextWindow: facts.windowKnown ? facts.contextWindow : null,
+        inputPrice: facts.rates?.input ?? null,
+        outputPrice: facts.rates?.output ?? null,
+        vision: false,
+      };
+    });
     return {
       version: 1,
       knowledgeSync: this.desktopKnowledge.status(runtime),
@@ -3795,6 +3829,7 @@ export class RuntimeController {
         })),
       ),
       models,
+      modelsListed: listedModels.length > 0,
       skills: inspecting
         ? []
         : runtime.skills.map((skill) => {
@@ -5387,8 +5422,10 @@ export class RuntimeController {
     if (
       typeof p.modelId === 'string' &&
       p.modelId !== runtime.harness.model.model
-    )
-      runtime.setModel(text(p.modelId, 'model', 500));
+    ) {
+      const id = text(p.modelId, 'model', 500);
+      this.chooseModel(runtime, id, p.listed);
+    }
     if (p.effort !== undefined) {
       const effort = text(p.effort, 'effort', 20);
       if (effort !== 'default') runtime.setThinkingLevel(effort);
@@ -6272,7 +6309,8 @@ export class RuntimeController {
         return {};
       }
       case 'set-model': {
-        runtime.setModel(text(p.modelId, 'model', 500));
+        const id = text(p.modelId, 'model', 500);
+        this.chooseModel(runtime, id, p.listed);
         if (p.saveDefault === true) {
           const settings = saveSettingsChange(this.home, (saved) => {
             saved.auth.model = runtime.harness.model.model;
@@ -6357,12 +6395,16 @@ export class RuntimeController {
         this.keySaved = true;
         // Keep the form's selected source: an online list or the provider presets.
         const probed = this.probed;
+        this.probed = undefined;
         this.discoveredModels =
           probed &&
+          probed.provider === (provider ?? 'custom') &&
+          probed.keyHash ===
+            createHash('sha256').update(secret).digest('hex') &&
           probed.protocol === protocol &&
           normalizeBaseUrl(probed.baseUrl, protocol) === baseUrl
             ? [...probed.models]
-            : [];
+            : undefined;
         for (const owner of this.runtimes.values()) {
           owner.refreshConnection({
             ...owner.options.settings,
@@ -6387,11 +6429,15 @@ export class RuntimeController {
           p.provider === undefined
             ? 'custom'
             : text(p.provider, 'provider', 100),
+          undefined,
+          runtime.catalog,
         );
         const baseUrl = found.base_url || endpoint;
         this.probed = {
           baseUrl,
           protocol: found.protocol,
+          provider: (p.provider as string | undefined) ?? 'custom',
+          keyHash: createHash('sha256').update(key).digest('hex'),
           models: [...found.models],
         };
         return {
@@ -6523,6 +6569,7 @@ export class RuntimeController {
           }),
         );
         // The models listed are the ones this sign-in read from the account.
+        this.probed = undefined;
         this.discoveredModels = [...this.chatgptModelList];
         for (const owner of this.runtimes.values()) {
           owner.refreshConnection({
@@ -6564,6 +6611,9 @@ export class RuntimeController {
             initialized: settings.initialized,
           });
         }
+        this.discoveredModels = undefined;
+        this.probed = undefined;
+        this.chatgptModelList = [];
         return revoked === undefined ? {} : { revoked };
       }
       case 'trust': {
@@ -7330,6 +7380,8 @@ export class RuntimeController {
         const found = await availableModels(
           settings.auth,
           await connectionKey(settings, this.home),
+          undefined,
+          runtime.catalog,
         );
         // An endpoint that does not list its models (an Anthropic-style path without
         // GET /v1/models) is not an error: its model ids are typed instead.

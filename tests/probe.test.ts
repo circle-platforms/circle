@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { createServer, type IncomingMessage } from 'node:http';
 import { resolveEndpoint } from '../src/probe.js';
 import { availableModels, connectionModels } from '../src/connection_models.js';
+import { ModelCatalog, slimCatalog } from '../src/model_catalog.js';
 import { PROVIDER_PRESETS, providerPreset } from '../src/providers.js';
 import { SetupFlow } from '../src/tui/setup_flow.js';
 import { runLineInit, type LinePrompter } from '../src/line_setup.js';
@@ -173,7 +174,34 @@ test('provider presets are explicit, skip discovery and remain editable without 
   );
 });
 
-test('runtime model lists preserve the selected source for every provider', async () => {
+test('runtime model lists preserve the selected source for every provider', async (t) => {
+  const catalog = new ModelCatalog(scratch(t), {
+    data: slimCatalog(
+      Object.fromEntries(
+        PROVIDER_PRESETS.filter((p) => p.catalogId).map((p) => [
+          p.catalogId!,
+          {
+            api: p.baseUrl,
+            npm: '@ai-sdk/openai-compatible',
+            models: {
+              'catalog-model': {
+                modalities: { input: ['text'], output: ['text'] },
+                limit: { context: 1000 },
+              },
+              'image-only': {
+                type: 'image',
+                modalities: { input: ['text'], output: ['image'] },
+              },
+              'embedding-only': {
+                type: 'embedding',
+                modalities: { input: ['text'], output: ['text'] },
+              },
+            },
+          },
+        ]),
+      ),
+    ),
+  });
   for (const provider of PROVIDER_PRESETS) {
     const protocol = provider.protocol ?? 'openai';
     const auth: ModelAuth = {
@@ -204,11 +232,18 @@ test('runtime model lists preserve the selected source for every provider', asyn
           detail: '',
         };
       },
+      catalog,
     );
     if (provider.source === 'preset') {
       assert.equal(calls.length, 0, provider.id);
       assert.equal(found.status, 'preset', provider.id);
-      assert.deepEqual(found.models, [...provider.models], provider.id);
+      assert.deepEqual(
+        found.models,
+        provider.catalogId && provider.protocol === 'openai'
+          ? ['catalog-model']
+          : [...provider.models],
+        provider.id,
+      );
     } else {
       assert.equal(calls.length, 1, provider.id);
       assert.equal(calls[0]!.protocol, protocol, provider.id);
@@ -281,15 +316,25 @@ test('legacy preset routes are inferred without overriding explicit custom or un
   assert.equal(settings.auth.provider, 'future-provider');
 });
 
-test('both Zhipu presets list glm-5.4 first, for a saved provider and for a connection saved without one', async () => {
-  const listed = ['glm-5.4', 'glm-5.3', 'glm-5.2', 'glm-5.1', 'glm-4.7'];
+test('current and legacy Zhipu connections only offer glm-5.4 on the published plan routes', async (t) => {
+  const home = scratch(t);
   for (const [provider, protocol, baseUrl] of [
     ['zhipu', 'openai', 'https://open.bigmodel.cn/api/paas/v4'],
     ['zhipu-anthropic', 'anthropic', 'https://open.bigmodel.cn/api/anthropic'],
+    [
+      'zhipu-coding-plan',
+      'openai',
+      'https://open.bigmodel.cn/api/coding/paas/v4',
+    ],
   ] as const) {
-    assert.deepEqual([...providerPreset(provider).models], listed, provider);
+    const plan = provider !== 'zhipu';
+    assert.equal(providerPreset(provider).models.includes('glm-5.4'), plan);
     // The saved provider names the list; an older connection has only its URL and protocol.
-    for (const saved of [provider, undefined]) {
+    for (const saved of [
+      provider,
+      undefined,
+      ...(protocol === 'openai' ? ['zhipu'] : []),
+    ]) {
       const found = await availableModels(
         {
           ...(saved ? { provider: saved } : {}),
@@ -302,10 +347,12 @@ test('both Zhipu presets list glm-5.4 first, for a saved provider and for a conn
         async () => {
           throw Error('a preset must not discover');
         },
+        home,
       );
       assert.equal(found.status, 'preset', `${provider} ${saved}`);
       assert.equal(found.protocol, protocol, `${provider} ${saved}`);
-      assert.deepEqual(found.models, listed, `${provider} ${saved}`);
+      assert.equal(found.models.includes('glm-5.4'), plan);
+      assert.ok(found.models.includes('glm-5.3'));
     }
   }
 });
@@ -357,4 +404,76 @@ test('a model list that takes longer than 2.5 s is still found, and a timeout en
   assert.equal(failed.status, 'failed');
   assert.match(failed.detail, /^timeout failure on 127\.0\.0\.1:\d+:/);
   assert.deepEqual(seen, ['/models']);
+});
+
+test('an edited preset URL uses the known destination model source', async (t) => {
+  const calls: string[] = [];
+  const probe = async (url: string) => {
+    calls.push(url);
+    return {
+      protocol: 'openai',
+      base_url: url,
+      models: ['key-model'],
+      status: 'discovered' as const,
+      inferred: false,
+      detail: '',
+    };
+  };
+  const base = 'https://api.deepseek.com';
+  const saved = {
+    provider: 'zhipu',
+    protocol: 'openai',
+    base_url: base,
+    model: 'key-model',
+    api_key_ref: 'api_key',
+  };
+  assert.deepEqual(
+    (await connectionModels(base, 'fixture', 'zhipu', probe, scratch(t)))
+      .models,
+    ['key-model'],
+  );
+  assert.deepEqual(
+    (await availableModels(saved, 'fixture', probe, scratch(t))).models,
+    ['key-model'],
+  );
+  assert.deepEqual(calls, [base, base]);
+});
+
+test('a late setup probe cannot restore the model list of a previous endpoint', async (t) => {
+  type Reply = Awaited<ReturnType<typeof resolveEndpoint>>;
+  const pendingProbes = new Map<string, (reply: Reply) => void>();
+  const flow = new SetupFlow(
+    scratch(t),
+    (url) => new Promise<Reply>((resolve) => pendingProbes.set(url, resolve)),
+  );
+  const run = (path: string) => {
+    flow.chooseProvider('custom');
+    flow.submitUrl('http://127.0.0.1/' + path);
+    flow.submitKey('fixture');
+    return flow.runProbe();
+  };
+  const pending = run('old');
+  const latest = run('new');
+  pendingProbes.get('http://127.0.0.1/old')!({
+    protocol: 'openai',
+    base_url: 'http://127.0.0.1/old',
+    models: ['old-model'],
+    status: 'discovered',
+    inferred: false,
+    detail: '',
+  });
+  await pending;
+  assert.equal(flow.step, 'probing');
+  assert.deepEqual(flow.models, []);
+  pendingProbes.get('http://127.0.0.1/new')!({
+    protocol: 'openai',
+    base_url: 'http://127.0.0.1/new',
+    models: ['new-model'],
+    status: 'discovered',
+    inferred: false,
+    detail: '',
+  });
+  await latest;
+  assert.deepEqual(flow.models, ['new-model']);
+  assert.equal(flow.baseUrl, 'http://127.0.0.1/new');
 });

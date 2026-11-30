@@ -266,11 +266,13 @@ export function ModelMenu({
 /** The thinking depth of this session. */
 export function EffortMenu({
   session,
+  levels = EFFORTS,
   onEffort,
   side = 'top',
   onCloseFocus,
 }: {
   session: Session;
+  levels?: Effort[];
   onEffort: (effort: Effort) => void;
 } & MenuPlacement) {
   return (
@@ -297,7 +299,7 @@ export function EffortMenu({
           sideOffset={7}
           onCloseAutoFocus={closeMenu(onCloseFocus)}
         >
-          {(['default', ...EFFORTS] as Effort[]).map((effort) => (
+          {(['default', ...levels] as Effort[]).map((effort) => (
             <DropdownMenu.Item
               key={effort}
               // Named by the depth; the line under it describes it.

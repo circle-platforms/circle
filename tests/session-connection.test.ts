@@ -3,6 +3,7 @@ import { createServer } from 'node:http';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { test } from 'node:test';
+import { ModelCatalog, slimCatalog } from '../src/model_catalog.js';
 import { AgentRuntime } from '../src/runtime.js';
 import { TITLE_MAX_TOKENS } from '../src/session_title.js';
 import { SessionRuntimeManager } from '../src/session_manager.js';
@@ -21,15 +22,24 @@ async function gateway(
   name: string,
   hold?: () => Promise<void>,
 ) {
-  const requests: { model: string; authorization?: string; title?: true }[] =
-    [];
+  const requests: {
+    model: string;
+    authorization?: string;
+    title?: true;
+    effort?: string;
+  }[] = [];
   const server = createServer(async (request, response) => {
     let body = '';
     for await (const chunk of request) body += chunk;
-    const parsed = JSON.parse(body) as { model: string; max_tokens?: number };
+    const parsed = JSON.parse(body) as {
+      model: string;
+      max_tokens?: number;
+      reasoning_effort?: string;
+    };
     requests.push({
       model: parsed.model,
       authorization: request.headers.authorization,
+      ...(parsed.reasoning_effort ? { effort: parsed.reasoning_effort } : {}),
       ...(parsed.max_tokens === TITLE_MAX_TOKENS ? { title: true } : {}),
     });
     await hold?.();
@@ -308,4 +318,88 @@ test('external logout lets the in-flight cached request finish but blocks and pr
       .some((message) => message.content === 'queued second turn'),
     false,
   );
+});
+
+test('reconnecting uses the new protocol default and preserves an explicit session effort', async (t) => {
+  const home = scratch(t);
+  const settings = defaultSettings();
+  settings.initialized = true;
+  Object.assign(settings.auth, {
+    base_url: 'http://127.0.0.1:1/v1',
+    protocol: 'openai',
+    model: 'fixture',
+  });
+  saveCredentials({ api_key: 'fixture' }, home);
+  saveSettings(settings, home);
+  const runtime = new AgentRuntime({
+    home,
+    workspace: scratch(t),
+    settings,
+    headless: true,
+  });
+  cleanup(t, () => runtime.close());
+  const switchTo = (protocol: string) => {
+    const next = structuredClone(runtime.options.settings);
+    next.auth.protocol = protocol;
+    saveSettings(next, home);
+    runtime.refreshConnection(next);
+  };
+  assert.equal(runtime.thinkingLevel, '');
+  switchTo('anthropic');
+  assert.equal(runtime.thinkingLevel, 'medium');
+  switchTo('openai');
+  assert.equal(runtime.thinkingLevel, '');
+  runtime.setThinkingLevel('high');
+  switchTo('anthropic');
+  assert.equal(runtime.thinkingLevel, 'high');
+});
+
+test('switching models in both directions fits each request from the original saved effort', async (t) => {
+  const home = scratch(t),
+    workspace = scratch(t);
+  const { base, requests } = await gateway(t, 'answer');
+  const settings = defaultSettings();
+  Object.assign(settings.auth, { base_url: base, model: 'strict' });
+  settings.initialized = true;
+  settings.default_thinking = 'medium';
+  saveSettings(settings, home);
+  saveCredentials({ api_key: 'fixture' }, home);
+  const entry = (values: string[]) => ({
+    reasoning: true,
+    reasoning_options: [{ type: 'effort', values }],
+  });
+  const catalog = new ModelCatalog(home, {
+    data: slimCatalog({
+      fixture: {
+        api: base,
+        npm: '@ai-sdk/openai-compatible',
+        models: {
+          strict: entry(['low', 'high', 'max']),
+          other: entry(['medium', 'high']),
+        },
+      },
+    }),
+    env: { CIRCLE_NO_MODELS_REFRESH: '1' },
+  });
+  const runtime = new AgentRuntime({
+    home,
+    workspace,
+    settings,
+    headless: true,
+    catalog,
+  });
+  cleanup(t, () => runtime.close());
+  for (const id of ['strict', 'other', 'strict']) {
+    runtime.setModel(id);
+    await runtime.harness.run('hi');
+  }
+  assert.deepEqual(
+    requests.filter((r) => !r.title).map((r) => [r.model, r.effort]),
+    [
+      ['strict', 'high'],
+      ['other', 'medium'],
+      ['strict', 'high'],
+    ],
+  );
+  assert.equal(loadSettings(home).default_thinking, 'medium');
 });

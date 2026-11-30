@@ -6,6 +6,8 @@ export interface ProviderPreset {
   name: string;
   protocol?: Protocol;
   baseUrl: string;
+  /** Published models.dev provider for this exact preset endpoint. */
+  catalogId?: string;
   /** `signin`: no URL or key; the person signs in (a ChatGPT plan). */
   source: 'endpoint' | 'preset' | 'signin';
   models: readonly string[];
@@ -65,12 +67,14 @@ const preset = (
   baseUrl: string,
   models: string[],
   protocol: Protocol = 'openai',
+  catalogId?: string,
 ): ProviderPreset => ({
   id,
   name,
   baseUrl,
   protocol,
   source: 'preset',
+  catalogId,
   models,
   webSearch: SEARCH_ADAPTERS[id] ?? 'unsupported',
 });
@@ -120,20 +124,47 @@ export const PROVIDER_PRESETS: readonly ProviderPreset[] = [
     'zhipu',
     'Zhipu GLM · OpenAI',
     'https://open.bigmodel.cn/api/paas/v4',
-    ['glm-5.4', 'glm-5.3', 'glm-5.2', 'glm-5.1', 'glm-4.7'],
+    ['glm-5.3', 'glm-5.2', 'glm-5.1', 'glm-4.7'],
+    'openai',
+    'zhipuai',
+  ),
+  preset(
+    'zhipu-coding-plan',
+    'Zhipu GLM Coding Plan · OpenAI',
+    'https://open.bigmodel.cn/api/coding/paas/v4',
+    ['glm-5.4', 'glm-5.3', 'glm-5.3-flash'],
+    'openai',
+    'zhipuai-coding-plan',
   ),
   preset(
     'zhipu-anthropic',
     'Zhipu GLM · Anthropic',
     'https://open.bigmodel.cn/api/anthropic',
-    ['glm-5.4', 'glm-5.3', 'glm-5.2', 'glm-5.1', 'glm-4.7'],
+    ['glm-5.4', 'glm-5.3', 'glm-5.3-flash'],
     'anthropic',
+    'zhipuai-coding-plan',
   ),
   preset(
     'bailian',
     'Alibaba Bailian · OpenAI',
     'https://dashscope.aliyuncs.com/compatible-mode/v1',
     ['qwen3.8-max', 'qwen3.8-flash', 'qwen3.7-plus', 'qwen3-coder-flash'],
+  ),
+  preset(
+    'bailian-token-plan',
+    'Alibaba Bailian Token Plan · OpenAI',
+    'https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1',
+    ['qwen3.8-max', 'qwen3.8-flash'],
+    'openai',
+    'alibaba-token-plan-cn',
+  ),
+  preset(
+    'bailian-token-plan-anthropic',
+    'Alibaba Bailian Token Plan · Anthropic',
+    'https://token-plan.cn-beijing.maas.aliyuncs.com/apps/anthropic',
+    ['qwen3.8-max', 'qwen3.8-flash'],
+    'anthropic',
+    'alibaba-token-plan-cn',
   ),
   preset(
     'bailian-anthropic',
@@ -197,6 +228,27 @@ export const PROVIDER_PRESETS: readonly ProviderPreset[] = [
     'anthropic',
   ),
 ];
+function routeKey(baseUrl: string, protocol: string): string {
+  const path = baseUrl.replace(/\/+$/, '');
+  return (
+    protocol +
+    ' ' +
+    (protocol === 'anthropic' ? path.replace(/\/v1$/, '') : path)
+  );
+}
+const exactEndpoints = new Map(
+  PROVIDER_PRESETS.filter(
+    (p) => p.baseUrl && p.protocol && p.source !== 'signin',
+  ).map((p) => [routeKey(p.baseUrl, p.protocol!), p]),
+);
+
+export function exactEndpointPreset(
+  baseUrl: string,
+  protocol: string,
+): ProviderPreset | undefined {
+  return exactEndpoints.get(routeKey(baseUrl, protocol));
+}
+
 export function providerPreset(id: string): ProviderPreset {
   const provider = PROVIDER_PRESETS.find((item) => item.id === id);
   if (!provider) throw new Error('unknown provider');

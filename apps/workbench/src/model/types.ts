@@ -387,6 +387,7 @@ export interface ApprovalRule {
 }
 export interface Model {
   id: string;
+  effortLevels?: Exclude<Effort, 'default'>[];
   provider: string;
   contextWindow: number | null;
   inputPrice: number | null;
@@ -593,6 +594,7 @@ export interface WorkbenchSnapshot {
   interactions: Interaction[];
   approvalRules: ApprovalRule[];
   models: Model[];
+  modelsListed?: boolean;
   skills: Skill[];
   /** Skill packs found only in ~/.agents/skills (CLI), outside desktop runtime-home. */
   legacySkillPacks?: string[];

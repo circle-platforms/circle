@@ -216,7 +216,13 @@ export async function runLineInit(
     }
     if (provider.source === 'endpoint')
       io.say('Asking the endpoint for its models…');
-    const found = await connectionModels(base, key, provider.id);
+    const found = await connectionModels(
+      base,
+      key,
+      provider.id,
+      undefined,
+      home,
+    );
     io.say(connectionSummary(found));
     const protocol =
       (found.inferred || found.status === 'failed') && !provider.protocol
