@@ -5,6 +5,7 @@ All notable changes to Circle are listed here, newest first. Circle generally fo
 ## Unreleased
 
 ### Fixed
+- **The terminal says when a sign-in in the browser is done.** `/hub <address>`, `/hub login` for an account that still has its initial password, `/mcp reconnect` and a sign-in that Circle opens as it starts all send the person to a page, and nothing was said when they came back: only `/mcp` showed that the server was connected. The conversation now says `MCP Hub signed in · 12 tools`, or, when the sign-in or the connection after it failed, a `✖` line with what the server says and `/mcp reconnect Hub tries again`. A sign-in with a user name and a password, which waits for no page, says `Hub connected: <address> · 12 tools.` as before. See [the Hub extension](docs/extensions.md#an-interface-in-the-desktop-application) and [Signing in to a server](docs/mcp.md#signing-in-to-a-server).
 - **`/bot` in the terminal keeps what it says when your bot cannot be reached.** No Hub connected, a sign-in the Hub did not take, a disabled bot and a Hub that did not answer were said in the footer and gone after a second or two. They are now a `✖` line of the conversation, as other failures are, and stay in it, with the next step where there is one. See [Slash commands](docs/slash-commands.md).
 
 ## 1.19.1 - 2026-11-30
