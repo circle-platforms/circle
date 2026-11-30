@@ -74,11 +74,16 @@ export type RuntimeCommandName =
   | 'remove-secret'
   | 'create-skill'
   | 'dismiss-whats-new'
+  | 'confirm-version-upgrade'
+  | 'dismiss-version-requirement'
   | 'link-opened'
   | 'remote-bot-native-file'
   | 'remote-bot'
   | 'hub-connect'
-  | 'hub-disconnect';
+  | 'hub-login'
+  | 'hub-disconnect'
+  | 'trust-certificate'
+  | 'resume-paused-turn';
 
 export interface RuntimeCommand {
   id: string;
@@ -98,6 +103,7 @@ export interface RuntimeReply {
   errorTotal?: number;
   errorFileName?: string;
   errorReason?: string;
+  errorCertificate?: import('../../../src/tls_trust').UntrustedCertificateChallenge;
   data?: unknown;
   /** The exact authoritative full publication made after this command's effect. */
   appliedState?: { epoch: string; seq: number };
@@ -209,11 +215,16 @@ export const runtimeCommands = new Set<RuntimeCommandName>([
   'remove-secret',
   'create-skill',
   'dismiss-whats-new',
+  'confirm-version-upgrade',
+  'dismiss-version-requirement',
   'link-opened',
   'remote-bot-native-file',
   'remote-bot',
   'hub-connect',
+  'hub-login',
   'hub-disconnect',
+  'trust-certificate',
+  'resume-paused-turn',
 ]);
 
 // A message carries its pictures and PDFs as base64, up to 20 MiB each in the core: room for

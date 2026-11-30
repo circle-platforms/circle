@@ -23,6 +23,7 @@ import {
 } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import { commandSegments } from './approvals.js';
+import type { ProcessConfinement } from './confinement.js';
 import { matchPattern } from './file_patterns.js';
 import { verifyInstalled } from './local_skills.js';
 import { canonicalPath } from './paths.js';
@@ -1399,6 +1400,8 @@ export interface HookRunnerOptions {
   verifyPack?: (directory: string) => Promise<string | undefined>;
   /** How long a hook's output is read after its own process ends. Tests shorten it. */
   closeGraceMs?: number;
+  /** Where the bot of a member runs: a hook is started through it, or not at all. */
+  confinement?: ProcessConfinement;
 }
 
 /** The names the format before this one gave the events. */
@@ -1760,13 +1763,21 @@ export class HookRunner {
       const run = this.options.run ?? runHookCommand;
       let result: CommandResult;
       try {
+        const confined = this.options.confinement?.wrap({
+          file: launch.file,
+          args: launch.args,
+          env,
+          cwd: request.cwd,
+        });
         result = await run(
-          launch,
-          request.cwd,
+          confined
+            ? { ...launch, file: confined.file, args: confined.args }
+            : launch,
+          confined?.cwd ?? request.cwd,
           stdin,
           timeoutMs,
           hook.async ? undefined : signal,
-          env,
+          confined?.env ?? env,
           hook.async
             ? (child, done) => {
                 if (done) this.background.delete(child);
@@ -1853,7 +1864,8 @@ export class HookRunner {
     request: HookRunRequest,
     secrets: Record<string, string>,
   ): NodeJS.ProcessEnv {
-    const env = shellEnvironment();
+    // A confined hook gets what a program needs of the host's own from its confinement, not all of it
+    const env = this.options.confinement ? {} : shellEnvironment();
     const shown = Object.keys(secrets).length
       ? Object.fromEntries(
           Object.entries(env).map(([name, value]) => [

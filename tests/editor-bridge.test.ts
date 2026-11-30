@@ -434,10 +434,10 @@ test('the four tools are offered only when the setting is on, and a closed bridg
     'no editor tools nobody asked for',
   );
   assert.deepEqual(await offered(true), [
-    'editor_status',
     'editor_active_file',
-    'editor_selection',
     'editor_open_diff',
+    'editor_selection',
+    'editor_status',
   ]);
   // Listed but not open: the answer is the instruction, not a hang and not a guess.
   const model = new ScriptedModel([

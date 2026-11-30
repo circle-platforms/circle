@@ -69,6 +69,8 @@ export type Connector = (
 
 /** What a transport takes to open a console: a profile's wire-level half, already checked. */
 export interface TerminalTarget {
+  /** Optional saved profile name for identifying a failing device clearly. */
+  profile?: string;
   transport: 'ssh' | 'telnet';
   host: string;
   port: number;

@@ -1881,6 +1881,30 @@ button.project-chip > span:first-of-type {
   gap: 8px;
   margin-top: 4px;
 }
+.version-requirement-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+  font-size: var(--ui-small);
+}
+.version-requirement-banner-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.version-requirement-banner-meta {
+  color: var(--secondary);
+}
+.version-requirement-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
 .project-menu {
   min-width: 260px;
   padding-top: 0;

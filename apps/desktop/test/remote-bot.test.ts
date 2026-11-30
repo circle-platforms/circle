@@ -24,6 +24,7 @@ import {
   defaultSettings,
   saveSettings,
   trustFolder,
+  writePrivateJson,
 } from '../../../src/settings.js';
 import { ScriptedModel } from '../../../src/testing.js';
 import { VERSION } from '../../../src/version.js';
@@ -47,6 +48,7 @@ import {
   remoteBotPort,
   remoteBotRequest,
 } from '../src/remote-bot';
+import { workspaceRuntimePath } from '../src/runtime-tools';
 import { fileSymlinkRefusal } from './helpers/symlink-support.mjs';
 import { patience } from './helpers/patience.mjs';
 
@@ -1378,4 +1380,206 @@ test('C3-S2: RuntimeController and main bot transfer helpers propagate errorScop
     assert.equal(envelope.errorCode, 'BOT_CLIENT_FORBIDDEN');
     assert.equal(envelope.errorScope, 'custom-scope');
   }
+});
+
+test('S18-3: Desktop client compiles via remote-bot and saves deliverables without local compile packs, and preserves win32 runtime PATH casing', async (t) => {
+  const winNode = 'C:\\Program Files\\Circle\\tools\\node\\bin\\node.exe';
+  assert.equal(
+    workspaceRuntimePath(
+      winNode,
+      'c:\\program files\\circle\\tools\\node\\bin;C:\\Windows\\System32',
+      'win32',
+    ),
+    'c:\\program files\\circle\\tools\\node\\bin;C:\\Windows\\System32',
+  );
+  assert.equal(
+    workspaceRuntimePath(winNode, 'C:\\Windows\\System32', 'win32'),
+    'C:\\Program Files\\Circle\\tools\\node\\bin;C:\\Windows\\System32',
+  );
+
+  const root = await mkdtemp(join(tmpdir(), 'circle-s18-3-win-'));
+  const home = join(root, 'home');
+  const workspace = join(root, 'workspace');
+  const emptySkillsRoot = join(root, 'no-packs-installed');
+  await Promise.all([
+    mkdir(home, { recursive: true }),
+    mkdir(workspace, { recursive: true }),
+    mkdir(emptySkillsRoot, { recursive: true }),
+  ]);
+
+  const hubEndpoint = 'http://127.0.0.1:41999/mcp';
+  const deliverableBytes = Buffer.from('compiled report ok\n');
+  const deliverableSha = createHash('sha256')
+    .update(deliverableBytes)
+    .digest('hex');
+
+  const baseSettings = trustFolder(defaultSettings(), workspace);
+  saveSettings(
+    {
+      ...baseSettings,
+      mcpServers: {
+        [HUB_SERVER]: {
+          type: 'http',
+          url: hubEndpoint,
+        },
+      },
+    } as never,
+    home,
+  );
+  writePrivateJson(join(home, 'mcp-auth.json'), {
+    servers: {
+      [hubEndpoint]: {
+        tokens: { access_token: 'win-client-token', token_type: 'Bearer' },
+      },
+    },
+  });
+  const port = remoteBotPort(home);
+
+  const controller = new RuntimeController({
+    home,
+    workspace,
+    userHome: home,
+    localSkillsRoot: emptySkillsRoot,
+    model: new ScriptedModel([]),
+    emit: () => {},
+  });
+  t.after(async () => {
+    await controller.close();
+    await rm(root, { recursive: true, force: true });
+  });
+
+  // Zero local compile packs are installed on this client machine.
+  assert.deepEqual(await readdir(emptySkillsRoot), []);
+  assert.equal(
+    controller.snapshot().skills.some((s) => s.name === 'case-compile'),
+    false,
+  );
+
+  let sentCompile = false;
+  t.mock.method(
+    globalThis,
+    'fetch',
+    async (input: string | URL | Request, init?: RequestInit) => {
+      const url =
+        typeof input === 'string'
+          ? input
+          : input instanceof URL
+            ? input.href
+            : input.url;
+      if (url.endsWith(`/api/bot/v1/files/${deliverableSha}`)) {
+        return new Response(deliverableBytes, {
+          status: 200,
+          headers: { 'content-length': String(deliverableBytes.length) },
+        });
+      }
+      if (url.endsWith('/api/bot/v1')) {
+        const body = JSON.parse(String(init?.body ?? '{}')) as {
+          action?: string;
+        };
+        if (body.action === 'discover') {
+          return Response.json({
+            id: 'bot-s18',
+            current: 'conv-s18',
+            binding: port.binding,
+            version: VERSION,
+          });
+        }
+        if (body.action === 'send') {
+          sentCompile = true;
+          return Response.json({ request: 'req-compile-1' });
+        }
+        if (body.action === 'history') {
+          return Response.json({
+            cursor: 2,
+            events: [
+              {
+                id: 'e1',
+                cursor: 1,
+                role: 'user',
+                text: 'compile all cases',
+                at: '2026-11-27T00:00:00.000Z',
+                request: 'req-compile-1',
+              },
+              {
+                id: 'e2',
+                cursor: 2,
+                role: 'assistant',
+                text: 'compiled on hub',
+                at: '2026-11-27T00:00:01.000Z',
+                request: 'req-compile-1',
+              },
+            ],
+            deliverables: [
+              {
+                name: 'compile-result.txt',
+                path: 'compile-result.txt',
+                sha256: deliverableSha,
+                size: deliverableBytes.length,
+                createdAt: '2026-11-27T00:00:01.000Z',
+              },
+            ],
+            active: null,
+            queued: [],
+          });
+        }
+      }
+      return new Response('not found', { status: 404 });
+    },
+  );
+
+  const sessionId = controller.snapshot().activeSessionId;
+  const disc = await controller.dispatch({
+    id: randomUUID(),
+    name: 'remote-bot',
+    payload: { action: 'discover' },
+    sessionId,
+  });
+  assert.equal(disc.ok, true);
+
+  const send = await controller.dispatch({
+    id: randomUUID(),
+    name: 'remote-bot',
+    payload: {
+      action: 'send',
+      binding: port.binding,
+      conversation: 'conv-s18',
+      request: 'req-compile-1',
+      text: 'compile all cases',
+    },
+    sessionId,
+  });
+  assert.equal(send.ok, true);
+  assert.equal(sentCompile, true);
+
+  const hist = await controller.dispatch({
+    id: randomUUID(),
+    name: 'remote-bot',
+    payload: {
+      action: 'history',
+      binding: port.binding,
+      conversation: 'conv-s18',
+      after: 0,
+    },
+    sessionId,
+  });
+  assert.equal(hist.ok, true);
+
+  const dest = join(root, 'downloaded-result.txt');
+  const saved = await controller.dispatch({
+    id: randomUUID(),
+    name: 'remote-bot-native-file',
+    payload: {
+      action: 'save',
+      binding: port.binding,
+      path: dest,
+      file: {
+        name: 'compile-result.txt',
+        sha256: deliverableSha,
+        size: deliverableBytes.length,
+      },
+    },
+    sessionId,
+  });
+  assert.equal(saved.ok, true);
+  assert.deepEqual(await readFile(dest), deliverableBytes);
 });

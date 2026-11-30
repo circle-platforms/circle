@@ -23,15 +23,20 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   LocalSkillsError,
+  WIN32_SCRIPT_ENV,
   installPack,
   listInstalled,
   parsePackRef,
+  prepareScriptCommand,
+  quoteForShell,
   resolveNodeExecutable,
   resolveServer,
   runTool,
+  scriptEnvironment,
   serverBaseUrl,
   verifyInstalled,
 } from '../src/local_skills.js';
+import { classifyCommand, commandTokens } from '../src/approvals.js';
 import { writePrivateJson, type CircleSettings } from '../src/settings.js';
 
 const TOKEN = 'synthetic-token-value';
@@ -1158,4 +1163,93 @@ console.log('stdin=' + stdin.trim());
     if (prevRunAsNode === undefined) delete process.env.ELECTRON_RUN_AS_NODE;
     else process.env.ELECTRON_RUN_AS_NODE = prevRunAsNode;
   }
+});
+
+test('win32 scriptEnvironment preserves Windows system toolchain vars case-insensitively and strips NODE_OPTIONS and secrets', () => {
+  const nodeExe = 'C:\\Program Files (x86)\\Circle\\tools\\node\\bin\\node.exe';
+  const nodeDir = 'C:\\Program Files (x86)\\Circle\\tools\\node\\bin';
+  const winSource: NodeJS.ProcessEnv = {
+    Path: 'C:\\Windows\\System32;C:\\Program Files\\Git\\cmd',
+    PATHEXT: '.COM;.EXE;.BAT;.CMD',
+    SystemRoot: 'C:\\Windows',
+    SystemDrive: 'C:',
+    windir: 'C:\\Windows',
+    ComSpec: 'C:\\Windows\\System32\\cmd.exe',
+    TEMP: 'C:\\Users\\Alice\\AppData\\Local\\Temp',
+    TMP: 'C:\\Users\\Alice\\AppData\\Local\\Temp',
+    USERPROFILE: 'C:\\Users\\Alice',
+    HOMEDRIVE: 'C:',
+    HOMEPATH: '\\Users\\Alice',
+    APPDATA: 'C:\\Users\\Alice\\AppData\\Roaming',
+    LOCALAPPDATA: 'C:\\Users\\Alice\\AppData\\Local',
+    ProgramData: 'C:\\ProgramData',
+    ProgramFiles: 'C:\\Program Files',
+    'ProgramFiles(x86)': 'C:\\Program Files (x86)',
+    NODE_OPTIONS: '--require=evil.js',
+    ELECTRON_RUN_AS_NODE: '1',
+    API_SECRET_TOKEN: 'leaked-token',
+    CIRCLE_TEST_YOURS: 'should-not-leak',
+  };
+  const env = scriptEnvironment(nodeExe, winSource, 'win32');
+  assert.equal(
+    env.Path,
+    `${nodeDir};C:\\Windows\\System32;C:\\Program Files\\Git\\cmd`,
+  );
+  assert.equal(env.PATH, undefined, 'keeps original Path key casing');
+  assert.equal(env.SystemDrive, 'C:');
+  assert.equal(env.HOMEDRIVE, 'C:');
+  assert.equal(env.HOMEPATH, '\\Users\\Alice');
+  assert.equal(env.ProgramFiles, 'C:\\Program Files');
+  assert.equal(env['ProgramFiles(x86)'], 'C:\\Program Files (x86)');
+  assert.equal(env.ProgramData, 'C:\\ProgramData');
+  assert.equal(env.NODE_OPTIONS, undefined);
+  assert.equal(env.ELECTRON_RUN_AS_NODE, undefined);
+  assert.equal(env.API_SECRET_TOKEN, undefined);
+  assert.equal(env.CIRCLE_TEST_YOURS, undefined);
+  assert.ok(WIN32_SCRIPT_ENV.includes('SYSTEMDRIVE'));
+
+  const alreadyFirst = scriptEnvironment(
+    nodeExe,
+    { Path: 'c:\\program files (x86)\\circle\\tools\\node\\bin;C:\\Windows' },
+    'win32',
+  );
+  assert.equal(
+    alreadyFirst.Path,
+    'c:\\program files (x86)\\circle\\tools\\node\\bin;C:\\Windows',
+  );
+});
+
+test('win32 quoteForShell and prepareScriptCommand handle spaces/parentheses safely and pass win32 command classification', async (t) => {
+  const winNode = 'C:\\Program Files (x86)\\Circle\\tools\\node\\bin\\node.exe';
+  assert.equal(quoteForShell(winNode, 'win32'), `"${winNode}"`);
+  assert.throws(
+    () => quoteForShell('C:\\bad"dir\\node.exe', 'win32'),
+    (error: unknown) =>
+      error instanceof LocalSkillsError &&
+      error.message.includes('不支持的引号'),
+  );
+  assert.throws(
+    () => quoteForShell('C:\\bad\ndir\\node.exe', 'win32'),
+    LocalSkillsError,
+  );
+  const prepared = await prepareScriptCommand(
+    {
+      pack: 'demo-tools',
+      script: 'tools/echo.ts',
+      nodeExecutable: winNode,
+      packDir: 'C:\\Users\\Alice\\.agents\\skills\\demo-tools',
+      target: 'C:\\Users\\Alice\\.agents\\skills\\demo-tools\\tools\\echo.ts',
+      args: ['--in', 'C:\\Work & Dev\\input.txt'],
+      stdin: 'Bearer top-secret\r\nline2',
+      env: {},
+    },
+    'win32',
+  );
+  t.after(() => prepared.cleanup());
+  assert.ok(prepared.command.startsWith(`"${winNode}" "`));
+  const tokens = commandTokens(prepared.command, 'win32');
+  assert.ok(tokens !== null && tokens.length === 3);
+  assert.equal(tokens[0], winNode);
+  const review = classifyCommand(prepared.command, undefined, 0, 'win32');
+  assert.equal(review.verdict, 'ASK');
 });

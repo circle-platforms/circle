@@ -8,6 +8,11 @@ export interface ToolCall {
   hook_reason?: string;
   /** What a hook that asked wrote for the person (`user_message`). Shown on the card, never sent to the model. */
   hook_message?: string;
+  /**
+   * Set on the call a person is asked about when it puts saved secrets in (HarnessOptions.askBeforeSecrets): their names,
+   * for the card to say which. Never a value, and not part of what the model sent.
+   */
+  secrets_used?: string[];
 }
 export interface Usage {
   input_tokens: number;
@@ -122,6 +127,8 @@ export interface Tool {
   approval?: boolean;
   /** Person confirmation is mandatory, including auto mode and hook allows. */
   personApproval?: boolean;
+  /** Per-call predicate requiring person confirmation based on resolved arguments. */
+  personConfirmation?: (args: Record<string, unknown>) => boolean;
   /** Its calls may run side by side with the other calls of a reply that may: a task, or a tool that only reads. */
   parallel?: boolean;
   /**
@@ -133,6 +140,27 @@ export interface Tool {
   privacy?: (call: ToolCall) => ToolCall;
   /** False keeps the tool from subagents: it belongs to the conversation the user sees. */
   subagents?: boolean;
+  /**
+   * The tool types into a device console, the one place a saved secret's value goes in without a question of the harness's own when
+   * the host asks about every other (HarnessOptions.askBeforeSecrets): a console asks the person for the host key of a device it has
+   * not met, and what it types goes to that device only. The tool answers for the device itself: a console that has no host key to
+   * trust (Telnet) is typed a saved secret only after the person agreed to that secret on that device.
+   */
+  deviceConsole?: boolean;
+  /**
+   * For a tool marked `deviceConsole`: the arguments it types into the console. A secret named in any other argument (a host to
+   * connect to, a login name) goes somewhere else than the console and asks like any other call that puts one in. Every argument
+   * when it says nothing.
+   */
+  consoleInput?: readonly string[];
+  /**
+   * For a tool that expands saved secrets itself, and has `variables` set to false for that: the names, among `known`, of the
+   * secrets a call with these arguments puts in, so that the host that asks about every call that puts one in finds them.
+   */
+  secretsUsed?: (
+    args: Record<string, unknown>,
+    known: readonly string[],
+  ) => string[];
   /**
    * False: %NAME% in its arguments stays as written. File writers set it, so what they put on
    * disk keeps the reference and never a secret's value. `plain`: plain variables' values go
@@ -314,4 +342,12 @@ export function addUsage(target: Usage, source: Usage): void {
     if (source[key] !== undefined)
       target[key] = (target[key] ?? 0) + source[key]!;
   }
+}
+/** Deterministically orders tool definitions by name so request prefixes stay cache-stable. */
+export function sortTools<T extends { name: string }>(
+  tools: readonly T[],
+): T[] {
+  return [...tools].sort((a, b) =>
+    a.name < b.name ? -1 : a.name > b.name ? 1 : 0,
+  );
 }

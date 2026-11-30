@@ -531,9 +531,110 @@ test('an absent secret or a refused login is a clear refusal, before anything is
       },
       signal,
     ),
-    /refused the connection/,
+    /login failed:.*authentication/i,
   );
   assert.deepEqual(device.input, []);
+});
+
+test('S11-4/S11-5: SSH connect errors name the profile and address and distinguish refused, login failure, and timeout', async (t) => {
+  const { createServer: createNetServer } = await import('node:net');
+  const closed = createNetServer();
+  await new Promise<void>((resolve) => closed.listen(0, '127.0.0.1', resolve));
+  const refusedPort = (closed.address() as { port: number }).port;
+  await new Promise<void>((resolve) => closed.close(() => resolve()));
+
+  const silentSockets = new Set<import('node:net').Socket>();
+  const silent = createNetServer((socket) => {
+    silentSockets.add(socket);
+    socket.on('close', () => silentSockets.delete(socket));
+    socket.on('error', () => {});
+  });
+  await new Promise<void>((resolve) => silent.listen(0, '127.0.0.1', resolve));
+  const silentPort = (silent.address() as { port: number }).port;
+  t.after(() => {
+    for (const s of silentSockets) s.destroy();
+    return new Promise<void>((resolve) => silent.close(() => resolve()));
+  });
+
+  const device = await startDevice(t, 'right-pass');
+  const trustFile = join(scratch(t), 'host-keys.json');
+  const sessions = manager(
+    t,
+    [
+      profile(refusedPort, 'edge-refused'),
+      profile(device.port, 'edge-auth'),
+      profile(silentPort, 'edge-silent'),
+    ],
+    {
+      secret: () => 'wrong-pass',
+      trustFile,
+    },
+  );
+
+  // 1. ECONNREFUSED names the profile and host:port and says refused the connection, never login/timeout
+  const refusedErr = await sessions
+    .request('c1', 'connect', { profile: 'edge-refused' }, signal)
+    .then(
+      () => undefined,
+      (e: Error) => e.message,
+    );
+  assert.ok(refusedErr);
+  assert.match(refusedErr, /edge-refused/);
+  assert.match(refusedErr, new RegExp(`127\\.0\\.0\\.1:${refusedPort}`));
+  assert.match(refusedErr, /refused the connection/i);
+  assert.doesNotMatch(refusedErr, /login failed|did not answer/i);
+
+  // 2. Wrong password names the profile and host:port and says login failed, never refused/timeout
+  const ask = await sessions.request(
+    'c1',
+    'connect',
+    { profile: 'edge-auth' },
+    signal,
+  );
+  const authErr = await sessions
+    .request(
+      'c1',
+      'connect',
+      {
+        profile: 'edge-auth',
+        approval: { token: ask.approval!.token, scope: 'once' },
+      },
+      signal,
+    )
+    .then(
+      () => undefined,
+      (e: Error) => e.message,
+    );
+  assert.ok(authErr);
+  assert.match(authErr, /edge-auth/);
+  assert.match(authErr, new RegExp(`127\\.0\\.0\\.1:${device.port}`));
+  assert.match(authErr, /login failed/i);
+  assert.doesNotMatch(authErr, /refused the connection|did not answer/i);
+
+  // 3. Handshake timeout names the profile and host:port and says did not answer in time
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    const waiting = sessions
+      .request('c1', 'connect', { profile: 'edge-silent' }, signal)
+      .then(
+        () => undefined,
+        (e: Error) => e.message,
+      );
+    const deadline = Date.now() + 5000;
+    while (silentSockets.size < 1) {
+      if (Date.now() > deadline) throw Error('silent socket never connected');
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    t.mock.timers.tick(20_000);
+    const timeoutErr = await waiting;
+    assert.ok(timeoutErr);
+    assert.match(timeoutErr, /edge-silent/);
+    assert.match(timeoutErr, new RegExp(`127\\.0\\.0\\.1:${silentPort}`));
+    assert.match(timeoutErr, /did not answer in time/i);
+    assert.doesNotMatch(timeoutErr, /refused the connection|login failed/i);
+  } finally {
+    t.mock.timers.reset();
+  }
 });
 
 test('the person holds a console: the model parks, and the events name the act, never the words', async (t) => {

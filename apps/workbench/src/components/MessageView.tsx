@@ -1,4 +1,7 @@
-import { formatRuntimeNotice } from '../model/runtime-notice';
+import {
+  describeModelConnectionFailure,
+  formatRuntimeNotice,
+} from '../model/runtime-notice';
 import { FailureRow } from './FailureRow';
 import { CompactionOutcome } from '../features/CompactionStatus';
 import { Brain, ChevronRight } from 'lucide-react';
@@ -224,15 +227,26 @@ export function RuntimeNotice({
     );
   // The cause in the interface language on the line; under it, what the endpoint said
   const [cause, ...said] = message.text.split('\n');
+  const rawCause = cause ?? '';
+  const stripped = rawCause.replace(/^✖\s*/, '');
+  const guidance = describeModelConnectionFailure(stripped);
+  const rest = said.join('\n').trim();
+  const detail = guidance
+    ? [stripped, rest].filter(Boolean).join('\n') || undefined
+    : rest || undefined;
   return (
     <FailureRow
       label={t('action failed')}
-      cause={cause!}
-      detail={said.join('\n').trim() || undefined}
+      cause={guidance ? `✖ ${guidance.headline}` : rawCause}
+      detail={detail}
       copy={message.text}
-      note={t(
-        'steps that finished before the error stay done; check them before you retry.',
-      )}
+      note={
+        guidance
+          ? guidance.note
+          : t(
+              'steps that finished before the error stay done; check them before you retry.',
+            )
+      }
       actions={
         <>
           <Button onClick={onMessage}>{t('return to message')}</Button>

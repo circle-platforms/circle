@@ -2,6 +2,7 @@
 // output is a JSON object of header names and values, sent over the entry's own `headers` of the same names.
 import { spawn } from 'node:child_process';
 import { shellEnvironment } from './sandbox.js';
+import { shellProgram, type ProcessConfinement } from './confinement.js';
 
 /** How long a helper may take. */
 export const HEADERS_HELPER_TIMEOUT_MS = 10_000;
@@ -19,24 +20,44 @@ export function runHeadersHelper(
     own: boolean;
     signal?: AbortSignal;
     timeoutMs?: number;
+    /** Where the bot of a member runs: the helper is started through it, or not at all. */
+    confinement?: ProcessConfinement;
   },
 ): Promise<Record<string, string>> {
-  const base = options.own
-    ? { ...process.env }
-    : (shellEnvironment() as NodeJS.ProcessEnv);
-  const env = {
-    ...base,
+  const named = {
     CIRCLE_MCP_SERVER_NAME: options.server,
     CIRCLE_MCP_SERVER_URL: options.url,
   };
+  const base = options.own
+    ? { ...process.env }
+    : (shellEnvironment() as NodeJS.ProcessEnv);
+  const env = { ...base, ...named };
   return new Promise((resolve, reject) => {
-    const child = spawn(command, {
-      cwd: options.folder || undefined,
-      env,
-      shell: true,
-      stdio: ['ignore', 'pipe', 'pipe'],
-      windowsHide: true,
-    });
+    // Where the system cannot confine, nothing is started, and the caller is told by a rejection
+    let confined: ReturnType<ProcessConfinement['wrap']> | undefined;
+    try {
+      confined = options.confinement?.wrap({
+        ...shellProgram(command),
+        env: named,
+        ...(options.folder ? { cwd: options.folder } : {}),
+      });
+    } catch (error) {
+      reject(error);
+      return;
+    }
+    const child = confined
+      ? spawn(confined.file, confined.args, {
+          cwd: confined.cwd,
+          env: confined.env,
+          stdio: ['ignore', 'pipe', 'pipe'],
+        })
+      : spawn(command, {
+          cwd: options.folder || undefined,
+          env,
+          shell: true,
+          stdio: ['ignore', 'pipe', 'pipe'],
+          windowsHide: true,
+        });
     let stdout = '';
     let stderr = '';
     let settled = false;

@@ -510,6 +510,54 @@ export const BUILTIN_TOOL_INFO = [
     kind: 'read',
   },
   {
+    name: 'env_precheck',
+    get description() {
+      return t('Run environment precheck across jump host and devices');
+    },
+    get detail() {
+      return t(
+        'Strictly read-only pre-compile and pre-dispatch check reporting all issues and residual items at once without revealing secrets.',
+      );
+    },
+    kind: 'read',
+  },
+  {
+    name: 'env_residual_cleanup',
+    get description() {
+      return t('Clear disclosed device residual configurations');
+    },
+    get detail() {
+      return t(
+        'Clears residual device items only after full disclosure and explicit user confirmation in every mode.',
+      );
+    },
+    kind: 'terminal',
+  },
+  {
+    name: 'foreign_activity_scan',
+    get description() {
+      return t('Scan jump host for foreign processes and sessions');
+    },
+    get detail() {
+      return t(
+        'Strictly read-only pre-onboarding scan for active foreign processes, user sessions, locks, or gateways.',
+      );
+    },
+    kind: 'read',
+  },
+  {
+    name: 'onboarding_checkpoint',
+    get description() {
+      return t('Read or update onboarding resume checkpoint');
+    },
+    get detail() {
+      return t(
+        'Reads or persists onboarding progress keyed by bed_endpoint so interrupted onboarding resumes across sessions.',
+      );
+    },
+    kind: 'terminal',
+  },
+  {
     name: 'execute',
     get description() {
       return t('Run a shell command in the workspace');

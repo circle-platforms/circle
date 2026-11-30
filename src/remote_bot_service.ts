@@ -1,8 +1,14 @@
-import type { ChatFile } from './remote_bot_protocol.js';
+import type {
+  BotApprovalMode,
+  BotCallContext,
+  ChatFile,
+} from './remote_bot_protocol.js';
+import { decodeMemberSecretKey, isSealedSecret } from './member_secret_seal.js';
 import { createServer, type ServerResponse } from 'node:http';
 import { lstat, mkdir, unlink } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
 import lockfile from 'proper-lockfile';
+import { confinementStatus } from './confinement.js';
 import {
   BotError,
   RemoteBot,
@@ -26,6 +32,125 @@ function majorMinor(version: string): string {
   const base = version.split('+')[0]!.split('-')[0]!;
   const [major, minor] = base.split('.');
   return `${major}.${minor}`;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/** The sealed copies of one member's saved secrets a frame may bring: far more than anyone saves, and a frame is bounded anyway. */
+const MAX_MEMBER_SECRETS = 1024;
+
+/**
+ * What a frame of the Hub says of the member it is for: his own workspace (an absolute path), how many requests may run
+ * at once, the credential that stands for him on the Hub's own tools with the address it is good for, and the passwords he
+ * saved in his own Circle: the copies the Hub keeps of them, sealed, and the key his Circle sealed them with when the call
+ * is one of his own Circle's. A field that is there and wrong refuses the frame (what is wrong with a key is not said); a
+ * field that is not there says nothing.
+ */
+export function frameContext(frame: {
+  workspace?: unknown;
+  limits?: unknown;
+  mcpDelegation?: unknown;
+  memberSecrets?: unknown;
+  memberSecretKey?: unknown;
+}): BotCallContext | undefined {
+  const context: BotCallContext = {};
+  if (frame.workspace !== undefined) {
+    if (typeof frame.workspace !== 'string' || !isAbsolute(frame.workspace))
+      throw new BotError(400, 'invalid_request', 'invalid workspace');
+    context.workspace = frame.workspace;
+  }
+  if (frame.limits !== undefined) {
+    const limit = isRecord(frame.limits)
+      ? frame.limits.concurrencyLimit
+      : Number.NaN;
+    if (typeof limit !== 'number' || !Number.isSafeInteger(limit) || limit < 1)
+      throw new BotError(400, 'invalid_request', 'invalid limits');
+    context.concurrencyLimit = limit;
+  }
+  if (frame.mcpDelegation !== undefined) {
+    const delegation = frame.mcpDelegation;
+    if (
+      !isRecord(delegation) ||
+      typeof delegation.token !== 'string' ||
+      !delegation.token ||
+      (delegation.url !== undefined && typeof delegation.url !== 'string') ||
+      (delegation.certificateSha256 !== undefined &&
+        typeof delegation.certificateSha256 !== 'string')
+    )
+      throw new BotError(400, 'invalid_request', 'invalid mcp delegation');
+    context.hub = {
+      token: delegation.token,
+      ...(delegation.url !== undefined ? { url: delegation.url } : {}),
+      ...(delegation.certificateSha256 !== undefined
+        ? { certificateSha256: delegation.certificateSha256 }
+        : {}),
+    };
+  }
+  if (frame.memberSecrets !== undefined) {
+    if (
+      !Array.isArray(frame.memberSecrets) ||
+      frame.memberSecrets.length > MAX_MEMBER_SECRETS ||
+      !frame.memberSecrets.every(isSealedSecret)
+    )
+      throw new BotError(400, 'invalid_request', 'invalid member secrets');
+    context.memberSecrets = frame.memberSecrets;
+  }
+  if (frame.memberSecretKey !== undefined) {
+    const key = decodeMemberSecretKey(frame.memberSecretKey);
+    if (!key)
+      throw new BotError(400, 'invalid_request', 'invalid member secret key');
+    context.memberSecretKey = key;
+  }
+  return Object.keys(context).length ? context : undefined;
+}
+
+/**
+ * The approval mode the Hub tells with a message of the chat platform, and the conversation it keeps that mode for when
+ * it names one. A mode that is there and wrong refuses the frame; a conversation named with no mode says nothing.
+ */
+export function keptMode(op: {
+  mode?: unknown;
+  modeConversation?: unknown;
+}): { mode: BotApprovalMode; conversation?: string } | undefined {
+  if (op.mode === undefined) return undefined;
+  if (op.mode !== 'auto' && op.mode !== 'manual')
+    throw new BotError(400, 'invalid_request', 'invalid approval mode');
+  if (
+    op.modeConversation !== undefined &&
+    (typeof op.modeConversation !== 'string' || !op.modeConversation)
+  )
+    throw new BotError(400, 'invalid_request', 'invalid mode conversation');
+  return {
+    mode: op.mode,
+    ...(op.modeConversation !== undefined
+      ? { conversation: op.modeConversation }
+      : {}),
+  };
+}
+
+/** What the Hub names itself in a frame that is its own and not a member's. */
+const HUB_OWNER = '_hub';
+
+/**
+ * The token of a renewal: the Hub gives a member's credential again, with no call of his, and the frame brings the token and
+ * nothing else. The address it is used at is what his last call brought and the host kept, so a renewal that names one, or a
+ * certificate, is refused: it could not otherwise be told from a frame that moves the credential somewhere new.
+ */
+export function renewalToken(delegation: unknown): string {
+  if (
+    !isRecord(delegation) ||
+    typeof delegation.token !== 'string' ||
+    !delegation.token ||
+    Object.keys(delegation).some((key) => key !== 'token')
+  )
+    throw new BotError(
+      400,
+      'invalid_request',
+      'a renewal carries a token and nothing else',
+    );
+  return delegation.token;
 }
 
 function answer(response: ServerResponse, status: number, body: unknown) {
@@ -76,7 +201,10 @@ export async function serveRemoteBot(directory: string) {
       if (!previous.isSocket()) throw new Error('socket path occupied');
       await unlink(socket);
     }
-    bot = new RemoteBot(directory);
+    // The host that circle remote-bot starts is the whole host: the member's bot works in his own workspace as the Hub
+    // names it, as Circle does on his computer, under the limit the Hub gives, and reaches the Hub as him. What a frame
+    // brings decides each of those; nothing is switched on by an option.
+    bot = new RemoteBot(directory, undefined, { workspaceRuntime: true });
     const host = bot;
     const server = createServer(
       { requestTimeout: 15000 },
@@ -105,6 +233,8 @@ export async function serveRemoteBot(directory: string) {
               | { action: 'configure' }
               | { action: 'disable' }
               | { action: 'test' }
+              | { action: 'working' }
+              | { action: 'renew' }
               | { action: 'claim'; issuer: string }
               | {
                   action: 'receipt';
@@ -122,11 +252,18 @@ export async function serveRemoteBot(directory: string) {
                   request: string;
                   text: string;
                   files?: ChatFile[];
+                  mode?: unknown;
+                  modeConversation?: unknown;
                 };
             route?: ChatRoute;
             config?: RemoteModel | null;
             configVersion?: number;
             version?: string;
+            workspace?: unknown;
+            limits?: unknown;
+            mcpDelegation?: unknown;
+            memberSecrets?: unknown;
+            memberSecretKey?: unknown;
           };
           const ownerOptional =
             frame?.op?.action === 'configure' ||
@@ -209,6 +346,24 @@ export async function serveRemoteBot(directory: string) {
             );
             return answer(response, 200, { tested: true, version: VERSION });
           }
+          // The Hub asks which members have a request queued or running, and renews the credential of each: no call of a
+          // member, so nothing of his is changed, and nothing is kept but the token
+          if (frame.op.action === 'working') {
+            if (frame.owner !== HUB_OWNER)
+              throw new BotError(
+                400,
+                'invalid_request',
+                'only the Hub asks which members work',
+              );
+            return answer(response, 200, { members: host.working() });
+          }
+          if (frame.op.action === 'renew')
+            return answer(response, 200, {
+              renewed: host.renew(
+                frame.owner!,
+                renewalToken(frame.mcpDelegation),
+              ),
+            });
           if ('config' in frame && frame.config !== undefined) {
             if (frame.config === null) host.disable(frame.configVersion);
             else host.configure(frame.config, frame.configVersion);
@@ -227,6 +382,7 @@ export async function serveRemoteBot(directory: string) {
             host.delivered(frame.op.receipt, frame.op.state);
             return answer(response, 200, {});
           }
+          const context = frameContext(frame);
           if (frame.op.action === 'inbound') {
             if (!frame.config || !frame.route)
               throw new BotError(
@@ -245,6 +401,8 @@ export async function serveRemoteBot(directory: string) {
                 frame.route,
                 frame.op.files,
                 frame.configVersion,
+                context,
+                keptMode(frame.op),
               ),
             );
           }
@@ -258,6 +416,7 @@ export async function serveRemoteBot(directory: string) {
               frame.route,
               false,
               frame.configVersion,
+              context,
             ),
           );
         } catch (error) {
@@ -310,6 +469,13 @@ export async function runRemoteBot(args: string[]): Promise<number> {
     throw new Error('usage: circle remote-bot <private service directory>');
   process.umask(0o077);
   const close = await serveRemoteBot(args[0]);
+  // What a member's bot may start here is the system's to say: the operator reads it at the start, not at the first refusal
+  const confinement = confinementStatus();
+  process.stderr.write(
+    confinement.ok
+      ? `circle remote-bot: what the bots of members start is held to their own folders by ${confinement.mechanism}\n`
+      : `circle remote-bot: the bots of members start no command on this machine: ${confinement.reason}\n`,
+  );
   await new Promise<void>((resolve, reject) => {
     const stop = () => {
       process.off('SIGTERM', stop);

@@ -38,6 +38,16 @@ export class TrustedHostKeys {
   has(host: string, fingerprint: string): boolean {
     return !!fingerprint && this.entries.has(key(host, fingerprint));
   }
+  /** Whether any SSH host key is already pinned for this `host:port` (or `host`, defaulting port 22). */
+  hasHost(target: string): boolean {
+    const clean = target.trim().toLowerCase();
+    if (!clean) return false;
+    const normalized = clean.includes(':') ? clean : `${clean}:22`;
+    for (const entry of this.entries.values()) {
+      if (entry.host === clean || entry.host === normalized) return true;
+    }
+    return false;
+  }
   /**
    * The keys a device holds, whatever their type: a key that changed with the same
    * fingerprint is the same key re-offered.

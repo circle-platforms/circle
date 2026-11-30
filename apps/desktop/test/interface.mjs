@@ -838,7 +838,19 @@ try {
             hasText: 'undo files from the message that changed them',
           })
           .waitFor();
-      else throw Error('missing UI assertion for ' + command.name);
+      // /bot opens the page of the member's bot. The preview has no Hub to ask, and the page must say that the bot
+      // cannot be reached instead of showing a conversation with a bot that is not there.
+      else if (command.name === 'bot') {
+        await page.waitForURL((url) => url.hash === '#/page/remote-bot');
+        await page.locator('[data-bot-error-kind]').first().waitFor();
+        assert.equal(
+          await page
+            .getByRole('textbox', { name: 'message your bot', exact: true })
+            .count(),
+          0,
+          'no message box of a bot that cannot be reached',
+        );
+      } else throw Error('missing UI assertion for ' + command.name);
     }
     checks.push('/' + command.name);
   }

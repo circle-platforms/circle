@@ -427,3 +427,49 @@ test('a print run names its own session to every MCP request, and each tool call
     'a new trace id for every call',
   );
 });
+
+// A Hub that connects and cannot give its pack list: the run goes on, and standard error says once what could not be installed.
+test("with --extensions a print run says on standard error, once and from the start, what a Hub's local tools could not be installed for, and still answers", async (t) => {
+  const listen = listener(t);
+  const requests: string[][] = [];
+  const modelUrl = await model(listen, requests);
+  const stub = await mcpStub(t, {
+    name: 'hub',
+    tools: [
+      {
+        name: 'list_task_packs',
+        inputSchema: {
+          type: 'object',
+          properties: { offset: { type: 'integer' } },
+        },
+        annotations: { readOnlyHint: true },
+      },
+    ],
+    call: () => ({
+      content: [{ type: 'text', text: 'the pack list is not available' }],
+      isError: true,
+    }),
+  });
+  const home = scratch(t);
+  const workspace = realpathSync(scratch(t));
+  const settings = trustFolder(defaultSettings(), workspace);
+  settings.initialized = true;
+  settings.auth.base_url = modelUrl + '/v1';
+  settings.auth.model = 'scripted';
+  settings.mcpServers = { hub: { type: 'http', url: stub.url } };
+  saveSettings(settings, home);
+  saveCredentials({ api_key: 'model-key' }, home);
+  const machineHome = scratch(t);
+  const printed = await run(home, ['--extensions', '-p', 'hello', workspace], {
+    HOME: machineHome,
+    USERPROFILE: machineHome,
+  });
+  assert.equal(printed.code, 0, printed.stderr);
+  assert.match(printed.stdout, /no integration tools/);
+  assert.deepEqual(
+    printed.stderr.split('\n').filter((line) => line.startsWith('Local tools')),
+    [
+      'Local tools of the MCP server "hub" were not installed: the pack list could not be read (the pack list is not available)',
+    ],
+  );
+});

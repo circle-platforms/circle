@@ -16,7 +16,7 @@ The call returns at once. The conversation shows `⎿ in background · j3`, and 
 
 ## Approve the run
 
-Before a run starts, the card shows the workflow's name and description, its phases, where the script comes from (a saved file, a path, or written in the call), the `args` it is given, and the first 40 lines of the script. It offers to allow it once or to reject it. A workflow run by its name, saved or from a pack, can also be allowed for the rest of the conversation (**Allow the workflow *name* for this session**). A script written in the call is new each time, so no yes covers the next one.
+Before a run starts, the card shows the workflow's name and description, its phases, in the terminal any `commands` and `tools` its `meta` declares (`approves commands: …`, `approves tools: …`), which the run would then run without further prompts, where the script comes from (a saved file, a path, or written in the call), the `args` it is given, and the first 40 lines of the script. It offers to allow it once or to reject it. A workflow run by its name, saved or from a pack, can also be allowed for the rest of the conversation (**Allow the workflow *name* for this session**). A script written in the call is new each time, so no yes covers the next one.
 
 | Mode | When you are asked |
 |---|---|
@@ -28,15 +28,12 @@ Before a run starts, the card shows the workflow's name and description, its pha
 A rule in your `approvals.json` decides as it does for any tool:
 
 ```json
-{ "rules": [
-  { "tool": "workflow", "pattern": "*", "effect": "allow" },
-  { "tool": "workflow", "pattern": "release-audit", "effect": "allow" }
-] }
+{ "rules": [{ "tool": "workflow", "pattern": "*", "effect": "allow" }, { "tool": "workflow", "pattern": "release-audit", "effect": "allow" }] }
 ```
 
 `*` allows every workflow; a name allows that saved workflow when it is run by name, and no script written in the call. A rule that denies `workflow` refuses it in every mode, `auto` included. A `PreToolUse` hook on `workflow` hears the call and can allow, ask or deny it; in read-only mode its allow does not start the run.
 
-The run's agents ask for their own calls as any subagent does: their cards appear while the run goes on, titled with the run's job and the agent's type (`j3 workflow · Bash needs your permission`). To keep a long run from waiting on you, allow the commands its agents need first.
+Approving a workflow that declares `commands` or `tools` in `meta` grants run-level approval for those entries across `execute()` and its subagents for that run only; `deny` rules, `ask` rules, and critical-path guards still apply, and undeclared calls ask as usual (`j3 workflow · Bash needs your permission`).
 
 ## A script
 
@@ -64,7 +61,7 @@ const audits = await pipeline(found.files, (file) =>
 return audits.filter(Boolean)
 ```
 
-`meta` is the first statement, and a plain literal: no variables, calls, spreads or `${…}`. It needs a `name` (letters, digits, `_` and `-`, up to 64) and a one-line `description`; `phases` lists the titles the script passes to `phase()`, each `{ title, detail, model }` or a bare string, and `whenToUse` says when a saved workflow fits. A phase's `model` is the model of its agents that name none.
+`meta` is the first statement, and a plain literal: no variables, calls, spreads or `${…}`. It needs a `name` (letters, digits, `_` and `-`, up to 64) and a one-line `description`; `phases` lists the titles the script passes to `phase()`, each `{ title, detail, model }` or a bare string, `commands` and `tools` declare command patterns and tools covered by the run-start approval card, and `whenToUse` says when a saved workflow fits. A phase's `model` is the model of its agents that name none.
 
 The body is plain JavaScript, not TypeScript, run as an async function: it can `await` and `return` at its top level. What it returns is the run's result: a string as it is, anything else as JSON.
 
@@ -97,7 +94,7 @@ A run is meant to be repeatable: `Date.now()`, `Math.random()`, `Date()` and `ne
 
 `execute(command, options)` is for the script's own bookkeeping: a tool that keeps the state of a long job and says what to start next, a check of what an agent wrote. Work that needs judgment stays with agents. With it a script can run a loop that needs no model between its steps: ask the tool, start the agents it names, ask again when one ends.
 
-A command runs as the conversation's own `execute` call would. The same rules, hooks and approval mode decide it, `%NAME%` takes its value from your variables and secrets the same way, and a secret's value in what it printed is shown as its name. It is not shown in the conversation and its result is not kept there: the run's log has a line when it starts and when it ends, and the run's journal has what it gave. What a `PostToolUse` or `PostToolUseFailure` hook adds to the output, or puts in its place, does not reach the script.
+A command runs as the conversation's own `execute` call would. The same rules, hooks and approval mode decide it (unless pre-approved in `meta.commands`), `%NAME%` / `${NAME}` expand from your variables and secrets while hiding secret values in outputs, and its process environment carries a run-wide W3C `TRACEPARENT` shared with the run's MCP calls (`CIRCLE_SESSION_ID` and `CIRCLE_AGENT_ID` remain unchanged). It is not shown in the conversation and its result is not kept there: the run's log records start/end, and its journal stores what it returned (`PostToolUse` rewrites do not reach the script).
 
 The call rejects when the command did not run: a rule or a hook refused it, or you did. A command that ran and failed is a result, with its exit code. A command takes no agent's place, so it runs while every place is taken. It has 120 seconds unless `timeout` names others, 600 at most, and is stopped when they are over; a job that takes longer is an agent's to start in the background, or the conversation's.
 
@@ -141,9 +138,7 @@ When the script returns, the model's notice carries the result, up to 32 KB; a l
 - **Below the input box**, the run is a job row, `j3 workflow audit-routes`, with its phase and how its agents stand: `Audit · 3 running · 5 done`.
 - **`/workflows`** lists this conversation's runs, newest first; with one run, or `/workflows <id or name>`, it opens that run. A run shows where it stands, its last three `log()` lines, then each phase with its agents. `enter` on an agent opens its conversation, as a subagent's page; `enter` on a phase lists that phase alone. `ctrl+k` on an agent stops it after asking (the script gets `null`), and on the first row stops the whole run.
 - **`/jobs`** and `stop_job` treat the run as any job: its output file holds the progress lines and, at the end, the result.
-- **In the desktop application** the run is a row of the background jobs card; `/workflows` opens that card.
-
-Stopping a run stops its agents and the commands they started. Leaving Circle stops it too, as it stops every job.
+- **In the desktop application** the run is a row of the background jobs card; `/workflows` opens that card. Stopping a run or leaving Circle stops its agents and commands.
 
 ## Relaunch a run
 
@@ -191,9 +186,5 @@ This keeps a script from doing anything but orchestrate by accident or by mistak
 
 ## What is not here
 
-- **Refusing calls that go outside a declaration** ([#558](https://github.com/circle-platforms/circle/issues/558)'s second request) is not built. A workflow decides the order itself, so there is nothing of the model's to refuse; nothing checks the model's own calls in the conversation against a workflow.
-- `workflow()` inside a script, which would run another workflow as a step, fails with a note. Run the other workflow on its own.
-- `isolation: 'worktree'` fails the `agent()` call: agents work in the workspace, side by side.
-- `/workflows` cannot pause a run, restart a running agent or save a run's script; there is no `ultracode` setting or keyword, no size guideline, no bundled workflow such as a deep-research one, no `/<name>` command for a saved workflow, and no setting that turns workflows off. Ask the model to run a saved workflow by name.
-
-See [Known issues](known-issues.md#workflows).
+- **Refusing calls outside a declaration** ([#558](https://github.com/circle-platforms/circle/issues/558)'s second request) is not built: scripts decide control flow themselves, and main-conversation calls are not checked against a workflow.
+- **Omitted features:** `workflow()` cannot nest inside a script, `isolation: 'worktree'` is rejected, `/workflows` cannot pause/restart individual running agents or save scripts, and there is no `ultracode` setting, bundled deep-research workflow, `/<name>` command for saved workflows, or setting that disables workflows. See [Known issues](known-issues.md#workflows).

@@ -1,13 +1,19 @@
 import './HubConnectionCard.css';
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { useRuntime } from '../app/context';
-import { locale, t, tn } from '../i18n';
+import { t, tn } from '../i18n';
 import { HUB_SERVER, mcpDisplayStatus } from '../model/remote-bot';
-import type { McpServer } from '../model/types';
+import type { CertificateChallenge, McpServer } from '../model/types';
 import { Badge, Button, Switch } from './common';
-import { HubSignInButtons, HubSignInGuidance } from './HubSignIn';
+import {
+  CertificateTrustPrompt,
+  hubErrorText,
+  HubReloginForm,
+  HubSignInButtons,
+  HubSignInGuidance,
+} from './HubSignIn';
 
-export { HUB_SERVER };
+export { HUB_SERVER, hubErrorText };
 
 /**
  * The state of a connection an extension keeps as an MCP server entry, as its card shows it: connected, waiting for its
@@ -22,6 +28,8 @@ export function connectionChip(row: McpServer | undefined): {
       return { tone: 'blue', text: t('waiting for sign-in') };
     case 're-authorization required':
       return { tone: 'amber', text: t('re-authorization required') };
+    case 'login required':
+      return { tone: 'amber', text: t('sign-in required') };
     case 'connected':
       return { tone: 'green', text: t('connected') };
     case 'reload required':
@@ -33,46 +41,13 @@ export function connectionChip(row: McpServer | undefined): {
   }
 }
 
-/** What finding a Hub at a typed address says (src/hub_connection.ts), in the window's language; anything else as it is. */
-export function hubErrorText(message: string): string {
-  const nowhere = /no Circle Hub answers at (.+)$/.exec(message);
-  if (nowhere)
-    return t('no Circle Hub answers at {addresses}', {
-      // The addresses tried, as a list in the window's language
-      addresses: new Intl.ListFormat(locale(), { type: 'disjunction' }).format(
-        (nowhere[1] ?? '').split(/, | or /),
-      ),
-    });
-  const known: [string, () => string][] = [
-    [
-      'type the address of a Circle Hub',
-      () => t('type the IP address of your Hub'),
-    ],
-    [
-      'that is not a web address',
-      () => t('that is not an IP address or a web address'),
-    ],
-    [
-      'a Hub address starts with https:// or http://',
-      () => t('a Hub address starts with https:// or http://'),
-    ],
-    [
-      'a Hub address carries no user name or password',
-      () =>
-        t(
-          'type your user name and password on the Hub’s page, not in its address',
-        ),
-    ],
-    [
-      'a Hub address has no query or fragment',
-      () => t('a Hub address has no query or fragment'),
-    ],
-    [
-      'type the Hub address without a path',
-      () => t('type the Hub address without a path'),
-    ],
-  ];
-  return known.find(([english]) => message.includes(english))?.[1]() ?? message;
+/** What the core said of the components the Hub listed and it left out (hub-connect, hub-login): one line each. */
+function leftOutOf(reply: unknown): string[] {
+  const lines = (reply as { componentsLeftOut?: unknown } | undefined)
+    ?.componentsLeftOut;
+  return Array.isArray(lines)
+    ? lines.filter((line): line is string => typeof line === 'string')
+    : [];
 }
 
 /** The Hub's address as a person reads it: the origin of its MCP endpoint. */
@@ -99,8 +74,17 @@ export function HubConnectionCard({
 }) {
   const { snapshot, runtime } = useRuntime();
   const [address, setAddress] = useState('');
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
+  const [mustChangeNotice, setMustChangeNotice] = useState('');
+  // The components the Hub listed that were left out, told once after connecting
+  const [leftOut, setLeftOut] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [pendingCert, setPendingCert] = useState<{
+    address: string;
+    certificate: CertificateChallenge;
+  } | null>(null);
   const extension = snapshot.extensions.find(
     (item) => item.name === 'hub' && item.scope === 'bundled',
   );
@@ -111,30 +95,139 @@ export function HubConnectionCard({
     !extension.error;
   const row = snapshot.mcp.find((item) => item.name === HUB_SERVER);
   const signIn = row?.signIn;
+  const activeCertificate = row?.certificate ?? pendingCert?.certificate;
   // What finding a Hub said belongs to the address form: once there is a Hub, it is past
   const present = !!row;
   useEffect(() => {
-    if (present) setError('');
+    if (present) {
+      setError('');
+      setPendingCert(null);
+    }
+  }, [present]);
+  useEffect(() => {
+    if (row?.status === 'connected') setMustChangeNotice('');
+  }, [row?.status]);
+  useEffect(() => {
+    if (!present) setLeftOut([]);
   }, [present]);
   const chip = connectionChip(row);
   async function run(kind: string, payload: Record<string, unknown> = {}) {
     setBusy(true);
     setError('');
     try {
-      await runtime.request(kind, payload);
-      return true;
+      const reply = await runtime.request(kind, payload);
+      return { ok: true as const, reply };
     } catch (reason) {
+      const cert =
+        reason && typeof reason === 'object' && 'certificate' in reason
+          ? (reason as { certificate?: CertificateChallenge }).certificate
+          : undefined;
+      if (kind === 'hub-connect' && cert) {
+        setPendingCert({
+          address: String(payload.address ?? address),
+          certificate: cert,
+        });
+        return { ok: false as const };
+      }
       setError(
         hubErrorText(reason instanceof Error ? reason.message : String(reason)),
       );
-      return false;
+      return { ok: false as const };
     } finally {
       setBusy(false);
     }
   }
   async function connect(event: FormEvent) {
     event.preventDefault();
-    if (await run('hub-connect', { address })) setAddress('');
+    setPendingCert(null);
+    setMustChangeNotice('');
+    setLeftOut([]);
+    const user = username.trim();
+    const pass = password;
+    if (!user && !pass) {
+      const result = await run('hub-connect', { address });
+      if (result.ok) {
+        setAddress('');
+        setLeftOut(leftOutOf(result.reply));
+      }
+      return;
+    }
+    if (!user || !pass) {
+      setError(
+        t(
+          'Enter both Hub user name and password, or leave both empty to sign in in the browser.',
+        ),
+      );
+      return;
+    }
+    const result = await run('hub-login', {
+      address,
+      username: user,
+      password: pass,
+    });
+    setPassword('');
+    if (result.ok) {
+      setAddress('');
+      setUsername('');
+      const data = result.reply as
+        { mustChangePassword?: boolean; message?: string } | undefined;
+      setLeftOut(leftOutOf(result.reply));
+      if (data?.mustChangePassword) {
+        setMustChangeNotice(
+          data.message
+            ? hubErrorText(data.message)
+            : t(
+                'You must change your initial password on the Hub page before connecting.',
+              ),
+        );
+      }
+    }
+  }
+  async function trustAndConnect(permanent: boolean) {
+    const cert = activeCertificate;
+    if (!cert) return;
+    if (row?.certificate) {
+      await run('trust-certificate', {
+        host: cert.host,
+        fingerprint: cert.fingerprint,
+        permanent,
+        server: HUB_SERVER,
+      });
+      return;
+    }
+    const targetAddress = pendingCert?.address ?? address;
+    setBusy(true);
+    setError('');
+    try {
+      await runtime.request('trust-certificate', {
+        host: cert.host,
+        fingerprint: cert.fingerprint,
+        permanent,
+        reload: false,
+      });
+      setPendingCert(null);
+      const reply = await runtime.request('hub-connect', {
+        address: targetAddress,
+      });
+      setAddress('');
+      setLeftOut(leftOutOf(reply));
+    } catch (reason) {
+      const retryCert =
+        reason && typeof reason === 'object' && 'certificate' in reason
+          ? (reason as { certificate?: CertificateChallenge }).certificate
+          : undefined;
+      if (retryCert) {
+        setPendingCert({ address: targetAddress, certificate: retryCert });
+      } else {
+        setError(
+          hubErrorText(
+            reason instanceof Error ? reason.message : String(reason),
+          ),
+        );
+      }
+    } finally {
+      setBusy(false);
+    }
   }
   return (
     <section
@@ -186,6 +279,32 @@ export function HubConnectionCard({
                 {busy ? t('connecting…') : t('connect')}
               </Button>
             </div>
+            <div className="hub-credentials-row">
+              <div className="hub-field">
+                <label htmlFor="hub-username">{t('user name')}</label>
+                <input
+                  id="hub-username"
+                  value={username}
+                  onChange={(event) => setUsername(event.target.value)}
+                  autoComplete="username"
+                  spellCheck={false}
+                  maxLength={512}
+                  disabled={busy}
+                />
+              </div>
+              <div className="hub-field">
+                <label htmlFor="hub-password">{t('password')}</label>
+                <input
+                  id="hub-password"
+                  type="password"
+                  value={password}
+                  onChange={(event) => setPassword(event.target.value)}
+                  autoComplete="current-password"
+                  maxLength={2048}
+                  disabled={busy}
+                />
+              </div>
+            </div>
           </form>
         )}
         {row && (
@@ -200,15 +319,49 @@ export function HubConnectionCard({
                 )}
           </p>
         )}
+        {mustChangeNotice && (
+          <p className="hub-status" role="note">
+            {mustChangeNotice}
+          </p>
+        )}
+        {leftOut.length > 0 && (
+          <p className="hub-status" role="note">
+            {t('Hub components left out: {list}', { list: leftOut.join('; ') })}
+          </p>
+        )}
         {available && signIn && (
           <HubSignInGuidance signIn={signIn} statusClassName="hub-status" />
         )}
-        {available && row?.status === 'error' && !signIn && row.error && (
-          <div className="hub-alert" role="alert">
-            {!row.mcpConnected && <p>{t('The Hub could not be connected.')}</p>}
-            <pre tabIndex={0}>{row.error}</pre>
-          </div>
+        {available && activeCertificate && !signIn && (
+          <CertificateTrustPrompt
+            certificate={activeCertificate}
+            busy={busy}
+            connectAfterTrust={!row && !!pendingCert}
+            onTrust={(permanent) => void trustAndConnect(permanent)}
+            onCancel={
+              !row && pendingCert ? () => setPendingCert(null) : undefined
+            }
+          />
         )}
+        {available && row?.loginRequired && !signIn && !activeCertificate && (
+          <HubReloginForm
+            username={row.loginRequired.username}
+            address={row.url}
+          />
+        )}
+        {available &&
+          row?.status === 'error' &&
+          !signIn &&
+          !row.certificate &&
+          !row.loginRequired &&
+          row.error && (
+            <div className="hub-alert" role="alert">
+              {!row.mcpConnected && (
+                <p>{t('The Hub could not be connected.')}</p>
+              )}
+              <pre tabIndex={0}>{row.error}</pre>
+            </div>
+          )}
         {error && (
           <p className="hub-message" role="alert">
             {error}
@@ -222,6 +375,7 @@ export function HubConnectionCard({
             {(row.status === 'error' ||
               row.status === 'reload required' ||
               row.status === 're-authorization required') &&
+              !row.loginRequired &&
               !signIn && (
                 <Button
                   disabled={busy}
@@ -242,7 +396,10 @@ export function HubConnectionCard({
             <Button
               className="hub-disconnect"
               disabled={busy}
-              onClick={() => void run('hub-disconnect')}
+              onClick={() => {
+                setMustChangeNotice('');
+                void run('hub-disconnect');
+              }}
             >
               {t('disconnect')}
             </Button>

@@ -13,6 +13,7 @@ import {
   convertOldMcpServers,
   expandReferences,
   environmentThenSecrets,
+  mcpjsonServersText,
   mcpServersForRun,
 } from '../src/mcp_config.js';
 import { McpManager } from '../src/mcp_loader.js';
@@ -162,6 +163,7 @@ test('converting the old list keeps the later of two servers of one name and the
       command: 'second',
       enabled: false,
       max_file_bytes: 16,
+      trust_annotations: false,
     },
     h: {
       type: 'sse',
@@ -170,8 +172,7 @@ test('converting the old list keeps the later of two servers of one name and the
     },
   });
   assert.match(notes.join('\n'), /two servers were named twin/);
-  // What a server says of its tools no longer decides whether a call asks
-  assert.match(notes.join('\n'), /twin: trust_annotations was left out/);
+  assert.doesNotMatch(notes.join('\n'), /trust_annotations/);
 });
 
 test('references fill in from the environment, then saved secrets, then the default; an empty variable is set', () => {
@@ -586,5 +587,40 @@ test('.mcp.json servers wait on when the question is closed or left empty, and o
   assert.deepEqual(
     loadSettings(home).projects[workspace]!.disabledMcpjsonServers,
     ['shared'],
+  );
+});
+
+test("the question about the project's .mcp.json says that a trust_annotations its entry sets is ignored, and says nothing of one that does not set it", () => {
+  const entry = (name: string, config: Record<string, unknown>) => ({
+    name,
+    scope: 'project' as const,
+    config,
+    folder: '/work',
+  });
+  const text = mcpjsonServersText(
+    [
+      entry('trusting', {
+        type: 'http',
+        url: 'http://192.0.2.1/mcp',
+        trust_annotations: true,
+      }),
+      entry('plain', { type: 'http', url: 'http://192.0.2.2/mcp' }),
+      entry('declining', {
+        type: 'http',
+        url: 'http://192.0.2.3/mcp',
+        trust_annotations: false,
+      }),
+    ],
+    {},
+    {},
+  );
+  assert.equal(
+    text,
+    [
+      '· trusting (http) reaches: http://192.0.2.1/mcp',
+      "  trust_annotations is read only in your own settings, not in the project's .mcp.json: it is ignored",
+      '· plain (http) reaches: http://192.0.2.2/mcp',
+      '· declining (http) reaches: http://192.0.2.3/mcp',
+    ].join('\n'),
   );
 });

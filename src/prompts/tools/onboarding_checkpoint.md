@@ -1,0 +1,8 @@
+Read or persist onboarding checkpoint progress (`onboarding-checkpoint@1`) keyed by `bed_endpoint` so interrupted setup resumes without repeating finished steps or reachable devices.
+
+Usage:
+
+- `load` and `pending_devices` are read-only; `begin_or_resume`, `complete_step`, and `record_device` update the private checkpoint under `CIRCLE_HOME`.
+- Never stores secret values; redacts secrets from recorded device probe details.
+- `complete_step` and `record_device` count a step or a device only where Circle itself holds the evidence of it: `jump_connect` needs a ready terminal of this conversation on the endpoint, `device_reachability` every device of the record shown reachable, `precheck` the `env_precheck` Circle ran for this jump host answering that it may go on, and a device is `reachable` only where a ready terminal of this conversation sits on the address of its saved profile (the call's `target` is no address to go by). `gateway_install`, `topology_diff` and `register_acquire` happen where Circle reads nothing: they are never done here. Where Circle cannot tell, the answer says `recorded.status` is `未确认`, your word is kept apart (`unconfirmed`) and is not in `completed_steps`, the step stays to be done, and an identity you gave for the install is not the gateway's. Do not tell the person such a step is done because you recorded it.
+- `complete_step` records a step you have done yourself, as far as the above lets it. `foreign_scan` and `foreign_activity_confirmed` are not yours to write: `foreign_activity_scan` records them, after it read the environment and, where others are active, after the person approved the call that carries `confirmed: true`. Here they are refused.

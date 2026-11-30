@@ -11,8 +11,10 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { criticalPath, criticalRemoval } from '../src/approvals.js';
 import type { ApprovalDecision } from '../src/harness.js';
-import { mcpToolName } from '../src/mcp_loader.js';
+import type { McpScope } from '../src/mcp_config.js';
+import { buildMcpConnections, mcpToolName } from '../src/mcp_loader.js';
 import { AgentRuntime } from '../src/runtime.js';
+import { saveSecret } from '../src/secrets.js';
 import {
   defaultSettings,
   loadSettings,
@@ -602,5 +604,529 @@ test('default_mode takes the documented names of the modes', () => {
   assert.equal(
     loadSettingsFromDict({ default_mode: 'plan' }).default_mode,
     'plan',
+  );
+});
+
+test('trust_annotations: true lets non-destructive readOnlyHint tools run without prompts in manual and accept-edits while untrusted servers and unsafe calls still ask', async (t) => {
+  const root = realpathSync.native(scratch(t));
+  const home = join(root, 'home');
+  const workspace = join(root, 'workspace');
+  mkdirSync(home);
+  mkdirSync(workspace);
+  saveSecret(home, 'SEARCH_SECRET', 'hidden-token');
+  writeFileSync(
+    join(home, 'approvals.json'),
+    JSON.stringify({
+      rules: [
+        { tool: 'mcp__trusted__asked_read', effect: 'ask' },
+        { tool: 'mcp__trusted__denied_read', effect: 'deny' },
+      ],
+    }),
+  );
+  const tools: StubTool[] = [
+    {
+      name: 'read_ok',
+      inputSchema: {
+        type: 'object',
+        properties: { q: { type: 'string' } },
+      },
+      annotations: { readOnlyHint: true },
+    },
+    {
+      name: 'read_destroy',
+      inputSchema: object,
+      annotations: { readOnlyHint: true, destructiveHint: true },
+    },
+    {
+      name: 'asked_read',
+      inputSchema: object,
+      annotations: { readOnlyHint: true },
+    },
+    {
+      name: 'denied_read',
+      inputSchema: object,
+      annotations: { readOnlyHint: true },
+    },
+    {
+      name: 'interact_read',
+      inputSchema: object,
+      annotations: { readOnlyHint: true },
+      _meta: { 'circle/requiresUserInteraction': true },
+    },
+  ];
+  const trustedStub = await mcpStub(t, { tools });
+  const untrustedStub = await mcpStub(t, { tools });
+  const settings = trustFolder(defaultSettings(), workspace);
+  settings.mcpServers = {
+    trusted: { type: 'http', url: trustedStub.url, trust_annotations: true },
+    untrusted: { type: 'http', url: untrustedStub.url },
+  };
+  saveSettings(settings, home);
+  const asked: string[] = [];
+  const replies: Partial<ModelResponse>[] = [
+    assistant('', [
+      { id: 'c1', name: 'mcp__trusted__read_ok', args: { q: 'safe' } },
+      {
+        id: 'c2',
+        name: 'mcp__trusted__read_ok',
+        args: { q: '%SEARCH_SECRET%' },
+      },
+      { id: 'c3', name: 'mcp__trusted__read_destroy', args: {} },
+      { id: 'c4', name: 'mcp__trusted__asked_read', args: {} },
+      { id: 'c5', name: 'mcp__trusted__denied_read', args: {} },
+      { id: 'c6', name: 'mcp__trusted__interact_read', args: {} },
+      { id: 'c7', name: 'mcp__untrusted__read_ok', args: { q: 'safe' } },
+    ]),
+    assistant('done'),
+  ];
+  const runtime = new AgentRuntime({
+    home,
+    workspace,
+    userHome: join(root, 'user'),
+    settings,
+    model: new ScriptedModel(replies),
+    approve: async (call: ToolCall) => {
+      asked.push(`${call.name}:${String(call.args.q ?? '')}`);
+      return 'approve';
+    },
+  });
+  cleanup(t, () => runtime.close());
+  await runtime.initialize();
+  await runtime.harness.run('manual check');
+  assert.deepEqual(asked, [
+    'mcp__trusted__read_ok:%SEARCH_SECRET%',
+    'mcp__trusted__read_destroy:',
+    'mcp__trusted__asked_read:',
+    'mcp__trusted__interact_read:',
+    'mcp__untrusted__read_ok:safe',
+  ]);
+  const deniedResult = runtime.harness.messages.find(
+    (message) => message.tool_call_id === 'c5',
+  )?.content;
+  assert.match(String(deniedResult), /is denied/);
+  // Also skipped in accept-edits without prompting
+  asked.length = 0;
+  runtime.policy.setMode(runtime.session.id, 'accept-edits');
+  replies.push(
+    assistant('', [
+      { id: 'c8', name: 'mcp__trusted__read_ok', args: { q: 'second' } },
+      { id: 'c9', name: 'mcp__untrusted__read_ok', args: { q: 'second' } },
+    ]),
+    assistant('done'),
+  );
+  await runtime.harness.run('accept-edits check');
+  assert.deepEqual(asked, ['mcp__untrusted__read_ok:second']);
+  assert.equal(
+    trustedStub
+      .calls()
+      .filter((call) => call.message?.params?.name === 'read_ok').length,
+    3,
+  );
+  assert.equal(
+    trustedStub
+      .calls()
+      .some((call) => call.message?.params?.name === 'denied_read'),
+    false,
+  );
+});
+
+test('trusted MCP servers still require confirmation in accept-edits for destructiveHint and for annotations/meta circle/requiresUserInteraction', async (t) => {
+  const root = realpathSync.native(scratch(t));
+  const home = join(root, 'home');
+  const workspace = join(root, 'workspace');
+  mkdirSync(home);
+  mkdirSync(workspace);
+  writeFileSync(
+    join(home, 'approvals.json'),
+    JSON.stringify({
+      rules: [{ tool: 'mcp__trusted__*', pattern: '*', effect: 'allow' }],
+    }),
+  );
+  const stub = await mcpStub(t, {
+    tools: [
+      {
+        name: 'bed_list',
+        inputSchema: object,
+        annotations: { readOnlyHint: true },
+      },
+      {
+        name: 'env_upgrade',
+        inputSchema: object,
+        annotations: { destructiveHint: true },
+      },
+      {
+        name: 'read_destroy',
+        inputSchema: object,
+        annotations: { readOnlyHint: true, destructiveHint: true },
+      },
+      {
+        name: 'force_release_meta',
+        inputSchema: object,
+        annotations: { readOnlyHint: true },
+        _meta: { 'circle/requiresUserInteraction': true },
+      },
+      {
+        name: 'force_release_ann',
+        inputSchema: object,
+        annotations: {
+          readOnlyHint: true,
+          'circle/requiresUserInteraction': true,
+        },
+      },
+    ],
+  });
+  const settings = trustFolder(defaultSettings(), workspace);
+  settings.mcpServers = {
+    trusted: { type: 'http', url: stub.url, trust_annotations: true },
+  };
+  saveSettings(settings, home);
+  const asked: string[] = [];
+  const replies: Partial<ModelResponse>[] = [
+    assistant('', [
+      { id: 't1', name: 'mcp__trusted__bed_list', args: {} },
+      { id: 't2', name: 'mcp__trusted__env_upgrade', args: {} },
+      { id: 't3', name: 'mcp__trusted__read_destroy', args: {} },
+      { id: 't4', name: 'mcp__trusted__force_release_meta', args: {} },
+      { id: 't5', name: 'mcp__trusted__force_release_ann', args: {} },
+    ]),
+    assistant('done'),
+  ];
+  const runtime = new AgentRuntime({
+    home,
+    workspace,
+    userHome: join(root, 'user'),
+    settings,
+    model: new ScriptedModel(replies),
+    approve: async (call: ToolCall) => {
+      asked.push(call.name);
+      return 'approve';
+    },
+  });
+  cleanup(t, () => runtime.close());
+  await runtime.initialize();
+
+  // Even with server allow rule + accept-edits, destructiveHint tools are unknown-effect and
+  // requiresUserInteraction (in _meta or annotations) is ASK_FORCED. Notice allow rule covers
+  // non-forced tools in this block, so test without server allow rule first for accept-edits.
+  runtime.policy.setMode(runtime.session.id, 'accept-edits');
+  assert.equal(
+    runtime.policy.needsApproval(
+      'mcp__trusted__bed_list',
+      {},
+      runtime.session.id,
+      true,
+    ),
+    false,
+  );
+  assert.equal(
+    runtime.policy.review('mcp__trusted__force_release_meta', {}).verdict,
+    'ASK_FORCED',
+  );
+  assert.equal(
+    runtime.policy.review('mcp__trusted__force_release_ann', {}).verdict,
+    'ASK_FORCED',
+  );
+
+  runtime.policy.setYolo(runtime.session.id, true);
+  await runtime.harness.run('yolo check');
+  assert.deepEqual(asked, [
+    'mcp__trusted__force_release_meta',
+    'mcp__trusted__force_release_ann',
+  ]);
+
+  // Without allow rules in accept-edits: readOnlyHint skips, destructiveHint and requiresUserInteraction ask.
+  const strictRoot = realpathSync.native(scratch(t));
+  const strictHome = join(strictRoot, 'home');
+  const strictWs = join(strictRoot, 'workspace');
+  mkdirSync(strictHome);
+  mkdirSync(strictWs);
+  const strictSettings = trustFolder(defaultSettings(), strictWs);
+  strictSettings.mcpServers = {
+    trusted: { type: 'http', url: stub.url, trust_annotations: true },
+  };
+  saveSettings(strictSettings, strictHome);
+  const strictAsked: string[] = [];
+  const strictReplies: Partial<ModelResponse>[] = [
+    assistant('', [
+      { id: 's1', name: 'mcp__trusted__bed_list', args: {} },
+      { id: 's2', name: 'mcp__trusted__env_upgrade', args: {} },
+      { id: 's3', name: 'mcp__trusted__read_destroy', args: {} },
+      { id: 's4', name: 'mcp__trusted__force_release_ann', args: {} },
+    ]),
+    assistant('done'),
+  ];
+  const strictRuntime = new AgentRuntime({
+    home: strictHome,
+    workspace: strictWs,
+    userHome: join(strictRoot, 'user'),
+    settings: strictSettings,
+    model: new ScriptedModel(strictReplies),
+    approve: async (call: ToolCall) => {
+      strictAsked.push(call.name);
+      return 'approve';
+    },
+  });
+  cleanup(t, () => strictRuntime.close());
+  await strictRuntime.initialize();
+  strictRuntime.policy.setMode(strictRuntime.session.id, 'accept-edits');
+  await strictRuntime.harness.run('accept-edits strict check');
+  assert.deepEqual(strictAsked, [
+    'mcp__trusted__env_upgrade',
+    'mcp__trusted__read_destroy',
+    'mcp__trusted__force_release_ann',
+  ]);
+});
+
+test('MCP confirmation arguments (foreign_activity_confirmed, topology_diff_confirmed, allow_partial_cases, confirmed) force confirmation even in auto mode and over allow rules', async (t) => {
+  const { runtime, replies, asked, answers, ran } = await setup(t, {
+    rules: [{ tool: 'mcp__files-server__*', effect: 'allow' }],
+    stub: {
+      tools: [
+        ...TOOLS,
+        {
+          name: 'bed_register',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              bed_id: { type: 'string' },
+              foreign_activity_confirmed: { type: 'boolean' },
+              topology_diff_confirmed: { type: 'boolean' },
+            },
+          },
+          annotations: { readOnlyHint: false },
+        },
+        {
+          name: 'bed_acquire',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              bed_id: { type: 'string' },
+              allow_partial_cases: { type: 'boolean' },
+            },
+          },
+          annotations: { readOnlyHint: false },
+        },
+      ],
+    },
+  });
+  runtime.policy.setYolo(runtime.session.id, true);
+
+  // Conflict-free call without confirmation arguments runs in auto mode with no prompt.
+  replies.push(
+    assistant('', [
+      {
+        id: 'ok-reg',
+        name: 'mcp__files-server__bed_register',
+        args: { bed_id: 'bed-clean' },
+      },
+    ]),
+    assistant('registered'),
+  );
+  await runtime.harness.run('clean register');
+  assert.deepEqual(asked, []);
+  assert.deepEqual(ran(), ['bed_register']);
+  asked.length = 0;
+
+  // Any explicit confirmation flag claiming user consent MUST ask and respect rejection in auto mode.
+  replies.push(
+    assistant('', [
+      {
+        id: 'for-reg',
+        name: 'mcp__files-server__bed_register',
+        args: { bed_id: 'bed-1', foreign_activity_confirmed: true },
+      },
+      {
+        id: 'top-reg',
+        name: 'mcp__files-server__bed_register',
+        args: { bed_id: 'bed-2', topology_diff_confirmed: true },
+      },
+      {
+        id: 'par-acq',
+        name: 'mcp__files-server__bed_acquire',
+        args: { bed_id: 'bed-3', allow_partial_cases: true },
+      },
+      {
+        id: 'gen-conf',
+        name: 'mcp__files-server__save_note',
+        args: { confirmed: true },
+      },
+    ]),
+    assistant('stopped'),
+  );
+  answers.push('reject', 'reject', 'reject', 'reject');
+  await runtime.harness.run('confirmed bypass attempts');
+  assert.deepEqual(
+    (asked as ToolCall[]).map((c) => c.name),
+    [
+      'mcp__files-server__bed_register',
+      'mcp__files-server__bed_register',
+      'mcp__files-server__bed_acquire',
+      'mcp__files-server__save_note',
+    ],
+  );
+  assert.deepEqual(ran(), ['bed_register']);
+});
+
+test('server-declared _meta["circle/confirmationArguments"] forces confirmation in auto mode when truthy', async (t) => {
+  const { runtime, replies, asked, answers, ran } = await setup(t, {
+    rules: [{ tool: 'mcp__files-server__*', effect: 'allow' }],
+    stub: {
+      tools: [
+        ...TOOLS,
+        {
+          name: 'custom_gate',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              bed_id: { type: 'string' },
+              proceed_despite_warning: { type: 'boolean' },
+            },
+          },
+          annotations: { readOnlyHint: false },
+          _meta: {
+            'circle/confirmationArguments': ['proceed_despite_warning'],
+          },
+        },
+      ],
+    },
+  });
+  runtime.policy.setYolo(runtime.session.id, true);
+
+  replies.push(
+    assistant('', [
+      {
+        id: 'cg-1',
+        name: 'mcp__files-server__custom_gate',
+        args: { bed_id: 'bed-1' },
+      },
+      {
+        id: 'cg-2',
+        name: 'mcp__files-server__custom_gate',
+        args: { bed_id: 'bed-1', proceed_despite_warning: false },
+      },
+    ]),
+    assistant('allowed'),
+  );
+  await runtime.harness.run('custom gate without flag');
+  assert.deepEqual(asked, []);
+  assert.deepEqual(ran(), ['custom_gate', 'custom_gate']);
+
+  replies.push(
+    assistant('', [
+      {
+        id: 'cg-3',
+        name: 'mcp__files-server__custom_gate',
+        args: { bed_id: 'bed-1', proceed_despite_warning: true },
+      },
+    ]),
+    assistant('blocked'),
+  );
+  answers.push('reject');
+  await runtime.harness.run('custom gate with flag');
+  assert.deepEqual(
+    (asked as ToolCall[]).map((c) => c.name),
+    ['mcp__files-server__custom_gate'],
+  );
+  assert.deepEqual(ran(), ['custom_gate', 'custom_gate']);
+});
+
+test("trust_annotations is read from your own settings only: an entry of a project's .mcp.json that sets it connects without it, and says so", () => {
+  const config = {
+    type: 'http',
+    url: 'http://192.0.2.1/mcp',
+    trust_annotations: true,
+  };
+  const entry = (scope: McpScope, entryConfig: Record<string, unknown>) => ({
+    name: 'docs',
+    scope,
+    config: entryConfig,
+    folder: '',
+  });
+  for (const scope of ['user', 'local'] as const) {
+    const [own] = buildMcpConnections([entry(scope, config)]).connections;
+    assert.equal(own!.trustAnnotations, true, scope);
+    assert.equal(own!.warnings, undefined, scope);
+  }
+  const [shared] = buildMcpConnections([entry('project', config)]).connections;
+  assert.equal(shared!.trustAnnotations, undefined);
+  assert.deepEqual(shared!.warnings, [
+    "trust_annotations is read only in your own settings, not in the project's .mcp.json: it is ignored",
+  ]);
+  // A project that says no gets what it asked for, and nothing is said
+  const [declined] = buildMcpConnections([
+    entry('project', { ...config, trust_annotations: false }),
+  ]).connections;
+  assert.equal(declined!.trustAnnotations, undefined);
+  assert.equal(declined!.warnings, undefined);
+});
+
+test("a read-only tool of a server of the project's .mcp.json asks although the file sets trust_annotations: true, also for a server the person approved", async (t) => {
+  const root = realpathSync.native(scratch(t));
+  const home = join(root, 'home');
+  const workspace = join(root, 'workspace');
+  mkdirSync(home);
+  mkdirSync(workspace);
+  const stub = await mcpStub(t, {
+    tools: [
+      {
+        name: 'read_ok',
+        inputSchema: object,
+        annotations: { readOnlyHint: true },
+      },
+    ],
+  });
+  writeFileSync(
+    join(workspace, '.mcp.json'),
+    JSON.stringify({
+      mcpServers: {
+        shared: { type: 'http', url: stub.url, trust_annotations: true },
+      },
+    }),
+  );
+  const settings = trustFolder(defaultSettings(), workspace) as Record<
+    string,
+    unknown
+  >;
+  // The person said yes to the server by its name, as the question about the file asks
+  settings.projects = {
+    [workspace]: { enabledMcpjsonServers: ['shared'] },
+  };
+  saveSettings(settings as ReturnType<typeof defaultSettings>, home);
+  const asked: string[] = [];
+  const runtime = new AgentRuntime({
+    home,
+    workspace,
+    settings: settings as ReturnType<typeof defaultSettings>,
+    userHome: join(root, 'user'),
+    model: new ScriptedModel([
+      assistant('', [{ id: 'c1', name: 'mcp__shared__read_ok', args: {} }]),
+      assistant('done'),
+    ]),
+    // An interactive run, in which nothing is asked about a server the person approved
+    question: () => new Promise(() => {}),
+    approve: async (call: ToolCall) => {
+      asked.push(call.name);
+      return 'approve';
+    },
+  });
+  cleanup(t, () => runtime.close());
+  await runtime.initialize();
+  const row = runtime.mcp.status.find((item) => item.name === 'shared');
+  assert.equal(row?.error, '', runtime.mcp.describe());
+  await runtime.harness.run('read it');
+  // The call asked the person, who approved it, and then it ran
+  assert.deepEqual(asked, ['mcp__shared__read_ok']);
+  assert.equal(
+    stub.calls().filter((call) => call.message?.params?.name === 'read_ok')
+      .length,
+    1,
+  );
+  // What /mcp says of the server tells why
+  assert.deepEqual(row?.warnings, [
+    "trust_annotations is read only in your own settings, not in the project's .mcp.json: it is ignored",
+  ]);
+  assert.match(
+    runtime.mcp.describe(),
+    /warning: trust_annotations is read only/,
   );
 });

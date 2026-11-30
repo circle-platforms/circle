@@ -2,6 +2,11 @@ import type { Tool, ToolCall, Message, PreparedRun } from '../types.js';
 import { loadToolPrompt } from '../system_prompt.js';
 import { RecoverableToolError } from '../tool_call_compat.js';
 import { KnowledgeService, type ChangeInput } from './service.js';
+import {
+  KnowledgeRagIndex,
+  type EmbeddingProvider,
+  type RagViewerContext,
+} from './rag.js';
 import { knowledgeAsset } from '../knowledge_assets.js';
 import type { PreparedKnowledgeShare } from './sharing.js';
 import { requireClean } from './verification.js';
@@ -45,13 +50,27 @@ export function safeKnowledgeCall(call: ToolCall): ToolCall {
     };
   }
 }
+export interface KnowledgeToolsRagOptions {
+  index?: KnowledgeRagIndex;
+  embeddings?: EmbeddingProvider;
+  viewer?: RagViewerContext;
+}
+
 export function knowledgeTools(
   service: KnowledgeService,
   prepareShare?: (
     args: Record<string, unknown>,
     signal: AbortSignal,
   ) => Promise<PreparedKnowledgeShare>,
+  ragOptions?: KnowledgeToolsRagOptions,
 ): Tool[] {
+  let cachedRagSnapshot: string | null | undefined;
+  const ragIndex =
+    ragOptions?.index ??
+    new KnowledgeRagIndex({
+      embeddings: ragOptions?.embeddings,
+      defaultSpace: 'personal',
+    });
   const make = (
     name: string,
     effect: Tool['effect'],
@@ -81,13 +100,83 @@ export function knowledgeTools(
         },
         kind: text,
         status: { type: 'string', enum: ['verified', 'unverified'] },
+        mode: { type: 'string', enum: ['exact', 'hybrid', 'vector'] },
         limit: { type: 'integer', minimum: 1, maximum: 100 },
         cursor: text,
       },
       ['query'],
     ),
-    async (args) => {
+    async (args, context) => {
       try {
+        const mode = typeof args.mode === 'string' ? args.mode : 'exact';
+        if (mode === 'hybrid' || mode === 'vector') {
+          if (service.access().locked)
+            throw Error(
+              'locked tasks require an explicit immutable address; search cannot supply task inputs',
+            );
+          const currentHead = service.withStore((store) => store.head);
+          if (currentHead === null) {
+            return JSON.stringify({
+              snapshot: null,
+              mode,
+              items: [],
+              chunks: [],
+              next: null,
+              note: 'Local personal knowledge space is empty (no commits yet). Do not retry knowledge_search for files in the workspace or elsewhere on disk; use read_file, glob, grep or the MCP tools available instead.',
+            });
+          }
+          if (!ragOptions?.index && cachedRagSnapshot !== currentHead) {
+            ragIndex.clearSpace('personal');
+            await ragIndex.indexFromKnowledgeService(
+              service,
+              {
+                ownerId: ragOptions?.viewer?.ownerId,
+                space: 'personal',
+                includeSources: true,
+                includeMemories: true,
+              },
+              context?.signal,
+            );
+            cachedRagSnapshot = currentHead;
+          }
+          const viewer: RagViewerContext = ragOptions?.viewer ?? {
+            spaces: ['personal'],
+          };
+          const ragResult = await ragIndex.search(
+            {
+              query: String(args.query),
+              viewer,
+              path: typeof args.path === 'string' ? args.path : '/',
+              kind: typeof args.kind === 'string' ? args.kind : undefined,
+              status:
+                args.status === 'verified' || args.status === 'unverified'
+                  ? args.status
+                  : undefined,
+              limit: typeof args.limit === 'number' ? args.limit : undefined,
+              ...(mode === 'vector'
+                ? { lexicalWeight: 0, vectorWeight: 1 }
+                : {}),
+            },
+            context?.signal,
+          );
+          return JSON.stringify({
+            snapshot: currentHead,
+            mode,
+            items: ragResult.hits.map((hit) => ({
+              itemId: hit.documentId,
+              chunkId: hit.chunkId,
+              path: hit.path,
+              kind: hit.kind ?? 'entry',
+              status: hit.status ?? 'unverified',
+              statement: hit.title ?? hit.excerpt,
+              excerpt: hit.excerpt,
+              score: hit.score,
+              references: hit.references,
+            })),
+            chunks: ragResult.hits,
+            next: null,
+          });
+        }
         const result = service.search(String(args.query), args);
         return JSON.stringify(
           result.snapshot === null

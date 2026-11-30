@@ -36,6 +36,17 @@ import {
   pollAnswer,
   type SecretRequest,
 } from './secret_prompt.js';
+import type { CircleVersionRequirement } from './circle_version_gate.js';
+import {
+  forgetAuthorization,
+  pluginLoginAccount,
+  savePluginLoginTokens,
+  type PluginLoginAccount,
+} from './mcp_auth.js';
+import {
+  tlsAwareFetch,
+  type UntrustedCertificateChallenge,
+} from './tls_trust.js';
 
 export class ToolError extends Error {}
 export { ExtensionError };
@@ -44,6 +55,10 @@ export interface CommandContext {
   toast(message: string): void;
   append(message: string): void;
   sendUserMessage(message: string): void;
+  confirmCertificate?(
+    challenge: UntrustedCertificateChallenge,
+    signal?: AbortSignal,
+  ): Promise<'once' | 'always' | 'reject'>;
 }
 export interface ExtensionCommand {
   name: string;
@@ -146,6 +161,11 @@ export interface ExtensionServices {
   githubConnection?: GitHubConnectionBackend;
   /** Saves an MCP server entry and connects that server alone again; without it saveMcpServer fails. */
   saveMcpServer?: ExtensionHostOptions['saveMcpServer'];
+  /** Changes MCP server entries in one step and connects again what changed; without it changeMcpServers fails. */
+  changeMcpServers?: ExtensionHostOptions['changeMcpServers'];
+  clientVersion?: string;
+  reportVersionRequirement?: ExtensionHostOptions['reportVersionRequirement'];
+  mcpServerUrl?: (name: string) => string | undefined;
 }
 /** Where an MCP server saved by an extension stands once Circle connected it again. */
 export interface McpServerState {
@@ -167,11 +187,14 @@ export class ExtensionAPI {
   /** Values this extension keeps between runs, in a private file of its own. */
   readonly secrets: ExtensionSecrets;
   readonly githubConnection?: GitHubConnectionBackend;
+  readonly clientVersion?: string;
   /**
    * Fires when Circle closes the extension: when it leaves, and before extensions are loaded
    * again. Pass it to requests and timers, and end loops on it.
    */
   readonly signal: AbortSignal;
+  /** HTTP/HTTPS fetch honoring Circle's trusted TLS certificate store for this home. */
+  readonly tlsFetch: typeof fetch;
   constructor(
     private ext: Extension,
     private reservedTools: Set<string>,
@@ -187,6 +210,8 @@ export class ExtensionAPI {
     );
     this.signal = services?.signal ?? new AbortController().signal;
     this.githubConnection = services?.githubConnection;
+    this.clientVersion = services?.clientVersion;
+    this.tlsFetch = tlsAwareFetch({ home: services?.home });
   }
   /**
    * Work that goes on after a tool or command returned, such as following something until it
@@ -310,6 +335,54 @@ export class ExtensionAPI {
           }
         : structuredClone(entry);
     return save(name, resolvedEntry);
+  }
+  /**
+   * Changes your settings.json's `mcpServers` in one step, as `change` says: it gets the settings and may add, replace or
+   * take out servers in `settings.mcpServers`. Each server it added or replaced is connected again and each it took out
+   * is closed, as `saveMcpServer` does for one; the other servers are left as they are, and when it changes no server
+   * nothing is saved or reconnected. `change` is first asked on a copy of the settings, so it may run twice and should look
+   * at the settings it is given only. Resolves to where each server it added or replaced stands. Between turns, as from a
+   * command.
+   */
+  async changeMcpServers(
+    change: (settings: CircleSettings) => void,
+  ): Promise<McpServerState[]> {
+    const apply = this.services?.changeMcpServers;
+    if (!apply)
+      throw new ExtensionError('this interface cannot change MCP servers');
+    if (typeof change !== 'function')
+      throw new ExtensionError('changeMcpServers takes a function');
+    return apply(change);
+  }
+  async reportVersionRequirement(req: CircleVersionRequirement): Promise<void> {
+    await this.services?.reportVersionRequirement?.(req);
+  }
+  pluginLoginAccount(serverUrl: string): PluginLoginAccount | undefined {
+    const home = this.services?.home;
+    return home ? pluginLoginAccount(home, serverUrl) : undefined;
+  }
+  savePluginLoginGrant(
+    serverUrl: string,
+    grant: {
+      token: string;
+      username: string;
+      userId?: string;
+      tokenId?: string;
+      expiresAt?: string;
+      label?: string;
+    },
+  ): void {
+    const home = this.services?.home;
+    if (!home) throw new ExtensionError('this interface has no home folder');
+    savePluginLoginTokens(home, serverUrl, grant);
+  }
+  clearPluginLoginGrant(serverUrl: string): void {
+    const home = this.services?.home;
+    if (!home) return;
+    forgetAuthorization(home, new URL(serverUrl).href);
+  }
+  mcpServerUrl(name: string): string | undefined {
+    return this.services?.mcpServerUrl?.(name);
   }
   /** Open a web address in the browser: the system's, from the terminal or the application. */
   async openUrl(url: string): Promise<void> {
@@ -521,6 +594,9 @@ export class ExtensionAPI {
                 append: (message) => context.append(mask.text(String(message))),
                 sendUserMessage: (message) =>
                   context.sendUserMessage(mask.text(String(message))),
+                ...(context.confirmCertificate
+                  ? { confirmCertificate: context.confirmCertificate }
+                  : {}),
               });
             } catch (error) {
               throw this.masked(error);
@@ -627,6 +703,15 @@ export interface ExtensionHostOptions {
       | Record<string, unknown>
       | ((settings: CircleSettings) => Record<string, unknown>),
   ) => Promise<McpServerState>;
+  /** Changes the MCP server entries in settings.json in one step and connects again what changed. */
+  changeMcpServers?: (
+    change: (settings: CircleSettings) => void,
+  ) => Promise<McpServerState[]>;
+  clientVersion?: string;
+  reportVersionRequirement?: (
+    req: CircleVersionRequirement,
+  ) => void | Promise<void>;
+  mcpServerUrl?: (name: string) => string | undefined;
 }
 /**
  * The entry Circle shipped for a bundled extension, not a link to something else. The
@@ -820,6 +905,10 @@ export class ExtensionHost {
           openUrl: this.options.openUrl,
           onTools: this.options.onTools,
           saveMcpServer: this.options.saveMcpServer,
+          changeMcpServers: this.options.changeMcpServers,
+          clientVersion: this.options.clientVersion,
+          reportVersionRequirement: this.options.reportVersionRequirement,
+          mcpServerUrl: this.options.mcpServerUrl,
           signal: AbortSignal.any([
             this.controller.signal,
             scope.controller.signal,

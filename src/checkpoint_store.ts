@@ -14,6 +14,7 @@ import {
 import { InputOutbox } from './input_outbox.js';
 import type { FileMutationSnapshot } from './file_mutations.js';
 import type { RewindEntry } from './file_rewind.js';
+import type { ModelPauseReason, ModelPauseState } from './model_pause.js';
 import { CompactionStore } from './compaction_store.js';
 import type { CompactionOperation } from './compaction.js';
 import {
@@ -121,6 +122,10 @@ export function databaseOpenError(error: unknown): Error {
 
 /** How many turns of file changes one session keeps for /rewind, as /undo keeps 40 turns. */
 const REWIND_TURNS = 40;
+export const INTERRUPTED_TOOL_RESULT =
+  'Interrupted before a tool result was saved. The tool is not replayed.';
+export const INTERRUPTED_TURN_MESSAGE =
+  'The previous turn was interrupted before a reply was saved. Continue from the last user message without repeating completed tool calls.';
 
 function openDatabase(
   path: string,
@@ -218,6 +223,15 @@ function openDatabase(
       // it, a held lock exits with "database is locked" again.
       db.exec(
         `CREATE TABLE IF NOT EXISTS open_turns (session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE, head TEXT, started REAL NOT NULL)`,
+      );
+      db.exec(
+        `CREATE TABLE IF NOT EXISTS interrupted_resumes (session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE, head TEXT NOT NULL)`,
+      );
+      db.exec(
+        `CREATE TABLE IF NOT EXISTS paused_turns (session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE, head TEXT, reason TEXT NOT NULL, message TEXT NOT NULL, status INTEGER, model TEXT NOT NULL, paused_at REAL NOT NULL)`,
+      );
+      db.exec(
+        `CREATE TABLE IF NOT EXISTS network_interrupts (session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE, head TEXT)`,
       );
       // One turn's recorded file changes, so /rewind still offers them after a restart.
       // The rows leave with the session; only the newest turns are kept (REWIND_TURNS).
@@ -1337,14 +1351,18 @@ export class CheckpointStore {
           tool_call_id: id,
           name,
           status: 'error' as const,
-          content:
-            'Interrupted before a tool result was saved. The tool is not replayed.',
+          content: INTERRUPTED_TOOL_RESULT,
         })),
       );
       this.clearTurn(sessionId);
       return;
     }
-    if (messages.some((message) => message.internal === 'interrupted')) {
+    const lastAssistant = messages.findLastIndex(
+      (message) => message.role === 'assistant',
+    );
+    const tail =
+      lastAssistant >= 0 ? messages.slice(lastAssistant + 1) : messages;
+    if (tail.some((message) => message.internal === 'interrupted')) {
       this.clearTurn(sessionId);
       return;
     }
@@ -1362,13 +1380,176 @@ export class CheckpointStore {
         {
           id: randomUUID(),
           role: 'user',
-          content:
-            'The previous turn was interrupted before a reply was saved. Continue from the last user message if they ask again.',
+          content: INTERRUPTED_TURN_MESSAGE,
           display: 'Interrupted',
           internal: 'interrupted',
         },
       ]);
     this.clearTurn(sessionId);
+  }
+  /** Whether this session currently ends at an unreconciled interrupted turn marker or synthetic interrupted tool error. */
+  canContinueInterrupted(sessionId: string): boolean {
+    const session = this.get(sessionId);
+    if (!session?.head) return false;
+    const resumed = this.db
+      .prepare('SELECT head FROM interrupted_resumes WHERE session_id = ?')
+      .get(sessionId) as { head: string } | undefined;
+    if (resumed?.head === session.head) return false;
+    const messages = this.messages(sessionId);
+    const last = messages.findLast(
+      (message) =>
+        message.internal !== 'job_notice' && message.internal !== 'hook_notice',
+    );
+    if (!last) return false;
+    if (last.internal === 'interrupted') {
+      const lastReal = messages.findLast((message) => !message.internal);
+      return Boolean(
+        lastReal &&
+        ((lastReal.role === 'user' && !lastReal.shell) ||
+          lastReal.role === 'tool'),
+      );
+    }
+    return (
+      last.role === 'tool' &&
+      last.status === 'error' &&
+      last.content === INTERRUPTED_TOOL_RESULT
+    );
+  }
+  /** Mark the current interrupted checkpoint head as claimed once so reopen auto-continue cannot loop. */
+  claimInterruptedContinue(sessionId: string): boolean {
+    return this.writing([sessionId], () => {
+      if (!this.canContinueInterrupted(sessionId)) return false;
+      const session = this.get(sessionId);
+      if (!session?.head) return false;
+      this.db
+        .prepare(
+          `INSERT INTO interrupted_resumes (session_id, head) VALUES (?, ?)
+           ON CONFLICT(session_id) DO UPDATE SET head = excluded.head`,
+        )
+        .run(sessionId, session.head);
+      return true;
+    });
+  }
+  /** Persist a recoverable model pause (`quota` | `auth` | `rate_limit`) across process restarts. */
+  setPausedTurn(pause: ModelPauseState): void {
+    try {
+      this.writing([pause.sessionId], () => {
+        this.db
+          .prepare(
+            `INSERT INTO paused_turns (session_id, head, reason, message, status, model, paused_at) VALUES (?, ?, ?, ?, ?, ?, ?)
+             ON CONFLICT(session_id) DO UPDATE SET head = excluded.head, reason = excluded.reason, message = excluded.message, status = excluded.status, model = excluded.model, paused_at = excluded.paused_at`,
+          )
+          .run(
+            pause.sessionId,
+            pause.head,
+            pause.reason,
+            pause.message,
+            pause.status ?? null,
+            pause.model,
+            pause.pausedAt,
+          );
+      });
+    } catch {
+      /* The store may already be closing or no longer owned. */
+    }
+  }
+  /** Load any persisted recoverable model pause for `sessionId`. */
+  pausedTurn(sessionId: string): ModelPauseState | undefined {
+    const row = this.db
+      .prepare(
+        'SELECT session_id, head, reason, message, status, model, paused_at FROM paused_turns WHERE session_id = ?',
+      )
+      .get(sessionId) as
+      | {
+          session_id: string;
+          head: string | null;
+          reason: string;
+          message: string;
+          status: number | null;
+          model: string;
+          paused_at: number;
+        }
+      | undefined;
+    if (!row) return undefined;
+    if (
+      row.reason !== 'quota' &&
+      row.reason !== 'auth' &&
+      row.reason !== 'rate_limit'
+    )
+      return undefined;
+    return {
+      sessionId: row.session_id,
+      head: row.head,
+      reason: row.reason as ModelPauseReason,
+      message: row.message,
+      ...(typeof row.status === 'number' ? { status: row.status } : {}),
+      model: row.model,
+      pausedAt: row.paused_at,
+    };
+  }
+  /** Clear any persisted recoverable model pause for `sessionId`. */
+  clearPausedTurn(sessionId: string): void {
+    try {
+      this.writing([sessionId], () => {
+        this.db
+          .prepare('DELETE FROM paused_turns WHERE session_id = ?')
+          .run(sessionId);
+      });
+    } catch {
+      /* The store may already be closing or no longer owned. */
+    }
+  }
+  /** Record that a turn ended on a transient network failure at `head` so reopening `-c` can auto-resume once. */
+  noteNetworkInterrupted(sessionId: string, head: string | null): void {
+    try {
+      this.writing([sessionId], () => {
+        this.db
+          .prepare(
+            `INSERT INTO network_interrupts (session_id, head) VALUES (?, ?)
+             ON CONFLICT(session_id) DO UPDATE SET head = excluded.head`,
+          )
+          .run(sessionId, head);
+      });
+    } catch {
+      /* The store may already be closing or no longer owned. */
+    }
+  }
+  /** Clear any recorded reopen-resume marker for a network-interrupted turn. */
+  clearNetworkInterrupted(sessionId: string): void {
+    try {
+      this.writing([sessionId], () => {
+        this.db
+          .prepare('DELETE FROM network_interrupts WHERE session_id = ?')
+          .run(sessionId);
+      });
+    } catch {
+      /* The store may already be closing or no longer owned. */
+    }
+  }
+  /** Whether `sessionId` ended on a recorded network failure at the current head and can auto-continue on reopen. */
+  canContinueNetworkInterrupted(sessionId: string): boolean {
+    const session = this.get(sessionId);
+    if (!session?.head) return false;
+    const row = this.db
+      .prepare('SELECT head FROM network_interrupts WHERE session_id = ?')
+      .get(sessionId) as { head: string | null } | undefined;
+    if (!row || row.head !== session.head) return false;
+    const last = this.messages(sessionId).findLast(
+      (message) => !message.internal,
+    );
+    return Boolean(
+      last && ((last.role === 'user' && !last.shell) || last.role === 'tool'),
+    );
+  }
+  /** Claim and delete the network-interrupt marker atomically so reopen auto-continue fires at most once. */
+  claimNetworkInterruptedContinue(sessionId: string): boolean {
+    return this.writing([sessionId], () => {
+      if (!this.canContinueNetworkInterrupted(sessionId)) return false;
+      this.db
+        .prepare('DELETE FROM network_interrupts WHERE session_id = ?')
+        .run(sessionId);
+      return true;
+    });
   }
   setSummary(sessionId: string, at: string, summary: string): void {
     const checkpoint = this.checkpoint(at);

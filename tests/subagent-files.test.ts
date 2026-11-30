@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, realpathSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import {
@@ -159,7 +159,7 @@ test('task chooses a file-defined agent, with its prompt, tools and the list the
   assert.match(model.requests[1]!.system, /folder agent marker/);
   assert.deepEqual(
     model.requests[1]!.tools.map((tool) => tool.name),
-    ['read_file', 'grep'],
+    ['grep', 'read_file'],
   );
   // The model is told it exists, once, with the file's description.
   const description = runtime.harness.tools.find(
@@ -619,4 +619,31 @@ test('every reader finds the same frontmatter, keys in any case, and a guard tha
     'PreToolUse',
   ]);
   assert.equal(splitFrontmatter('no frontmatter\n').block, undefined);
+});
+
+test('built-in subagent role files declare Claude Code frontmatter, strip it in runtime prompts, and model: inherit delegates cleanly', (t) => {
+  const promptsDir = join(import.meta.dirname, '..', 'src', 'prompts', 'agent');
+  for (const name of [...Object.keys(BUILTIN_SUBAGENT_PROMPTS), 'workflow']) {
+    const raw = readFileSync(join(promptsDir, `${name}.md`), 'utf8');
+    const { block } = splitFrontmatter(raw);
+    assert.ok(block, `${name}.md has YAML frontmatter`);
+    const { meta } = parseFrontmatter(raw);
+    assert.equal(meta.name, name);
+    assert.ok(meta.description && meta.description.trim().length > 0);
+    assert.equal(meta.model, 'inherit');
+    if (name !== 'workflow') {
+      const prompt = builtinSubagentPrompt(name);
+      assert.ok(!prompt.startsWith('---'), `${name} strips frontmatter`);
+    }
+  }
+  const root = realpathSync(scratch(t));
+  const folder = join(root, 'agents');
+  folders(folder);
+  writeFileSync(
+    join(folder, 'inheritor.md'),
+    '---\nname: inheritor\ndescription: Inherits caller model.\ntools: grep, read_file\nmodel: inherit\n---\nPrompt.\n',
+  );
+  const found = readSubagentFolder(folder, 'Circle');
+  assert.deepEqual(found.problems, []);
+  assert.equal(found.agents[0]!.spec.model, undefined);
 });

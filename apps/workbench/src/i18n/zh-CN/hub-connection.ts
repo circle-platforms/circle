@@ -18,6 +18,7 @@ export const hubConnection: Record<string, string> = {
     '填写 Hub 的 IP 地址。Circle 随后打开 Hub 的网页，在网页上用 Hub 的用户名和密码登录。',
   'hub IP address': 'Hub 的 IP 地址',
   'Hub at {address}': 'Hub：{address}',
+  'Hub components left out: {list}': 'Hub 列出但没有采用的组件：{list}',
   '{n} tool available': '{n} 个工具可用',
   '{n} tools available': '{n} 个工具可用',
   'waiting for sign-in': '等待登录中',
@@ -36,6 +37,13 @@ export const hubConnection: Record<string, string> = {
     '用户名和密码在 Hub 的网页上填写，不写进地址',
   'a Hub address has no query or fragment': 'Hub 地址不带查询参数或片段',
   'type the Hub address without a path': 'Hub 地址不带路径',
+  'Enter both Hub user name and password, or leave both empty to sign in in the browser.':
+    '请输入 Hub 用户名和密码，或留空并在浏览器网页中登录。',
+  'You must change your initial password on the Hub page before connecting.':
+    '初次登录前需先在 Hub 网页修改初始密码。',
+  'Enter your Hub password.': '请输入 Hub 密码。',
+  'Your Hub sign-in expired or was revoked. Enter your password to reconnect in place without losing this conversation.':
+    'Hub 登录已失效或被撤销，输入密码即可原地重连，当前对话不会丢失。',
   'Circle update required': '需要更新 Circle',
   'Hub rejected this Circle version for my bot.':
     'Hub 拒绝了当前 Circle 版本的机器人连接。',
@@ -48,8 +56,8 @@ export const hubConnection: Record<string, string> = {
   'my bot is disabled': '我的机器人已停用',
   'Your Hub administrator has disabled my bot access.':
     'Hub 管理员已停用机器人功能。',
-  'Ask your Hub administrator to enable it, then retry.':
-    '请联系 Hub 管理员启用后再重试。',
+  'Ask your Hub administrator to enable it on the Hub "Bot 管理" page, then retry.':
+    '请联系 Hub 管理员在 Hub「Bot 管理」页面启用后再重试。',
   'bot access not granted': '未授予机器人访问权限',
   'Check “Allow this client to use my bot” on the Hub confirmation page.':
     '请在 Hub 的确认页勾选「允许这个客户端使用我的机器人」。',
@@ -189,17 +197,28 @@ export const hubConnection: Record<string, string> = {
     '机器人模型已停用，已中止当前回复',
   'message cannot contain bot credentials': '消息中不能包含机器人凭据',
   'reply stopped': '已停止回复',
-  'host restarted while queued; message not executed':
-    '宿主服务在排队期间重启，消息未执行',
+  'reply in progress': '正在处理',
+  'running turn': '正在生成回答',
+  'at step {step}': '停在步骤 {step}',
+  'completed: {steps}': '已完成：{steps}',
+  'failed: {steps}': '未成功：{steps}',
+  'host restarted while queued; message runs again':
+    '宿主服务在排队期间重启，消息会重新执行',
   'host restarted; previous request outcome unknown':
-    '宿主服务已重启，上一请求结果未知',
-  'bot model is not enabled': '机器人模型未启用',
+    '宿主服务已重启，上一请求结果未知，机器人会接着处理',
+  'bot model is not enabled':
+    '机器人模型未启用，请联系 Hub 管理员在「Bot 管理」页面启用',
+  'model quota or balance exhausted; please contact your Hub administrator':
+    '机器人模型额度已用完，请联系 Hub 管理员充值或更新模型连接',
   'model did not provide a valid question': '模型未提供有效的提问内容',
   'model reply contained credentials': '模型回复包含凭据，已拦截',
   'model returned an empty reply': '模型返回了空回复',
-  'model endpoint rejected credentials': '模型端点拒绝了凭据',
-  'model id is unavailable': '模型 ID 不可用',
-  'endpoint or model not found': '未找到模型或端点',
+  'model endpoint rejected credentials; please contact your Hub administrator':
+    '模型端点拒绝了凭据，请联系 Hub 管理员检查配置',
+  'model id is unavailable; please contact your Hub administrator':
+    '模型 ID 不可用，请联系 Hub 管理员检查配置',
+  'endpoint or model not found; please contact your Hub administrator':
+    '未找到模型或端点，请联系 Hub 管理员检查配置',
   'model endpoint unreachable or timed out': '无法连接模型端点或请求超时',
   'model did not return a valid reply': '模型未返回有效回复',
   'invalid attachment digest': '附件摘要无效',
@@ -207,4 +226,71 @@ export const hubConnection: Record<string, string> = {
   'message was not processed; you can resend it':
     '本条消息未被处理，可以重新发送',
   'model reply interrupted; outcome unknown': '模型回复已中断，结果未知',
+  'approval required before continuing': '需要手动审批后才能继续执行',
+  '{first}; {then}': '{first}；{then}',
+  'run {command}': '运行命令 {command}',
+  'trust the {type} host key {fingerprint} of {host}':
+    '信任 {host} 的 {type} 主机密钥 {fingerprint}',
+  'trust the host key {fingerprint} of {host}':
+    '信任 {host} 的主机密钥 {fingerprint}',
+  'use the saved password {names} on {host}':
+    '在 {host} 上使用已保存的密码 {names}',
+  'use the saved passwords {names} on {host}':
+    '在 {host} 上使用已保存的密码 {names}',
+  'your yes is kept for this password on this host':
+    '同意会保留，只对这个密码和这台设备有效',
+  'your yes is kept for each of them on this host':
+    '同意会保留，只对其中每个密码和这台设备有效',
+  'connect the MCP server {name} from .mcp.json: it would run {details}':
+    '连接 MCP 服务器 {name}（来自 .mcp.json）：将运行 {details}',
+  'connect the MCP server {name} from .mcp.json: it would reach {details}':
+    '连接 MCP 服务器 {name}（来自 .mcp.json）：将连接 {details}',
+  'connect the MCP server {name} from .mcp.json: it would use {details}':
+    '连接 MCP 服务器 {name}（来自 .mcp.json）：将使用 {details}',
+  'not connected until you agree, and your yes is kept for exactly this definition':
+    '同意前不会连接；同意会保留，只对这一份完全相同的定义有效',
+  'puts your saved secret {names} in, and asks every time':
+    '会带入已保存的密钥 {names}，每次都会询问',
+  'puts your saved secrets {names} in, and asks every time':
+    '会带入已保存的密钥 {names}，每次都会询问',
+  '{names} and {n} more': '{names} 及另外 {n} 个',
+  'approval granted': '已同意该操作',
+  'approval rejected': '已拒绝该操作',
+  'queued waiting for an execution slot': '正在排队等待执行',
+  "the Hub's tools are not available for this request; please contact your Hub administrator":
+    'Hub 给出的工具地址不能使用，这次请求里机器人用不了 Hub 的工具，请联系 Hub 管理员检查 Hub 的地址配置',
+  "the tools of the Hub's components are not available for this request; sending the request again later may bring them back":
+    '这次请求里机器人用不了 Hub 组件的工具；稍后重新发送请求，可能就能用上了',
+  'no command of this bot was run: the bot host cannot sandbox what the bot starts; please contact your Hub administrator':
+    '机器人宿主所在的系统无法为机器人启动的程序提供沙箱隔离，这次请求里的命令都没有执行，请联系 Hub 管理员检查',
+  'approval: auto': '自动审批',
+  'approval: manual': '手动审批',
+  'hide conversations': '收起全部对话',
+  conversations: '全部对话',
+  'Open your personal Hub bot': '打开个人 Hub 机器人',
+  'search by keyword or mind map': '按关键词或脑图搜索',
+  'mind map name': '脑图文件名',
+  search: '搜索',
+  clear: '清除',
+  'no matching bot conversations': '没有匹配的机器人会话',
+  current: '当前',
+  'queued · position {n}': '排队中 · 第 {n} 位',
+  'pending approval': '待审批操作',
+  'your answer ({answer}) is on record, and the bot has not received it yet. choose it again to send it.':
+    '答案（{answer}）已记下，机器人还没有收到。请再选一次同一个答案。',
+  'approve once': '同意',
+  'always approve': '始终同意',
+  reject: '拒绝',
+  deliverables: '交付产物',
+  'step: {step}': '当前步骤：{step}',
+  'Verify the certificate before connecting.': '连接前请先核对证书指纹。',
+  'Certificate host': '证书主机',
+  'Certificate subject': '证书主体',
+  'Certificate valid until': '证书有效期至',
+  'Only internal network addresses can be saved permanently; public addresses must be confirmed each time.':
+    '仅内网地址可永久记住，公网地址每次连接都需重新确认。',
+  'Trust permanently and connect': '永久信任并连接',
+  'Trust permanently and reconnect': '永久信任并重连',
+  'Trust once and connect': '仅本次信任并连接',
+  'Trust once': '仅本次信任',
 };

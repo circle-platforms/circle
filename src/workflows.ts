@@ -13,6 +13,7 @@ import { Ajv } from 'ajv';
 import { EFFORT_LEVELS } from './effort.js';
 import { parseToolInput } from './tool_call_compat.js';
 import type { CommandResult } from './types.js';
+import { newTraceId } from './sandbox.js';
 import {
   ScriptWorker,
   WORKFLOW_NAME,
@@ -352,6 +353,7 @@ interface Pending {
 export interface WorkflowRunOptions {
   id: string;
   sessionId: string;
+  traceId?: string;
   prepared: PreparedScript;
   args?: unknown;
   /** The run's own folder: its journal, record, script and result. */
@@ -390,6 +392,7 @@ export interface WorkflowRunOptions {
  */
 export class WorkflowRun {
   readonly view: WorkflowRunView;
+  readonly traceId: string;
   private readonly calls: Call[] = [];
   private issued: Call[] = [];
   private rejections: Pending[] = [];
@@ -413,6 +416,7 @@ export class WorkflowRun {
   };
   private journalBroken = false;
   constructor(private readonly options: WorkflowRunOptions) {
+    this.traceId = options.traceId ?? newTraceId();
     const { meta } = options.prepared;
     this.view = {
       id: options.id,

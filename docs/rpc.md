@@ -36,7 +36,7 @@ A command that fails has `"success": false` and an `error`. A line that is not a
 | `get_session_stats` | | `sessionId`, `userMessages`, `assistantMessages`, `toolCalls`, `toolResults`, `totalMessages`, `tokens` (`input`, `output`, `total`) and `costs`. Subagents and compactions are counted. |
 | `set_session_name` | `name` | Give the conversation a title. |
 | `get_available_models` | | `data.models`: what the endpoint lists. |
-| `set_model` | `modelId` | Use another model for the rest of the process: `data.model`. Not while a turn runs. |
+| `set_model` | `modelId` | Use another model for the rest of the process: `data.model`. Not while a turn runs. When the last turn was stopped for a used-up quota, a rejected key or a rate limit, the request that had no answer is sent again to the new model, and `agent_settled` follows its events (see [Sessions](sessions.md#a-turn-that-was-cut-off-or-stopped)). |
 | `set_thinking_level` | `level` | `minimal` … `max`, for the rest of the process, also after `set_model`: `data.thinkingLevel`. Not while a turn runs. |
 | `export_html` | `outputPath` | Write the conversation as HTML: `data.path`. A relative path is inside the workspace; the default is `<session id>.html` there. |
 | `list_jobs` | | Every background job of the process: `data.jobs`, each as in the `job` event. `get_jobs` works too. |

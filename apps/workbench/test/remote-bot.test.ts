@@ -1,6 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { setLanguage } from '../src/i18n/index.ts';
+import {
+  hostKeySummary,
+  mcpEntrySummary,
+  secretHostSummary,
+  secretsSentence,
+} from '../../../src/remote_bot_approval.ts';
 import { createFixtures } from '../src/preview/fixtures.ts';
 import { LiveRuntime } from '../src/model/live.ts';
 import type { DesktopBridge } from '../../desktop/src/contracts.ts';
@@ -10,9 +16,11 @@ import type {
   RuntimeUpdate,
 } from '../../desktop/src/runtime-protocol.ts';
 import {
+  answeredDecision,
   botIdentityKey,
   classifyRemoteBotFailure,
   deliveryText,
+  formatApprovalSummary,
   formatRemoteBotNotice,
   isHubConnected,
   mcpDisplayStatus,
@@ -159,6 +167,31 @@ test('C4-S2: mcpDisplayStatus aligns MCP page and Hub card status for live, wait
   assert.equal(
     mcpDisplayStatus({ ...base, status: 'reload required' }),
     'reload required',
+  );
+});
+
+test('answeredDecision gives the choice he already made on an approval the bot has not taken, and nothing for another approval or an answer the page does not offer', () => {
+  const answer = { interaction_id: 'approval-1', decision: 'allow_once' };
+  assert.equal(answeredDecision(answer, 'approval-1'), 'approve');
+  assert.equal(
+    answeredDecision({ ...answer, decision: 'allow_session' }, 'approval-1'),
+    'always',
+  );
+  assert.equal(
+    answeredDecision({ ...answer, decision: 'deny' }, 'approval-1'),
+    'reject',
+  );
+  assert.equal(answeredDecision(answer, 'approval-2'), undefined);
+  assert.equal(answeredDecision(null, 'approval-1'), undefined);
+  assert.equal(answeredDecision(undefined, 'approval-1'), undefined);
+  // The answer to a question, or a word the contract does not have, is no choice of this card
+  assert.equal(
+    answeredDecision({ ...answer, decision: 'answer' }, 'approval-1'),
+    undefined,
+  );
+  assert.equal(
+    answeredDecision({ ...answer, decision: 'constructor' }, 'approval-1'),
+    undefined,
   );
 });
 
@@ -534,7 +567,10 @@ test('classifyRemoteBotFailure maps distinct titles, causes, actions, and retrya
       assert.equal(disabled.kind, 'disabled');
       assert.equal(disabled.title, '我的机器人已停用');
       assert.equal(disabled.cause, 'Hub 管理员已停用机器人功能。');
-      assert.equal(disabled.action, '请联系 Hub 管理员启用后再重试。');
+      assert.equal(
+        disabled.action,
+        '请联系 Hub 管理员在 Hub「Bot 管理」页面启用后再重试。',
+      );
 
       const busy = classifyRemoteBotFailure(makeErr(429, 'BOT_BUSY', 'busy'));
       assert.equal(busy.kind, 'transient');
@@ -703,13 +739,14 @@ test('R1/S2: formatRemoteBotNotice translates all 24 notice codes and English fa
     ['reply_stopped', 'reply stopped'],
     [
       'host_restarted_queued',
-      'host restarted while queued; message not executed',
+      'host restarted while queued; message runs again',
     ],
     [
       'host_restarted_interrupted',
       'host restarted; previous request outcome unknown',
     ],
     ['bot_not_enabled', 'bot model is not enabled'],
+    ['model_quota_exceeded', 'model quota or balance exhausted'],
     ['model_invalid_question', 'model did not provide a valid question'],
     ['model_credentials_blocked', 'model reply contained credentials'],
     ['model_empty_reply', 'model returned an empty reply'],
@@ -723,6 +760,8 @@ test('R1/S2: formatRemoteBotNotice translates all 24 notice codes and English fa
     ['attachment_unavailable', 'attachment could not be read'],
     ['message_not_processed', 'message was not processed; you can resend it'],
     ['reply_interrupted', 'model reply interrupted; outcome unknown'],
+    ['approval_granted', 'approval granted'],
+    ['approval_rejected', 'approval rejected'],
   ] as const;
 
   setLanguage('zh-CN');
@@ -733,6 +772,11 @@ test('R1/S2: formatRemoteBotNotice translates all 24 notice codes and English fa
     assert.notEqual(byCode, fallback);
     assert.notEqual(byCode, 'custom raw text');
   }
+  assert.match(
+    formatRemoteBotNotice('model_quota_exceeded', 'raw'),
+    /Hub 管理员/,
+  );
+  assert.match(formatRemoteBotNotice('model_auth_failed', 'raw'), /Hub 管理员/);
   assert.equal(
     formatRemoteBotNotice(undefined, 'unrecognized notice'),
     'unrecognized notice',
@@ -744,6 +788,167 @@ test('R1/S2: formatRemoteBotNotice translates all 24 notice codes and English fa
   assert.equal(
     formatRemoteBotNotice('reply_interrupted', 'raw'),
     '模型回复已中断，结果未知',
+  );
+  // A stop that says where it stopped keeps what it says: the step, and what was already done
+  const stopped =
+    'reply stopped at step "start_run (Hub)"; completed: get_nodes (Hub), write_file';
+  assert.equal(
+    formatRemoteBotNotice('reply_stopped', stopped),
+    '已停止回复 · 停在步骤 start_run (Hub) · 已完成：get_nodes (Hub), write_file',
+  );
+  assert.equal(
+    formatRemoteBotNotice(
+      'reply_stopped',
+      'reply stopped; completed: get_nodes (Hub)',
+    ),
+    '已停止回复 · 已完成：get_nodes (Hub)',
+  );
+  assert.equal(
+    formatRemoteBotNotice('reply_stopped', 'reply stopped'),
+    '已停止回复',
+  );
+  setLanguage('en');
+  assert.equal(
+    formatRemoteBotNotice('reply_stopped', stopped),
+    'reply stopped · at step start_run (Hub) · completed: get_nodes (Hub), write_file',
+  );
+});
+
+test('formatRemoteBotNotice says in the language of the interface how far a request is, with the step it is at and the steps that are done', (t) => {
+  t.after(() => setLanguage('en'));
+  const progress =
+    'reply in progress at step "start_run (Hub)"; completed: get_nodes (Hub), write_file';
+  setLanguage('zh-CN');
+  assert.equal(
+    formatRemoteBotNotice('reply_progress', progress),
+    '正在处理 · 当前步骤：start_run (Hub) · 已完成：get_nodes (Hub), write_file',
+  );
+  assert.equal(
+    formatRemoteBotNotice(
+      'reply_progress',
+      'reply in progress; completed: get_nodes (Hub)',
+    ),
+    '正在处理 · 已完成：get_nodes (Hub)',
+  );
+  // With no step to name, and for a host that sent no code, the label says it
+  assert.equal(
+    formatRemoteBotNotice('reply_progress', 'reply in progress'),
+    '正在处理',
+  );
+  assert.equal(
+    formatRemoteBotNotice(undefined, 'reply in progress'),
+    '正在处理',
+  );
+  assert.equal(formatRemoteBotNotice('reply_progress', 'raw text'), '正在处理');
+  setLanguage('en');
+  assert.equal(
+    formatRemoteBotNotice('reply_progress', progress),
+    'reply in progress · step: start_run (Hub) · completed: get_nodes (Hub), write_file',
+  );
+  assert.equal(
+    formatRemoteBotNotice('reply_progress', 'reply in progress'),
+    'reply in progress',
+  );
+});
+
+test('formatRemoteBotNotice tells the steps that failed or were refused apart from those that are done, in the language of the interface', (t) => {
+  t.after(() => setLanguage('en'));
+  const stopped =
+    'reply stopped at step "start_run (Hub)"; completed: get_nodes (Hub); failed: write_file, read_file';
+  const progress =
+    'reply in progress at step "start_run (Hub)"; completed: get_nodes (Hub); failed: write_file';
+  setLanguage('zh-CN');
+  assert.equal(
+    formatRemoteBotNotice('reply_stopped', stopped),
+    '已停止回复 · 停在步骤 start_run (Hub) · 已完成：get_nodes (Hub) · 未成功：write_file, read_file',
+  );
+  assert.equal(
+    formatRemoteBotNotice('reply_progress', progress),
+    '正在处理 · 当前步骤：start_run (Hub) · 已完成：get_nodes (Hub) · 未成功：write_file',
+  );
+  // Only the steps that failed
+  assert.equal(
+    formatRemoteBotNotice('reply_stopped', 'reply stopped; failed: read_file'),
+    '已停止回复 · 未成功：read_file',
+  );
+  assert.equal(
+    formatRemoteBotNotice(
+      'reply_progress',
+      'reply in progress; failed: read_file',
+    ),
+    '正在处理 · 未成功：read_file',
+  );
+  setLanguage('en');
+  assert.equal(
+    formatRemoteBotNotice('reply_stopped', stopped),
+    'reply stopped · at step start_run (Hub) · completed: get_nodes (Hub) · failed: write_file, read_file',
+  );
+  assert.equal(
+    formatRemoteBotNotice('reply_progress', progress),
+    'reply in progress · step: start_run (Hub) · completed: get_nodes (Hub) · failed: write_file',
+  );
+  // Where nothing failed the notices read as they did
+  assert.equal(
+    formatRemoteBotNotice(
+      'reply_stopped',
+      'reply stopped at step "start_run (Hub)"; completed: get_nodes (Hub), write_file',
+    ),
+    'reply stopped · at step start_run (Hub) · completed: get_nodes (Hub), write_file',
+  );
+});
+
+test('formatRemoteBotNotice says in the language of the interface that the tools of the Hub or the commands of the bot were not available', (t) => {
+  t.after(() => setLanguage('en'));
+  // The host writes these two with the reason after a colon, so the text differs from one request to the next: the code decides
+  const notices = [
+    [
+      'hub_tools_unavailable',
+      "the Hub's tools are not available for this request: the Hub gave this bot no address for its tools",
+    ],
+    [
+      'commands_unavailable',
+      "no command of this bot was run: bubblewrap is not installed; none is run that the operating system does not hold to the member's own folders, in any approval mode",
+    ],
+  ] as const;
+  setLanguage('zh-CN');
+  for (const [code, raw] of notices) {
+    const shown = formatRemoteBotNotice(code, raw);
+    assert.notEqual(shown, raw, code);
+    assert.match(shown, /请联系 Hub 管理员/, code);
+    assert.ok(!/[a-z]{4,} [a-z]{4,}/.test(shown), code);
+  }
+  setLanguage('en');
+  for (const [code, raw] of notices)
+    assert.match(
+      formatRemoteBotNotice(code, raw),
+      /please contact your Hub administrator$/,
+      code,
+    );
+});
+
+test("formatRemoteBotNotice names the host's own steps in the language of the interface and leaves a tool's name as it is", (t) => {
+  t.after(() => setLanguage('en'));
+  setLanguage('zh-CN');
+  assert.equal(
+    formatRemoteBotNotice(
+      'reply_progress',
+      'reply in progress at step "running turn"',
+    ),
+    '正在处理 · 当前步骤：正在生成回答',
+  );
+  assert.match(
+    formatRemoteBotNotice(
+      'reply_stopped',
+      'reply stopped at step "preparing workspace"',
+    ),
+    /准备工作区/,
+  );
+  assert.match(
+    formatRemoteBotNotice(
+      'reply_progress',
+      'reply in progress at step "start_run (Hub)"',
+    ),
+    /start_run \(Hub\)/,
   );
 });
 
@@ -974,4 +1179,103 @@ test('C24a: shouldOpenInitialConnectionModal ignores disconnected or non-connect
     }),
     false,
   );
+});
+
+test('formatApprovalSummary says the fixed words of what the bot host asks in the language of the interface, and keeps the tool, the command, the names and the addresses exactly as they are', (t) => {
+  t.after(() => setLanguage('en'));
+  const asked: [string, string, string][] = [
+    [
+      'execute',
+      'run printf %s %JUMP_PW% > out.txt (save it)' +
+        secretsSentence(['JUMP_PW']),
+      '运行命令 printf %s %JUMP_PW% > out.txt (save it)；会带入已保存的密钥 JUMP_PW，每次都会询问',
+    ],
+    ['execute', 'run ls -la /tmp', '运行命令 ls -la /tmp'],
+    [
+      'mcp__own__send',
+      'send (own) {"text":"pw=%JUMP_PW%"}' +
+        secretsSentence(['JUMP_PW', 'OTHER_PW']),
+      'send (own) {"text":"pw=%JUMP_PW%"}；会带入已保存的密钥 JUMP_PW, OTHER_PW，每次都会询问',
+    ],
+    [
+      'execute',
+      'run ls' +
+        secretsSentence(Array.from({ length: 10 }, (_, i) => 'SECRET_' + i)),
+      '运行命令 ls；会带入已保存的密钥 SECRET_0, SECRET_1, SECRET_2, SECRET_3, SECRET_4, SECRET_5, SECRET_6, SECRET_7 及另外 2 个，每次都会询问',
+    ],
+    [
+      'terminal_connect',
+      hostKeySummary('ssh-ed25519', 'SHA256:abc', '192.0.2.10:22'),
+      '信任 192.0.2.10:22 的 ssh-ed25519 主机密钥 SHA256:abc',
+    ],
+    [
+      'terminal_connect',
+      hostKeySummary('', 'SHA256:abc', '192.0.2.10:22'),
+      '信任 192.0.2.10:22 的主机密钥 SHA256:abc',
+    ],
+    [
+      'terminal_send',
+      secretHostSummary(['DEVICE_PASS'], '192.0.2.20:23'),
+      '在 192.0.2.20:23 上使用已保存的密码 DEVICE_PASS；同意会保留，只对这个密码和这台设备有效',
+    ],
+    [
+      'terminal_send',
+      secretHostSummary(['A_PW', 'B_PW'], '192.0.2.20:23'),
+      '在 192.0.2.20:23 上使用已保存的密码 A_PW, B_PW；同意会保留，只对其中每个密码和这台设备有效',
+    ],
+    [
+      'mcp_connect',
+      mcpEntrySummary('docs', {
+        type: 'http',
+        url: 'https://192.0.2.30/mcp',
+        headers: { Authorization: 'Bearer ${secret:JUMP_PW}' },
+      }),
+      '连接 MCP 服务器 "docs"（来自 .mcp.json）：将连接 https://192.0.2.30/mcp [headers Authorization: Bearer ${secret:JUMP_PW}]；同意前不会连接；同意会保留，只对这一份完全相同的定义有效',
+    ],
+    [
+      'mcp_connect',
+      mcpEntrySummary('tools', { command: 'npx', args: ['-y', 'pkg@1'] }),
+      '连接 MCP 服务器 "tools"（来自 .mcp.json）：将运行 npx -y pkg@1；同意前不会连接；同意会保留，只对这一份完全相同的定义有效',
+    ],
+  ];
+  // In English it is what the host wrote, to the letter
+  setLanguage('en');
+  for (const [tool, summary] of asked)
+    assert.equal(formatApprovalSummary(tool, summary), summary);
+  setLanguage('zh-CN');
+  for (const [tool, summary, chinese] of asked)
+    assert.equal(formatApprovalSummary(tool, summary), chinese);
+  // What it does not know, an older host's words and a call with nothing of the host's in it, is shown as it came
+  for (const [tool, summary] of [
+    ['read_file', 'read_file {"path":"a.txt"}'],
+    ['terminal_connect', 'trust the key of the device'],
+    ['execute', 'execute something else'],
+    ['mcp_connect', 'connect the server'],
+  ] as const)
+    assert.equal(formatApprovalSummary(tool, summary), summary);
+  // The tool's name is not the interface's to change, and what the model wrote is not read as the host's words
+  const fake = secretHostSummary(['DEVICE_PASS'], '192.0.2.20:23');
+  assert.equal(
+    formatApprovalSummary('execute', 'run ' + fake),
+    '运行命令 ' + fake,
+  );
+  assert.equal(formatApprovalSummary('execute', fake), fake);
+});
+
+test("formatRemoteBotNotice says in the language of the interface that the tools of the Hub's components are not available for this request and that sending it again later may bring them back", (t) => {
+  t.after(() => setLanguage('en'));
+  const raw =
+    "the tools of the Hub's components are not available for this request; sending the request again later may bring them back";
+  setLanguage('zh-CN');
+  assert.equal(
+    formatRemoteBotNotice('hub_components_unavailable', raw),
+    '这次请求里机器人用不了 Hub 组件的工具；稍后重新发送请求，可能就能用上了',
+  );
+  // The code decides: another text of it is the same notice, and the English text without the code is not a known one
+  assert.equal(
+    formatRemoteBotNotice('hub_components_unavailable', 'something else'),
+    '这次请求里机器人用不了 Hub 组件的工具；稍后重新发送请求，可能就能用上了',
+  );
+  setLanguage('en');
+  assert.equal(formatRemoteBotNotice('hub_components_unavailable', 'x'), raw);
 });
