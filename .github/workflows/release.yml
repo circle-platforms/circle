@@ -76,7 +76,9 @@ jobs:
   build:
     # A draft pull request runs nothing
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
-    timeout-minutes: 25
+    # The Windows arm64 target, which also runs the check, takes 23 to 27 minutes since the suite passed 2,700 tests
+    # (issue 607): at 25 the job was ended in its smoke test with nothing failed.
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
