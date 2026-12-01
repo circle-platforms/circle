@@ -315,7 +315,7 @@ test('skill_run never reports success when the executable does not run its scrip
       } else {
         await writeFile(
           fakeExe,
-          `#!/bin/sh\nprintf '\\r\\n'\nprintf '%s\\n' '${secret}'\nexit ${exitCode}`,
+          `#!/bin/sh\nprintf '\\r\\n'\nprintf '%s\\n' '${secret}'\nexit ${exitCode < 0 && process.platform !== 'win32' ? 255 : exitCode}`,
           { mode: 0o755 },
         );
       }
@@ -377,7 +377,11 @@ test('skill_run never reports success when the executable does not run its scrip
       assert.ok(message.includes(fakeExe), message);
       assert.match(
         message,
-        exitCode < 0 ? /退出码: (?:-1|4294967295)/ : /退出码: 0/,
+        exitCode < 0
+          ? process.platform === 'win32'
+            ? /退出码: (?:-1|4294967295)/
+            : /退出码: 255/
+          : /退出码: 0/,
       );
       assert.equal(message.includes(secret), false, message);
       assert.ok(message.includes('%HUB_TOKEN%'), message);
