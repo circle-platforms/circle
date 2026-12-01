@@ -2936,7 +2936,7 @@ export class RuntimeController {
                 : ('failed' as const),
         elapsed: elapsed(job),
         ...(job.ended ? { endedAt: job.ended } : {}),
-        output: this.jobOutput(job, outputs),
+        output: this.jobOutput(job, outputs, owner),
         outputPath: job.virtualPath,
         stopRequested: this.stoppedJobs.has(`${job.sessionId}:${job.id}`),
         // A background subagent's job, by the session its record is: its stop and its
@@ -2957,8 +2957,9 @@ export class RuntimeController {
   }
   /** A job's tail, read again only when its file has grown. An ended job's never changes. */
   private jobOutput(
-    job: Pick<BackgroundJob, 'outputPath' | 'status'>,
+    job: Pick<BackgroundJob, 'outputPath' | 'status' | 'sessionId'>,
     outputs: Map<string, JobOutput>,
+    runtime: AgentRuntime,
   ): string {
     const known = this.jobOutputs.get(job.outputPath);
     if (known?.final) {
@@ -2967,7 +2968,10 @@ export class RuntimeController {
     }
     if (!existsSync(job.outputPath)) return '';
     const size = statSync(job.outputPath).size;
-    const text = known?.size === size ? known.text : outputTail(job.outputPath);
+    const text = runtime.jobs.redact(
+      known?.size === size ? known.text : outputTail(job.outputPath),
+      job.sessionId,
+    );
     outputs.set(job.outputPath, {
       size,
       text,

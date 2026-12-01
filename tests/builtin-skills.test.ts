@@ -130,7 +130,20 @@ test('a reference alias cannot bypass the credential rule for its requested name
     join(folder, 'references', 'usage.md'),
     'synthetic private value',
   );
-  symlinkSync('usage.md', join(folder, 'references', 'token.json'), 'file');
+  try {
+    symlinkSync('usage.md', join(folder, 'references', 'token.json'), 'file');
+  } catch (error) {
+    if (
+      process.platform === 'win32' &&
+      (error as NodeJS.ErrnoException).code === 'EPERM'
+    ) {
+      t.skip(
+        'creating a file symlink needs Windows Developer Mode or elevation',
+      );
+      return;
+    }
+    throw error;
+  }
   const catalog = discoverSkills(workspace, home, userHome);
   assert.throws(
     () => loadSkillBody('guide', catalog, 'token.json'),

@@ -33,6 +33,7 @@ import {
   resolveBudget,
 } from './request_budget.js';
 import { tokenLen } from './middleware/tool_result_prune.js';
+import { compactionPoint } from './middleware/context_notice.js';
 import { redact } from './redact.js';
 
 const POLICY = 'complete-history-v1';
@@ -334,13 +335,15 @@ export class CompactionEngine {
       frameRequest,
       this.options.contextWindow,
     );
-    if (!fixed.fits) {
-      if (!frame.minimalTail)
-        return this.compact(sessionId, model, outerSignal, hint, {
-          ...frame,
-          minimalTail: true,
-        });
-    }
+    const inputRoom = Math.max(
+      0,
+      (compactionPoint(fixed) - fixed.input) / fixed.factor - 64,
+    );
+    if ((!fixed.fits || inputRoom < 1) && !frame.minimalTail)
+      return this.compact(sessionId, model, outerSignal, hint, {
+        ...frame,
+        minimalTail: true,
+      });
 
     const startedAt = Date.now();
     const controller = new AbortController();
@@ -500,10 +503,6 @@ export class CompactionEngine {
     };
     let ceiling = Infinity;
     const baseOutput = Math.min(limits.output, limits.outputLimit ?? 4096);
-    const inputRoom = Math.max(
-      0,
-      (fixed.availableInput - fixed.input) / fixed.factor - 64,
-    );
     const goal = Math.floor(Math.min(8192, baseOutput / 2, inputRoom));
     const cache = new Map<string, CompactionNode | undefined>();
     const keyFor = (values: CompactionRange[]) =>
@@ -1013,7 +1012,8 @@ export class CompactionEngine {
         { ...frameRequest, messages: [summaryMessage, ...tail] },
         this.options.contextWindow,
       );
-      if (!next.fits) throw new BudgetExceeded(next);
+      if (!next.fits || next.input >= compactionPoint(next))
+        throw new BudgetExceeded(next);
       snapshot.covered = snapshot.sourceSize;
       emit('summarized');
       const state = this.store.contextState(sessionId);

@@ -16,6 +16,8 @@ import { ScriptedModel } from '../src/testing.js';
 import { defaultSettings } from '../src/settings.js';
 import { ModelCatalog, slimCatalog } from '../src/model_catalog.js';
 import { emptyUsage, type ChatModel, type Message } from '../src/types.js';
+import { requestBudget } from '../src/request_budget.js';
+import { compactionPoint } from '../src/middleware/context_notice.js';
 import { jsonEvent } from '../src/headless.js';
 import { compactionRow } from '../src/tui/status_rows.js';
 import { stripAnsi } from '../src/ink/string_width.js';
@@ -199,6 +201,122 @@ test('an output reservation can trigger compaction before 85 percent and native 
   assert.match(projected[0]!.content, /earlier work/);
   assert.ok(events.at(-1)!.tokens_after! < events[0]!.tokens_before!);
 });
+
+test('automatic compaction leaves the next request below its compaction point', async (t) => {
+  const root = scratch(t);
+  const store = new CheckpointStore(root);
+  cleanup(t, () => store.close());
+  const session = store.create(root, 'test');
+  const raw = Array.from({ length: 4 }, (_, index) => ({
+    id: `large-${index}`,
+    role: index % 2 ? ('assistant' as const) : ('user' as const),
+    content: 'x'.repeat(4100),
+  }));
+  store.append(session.id, raw);
+  const before = digest(store.messages(session.id));
+  const system = 's'.repeat(38000);
+  const events: CompactionEvent[] = [];
+  let summaries = 0;
+  const model: ChatModel = {
+    model: 'small-output-window',
+    contextWindow: 20000,
+    outputBudget: 100,
+    complete: async () => ({
+      message: {
+        id: `summary-${++summaries}`,
+        role: 'assistant',
+        content: 'compact summary',
+      },
+      usage: emptyUsage(),
+    }),
+  };
+  const manager = new ContextManager(store, join(root, 'data'), {
+    progress: (event) => events.push(event),
+  });
+  const signal = new AbortController().signal;
+  const projected = await manager.prepare(
+    session.id,
+    model,
+    system,
+    [],
+    signal,
+  );
+  const next = requestBudget(
+    model,
+    { system, tools: [], messages: projected },
+    20000,
+  );
+  assert.equal(next.fits, true);
+  await manager.prepare(session.id, model, system, [], signal);
+  assert.deepEqual(
+    {
+      aboveCompactionPoint: next.input >= compactionPoint(next),
+      operations: store.compactions.operations(session.id).length,
+    },
+    { aboveCompactionPoint: false, operations: 1 },
+  );
+  const done = events.find((event) => event.phase === 'done')!;
+  assert.ok(done.tokens_after! < done.tokens_before!);
+  assert.equal(
+    digest(
+      store
+        .messages(session.id)
+        .filter((message) => message.internal !== 'context_reminder'),
+    ),
+    before,
+  );
+});
+
+test('compaction that cannot get below its point fails without replacing the context', async (t) => {
+  const root = scratch(t);
+  const store = new CheckpointStore(root);
+  cleanup(t, () => store.close());
+  const session = store.create(root, 'test');
+  store.append(
+    session.id,
+    Array.from({ length: 4 }, (_, index) => ({
+      id: `fixed-${index}`,
+      role: index % 2 ? ('assistant' as const) : ('user' as const),
+      content: 'x'.repeat(4100),
+    })),
+  );
+  const before = digest(store.messages(session.id));
+  let summaries = 0;
+  const model: ChatModel = {
+    model: 'fixed-overhead-window',
+    contextWindow: 20000,
+    outputBudget: 100,
+    complete: async () => {
+      summaries++;
+      return {
+        message: { id: 'unexpected', role: 'assistant', content: 'summary' },
+        usage: emptyUsage(),
+      };
+    },
+  };
+  const manager = new ContextManager(store, join(root, 'data'));
+  await assert.rejects(
+    manager.prepare(
+      session.id,
+      model,
+      's'.repeat(43500),
+      [],
+      new AbortController().signal,
+    ),
+    /model context leaves no room for a usable summary/,
+  );
+  assert.equal(summaries, 0);
+  assert.equal(store.contextState(session.id).summary, undefined);
+  const operation = store.compactions.operations(session.id).at(-1)!;
+  assert.equal(operation.snapshot.status, 'failed');
+  assert.equal(operation.snapshot.recoverable, true);
+  assert.match(
+    operation.snapshot.error!,
+    /model context leaves no room for a usable summary/,
+  );
+  assert.equal(digest(store.messages(session.id)), before);
+});
+
 test('an oversized current prompt fails locally and a balanced historical tool-call round is never partially summarized', async (t) => {
   const root = scratch(t);
   const store = new CheckpointStore(root);

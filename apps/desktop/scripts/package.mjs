@@ -161,8 +161,14 @@ if (platform === 'darwin' && process.platform === 'darwin' && !channel.beta) {
   const archive = `${asset}.tar.gz`;
   execFileSync(
     'tar',
-    ['-czf', archive, '-C', outputRoot, relative(outputRoot, paths[0])],
-    { stdio: 'inherit' },
+    [
+      '-czf',
+      relative(outputRoot, archive),
+      '-C',
+      '.',
+      relative(outputRoot, paths[0]),
+    ],
+    { cwd: outputRoot, stdio: 'inherit' },
   );
   archives.push(archive);
 }

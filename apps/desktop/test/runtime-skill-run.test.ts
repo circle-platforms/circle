@@ -41,7 +41,7 @@ async function until(check: () => boolean, label: string): Promise<void> {
 
 test('RuntimeController runs pack tools/*.ts scripts with relative imports via workspaceTools.runtimeExecutable', async (t) => {
   const root = await realpath(
-    await mkdtemp(join(tmpdir(), 'circle-desktop-skill-run-')),
+    await mkdtemp(join(tmpdir(), 'circle-desktop-工作区 空格-')),
   );
   let controller: RuntimeController | undefined;
   t.after(async () => {

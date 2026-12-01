@@ -7,6 +7,7 @@ import type {
   CommandPtyRootExit,
 } from '../../../../src/command_process.js';
 import type { TerminalCommandLauncherOptions } from './command-terminal.ts';
+import { inheritedHeapOptions } from '../../../../src/node_options.js';
 import { loadWindowsJobApi, WindowsCommandJob } from './windows-command-job.ts';
 
 function deferred<T>() {
@@ -262,11 +263,12 @@ export function createWindowsTerminalCommandLauncher(
           resolve();
         });
       });
-      // Only the trusted supervisor starts before Job assignment. No Node preload.
+      // Only the trusted supervisor starts before Job assignment. No arbitrary Node preload.
       const supervisorEnv: NodeJS.ProcessEnv = {
         ...request.env,
         CIRCLE_COMMAND_CONTROL_TOKEN: token,
       };
+      const heap = inheritedHeapOptions(supervisorEnv, process.platform);
       for (const key of Object.keys(supervisorEnv))
         if (
           ['NODE_OPTIONS', 'NODE_PATH', 'ELECTRON_RUN_AS_NODE'].includes(
@@ -274,7 +276,7 @@ export function createWindowsTerminalCommandLauncher(
           )
         )
           delete supervisorEnv[key];
-      supervisorEnv.NODE_OPTIONS = '';
+      supervisorEnv.NODE_OPTIONS = heap?.value ?? '';
       supervisorEnv.NODE_PATH = '';
       terminal = await options.terminals.createManagedCommand({
         owner: request.origin.executionSessionId,
