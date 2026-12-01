@@ -675,7 +675,12 @@ export class Updater {
     if (found.kind === 'linux') {
       const asset = found.asset(version);
       const listed = String(
-        (await run('tar', ['-tzf', file], { encoding: 'utf8' })).stdout,
+        (
+          await run('tar', ['-tzf', asset], {
+            cwd: directory,
+            encoding: 'utf8',
+          })
+        ).stdout,
       );
       const names = listed
         .split('\n')
@@ -695,7 +700,7 @@ export class Updater {
       if (tops.size !== 1) throw Error(`${asset} must hold one folder`);
       const staged = join(directory, 'app');
       await mkdir(staged);
-      await run('tar', ['-xzf', file, '-C', staged]);
+      await run('tar', ['-xzf', asset, '-C', 'app'], { cwd: directory });
       const root = join(staged, [...tops][0]!);
       let marked = '';
       try {

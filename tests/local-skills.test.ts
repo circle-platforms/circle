@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import { entryOf } from './helpers.js';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
 import {
   createServer,
   type IncomingMessage,
@@ -1165,7 +1166,7 @@ console.log('stdin=' + stdin.trim());
   }
 });
 
-test('win32 scriptEnvironment preserves Windows system toolchain vars case-insensitively and strips NODE_OPTIONS and secrets', () => {
+test('win32 scriptEnvironment preserves Windows system toolchain vars case-insensitively and strips unsafe NODE_OPTIONS and secrets', () => {
   const nodeExe = 'C:\\Program Files (x86)\\Circle\\tools\\node\\bin\\node.exe';
   const nodeDir = 'C:\\Program Files (x86)\\Circle\\tools\\node\\bin';
   const winSource: NodeJS.ProcessEnv = {
@@ -1217,6 +1218,36 @@ test('win32 scriptEnvironment preserves Windows system toolchain vars case-insen
     alreadyFirst.Path,
     'c:\\program files (x86)\\circle\\tools\\node\\bin;C:\\Windows',
   );
+});
+
+test('scriptEnvironment passes only the inherited heap limit to a real Node child', () => {
+  const env = scriptEnvironment(process.execPath, {
+    PATH: process.env.PATH,
+    NODE_OPTIONS:
+      '--require=definitely-not-a-real-module --max-old-space-size 8192',
+  });
+  assert.equal(env.NODE_OPTIONS, '--max-old-space-size=8192');
+  const child = spawnSync(
+    process.execPath,
+    [
+      '-e',
+      `const v8 = require('node:v8'); console.log(JSON.stringify({ heap: v8.getHeapStatistics().heap_size_limit, options: process.env.NODE_OPTIONS }))`,
+    ],
+    { env, encoding: 'utf8' },
+  );
+  assert.equal(child.status, 0, child.stderr);
+  const observed = JSON.parse(child.stdout) as {
+    heap: number;
+    options: string;
+  };
+  assert.equal(observed.options, '--max-old-space-size=8192');
+  assert.ok(observed.heap >= 8192 * 1024 * 1024, String(observed.heap));
+  const win = scriptEnvironment(
+    'C:\\Program Files\\Circle\\node.exe',
+    { node_options: '--max-old-space-size=6144 --require=evil.js' },
+    'win32',
+  );
+  assert.equal(win.node_options, '--max-old-space-size=6144');
 });
 
 test('win32 quoteForShell and prepareScriptCommand handle spaces/parentheses safely and pass win32 command classification', async (t) => {

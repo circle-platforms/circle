@@ -39,6 +39,7 @@ import { assertNoCaseCollisions, isSafePackPath } from './pack_files.js';
 import { visibleLine } from './visible_text.js';
 import { sha256 } from './knowledge/canonical.js';
 import { stopProcessTree } from './process_group.js';
+import { inheritedHeapOptions } from './node_options.js';
 import type { ProcessConfinement } from './confinement.js';
 
 export { serverBaseUrl };
@@ -915,6 +916,8 @@ export function scriptEnvironment(
     env.HOME ??= '';
     env.TMPDIR ??= '/tmp';
   }
+  const heap = inheritedHeapOptions(sourceEnv, platform);
+  if (heap) env[heap.name] = heap.value;
   return env;
 }
 

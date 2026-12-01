@@ -14,8 +14,11 @@ import type {
   RuntimeUpdate,
 } from '../src/runtime-protocol.ts';
 import type { TerminalPort } from '../../../src/terminal/tools.ts';
+import { TerminalSessions } from '../../../src/terminal/sessions.ts';
+import type { TerminalTransport } from '../../../src/terminal/transport.ts';
 import type { TerminalRequest } from '../../../src/terminal/protocol.ts';
 import { ScriptedModel } from '../../../src/testing.ts';
+import type { AgentRuntime } from '../../../src/runtime.ts';
 import {
   defaultSettings,
   saveSettings,
@@ -380,4 +383,146 @@ test('without a host to answer, the card falls closed: the person rejects and no
     String(result?.content),
     /reject|refus|not run|did not|blocked/i,
   );
+});
+
+test('compaction preserves device terminals whether it succeeds or fails', async (t) => {
+  for (const outcome of ['succeeded', 'failed'] as const) {
+    const requests: Omit<TerminalRequest, 'id'>[] = [];
+    const writes: Buffer[] = [];
+    let closed = false;
+    let receive: ((bytes: Buffer) => void) | undefined;
+    const transport: TerminalTransport = {
+      onData: (handler) => {
+        receive = handler;
+      },
+      onEnd: () => {},
+      write: (bytes) => {
+        writes.push(Buffer.from(bytes));
+        receive?.(Buffer.from('ok\r\n'));
+      },
+      resize: () => {},
+      close: () => {
+        closed = true;
+      },
+    };
+    const sessions = new TerminalSessions({
+      connectors: {
+        ssh: async () => ({ transport }),
+        telnet: async () => {
+          throw Error('unexpected telnet connection');
+        },
+      },
+      profiles: () => [],
+      secret: () => '',
+      keyFile: (path) => path,
+      onChange: () => {},
+    });
+    t.after(() => sessions.close());
+    const port: TerminalPort = {
+      async request(sessionId, action, args, signal) {
+        signal.throwIfAborted();
+        requests.push({ sessionId, action, args: structuredClone(args) });
+        return sessions.request(sessionId, action, args, signal);
+      },
+    };
+    const f = await setup(
+      t,
+      [
+        {
+          message: assistant('', [
+            {
+              id: `open-${outcome}`,
+              name: 'terminal_connect',
+              args: { host: '192.0.2.1', user: 'synthetic' },
+            },
+          ]),
+        },
+        { message: assistant('connected') },
+        outcome === 'succeeded'
+          ? { message: assistant('compact summary') }
+          : {
+              message: {
+                id: `failed-summary-${outcome}`,
+                role: 'assistant',
+                content: 'partial summary',
+                completion: { reason: 'filter', provider_reason: 'refusal' },
+              },
+              usage: {
+                input_tokens: 13,
+                output_tokens: 3,
+                cache_read_tokens: 0,
+              },
+            },
+        {
+          message: assistant('', [
+            {
+              id: `list-${outcome}`,
+              name: 'terminal_sessions',
+              args: {},
+            },
+          ]),
+        },
+        {
+          message: assistant('', [
+            {
+              id: `send-${outcome}`,
+              name: 'terminal_send',
+              args: { session: 't1', text: 'printf ok', enter: true },
+            },
+          ]),
+        },
+        { message: assistant('terminal still works') },
+      ],
+      port,
+    );
+    await f.call('set-mode', { mode: 'auto' });
+    await f.call('prompt', { text: 'open the synthetic device' });
+    await until(() => f.model.requests.length === 2, 'device connected');
+    const active = (f.controller as unknown as { active: AgentRuntime }).active;
+    active.store.append(
+      active.session.id,
+      Array.from({ length: 8 }, (_, index) => ({
+        id: `terminal-compaction-${outcome}-${index}`,
+        role: index % 2 ? ('assistant' as const) : ('user' as const),
+        content: `synthetic terminal history ${index}`,
+      })),
+    );
+    await f.call('compact');
+    await until(
+      () =>
+        f.controller
+          .snapshot()
+          .sessions.find((row) => row.id === active.session.id)?.compaction
+          ?.status === outcome,
+      'summary settled',
+    );
+    assert.deepEqual(
+      sessions.views(active.session.id).map((session) => session.id),
+      ['t1'],
+    );
+    assert.equal(closed, false);
+
+    await f.call('prompt', { text: 'use the same device' });
+    await until(() => f.model.requests.length === 6, 'terminal reused');
+    const listed = f.model.requests[4]!.messages.find(
+      (message) => message.tool_call_id === `list-${outcome}`,
+    );
+    assert.match(String(listed?.content), /t1/);
+    const sent = f.model.requests[5]!.messages.find(
+      (message) => message.tool_call_id === `send-${outcome}`,
+    );
+    assert.match(String(sent?.content), /ok/);
+    assert.equal(
+      requests.filter((request) => request.action === 'connect').length,
+      1,
+    );
+    assert.equal(
+      requests.filter(
+        (request) => request.action === 'send' && request.args.session === 't1',
+      ).length,
+      1,
+    );
+    assert.equal(Buffer.concat(writes).toString(), 'printf ok\r');
+    assert.equal(closed, false);
+  }
 });

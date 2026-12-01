@@ -1,17 +1,25 @@
-import { join } from 'node:path';
+import { watch } from 'node:fs';
+import { lstat } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import stripAnsi from 'strip-ansi';
 import {
   commandAnswer,
   jobLine,
+  outputTail,
+  type Job,
   type JobOwner,
   type JobRegistry,
 } from './jobs.js';
 import type { ProcessConfinement } from './confinement.js';
 import {
+  LocalSkillsError,
   prepareRun,
   prepareScriptCommand,
   runTool,
+  type PreparedScriptCommand,
   type RunToolOptions,
 } from './local_skills.js';
+import { redactSecrets } from './secrets.js';
 
 export interface ScriptRunOptions {
   jobs?: JobRegistry;
@@ -22,6 +30,63 @@ export interface ScriptRunOptions {
   background?: boolean;
   /** Where the bot of a member runs; the job registry's own is used when it is not given. */
   confinement?: ProcessConfinement;
+}
+
+function unstartedError(
+  script: PreparedScriptCommand,
+  output: string,
+  exitCode: number | null | undefined,
+  secrets: Record<string, string>,
+): LocalSkillsError {
+  const detail = redactSecrets(stripAnsi(output), secrets).trim().slice(0, 240);
+  return new LocalSkillsError(
+    `脚本没有启动：Node 运行时未执行脚本入口（Node: ${script.nodeExecutable}，退出码: ${exitCode ?? 'none'}）` +
+      (detail ? `：${detail}` : ''),
+    '确认 Circle 自带的 node 可执行文件正常后再试',
+  );
+}
+
+async function requireBackgroundStart(
+  script: PreparedScriptCommand,
+  jobs: JobRegistry,
+  job: Job,
+  signal: AbortSignal,
+  timeout: number,
+  secrets: Record<string, string>,
+): Promise<void> {
+  let watcher: ReturnType<typeof watch> | undefined;
+  const consumed = new Promise<'consumed'>((resolve) => {
+    const check = () => {
+      void lstat(script.specPath)
+        .catch(() => null)
+        .then((info) => {
+          if (info === null) resolve('consumed');
+        });
+    };
+    watcher = watch(dirname(script.specPath), check);
+    watcher.on('error', check);
+    check();
+  });
+  try {
+    const outcome = await Promise.race([
+      consumed,
+      jobs.wait([job.id], timeout, signal),
+    ]);
+    if (outcome === 'consumed') return;
+    const current = outcome[0]!;
+    if ((await lstat(script.specPath).catch(() => null)) === null) return;
+    if (current.status === 'running')
+      await jobs.stop(job.id, 'script entry was not started');
+    throw unstartedError(
+      script,
+      outputTail(current.outputPath, 4096, 40),
+      current.exitCode,
+      secrets,
+    );
+  } finally {
+    watcher?.close();
+    await script.cleanup();
+  }
 }
 
 export async function runScript(
@@ -52,6 +117,14 @@ export async function runScript(
           signal,
           prepared.env,
         );
+        await requireBackgroundStart(
+          script,
+          jobs,
+          job,
+          signal,
+          timeout || 120,
+          run.secrets ?? {},
+        );
         return `In background: ${jobLine(job)}. A notice will arrive when it ends; do not poll or sleep.`;
       }
       const result = await jobs.execute(
@@ -62,7 +135,31 @@ export async function runScript(
         undefined,
         prepared.env,
       );
-      if (result.job) return result.output;
+      if (result.job) {
+        await requireBackgroundStart(
+          script,
+          jobs,
+          result.job,
+          signal,
+          timeout || 120,
+          run.secrets ?? {},
+        );
+        return result.output;
+      }
+      const unstarted =
+        (await lstat(script.specPath).catch(() => null)) !== null;
+      await script.cleanup();
+      const naturalExit =
+        !result.execution ||
+        (result.execution.status !== 'stopped' &&
+          result.execution.reason !== 'timeout');
+      if (unstarted && naturalExit)
+        throw unstartedError(
+          script,
+          result.output,
+          result.exit_code,
+          run.secrets ?? {},
+        );
       return commandAnswer(result.output, result.exit_code);
     } catch (error) {
       await script.cleanup();

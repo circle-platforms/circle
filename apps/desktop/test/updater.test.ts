@@ -842,7 +842,17 @@ function linuxArchive(
   );
   writeFileSync(join(folder, 'chrome-sandbox'), '');
   const archive = join(root, `circle-desktop-${version}-linux-x64.tar.gz`);
-  execFileSync('tar', ['-czf', archive, '-C', packed, 'Circle-linux-x64']);
+  execFileSync(
+    'tar',
+    [
+      '-czf',
+      `circle-desktop-${version}-linux-x64.tar.gz`,
+      '-C',
+      `packed-${versionFile}`,
+      'Circle-linux-x64',
+    ],
+    { cwd: root },
+  );
   return readFileSync(archive);
 }
 

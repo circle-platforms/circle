@@ -27,7 +27,7 @@
     "format:check": "prettier --check src test scripts package.json tsconfig.json",
     "typecheck": "tsc --noEmit",
     "test:interface": "node test/interface.mjs",
-    "test:launch": "node test/launch-smoke.mjs",
+    "test:launch": "node test/launch-smoke.mjs && node --import tsx test/packaged-skill-run.mjs",
     "test:instance": "node test/instance-native.mjs",
     "test:window-crash": "node test/window-crash-native.mjs",
     "test:update": "node test/update.mjs",

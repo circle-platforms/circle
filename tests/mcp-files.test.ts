@@ -3,7 +3,7 @@ import { test, type TestContext } from 'node:test';
 import { execFileSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { linkSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs';
-import { isAbsolute, join, relative, sep } from 'node:path';
+import { isAbsolute, join, relative, sep, toNamespacedPath } from 'node:path';
 import {
   FILE_PARAMETER_NOTE,
   MAX_FILE_BYTES,
@@ -279,6 +279,29 @@ test("the model gives a path, the server gets the file's bytes, and the card, th
     assert.ok(!seen.includes(bytes.toString('base64')));
     assert.ok(!seen.includes(later.toString('base64')));
   }
+});
+
+test('on Windows a namespaced absolute path sends the real file bytes', async (t) => {
+  if (process.platform !== 'win32') {
+    t.skip('Windows-only namespaced path');
+    return;
+  }
+  const { workspace, stub, replies, runtime, result } = await setup(t);
+  const path = join(workspace, 'data', 'unc-report.bin');
+  const bytes = Buffer.from([0, 1, 255, 10, 13, 65]);
+  writeFileSync(path, bytes);
+  replies.push(
+    reply('', [upload('unc', { file: toNamespacedPath(path) })]),
+    reply('done'),
+  );
+  await runtime.harness.run('upload the namespaced file');
+  const calls = stub.calls();
+  assert.equal(calls.length, 1);
+  assert.deepEqual(
+    Buffer.from(calls[0]!.message!.params!.arguments.file, 'base64'),
+    bytes,
+  );
+  assert.equal(result('unc').status, 'success');
 });
 
 test('a path that is not a readable regular file under read_file rules is an error for the model, and the server is not called', async (t) => {

@@ -59,7 +59,7 @@ import { LiveRuntime } from '../../workbench/src/model/live.ts';
 import type { DesktopBridge } from '../src/contracts.ts';
 import { createServer } from 'node:http';
 import { ModelCatalog } from '../../../src/model_catalog.ts';
-import { loadSecrets } from '../../../src/secrets.ts';
+import { loadSecrets, saveSecret } from '../../../src/secrets.ts';
 import { CheckpointStore } from '../../../src/checkpoint_store.ts';
 import type { Socket } from 'node:net';
 import type {
@@ -504,6 +504,54 @@ test('a typed manual compaction failure remains visible on its source session wi
   assert.equal(f.model.requests.length, 1);
   assert.equal(
     active.store.compactions.attempts(active.compaction!.operationId).length,
+    1,
+  );
+});
+
+test('an automatic compaction failure keeps its typed reason on the source session', async (t) => {
+  const f = await setup(t, [
+    {
+      message: {
+        id: 'failed-auto-summary',
+        role: 'assistant',
+        content: 'partial summary',
+        completion: { reason: 'filter', provider_reason: 'refusal' },
+      },
+      usage: { input_tokens: 13, output_tokens: 3, cache_read_tokens: 0 },
+    },
+  ]);
+  const model = f.model as ChatModel;
+  model.contextWindow = 30000;
+  model.outputBudget = 100;
+  const active = (f.controller as unknown as { active: AgentRuntime }).active;
+  active.store.append(
+    active.session.id,
+    Array.from({ length: 8 }, (_, index) => ({
+      id: `auto-compact-history-${index}`,
+      role: index % 2 ? ('assistant' as const) : ('user' as const),
+      content: 'x'.repeat(4100),
+    })),
+  );
+  await f.call('prompt', { text: 'continue' });
+  await wait(
+    () =>
+      f.updates.some(
+        (row) =>
+          row.event?.kind === 'compaction' &&
+          row.event.payload.phase === 'error',
+      ),
+    'automatic compaction failure event',
+  );
+  const snapshot = f.controller.snapshot();
+  const source = snapshot.sessions.find(
+    (row) => row.id === snapshot.activeSessionId,
+  )!;
+  assert.equal(source.compaction?.status, 'failed');
+  assert.equal(source.compaction?.recoverable, true);
+  assert.match(source.compaction?.error ?? '', /model response was filtered/);
+  assert.equal(f.model.requests.length, 1);
+  assert.equal(
+    active.store.compactions.attempts(source.compaction!.operationId).length,
     1,
   );
 });
@@ -8382,6 +8430,35 @@ test("closing the desktop's question about a project's .mcp.json decides nothing
     runtime.mcp.status.find((row) => row.name === 'shared')?.approval,
     'pending',
   );
+});
+
+test('background job output is redacted in desktop snapshots and model requests', async (t) => {
+  const secret = 'desktop-job-secret-value-575';
+  const f = await setup(t, [
+    {
+      message: assistant('', [
+        {
+          id: 'secret-job',
+          name: 'execute',
+          args: { command: 'echo %HUB_TOKEN%', background: true },
+        },
+      ]),
+    },
+    { message: assistant('done') },
+  ]);
+  saveSecret(f.home, 'HUB_TOKEN', secret);
+  await f.call('set-mode', { mode: 'auto' });
+  await f.call('prompt', {
+    text: 'print the synthetic token in a background job',
+  });
+  await wait(
+    () => f.controller.snapshot().jobs.some((job) => job.state === 'completed'),
+    'the secret-printing job completes',
+  );
+  const job = f.controller.snapshot().jobs[0]!;
+  assert.match(job.output, /%HUB_TOKEN%/);
+  assert.equal(job.output.includes(secret), false);
+  assert.equal(JSON.stringify(f.model.requests).includes(secret), false);
 });
 
 test('switching API paths keeps former session models out of the desktop picker', async (t) => {
