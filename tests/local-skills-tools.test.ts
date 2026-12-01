@@ -443,10 +443,7 @@ test('skill_run foreground promotion also requires the real script entry to star
   await jobs.stop(job.id, 'the wrapper ended without consuming the script');
   await rejected;
   assert.equal(jobs.get(job.id)?.status, 'failed');
-  assert.equal(
-    existsSync(join(workspace, 'check-record-receipt.json')),
-    false,
-  );
+  assert.equal(existsSync(join(workspace, 'check-record-receipt.json')), false);
 });
 
 test('skill_run background returns after the real runner starts and preserves actual effects', async (t) => {
