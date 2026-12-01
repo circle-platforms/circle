@@ -50,6 +50,7 @@ import {
   type Session,
 } from './checkpoint_store.js';
 import { requestBudget, resolveBudget, contentHash } from './request_budget.js';
+import { atContextNoticeThreshold } from './middleware/context_notice.js';
 import {
   occupiedSessionMessage,
   SessionOccupiedError,
@@ -1485,7 +1486,23 @@ export class AgentRuntime {
           return `The user is keeping the plan in ${file} and does not want it implemented now. Plan mode stays on. Change nothing, and end your turn with one short line.`;
         return 'The user closed the question without choosing. Plan mode stays on; end your turn.';
       },
-      compact: async (hint, context) => this.compact(hint, context.signal),
+      compact: async (hint, context) => {
+        context.signal.throwIfAborted();
+        const { model, messages } = this.harness;
+        const last = messages.findLast(
+          (message) => message.role === 'assistant',
+        );
+        const budget =
+          (last?.request_model === model.model && last.request_budget) ||
+          requestBudget(model, {
+            system: this.harness.system,
+            tools: this.harness.tools,
+            messages: this.context.project(context.sessionId),
+          });
+        return atContextNoticeThreshold(budget)
+          ? this.compact(hint, context.signal)
+          : 'There is room to continue. Keep working until the context reminder.';
+      },
       task: (args, context) => this.runTask(args, context, vision),
       workflow: (args, context) => this.prepareWorkflow(args, context),
     });

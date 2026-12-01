@@ -162,7 +162,7 @@ const toolTurn = [
   completed({
     input_tokens: 30,
     output_tokens: 7,
-    input_tokens_details: { cached_tokens: 12 },
+    input_tokens_details: { cached_tokens: 12, cache_write_tokens: 8 },
   }),
 ];
 
@@ -250,6 +250,7 @@ test('a Responses connection sends the conversation statelessly and reads reason
     input_tokens: 30,
     output_tokens: 7,
     cache_read_tokens: 12,
+    cache_write_tokens: 8,
   });
 });
 
