@@ -20,6 +20,15 @@ export function compactionPoint(budget: {
   return Math.min(budget.window * AUTO_COMPACT_SHARE, budget.availableInput);
 }
 
+/** The earliest input at which the model may request a summary. */
+export function atContextNoticeThreshold(budget: {
+  input: number;
+  window: number;
+  availableInput: number;
+}): boolean {
+  return budget.input >= compactionPoint(budget) * CONTEXT_NOTICE_SHARE;
+}
+
 /**
  * Once per context: when a request has come most of the way to the point where Circle
  * summarizes the earlier conversation, the model hears how much it uses and where that point
@@ -37,7 +46,7 @@ export function contextReminder(
   const point = compactionPoint(budget);
   if (
     !(point > 0) ||
-    budget.input < point * CONTEXT_NOTICE_SHARE ||
+    !atContextNoticeThreshold(budget) ||
     budget.input >= point
   )
     return undefined;

@@ -9,8 +9,10 @@ import {
   contextReminder,
 } from '../src/middleware/context_notice.js';
 import { requestBudget } from '../src/request_budget.js';
+import { AgentRuntime } from '../src/runtime.js';
+import { defaultSettings } from '../src/settings.js';
 import { ScriptedModel } from '../src/testing.js';
-import type { Message } from '../src/types.js';
+import type { Message, ModelRequest } from '../src/types.js';
 import { cleanup, scratch } from './helpers.js';
 
 test('the context notice comes between 80% and 100% of the compaction point, the sooner of 85% of the window and the room left beside the answer', () => {
@@ -246,3 +248,78 @@ test("an extension's model wrapper measures a request as the model does: its inp
   base.inputLimit = 16000;
   assert.equal(requestBudget(wrapper, frame).fits, false);
 });
+
+for (const near of [false, true]) {
+  test(`the model's compaction tool ${near ? 'installs a summary near the limit' : 'keeps the previous input below the reminder threshold'}`, async (t) => {
+    const root = scratch(t);
+    const reply = (id: string) => ({
+      message: { id, role: 'assistant' as const, content: id },
+    });
+    const model: ScriptedModel = Object.assign(
+      new ScriptedModel([
+        async (request: ModelRequest) => ({
+          message: {
+            id: 'request-compaction',
+            role: 'assistant',
+            content: '',
+            tool_calls: [
+              { id: 'compact-call', name: 'compact_conversation', args: {} },
+            ],
+            // The gateway records the budget of the frame it sent; custom models can omit it.
+            ...(near ? {} : { request_budget: requestBudget(model, request) }),
+          },
+          usage: {
+            input_tokens: near ? 60000 : 2000,
+            output_tokens: 3,
+            cache_read_tokens: 0,
+          },
+        }),
+        ...(near ? [reply('summary')] : []),
+        reply('continued'),
+      ]),
+      {
+        estimateInput: (request: {
+          tools: readonly unknown[];
+          messages: Message[];
+        }) =>
+          near &&
+          request.tools.length &&
+          !request.messages.some((m) => m.internal === 'summary')
+            ? 60000
+            : 2000,
+      },
+    );
+    const runtime = new AgentRuntime({
+      workspace: root,
+      home: root,
+      userHome: root,
+      settings: defaultSettings(),
+      model,
+      headless: true,
+      localContext: false,
+      bundledExtensions: false,
+    });
+    cleanup(t, () => runtime.close());
+    runtime.store.append(
+      runtime.session.id,
+      Array.from({ length: 12 }, (_, i) => ({
+        id: 'old-' + i,
+        role: i % 2 ? 'assistant' : 'user',
+        content: 'older message ' + i,
+      })),
+    );
+    await runtime.harness.run('continue');
+    assert.equal(model.requests.length, near ? 3 : 2);
+    assert.equal(runtime.compactionHistory().length, Number(near));
+    const next = model.requests.at(-1)!.messages;
+    if (near) assert.equal(next[0]?.internal, 'summary');
+    else
+      assert.deepEqual(
+        next.slice(0, model.requests[0]!.messages.length),
+        model.requests[0]!.messages,
+      );
+    assert.ok(
+      next.some((m) => m.role === 'tool' && m.tool_call_id === 'compact-call'),
+    );
+  });
+}

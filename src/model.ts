@@ -1404,6 +1404,14 @@ export class GatewayModel implements ChatModel {
                 Number.isFinite(final.usage.output_tokens);
               usage.input_tokens = final.usage.input_tokens || 0;
               usage.output_tokens = final.usage.output_tokens || 0;
+              const written =
+                final.usage.input_tokens_details?.cache_write_tokens;
+              if (
+                typeof written === 'number' &&
+                Number.isSafeInteger(written) &&
+                written >= 0
+              )
+                usage.cache_write_tokens = written;
               const cached = final.usage.input_tokens_details?.cached_tokens;
               if (typeof cached === 'number') {
                 cacheReported = true;

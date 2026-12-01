@@ -1,1 +1,1 @@
-Summarize the conversation so far to free context, at a good stopping point. `hint`: what the summary must keep.
+Summarize after the context reminder. `hint`: what to keep.
