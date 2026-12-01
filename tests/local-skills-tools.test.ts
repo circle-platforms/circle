@@ -315,7 +315,7 @@ test('skill_run never reports success when the executable does not run its scrip
       } else {
         await writeFile(
           fakeExe,
-          `#!/bin/sh\nprintf '\\r\\n'\nprintf '%s\\n' '${secret}'\nexit ${exitCode < 0 && process.platform !== 'win32' ? 255 : exitCode}`,
+          `#!/bin/sh\nprintf '\\r\\n'\nprintf '%s\\n' '${secret}'\nexit ${exitCode < 0 ? 255 : exitCode}`,
           { mode: 0o755 },
         );
       }
