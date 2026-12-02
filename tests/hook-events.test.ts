@@ -12,7 +12,7 @@ import { AgentRuntime } from '../src/runtime.js';
 import { defaultSettings, trustFolder } from '../src/settings.js';
 import { ScriptedModel } from '../src/testing.js';
 import type { Message, ModelResponse } from '../src/types.js';
-import { cleanup, scratch, until } from './helpers.js';
+import { cleanup, scratch, summaryOf, until } from './helpers.js';
 
 // The hook events about a conversation rather than a tool call, as the runtime runs them
 const reply = (
@@ -184,7 +184,7 @@ test("SessionStart's words open the conversation before the first prompt, not in
     `if (input.hook_event_name === 'PreCompact') return 'Keep the list of changed files.';
 if (input.hook_event_name === 'PostCompact') return undefined;
 return { hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: 'Branch: main (' + input.source + ')' } };`,
-    [reply('hello back'), reply('the summary')],
+    [reply('hello back'), reply(summaryOf('the summary'))],
   );
   await runtime.harness.run('hello');
   const request = model.requests[0]!;
@@ -219,7 +219,7 @@ return { hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext:
     ['PostCompact', 'auto'],
     ['SessionStart', 'compact'],
   ]);
-  assert.equal(seen()[2]!.compact_summary, 'the summary');
+  assert.equal(seen()[2]!.compact_summary, summaryOf('the summary'));
   assert.ok(
     runtime.harness.messages.some((message) =>
       /Branch: main \(compact\)/.test(text(message)),
@@ -232,7 +232,7 @@ test('a PreCompact block keeps the conversation as it is', async (t) => {
     t,
     { PreCompact: 'manual' },
     `process.stderr.write('not now'); process.exit(2);`,
-    [reply('unused')],
+    [reply(summaryOf('unused'))],
   );
   for (let index = 0; index < 8; index++)
     runtime.store.append(runtime.session.id, [

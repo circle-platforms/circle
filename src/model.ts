@@ -77,6 +77,7 @@ import {
   resolveBudget,
   keepInputReceipt,
   receiptFactor,
+  wholeInput,
   type InputReceipt,
   type RequestFrame,
 } from './request_budget.js';
@@ -526,8 +527,8 @@ export class GatewayModel implements ChatModel {
   estimateFactorFor(estimate: number): number | undefined {
     return receiptFactor(this.inputReceipts, estimate);
   }
-  noteInputReceipt(estimate: number, input: number): void {
-    keepInputReceipt(this.inputReceipts, estimate, input);
+  noteInputReceipt(estimate: number, input: number, whole = true): void {
+    keepInputReceipt(this.inputReceipts, estimate, input, whole);
   }
   estimateInput(request: RequestFrame): number {
     const full = {
@@ -589,10 +590,15 @@ export class GatewayModel implements ChatModel {
       phase: 'start' | 'usage' | 'end',
       usage?: import('./types.js').Usage,
       finish?: ModelCompletion,
+      cacheReported = true,
     ) => {
       // Once a request, from its final receipt: a stream's earlier counts are partial.
       if (phase === 'end' && usage)
-        this.noteInputReceipt(estimate, usage.input_tokens);
+        this.noteInputReceipt(
+          estimate,
+          wholeInput(usage, false),
+          cacheReported,
+        );
       request.observeAttempt?.({
         id,
         phase,
@@ -1104,6 +1110,7 @@ export class GatewayModel implements ChatModel {
       'end',
       usageReported ? response.usage : undefined,
       response.message.completion,
+      response.message.cache_reported !== false,
     );
     if (!finish && !guardedStop)
       throw new MissingFinish(
@@ -1279,7 +1286,9 @@ export class GatewayModel implements ChatModel {
    */
   private affinityHeaders(request: ModelRequest): Record<string, string> {
     const key = request.cacheKey;
-    if (!key) return {};
+    // A header takes visible ASCII only, and the endpoint a request id of 512 characters at
+    // most: a conversation named otherwise is still named in the body, as before.
+    if (!key || !HEADER_VALUE.test(key)) return {};
     const kept = this.turnRouting.get(key);
     return {
       session_id: key,
@@ -1540,6 +1549,7 @@ export class GatewayModel implements ChatModel {
       'end',
       usageReported ? response.usage : undefined,
       response.message.completion,
+      response.message.cache_reported !== false,
     );
     if (!finish && !guardedStop)
       throw new MissingFinish(
@@ -2026,6 +2036,7 @@ export class GatewayModel implements ChatModel {
       'end',
       response.usageReported === false ? undefined : response.usage,
       response.message.completion,
+      response.message.cache_reported !== false,
     );
     if (missingFinish && !guardedStop)
       throw new MissingFinish(
@@ -2045,6 +2056,8 @@ export class GatewayModel implements ChatModel {
 const TURN_STATE_HEADER = 'x-codex-turn-state';
 /** How many conversations' tokens a connection keeps. */
 const TURN_ROUTING_KEPT = 64;
+/** What a conversation's name has to be for the headers that route by it to carry it. */
+const HEADER_VALUE = /^[\x21-\x7e]{1,512}$/;
 /** The namespace a ChatGPT plan request groups Circle's function tools in. */
 const PLAN_TOOL_NAMESPACE = 'circle';
 /**

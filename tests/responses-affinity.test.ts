@@ -236,3 +236,49 @@ test('the steps of one turn of a conversation bring the token back, and the next
   assert.equal(steps[1]!.turnState, steps[0]!.given, "the turn's own token");
   assert.equal(steps[2]!.turnState, undefined, 'a new turn brings none');
 });
+
+test('a conversation whose name no header can carry is still named in the body, and its request is sent', async (t) => {
+  const f = await endpoint(t);
+  // Not ASCII, a line break, and longer than the endpoint takes a request id.
+  const names = ['会话-1', 'circle\none', 'c'.repeat(513)];
+  for (const cacheKey of names)
+    await f.model.complete(request({ cacheKey, turn: 'turn-1' }));
+  await f.model.complete(
+    request({ cacheKey: 'c'.repeat(512), turn: 'turn-1' }),
+  );
+  assert.deepEqual(
+    f.seen.map(({ session, requestId, turnState, cacheKey }) => ({
+      session,
+      requestId,
+      turnState,
+      cacheKey,
+    })),
+    [
+      ...names.map((cacheKey) => ({
+        session: undefined,
+        requestId: undefined,
+        turnState: undefined,
+        cacheKey,
+      })),
+      {
+        session: 'c'.repeat(512),
+        requestId: 'c'.repeat(512),
+        turnState: undefined,
+        cacheKey: 'c'.repeat(512),
+      },
+    ],
+  );
+});
+
+test('a connection keeps the tokens of its 64 newest conversations', async (t) => {
+  const f = await endpoint(t);
+  const send = (cacheKey: string) =>
+    f.model.complete(request({ cacheKey, turn: 'turn-1' }));
+  for (let i = 0; i < 65; i++) await send('circle-' + i);
+  await send('circle-64'); // the newest kept its token
+  await send('circle-0'); // the oldest of 65 lost its own, and starts anew
+  assert.deepEqual(
+    f.seen.slice(65).map((item) => item.turnState),
+    ['token-65', undefined],
+  );
+});

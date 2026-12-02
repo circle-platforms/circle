@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import type { ChatModel, Message, ModelRequest } from './types.js';
+import type { ChatModel, Message, ModelRequest, Usage } from './types.js';
 import { tokenLen } from './middleware/tool_result_prune.js';
 import { ModelCompletionFailure } from './model_completion.js';
 
@@ -44,24 +44,45 @@ const RECEIPT_HEADROOM = 1.1;
 export interface InputReceipt {
   estimate: number;
   ratio: number;
+  /** False for a count that may leave out what the endpoint read from its cache. */
+  whole: boolean;
 }
-/** Keep a believable receipt, newest last. */
+/**
+ * Whether a usage counts what the endpoint read from its cache beside its input, not in it.
+ * Chat Completions and Responses count it in; a relay that passes a Messages count through
+ * unchanged counts it beside, and shows that by reading more from cache than its input holds.
+ */
+export const cacheBesideInput = (usage: Usage): boolean =>
+  usage.cache_read_tokens > usage.input_tokens;
+/** The whole request as a usage counts it, on a connection that counts its cache `beside` or in. */
+export const wholeInput = (usage: Usage, beside: boolean): number =>
+  beside || cacheBesideInput(usage)
+    ? usage.input_tokens +
+      usage.cache_read_tokens +
+      (usage.cache_write_tokens ?? 0)
+    : usage.input_tokens;
+/**
+ * Keep a believable receipt, newest last. A receipt of an endpoint that did not say what it
+ * read from its cache is not `whole`: it may have counted only what it did not read there.
+ */
 export function keepInputReceipt(
   receipts: InputReceipt[],
   estimate: number,
   input: number,
+  whole = true,
 ): void {
   if (!(estimate > 0) || !(input > 0)) return;
   const ratio = input / estimate;
   if (!Number.isFinite(ratio) || ratio < LEAST_BELIEVED_RECEIPT) return;
-  receipts.push({ estimate, ratio });
+  receipts.push({ estimate, ratio, whole });
   if (receipts.length > RECEIPTS_KEPT) receipts.shift();
 }
 /**
  * The factor the receipts give a request of this estimate: the largest ratio among requests
  * at least a quarter its size, since an endpoint's fixed overhead dominates the ratio of a
  * small request (a title, a subagent's first step) and says little about a long conversation.
- * With no request of that size, every receipt counts.
+ * With no request of that size, every receipt counts. A receipt that is not whole can raise
+ * the factor and cannot bring it under the unmeasured one.
  */
 export function receiptFactor(
   receipts: readonly InputReceipt[],
@@ -70,7 +91,10 @@ export function receiptFactor(
   if (!receipts.length) return undefined;
   const comparable = receipts.filter((item) => item.estimate * 4 >= estimate);
   const pool = comparable.length ? comparable : receipts;
-  return Math.max(...pool.map((item) => item.ratio)) * RECEIPT_HEADROOM;
+  const factor = Math.max(...pool.map((item) => item.ratio)) * RECEIPT_HEADROOM;
+  return pool.some((item) => !item.whole)
+    ? Math.max(factor, UNMEASURED_ESTIMATE_FACTOR)
+    : factor;
 }
 /**
  * A connection that has measured nothing yet (a reopened session, a restart) learns from the
@@ -85,38 +109,69 @@ export function recallInputReceipts(
   if (!model.noteInputReceipt || model.inputEstimateFactor !== undefined)
     return;
   const identity = resolveBudget(model, windowOverride).identity;
-  const found: { input: number; estimate: number }[] = [];
+  const beside = countsCacheBeside(messages, model.model, identity);
+  const found: StoredReceipt[] = [];
   for (let i = messages.length - 1; i >= 0 && found.length < 8; i--) {
-    const receipt = storedReceipt(messages[i]!, model.model, identity);
+    const receipt = storedReceipt(messages[i]!, model.model, identity, beside);
     if (receipt) found.push(receipt);
   }
-  for (const { estimate, input } of found.reverse())
-    model.noteInputReceipt(estimate, input);
+  for (const { estimate, input, whole } of found.reverse())
+    model.noteInputReceipt(estimate, input, whole);
 }
+interface StoredReceipt {
+  input: number;
+  estimate: number;
+  whole: boolean;
+}
+/** Whether a stored answer is one this connection gave to a request Circle estimated. */
+const fromConnection = (
+  message: Message,
+  model: string,
+  identity: string,
+): boolean =>
+  message.role === 'assistant' &&
+  !message.interrupted &&
+  message.request_model === model &&
+  message.request_budget?.identity === identity;
+/** Whether any answer of this connection shows it counting its cache beside its input. */
+const countsCacheBeside = (
+  messages: readonly Message[],
+  model: string,
+  identity: string,
+): boolean =>
+  messages.some(
+    (message) =>
+      message.usage !== undefined &&
+      fromConnection(message, model, identity) &&
+      cacheBesideInput(message.usage),
+  );
 /** What this connection's endpoint counted for the request a stored answer was given to. */
 function storedReceipt(
   message: Message,
   model: string,
   identity: string,
-): { input: number; estimate: number } | undefined {
-  const input = message.usage?.input_tokens;
+  beside: boolean,
+): StoredReceipt | undefined {
   const estimate = message.request_budget?.estimate;
-  return message.role === 'assistant' &&
-    !message.interrupted &&
-    message.request_model === model &&
-    message.request_budget?.identity === identity &&
-    input !== undefined &&
-    estimate !== undefined &&
-    estimate > 0 &&
-    input >= estimate * LEAST_BELIEVED_RECEIPT
-    ? { input, estimate }
+  if (
+    !message.usage ||
+    estimate === undefined ||
+    !(estimate > 0) ||
+    !fromConnection(message, model, identity)
+  )
+    return undefined;
+  const input = wholeInput(message.usage, beside);
+  return input >= estimate * LEAST_BELIEVED_RECEIPT
+    ? { input, estimate, whole: message.cache_reported !== false }
     : undefined;
 }
 /**
- * The receipt a frame is counted from: that of the newest answer in it, for a frame that has
- * only grown since. Then the endpoint has counted everything before that answer and only what
- * was added is an estimate. A frame smaller than the one the receipt measured has been
- * summarized or pruned since, and is estimated whole.
+ * The receipt a frame is counted from: that of the newest answer in it whose endpoint said
+ * what it read from its cache, for a frame that has only grown since. Then the endpoint has
+ * counted everything before that answer and only what was added is an estimate. A frame
+ * smaller than the one the receipt measured has been summarized or pruned since, and is
+ * estimated whole. So is every frame of an endpoint that names no cache: its count may be
+ * of what it did not read there alone, and a frame counted from it would come out too small.
  */
 export function receiptAnchor(
   model: ChatModel,
@@ -124,9 +179,13 @@ export function receiptAnchor(
   messages: readonly Message[],
   estimate: number,
 ): { input: number; estimate: number } | undefined {
+  const beside = countsCacheBeside(messages, model.model, identity);
   for (let i = messages.length - 1; i >= 0; i--) {
-    const receipt = storedReceipt(messages[i]!, model.model, identity);
-    if (receipt) return receipt.estimate <= estimate ? receipt : undefined;
+    const receipt = storedReceipt(messages[i]!, model.model, identity, beside);
+    if (receipt?.whole)
+      return receipt.estimate <= estimate
+        ? { input: receipt.input, estimate: receipt.estimate }
+        : undefined;
   }
   return undefined;
 }

@@ -3,24 +3,32 @@ import { test } from 'node:test';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { GatewayModel } from '../src/model.js';
+import { AgentRuntime } from '../src/runtime.js';
+import { ExtensionHost } from '../src/extensions.js';
 import { defaultSettings, saveCredentials } from '../src/settings.js';
 import {
   keepInputReceipt,
   providerInputEstimate,
+  recallInputReceipts,
   receiptFactor,
   requestBudget,
   type InputReceipt,
 } from '../src/request_budget.js';
 import { CheckpointStore } from '../src/checkpoint_store.js';
 import { ContextManager } from '../src/context_middleware.js';
-import type { Message, ModelRequest } from '../src/types.js';
+import type { ChatModel, Message, ModelRequest } from '../src/types.js';
 import { cleanup, cleanupServer, scratch } from './helpers.js';
 
-/** A Chat Completions endpoint that reports `share` of Circle's own estimate as the input. */
+/**
+ * A Chat Completions endpoint that reports a count of its own for Circle's estimate of the
+ * request, and what it read of that from its cache: nothing, unless `cached` says otherwise,
+ * and no such field at all when `cached` gives none.
+ */
 async function fixture(
   t: Parameters<typeof scratch>[0],
   reported: (estimate: number) => number,
   window = 32000,
+  cached: (estimate: number) => number | undefined = () => 0,
 ) {
   const home = scratch(t);
   const bodies: Record<string, any>[] = [];
@@ -41,7 +49,13 @@ async function fixture(
           choices: [
             { index: 0, delta: { content: 'answer' }, finish_reason: 'stop' },
           ],
-          usage: { prompt_tokens: reported(estimate), completion_tokens: 5 },
+          usage: {
+            prompt_tokens: reported(estimate),
+            completion_tokens: 5,
+            ...(cached(estimate) === undefined
+              ? {}
+              : { prompt_tokens_details: { cached_tokens: cached(estimate) } }),
+          },
         }) +
         '\n\ndata: [DONE]\n\n',
     );
@@ -133,6 +147,8 @@ test('a small request does not measure a long conversation that has a receipt of
   assert.equal(small.length, 1);
   for (let i = 0; i < 100; i++) keepInputReceipt(small, 1000, 1000);
   assert.equal(small.length, 32);
+  // The oldest is the one that goes: the factor follows what the endpoint counts now.
+  assert.ok(Math.abs(receiptFactor(small, 300)! - 1.1) < 0.001);
 });
 
 test('a request is counted from the newest answer and only what was added since is estimated', async (t) => {
@@ -329,3 +345,358 @@ test("a stopped step's estimated usage and another connection's receipts are not
   );
   assert.equal(f.model.inputEstimateFactor, undefined);
 });
+
+/** An answer as the conversation stores it. */
+const stored = (
+  answered: Awaited<ReturnType<GatewayModel['complete']>>,
+): Message => ({
+  ...answered.message,
+  usage: answered.usage,
+  request_model: 'fixture',
+});
+const after = (
+  first: ModelRequest,
+  messages: Message[],
+  content: string,
+): ModelRequest => ({
+  ...first,
+  messages: [
+    ...first.messages,
+    ...messages,
+    { id: 'next-' + messages.length, role: 'user', content },
+  ],
+});
+
+test('the newest of several answers is the one a request is counted from, a stopped one passed over', async (t) => {
+  const f = await fixture(t, (estimate) => Math.round(estimate * 0.5));
+  const first = request(long);
+  const one = stored(await f.model.complete(first));
+  const second = after(first, [one], 'more '.repeat(800));
+  const two = stored(await f.model.complete(second));
+  const receipt = {
+    input: two.usage!.input_tokens,
+    estimate: two.request_budget!.estimate,
+  };
+  assert.notEqual(receipt.estimate, one.request_budget!.estimate);
+  const third = after(first, [one, second.messages.at(-1)!, two], 'again');
+  assert.deepEqual(requestBudget(f.model, third).anchor, receipt);
+  const stopped = after(
+    first,
+    [
+      one,
+      second.messages.at(-1)!,
+      two,
+      { ...two, id: 'stopped', interrupted: true },
+    ],
+    'again',
+  );
+  assert.deepEqual(requestBudget(f.model, stopped).anchor, receipt);
+});
+
+test("what was added since the receipt is counted at the connection's own factor when that is above the unmeasured one", async (t) => {
+  const f = await fixture(t, (estimate) => estimate * 2);
+  const first = request(long);
+  const answer = stored(await f.model.complete(first));
+  const budget = requestBudget(
+    f.model,
+    after(first, [answer], 'more '.repeat(800)),
+  );
+  assert.ok(budget.anchor);
+  assert.ok(Math.abs(budget.factor - 2.2) < 0.001);
+  assert.equal(
+    budget.input,
+    Math.ceil(
+      budget.anchor.input +
+        (budget.estimate - budget.anchor.estimate) * budget.factor,
+    ),
+  );
+});
+
+test("a small request's receipt does not measure the connection's long requests", async (t) => {
+  // A fixed overhead on every request: most of what a title counts, little of a conversation.
+  const f = await fixture(t, (estimate) =>
+    estimate < 200 ? estimate + 60 : Math.round(estimate * 0.5),
+  );
+  await f.model.complete({ ...request('hi'), enforceBudget: false });
+  await f.model.complete(request(long));
+  const budget = requestBudget(f.model, request(long));
+  assert.ok(Math.abs(budget.factor - 0.55) < 0.001, `not ${budget.factor}`);
+});
+
+test('an endpoint that does not say what it read from its cache can raise the measure and not lower it', async (t) => {
+  // Its count may be of what it did not read there alone: half the estimate here.
+  const f = await fixture(
+    t,
+    (estimate) => Math.round(estimate * 0.5),
+    32000,
+    () => undefined,
+  );
+  const first = request(long);
+  const answered = await f.model.complete(first);
+  assert.equal(answered.message.cache_reported, false);
+  const same = requestBudget(f.model, first);
+  assert.equal(same.factor, 1.5, 'the unmeasured factor at least');
+  assert.equal(same.input, Math.ceil(same.estimate * 1.5));
+  const grown = requestBudget(
+    f.model,
+    after(first, [stored(answered)], 'more '.repeat(800)),
+  );
+  assert.equal(grown.anchor, undefined, 'and no request is counted from it');
+  assert.equal(grown.input, Math.ceil(grown.estimate * 1.5));
+  // A count above the estimate is believed whoever reports it.
+  const more = await fixture(
+    t,
+    (estimate) => estimate * 2,
+    32000,
+    () => undefined,
+  );
+  await more.model.complete(request(long));
+  assert.ok(
+    Math.abs(requestBudget(more.model, request(long)).factor - 2.2) < 0.001,
+  );
+});
+
+test('a relay that counts what it read from its cache beside its input is counted whole', async (t) => {
+  // A Messages count passed through unchanged: the input is what was not read from cache.
+  // The first request reads nothing there, the second nine tenths, the third four tenths.
+  const shares = [0, 0.9, 0.4];
+  let step = 0;
+  const f = await fixture(
+    t,
+    (estimate) => Math.round(estimate * (1 - shares[step]!)),
+    64000,
+    (estimate) => Math.round(estimate * shares[step]!),
+  );
+  const first = request(long);
+  const one = stored(await f.model.complete(first));
+  step = 1;
+  const second = after(first, [one], 'more '.repeat(800));
+  const two = stored(await f.model.complete(second));
+  assert.ok(two.usage!.cache_read_tokens > two.usage!.input_tokens);
+  const whole = two.request_budget!.estimate;
+  const third = after(
+    first,
+    [one, second.messages.at(-1)!, two],
+    'more '.repeat(800),
+  );
+  // The input and the cache beside it: the endpoint's whole count, not its tenth.
+  assert.deepEqual(requestBudget(f.model, third).anchor, {
+    input: two.usage!.input_tokens + two.usage!.cache_read_tokens,
+    estimate: whole,
+  });
+  assert.ok(Math.abs(f.model.estimateFactorFor(whole)! - 1.1) < 0.001);
+  step = 2;
+  // A later count with less read from cache than not is as partial, on the connection
+  // that has shown how it counts.
+  const three = stored(await f.model.complete(third));
+  assert.ok(three.usage!.cache_read_tokens < three.usage!.input_tokens);
+  const fourth = after(
+    first,
+    [one, second.messages.at(-1)!, two, third.messages.at(-1)!, three],
+    'and then?',
+  );
+  assert.deepEqual(requestBudget(f.model, fourth).anchor, {
+    input: three.usage!.input_tokens + three.usage!.cache_read_tokens,
+    estimate: three.request_budget!.estimate,
+  });
+});
+
+test('a connection that has measured is not fed stored receipts again', () => {
+  const noted: unknown[][] = [];
+  const model = {
+    model: 'm',
+    contextWindow: 10000,
+    inputEstimateFactor: 1.2 as number | undefined,
+    noteInputReceipt: (...receipt: unknown[]) => noted.push(receipt),
+    complete: async () => {
+      throw new Error('unused');
+    },
+  };
+  const messages: Message[] = [
+    {
+      id: 'a',
+      role: 'assistant',
+      content: 'x',
+      request_model: 'm',
+      usage: { input_tokens: 1000, output_tokens: 1, cache_read_tokens: 0 },
+      request_budget: {
+        ...requestBudget(model as ChatModel, {
+          system: '',
+          tools: [],
+          messages: [],
+        }),
+        estimate: 1000,
+      },
+    },
+  ];
+  recallInputReceipts(model as ChatModel, messages);
+  assert.deepEqual(noted, []);
+  model.inputEstimateFactor = undefined;
+  recallInputReceipts(model as ChatModel, messages);
+  assert.deepEqual(noted, [[1000, 1000, true]]);
+  // An answer whose endpoint named no cache is recalled as the partial count it may be.
+  noted.length = 0;
+  recallInputReceipts(model as ChatModel, [
+    { ...messages[0]!, cache_reported: false },
+  ]);
+  assert.deepEqual(noted, [[1000, 1000, false]]);
+});
+
+test("an extension's model wrapper passes receipts on to the model and reads its factor", async (t) => {
+  const f = await fixture(t, (estimate) => Math.round(estimate * 0.5));
+  const root = scratch(t);
+  const wrapper = new ExtensionHost({
+    workspace: root,
+    home: root,
+    trusted: false,
+  }).model(f.model);
+  assert.equal(wrapper.reportsAttempts, true);
+  wrapper.noteInputReceipt!(1000, 500);
+  assert.ok(Math.abs(wrapper.estimateFactorFor!(1000)! - 0.55) < 0.001);
+  assert.ok(Math.abs(f.model.inputEstimateFactor! - 0.55) < 0.001);
+  wrapper.noteInputReceipt!(1000, 500, false);
+  assert.equal(wrapper.estimateFactorFor!(1000), 1.5);
+});
+
+for (const protocol of ['openai', 'responses', 'anthropic'] as const)
+  test(`a conversation stores with each answer what the next request is counted from (${protocol})`, async (t) => {
+    const server = createServer(async (request, response) => {
+      let data = '';
+      for await (const chunk of request) data += chunk;
+      const body = data ? JSON.parse(data) : {};
+      const reported = Math.round(
+        providerInputEstimate(
+          protocol === 'responses'
+            ? {
+                system: body.instructions,
+                messages: body.input,
+                tools: body.tools,
+              }
+            : {
+                system: body.system,
+                messages: body.messages,
+                tools: body.tools,
+              },
+        ) * 0.5,
+      );
+      response.writeHead(200, { 'content-type': 'text/event-stream' });
+      const event = (type: string, data: Record<string, unknown>) =>
+        response.write(
+          `event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`,
+        );
+      if (protocol === 'openai')
+        response.write(
+          'data: ' +
+            JSON.stringify({
+              choices: [
+                {
+                  index: 0,
+                  delta: { content: 'answered' },
+                  finish_reason: 'stop',
+                },
+              ],
+              usage: {
+                prompt_tokens: reported,
+                completion_tokens: 2,
+                prompt_tokens_details: { cached_tokens: 0 },
+              },
+            }) +
+            '\n\ndata: [DONE]\n\n',
+        );
+      else if (protocol === 'responses') {
+        event('response.output_item.done', {
+          output_index: 0,
+          item: {
+            type: 'message',
+            id: 'm',
+            role: 'assistant',
+            content: [
+              { type: 'output_text', text: 'answered', annotations: [] },
+            ],
+          },
+        });
+        event('response.completed', {
+          response: {
+            id: 'r',
+            model: 'fixture',
+            status: 'completed',
+            usage: {
+              input_tokens: reported,
+              output_tokens: 2,
+              input_tokens_details: { cached_tokens: 0 },
+            },
+          },
+        });
+      } else {
+        event('message_start', {
+          message: {
+            id: 'm',
+            type: 'message',
+            role: 'assistant',
+            model: 'fixture',
+            content: [],
+            stop_reason: null,
+            stop_sequence: null,
+            usage: {
+              input_tokens: reported,
+              output_tokens: 0,
+              cache_read_input_tokens: 0,
+              cache_creation_input_tokens: 0,
+            },
+          },
+        });
+        event('content_block_start', {
+          index: 0,
+          content_block: { type: 'text', text: '' },
+        });
+        event('content_block_delta', {
+          index: 0,
+          delta: { type: 'text_delta', text: 'answered' },
+        });
+        event('content_block_stop', { index: 0 });
+        event('message_delta', {
+          delta: { stop_reason: 'end_turn', stop_sequence: null },
+          usage: { output_tokens: 2 },
+        });
+        event('message_stop', {});
+      }
+      response.end();
+    });
+    cleanupServer(t, server);
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    const root = scratch(t);
+    const home = join(root, 'home');
+    const settings = defaultSettings();
+    settings.auth = {
+      ...settings.auth,
+      protocol,
+      base_url:
+        `http://127.0.0.1:${(server.address() as { port: number }).port}` +
+        (protocol === 'anthropic' ? '' : '/v1'),
+      model: 'fixture',
+    };
+    settings.models.fixture = { context_window: 60000, output_limit: 2000 };
+    saveCredentials({ api_key: 'test-key' }, home);
+    const runtime = new AgentRuntime({
+      workspace: root,
+      home,
+      userHome: root,
+      localContext: false,
+      headless: true,
+      bundledExtensions: false,
+      model: new GatewayModel(settings, home),
+      settings,
+    });
+    cleanup(t, () => runtime.close());
+    await runtime.harness.run('first question');
+    await runtime.harness.run('second question');
+    const answers = runtime.store
+      .messages(runtime.session.id)
+      .filter((message) => message.role === 'assistant');
+    assert.equal(answers.length, 2);
+    assert.equal(answers[0]!.request_budget!.anchor, undefined);
+    assert.deepEqual(answers[1]!.request_budget!.anchor, {
+      input: answers[0]!.usage!.input_tokens,
+      estimate: answers[0]!.request_budget!.estimate,
+    });
+  });

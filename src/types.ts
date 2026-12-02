@@ -329,8 +329,12 @@ export interface ChatModel {
   inputEstimateFactor?: number;
   /** The same for a request of this estimate, from the receipts of requests of comparable size. */
   estimateFactorFor?: (estimate: number) => number | undefined;
-  /** An endpoint reported `input` tokens for a request Circle estimated at `estimate`. */
-  noteInputReceipt?: (estimate: number, input: number) => void;
+  /**
+   * An endpoint reported `input` tokens for a request Circle estimated at `estimate`. Not
+   * `whole` when it did not say what it read from its cache: the count may then be of the rest
+   * alone, and can raise what the estimate is multiplied by but not lower it.
+   */
+  noteInputReceipt?: (estimate: number, input: number, whole?: boolean) => void;
   /**
    * The endpoint refused a request of this many input tokens, as Circle measures them, as
    * too long for its context. The model holds no larger a context from then on.
