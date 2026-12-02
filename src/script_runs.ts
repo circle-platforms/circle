@@ -55,6 +55,7 @@ async function requireBackgroundStart(
   secrets: Record<string, string>,
 ): Promise<void> {
   let watcher: ReturnType<typeof watch> | undefined;
+  let looking: NodeJS.Timeout | undefined;
   const consumed = new Promise<'consumed'>((resolve) => {
     const check = () => {
       void lstat(script.specPath)
@@ -63,8 +64,15 @@ async function requireBackgroundStart(
           if (info === null) resolve('consumed');
         });
     };
-    watcher = watch(dirname(script.specPath), check);
-    watcher.on('error', check);
+    try {
+      watcher = watch(dirname(script.specPath), check);
+      watcher.on('error', check);
+    } catch {
+      // The entry takes the spec's folder away as it starts. A script that has started before this point leaves no
+      // folder to watch, which the check below sees; where a folder that is there cannot be watched, it is looked
+      // at again instead.
+      looking = setInterval(check, 100);
+    }
     check();
   });
   try {
@@ -85,6 +93,7 @@ async function requireBackgroundStart(
     );
   } finally {
     watcher?.close();
+    clearInterval(looking);
     await script.cleanup();
   }
 }

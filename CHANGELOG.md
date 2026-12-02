@@ -4,6 +4,9 @@ All notable changes to Circle are listed here, newest first. Circle generally fo
 
 ## Unreleased
 
+### Fixed
+- **A background script that started at once is no longer reported as failed.** A script's entry takes the folder of its run file away as it starts. When it had done so before Circle began to watch that folder, the start ended with `ENOENT: no such file or directory, watch …` although the script was running: `skill_run` and a pack's declared tool with `background` then said the script had failed. A folder that is gone already now counts as what it is, a script that started.
+
 ## 1.19.2 - 2026-12-01
 
 ### Added
