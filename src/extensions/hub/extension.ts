@@ -1,4 +1,8 @@
-import type { ExtensionAPI, McpServerState } from '../../extensions.js';
+import type {
+  CommandContext,
+  ExtensionAPI,
+  McpServerState,
+} from '../../extensions.js';
 import {
   findHubWithDiscovery,
   HUB_SERVER,
@@ -29,16 +33,31 @@ import { untrustedCertificateOf } from '../../tls_trust.js';
 const HUB_HINT =
   'Connect a Circle Hub: /hub <its IP address or URL>, or /hub login <IP address or URL> to sign in directly with your Hub user name and password. Circle keeps the sign-in in mcp-auth.json in its data folder (never your password). The components the Hub hosts come with it, as servers named Hub-<name> that use the same sign-in. /mcp shows the entries and their tools; in the desktop the same is under Settings → Extensions → Hub.';
 
-function stateLine(state: McpServerState, endpoint: string): string {
-  if (state.state === 'signing-in')
-    return [
-      `Hub saved: ${endpoint}. Sign in on this page: ${state.signIn}`,
-      ...(state.code ? [`and type this code there: ${state.code}`] : []),
-      "Use the invite code from the Hub's administrator, or sign in to the Hub's console in that browser first. /mcp shows the Hub's tools once you have signed in.",
-    ].join('\n');
-  if (state.state === 'failed')
-    return `Hub saved: ${endpoint}, but it could not connect: ${state.error ?? 'no reason given'}. Fix that, then /mcp reconnect ${state.name}.`;
-  return `Hub connected: ${endpoint} · ${state.tools} tools.`;
+/**
+ * Says where the Hub that was saved stands. One that waits for its sign-in gets no line in an interface that shows that
+ * wait itself; elsewhere the command says where to sign in.
+ */
+function sayState(
+  context: CommandContext,
+  state: McpServerState,
+  endpoint: string,
+): void {
+  if (state.state === 'signing-in') {
+    if (!context.showsSignIns)
+      context.append(
+        [
+          `Hub saved: ${endpoint}. Sign in on this page: ${state.signIn}`,
+          ...(state.code ? [`and type this code there: ${state.code}`] : []),
+          "Use the invite code from the Hub's administrator, or sign in to the Hub's console in that browser first. /mcp shows the Hub's tools once you have signed in.",
+        ].join('\n'),
+      );
+    return;
+  }
+  context.append(
+    state.state === 'failed'
+      ? `Hub saved: ${endpoint}, but it could not connect: ${state.error ?? 'no reason given'}. Fix that, then /mcp reconnect ${state.name}.`
+      : `Hub connected: ${endpoint} · ${state.tools} tools.`,
+  );
 }
 
 /** What a discovery says of the Hub's components, as the entries are brought in line with it. */
@@ -190,12 +209,19 @@ export function register(api: ExtensionAPI) {
         }
         for (const state of states) {
           const title = titles.get(state.name) ?? state.name;
+          // One that waits for the Hub's sign-in is said to have connected when that is over, where the interface
+          // shows the wait
+          if (state.error === needsSignInOf(HUB_SERVER)) {
+            if (!context.showsSignIns)
+              context.append(
+                `Hub component ${title} saved as ${state.name}; it connects once you have signed in to the Hub.`,
+              );
+            continue;
+          }
           context.append(
             state.state === 'connected'
               ? `Hub component ${title} connected as ${state.name} · ${state.tools} tools.`
-              : state.error === needsSignInOf(HUB_SERVER)
-                ? `Hub component ${title} saved as ${state.name}; it connects once you have signed in to the Hub.`
-                : `Hub component ${title} saved as ${state.name}, but it could not connect: ${state.error ?? 'no reason given'}. Fix that, then /mcp reconnect ${state.name}.`,
+              : `Hub component ${title} saved as ${state.name}, but it could not connect: ${state.error ?? 'no reason given'}. Fix that, then /mcp reconnect ${state.name}.`,
           );
         }
         if (done.sync?.removed.length)
@@ -277,7 +303,7 @@ export function register(api: ExtensionAPI) {
             `${outcome.message} Opening browser sign-in to change your password…`,
           );
           const saved = await saveHub(outcome.endpoint);
-          context.append(stateLine(saved.state, outcome.endpoint));
+          sayState(context, saved.state, outcome.endpoint);
           if (listed)
             await bringComponents(outcome.endpoint, listed, saved.had);
           await checkVersion(outcome.endpoint, minCircleVersion);
@@ -285,7 +311,7 @@ export function register(api: ExtensionAPI) {
         }
         api.savePluginLoginGrant(outcome.endpoint, outcome.session);
         const saved = await saveHub(outcome.endpoint);
-        context.append(stateLine(saved.state, outcome.endpoint));
+        sayState(context, saved.state, outcome.endpoint);
         if (listed) await bringComponents(outcome.endpoint, listed, saved.had);
         await checkVersion(outcome.endpoint, minCircleVersion);
         return;
@@ -295,7 +321,7 @@ export function register(api: ExtensionAPI) {
       const endpoint = found.endpoint;
       const minCircleVersion = found.minCircleVersion;
       const saved = await saveHub(endpoint);
-      context.append(stateLine(saved.state, endpoint));
+      sayState(context, saved.state, endpoint);
       await bringComponents(endpoint, listing(found), saved.had);
       await checkVersion(endpoint, minCircleVersion);
     },

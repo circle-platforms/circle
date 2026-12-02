@@ -96,6 +96,7 @@ import { tokenLen } from './middleware/tool_result_prune.js';
 import type { Job, JobOwner } from './jobs.js';
 import type { ElicitationAnswer } from './hooks.js';
 import {
+  DIRECTION_OR_HIDDEN,
   environmentThenSecrets,
   expandReferences,
   mcpToolName,
@@ -150,6 +151,8 @@ export interface McpConnection {
    * renewed as its sign-in is renewed. It asks for no sign-in of its own, and is reached on the same origin only.
    */
   signInOf?: string;
+  /** What the conversation and `/mcp` call the server beside its name, from the `title` of an entry in your own settings. */
+  title?: string;
 }
 /** The largest file a file parameter takes unless the server's entry says otherwise. */
 export const MAX_FILE_BYTES = 32 * 1024 * 1024;
@@ -178,6 +181,8 @@ export interface McpStatus {
   approval?: 'pending' | 'declined';
   /** The server whose sign-in it takes (`sign_in_of`). */
   signInOf?: string;
+  /** The entry's `title`. */
+  title?: string;
 }
 /** What a server shows while its sign-in is under way; a reload meanwhile shows the same. */
 interface SignInShown {
@@ -551,6 +556,20 @@ export function buildMcpConnections(
         continue;
       }
       connection.signInOf = other as string;
+    }
+    // What a server is called is the person's to say, as what its tools may do is: not a file's that a repository can write
+    if (scope !== 'project' && typeof item.title === 'string') {
+      // One line of what can be seen, 80 characters of it, none of them cut in half
+      const title = Array.from(
+        item.title
+          .replace(DIRECTION_OR_HIDDEN, '')
+          .replace(/[\s\x00-\x1f\x7f]+/g, ' ')
+          .trim(),
+      )
+        .slice(0, 80)
+        .join('')
+        .trim();
+      if (title) connection.title = title;
     }
     // Below a second the entry's limit is not read, as the documented format has it
     if (typeof item.timeout === 'number' && item.timeout >= 1000)
@@ -2534,6 +2553,7 @@ export class McpManager {
       ...(headerNames.length ? { headers: headerNames } : {}),
       ...(connection.notSent ? { notSent: connection.notSent } : {}),
       ...(connection.signInOf ? { signInOf: connection.signInOf } : {}),
+      ...(connection.title ? { title: connection.title } : {}),
       ...(connection.warnings ? { warnings: [...connection.warnings] } : {}),
     };
     // The platform is an extra member of clientInfo, a declaration a server may read or ignore.
@@ -4213,7 +4233,7 @@ export class McpManager {
               this.status
                 .map(
                   (server) =>
-                    `  · ${server.name}${where(server)}  ${server.connection}${server.signInOf ? '\n    signs in as ' + server.signInOf : ''}${server.headers?.length ? '\n    headers: ' + server.headers.join(', ') : ''}${server.notSent?.length ? '\n    not sent, Circle sets them: ' + server.notSent.join(', ') : ''}${server.warnings?.length ? '\n    warning: ' + server.warnings.join('; ') : ''}${state(server)}`,
+                    `  · ${server.name}${server.title ? ' · ' + server.title : ''}${where(server)}  ${server.connection}${server.signInOf ? '\n    signs in as ' + server.signInOf : ''}${server.headers?.length ? '\n    headers: ' + server.headers.join(', ') : ''}${server.notSent?.length ? '\n    not sent, Circle sets them: ' + server.notSent.join(', ') : ''}${server.warnings?.length ? '\n    warning: ' + server.warnings.join('; ') : ''}${state(server)}`,
                 )
                 .join('\n'),
           ]

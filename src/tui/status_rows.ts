@@ -95,17 +95,15 @@ export interface HeaderInfo {
   branch?: string;
   // Setup or trust is asking: the welcome says who and where, the row stays empty.
   gate?: boolean;
-  // The session is up: only then is there a key to hint at.
-  connected?: boolean;
-  // The welcome block is on screen and already says who and where.
+  // The welcome block is on screen and already says who and where: the row stays empty.
   welcomeInView?: boolean;
 }
-// ` circle <version> · <model • depth> · <folder> (<branch>)`, the one key hint on the right
-// when it fits, and a blank row under it. What gives way first: the hint, then the folder
-// (cut from the left, its tail tells folders apart), then the model name.
+// ` circle <version> · <model • depth> · <folder> (<branch>)` and a blank row under it. What
+// gives way first: the folder (cut from the left, its tail tells folders apart), then the
+// model name.
 export function headerRows(info: HeaderInfo, width: number): string[] {
   const p = palette();
-  if (info.gate) return ['', ''];
+  if (info.gate || info.welcomeInView) return ['', ''];
   const model =
     info.depth && (EFFORT_LEVELS as readonly string[]).includes(info.depth)
       ? `${info.model} • ${info.depth}`
@@ -113,13 +111,7 @@ export function headerRows(info: HeaderInfo, width: number): string[] {
   const head = ` circle ${info.version} · `;
   const path =
     displayPath(info.workspace) + (info.branch ? ` (${info.branch})` : '');
-  const hint = '? for shortcuts';
-  let room = width - 1;
-  const showHint =
-    info.connected !== false &&
-    width >= 60 &&
-    stringWidth(head + model) + 12 + stringWidth(hint) + 2 <= width;
-  if (showHint) room -= stringWidth(hint) + 2;
+  const room = width - 1;
   const leftRoom = room - stringWidth(head);
   let text: string;
   if (leftRoom < 1) text = truncate(head + model, Math.max(1, room));
@@ -131,17 +123,7 @@ export function headerRows(info: HeaderInfo, width: number): string[] {
         ? `${head}${shown} · ${truncate(path, pathRoom, true)}`
         : `${head}${shown}`;
   }
-  if (info.welcomeInView) text = '';
-  const gap = showHint
-    ? Math.max(1, width - stringWidth(text) - stringWidth(hint) - 1)
-    : 0;
-  return [
-    p.dim +
-      text +
-      p.reset +
-      (showHint ? ' '.repeat(gap) + p.faint + hint + p.reset + ' ' : ''),
-    '',
-  ];
+  return [p.dim + text + p.reset, ''];
 }
 
 /** Input tokens for the context meter. A partial saved on interrupt has neither a
@@ -178,6 +160,14 @@ function meterParts(meters: Meters): {
   const usage = meters.usage;
   // Zero tokens before the endpoint answers is not a measured empty call.
   const unknown = meters.unreported === true;
+  // Nothing was sent or received yet: there is nothing to meter.
+  if (
+    !unknown &&
+    !usage.input_tokens &&
+    !usage.output_tokens &&
+    meters.contextInput === undefined
+  )
+    return { head: '', context: '', percent: 0, lines: [''] };
   const tokens = `↑ ${unknown ? 'N/A' : formatTokens(usage.input_tokens)} · ↓ ${formatTokens(usage.output_tokens)}`;
   const cache = `cache ${unknown ? 'N/A' : cacheRateLabel(usage)}`;
   const cost = meters.costText ?? '';
@@ -223,14 +213,18 @@ function fitSegment(text: string, width: number): string {
   }
   return truncate(rest, width).trimEnd();
 }
+export const SHORTCUTS_HINT = '? for shortcuts';
 // The footer: the meters, and a flash at the right for a second or two. While a flash shows,
 // the meters' tail gives way and they are not coloured. Without a flash, extensions' status
-// lines sit at the right; when they do not all fit beside the meters, none is shown.
+// lines sit at the right; when they do not all fit beside the meters, none is shown. Right of
+// them, where `hint` asks for it, the one key hint, the first to give way: on a screen
+// narrower than 60 columns, or where it does not fit.
 export function footerRow(
   meters: Meters,
   flash: string,
   width: number,
   status: { text: string; lamp: LampState }[] = [],
+  hint = false,
 ): string {
   const p = palette();
   const parts = meterParts(meters);
@@ -264,29 +258,41 @@ export function footerRow(
         (percent >= 90 ? p.red : p.yellow) +
         context +
         p.reset;
-  if (!status.length) return left;
   const lit = (lamp: LampState): boolean => lamp !== 'none';
-  const rightWidth =
+  // The right edge stops at the second-to-last column, as the flash does.
+  const gapBeside = (right: number): number =>
+    width - 2 - stringWidth(plain) - right;
+  const statusWidth =
     status.reduce(
       (sum, item) => sum + (lit(item.lamp) ? 2 : 0) + stringWidth(item.text),
       0,
     ) +
-    2 * (status.length - 1);
-  // The right edge stops at the second-to-last column, as the flash does.
-  const gap = width - 2 - stringWidth(plain) - rightWidth;
-  if (gap < 3) return left;
+    2 * Math.max(0, status.length - 1);
+  const shown = status.length && gapBeside(statusWidth) >= 3 ? status : [];
+  const besideStatus = shown.length ? statusWidth + 2 : 0;
+  const hinted =
+    hint &&
+    width >= 60 &&
+    gapBeside(besideStatus + stringWidth(SHORTCUTS_HINT)) >= 3;
+  const rightWidth = hinted
+    ? besideStatus + stringWidth(SHORTCUTS_HINT)
+    : shown.length
+      ? statusWidth
+      : 0;
+  if (!rightWidth) return left;
   return (
     left +
-    ' '.repeat(gap) +
-    status
-      .map(
+    ' '.repeat(gapBeside(rightWidth)) +
+    [
+      ...shown.map(
         (item) =>
           (lit(item.lamp) ? statusLight(item.lamp) + ' ' : '') +
           p.faint +
           item.text +
           p.reset,
-      )
-      .join('  ') +
+      ),
+      ...(hinted ? [p.faint + SHORTCUTS_HINT + p.reset] : []),
+    ].join('  ') +
     ' '
   );
 }

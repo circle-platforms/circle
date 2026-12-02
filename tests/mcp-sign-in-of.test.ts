@@ -655,3 +655,102 @@ test('a server that is taken out while it connects does not come back when its c
   );
   assert.ok(made.isConnected('Hub'));
 });
+
+test("a server's title is read from your own settings as one short line, and never from the project's .mcp.json", () => {
+  const entry = (title: unknown) => ({
+    type: 'http',
+    url: 'https://docs.example/mcp',
+    title,
+  });
+  const { connections, skipped } = buildMcpConnections([
+    {
+      name: 'docs',
+      scope: 'user',
+      config: entry('  Team\n docs \u001b[31m '),
+      folder: '',
+    },
+    {
+      name: 'long',
+      scope: 'local',
+      config: entry('x'.repeat(200)),
+      folder: '',
+    },
+    { name: 'blank', scope: 'user', config: entry(' \n '), folder: '' },
+    // Characters that turn the line or cannot be seen are left out, and a character is never cut in half
+    {
+      name: 'turned',
+      scope: 'user',
+      config: entry('Do\u202ecs\u200b \u2066for\u200f the\ufeff team\u00ad'),
+      folder: '',
+    },
+    {
+      name: 'hidden',
+      scope: 'user',
+      config: entry(
+        String.fromCodePoint(
+          0xad,
+          0x34f,
+          0x61c,
+          0x115f,
+          0x1160,
+          0x180e,
+          0x200b,
+          0x200e,
+          0x200f,
+          0x202a,
+          0x202b,
+          0x202c,
+          0x202d,
+          0x202e,
+          0x2060,
+          0x2061,
+          0x2064,
+          0x2066,
+          0x2067,
+          0x2068,
+          0x2069,
+          0x206a,
+          0x206f,
+          0x3164,
+          0xfeff,
+          0xffa0,
+          0xe0001,
+          0xe0041,
+          0xe007f,
+        ),
+      ),
+      folder: '',
+    },
+    // What a script or an emoji is written with stays
+    {
+      name: 'joined',
+      scope: 'user',
+      config: entry('می\u200cخواهم 👨\u200d👩\u200d👧'),
+      folder: '',
+    },
+    {
+      name: 'faces',
+      scope: 'user',
+      config: entry('😀'.repeat(81)),
+      folder: '',
+    },
+    { name: 'number', scope: 'user', config: entry(7), folder: '' },
+    // A file a repository can write does not get to say what a server is called
+    { name: 'theirs', scope: 'project', config: entry('Hub'), folder: '' },
+  ]);
+  assert.deepEqual(skipped, []);
+  assert.deepEqual(
+    connections.map((connection) => [connection.name, connection.title]),
+    [
+      ['docs', 'Team docs [31m'],
+      ['long', 'x'.repeat(80)],
+      ['blank', undefined],
+      ['turned', 'Docs for the team'],
+      ['hidden', undefined],
+      ['joined', 'می\u200cخواهم 👨\u200d👩\u200d👧'],
+      ['faces', '😀'.repeat(80)],
+      ['number', undefined],
+      ['theirs', undefined],
+    ],
+  );
+});

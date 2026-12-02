@@ -27,6 +27,7 @@ import {
 } from '../src/session_activity.js';
 import { loadRemap } from '../src/keybindings.js';
 import { PLAN_CHOICES } from '../src/plan_file.js';
+import { configureNetwork } from '../src/net.js';
 
 const reply = (
   id: string,
@@ -371,19 +372,27 @@ test('coordinate browser clicks use a single decision, and escape refuses withou
   assert.equal(await second, 'once');
 });
 
-test('network trust is visible in the welcome and the existing session report', async (t) => {
+test('network trust is in the session report, and in the welcome only where it is not as Node.js has it', async (t) => {
   const s = await app(t);
-  assert.ok(
+  const welcomed = (): boolean =>
     s.app.state.welcome.some((row) =>
       stripAnsi(row).includes('network: proxy'),
-    ),
-  );
+    );
+  assert.equal(welcomed(), false);
   await s.app.command('session', '');
   assert.ok(
     s.app.state.notices.some(
       (note) => note.includes('network: proxy') && note.includes('trust'),
     ),
   );
+  // A certificate file that cannot be read is said where the session starts
+  const network = configureNetwork({
+    SSL_CERT_FILE: join(s.root, 'missing.pem'),
+  });
+  cleanup(t, () => network.restore());
+  assert.notDeepEqual(network.problems, []);
+  s.ui.repaint();
+  assert.equal(welcomed(), true);
 });
 
 test('thinkingActivitySummary tracks closed bold headings and pure-text sentences without leaking half-open markdown', () => {

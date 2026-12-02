@@ -25,7 +25,11 @@ import {
   welcomeRows,
   type WelcomeInfo,
 } from '../src/ink/components/welcome.js';
-import { renderScreen, type ScreenState } from '../src/tui/render.js';
+import {
+  renderScreen,
+  transcriptRows,
+  type ScreenState,
+} from '../src/tui/render.js';
 import { thinkingRows } from '../src/tui/tool_rows.js';
 import {
   BUSY_VERBS,
@@ -133,18 +137,16 @@ test('the header shows thinking depth and branch, hands off to the welcome block
         depth: 'high',
         workspace: '/project/app',
         branch: 'main',
-        connected: true,
       },
       100,
     );
     assert.equal(blank, '');
-    assert.equal(stringWidth(row!), 100);
-    assert.match(
+    assert.equal(
       stripAnsi(row!),
-      /^ circle 1\.0\.0 · step-3\.7-flash • high · \/project\/app \(main\) +\? for shortcuts $/,
+      ' circle 1.0.0 · step-3.7-flash • high · /project/app (main)',
     );
-    assert.ok(row!.includes(p.faint + '? for shortcuts'));
-    // An unknown depth is not shown; the hint goes before the folder on a narrow screen.
+    assert.ok(row!.startsWith(p.dim));
+    // An unknown depth is not shown; the folder is cut from the left on a narrow screen.
     const narrow = stripAnsi(
       headerRows(
         {
@@ -152,35 +154,32 @@ test('the header shows thinking depth and branch, hands off to the welcome block
           model: 'm',
           depth: 'off',
           workspace: '/projects/some/deeply/nested/folder/app',
-          connected: true,
         },
         40,
       )[0]!,
     );
-    assert.ok(!narrow.includes('•') && !narrow.includes('shortcuts'));
+    assert.ok(!narrow.includes('•'));
     assert.match(narrow, /^ circle 1 · m · …[^ ]*folder\/app$/);
-    assert.deepEqual(
-      headerRows({ version: '1', model: 'm', workspace: '/w', gate: true }, 80),
-      ['', ''],
-    );
-    assert.ok(
-      !stripAnsi(
+    for (const handedOff of [{ gate: true }, { welcomeInView: true }])
+      assert.deepEqual(
         headerRows(
-          { version: '1', model: 'm', workspace: '/w', connected: false },
+          { version: '1', model: 'm', workspace: '/w', ...handedOff },
           80,
-        )[0]!,
-      ).includes('shortcuts'),
-    );
+        ),
+        ['', ''],
+      );
   }
-  // On the screen: while the welcome is in view only the hint is shown; once it scrolled
-  // away the header says who and where.
+  // On the screen: while the welcome is in view the row is empty, and the one key hint is
+  // at the right of the footer; once the welcome scrolled away the header says who and where.
   setPalette(PALETTES[0]![1]);
   const state = screen();
   state.thinkingDepth = 'medium';
   state.branch = 'feature';
   state.welcome = welcomeRows(90, welcomeInfo());
-  let top = stripAnsi(renderScreen(state, 90, 40)[0]!);
-  assert.equal(top.trim(), '? for shortcuts');
+  const home = renderScreen(state, 90, 40).map(stripAnsi);
+  let top = home[0]!;
+  assert.equal(top.trim(), '');
+  assert.equal(home.at(-1)!.trim(), '? for shortcuts');
   state.messages = Array.from({ length: 30 }, (_, index) => ({
     id: String(index),
     role: index % 2 ? ('assistant' as const) : ('user' as const),
@@ -262,6 +261,87 @@ test('the busy word is a verb from the list with the turn time and written token
     coloursFrom(
       p,
       rows.filter((row) => !/^[╭│╰]/.test(stripAnsi(row))).join('\n'),
+    );
+  }
+});
+
+test('a notice is drawn by the marker it opens with: your command, a lamp that waits or is lit, a failure', () => {
+  for (const [, p] of PALETTES) {
+    setPalette(p);
+    const state = screen();
+    state.notices = [
+      '› /hub 192.0.2.10',
+      "◌ MCP Hub · waiting for sign-in in the browser\n/mcp shows the page's address if no browser opened",
+      '● MCP Hub signed in · 2 tools',
+      '● MCP Hub · Test environments connected · 3 tools',
+      'Read-only off',
+      '✖ No extension named nothing-here',
+    ];
+    const rows = transcriptRows(state, 80);
+    // Lamps that follow one another are one block; every other notice is a block of its own
+    assert.deepEqual(
+      rows.map((row) => stripAnsi(row).trimEnd()),
+      [
+        ' › /hub 192.0.2.10',
+        '',
+        ' ● MCP Hub · waiting for sign-in in the browser',
+        "   /mcp shows the page's address if no browser opened",
+        ' ● MCP Hub signed in · 2 tools',
+        ' ● MCP Hub · Test environments connected · 3 tools',
+        '',
+        '   Read-only off',
+        '',
+        ' ✖ No extension named nothing-here',
+        '',
+      ],
+    );
+    // Your command reads as your words do; a lamp that waits is the colour of one that waits for you
+    assert.ok(rows[0]!.includes(p.blue + '›'));
+    assert.ok(rows[0]!.includes(p.em + '/hub 192.0.2.10'));
+    assert.ok(rows[2]!.includes(p.blue + '●'));
+    assert.ok(rows[4]!.includes(p.green + '●'));
+    for (const lamp of [2, 3, 4, 5]) assert.ok(rows[lamp]!.includes(p.dim));
+    assert.ok(rows[9]!.includes(p.red));
+  }
+});
+
+test('the footer has no meters before anything was sent, and the one key hint at its right is the first to give way', () => {
+  for (const [, p] of PALETTES) {
+    setPalette(p);
+    const idle = footerRow({ usage: emptyUsage() }, '', 80, [], true);
+    assert.equal(stringWidth(idle), 80);
+    assert.match(stripAnsi(idle), /^ +\? for shortcuts $/);
+    assert.ok(idle.includes(p.faint + '? for shortcuts'));
+    // Not asked for, there is none, and none on a screen narrower than 60 columns
+    assert.equal(stripAnsi(footerRow({ usage: emptyUsage() }, '', 80)), ' ');
+    assert.equal(
+      stripAnsi(footerRow({ usage: emptyUsage() }, '', 59, [], true)),
+      ' ',
+    );
+    const usage = {
+      input_tokens: 36_600,
+      output_tokens: 560,
+      cache_read_tokens: 20_000,
+    };
+    assert.match(
+      stripAnsi(footerRow({ usage }, '', 80, [], true)),
+      /^ ↑ 36\.6k · ↓ 560 · cache 54\.6% +\? for shortcuts $/,
+    );
+    // Right of an extension's status, and gone before it where the two do not fit
+    const status = [{ text: 'notes · tester', lamp: 'ok' as const }];
+    const both = footerRow({ usage }, '', 80, status, true);
+    assert.equal(stringWidth(both), 80);
+    assert.match(stripAnsi(both), /● notes · tester {2}\? for shortcuts $/);
+    const tight = stripAnsi(footerRow({ usage }, '', 62, status, true));
+    assert.ok(
+      tight.endsWith('● notes · tester ') && !tight.includes('shortcuts'),
+      tight,
+    );
+    // A flash takes the right side
+    const flashed = stripAnsi(footerRow({ usage }, 'Copied', 80, status, true));
+    assert.ok(
+      !flashed.includes('shortcuts') && flashed.trimEnd().endsWith('Copied'),
+      flashed,
     );
   }
 });
@@ -375,6 +455,7 @@ test('the strip sits under the footer: a header naming what is there, subagent r
   for (const [, p] of PALETTES) {
     setPalette(p);
     const state = screen();
+    state.usage = { ...emptyUsage(), input_tokens: 1200, output_tokens: 80 };
     state.subagents = [
       {
         id: 'session-0001-abcdef12',
@@ -1308,9 +1389,12 @@ test('an attached session shows the busy verb while it works and the turn line a
     ui.input.close();
     await app.runtime?.close();
   });
-  // Loaded: the header and the meters are there.
+  // Loaded: nothing was sent yet, so the footer has the key hint and no meters.
   assert.equal(app.state.connected, true);
-  assert.ok(rendered.some((row) => stripAnsi(row).includes('cache 0.0%')));
+  assert.ok(!rendered.some((row) => stripAnsi(row).includes('cache')));
+  assert.ok(
+    rendered.some((row) => stripAnsi(row).trim() === '? for shortcuts'),
+  );
   await app.submit('hello');
   const verbs = BUSY_VERBS.join('|');
   assert.match(label, new RegExp(`^╭──(${verbs})… · \\d+s · ↓ 0─`));
