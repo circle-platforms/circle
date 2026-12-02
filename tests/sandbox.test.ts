@@ -59,6 +59,54 @@ test('Windows cancellation waits for the original tree termination after shell c
   );
 });
 
+test("Windows cancellation asks taskkill nothing for a shell that has ended: its PID may be another program's", () => {
+  // Isolate builtin mocks and platform changes from the other test workers.
+  const sandboxUrl = new URL('../src/sandbox.ts', import.meta.url).href;
+  const script = `
+    import assert from 'node:assert/strict';
+    import childProcess from 'node:child_process';
+    import { EventEmitter } from 'node:events';
+    import { syncBuiltinESMExports } from 'node:module';
+    import { setTimeout as delay } from 'node:timers/promises';
+    import { Sandbox } from ${JSON.stringify(sandboxUrl)};
+    const child = new EventEmitter();
+    child.pid = 123;
+    child.exitCode = null;
+    child.signalCode = null;
+    child.stdout = new EventEmitter();
+    child.stderr = new EventEmitter();
+    childProcess.spawn = () => child;
+    const requests = [];
+    childProcess.execFile = (file, args, callback) => {
+      requests.push(args);
+      queueMicrotask(() => callback(null));
+    };
+    syncBuiltinESMExports();
+    Object.defineProperty(process, 'platform', {value: 'win32'});
+    const controller = new AbortController();
+    const running = new Sandbox(process.cwd()).execute('echo ready', controller.signal);
+    // The shell has ended and Node has said so; its output is still held open by what it started
+    child.exitCode = 0;
+    controller.abort();
+    // Include the force-escalation timer.
+    await delay(650);
+    assert.deepEqual(requests, []);
+    child.emit('close', 0);
+    const result = await running;
+    assert.match(result.output, /Stopped:/);
+  `;
+  assert.doesNotThrow(() =>
+    execFileSync(
+      process.execPath,
+      ['--import', 'tsx', '--input-type=module', '-e', script],
+      {
+        timeout: 10000,
+        stdio: 'pipe',
+      },
+    ),
+  );
+});
+
 test('a confined sandbox keeps every path a tool names inside its workspace and the folders Circle writes its own output in', (t) => {
   const root = scratch(t, 'circle-confined-');
   const workspace = join(root, 'mine');
