@@ -450,6 +450,46 @@ test('skill_run foreground promotion also requires the real script entry to star
   assert.equal(existsSync(join(workspace, 'check-record-receipt.json')), false);
 });
 
+test('a script that has started and taken its spec folder away before the start is checked is a background job that started', async (t) => {
+  const root = await realpath(scratch(t, 'circle-skill-started-early-'));
+  const workspace = join(root, 'workspace');
+  const skillsRoot = join(root, 'skills');
+  await Promise.all([
+    mkdir(workspace, { recursive: true }),
+    mkdir(skillsRoot, { recursive: true }),
+  ]);
+  await writeSyntheticPack(skillsRoot, 'recompose');
+  const jobs = new JobRegistry(
+    new Sandbox(workspace, join(root, 'background')),
+  );
+  cleanup(t, () => jobs.close().then(() => {}));
+  // The entry removes its spec folder as it starts. Here it has done so before Circle looks for the folder, as on a
+  // machine where the new process runs first.
+  const startShell = jobs.startShell.bind(jobs);
+  jobs.startShell = async (command, ...rest) => {
+    const job = await startShell(command, ...rest);
+    const folder = join(
+      tmpdir(),
+      /circle-script-[A-Za-z0-9_-]+/.exec(String(command))![0],
+    );
+    await until(() => !existsSync(folder), {
+      label: 'the entry to take its spec folder away',
+    });
+    return job;
+  };
+  const answer = await runScript(
+    { root: skillsRoot, pack: 'recompose', script: 'tools/check-record.ts' },
+    {
+      jobs,
+      owner: { sessionId: 'started-early' },
+      signal: new AbortController().signal,
+      cwd: workspace,
+      background: true,
+    },
+  );
+  assert.match(answer, /^In background: j\d+ · shell · /);
+});
+
 test('skill_run background returns after the real runner starts and preserves actual effects', async (t) => {
   const root = await realpath(scratch(t, 'circle-skill-background-real-'));
   const home = join(root, 'home');

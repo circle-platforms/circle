@@ -66,6 +66,7 @@ import {
 } from './agent_rows.js';
 import { paletteRev } from '../ink/theme.js';
 import { PLAN_CHOICES } from '../plan_file.js';
+import { COMMAND_MARK, DONE_MARK, WAITING_MARK } from './notice_marks.js';
 import { withoutHookLines } from '../hook_display.js';
 export interface ScreenState {
   messages: Message[];
@@ -182,6 +183,7 @@ const CONTINUES: Record<string, string[]> = {
   text: ['thinking'],
   thinking: ['thinking'],
   tool: ['tool'],
+  lamp: ['lamp'],
 };
 // Rows of a frozen message, by message identity: the store serves the same message objects
 // while a head does not move, so the rows survive repaints. The key carries the theme, the
@@ -316,6 +318,26 @@ export function transcriptRows(state: ScreenState, width: number): string[] {
     else placed.set(anchor, [...(placed.get(anchor) ?? []), note]);
   });
   const noticeBlock = (note: string): void => {
+    if (note.startsWith(COMMAND_MARK)) {
+      user(note.slice(COMMAND_MARK.length));
+      return;
+    }
+    const lamp = note.startsWith(DONE_MARK)
+      ? 'ok'
+      : note.startsWith(WAITING_MARK)
+        ? 'wait'
+        : undefined;
+    if (lamp) {
+      block(
+        statusLight(lamp),
+        note.slice(DONE_MARK.length),
+        '',
+        p.dim,
+        false,
+        'lamp',
+      );
+      return;
+    }
     const failed = note.startsWith('✖') && !note.startsWith('✖ Interrupted');
     block(
       note.startsWith('✖') ? '✖' : ' ',
@@ -767,6 +789,7 @@ export function renderScreen(
         state.flash,
         width,
         state.extensionStatus,
+        true,
       ),
     );
   bottom.push(...strip);
@@ -894,7 +917,6 @@ export function renderScreen(
       workspace: state.workspace,
       branch: state.branch,
       gate: state.gate,
-      connected: state.connected,
       welcomeInView:
         !state.agentDetail &&
         !state.jobDetail &&

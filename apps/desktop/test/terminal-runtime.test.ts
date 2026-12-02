@@ -439,7 +439,12 @@ test('compaction preserves device terminals whether it succeeds or fails', async
         },
         { message: assistant('connected') },
         outcome === 'succeeded'
-          ? { message: assistant('compact summary') }
+          ? {
+              // Under headings a summary is asked for: the conversation's own answer without them is none.
+              message: assistant(
+                '## Goal\ncompact summary\n\n## Progress\nnone\n\n## Open tasks\nnone',
+              ),
+            }
           : {
               message: {
                 id: `failed-summary-${outcome}`,

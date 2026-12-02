@@ -209,7 +209,11 @@ test('the strip lists only subagents that run: a selected one that ended leaves 
   assert.ok(!rows.some((row) => row.includes('general-purpose·00000001')));
   assert.ok(rows.some((row) => row.includes('general-purpose·00000002')));
   // nothing runs: no header, no stray row under the footer
-  const s = state({ subagents: [done], selectedAgent: done.id });
+  const s = state({
+    subagents: [done],
+    selectedAgent: done.id,
+    usage: { ...emptyUsage(), input_tokens: 10, output_tokens: 1 },
+  });
   rows = renderScreen(s, 100, 40).map(stripAnsi);
   assert.equal(s.stripAgents, undefined);
   assert.ok(!rows.some((row) => row.includes('general-purpose·')));

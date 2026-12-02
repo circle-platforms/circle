@@ -34,7 +34,7 @@
     "react-dom": "19.3.0",
     "react-markdown": "10.1.0",
     "react-resizable-panels": "4.14.3",
-    "react-router-dom": "7.18.4",
+    "react-router-dom": "7.18.7",
     "remark-gfm": "4.0.1"
   },
   "devDependencies": {

@@ -47,7 +47,7 @@
     "prettier": "3.9.9",
     "tsx": "4.23.15",
     "typescript": "7.0.2",
-    "ws": "8.22.0"
+    "ws": "8.23.1"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "0.132.1",
@@ -57,7 +57,7 @@
     "@xterm/headless": "6.0.0",
     "ajv": "8.20.0",
     "entities": "8.1.0",
-    "glob": "14.0.2",
+    "glob": "14.0.6",
     "koffi": "3.3.3",
     "marked": "18.1.0",
     "openai": "7.30.1",

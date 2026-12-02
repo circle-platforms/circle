@@ -27,6 +27,7 @@ import {
   messageTokenEstimate,
   requestBudget,
   resolveBudget,
+  recallInputReceipts,
   BudgetExceeded,
 } from './request_budget.js';
 import { CompactionEngine, type CompactionFrame } from './compaction_engine.js';
@@ -273,9 +274,11 @@ export class ContextManager {
     tools: Tool[],
     signal: AbortSignal,
     subagent = false,
+    effort?: string,
   ): Promise<Message[]> {
     signal.throwIfAborted();
     const raw = this.store.messages(sessionId);
+    recallInputReceipts(model, raw, this.options.contextWindow);
     const visible = this.store.projectedMessages(sessionId);
     const reminders = [
       planReminder(raw, visible, restoredTodos(raw), subagent),
@@ -318,6 +321,7 @@ export class ContextManager {
       await this.compact(sessionId, model, signal, '', {
         system,
         tools,
+        ...(effort ? { effort } : {}),
         trigger:
           estimate >= budget.window * AUTO_COMPACT_SHARE ? 'auto' : 'overflow',
       });

@@ -88,6 +88,17 @@ export function currentMcpRuleTool(
     : undefined;
 }
 
+/**
+ * Characters that turn the direction of the text around them, or that are written and cannot be seen: marks,
+ * embeddings, overrides and isolates of direction, the soft hyphen, the zero-width space, the word joiner, the
+ * invisible operators and the format characters after them, the fillers that draw as a blank, the byte order mark and
+ * the tag characters. In a title, which a line shows beside other text, they could put that line in another order,
+ * make two titles look alike or carry text nobody reads. The joiners a script or an emoji is written with (U+200C,
+ * U+200D) are not among them.
+ */
+export const DIRECTION_OR_HIDDEN =
+  /[\u00ad\u034f\u061c\u115f\u1160\u180e\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u3164\ufeff\uffa0\u{e0000}-\u{e007f}]/gu;
+
 /** What `/mcp` says of a server that signs in as another (`sign_in_of`) when that one's sign-in is missing or was refused. */
 export function needsSignInOf(lender: string): string {
   return `needs the sign-in of ${lender}`;

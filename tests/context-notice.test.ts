@@ -13,7 +13,7 @@ import { AgentRuntime } from '../src/runtime.js';
 import { defaultSettings } from '../src/settings.js';
 import { ScriptedModel } from '../src/testing.js';
 import type { Message, ModelRequest } from '../src/types.js';
-import { cleanup, scratch } from './helpers.js';
+import { cleanup, scratch, summaryOf } from './helpers.js';
 
 test('the context notice comes between 80% and 100% of the compaction point, the sooner of 85% of the window and the room left beside the answer', () => {
   // A 128k window keeping 32k for the answer and a 12.8k margin stops fitting at 83.2k, before 85%
@@ -252,8 +252,8 @@ test("an extension's model wrapper measures a request as the model does: its inp
 for (const near of [false, true]) {
   test(`the model's compaction tool ${near ? 'installs a summary near the limit' : 'keeps the previous input below the reminder threshold'}`, async (t) => {
     const root = scratch(t);
-    const reply = (id: string) => ({
-      message: { id, role: 'assistant' as const, content: id },
+    const reply = (id: string, content = id) => ({
+      message: { id, role: 'assistant' as const, content },
     });
     const model: ScriptedModel = Object.assign(
       new ScriptedModel([
@@ -274,7 +274,7 @@ for (const near of [false, true]) {
             cache_read_tokens: 0,
           },
         }),
-        ...(near ? [reply('summary')] : []),
+        ...(near ? [reply('summary', summaryOf('summary'))] : []),
         reply('continued'),
       ]),
       {

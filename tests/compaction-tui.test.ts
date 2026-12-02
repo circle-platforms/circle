@@ -4,7 +4,7 @@ import { SessionApp } from '../src/tui/session_app.js';
 import { ScriptedModel } from '../src/testing.js';
 import { defaultSettings } from '../src/settings.js';
 import { emptyUsage, type Message } from '../src/types.js';
-import { scratch, cleanup } from './helpers.js';
+import { scratch, cleanup, summaryOf } from './helpers.js';
 import { compactionRow } from '../src/tui/status_rows.js';
 import { CompactionProgress } from '../src/compaction.js';
 import { stripAnsi, stringWidth } from '../src/ink/string_width.js';
@@ -207,7 +207,13 @@ test("a finished compaction's notice reads its checkpoint once across repaints",
     workspace = scratch(t),
     settings = defaultSettings();
   const model = new ScriptedModel([
-    { message: { id: 'summary', role: 'assistant', content: 'summary' } },
+    {
+      message: {
+        id: 'summary',
+        role: 'assistant',
+        content: summaryOf('summary'),
+      },
+    },
   ]);
   const app = new SessionApp(workspace, home, settings);
   const ui = app as any;

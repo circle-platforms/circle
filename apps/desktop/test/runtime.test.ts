@@ -652,7 +652,10 @@ test('desktop observes terminal-owned compaction without taking its lease, cance
       entered();
       await gate;
       return {
-        message: assistant('Complete synthetic checkpoint.'),
+        // Under headings a summary is asked for: the conversation's own answer without them is none.
+        message: assistant(
+          '## Goal\nComplete synthetic checkpoint.\n\n## Progress\nnone\n\n## Open tasks\nnone',
+        ),
         usage: { input_tokens: 100, output_tokens: 8, cache_read_tokens: 0 },
       };
     },

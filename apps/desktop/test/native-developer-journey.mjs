@@ -2376,11 +2376,19 @@ try {
           view
             .locator('.file-view-heading strong')
             .getByText(name, { exact: true });
-        await openNativeProjectFile(page, 'README.md');
+        await openMode('files');
+        const tree = page.getByRole('tree', { name: 'files', exact: true });
+        const row = (name) => tree.getByRole('treeitem', { name, exact: true });
+        // Keep both fixture rows in the same tree throughout the switch.
+        await page
+          .getByRole('textbox', { name: 'filter files', exact: true })
+          .fill('.md');
+        await row('AGENTS.md').waitFor();
+        await row('README.md').click();
         await heading('README.md').waitFor();
         await page.locator('[data-inspector-mode="overlay"]').waitFor();
-        // The tree beside the file opens the next one.
-        await openNativeProjectFile(page, 'AGENTS.md');
+        // Select the second file beside the first, without closing the editor or changing the filter.
+        await row('AGENTS.md').click();
         await heading('AGENTS.md').waitFor();
         await until(
           async () =>
@@ -2412,6 +2420,9 @@ try {
           'the drawer closes with the file again',
         );
         assert.equal(await message.inputValue(), draft);
+      } catch (error) {
+        await screenshot('09a-narrow-file-before-cleanup').catch(() => {});
+        throw error;
       } finally {
         await closeFile();
         await closeDrawer();

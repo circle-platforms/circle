@@ -83,6 +83,15 @@ export function networkSummary(value = currentNetworkStatus()): string {
     : 'off';
   return `network: proxy ${proxy}; trust ${value.authorities} authorities (${sources})${value.bundle ? `; bundle ${value.bundle}` : ''}${value.problems.length ? `; ${value.problems.join('; ')}` : ''}`;
 }
+/** Whether the network is as Node.js has it: no proxy, no authority added, nothing that could not be used. */
+export function networkIsPlain(value = currentNetworkStatus()): boolean {
+  return (
+    !value.proxy &&
+    value.sources.length <= 1 &&
+    !value.bundle &&
+    !value.problems.length
+  );
+}
 export function networkProblem(problem: string): void {
   status.problems.push(safeNetworkText(problem));
 }

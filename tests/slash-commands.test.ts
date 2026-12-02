@@ -757,6 +757,133 @@ test('/yolo takes off, 0, false and no as off; /plan takes on and off and says w
   assert.equal(app.state.notices.at(-1), 'Read-only off');
 });
 
+test('a command that leaves a line in the conversation has itself above it as it was typed, and one that leaves none leaves no trace', async (t) => {
+  const home = scratch(t);
+  const workspace = scratch(t);
+  mkdirSync(join(workspace, '.circle', 'commands'), { recursive: true });
+  writeFileSync(
+    join(workspace, '.circle', 'commands', 'review.md'),
+    '---\ndescription: Review a file\n---\nReview $1 carefully.\n',
+  );
+  const { app, model } = await session(
+    t,
+    [{ message: { id: 'a1', role: 'assistant', content: 'reviewed' } }],
+    { home, workspace, settings: trustFolder(defaultSettings(), workspace) },
+  );
+  const before = app.state.notices.length;
+  await app.submit('/plan on');
+  assert.deepEqual(app.state.notices.slice(before), [
+    '› /plan on',
+    'Read-only on · writes and shell are blocked, except the plan',
+  ]);
+  // The two stand together in the conversation, after the same message
+  assert.equal(
+    app.state.noticeAnchors!.at(-2),
+    app.state.noticeAnchors!.at(-1),
+  );
+  // A footer flash is not a line of the conversation
+  await app.submit('/plan on');
+  assert.equal(app.state.flash, 'Read-only is already on');
+  assert.equal(app.state.notices.length, before + 2);
+  // A failure has the command above it too
+  await app.submit('/extensions enable nothing-here');
+  assert.deepEqual(app.state.notices.slice(-2), [
+    '› /extensions enable nothing-here',
+    '✖ No extension named nothing-here',
+  ]);
+  // A command that was not typed, as a key runs it, has no line of its own
+  await app.command('plan', 'off');
+  assert.deepEqual(app.state.notices.slice(-2), [
+    '✖ No extension named nothing-here',
+    'Read-only off',
+  ]);
+  // A command that sends a message has that message as its line
+  const said = app.state.notices.length;
+  await app.submit('/review notes.md');
+  assert.match(model.requests[0]!.messages.at(-1)!.content, /Review notes\.md/);
+  assert.deepEqual(
+    app.state.notices.slice(said).filter((note) => note.startsWith('›')),
+    [],
+  );
+});
+
+test("a secret's value typed after its name is kept off the screen and out of the input history, as the command says it would be", async (t) => {
+  const { app, ui, home, key } = await session(t);
+  const value = 'synthetic-value-0123456789';
+  // Typed in the box and sent, as a person does
+  for (const char of `/secrets API_KEY=${value}`) await key(char, char);
+  await key('enter');
+  await until(() => app.state.notices.some((note) => note.startsWith('✖')));
+  assert.deepEqual(app.state.notices.slice(-2), [
+    '› /secrets API_KEY=…',
+    "✖ Type a secret's value on its masked card: /secrets API_KEY, then enter",
+  ]);
+  ui.repaint();
+  assert.equal(JSON.stringify(app.state).includes(value), false);
+  // The history has what works in its place, and no file in the data folder has the value
+  assert.deepEqual(
+    ui.history.items.filter((item: string) => item.includes('secrets')),
+    ['/secrets API_KEY'],
+  );
+  const files = (folder: string): string[] =>
+    readdirSync(folder, { withFileTypes: true }).flatMap((entry) =>
+      entry.isDirectory()
+        ? files(join(folder, entry.name))
+        : entry.isFile()
+          ? [join(folder, entry.name)]
+          : [],
+    );
+  for (const file of files(home))
+    assert.equal(readFileSync(file).includes(value), false, file);
+  // A value after a space is refused as well, and is kept off the screen the same way
+  for (const char of `/secrets API_KEY ${value}`) await key(char, char);
+  await key('enter');
+  await until(() => app.state.notices.at(-2) === '› /secrets API_KEY …');
+  assert.match(app.state.notices.at(-1)!, /^✖ Usage: \/secrets NAME/);
+  // What was typed and cleared with ctrl+c stays in the history, without the value
+  for (const char of `/secrets OTHER_KEY=${value}`) await key(char, char);
+  await key('ctrl+c');
+  assert.equal(app.state.draft, '');
+  assert.deepEqual(
+    ui.history.items.filter((item: string) => item.includes('secrets')),
+    ['/secrets API_KEY', '/secrets OTHER_KEY'],
+  );
+  ui.repaint();
+  assert.equal(JSON.stringify(app.state).includes(value), false);
+  for (const file of files(home))
+    assert.equal(readFileSync(file).includes(value), false, file);
+  // The body of a proposal is left out of the conversation as it is left out of the history
+  await app.submit('/memory write a synthetic note the person proposed');
+  assert.equal(app.state.notices.at(-2), '› /memory write …');
+  assert.match(app.state.notices.at(-1)!, /^✖ /);
+  assert.equal(
+    app.state.notices
+      .join('\n')
+      .includes('a synthetic note the person proposed'),
+    false,
+  );
+});
+
+test('a command that draws the screen again has itself above the one line it leaves, each with its place', async (t) => {
+  const { app, workspace } = await session(t, [answer('an answer')]);
+  await app.submit('a question');
+  await until(() => !app.runtime!.busy);
+  await app.submit('/plan on');
+  assert.equal(app.state.noticeAnchors!.length, 2);
+  // A screen that is drawn again in the same session loses its notices and their places together
+  (app as any).commandHost().clearNotices();
+  assert.deepEqual([app.state.notices, app.state.noticeAnchors], [[], []]);
+  await app.submit('/plan off');
+  const path = join(workspace, 'notes.txt');
+  writeFileSync(path, 'synthetic notes\n');
+  await app.submit(`/import ${path}`);
+  assert.deepEqual(app.state.notices, [
+    `› /import ${path}`,
+    `Imported ${path}`,
+  ]);
+  assert.equal(app.state.noticeAnchors!.length, app.state.notices.length);
+});
+
 test('/mode steps through manual, accept edits, plan and auto, and the frame names the mode', async (t) => {
   const { app, runtime } = await session(t);
   const id = runtime.session.id;
