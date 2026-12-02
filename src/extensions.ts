@@ -1111,6 +1111,17 @@ export class ExtensionHost {
       get inputEstimateFactor() {
         return base.inputEstimateFactor;
       },
+      get estimateFactorFor() {
+        return base.estimateFactorFor?.bind(base);
+      },
+      get noteInputReceipt() {
+        return base.noteInputReceipt?.bind(base);
+      },
+      // A model that reports each attempt itself: without this a compaction recorded one of
+      // its own beside the model's, a failed attempt that never was and an unknown call.
+      get reportsAttempts() {
+        return base.reportsAttempts;
+      },
       get estimateInput() {
         return base.estimateInput?.bind(base);
       },

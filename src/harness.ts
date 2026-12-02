@@ -437,6 +437,25 @@ export class Harness {
   get busy(): boolean {
     return Boolean(this.active);
   }
+  /**
+   * What every request of this conversation carries besides its messages: the system prompt
+   * as the mode has it, the tools offered now and the thinking depth it was started with. A
+   * request made of this and the same messages starts as the last step's did, which is what
+   * an endpoint's cache goes by.
+   */
+  requestFrame(): { system: string; tools: Tool[]; effort?: string } {
+    return {
+      system:
+        this.system +
+        (this.readOnly
+          ? this.options.planPrompt
+            ? '\n\n' + this.options.planPrompt()
+            : '\nRead-only mode: inspect and plan; do not change files or run commands.'
+          : ''),
+      tools: this.offered(),
+      ...(this.options.effort ? { effort: this.options.effort } : {}),
+    };
+  }
   private offered(): Tool[] {
     const withheld = this.options.skills?.withheld(this.sessionId);
     return sortTools(
@@ -1305,6 +1324,8 @@ export class Harness {
     // a person never meets a full context that compaction could have made room in
     let refused: { input: number; times: number } | undefined;
     try {
+      // Every step of this turn names it, for an endpoint that routes a turn's requests together.
+      const turn = randomUUID();
       for (let step = 0; step < (this.options.maxSteps ?? 9999); step++) {
         signal.throwIfAborted();
         // A subagent whose turns are spent ends here with what it has written: the run is cut short, not failed
@@ -1387,23 +1408,18 @@ export class Harness {
           this.bus.emit('llm_start');
           // After the user message is stored, and not for a title or side request.
           this.options.store.noteTurn(this.sessionId);
+          const messages = orderModeToolResults(
+            this.options.prepareMessages
+              ? await this.options.prepareMessages(signal)
+              : this.options.store.projectedMessages(this.sessionId),
+          );
+          const frame = this.requestFrame();
           const request: ModelRequest = {
             enforceBudget: true,
             cacheKey: this.sessionId,
-            system:
-              this.system +
-              (this.readOnly
-                ? this.options.planPrompt
-                  ? '\n\n' + this.options.planPrompt()
-                  : '\nRead-only mode: inspect and plan; do not change files or run commands.'
-                : ''),
-            messages: orderModeToolResults(
-              this.options.prepareMessages
-                ? await this.options.prepareMessages(signal)
-                : this.options.store.projectedMessages(this.sessionId),
-            ),
-            tools: this.offered(),
-            ...(this.options.effort ? { effort: this.options.effort } : {}),
+            turn,
+            ...frame,
+            messages,
             signal: stepSignal,
             notice: (event) =>
               this.bus.emit('info', { payload: { model_notice: event } }),
