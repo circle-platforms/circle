@@ -362,3 +362,9 @@ export function serversOf(
     connections.map((connection) => [connection.name, entryOf(connection)]),
   );
 }
+/**
+ * A scripted model's summary under headings a summary is asked for: an answer of the
+ * conversation's own without them is taken for no summary.
+ */
+export const summaryOf = (text: string): string =>
+  `## Goal\n${text}\n\n## Progress\nnone\n\n## Open tasks\nnone`;

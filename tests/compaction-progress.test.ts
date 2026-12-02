@@ -21,7 +21,7 @@ import { compactionPoint } from '../src/middleware/context_notice.js';
 import { jsonEvent } from '../src/headless.js';
 import { compactionRow } from '../src/tui/status_rows.js';
 import { stripAnsi } from '../src/ink/string_width.js';
-import { scratch, cleanup } from './helpers.js';
+import { scratch, cleanup, summaryOf } from './helpers.js';
 
 test('manual compaction consumes a queued user input once after the complete summary is installed', async (t) => {
   const root = scratch(t);
@@ -38,7 +38,7 @@ test('manual compaction consumes a queued user input once after the complete sum
         message: {
           id: 'summary',
           role: 'assistant',
-          content: 'Complete prior work.',
+          content: summaryOf('Complete prior work.'),
         },
         usage: emptyUsage(),
       };
@@ -521,7 +521,7 @@ test('repeated summary usage and prices survive restart exactly once without mod
       message: {
         id: 'summary-' + index,
         role: 'assistant' as const,
-        content: 'summary ' + index,
+        content: summaryOf('summary ' + index),
       },
       usage: { input_tokens: 100, output_tokens: 10, cache_read_tokens: 0 },
     })),
@@ -571,7 +571,11 @@ test('compaction history is read once while nothing writes; a stored running ope
     settings: defaultSettings(),
     model: new ScriptedModel([
       {
-        message: { id: 'summary', role: 'assistant', content: 'summary' },
+        message: {
+          id: 'summary',
+          role: 'assistant',
+          content: summaryOf('summary'),
+        },
         usage: emptyUsage(),
       },
     ]),

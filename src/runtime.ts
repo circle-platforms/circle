@@ -1606,14 +1606,18 @@ export class AgentRuntime {
         saveMediaAttachment(this.offloadImages(), item),
       webSearch: (model, query, count, context) =>
         this.searchFromModel(model, query, count, context),
-      prepareMessages: (signal) =>
-        this.context.prepare(
+      prepareMessages: (signal) => {
+        const frame = this.harness.requestFrame();
+        return this.context.prepare(
           this.session.id,
           this.harness.model,
-          this.harness.system,
-          this.harness.tools,
+          frame.system,
+          frame.tools,
           signal,
-        ),
+          false,
+          frame.effort,
+        );
+      },
       settled: () => {
         this.releaseIfAway();
         this.waitForInput();
@@ -2035,15 +2039,17 @@ export class AgentRuntime {
           saveMediaAttachment(this.offloadImages(), item),
         webSearch: (model, query, count, context) =>
           this.searchFromModel(model, query, count, context),
-        prepareMessages: (signal): Promise<Message[]> =>
-          this.context
+        prepareMessages: (signal): Promise<Message[]> => {
+          const frame = child.requestFrame();
+          return this.context
             .prepare(
               session.id,
               child.model,
-              child.system,
-              child.tools,
+              frame.system,
+              frame.tools,
               signal,
               true,
+              frame.effort,
             )
             .then((messages) => {
               // Read means this: the message is in the request that goes to the
@@ -2062,7 +2068,8 @@ export class AgentRuntime {
                 this.jobs.pending(job.id, channel.waiting);
               }
               return messages;
-            }),
+            });
+        },
       });
       child.planMode = builtinReadOnly;
       const runChild = async (signal: AbortSignal): Promise<string> => {
@@ -5208,11 +5215,7 @@ export class AgentRuntime {
         this.harness.model,
         signal,
         hint,
-        {
-          system: this.harness.system,
-          tools: this.harness.tools,
-          hookTrigger: 'auto',
-        },
+        { ...this.harness.requestFrame(), hookTrigger: 'auto' },
       );
     if (this.activeCompaction || this.harness.busy)
       throw new Error('a turn is running');
@@ -5222,7 +5225,7 @@ export class AgentRuntime {
       this.harness.model,
       this.compactionController.signal,
       hint,
-      { system: this.harness.system, tools: this.harness.tools },
+      this.harness.requestFrame(),
     );
     let completed = false;
     try {
