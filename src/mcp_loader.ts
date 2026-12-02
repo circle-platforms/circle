@@ -96,6 +96,7 @@ import { tokenLen } from './middleware/tool_result_prune.js';
 import type { Job, JobOwner } from './jobs.js';
 import type { ElicitationAnswer } from './hooks.js';
 import {
+  DIRECTION_OR_HIDDEN,
   environmentThenSecrets,
   expandReferences,
   mcpToolName,
@@ -558,10 +559,16 @@ export function buildMcpConnections(
     }
     // What a server is called is the person's to say, as what its tools may do is: not a file's that a repository can write
     if (scope !== 'project' && typeof item.title === 'string') {
-      const title = item.title
-        .replace(/[\s\x00-\x1f\x7f]+/g, ' ')
-        .trim()
-        .slice(0, 80);
+      // One line of what can be seen, 80 characters of it, none of them cut in half
+      const title = Array.from(
+        item.title
+          .replace(DIRECTION_OR_HIDDEN, '')
+          .replace(/[\s\x00-\x1f\x7f]+/g, ' ')
+          .trim(),
+      )
+        .slice(0, 80)
+        .join('')
+        .trim();
       if (title) connection.title = title;
     }
     // Below a second the entry's limit is not read, as the documented format has it

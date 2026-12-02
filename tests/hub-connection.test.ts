@@ -32,6 +32,27 @@ import { writePrivateJson } from '../src/settings.js';
 import { join } from 'node:path';
 import { scratch } from './helpers.js';
 
+/** Every character a title may not carry for turning its line or for not being seen. */
+const between = (first: number, last: number): number[] =>
+  Array.from({ length: last - first + 1 }, (_, index) => first + index);
+const TURNING_OR_HIDDEN = [
+  0xad,
+  0x34f,
+  0x61c,
+  0x115f,
+  0x1160,
+  0x180e,
+  0x200b,
+  0x200e,
+  0x200f,
+  ...between(0x202a, 0x202e),
+  ...between(0x2060, 0x206f),
+  0x3164,
+  0xfeff,
+  0xffa0,
+  ...between(0xe0000, 0xe007f),
+];
+
 test('an address is taken with or without its scheme, as the Hub itself, and nothing else', () => {
   assert.deepEqual(
     hubCandidates(' hub.example.test:7420 ').map((url) => url.href),
@@ -527,6 +548,24 @@ test('a list that is wrong leaves out what is wrong and nothing else: not a list
     /title/,
   );
   assert.match(why(component('control-title', { title: 'a\nb' })), /title/);
+  // A title that would turn the line it stands in, or that hides part of itself, is not a plain short text either
+  for (const code of TURNING_OR_HIDDEN)
+    assert.match(
+      why(
+        component('marked', {
+          title: `Docs${String.fromCodePoint(code)}txet`,
+        }),
+      ),
+      /title/,
+      'U+' + code.toString(16),
+    );
+  // What a script or an emoji is written with is part of the title
+  assert.deepEqual(
+    parse([
+      component('joined', { title: 'می\u200cخواهم 👨\u200d👩\u200d👧' }),
+    ]).components.map((item) => item.title),
+    ['می\u200cخواهم 👨\u200d👩\u200d👧'],
+  );
   assert.match(
     why(component('no-address', { endpoint: undefined })),
     /not a web address/,

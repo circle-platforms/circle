@@ -167,8 +167,9 @@ import type { TerminalApproval } from '../terminal/protocol.js';
 import { loadSecrets } from '../secrets.js';
 import { KnowledgeService } from '../knowledge/service.js';
 import { knowledgeLamp, knowledgeSyncNotice } from './knowledge_view.js';
-import { signInChanges } from './sign_in_notice.js';
+import { isSignInRow, signInChanges } from './sign_in_notice.js';
 import { COMMAND_MARK, DONE_MARK, WAITING_MARK } from './notice_marks.js';
+import { commandEcho, commandHistory } from './command_echo.js';
 import { PROTOCOLS } from '../protocols.js';
 import { JobWake, unsaidNotices, waitingSentence } from '../job_wake.js';
 import {
@@ -214,8 +215,10 @@ interface SessionView {
   hubReloginRunning?: boolean;
   /** The MCP servers that waited for the person to sign in at the last change of their status. */
   signInWaiting?: Set<string>;
-  /** By server, the last line the conversation has of its sign-in: the one to replace, or to put the next under. */
-  signInLines?: Map<string, string>;
+  /** By server, the row the conversation has for it while it waits for its sign-in. */
+  signInRows?: Map<string, string>;
+  /** By server, the last line said of a sign-in that is done: its own, or that of the last server said under it. */
+  signInTails?: Map<string, string>;
 }
 /** The command being run, as it was typed, until the conversation has shown it above the first line it leaves there. */
 const typedCommand = new AsyncLocalStorage<{ text: string; shown: boolean }>();
@@ -1174,7 +1177,7 @@ export class SessionApp {
   }
   // A notice goes after the message on screen when it came, not under everything that
   // arrives later: `''` before the first message, nothing when no session is open yet.
-  private addNotice(text: string): void {
+  private addNotice(text: string, echo = true): void {
     // A second Resumed line for the same switch is the same event drawn twice.
     if (
       /^(?:Resumed|Continued|Forked) /.test(text) &&
@@ -1187,28 +1190,36 @@ export class SessionApp {
       /^(?:Resumed|Continued|Forked|Open in another terminal) /.test(text) ||
       text === 'this session is writable again' ||
       text === 'view only, the draft stays';
-    const anchor = trail
-      ? undefined
-      : this.runtime
-        ? (this.undo
-            .visible(this.runtime.harness.messages)
-            .filter(
-              (message) =>
-                !message.internal ||
-                message.internal === 'job_notice' ||
-                message.internal === 'hook_notice' ||
-                message.internal === 'interrupted',
-            )
-            .at(-1)?.id ?? '')
-        : undefined;
+    const anchor = trail ? undefined : this.noticeAnchor();
     const typed = typedCommand.getStore();
-    if (typed && !typed.shown) {
+    if (echo && typed && !typed.shown) {
       typed.shown = true;
       this.state.notices.push(COMMAND_MARK + typed.text);
       anchors.push(anchor);
     }
     this.state.notices.push(text);
     anchors.push(anchor);
+  }
+  /** Runs a command a person typed: it stands above the first line it leaves, without what it keeps off the screen. */
+  private runTyped(typed: string, name: string, args: string): Promise<void> {
+    return typedCommand.run({ text: commandEcho(typed), shown: false }, () =>
+      this.command(name, args),
+    );
+  }
+  /** Where a notice goes now: after the newest message on screen, `''` before the first, nothing with no session open. */
+  private noticeAnchor(): string | undefined {
+    return this.runtime
+      ? (this.undo
+          .visible(this.runtime.harness.messages)
+          .filter(
+            (message) =>
+              !message.internal ||
+              message.internal === 'job_notice' ||
+              message.internal === 'hook_notice' ||
+              message.internal === 'interrupted',
+          )
+          .at(-1)?.id ?? '')
+      : undefined;
   }
   private fail(error: unknown): void {
     if (
@@ -2182,50 +2193,101 @@ export class SessionApp {
     }
   }
   /**
-   * A sign-in in the browser, or by a code, ends while the person is on another page, long after the command that started
-   * it returned: the conversation has a row for the server while it waits, and in its place, when the wait is over, how
-   * it ended and how many tools the server offers then.
+   * Brings the rows the conversation has for the servers' sign-ins in line with where the servers stand. A server that
+   * waits for the person has a row, which says what it waits for now (the page, then the code to type on it). When the
+   * wait is over, how it ended takes the row's place, with how many tools the server offers then; where the conversation
+   * has gone on since the row was put there, it is said after the newest message instead, where the person reads, and
+   * the row is taken away. A server that takes that sign-in is said to have connected under it. Called at every change
+   * of the servers' status and after every command, since a command may load the servers again without a change being
+   * reported, or bring back a screen whose rows are no longer true.
    */
   private noticeSignIns(view: SessionView): void {
     const runtime = view.runtime;
     if (this.ended || !runtime || runtime.isClosing) return;
-    const changes = signInChanges(
-      view.signInWaiting ?? new Set(),
-      runtime.mcp.status,
-    );
+    const waited = view.signInWaiting ?? new Set<string>();
+    const changes = signInChanges(waited, runtime.mcp.status);
     view.signInWaiting = changes.waiting;
-    const lines = (view.signInLines ??= new Map());
+    const rows = (view.signInRows ??= new Map());
+    const tails = (view.signInTails ??= new Map());
     const notices = this.state.notices;
     const anchors = (this.state.noticeAnchors ??= []);
     while (anchors.length < notices.length) anchors.push(undefined);
-    for (const { name, text } of changes.started) {
+    let changed = false;
+    /** Takes the row at `at` away, and gives back the command above it when the row was all that command left. */
+    const take = (at: number): string | undefined => {
+      const alone =
+        at > 0 &&
+        notices[at - 1]!.startsWith(COMMAND_MARK) &&
+        anchors[at - 1] === anchors[at] &&
+        (at + 1 === notices.length ||
+          anchors[at + 1] !== anchors[at] ||
+          notices[at + 1]!.startsWith(COMMAND_MARK));
+      notices.splice(at, 1);
+      anchors.splice(at, 1);
+      changed = true;
+      if (!alone) return undefined;
+      anchors.splice(at - 1, 1);
+      return notices.splice(at - 1, 1)[0];
+    };
+    for (const [name, text] of changes.rows) {
       const line = WAITING_MARK + text;
-      lines.set(name, line);
-      this.addNotice(line);
+      const shown = rows.get(name);
+      const at = shown === undefined ? -1 : notices.lastIndexOf(shown);
+      rows.set(name, line);
+      if (at < 0) {
+        // The row of a wait that began stands under the command that began it. One put back on a screen that lost
+        // it, as /new and /undo leave one, is not what the command of that moment left.
+        this.addNotice(line, !waited.has(name));
+        changed = true;
+      } else if (shown !== line) {
+        notices[at] = line;
+        changed = true;
+      }
     }
-    for (const { name, under, text, failed } of changes.ended) {
-      const line =
-        text === undefined ? undefined : (failed ? '✖ ' : DONE_MARK) + text;
-      const own = lines.get(name);
-      const at = own === undefined ? -1 : notices.lastIndexOf(own);
-      const above =
-        under === undefined ? -1 : notices.lastIndexOf(lines.get(under) ?? '');
-      lines.delete(name);
-      if (line === undefined) {
-        if (at >= 0) {
-          notices.splice(at, 1);
-          anchors.splice(at, 1);
-        }
+    const here = this.noticeAnchor();
+    // A server whose own sign-in ended before the servers that take it: their lines go under its line
+    const ended = [...changes.ended].sort(
+      (a, b) => Number(a.under !== undefined) - Number(b.under !== undefined),
+    );
+    for (const { name, under, text, failed } of ended) {
+      const shown = rows.get(name);
+      const at = shown === undefined ? -1 : notices.lastIndexOf(shown);
+      rows.delete(name);
+      if (text === undefined) {
+        if (at >= 0) take(at);
         continue;
       }
-      if (at >= 0) notices[at] = line;
-      else if (above >= 0) {
+      const line = (failed ? '✖ ' : DONE_MARK) + text;
+      changed = true;
+      if (under === undefined) {
+        if (at >= 0 && anchors[at] === here) notices[at] = line;
+        else {
+          // The conversation has gone on: the row is taken away, with the command that began the wait when the row
+          // was all it left, and both are said where the person reads now
+          const command = at >= 0 ? take(at) : undefined;
+          if (command !== undefined) this.addNotice(command, false);
+          this.addNotice(line, false);
+        }
+        if (!failed) tails.set(name, line);
+        continue;
+      }
+      const tail = tails.get(under);
+      const above = tail === undefined ? -1 : notices.lastIndexOf(tail);
+      if (above >= 0 && anchors[above] === here) {
         notices.splice(above + 1, 0, line);
         anchors.splice(above + 1, 0, anchors[above]);
-      } else this.addNotice(line);
-      if (!failed) lines.set(under ?? name, line);
+      } else this.addNotice(line, false);
+      if (!failed) tails.set(under, line);
     }
-    if (changes.started.length || changes.ended.length) this.repaint();
+    // A row for a wait that is over, as a screen brought back by /undo has it, and a second row for the same wait
+    const live = new Set(rows.values());
+    for (let at = notices.length - 1; at >= 0; at--) {
+      const notice = notices[at]!;
+      if (!isSignInRow(notice) || live.delete(notice)) continue;
+      // Where the command above the row went with it, the next notice to look at is the one before both
+      if (take(at) !== undefined) at--;
+    }
+    if (changed) this.repaint();
   }
   private maybePromptHubRelogin(view: SessionView): void {
     const runtime = view.runtime;
@@ -3591,9 +3653,7 @@ export class SessionApp {
         const slash = parseSlash(shown, extra);
         if (slash) {
           this.composer.set('');
-          await typedCommand.run({ text: shown, shown: false }, () =>
-            this.command(slash.name, slash.args),
-          );
+          await this.runTyped(shown, slash.name, slash.args);
         } else {
           const word = commandWord(raw);
           const off = word ? this.runtime?.extensions.offCommand(word) : '';
@@ -3639,9 +3699,11 @@ export class SessionApp {
   // A history file that cannot be written (read-only folder, antivirus) is said
   // once per error; the entry stays in memory and is retried with the next one.
   private historyFailures = new Set<string>();
-  private remember(text: string): void {
-    // Structured proposals may be refused for credentials or size; keep their bodies out of input history.
-    if (/^\/(?:memory\s+(?:write|edit)|knowledge\s+edit)\b/.test(text)) return;
+  private remember(typed: string): void {
+    // Structured proposals may be refused for credentials or size, and a secret's value is not typed in the box: the
+    // input history keeps neither.
+    const text = commandHistory(typed);
+    if (text === undefined) return;
     if (this.history.add(text)) return;
     const error =
       this.history.persistenceError ??
@@ -3735,9 +3797,7 @@ export class SessionApp {
       ]);
       const slash = parseSlash(message, extra);
       if (slash) {
-        await typedCommand.run({ text: shown.trim(), shown: false }, () =>
-          this.command(slash.name, slash.args),
-        );
+        await this.runTyped(shown.trim(), slash.name, slash.args);
         return;
       }
       if (
@@ -3972,6 +4032,13 @@ export class SessionApp {
         app.previousSession = value;
       },
       notice: (text) => this.inView(owner, () => this.notice(text)),
+      clearNotices: () => {
+        owner.state.notices = [];
+        owner.state.noticeAnchors = [];
+        // The command stands above the first line it leaves on the screen that is drawn again
+        const typed = typedCommand.getStore();
+        if (typed) typed.shown = false;
+      },
       flash: (text, ttl) => this.inView(owner, () => this.flash(text, ttl)),
       fail: (error) => this.inView(owner, () => this.fail(error)),
       repaint: () => this.repaint(),
@@ -4201,16 +4268,24 @@ export class SessionApp {
       if (!this.state.draft) this.composer.restore(`/${name}`);
       return;
     }
-    if (await runCommand(this.commandHost(), name, args, () => this.leave()))
-      return;
     try {
-      await this.inView(view, () => this.ownCommand(name, args));
-    } catch (error) {
-      this.inView(view, () =>
-        this.fail(
-          `/${name} failed: ${error instanceof Error ? error.message : String(error)}`,
-        ),
-      );
+      if (await runCommand(this.commandHost(), name, args, () => this.leave()))
+        return;
+      try {
+        await this.inView(view, () => this.ownCommand(name, args));
+      } catch (error) {
+        this.inView(view, () =>
+          this.fail(
+            `/${name} failed: ${error instanceof Error ? error.message : String(error)}`,
+          ),
+        );
+      }
+    } finally {
+      // A command may have loaded the servers again, which reports no change of their status, opened another
+      // session, or brought back a screen whose sign-in rows are no longer true
+      if (!this.ended)
+        for (const shown of new Set([view, this.selectedView]))
+          this.inView(shown, () => this.noticeSignIns(shown));
     }
   }
   private launchAutoRecoveryTurn(

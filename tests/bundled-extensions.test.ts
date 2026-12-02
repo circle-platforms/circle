@@ -4,7 +4,9 @@ import { test } from 'node:test';
 import { mkdirSync, statSync, writeFileSync } from 'node:fs';
 import { join, sep } from 'node:path';
 import { ExtensionHost, bundledExtensionsRoot } from '../src/extensions.js';
+import { stringWidth } from '../src/ink/string_width.js';
 import { SessionApp } from '../src/tui/session_app.js';
+import { extensionRow } from '../src/tui/slash_handlers.js';
 import { ScriptedModel } from '../src/testing.js';
 import {
   defaultSettings,
@@ -289,5 +291,99 @@ test('one tool is singular on the extension line, and its commands are named', a
   assert.equal(
     host.describe('solo', (head, body) => `[${head}][${body}]`),
     '[solo  user  on  ][1 tool · /solo]',
+  );
+});
+
+test('the columns of the extension list line up where a character takes two columns', async (t) => {
+  const root = scratch(t);
+  const home = join(root, 'home');
+  const workspace = join(root, 'project');
+  mkdirSync(workspace);
+  extension(join(home, 'extensions'), 'plain', 'plain_tool', {
+    version: '1.0.0',
+  });
+  extension(join(home, 'extensions'), 'wide', 'wide_tool', {
+    version: '第二版',
+  });
+  const host = await new ExtensionHost({
+    home,
+    workspace,
+    trusted: true,
+  }).load();
+  const rows = host
+    .describe(undefined, (head, body) => head + '|' + body, stringWidth)
+    .split('\n');
+  // Each row's text begins in the same column of the screen, which the count of characters would not give
+  const plain = rows.find((row) => row.startsWith('plain '))!;
+  const wide = rows.find((row) => row.startsWith('wide '))!;
+  assert.match(wide, /第二版/);
+  const starts = rows
+    .filter((row) => row.includes('|'))
+    .map((row) => stringWidth(row.slice(0, row.indexOf('|'))));
+  assert.ok(starts.length >= 2);
+  assert.deepEqual([...new Set(starts)].length, 1, rows.join('\n'));
+  assert.notEqual(plain.indexOf('|'), wide.indexOf('|'));
+  // What follows under a row's text is set in by what its columns take on the screen
+  const failed = join(home, 'extensions', 'broken');
+  mkdirSync(failed, { recursive: true });
+  writeFileSync(
+    join(failed, 'extension.mjs'),
+    "export function register() { throw new Error('no entry') }",
+  );
+  writeFileSync(
+    join(failed, 'extension.json'),
+    JSON.stringify({ version: '第三版', description: 'A broken one' }),
+  );
+  const again = await new ExtensionHost({
+    home,
+    workspace,
+    trusted: true,
+  }).load();
+  const [first, second] = again
+    .describe('broken', (head, body) => head + '|' + body, stringWidth)
+    .split('\n');
+  assert.match(
+    first!,
+    /^broken {2}第三版 {2}user {2}failed {2}\|A broken one$/,
+  );
+  assert.match(second!, /^ +\|failed to load: /);
+  assert.equal(
+    second!.indexOf('|'),
+    stringWidth(first!.slice(0, first!.indexOf('|'))),
+  );
+});
+
+test('a row of the extension list has its text beside its columns, or under them, set in, where they leave it too little room', () => {
+  const head = 'connector  0.3.0  bundled  off  ';
+  const text =
+    'Connect to a team server and bring its tools into the conversation';
+  // Beside the columns, going on under its own column
+  assert.equal(
+    extensionRow(head, text, 77),
+    'connector  0.3.0  bundled  off  Connect to a team server and bring its tools\n' +
+      ' '.repeat(head.length) +
+      'into the conversation',
+  );
+  // 40 columns leave the text 8: it goes under the row, and so does what follows it
+  assert.equal(
+    extensionRow(head, text, 40),
+    'connector  0.3.0  bundled  off\n' +
+      '  Connect to a team server and bring its\n' +
+      '  tools into the conversation',
+  );
+  assert.equal(
+    extensionRow(' '.repeat(head.length), 'failed to load: no entry file', 40),
+    '  failed to load: no entry file',
+  );
+  for (const line of extensionRow(head, text, 40).split('\n'))
+    assert.ok(stringWidth(line) <= 40, line);
+  // A third of the line is the least the text is given beside the columns: 16 of 48, and not 15
+  assert.equal(
+    extensionRow(head, 'one tool', 48),
+    'connector  0.3.0  bundled  off  one tool',
+  );
+  assert.equal(
+    extensionRow(head + ' ', 'one tool', 48),
+    'connector  0.3.0  bundled  off\n  one tool',
   );
 });

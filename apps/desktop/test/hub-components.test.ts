@@ -316,3 +316,51 @@ test("what a Hub's local tools could not be installed for is said in the convers
   await d.call('hub-connect', { address: hub.address });
   assert.equal(said().length, 1);
 });
+
+test("the hub command in the desktop's conversation says where to sign in and that a component waits for it: the conversation there has no row for a sign-in that waits", async (t) => {
+  const hub = await hubStub(t, { components: [BED] });
+  const root = realpathSync.native(
+    await mkdtemp(join(tmpdir(), 'circle-desktop-hub-command-')),
+  );
+  const home = join(root, 'home');
+  const workspace = join(root, 'workspace');
+  await mkdir(home);
+  await mkdir(workspace);
+  const settings = trustFolder(defaultSettings(), workspace);
+  settings.extensions = { ...settings.extensions, hub: { enabled: true } };
+  saveSettings(settings, home);
+  const controller = new RuntimeController({
+    home,
+    workspace,
+    userHome: home,
+    model: new ScriptedModel([]),
+    emit: () => {},
+  });
+  t.after(async () => {
+    await controller.close();
+    await rm(root, { recursive: true, force: true });
+  });
+  await controller.initialize();
+  const id = controller.snapshot().activeSessionId;
+  const reply = await controller.dispatch({
+    id: randomUUID(),
+    name: 'custom-command',
+    sessionId: id,
+    payload: { name: 'hub', args: hub.address },
+  });
+  assert.equal(reply.ok, true, reply.error);
+  const said = controller
+    .snapshot()
+    .sessions.find((session) => session.id === id)!
+    .messages.filter((message) => message.role === 'notice')
+    .map((message) => message.text)
+    .join('\n');
+  assert.match(
+    said,
+    /Hub saved: http:\/\/127\.0\.0\.1:\d+\/mcp\. Sign in on this page: http:\/\/127\.0\.0\.1:\d+\/authorize/,
+  );
+  assert.match(
+    said,
+    /Hub component Test environments saved as Hub-bed-manager; it connects once you have signed in to the Hub\./,
+  );
+});

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { McpStatus } from '../src/mcp_loader.js';
-import { signInChanges } from '../src/tui/sign_in_notice.js';
+import { isSignInRow, signInChanges } from '../src/tui/sign_in_notice.js';
 
 const row = (name: string, rest: Partial<McpStatus> = {}): McpStatus => ({
   name,
@@ -18,7 +18,12 @@ const waiting = (name: string): McpStatus =>
   });
 const tools = (count: number): string[] =>
   Array.from({ length: count }, (_, n) => `mcp__x__tool_${n}`);
-const NOTHING = { waiting: new Set(), started: [], ended: [] };
+const NOTHING = {
+  waiting: new Set(),
+  rows: new Map(),
+  started: [],
+  ended: [],
+};
 
 test('a server that waits for the person has a row while it waits and says once, in its place, that it is signed in, with its tools', () => {
   const asked = signInChanges(new Set(), [waiting('Hub')]);
@@ -30,10 +35,14 @@ test('a server that waits for the person has a row while it waits and says once,
   ]);
   assert.deepEqual(asked.ended, []);
   assert.deepEqual([...asked.waiting], ['Hub']);
-  // Its status changes while it waits: nothing more is said, and it still waits
+  assert.deepEqual([...asked.rows], [['Hub', asked.started[0]!.text]]);
+  assert.equal(isSignInRow('◌ ' + asked.started[0]!.text), true);
+  assert.equal(isSignInRow('● MCP Hub signed in · 2 tools'), false);
+  // Its status changes while it waits: nothing more is said, it still waits, and its row reads the same
   const still = signInChanges(asked.waiting, [waiting('Hub')]);
   assert.deepEqual([still.started, still.ended], [[], []]);
   assert.deepEqual([...still.waiting], ['Hub']);
+  assert.deepEqual(still.rows, asked.rows);
   // The person signed in on the page: the server is connected
   const done = signInChanges(still.waiting, [row('Hub', { tools: tools(2) })]);
   assert.deepEqual(done.started, []);
@@ -199,5 +208,44 @@ test('what a server says is not kept with its control codes', () => {
   assert.equal(
     said,
     'MCP Hub · sign-in failed: denied · /mcp reconnect Hub tries again',
+  );
+});
+
+test('the row of a server that waits follows what it waits for: the page, then the code to type on it', () => {
+  const asked = signInChanges(new Set(), [waiting('Docs')]);
+  // A sign-in by code names its page first and the code a moment later
+  const coded = signInChanges(asked.waiting, [
+    row('Docs', {
+      error: 'enter the code WDJB-MJHT on the sign-in page',
+      authorize: 'https://docs.example/device',
+      code: 'WDJB-MJHT',
+    }),
+  ]);
+  assert.deepEqual([coded.started, coded.ended], [[], []]);
+  assert.deepEqual(
+    [...coded.rows],
+    [
+      [
+        'Docs',
+        "MCP Docs · enter the code WDJB-MJHT on the sign-in page\n/mcp shows the page's address if no browser opened",
+      ],
+    ],
+  );
+  assert.notDeepEqual(coded.rows, asked.rows);
+});
+
+test("a server's own row goes by its name, whatever title its entry carries", () => {
+  const titled = { title: 'Team docs' };
+  const asked = signInChanges(new Set(), [{ ...waiting('docs'), ...titled }]);
+  assert.match(asked.started[0]!.text!, /^MCP docs · waiting for sign-in/);
+  assert.equal(
+    signInChanges(asked.waiting, [row('docs', { ...titled, tools: tools(1) })])
+      .ended[0]!.text,
+    'MCP docs signed in · 1 tool',
+  );
+  assert.equal(
+    signInChanges(asked.waiting, [row('docs', { ...titled, error: 'nope' })])
+      .ended[0]!.text,
+    'MCP docs · nope · /mcp reconnect docs tries again',
   );
 });

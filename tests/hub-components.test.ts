@@ -55,6 +55,8 @@ async function circle(
     approve?: (call: ToolCall) => void;
     /** Called with the home once settings.json is written, before Circle starts. */
     saved?: (home: string) => void;
+    /** The interface the command runs in shows a sign-in that waits, as the terminal does. */
+    showsSignIns?: boolean;
   } = {},
 ) {
   const root = scratch(t);
@@ -97,6 +99,7 @@ async function circle(
         toast: (message) => notices.push(message),
         append: (message) => notices.push(message),
         sendUserMessage: () => {},
+        ...(options.showsSignIns ? { showsSignIns: true } : {}),
       });
   const servers = () => loadSettings(home).mcpServers;
   const connected = (name: string) => runtime.mcp.isConnected(name);
@@ -115,6 +118,17 @@ const entryOf = (hub: HubStub, component: { id: string; title: string }) => ({
   hub_component: component.id,
 });
 
+test('in an interface that shows a sign-in that waits, the command says nothing of the Hub or of its component while they wait', async (t) => {
+  const hub = await hubStub(t, { components: [BED] });
+  const c = await circle(t, { showsSignIns: true });
+  await c.run(hub.address);
+  assert.deepEqual(Object.keys(c.servers()), [HUB_SERVER, 'Hub-bed-manager']);
+  assert.deepEqual(c.notices, []);
+  await until(() => c.connected(HUB_SERVER) && c.connected('Hub-bed-manager'), {
+    label: () => `both connected: ${c.runtime.mcp.describe()}`,
+  });
+});
+
 test('connecting a Hub that hosts a component by its address also gives Circle the component, on the one sign-in', async (t) => {
   const hub = await hubStub(t, { components: [BED] });
   const c = await circle(t);
@@ -122,9 +136,16 @@ test('connecting a Hub that hosts a component by its address also gives Circle t
   // The Hub's entry and one for the component are saved, the second signing in as the first
   assert.deepEqual(Object.keys(c.servers()), [HUB_SERVER, 'Hub-bed-manager']);
   assert.deepEqual(c.servers()['Hub-bed-manager'], entryOf(hub, BED));
-  // The Hub waits for its sign-in on the page, and the component for the Hub's: the interface shows that wait, and
-  // the command says nothing of either
-  assert.deepEqual(c.notices, []);
+  // The Hub waits for its sign-in on the page; the component says nothing of one of its own
+  const said = c.notices.join('\n');
+  assert.match(
+    said,
+    /Sign in on this page: http:\/\/127\.0\.0\.1:\d+\/authorize/,
+  );
+  assert.match(
+    said,
+    /Hub component Test environments saved as Hub-bed-manager; it connects once you have signed in to the Hub\./,
+  );
   // The model is offered the tools of both once they are connected, a moment after the sign-in
   await until(
     () =>

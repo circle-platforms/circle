@@ -55,6 +55,11 @@ export interface CommandContext {
   toast(message: string): void;
   append(message: string): void;
   sendUserMessage(message: string): void;
+  /**
+   * True in an interface that itself shows a server that waits for its sign-in, and how the wait ended, as the
+   * terminal's conversation does: a command then need not say where to sign in.
+   */
+  showsSignIns?: boolean;
   confirmCertificate?(
     challenge: UntrustedCertificateChallenge,
     signal?: AbortSignal,
@@ -594,6 +599,7 @@ export class ExtensionAPI {
                 append: (message) => context.append(mask.text(String(message))),
                 sendUserMessage: (message) =>
                   context.sendUserMessage(mask.text(String(message))),
+                ...(context.showsSignIns ? { showsSignIns: true } : {}),
                 ...(context.confirmCertificate
                   ? { confirmCertificate: context.confirmCertificate }
                   : {}),
@@ -1242,11 +1248,12 @@ export class ExtensionHost {
    * One row for each extension, or for the one named: its name, its version, where it is from and whether it is on, in
    * columns, then the tools and commands it adds while it is on and what it says of itself. Why one failed to load and
    * what its handlers warned of follow under its row. `hang` joins a row's columns to its text, for an interface that
-   * folds long rows under the text.
+   * folds long rows under the text, and `width` is how many columns a text takes there, where a character may take two.
    */
   describe(
     only?: string,
     hang: (head: string, body: string) => string = (head, body) => head + body,
+    width: (text: string) => number = (text) => text.length,
   ): string {
     const shown = this.extensions.filter(
       (ext) => only === undefined || ext.name === only,
@@ -1260,11 +1267,13 @@ export class ExtensionHost {
       !ext.enabled ? 'off' : ext.error ? 'failed' : 'on',
     ]);
     const widths = [0, 1, 2, 3].map((column) =>
-      Math.max(...cells.map((row) => row[column]!.length)),
+      Math.max(...cells.map((row) => width(row[column]!))),
     );
     const lines = shown.flatMap((ext, index) => {
       const head = cells[index]!.map((cell, column) =>
-        widths[column] ? cell.padEnd(widths[column]!) + '  ' : '',
+        widths[column]
+          ? cell + ' '.repeat(widths[column]! - width(cell) + 2)
+          : '',
       ).join('');
       const said = [
         [
@@ -1283,7 +1292,7 @@ export class ExtensionHost {
       ].filter(Boolean);
       return said.length
         ? said.map((text, at) =>
-            hang(at ? ' '.repeat(head.length) : head, text),
+            hang(at ? ' '.repeat(width(head)) : head, text),
           )
         : [head.trimEnd()];
     });

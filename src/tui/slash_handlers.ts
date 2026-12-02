@@ -60,7 +60,9 @@ import {
   hangingWrap,
   noticeColumns,
   pad,
+  stringWidth,
   stripAnsi,
+  wrap,
   wrapHang,
 } from '../ink/string_width.js';
 import { plainPreview, sessionRowLabel } from './session_label.js';
@@ -138,6 +140,8 @@ export interface CommandHost {
   shared?: string;
   previousSession: string;
   notice(text: string): void;
+  /** Takes every notice off the screen, for a command that draws the screen again. */
+  clearNotices(): void;
   flash(text: string, ttl?: number): void;
   fail(error: unknown): void;
   repaint(): void;
@@ -378,6 +382,8 @@ export async function runCommand(
         sendUserMessage: (message) => {
           void host.send(message).catch((error) => host.fail(error));
         },
+        // The conversation has a row for a server that waits for its sign-in
+        showsSignIns: true,
         ...(host.confirmCertificate
           ? { confirmCertificate: host.confirmCertificate }
           : {}),
@@ -399,6 +405,23 @@ export async function runCommand(
 
 function aligned(prefix: string, body: string): string {
   return hangingWrap(prefix, body, noticeColumns()).join('\n');
+}
+/**
+ * A row of /extensions: its columns and, beside them, what the extension adds and says of itself, which goes on under
+ * its own column. Where the columns leave that text less than a third of the line, it goes under the row instead, set
+ * in, so that a narrow terminal still shows where each row begins.
+ */
+export function extensionRow(
+  head: string,
+  body: string,
+  columns = noticeColumns(),
+): string {
+  if (columns - stringWidth(head) >= Math.floor(columns / 3))
+    return hangingWrap(head, body, columns).join('\n');
+  return [
+    ...(head.trim() ? wrap(head.trimEnd(), columns) : []),
+    ...hangingWrap('  ', body, columns),
+  ].join('\n');
 }
 function help(host: CommandHost): void {
   const custom: [string, string][] = discoverCustomCommands(
@@ -1147,7 +1170,8 @@ async function extensions(host: CommandHost, args: string): Promise<void> {
     if (enable && failure) host.fail(`${name} failed to load: ${failure}`);
     else
       host.notice(
-        (enable ? DONE_MARK : '') + runtime.extensions.describe(name, aligned),
+        (enable ? DONE_MARK : '') +
+          runtime.extensions.describe(name, extensionRow, stringWidth),
       );
     return;
   }
@@ -1162,7 +1186,9 @@ async function extensions(host: CommandHost, args: string): Promise<void> {
       `Extensions reloaded · ${runtime.extensions.tools().length} tools`,
     );
   }
-  host.notice(runtime.extensions.describe(undefined, aligned));
+  host.notice(
+    runtime.extensions.describe(undefined, extensionRow, stringWidth),
+  );
 }
 
 function trust(host: CommandHost): void {
@@ -1550,10 +1576,7 @@ async function importSession(host: CommandHost, args: string): Promise<void> {
       return;
     }
     host.previousSession = previous;
-    host.undo.showAll();
-    host.state.notices = [];
-    host.state.noticeAnchors = [];
-    host.notice(`Imported ${path} → ${host.runtime.session.id}`);
+    redrawn(host, `Imported ${path} → ${host.runtime.session.id}`);
     return;
   }
   // Any other file: its text on screen, and the start of it for the model.
@@ -1575,10 +1598,7 @@ async function importSession(host: CommandHost, args: string): Promise<void> {
       display: text,
     },
   ]);
-  host.undo.showAll();
-  host.state.notices = [];
-  host.state.noticeAnchors = [];
-  host.notice(`Imported ${path}`);
+  redrawn(host, `Imported ${path}`);
 }
 
 async function copy(host: CommandHost): Promise<void> {
@@ -2358,8 +2378,7 @@ async function compact(host: CommandHost, args: string): Promise<void> {
 // The screen is drawn again from the saved messages of the session now open.
 function redrawn(host: CommandHost, note: string): void {
   host.undo.showAll();
-  host.state.notices = [];
-  host.state.noticeAnchors = [];
+  host.clearNotices();
   host.notice(note);
 }
 async function newSession(host: CommandHost): Promise<void> {

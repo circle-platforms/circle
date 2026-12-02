@@ -4,7 +4,7 @@
 // that entry. No address is built in: there is none until a person types one.
 import { hostname } from 'node:os';
 import type { CircleSettings } from './settings.js';
-import { mcpServer } from './mcp_config.js';
+import { DIRECTION_OR_HIDDEN, mcpServer } from './mcp_config.js';
 import { parseMinCircleVersion } from './circle_version_gate.js';
 import { untrustedCertificateOf } from './tls_trust.js';
 
@@ -257,8 +257,15 @@ export function hubCandidates(typed: string): URL[] {
 const COMPONENT_ID = /^[a-z0-9-]{1,64}$/;
 /** The longest title a component has. */
 const COMPONENT_TITLE_MAX = 120;
-/** Control characters, which a title that a notice shows must not carry. */
-const CONTROL_CHARACTERS = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
+/**
+ * Control characters, which a title that a notice shows must not carry; nor may it carry a character that turns the
+ * direction of the line it stands in or that cannot be seen.
+ */
+const CONTROL_CHARACTERS = new RegExp(
+  '[\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029]|' +
+    DIRECTION_OR_HIDDEN.source,
+  'u',
+);
 /** The most components taken from one Hub: a Hub that lists more than this is not hosting what Circle can use. */
 export const MAX_HUB_COMPONENTS = 16;
 /** The most lines said of what was left out; the rest are counted. */

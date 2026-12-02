@@ -496,10 +496,14 @@ test('/hub login connects with direct token and falls back to OAuth on must_chan
         sendUserMessage: () => {},
       });
 
-    // It says why a page opens, and no more: the interface shows the sign-in that waits
-    assert.deepEqual(notices, [
-      'Change initial password on Hub page first. Opening browser sign-in to change your password…',
-    ]);
+    assert.ok(
+      notices.some((line) => line.includes('Change initial password')),
+      notices.join('\n'),
+    );
+    assert.ok(
+      notices.some((line) => line.includes('Sign in on this page')),
+      notices.join('\n'),
+    );
     assert.equal(keptFor(home, stub.mcpUrl).tokens, undefined);
     await Promise.race([
       urlOpened,
