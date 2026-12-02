@@ -75,6 +75,9 @@ import {
   BudgetExceeded,
   providerInputEstimate,
   resolveBudget,
+  keepInputReceipt,
+  receiptFactor,
+  type InputReceipt,
   type RequestFrame,
 } from './request_budget.js';
 import {
@@ -214,7 +217,13 @@ export class GatewayModel implements ChatModel {
   private observedContextLimit?: number;
   private observedInputLimit?: number;
   private observedOutputLimit?: number;
-  private estimateFactor = 1.5;
+  /** What this connection reported for the requests Circle estimated, newest last. */
+  private readonly inputReceipts: InputReceipt[] = [];
+  /** The sticky-routing token an endpoint gave a conversation's turn under way, by conversation. */
+  private readonly turnRouting = new Map<
+    string,
+    { turn: string; state: string }
+  >();
   private readonly guard: ModelGuard;
   readonly catalog: ModelCatalog;
   private readonly searchConnection?: import('./native_websearch.js').NativeSearchConnection;
@@ -511,8 +520,14 @@ export class GatewayModel implements ChatModel {
       )
       .digest('hex');
   }
-  get inputEstimateFactor(): number {
-    return this.estimateFactor;
+  get inputEstimateFactor(): number | undefined {
+    return receiptFactor(this.inputReceipts, 0);
+  }
+  estimateFactorFor(estimate: number): number | undefined {
+    return receiptFactor(this.inputReceipts, estimate);
+  }
+  noteInputReceipt(estimate: number, input: number): void {
+    keepInputReceipt(this.inputReceipts, estimate, input);
   }
   estimateInput(request: RequestFrame): number {
     const full = {
@@ -566,6 +581,7 @@ export class GatewayModel implements ChatModel {
       body.max_completion_tokens ??
         body.max_tokens ??
         resolveBudget(this).output,
+      request.messages,
     );
     if (request.enforceBudget && !budget.fits) throw new BudgetExceeded(budget);
     const id = randomUUID();
@@ -574,11 +590,9 @@ export class GatewayModel implements ChatModel {
       usage?: import('./types.js').Usage,
       finish?: ModelCompletion,
     ) => {
-      if (usage && estimate > 0 && usage.input_tokens > 0)
-        this.estimateFactor = Math.max(
-          this.estimateFactor,
-          (usage.input_tokens / estimate) * 1.1,
-        );
+      // Once a request, from its final receipt: a stream's earlier counts are partial.
+      if (phase === 'end' && usage)
+        this.noteInputReceipt(estimate, usage.input_tokens);
       request.observeAttempt?.({
         id,
         phase,
@@ -1257,6 +1271,36 @@ export class GatewayModel implements ChatModel {
       return this.sendResponses(request);
     }
   }
+  /**
+   * What keeps a conversation's steps on the machine that cached the step before. OpenAI's
+   * plan route goes by these headers, not by the `prompt_cache_key` in the body: without
+   * them each step of a conversation reached a machine that had cached nothing of it. The
+   * token is the endpoint's own, replayed unchanged within the turn it was given for.
+   */
+  private affinityHeaders(request: ModelRequest): Record<string, string> {
+    const key = request.cacheKey;
+    if (!key) return {};
+    const kept = this.turnRouting.get(key);
+    return {
+      session_id: key,
+      'x-client-request-id': key,
+      ...(kept && request.turn !== undefined && kept.turn === request.turn
+        ? { [TURN_STATE_HEADER]: kept.state }
+        : {}),
+    };
+  }
+  /** Keep the first token an endpoint gives a turn; a new turn drops the one before. */
+  private noteTurnRouting(request: ModelRequest, headers: Headers): void {
+    const key = request.cacheKey;
+    const state = headers.get(TURN_STATE_HEADER);
+    if (!key || request.turn === undefined || !state) return;
+    if (this.turnRouting.get(key)?.turn === request.turn) return;
+    this.turnRouting.delete(key);
+    this.turnRouting.set(key, { turn: request.turn, state });
+    // A conversation per subagent adds up over a long run; the oldest are over.
+    while (this.turnRouting.size > TURN_ROUTING_KEPT)
+      this.turnRouting.delete(this.turnRouting.keys().next().value!);
+  }
   private async sendResponses(request: ModelRequest): Promise<ModelResponse> {
     const body = this.responsesBody(request);
     this.configureBody(body as unknown as Record<string, unknown>);
@@ -1264,12 +1308,17 @@ export class GatewayModel implements ChatModel {
       system: body.instructions,
       messages: body.input,
       tools: body.tools,
-      max_tokens: body.max_output_tokens,
+      // The plan route takes no output cap, so the body names none: the request is still
+      // measured with the room its caller asked for, not with a whole step's.
+      max_tokens: body.max_output_tokens ?? request.maxTokens,
     });
-    const stream = await this.openai!.responses.create(body, {
-      signal: request.signal,
-      timeout: this.requestTimeout(request),
-    });
+    const { data: stream, response: answered } =
+      await this.openai!.responses.create(body, {
+        signal: request.signal,
+        timeout: this.requestTimeout(request),
+        headers: this.affinityHeaders(request),
+      }).withResponse();
+    this.noteTurnRouting(request, answered.headers);
     const stopStream = () => {
       try {
         stream.controller.abort();
@@ -1992,6 +2041,10 @@ export class GatewayModel implements ChatModel {
   }
 }
 
+/** The header a Responses endpoint gives a turn's sticky-routing token in, and takes it back in. */
+const TURN_STATE_HEADER = 'x-codex-turn-state';
+/** How many conversations' tokens a connection keeps. */
+const TURN_ROUTING_KEPT = 64;
 /** The namespace a ChatGPT plan request groups Circle's function tools in. */
 const PLAN_TOOL_NAMESPACE = 'circle';
 /**

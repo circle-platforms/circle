@@ -398,6 +398,81 @@ test('a plan request is compressed, carries the access token, groups tools in a 
   );
 });
 
+test('a plan request names its conversation in the headers the route goes by, gives its sticky token back within the turn, and is measured with the room its caller asked for', async (t) => {
+  let answers = 0;
+  const gateway = await openai(t, {
+    respond: (seen, res) => {
+      if (seen.path !== '/v1/responses') return false;
+      res.writeHead(200, {
+        'Content-Type': 'text/event-stream',
+        'x-codex-turn-state': 'sticky-' + ++answers,
+      });
+      for (const event of [
+        {
+          type: 'response.output_item.done',
+          output_index: 0,
+          item: {
+            type: 'message',
+            id: 'msg',
+            role: 'assistant',
+            content: [{ type: 'output_text', text: 'ok', annotations: [] }],
+          },
+        },
+        {
+          type: 'response.completed',
+          response: {
+            id: 'r',
+            status: 'completed',
+            usage: { input_tokens: 2, output_tokens: 1 },
+          },
+        },
+      ])
+        res.write(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`);
+      res.end();
+      return true;
+    },
+  });
+  const home = scratch(t);
+  await signInWithChatGPT(signInOptions(gateway, home));
+  const settings = defaultSettings();
+  settings.auth = {
+    ...settings.auth,
+    protocol: 'chatgpt',
+    base_url: gateway.base + '/v1',
+    model: 'gpt-6.1-sol',
+  };
+  // A step's answer is kept a quarter of this window: about 15,000 measured tokens do not
+  // fit beside it, and do beside the 1,000 a summary's caller may ask for instead.
+  settings.models['gpt-6.1-sol'] = { context_window: 20000 };
+  const model = new GatewayModel(settings, home, undefined, {
+    wait: async () => {},
+  });
+  const step = ask([{ id: 'u', role: 'user', content: 'hello' }], {
+    system: 'x'.repeat(40000),
+    enforceBudget: true,
+    cacheKey: 'circle-plan',
+    turn: 'turn-1',
+  });
+  const sent = () =>
+    gateway.seen.filter((item) => item.path === '/v1/responses');
+  await assert.rejects(model.complete(step), /context budget/);
+  assert.equal(sent().length, 0, 'refused here, before any request');
+  const answered = await model.complete({ ...step, maxTokens: 1000 });
+  assert.equal(sent().length, 1);
+  // The route takes no output cap; the room is Circle's own measure.
+  assert.ok(!('max_output_tokens' in sent()[0]!.json!));
+  assert.equal(answered.message.request_budget!.output, 1000);
+  assert.equal(answered.message.request_budget!.fits, true);
+  assert.equal(sent()[0]!.headers.session_id, 'circle-plan');
+  assert.equal(sent()[0]!.headers['x-client-request-id'], 'circle-plan');
+  assert.equal(sent()[0]!.json!.prompt_cache_key, 'circle-plan');
+  assert.equal(sent()[0]!.headers['x-codex-turn-state'], undefined);
+  await model.complete({ ...step, maxTokens: 1000 });
+  assert.equal(sent()[1]!.headers['x-codex-turn-state'], 'sticky-1');
+  await model.complete({ ...step, maxTokens: 1000, turn: 'turn-2' });
+  assert.equal(sent()[2]!.headers['x-codex-turn-state'], undefined);
+});
+
 test('a ChatGPT plan reply carries no price, and the terminal footer shows no cost', async (t) => {
   const gateway = await openai(t);
   const home = scratch(t);

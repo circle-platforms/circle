@@ -23,7 +23,114 @@ export interface RequestBudgetSnapshot extends BudgetLimits {
   factor: number;
   availableInput: number;
   fits: boolean;
+  /**
+   * The receipt `input` is counted from: what the endpoint reported for the newest answer
+   * still in the frame, and Circle's estimate of the frame that answer was given to.
+   */
+  anchor?: { input: number; estimate: number };
 }
+/** What Circle's estimate is multiplied by until the connection has reported a request's input. */
+export const UNMEASURED_ESTIMATE_FACTOR = 1.5;
+/**
+ * The least share of Circle's estimate a usage receipt is believed at. The estimate counts a
+ * token for each CJK character and for every four other characters, which a tokenizer does
+ * not undercut by two thirds; a receipt below that is a gateway's placeholder, not a count.
+ */
+export const LEAST_BELIEVED_RECEIPT = 0.35;
+/** How many receipts a connection keeps, and how far above the largest of them the factor stays. */
+const RECEIPTS_KEPT = 32;
+const RECEIPT_HEADROOM = 1.1;
+
+export interface InputReceipt {
+  estimate: number;
+  ratio: number;
+}
+/** Keep a believable receipt, newest last. */
+export function keepInputReceipt(
+  receipts: InputReceipt[],
+  estimate: number,
+  input: number,
+): void {
+  if (!(estimate > 0) || !(input > 0)) return;
+  const ratio = input / estimate;
+  if (!Number.isFinite(ratio) || ratio < LEAST_BELIEVED_RECEIPT) return;
+  receipts.push({ estimate, ratio });
+  if (receipts.length > RECEIPTS_KEPT) receipts.shift();
+}
+/**
+ * The factor the receipts give a request of this estimate: the largest ratio among requests
+ * at least a quarter its size, since an endpoint's fixed overhead dominates the ratio of a
+ * small request (a title, a subagent's first step) and says little about a long conversation.
+ * With no request of that size, every receipt counts.
+ */
+export function receiptFactor(
+  receipts: readonly InputReceipt[],
+  estimate: number,
+): number | undefined {
+  if (!receipts.length) return undefined;
+  const comparable = receipts.filter((item) => item.estimate * 4 >= estimate);
+  const pool = comparable.length ? comparable : receipts;
+  return Math.max(...pool.map((item) => item.ratio)) * RECEIPT_HEADROOM;
+}
+/**
+ * A connection that has measured nothing yet (a reopened session, a restart) learns from the
+ * receipts the session stored for the same connection and model, so a long conversation is
+ * not measured at the unmeasured factor again. A stopped step's usage is itself an estimate.
+ */
+export function recallInputReceipts(
+  model: ChatModel,
+  messages: readonly Message[],
+  windowOverride?: number,
+): void {
+  if (!model.noteInputReceipt || model.inputEstimateFactor !== undefined)
+    return;
+  const identity = resolveBudget(model, windowOverride).identity;
+  const found: { input: number; estimate: number }[] = [];
+  for (let i = messages.length - 1; i >= 0 && found.length < 8; i--) {
+    const receipt = storedReceipt(messages[i]!, model.model, identity);
+    if (receipt) found.push(receipt);
+  }
+  for (const { estimate, input } of found.reverse())
+    model.noteInputReceipt(estimate, input);
+}
+/** What this connection's endpoint counted for the request a stored answer was given to. */
+function storedReceipt(
+  message: Message,
+  model: string,
+  identity: string,
+): { input: number; estimate: number } | undefined {
+  const input = message.usage?.input_tokens;
+  const estimate = message.request_budget?.estimate;
+  return message.role === 'assistant' &&
+    !message.interrupted &&
+    message.request_model === model &&
+    message.request_budget?.identity === identity &&
+    input !== undefined &&
+    estimate !== undefined &&
+    estimate > 0 &&
+    input >= estimate * LEAST_BELIEVED_RECEIPT
+    ? { input, estimate }
+    : undefined;
+}
+/**
+ * The receipt a frame is counted from: that of the newest answer in it, for a frame that has
+ * only grown since. Then the endpoint has counted everything before that answer and only what
+ * was added is an estimate. A frame smaller than the one the receipt measured has been
+ * summarized or pruned since, and is estimated whole.
+ */
+export function receiptAnchor(
+  model: ChatModel,
+  identity: string,
+  messages: readonly Message[],
+  estimate: number,
+): { input: number; estimate: number } | undefined {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const receipt = storedReceipt(messages[i]!, model.model, identity);
+    if (receipt) return receipt.estimate <= estimate ? receipt : undefined;
+  }
+  return undefined;
+}
+
 const positive = (value?: number): value is number =>
   typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
 
@@ -155,7 +262,7 @@ export function requestBudget(
     : tokenLen(request.system) +
       providerInputEstimate(request.tools) +
       messageTokenEstimate(request.messages);
-  return budgetForEstimate(model, limits, estimate, output);
+  return budgetForEstimate(model, limits, estimate, output, request.messages);
 }
 
 export function budgetForEstimate(
@@ -163,13 +270,26 @@ export function budgetForEstimate(
   limits: BudgetLimits,
   estimate: number,
   output = limits.output,
+  messages?: readonly Message[],
 ): RequestBudgetSnapshot {
-  const reportedFactor = model.inputEstimateFactor;
+  const reportedFactor =
+    model.estimateFactorFor?.(estimate) ?? model.inputEstimateFactor;
   const factor =
-    reportedFactor !== undefined && Number.isFinite(reportedFactor)
-      ? Math.max(1.5, reportedFactor)
-      : 1.5;
-  const input = Math.ceil(estimate * factor);
+    reportedFactor !== undefined &&
+    Number.isFinite(reportedFactor) &&
+    reportedFactor > 0
+      ? reportedFactor
+      : UNMEASURED_ESTIMATE_FACTOR;
+  const anchor =
+    messages && receiptAnchor(model, limits.identity, messages, estimate);
+  // What was added since the receipt has no count yet: it keeps the unmeasured factor at least.
+  const input = Math.ceil(
+    anchor
+      ? anchor.input +
+          (estimate - anchor.estimate) *
+            Math.max(factor, UNMEASURED_ESTIMATE_FACTOR)
+      : estimate * factor,
+  );
   const availableInput =
     Math.min(limits.inputLimit, limits.window - output) - limits.margin;
   return {
@@ -179,6 +299,7 @@ export function budgetForEstimate(
     input,
     factor,
     availableInput,
+    ...(anchor ? { anchor } : {}),
     fits:
       output > 0 &&
       output <= (limits.outputLimit ?? Infinity) &&

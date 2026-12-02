@@ -282,10 +282,18 @@ export interface ModelRequest {
   /** Output cap for this request only. A session title asks for a short reply. */
   maxTokens?: number;
   /**
-   * Names the conversation to an endpoint that routes requests by it (OpenAI's
-   * `prompt_cache_key`), so each step reaches the machine that cached the one before.
+   * Names the conversation to an endpoint that routes requests by it, so each step reaches
+   * the machine that cached the one before: OpenAI's `prompt_cache_key` in the body and, on
+   * the Responses protocols, the `session_id` and `x-client-request-id` headers, which are
+   * what its plan route goes by.
    */
   cacheKey?: string;
+  /**
+   * Names the turn the request is a step of. An endpoint that hands out a sticky-routing
+   * token with an answer (`x-codex-turn-state`) gets it back with the later requests of the
+   * same turn of the same conversation, and with no other request.
+   */
+  turn?: string;
   /** Enforce the complete provider frame budget after extension/protocol transforms. */
   enforceBudget?: boolean;
   /** Shared with compaction-level recovery; ordinary model retry policy is unchanged. */
@@ -317,7 +325,12 @@ export interface ChatModel {
   outputLimit?: number;
   /** Opaque connection/model identity; never an API key or URL in a prompt. */
   budgetIdentity?: string;
+  /** The multiplier this connection's usage receipts give Circle's estimate; none before a receipt. */
   inputEstimateFactor?: number;
+  /** The same for a request of this estimate, from the receipts of requests of comparable size. */
+  estimateFactorFor?: (estimate: number) => number | undefined;
+  /** An endpoint reported `input` tokens for a request Circle estimated at `estimate`. */
+  noteInputReceipt?: (estimate: number, input: number) => void;
   /**
    * The endpoint refused a request of this many input tokens, as Circle measures them, as
    * too long for its context. The model holds no larger a context from then on.
