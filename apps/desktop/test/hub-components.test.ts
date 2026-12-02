@@ -73,13 +73,14 @@ async function start(t: TestContext, hub: HubStub, signedIn = false) {
     controller.snapshot().mcp.find((item) => item.name === name);
   return { controller, home, call, servers, row };
 }
-const entryOf = (hub: HubStub, id: string) => ({
+const entryOf = (hub: HubStub, component: { id: string; title: string }) => ({
   type: 'http',
-  url: hub.componentUrl(id),
+  url: hub.componentUrl(component.id),
   enabled: true,
   trust_annotations: true,
   sign_in_of: 'Hub',
-  hub_component: id,
+  title: component.title,
+  hub_component: component.id,
 });
 const toComponents = (hub: HubStub) =>
   hub.requests.filter((request) => request.path.startsWith('/components/'));
@@ -225,7 +226,7 @@ test("the MCP servers page saves the rows of the components as they are, a row s
   await d.call('save-settings', { settings: {}, mcp: rows });
   assert.deepEqual(Object.keys(d.servers()).sort(), ['Hub', 'Hub-bed-manager']);
   assert.deepEqual(d.servers()['Hub-bed-manager'], {
-    ...entryOf(hub, 'bed-manager'),
+    ...entryOf(hub, BED),
     enabled: false,
   });
   // It stays off when he signs in again, and the Hub stays connected

@@ -108,9 +108,10 @@ test('bundled extensions are found in their own folder, stay off until enabled, 
     fresh.tools().map((tool) => tool.name),
     ['user_tool'],
   );
+  // One row each, in columns, and once how to turn one on
   assert.match(
     fresh.describe(),
-    /connector 0\.3\.0 \(bundled\) · off · \/extensions enable connector\n {2}Connect to a team server/,
+    /^connector {2}0\.3\.0 {2}bundled {2}off {2}Connect to a team server\nshadowed {2,}user {2,}on {2,}1 tool\n\n\/extensions enable <name> turns one on$/,
   );
   assert.equal(
     fresh.extensions.find((ext) => ext.name === 'shadowed')!.source,
@@ -244,10 +245,18 @@ test('/extensions enable and disable save the choice and reload the extension', 
     runtime.extensions.tools().map((tool) => tool.name),
     ['connect'],
   );
-  assert.ok(app.state.notices.includes('connector enabled'));
+  // The command as it was typed, and under it the one row that changed, its lamp lit
+  assert.deepEqual(app.state.notices.slice(-2), [
+    '› /extensions enable connector',
+    '● connector  0.3.0  bundled  on  1 tool',
+  ]);
   await app.submit('/extensions disable connector');
   assert.equal(loadSettings(home).extensions.connector?.enabled, false);
   assert.deepEqual(runtime.extensions.tools(), []);
+  assert.deepEqual(app.state.notices.slice(-2), [
+    '› /extensions disable connector',
+    'connector  0.3.0  bundled  off',
+  ]);
   await app.submit('/extensions enable nothing-here');
   assert.match(
     String(app.state.notices.at(-1)),
@@ -255,7 +264,7 @@ test('/extensions enable and disable save the choice and reload the extension', 
   );
 });
 
-test('one tool and one command are singular on the extension line', async (t) => {
+test('one tool is singular on the extension line, and its commands are named', async (t) => {
   const root = scratch(t);
   const home = join(root, 'home');
   const workspace = join(root, 'project');
@@ -274,8 +283,11 @@ test('one tool and one command are singular on the extension line', async (t) =>
     workspace,
     trusted: true,
   }).load();
-  const line = host.describe();
-  assert.match(line, /1 tool · 1 command/);
-  assert.equal(line.includes('1 tools'), false);
-  assert.equal(line.includes('1 commands'), false);
+  const line = host.describe('solo');
+  assert.equal(line, 'solo  user  on  1 tool · /solo');
+  // An interface that folds long rows is handed the columns and the text apart
+  assert.equal(
+    host.describe('solo', (head, body) => `[${head}][${body}]`),
+    '[solo  user  on  ][1 tool · /solo]',
+  );
 });

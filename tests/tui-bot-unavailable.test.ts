@@ -40,8 +40,9 @@ function connectHub(story: Story, origin: string): void {
 }
 
 /**
- * The person types a /bot command that cannot reach the bot, and goes on with another command. What the first said
- * must still be in the conversation, and on the screen: a footer flash is gone after a second or two.
+ * The person types a /bot command that cannot reach the bot, and goes on with another command. The first, as it was
+ * typed, and what it said must still be in the conversation, and on the screen: a footer flash is gone after a second or
+ * two.
  */
 async function saidAndKept(story: Story, command: string): Promise<string[]> {
   const before = story.app.state.notices.length;
@@ -60,6 +61,7 @@ test('/bot with no Hub connected says so as a failure line of the conversation, 
   const story = await storySession(t, [], { integrations: false });
   const said = await saidAndKept(story, '/bot status');
   assert.deepEqual(said, [
+    '› /bot status',
     '✖ no hub mcp server configured · connect a hub in /mcp first',
   ]);
   assert.match(
@@ -76,6 +78,7 @@ test('/bot says in the conversation that the Hub did not take the sign-in, and t
   const story = await storySession(t, [], { integrations: false });
   connectHub(story, origin);
   assert.deepEqual(await saidAndKept(story, '/bot status'), [
+    '› /bot status',
     '✖ hub bot sign-in required or expired · open /mcp to reauthorize',
   ]);
 });
@@ -89,6 +92,7 @@ test('/bot says in the conversation that the bot is disabled, with what the Hub 
   connectHub(story, origin);
   const said = await saidAndKept(story, '/bot send hello');
   assert.deepEqual(said, [
+    '› /bot send hello',
     '✖ personal hub bot is disabled or unavailable (the bot is off for this account)',
   ]);
 });
@@ -102,6 +106,7 @@ test('/bot says in the conversation that the Hub did not answer, and the line st
   const story = await storySession(t, [], { integrations: false });
   connectHub(story, `http://127.0.0.1:${port}`);
   const said = await saidAndKept(story, '/bot history');
-  assert.equal(said.length, 1);
-  assert.match(said[0]!, /^✖ hub bot unavailable: /);
+  assert.equal(said.length, 2);
+  assert.equal(said[0], '› /bot history');
+  assert.match(said[1]!, /^✖ hub bot unavailable: /);
 });

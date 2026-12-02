@@ -64,6 +64,7 @@ import {
   wrapHang,
 } from '../ink/string_width.js';
 import { plainPreview, sessionRowLabel } from './session_label.js';
+import { DONE_MARK } from './notice_marks.js';
 import {
   isSessionMode,
   SESSION_MODES,
@@ -1140,8 +1141,14 @@ async function extensions(host: CommandHost, args: string): Promise<void> {
       host.fail(`Extension reload failed: ${reason(error)}`);
       return;
     }
-    host.notice(`${name} ${enable ? 'enabled' : 'disabled'}`);
-    host.notice(runtime.extensions.describe());
+    const failure = runtime.extensions.extensions.find(
+      (ext) => ext.name === name,
+    )?.error;
+    if (enable && failure) host.fail(`${name} failed to load: ${failure}`);
+    else
+      host.notice(
+        (enable ? DONE_MARK : '') + runtime.extensions.describe(name, aligned),
+      );
     return;
   }
   if (['reload', 'refresh'].includes(args.trim().toLowerCase())) {
@@ -1155,7 +1162,7 @@ async function extensions(host: CommandHost, args: string): Promise<void> {
       `Extensions reloaded · ${runtime.extensions.tools().length} tools`,
     );
   }
-  host.notice(runtime.extensions.describe());
+  host.notice(runtime.extensions.describe(undefined, aligned));
 }
 
 function trust(host: CommandHost): void {

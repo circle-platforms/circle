@@ -651,7 +651,8 @@ export function hubComponentId(
  * The MCP entry of one component of the Hub: an ordinary HTTP entry at the component's endpoint that signs in as the
  * Hub's entry (`sign_in_of`, mcp.md), so it asks for no sign-in of its own, and whose read-only tools run as reads
  * (`trust_annotations`: the Hub's own components say truly what their tools do; those that ask for the person still ask).
- * An entry of the component that is kept already keeps what the person gave it, such as `"enabled": false`.
+ * It carries the component's title, which the conversation and `/mcp` show beside its name. An entry of the component
+ * that is kept already keeps what the person gave it, such as `"enabled": false`.
  */
 export function hubComponentEntry(
   component: HubComponent,
@@ -668,6 +669,7 @@ export function hubComponentEntry(
     enabled: kept.enabled ?? true,
     trust_annotations: kept.trust_annotations ?? true,
     sign_in_of: HUB_SERVER,
+    title: component.title,
     [HUB_COMPONENT_FIELD]: component.id,
   };
 }

@@ -655,3 +655,40 @@ test('a server that is taken out while it connects does not come back when its c
   );
   assert.ok(made.isConnected('Hub'));
 });
+
+test("a server's title is read from your own settings as one short line, and never from the project's .mcp.json", () => {
+  const entry = (title: unknown) => ({
+    type: 'http',
+    url: 'https://docs.example/mcp',
+    title,
+  });
+  const { connections, skipped } = buildMcpConnections([
+    {
+      name: 'docs',
+      scope: 'user',
+      config: entry('  Team\n docs \u001b[31m '),
+      folder: '',
+    },
+    {
+      name: 'long',
+      scope: 'local',
+      config: entry('x'.repeat(200)),
+      folder: '',
+    },
+    { name: 'blank', scope: 'user', config: entry(' \n '), folder: '' },
+    { name: 'number', scope: 'user', config: entry(7), folder: '' },
+    // A file a repository can write does not get to say what a server is called
+    { name: 'theirs', scope: 'project', config: entry('Hub'), folder: '' },
+  ]);
+  assert.deepEqual(skipped, []);
+  assert.deepEqual(
+    connections.map((connection) => [connection.name, connection.title]),
+    [
+      ['docs', 'Team docs [31m'],
+      ['long', 'x'.repeat(80)],
+      ['blank', undefined],
+      ['number', undefined],
+      ['theirs', undefined],
+    ],
+  );
+});

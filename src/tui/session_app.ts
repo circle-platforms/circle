@@ -14,6 +14,7 @@ import {
   secretDestination,
   type SecretRequest,
 } from '../secret_prompt.js';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { execFile, spawn } from 'node:child_process';
 import { openInBrowser } from '../open_url.js';
 import {
@@ -90,7 +91,7 @@ import {
   stepAgentActivity,
   type AgentActivityState,
 } from '../session_activity.js';
-import { networkSummary } from '../net.js';
+import { networkIsPlain, networkSummary } from '../net.js';
 import { terminalText } from '../ink/components/markdown_renderer.js';
 import { WelcomeState } from './welcome_state.js';
 import { windowTitle } from './status_rows.js';
@@ -166,7 +167,8 @@ import type { TerminalApproval } from '../terminal/protocol.js';
 import { loadSecrets } from '../secrets.js';
 import { KnowledgeService } from '../knowledge/service.js';
 import { knowledgeLamp, knowledgeSyncNotice } from './knowledge_view.js';
-import { signInEnded } from './sign_in_notice.js';
+import { signInChanges } from './sign_in_notice.js';
+import { COMMAND_MARK, DONE_MARK, WAITING_MARK } from './notice_marks.js';
 import { PROTOCOLS } from '../protocols.js';
 import { JobWake, unsaidNotices, waitingSentence } from '../job_wake.js';
 import {
@@ -212,7 +214,11 @@ interface SessionView {
   hubReloginRunning?: boolean;
   /** The MCP servers that waited for the person to sign in at the last change of their status. */
   signInWaiting?: Set<string>;
+  /** By server, the last line the conversation has of its sign-in: the one to replace, or to put the next under. */
+  signInLines?: Map<string, string>;
 }
+/** The command being run, as it was typed, until the conversation has shown it above the first line it leaves there. */
+const typedCommand = new AsyncLocalStorage<{ text: string; shown: boolean }>();
 export class SessionApp {
   private view!: SessionView;
   private selectedView!: SessionView;
@@ -997,16 +1003,17 @@ export class SessionApp {
       }),
       logoCellsFor(),
     );
-    this.state.welcome.splice(
-      -1,
-      0,
-      palette().dim +
-        truncate(
-          ' ' + terminalText(networkSummary()),
-          Math.max(12, (process.stdout.columns || 80) - 1),
-        ) +
-        palette().reset,
-    );
+    if (!networkIsPlain())
+      this.state.welcome.splice(
+        -1,
+        0,
+        palette().dim +
+          truncate(
+            ' ' + terminalText(networkSummary()),
+            Math.max(12, (process.stdout.columns || 80) - 1),
+          ) +
+          palette().reset,
+      );
     if (this.whatsNew && this.transcriptIsHome()) {
       this.whatsNewShown = true;
       const blank = this.state.welcome.pop() ?? '';
@@ -1176,27 +1183,32 @@ export class SessionApp {
       return;
     const anchors = (this.state.noticeAnchors ??= []);
     while (anchors.length < this.state.notices.length) anchors.push(undefined);
-    this.state.notices.push(text);
     const trail =
       /^(?:Resumed|Continued|Forked|Open in another terminal) /.test(text) ||
       text === 'this session is writable again' ||
       text === 'view only, the draft stays';
-    anchors.push(
-      trail
-        ? undefined
-        : this.runtime
-          ? (this.undo
-              .visible(this.runtime.harness.messages)
-              .filter(
-                (message) =>
-                  !message.internal ||
-                  message.internal === 'job_notice' ||
-                  message.internal === 'hook_notice' ||
-                  message.internal === 'interrupted',
-              )
-              .at(-1)?.id ?? '')
-          : undefined,
-    );
+    const anchor = trail
+      ? undefined
+      : this.runtime
+        ? (this.undo
+            .visible(this.runtime.harness.messages)
+            .filter(
+              (message) =>
+                !message.internal ||
+                message.internal === 'job_notice' ||
+                message.internal === 'hook_notice' ||
+                message.internal === 'interrupted',
+            )
+            .at(-1)?.id ?? '')
+        : undefined;
+    const typed = typedCommand.getStore();
+    if (typed && !typed.shown) {
+      typed.shown = true;
+      this.state.notices.push(COMMAND_MARK + typed.text);
+      anchors.push(anchor);
+    }
+    this.state.notices.push(text);
+    anchors.push(anchor);
   }
   private fail(error: unknown): void {
     if (
@@ -2171,19 +2183,49 @@ export class SessionApp {
   }
   /**
    * A sign-in in the browser, or by a code, ends while the person is on another page, long after the command that started
-   * it returned: the conversation says when it did, and how many tools the server offers then.
+   * it returned: the conversation has a row for the server while it waits, and in its place, when the wait is over, how
+   * it ended and how many tools the server offers then.
    */
   private noticeSignIns(view: SessionView): void {
     const runtime = view.runtime;
     if (this.ended || !runtime || runtime.isClosing) return;
-    const ended = signInEnded(
+    const changes = signInChanges(
       view.signInWaiting ?? new Set(),
       runtime.mcp.status,
     );
-    view.signInWaiting = ended.waiting;
-    for (const { text, failed } of ended.notices)
-      if (failed) this.fail(text);
-      else this.notice(text);
+    view.signInWaiting = changes.waiting;
+    const lines = (view.signInLines ??= new Map());
+    const notices = this.state.notices;
+    const anchors = (this.state.noticeAnchors ??= []);
+    while (anchors.length < notices.length) anchors.push(undefined);
+    for (const { name, text } of changes.started) {
+      const line = WAITING_MARK + text;
+      lines.set(name, line);
+      this.addNotice(line);
+    }
+    for (const { name, under, text, failed } of changes.ended) {
+      const line =
+        text === undefined ? undefined : (failed ? '✖ ' : DONE_MARK) + text;
+      const own = lines.get(name);
+      const at = own === undefined ? -1 : notices.lastIndexOf(own);
+      const above =
+        under === undefined ? -1 : notices.lastIndexOf(lines.get(under) ?? '');
+      lines.delete(name);
+      if (line === undefined) {
+        if (at >= 0) {
+          notices.splice(at, 1);
+          anchors.splice(at, 1);
+        }
+        continue;
+      }
+      if (at >= 0) notices[at] = line;
+      else if (above >= 0) {
+        notices.splice(above + 1, 0, line);
+        anchors.splice(above + 1, 0, anchors[above]);
+      } else this.addNotice(line);
+      if (!failed) lines.set(under ?? name, line);
+    }
+    if (changes.started.length || changes.ended.length) this.repaint();
   }
   private maybePromptHubRelogin(view: SessionView): void {
     const runtime = view.runtime;
@@ -3549,7 +3591,9 @@ export class SessionApp {
         const slash = parseSlash(shown, extra);
         if (slash) {
           this.composer.set('');
-          await this.command(slash.name, slash.args);
+          await typedCommand.run({ text: shown, shown: false }, () =>
+            this.command(slash.name, slash.args),
+          );
         } else {
           const word = commandWord(raw);
           const off = word ? this.runtime?.extensions.offCommand(word) : '';
@@ -3691,7 +3735,9 @@ export class SessionApp {
       ]);
       const slash = parseSlash(message, extra);
       if (slash) {
-        await this.command(slash.name, slash.args);
+        await typedCommand.run({ text: shown.trim(), shown: false }, () =>
+          this.command(slash.name, slash.args),
+        );
         return;
       }
       if (
@@ -3752,6 +3798,9 @@ export class SessionApp {
       }
       return;
     }
+    // A command that sends a message has that message as its line in the conversation.
+    const typed = typedCommand.getStore();
+    if (typed) typed.shown = true;
     this.jobWake.personSent();
     // The notice was on the home page and a session is starting. Hiding it
     // because the transcript is no longer empty is not enough: /new would

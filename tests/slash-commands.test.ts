@@ -757,6 +757,56 @@ test('/yolo takes off, 0, false and no as off; /plan takes on and off and says w
   assert.equal(app.state.notices.at(-1), 'Read-only off');
 });
 
+test('a command that leaves a line in the conversation has itself above it as it was typed, and one that leaves none leaves no trace', async (t) => {
+  const home = scratch(t);
+  const workspace = scratch(t);
+  mkdirSync(join(workspace, '.circle', 'commands'), { recursive: true });
+  writeFileSync(
+    join(workspace, '.circle', 'commands', 'review.md'),
+    '---\ndescription: Review a file\n---\nReview $1 carefully.\n',
+  );
+  const { app, model } = await session(
+    t,
+    [{ message: { id: 'a1', role: 'assistant', content: 'reviewed' } }],
+    { home, workspace, settings: trustFolder(defaultSettings(), workspace) },
+  );
+  const before = app.state.notices.length;
+  await app.submit('/plan on');
+  assert.deepEqual(app.state.notices.slice(before), [
+    '› /plan on',
+    'Read-only on · writes and shell are blocked, except the plan',
+  ]);
+  // The two stand together in the conversation, after the same message
+  assert.equal(
+    app.state.noticeAnchors!.at(-2),
+    app.state.noticeAnchors!.at(-1),
+  );
+  // A footer flash is not a line of the conversation
+  await app.submit('/plan on');
+  assert.equal(app.state.flash, 'Read-only is already on');
+  assert.equal(app.state.notices.length, before + 2);
+  // A failure has the command above it too
+  await app.submit('/extensions enable nothing-here');
+  assert.deepEqual(app.state.notices.slice(-2), [
+    '› /extensions enable nothing-here',
+    '✖ No extension named nothing-here',
+  ]);
+  // A command that was not typed, as a key runs it, has no line of its own
+  await app.command('plan', 'off');
+  assert.deepEqual(app.state.notices.slice(-2), [
+    '✖ No extension named nothing-here',
+    'Read-only off',
+  ]);
+  // A command that sends a message has that message as its line
+  const said = app.state.notices.length;
+  await app.submit('/review notes.md');
+  assert.match(model.requests[0]!.messages.at(-1)!.content, /Review notes\.md/);
+  assert.deepEqual(
+    app.state.notices.slice(said).filter((note) => note.startsWith('›')),
+    [],
+  );
+});
+
 test('/mode steps through manual, accept edits, plan and auto, and the frame names the mode', async (t) => {
   const { app, runtime } = await session(t);
   const id = runtime.session.id;

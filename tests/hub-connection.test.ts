@@ -672,10 +672,11 @@ const componentEntry = (id: string) => ({
   enabled: true,
   trust_annotations: true,
   sign_in_of: 'Hub',
+  title: `Component ${id}`,
   hub_component: id,
 });
 
-test('the entry of a component is an ordinary HTTP entry that signs in as the Hub, trusts what its tools say of themselves and is read by the loader', () => {
+test('the entry of a component is an ordinary HTTP entry that signs in as the Hub, carries its title, trusts what its tools say of themselves and is read by the loader', () => {
   assert.deepEqual(
     hubComponentEntry(listed('bed-manager')),
     componentEntry('bed-manager'),
@@ -691,6 +692,7 @@ test('the entry of a component is an ordinary HTTP entry that signs in as the Hu
   assert.equal(connection.transport, 'http');
   assert.equal(connection.url, `${ORIGIN}/components/bed-manager/mcp`);
   assert.equal(connection.signInOf, 'Hub');
+  assert.equal(connection.title, 'Component bed-manager');
   assert.equal(connection.trustAnnotations, true);
   // What a person gave it stays: switched off, a limit of his own, and what he decided of the annotations
   const given = {
@@ -706,6 +708,12 @@ test('the entry of a component is an ordinary HTTP entry that signs in as the Hu
       given,
     ),
     { ...given, url: `${ORIGIN}/c/bed-manager/mcp` },
+  );
+  // The title is the Hub's to give: an entry kept from before it had one, or under an earlier one, takes it
+  const { title: _before, ...untitled } = given;
+  assert.deepEqual(
+    hubComponentEntry({ ...listed('bed-manager'), title: 'Beds' }, untitled),
+    { ...given, title: 'Beds' },
   );
   // An entry of his own that has such a name is not the extension's, and gives nothing
   assert.equal(

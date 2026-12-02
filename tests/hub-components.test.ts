@@ -105,13 +105,14 @@ async function circle(
 }
 const toComponents = (hub: HubStub) =>
   hub.requests.filter((request) => request.path.startsWith('/components/'));
-const entryOf = (hub: HubStub, id: string) => ({
+const entryOf = (hub: HubStub, component: { id: string; title: string }) => ({
   type: 'http',
-  url: hub.componentUrl(id),
+  url: hub.componentUrl(component.id),
   enabled: true,
   trust_annotations: true,
   sign_in_of: 'Hub',
-  hub_component: id,
+  title: component.title,
+  hub_component: component.id,
 });
 
 test('connecting a Hub that hosts a component by its address also gives Circle the component, on the one sign-in', async (t) => {
@@ -120,17 +121,10 @@ test('connecting a Hub that hosts a component by its address also gives Circle t
   await c.run(hub.address);
   // The Hub's entry and one for the component are saved, the second signing in as the first
   assert.deepEqual(Object.keys(c.servers()), [HUB_SERVER, 'Hub-bed-manager']);
-  assert.deepEqual(c.servers()['Hub-bed-manager'], entryOf(hub, 'bed-manager'));
-  // The Hub waits for its sign-in on the page; the component says nothing of one of its own
-  const said = c.notices.join('\n');
-  assert.match(
-    said,
-    /Sign in on this page: http:\/\/127\.0\.0\.1:\d+\/authorize/,
-  );
-  assert.match(
-    said,
-    /Hub component Test environments saved as Hub-bed-manager; it connects once you have signed in to the Hub\./,
-  );
+  assert.deepEqual(c.servers()['Hub-bed-manager'], entryOf(hub, BED));
+  // The Hub waits for its sign-in on the page, and the component for the Hub's: the interface shows that wait, and
+  // the command says nothing of either
+  assert.deepEqual(c.notices, []);
   // The model is offered the tools of both once they are connected, a moment after the sign-in
   await until(
     () =>
@@ -396,14 +390,14 @@ test('a Circle that starts with a Hub connected earlier follows what the Hub lis
     label: () =>
       `the component the Hub lists since: ${c.runtime.mcp.describe()}`,
   });
-  assert.deepEqual(c.servers()['Hub-bed-manager'], entryOf(hub, 'bed-manager'));
+  assert.deepEqual(c.servers()['Hub-bed-manager'], entryOf(hub, BED));
   assert.deepEqual(c.notices, [], 'nothing was said');
   assert.equal(c.opened.length, 0);
   // The Hub stops listing it: the next start has none
   hub.listed = [];
   const again = await circle(t, {
     before: (settings, home) => {
-      startedWithHub(hub, { 'Hub-bed-manager': entryOf(hub, 'bed-manager') })(
+      startedWithHub(hub, { 'Hub-bed-manager': entryOf(hub, BED) })(
         settings,
         home,
       );
@@ -422,7 +416,7 @@ test('a Circle that starts with the components the Hub lists leaves settings.jso
   let written: { bytes: Buffer; file: number } | undefined;
   const c = await circle(t, {
     before: startedWithHub(hub, {
-      'Hub-bed-manager': entryOf(hub, 'bed-manager'),
+      'Hub-bed-manager': entryOf(hub, BED),
     }),
     saved: (home) => {
       const path = join(home, 'settings.json');
@@ -476,7 +470,7 @@ test('the tools of a component the model is offered: those that only read run wi
   const call = (id: string, name: string): ToolCall => ({ id, name, args: {} });
   const c = await circle(t, {
     before: startedWithHub(hub, {
-      'Hub-bed-manager': entryOf(hub, 'bed-manager'),
+      'Hub-bed-manager': entryOf(hub, BED),
     }),
     approve: (request) => asked.push(request.name),
     model: [

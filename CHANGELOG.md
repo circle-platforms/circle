@@ -4,6 +4,15 @@ All notable changes to Circle are listed here, newest first. Circle generally fo
 
 ## Unreleased
 
+### Added
+- **An MCP server entry can carry a `title`.** One line of at most 80 characters, read only in your own settings and never in a project's `.mcp.json`. `/mcp` shows it after the server's name, and the terminal uses it where it says that a server which signs in as another connected. The Hub extension gives the entries of a Hub's components the titles the Hub lists.
+
+### Changed
+- **A slash command you typed stands above what it leaves in the terminal conversation.** `/extensions`, `/hub`, `/plan on` and the others each left a notice with nothing to say which command it came from. The command is now shown as you typed it, as your messages are, above the first line it leaves. A command that only opens a list or confirms in the footer leaves nothing, as before.
+- **`/extensions` lists one row for each extension, and turning one on or off shows only its row.** A row has the name, the version, where the extension is from, `on`, `off` or `failed`, the tools and commands it adds while it is on and what it says of itself, in columns; a long description goes on under its own column. How to turn one on is said once under the list, and `/extensions enable <name>` no longer prints the whole list again.
+- **A server that waits for your sign-in has a row in the terminal conversation, and the row is replaced by how the sign-in ended.** `MCP <name> · waiting for sign-in in the browser`, or the code to type for a sign-in by code, with a lamp that waits; then `MCP <name> signed in · <n> tools` in its place, or the `✖` line that says why not. A server that takes that sign-in is said to have connected under it (`MCP Hub · Test environments connected · 3 tools`), which nothing said before. `/hub <address>` no longer prints the sign-in page's address, which `/mcp` shows, nor a line for each component that waits for the Hub's sign-in.
+- **The terminal's welcome, header and footer say less before there is something to say.** The welcome has the network line only where the network is not as Node.js has it (a proxy, an added certificate authority, a bundle for tools, a certificate file that could not be read); `/session` always has it. The key hint `? for shortcuts` moved from the header, where it stood alone while the welcome was on screen, to the right of the footer, and the footer has no meters before the session has sent or received anything.
+
 ## 1.19.2 - 2026-12-01
 
 ### Added

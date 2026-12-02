@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { HUB_SERVER, hubEntry } from '../src/hub_connection.js';
+import type { McpStatus } from '../src/mcp_loader.js';
 import { saveSettings } from '../src/settings.js';
 import { scratch, until } from './helpers.js';
 import { shimBrowser } from './story/support/browser-shim.js';
@@ -38,7 +39,7 @@ async function circleWithBrowser(t: TestContext) {
 
 /** The lines of the conversation that say a sign-in is done, and those that say it failed. */
 const signedInLines = (story: Story): string[] =>
-  story.app.state.notices.filter((line) => /^MCP .+ signed in/.test(line));
+  story.app.state.notices.filter((line) => /^● MCP .+ signed in/.test(line));
 const refusedLines = (story: Story): string[] =>
   story.app.state.notices.filter((line) =>
     /^✖ MCP .+ sign-in failed/.test(line),
@@ -54,8 +55,16 @@ test(
     const hub = await fakeHub(t);
     const { shim, story } = await circleWithBrowser(t);
     await submit(story, `/hub ${hub.address}`);
-    // The Hub is saved and waits for the person on its page: nothing is said yet of a sign-in being done
-    assert.match(screenText(story.app), /Sign in on this page/);
+    // The Hub is saved and waits for the person on its page: its row says so, under the command as it was typed, and
+    // nothing is said yet of a sign-in being done
+    assert.deepEqual(story.app.state.notices.slice(-2), [
+      `› /hub ${hub.address}`,
+      "◌ MCP Hub · waiting for sign-in in the browser\n/mcp shows the page's address if no browser opened",
+    ]);
+    assert.match(
+      story.screen(),
+      /● MCP Hub · waiting for sign-in in the browser/,
+    );
     assert.equal(story.runtime.mcp.isConnected(HUB_SERVER), false);
     assert.deepEqual(signedInLines(story), []);
     await until(() => shim.opened.length > 0, {
@@ -70,12 +79,17 @@ test(
         `the sign-in to be said to be done: ${screenText(story.app)}`,
     });
     assert.equal(hubTools(story), 2);
-    assert.deepEqual(signedInLines(story), ['MCP Hub signed in · 2 tools']);
-    // It is a line of the conversation, which the screen shows
-    assert.match(story.screen(), /MCP Hub signed in · 2 tools/);
+    assert.deepEqual(signedInLines(story), ['● MCP Hub signed in · 2 tools']);
+    // It is a line of the conversation, which the screen shows, in the place of the row that waited
+    assert.deepEqual(story.app.state.notices.slice(-2), [
+      `› /hub ${hub.address}`,
+      '● MCP Hub signed in · 2 tools',
+    ]);
+    assert.match(story.screen(), /● MCP Hub signed in · 2 tools/);
+    assert.doesNotMatch(story.screen(), /waiting for sign-in/);
     // Said once: connecting the Hub again with the sign-in it has is not a sign-in
     await submit(story, '/mcp reconnect Hub');
-    assert.deepEqual(signedInLines(story), ['MCP Hub signed in · 2 tools']);
+    assert.deepEqual(signedInLines(story), ['● MCP Hub signed in · 2 tools']);
   },
 );
 
@@ -107,7 +121,7 @@ test(
       label: () =>
         `the sign-in to be said to be done: ${screenText(story.app)}`,
     });
-    assert.deepEqual(signedInLines(story), ['MCP Hub signed in · 2 tools']);
+    assert.deepEqual(signedInLines(story), ['● MCP Hub signed in · 2 tools']);
   },
 );
 
@@ -135,12 +149,14 @@ test(
     assert.deepEqual(refusedLines(story), [
       '✖ MCP Hub · sign-in failed: the server refused the sign-in (access_denied) · /mcp reconnect Hub tries again',
     ]);
+    // The failure took the place of the row that waited
+    assert.doesNotMatch(screenText(story.app), /waiting for sign-in/);
     assert.equal(story.runtime.mcp.isConnected(HUB_SERVER), false);
     assert.deepEqual(signedInLines(story), []);
   },
 );
 
-test('a sign-in with a user name and a password, which waits for no page, says its one line and no more', async (t) => {
+test('a sign-in with a user name and a password, which waits for no page, says its one line under the command and no more', async (t) => {
   const hub = await fakeHub(t);
   hub.addAccount('synthetic-member', 'synthetic-password');
   const { shim, story } = await circleWithBrowser(t);
@@ -152,6 +168,7 @@ test('a sign-in with a user name and a password, which waits for no page, says i
     }),
   });
   assert.deepEqual(story.app.state.notices.slice(before), [
+    `› /hub login ${hub.address}`,
     `Hub connected: ${hub.mcpUrl} · 2 tools.`,
   ]);
   // Connecting it again is no sign-in either
@@ -180,6 +197,10 @@ test(
       timeout: 15_000,
       label: "the Hub's sign-in page to be opened as Circle starts",
     });
+    // No command was typed: the row that waits says why a page opened
+    assert.deepEqual(story.app.state.notices, [
+      "◌ MCP Hub · waiting for sign-in in the browser\n/mcp shows the page's address if no browser opened",
+    ]);
     assert.deepEqual(signedInLines(story), []);
     await shim.complete();
     await until(() => signedInLines(story).length > 0, {
@@ -187,6 +208,74 @@ test(
       label: () =>
         `the sign-in to be said to be done: ${screenText(story.app)}`,
     });
-    assert.deepEqual(signedInLines(story), ['MCP Hub signed in · 2 tools']);
+    assert.deepEqual(signedInLines(story), ['● MCP Hub signed in · 2 tools']);
   },
 );
+
+test('the row of a sign-in is replaced where it stands, and a server that takes that sign-in is said to have connected under it', async (t) => {
+  const story = await storySession(t, [], { integrations: false });
+  const ui = story.app as any;
+  /** The conversation's lines once the servers stand as `status` says. */
+  const lines = (status: McpStatus[]): string[] => {
+    (story.runtime.mcp as { status: McpStatus[] }).status = status;
+    ui.noticeSignIns(ui.view);
+    assert.equal(
+      story.app.state.noticeAnchors!.length,
+      story.app.state.notices.length,
+    );
+    return story.app.state.notices;
+  };
+  const hub: McpStatus = {
+    name: 'Hub',
+    connection: 'https://hub.example/mcp',
+    tools: [],
+    error: '',
+  };
+  const waits: McpStatus = {
+    ...hub,
+    error: 'waiting for sign-in in the browser',
+    authorize: 'https://hub.example/authorize',
+  };
+  const beds: McpStatus = {
+    name: 'Hub-beds',
+    connection: 'https://hub.example/components/beds/mcp',
+    tools: [],
+    error: 'needs the sign-in of Hub',
+    signInOf: 'Hub',
+    title: 'Test environments',
+  };
+  const waiting =
+    "◌ MCP Hub · waiting for sign-in in the browser\n/mcp shows the page's address if no browser opened";
+  assert.deepEqual(lines([waits, beds]), [waiting]);
+  // The conversation goes on while the person is on the page
+  ui.notice('Read-only off');
+  const signedIn = { ...hub, tools: ['mcp__Hub__a', 'mcp__Hub__b'] };
+  assert.deepEqual(lines([signedIn, beds]), [
+    '● MCP Hub signed in · 2 tools',
+    'Read-only off',
+  ]);
+  assert.deepEqual(
+    lines([signedIn, { ...beds, error: '', tools: ['mcp__Hub-beds__c'] }]),
+    [
+      '● MCP Hub signed in · 2 tools',
+      '● MCP Hub · Test environments connected · 1 tool',
+      'Read-only off',
+    ],
+  );
+  // On the screen the two are one block, and /mcp names the server with its title
+  assert.match(
+    story.screen(),
+    / ● MCP Hub signed in · 2 tools *\n ● MCP Hub · Test environments connected · 1 tool *\n *\n {3}Read-only off/,
+  );
+  assert.match(
+    story.runtime.mcp.describe(),
+    /· Hub-beds · Test environments {2}/,
+  );
+  // A sign-in that is asked for again and whose server is then taken out leaves no row behind
+  assert.equal(lines([waits]).at(-1), waiting);
+  assert.deepEqual(lines([]), [
+    '● MCP Hub signed in · 2 tools',
+    '● MCP Hub · Test environments connected · 1 tool',
+    'Read-only off',
+  ]);
+});
