@@ -4,6 +4,8 @@ All notable changes to Circle are listed here, newest first. Circle generally fo
 
 ## Unreleased
 
+## 1.20.0 - 2026-12-02
+
 ### Added
 - **An MCP server entry can carry a `title`.** One line of at most 80 characters, read only in your own settings and never in a project's `.mcp.json`. `/mcp` shows it after the server's name, and the terminal uses it where it says that a server which signs in as another connected. The Hub extension gives the entries of a Hub's components the titles the Hub lists.
 
