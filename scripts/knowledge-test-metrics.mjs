@@ -13,6 +13,7 @@ import childProcess from 'node:child_process';
 import sqlite from 'node:sqlite';
 import { syncBuiltinESMExports } from 'node:module';
 import { basename, resolve, sep } from 'node:path';
+import { promisify } from 'node:util';
 
 const output = process.env.CIRCLE_KNOWLEDGE_TEST_METRICS;
 if (!output || !fs.statSync(output).isDirectory())
@@ -40,10 +41,22 @@ const databases = new Set();
 const activeTransactions = new WeakMap();
 function wrap(object, key, counter) {
   const original = object[key];
-  object[key] = function (...args) {
+  const counted = function (...args) {
     counters[counter]++;
     return Reflect.apply(original, this, args);
   };
+  // What the original carries stays with it: util.promisify reads how exec and execFile
+  // resolve from a property of the function, and would resolve to something else without
+  // it. That form starts a process too, so it counts as the plain call does.
+  const carried = Object.getOwnPropertyDescriptors(original);
+  const promisified = carried[promisify.custom]?.value;
+  if (typeof promisified === 'function')
+    carried[promisify.custom].value = function (...args) {
+      counters[counter]++;
+      return Reflect.apply(promisified, this, args);
+    };
+  Object.defineProperties(counted, carried);
+  object[key] = counted;
 }
 for (const [key, counter] of [
   ['fsyncSync', 'fsyncs'],
