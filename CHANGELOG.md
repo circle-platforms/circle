@@ -6,6 +6,7 @@ All notable changes to Circle are listed here, newest first. Circle generally fo
 
 ### Fixed
 - **A question asked beside subagents is shown at once.** When the model put a `question` and `task` calls into one reply, Circle ran them in the order they stood: with the subagents first, the card appeared only when they had ended, nine and a half minutes later in one report, while the model waited for the answer; with the question first, the subagents started only after it was answered. A `question` next to `task` calls is now asked while their subagents work, and the results reach the model in the order of the calls, as before.
+- **On the Anthropic protocol, Circle's reminders no longer stand beside a tool result as words of yours.** Since 1.19.0 the OpenAI protocols put the reminders of the loop guard, the plan, the context, running jobs and hooks into the tool result they follow. On the Anthropic protocol they were still sent as text next to the results in the user's turn, which a relay that splits that turn hands to its model as a message from you. There too they are now part of the tool result they follow; one that follows a message of yours stays after your words, marked as Circle's own.
 
 ## 1.20.2 - 2026-12-03
 

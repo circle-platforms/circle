@@ -266,6 +266,108 @@ test('Anthropic streaming preserves thinking signatures and tool payloads for th
   );
   assert.deepEqual(tokens, ['reason', 'answer']);
 });
+test("Anthropic Messages puts Circle's reminders into the tool result they follow, and one that follows your message after it", async (t) => {
+  let requestBody: Record<string, unknown> = {};
+  const base = await server(t, (_request, response, body) => {
+    requestBody = body;
+    response.writeHead(200, { 'Content-Type': 'text/event-stream' });
+    const event = (name: string, data: unknown) =>
+      response.write(`event: ${name}\ndata: ${JSON.stringify(data)}\n\n`);
+    event('message_start', {
+      type: 'message_start',
+      message: {
+        id: 'msg',
+        type: 'message',
+        role: 'assistant',
+        model: 'gateway',
+        content: [],
+        stop_reason: null,
+        stop_sequence: null,
+        usage: { input_tokens: 8, output_tokens: 0 },
+      },
+    });
+    event('content_block_start', {
+      type: 'content_block_start',
+      index: 0,
+      content_block: { type: 'text', text: '' },
+    });
+    event('content_block_delta', {
+      type: 'content_block_delta',
+      index: 0,
+      delta: { type: 'text_delta', text: 'ok' },
+    });
+    event('content_block_stop', { type: 'content_block_stop', index: 0 });
+    event('message_delta', {
+      type: 'message_delta',
+      delta: { stop_reason: 'end_turn', stop_sequence: null },
+      usage: { output_tokens: 1 },
+    });
+    event('message_stop', { type: 'message_stop' });
+    response.end();
+  });
+  const home = scratch(t);
+  const settings = defaultSettings();
+  settings.auth = {
+    ...settings.auth,
+    base_url: base,
+    model: 'gateway',
+    protocol: 'anthropic',
+  };
+  saveCredentials({ api_key: 'test-key' }, home);
+  const model = new GatewayModel(settings, home);
+  const loop =
+    '<system-reminder data-source="loop-guard">note</system-reminder>';
+  const plan =
+    '<system-reminder data-source="circle-plan">todo</system-reminder>';
+  const hook =
+    '<system-reminder data-source="circle-hooks">context</system-reminder>';
+  await model.complete({
+    system: 'system',
+    messages: [
+      { id: 'u1', role: 'user', content: 'fix bug' },
+      { id: 'hc', role: 'user', content: hook, internal: 'hook_context' },
+      {
+        id: 'a1',
+        role: 'assistant',
+        content: '',
+        tool_calls: [
+          { id: 'c1', name: 'read_file', args: { file_path: 'a.ts' } },
+          { id: 'c2', name: 'read_file', args: { file_path: 'b.ts' } },
+        ],
+      },
+      { id: 't1', role: 'tool', tool_call_id: 'c1', content: 'const x = 1;' },
+      { id: 't2', role: 'tool', tool_call_id: 'c2', content: 'const y = 2;' },
+      { id: 'lg', role: 'user', content: loop, internal: 'loop-guard' },
+      { id: 'pr', role: 'user', content: plan, internal: 'plan-reminder' },
+    ],
+    tools: [],
+    signal: new AbortController().signal,
+    token: () => {},
+  });
+  const sent = requestBody.messages as {
+    role: string;
+    content: { type: string; text?: string; content?: unknown }[];
+  }[];
+  assert.deepEqual(
+    sent.map((message) => message.role),
+    ['user', 'assistant', 'user'],
+  );
+  // What follows your message stays in your turn, after your words
+  assert.deepEqual(
+    sent[0]!.content.map((block) => block.text),
+    ['fix bug', hook],
+  );
+  // What follows the results is part of the last result, and nothing stands beside them
+  assert.deepEqual(
+    sent[2]!.content.map((block) => block.type),
+    ['tool_result', 'tool_result'],
+  );
+  assert.equal(sent[2]!.content[0]!.content, 'const x = 1;');
+  assert.equal(
+    sent[2]!.content[1]!.content,
+    ['const y = 2;', loop, plan].join('\n\n'),
+  );
+});
 test('CLI runs two real HTTP requests with a file side effect and resumes persisted history in a new process', async (t) => {
   const home = scratch(t);
   const workspace = scratch(t);
