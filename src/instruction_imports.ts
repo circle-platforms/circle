@@ -17,6 +17,47 @@ import { canonicalPath } from './paths.js';
 export const IMPORT_DEPTH = 4;
 
 /**
+ * A line with its code spans blanked: a run of backticks up to the next run of the same length.
+ * A run that nothing closes is text. Read from left to right, once: a line of nothing but
+ * backticks is no more work than any other.
+ */
+function withoutCodeSpans(line: string): string {
+  if (!line.includes('`')) return line;
+  let out = '';
+  for (let i = 0; i < line.length;) {
+    if (line[i] !== '`') {
+      out += line[i++];
+      continue;
+    }
+    let open = i;
+    while (line[open] === '`') open++;
+    const ticks = open - i;
+    let close = -1;
+    for (let at = open; at < line.length;) {
+      if (line[at] !== '`') {
+        at++;
+        continue;
+      }
+      let end = at;
+      while (line[end] === '`') end++;
+      if (end - at === ticks) {
+        close = end;
+        break;
+      }
+      at = end;
+    }
+    if (close < 0) {
+      out += line.slice(i, open);
+      i = open;
+    } else {
+      out += ' '.repeat(close - i);
+      i = close;
+    }
+  }
+  return out;
+}
+
+/**
  * The paths a text imports, as they are written: `@path` where it begins a word, outside fenced
  * code and code spans. A path ends at the first space; a space that belongs to it is written
  * with a backslash before it. One in quotes is not an import.
@@ -41,11 +82,9 @@ export function importPaths(text: string): string[] {
       fence = { mark: fenced[1]![0]!, length: fenced[1]!.length };
       continue;
     }
-    // A code span: a run of backticks, up to the next run of the same length
-    const prose = line.replace(/(`+)(?:(?!\1)[\s\S])*?\1/g, (span) =>
-      ' '.repeat(span.length),
-    );
-    for (const match of prose.matchAll(/(?<!\S)@((?:\\ |[^\s`"'])+)/g))
+    for (const match of withoutCodeSpans(line).matchAll(
+      /(?<!\S)@((?:\\ |[^\s`"'])+)/g,
+    ))
       paths.push(match[1]!.replace(/\\ /g, ' '));
   }
   return paths;

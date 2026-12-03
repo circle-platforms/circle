@@ -87,6 +87,35 @@ test('an import is @path where it begins a word, outside code, and a space in it
     ),
     ['indented-is-read.md'],
   );
+  // A code span ends at a run of backticks as long as the one it began with; a run that
+  // nothing closes is text, and what follows it is read
+  assert.deepEqual(
+    importPaths(
+      [
+        '``` not a fence here ``` then @after-span.md',
+        'x `` a ` @inside-two ` b `` @after-two.md',
+        'an unclosed `` run and @after-unclosed.md',
+        'a lone ` tick and @after-tick.md',
+      ]
+        .map((line) => '- ' + line)
+        .join('\n'),
+    ),
+    ['after-span.md', 'after-two.md', 'after-unclosed.md', 'after-tick.md'],
+  );
+  // A line of nothing but backticks, as long as a file may be, is read as fast as any other
+  assert.deepEqual(importPaths('- ' + '`'.repeat(24_000) + ' x @end.md'), [
+    'end.md',
+  ]);
+  assert.deepEqual(
+    importPaths(
+      '- ' +
+        Array.from({ length: 200 }, (_, index) => '`'.repeat(index + 1)).join(
+          ' x ',
+        ) +
+        ' @last.md',
+    ),
+    ['last.md'],
+  );
   // A path on another machine is never looked at
   assert.equal(networkPath('\\\\host\\share\\rules.md', 'win32'), true);
   assert.equal(networkPath('//host/share/rules.md', 'win32'), true);
