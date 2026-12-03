@@ -1551,13 +1551,26 @@ export class Harness {
           }
           // A tool call starts the Stop hooks' count again
           this.stopContinuations = 0;
-          // The subagents of task calls next to each other run at the same time;
-          // every other call runs on its own, in order. Results are stored in the order of the
-          // calls, each once those before it are in.
+          // The subagents of task calls next to each other run at the same time, and a
+          // question next to them is asked meanwhile; every other call runs on its own, in
+          // order. Results are stored in the order of the calls, each once those before it
+          // are in.
           for (let index = 0; index < calls.length;) {
             let end = index + 1;
-            if (this.parallel(calls[index]!))
-              while (end < calls.length && this.parallel(calls[end]!)) end++;
+            if (this.parallel(calls[index]!)) {
+              // One card at a time, and no call beside a question before it whose answer is
+              // kept under a name: the call may write that name
+              let question = this.asks(calls[index]!);
+              while (
+                end < calls.length &&
+                this.parallel(calls[end]!) &&
+                !question?.keeps &&
+                !(question && this.asks(calls[end]!))
+              ) {
+                question ??= this.asks(calls[end]!);
+                end++;
+              }
+            }
             const batch = calls.slice(index, end);
             const results: (Message | undefined)[] = [];
             let stored = 0;
@@ -2073,13 +2086,38 @@ export class Harness {
     });
   }
   // A task call (its name as the tool table resolves it), whose subagent can run beside others, or a call of a tool
-  // that says its calls may, as an MCP tool its server marks read-only.
+  // that says its calls may, as an MCP tool its server marks read-only. A question runs beside them too: its card
+  // waits for a person, who would otherwise see it only once the subagents next to it have ended.
   private parallel(call: ToolCall): boolean {
     try {
       const tool = prepareToolCall(call, this.offered()).tool;
-      return tool.name === 'task' || tool.parallel === true;
+      return (
+        tool.name === 'task' ||
+        tool.name === 'question' ||
+        tool.parallel === true
+      );
     } catch {
       return false;
+    }
+  }
+  /** A question call, and whether it keeps an answer under a name (`key`), as a variable or a secret, for later calls to write. */
+  private asks(call: ToolCall): { keeps: boolean } | undefined {
+    try {
+      const prepared = prepareToolCall(call, this.offered());
+      if (prepared.tool.name !== 'question') return undefined;
+      const asked = prepared.call.args.questions;
+      return {
+        keeps:
+          Array.isArray(asked) &&
+          asked.some(
+            (one) =>
+              isRecord(one) &&
+              (Boolean(one.secret) ||
+                (typeof one.key === 'string' && one.key.trim() !== '')),
+          ),
+      };
+    } catch {
+      return undefined;
     }
   }
   async runCommandCall(

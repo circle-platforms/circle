@@ -4,6 +4,11 @@ All notable changes to Circle are listed here, newest first. Circle generally fo
 
 ## Unreleased
 
+### Fixed
+- **A question asked beside subagents is shown at once.** When the model put a `question` and `task` calls into one reply, Circle ran them in the order they stood: with the subagents first, the card appeared only when they had ended, nine and a half minutes later in one report, while the model waited for the answer; with the question first, the subagents started only after it was answered. A `question` next to `task` calls is now asked while their subagents work, and the results reach the model in the order of the calls, as before. A question that keeps its answer under a name is still answered before the calls after it start, and two questions are still asked one after the other.
+- **On the Anthropic protocol, Circle's reminders no longer stand beside a tool result as words of yours.** Since 1.19.0 the OpenAI protocols keep the reminders of the loop guard, the plan, the context, running jobs and hooks out of your turn: Chat Completions puts them into the tool result or the message they follow, and the Responses API sends them as developer messages. On the Anthropic protocol they were still sent as text next to the results in the user's turn, which a relay that splits that turn hands to its model as a message from you. There too they are now part of the tool result they follow; one that follows a message of yours stays after your words, marked as Circle's own.
+- **A conversation is told which device consoles ended when Circle was closed or started again.** A console lives in the memory of the terminal interface or of the desktop's window. After a restart, and on macOS after the window was closed and opened again, `terminal_sessions` answered `none` and an action on `t1` that the conversation had no terminal yet, as if it never had one; the next console was `t1` again, which could be another device than the `t1` the conversation knew. Circle now keeps what was connected for each conversation (the id, the device and the profile's name; never a user name or a password): the consoles that ended are listed as closed with the reason, an action on one says how to connect to the device again, and the next console gets the next id. See [Sessions](docs/sessions.md#what-does-not-carry-over). (#599)
+
 ## 1.20.2 - 2026-12-03
 
 ### Fixed

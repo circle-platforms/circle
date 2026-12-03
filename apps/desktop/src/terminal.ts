@@ -10,6 +10,10 @@ import {
   type TerminalView,
 } from '../../../src/terminal/sessions.js';
 import {
+  CONSOLE_RECORDS_FOLDER,
+  ConsoleRecords,
+} from '../../../src/terminal/console_records.js';
+import {
   loadProfiles,
   profileTarget,
   saveProfiles,
@@ -168,6 +172,9 @@ export class TerminalPanelHost {
   ) {
     this.manager = new TerminalSessions({
       connectors: { ssh: sshConnector, telnet: telnetConnector },
+      // Kept beside the profiles: a window opened again, or the application started again, tells a
+      // conversation of the consoles that ended with the one before
+      records: new ConsoleRecords(join(home, CONSOLE_RECORDS_FOLDER)),
       profiles: () => loadProfiles(join(home, 'terminal-sessions.json')),
       save: (list) => saveProfiles(join(home, 'terminal-sessions.json'), list),
       hostkeys: new TrustedHostKeys(trustFile),

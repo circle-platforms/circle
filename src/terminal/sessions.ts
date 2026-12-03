@@ -32,6 +32,12 @@ import {
   type TerminalApproval,
   type TerminalResult,
 } from './protocol.js';
+import {
+  type ConsoleRecord,
+  type ConsoleRecords,
+  ENDED_WITH_HOST,
+  endedConsole,
+} from './console_records.js';
 
 // Default-imported: the headless emulator is CommonJS with loop-copied exports.
 const { Terminal } = xterm;
@@ -67,6 +73,11 @@ export type TerminalBandView = Omit<TerminalView, 'last'>;
 export interface TerminalSessionsOptions {
   /** One connector per transport; a test hands in fakes through the same shape. */
   connectors: Record<'ssh' | 'telnet', Connector>;
+  /**
+   * Where each conversation's consoles are kept on record, for the host that comes after this
+   * one. Without it a conversation that had consoles looks, after a restart, like one that never did.
+   */
+  records?: ConsoleRecords;
   /** The saved profiles, read fresh when a connect names one. */
   profiles: () => TerminalProfile[];
   /**
@@ -123,6 +134,8 @@ export class TerminalSession {
   held: TerminalHeld | undefined;
   lastOutputAt = Date.now();
   startedAt = Date.now();
+  /** A device console: the saved profile it came from, for its record. */
+  origin?: { profile?: string };
   cols: number;
   rows: number;
   readonly screen: InstanceType<typeof Terminal>;
@@ -352,6 +365,12 @@ interface Conversation {
   count: number;
   // An unanswered host key, by the token its second connect comes back with
   pending: Map<string, PendingConnect>;
+  // Consoles that were connected when an earlier host stopped: listed as closed, with why
+  ended: ConsoleRecord[];
+  // The ids on record as connected, as last written
+  recorded: string;
+  // The conversation was let go, or the host is closing: its record is written no more
+  released?: boolean;
 }
 
 /** The terminals of every conversation, behind the shape of a TerminalPort. */
@@ -513,6 +532,7 @@ export class TerminalSessions {
       own.events.push(`${session.name}: the user disconnected the terminal`);
     session.wake();
     session.nudge();
+    this.record(conversation, own);
     this.options.onChange(conversation);
   }
   /** What the person types on a console they hold. Only the holder's keys arrive. */
@@ -545,7 +565,14 @@ export class TerminalSessions {
   /** The conversation is gone: its consoles close and their screens go with it. */
   releaseSession(conversation: string): void {
     const own = this.conversations.get(conversation);
+    // Also for a conversation this host never touched: its record is of an earlier host
+    try {
+      this.options.records?.remove(conversation);
+    } catch {
+      /* A record that stays names consoles of a conversation nobody opens again. */
+    }
     if (!own) return;
+    own.released = true;
     this.conversations.delete(conversation);
     for (const held of own.pending.values()) held.live?.decline();
     for (const [name, entry] of this.onceSecrets)
@@ -557,6 +584,8 @@ export class TerminalSessions {
   }
   close(): void {
     for (const own of this.conversations.values()) {
+      // What is connected now stays on record as connected: the next host tells of it
+      own.released = true;
       for (const held of own.pending.values()) held.live?.decline();
       for (const session of own.sessions.values()) {
         session.close();
@@ -683,27 +712,72 @@ export class TerminalSessions {
   private conversation(id: string): Conversation {
     let own = this.conversations.get(id);
     if (!own) {
+      // What an earlier host had connected for this conversation ended with that host
+      const kept = this.options.records?.read(id);
+      const ended = kept ? [...kept.ended, ...kept.open] : [];
       own = {
         sessions: new Map(),
         queue: Promise.resolve(),
         events: [],
-        count: 0,
+        count: kept?.count ?? 0,
         pending: new Map(),
+        ended,
+        recorded: '',
       };
       this.conversations.set(id, own);
+      if (kept?.open.length) this.record(id, own, true);
     }
     return own;
+  }
+  /**
+   * Brings the conversation's record in line with the consoles connected now. A record that
+   * cannot be written is no reason to refuse a console: it only helps after a restart.
+   */
+  private record(
+    conversation: string,
+    own: Conversation,
+    changed = false,
+  ): void {
+    const records = this.options.records;
+    if (!records || own.released) return;
+    const open = [...own.sessions.values()].filter(
+      (session) => !session.local && session.state === 'ready',
+    );
+    const recorded = open.map((session) => session.id).join(' ');
+    if (!changed && recorded === own.recorded) return;
+    own.recorded = recorded;
+    try {
+      records.write(conversation, {
+        count: own.count,
+        open: open.map((session) => ({
+          id: session.id,
+          name: session.name,
+          transport: session.transport === 'telnet' ? 'telnet' : 'ssh',
+          target: session.target,
+          ...session.origin,
+          connectedAt: session.startedAt,
+        })),
+        ended: own.ended,
+      });
+    } catch {
+      /* See above. */
+    }
   }
   private find(own: Conversation, name: string): TerminalSession {
     const session =
       own.sessions.get(name) ??
       [...own.sessions.values()].find((one) => one.name === name);
-    if (!session)
+    if (!session) {
+      const ended =
+        own.ended.findLast((one) => one.id === name) ??
+        own.ended.findLast((one) => one.name === name);
+      if (ended) throw Error(endedConsole(ended));
       throw Error(
-        own.sessions.size
+        own.sessions.size || own.ended.length
           ? `no terminal ${name || '(none given)'} in this conversation; see terminal_sessions`
           : 'this conversation has no terminal yet; connect one with terminal_connect',
       );
+    }
     return session;
   }
   /** The one-shot events block, told and then forgotten, like the browser's. */
@@ -727,9 +801,16 @@ export class TerminalSessions {
     return `${session.id} · ${session.name} · ${session.transport} ${session.target} · ${state}`;
   }
   private sessionsResult(own: Conversation): TerminalResult {
-    const lines = [...own.sessions.values()].map(
-      (session) => `- ${this.header(session)}`,
-    );
+    const lines = [
+      // What ended with an earlier host keeps its place and its id, and says why it is closed
+      ...own.ended.map(
+        (one) =>
+          `- ${one.id} · ${one.name} · ${one.transport} ${one.target} · closed: ${ENDED_WITH_HOST}`,
+      ),
+      ...[...own.sessions.values()].map(
+        (session) => `- ${this.header(session)}`,
+      ),
+    ];
     const profiles = this.options
       .profiles()
       .map(
@@ -1053,11 +1134,18 @@ export class TerminalSessions {
       target.cols,
       target.rows,
       outcome.transport,
-      () => this.options.onChange(conversation),
+      () => {
+        // A device that hung up is connected no more, on record too
+        this.record(conversation, own);
+        this.options.onChange(conversation);
+      },
       (bytes) => this.options.onOutput?.(conversation, id, bytes),
     );
     session.state = 'ready';
+    session.origin = profile ? { profile: profile.name } : {};
     own.sessions.set(id, session);
+    // On record from the moment it has its number: a host that stops in the wait below has still given it
+    this.record(conversation, own, true);
     own.events.push(`${name}: connected (${transport} ${explicit.target})`);
     this.options.onChange(conversation);
     // A login banner or first prompt is worth waiting the short settle for, so the
@@ -1071,8 +1159,11 @@ export class TerminalSessions {
       own.sessions.delete(id);
       session.close();
       session.dispose();
+      // The number is spent all the same: no later console may take it
+      this.record(conversation, own, true);
       throw error;
     }
+    this.record(conversation, own, true);
     return {
       text: `Connected: ${this.header(session)}\n### Output\n${session
         .tail(20)
@@ -1247,6 +1338,7 @@ export class TerminalSessions {
     // Anything parked on their hold stops waiting now and sees the closed console.
     session.wake();
     own.events.push(`${session.name}: disconnected`);
+    this.record(conversation, own);
     this.options.onChange(conversation);
     return {
       text: `${session.id} ${session.name} was ${

@@ -21,6 +21,7 @@ import { LspClient, LspManager } from '../src/lsp_tool.js';
 import { Sandbox } from '../src/sandbox.js';
 import { defaultRunOptions } from '../src/run_options.js';
 import type { Message } from '../src/types.js';
+import { emptyUsage } from '../src/types.js';
 
 function extension(root: string, name: string, source: string): void {
   const path = join(root, name);
@@ -512,6 +513,173 @@ test('main tool limits retain the subagent tool set and subagent approvals belon
   assert.equal(readFileSync(path, 'utf8'), 'child effect');
   assert.equal(approvals, 1);
   assert.equal(runtime.policy.store.rules(runtime.session.id).length, 1);
+});
+test('a question next to task calls is asked while their subagents work, whichever comes first, and the results keep the order of the calls', async (t) => {
+  const task = {
+    id: 'task',
+    name: 'task',
+    args: { description: 'work for a while', subagent_type: 'general-purpose' },
+  };
+  const question = {
+    id: 'ask',
+    name: 'question',
+    args: {
+      questions: [
+        {
+          question: 'Which one?',
+          header: 'choice',
+          options: [
+            { label: 'this', description: '' },
+            { label: 'that', description: '' },
+          ],
+        },
+      ],
+    },
+  };
+  for (const calls of [
+    [task, question],
+    [question, task],
+  ]) {
+    const first = calls[0]!.name;
+    const root = scratch(t);
+    const gate = () => {
+      let open!: () => void;
+      const opened = new Promise<void>((resolve) => {
+        open = resolve;
+      });
+      // Were one to wait for the other to end, it would go on by itself and the order below would say so
+      return { open, opened: () => Promise.race([opened, delay(5000)]) };
+    };
+    const asked = gate();
+    const started = gate();
+    const seen: string[] = [];
+    const model = new ScriptedModel([
+      { message: assistant('', calls) },
+      // The subagent's one step lasts until the person has been asked
+      async () => {
+        seen.push('subagent started');
+        started.open();
+        await asked.opened();
+        seen.push('subagent ended');
+        return { message: assistant('child done'), usage: emptyUsage() };
+      },
+      { message: assistant('main done') },
+    ]);
+    const runtime = new AgentRuntime({
+      home: root,
+      workspace: root,
+      settings: defaultSettings(),
+      model,
+      headless: true,
+      // The person answers only once the subagent is at work
+      question: async () => {
+        seen.push('question asked');
+        asked.open();
+        await started.opened();
+        seen.push('question answered');
+        return JSON.stringify([['this']]);
+      },
+    });
+    cleanup(t, () => runtime.close());
+    await runtime.harness.run('ask and delegate');
+    assert.deepEqual(
+      seen.slice(0, 2).sort(),
+      ['question asked', 'subagent started'],
+      `${first} first: ${seen.join(', ')}`,
+    );
+    const results = model.requests
+      .at(-1)!
+      .messages.filter((message) => message.role === 'tool');
+    assert.deepEqual(
+      results.map((message) => message.tool_call_id),
+      calls.map((call) => call.id),
+      first,
+    );
+    assert.match(
+      results.find((message) => message.tool_call_id === 'ask')!.content,
+      /this/,
+    );
+    assert.match(
+      results.find((message) => message.tool_call_id === 'task')!.content,
+      /child done/,
+    );
+  }
+});
+test('a question whose answer is kept under a name is answered before the calls after it start, and two questions are asked one after the other', async (t) => {
+  const ask = (id: string, key?: string) => ({
+    id,
+    name: 'question',
+    args: {
+      questions: [
+        {
+          question: `Which ${id}?`,
+          header: id,
+          options: [{ label: 'prod', description: '' }],
+          ...(key ? { key } : {}),
+        },
+      ],
+    },
+  });
+  // A kept answer: the subagent's task names it, and gets its value
+  {
+    const root = scratch(t);
+    const model = new ScriptedModel([
+      {
+        message: assistant('', [
+          ask('where', 'DEPLOY_ENV'),
+          {
+            id: 'task',
+            name: 'task',
+            args: {
+              description: 'deploy to %DEPLOY_ENV% now',
+              subagent_type: 'general-purpose',
+            },
+          },
+        ]),
+      },
+      { message: assistant('child done') },
+      { message: assistant('main done') },
+    ]);
+    const runtime = new AgentRuntime({
+      home: root,
+      workspace: root,
+      settings: defaultSettings(),
+      model,
+      headless: true,
+      question: async () => JSON.stringify([['prod']]),
+    });
+    cleanup(t, () => runtime.close());
+    await runtime.harness.run('ask, then delegate');
+    const told = JSON.stringify(model.requests[1]!.messages);
+    assert.match(told, /deploy to prod now/);
+    assert.doesNotMatch(told, /%DEPLOY_ENV%/);
+  }
+  // Two questions: the second card comes when the first is answered
+  {
+    const root = scratch(t);
+    let open = 0;
+    let most = 0;
+    const model = new ScriptedModel([
+      { message: assistant('', [ask('one'), ask('two')]) },
+      { message: assistant('main done') },
+    ]);
+    const runtime = new AgentRuntime({
+      home: root,
+      workspace: root,
+      settings: defaultSettings(),
+      model,
+      headless: true,
+      question: async () => {
+        most = Math.max(most, ++open);
+        await delay(50);
+        open--;
+        return JSON.stringify([['prod']]);
+      },
+    });
+    cleanup(t, () => runtime.close());
+    await runtime.harness.run('ask twice');
+    assert.equal(most, 1);
+  }
 });
 test('conversation tools marked subagents false are unavailable to child models and cannot run there', async (t) => {
   const root = scratch(t);

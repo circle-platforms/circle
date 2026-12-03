@@ -206,6 +206,66 @@ async function makeHost(
   return { panel, events };
 }
 
+test('a window opened again tells a conversation which consoles ended with the one before, and gives the next console a new id', async (t) => {
+  const device = await consoleServer(t);
+  const profile: TerminalProfile = {
+    name: 'rack',
+    transport: 'telnet',
+    host: '127.0.0.1',
+    port: device.port,
+    cols: 80,
+    rows: 24,
+  };
+  const root = await mkdtemp(join(tmpdir(), 'circle-terminal-host-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const home = join(root, 'runtime-home');
+  await mkdir(home, { recursive: true });
+  saveProfiles(join(home, 'terminal-sessions.json'), [profile]);
+  // One window's host after another over the same data, as main.ts makes one for each window it opens
+  const open = (): TerminalPanelHost => {
+    const panel = new TerminalPanelHost(
+      () => {},
+      home,
+      join(root, 'terminal-host-keys.json'),
+      () => '',
+      () => 'manual',
+    );
+    t.after(() => panel.close());
+    return panel;
+  };
+  let asked = 0;
+  const ask = (
+    panel: TerminalPanelHost,
+    action: 'connect' | 'sessions' | 'send',
+    args: Record<string, unknown> = {},
+  ) =>
+    panel.agent(
+      { id: `ask-${++asked}`, sessionId: 'c1', action, args },
+      new AbortController().signal,
+    );
+  const first = open();
+  assert.match(
+    (await ask(first, 'connect', { profile: 'rack' })).text,
+    /^Connected: t1 · rack · telnet 127\.0\.0\.1:\d+ · /,
+  );
+  // The window is closed, which on macOS leaves the application running, and opened again
+  first.close();
+  const second = open();
+  assert.match(
+    (await ask(second, 'sessions')).text,
+    /^### Terminals\n- t1 · rack · telnet 127\.0\.0\.1:\d+ · closed: Circle was closed or started again since it was connected\n### Profiles\n/,
+  );
+  await assert.rejects(
+    ask(second, 'send', { session: 't1', text: 'show clock', enter: true }),
+    /^Error: t1 \(rack, telnet 127\.0\.0\.1:\d+\) is closed: Circle was closed or started again since it was connected, and its screen went with it\. Connect to the device again with terminal_connect and the profile rack; the new terminal gets a new id\.$/,
+  );
+  assert.equal(device.typed.includes('show clock'), false);
+  assert.match(
+    (await ask(second, 'connect', { profile: 'rack' })).text,
+    /^Connected: t2 · rack · telnet 127\.0\.0\.1:\d+ · /,
+  );
+});
+
 test('a panel connect opens a real console; bytes arrive batched and only the holder types', async (t) => {
   const device = await consoleServer(t);
   const profile: TerminalProfile = {

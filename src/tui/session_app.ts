@@ -156,6 +156,10 @@ import type {
 } from '../browser/protocol.js';
 import { sizeText } from '../browser/files.js';
 import { TerminalSessions } from '../terminal/sessions.js';
+import {
+  CONSOLE_RECORDS_FOLDER,
+  ConsoleRecords,
+} from '../terminal/console_records.js';
 import { terminalTools, runtimeTerminalOptions } from '../terminal/tools.js';
 import { onboardingTools } from '../onboarding_tools.js';
 import { sshConnector } from '../terminal/ssh.js';
@@ -1487,6 +1491,9 @@ export class SessionApp {
     const profilesFile = join(this.home, 'terminal-sessions.json');
     const terminals = new TerminalSessions({
       connectors: { ssh: sshConnector, telnet: telnetConnector },
+      // Kept beside the profiles: the conversation opened again in another run of Circle is told of
+      // the consoles that ended with this one
+      records: new ConsoleRecords(join(this.home, CONSOLE_RECORDS_FOLDER)),
       profiles: () => loadProfiles(profilesFile),
       save: (list) => saveProfiles(profilesFile, list),
       hostkeys: new TrustedHostKeys(join(this.home, 'terminal-host-keys.json')),
@@ -1553,6 +1560,8 @@ export class SessionApp {
       settings: structuredClone(this.settings),
       beforeDelete: async () => {
         await browser?.close();
+        // The conversation goes, and the record of its consoles with it
+        terminals.releaseSession(runtime.session.id);
         terminals.close();
         await options.beforeDelete?.();
       },

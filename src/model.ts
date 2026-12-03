@@ -1679,6 +1679,24 @@ export class GatewayModel implements ChatModel {
             ];
       } else {
         role = 'user';
+        // A reminder of Circle's own goes into the tool result it follows, as on the other
+        // protocols. Messages has no role for it, and text beside a result in the user's
+        // turn reads as the person's words, to a relay that splits the turn most of all.
+        if (isInternalReminder(message)) {
+          const note = commandExecutionModelContent(message);
+          const before = messages.at(-1);
+          const result =
+            before?.role === 'user' && Array.isArray(before.content)
+              ? before.content.at(-1)
+              : undefined;
+          if (note.trim() && result?.type === 'tool_result') {
+            result.content =
+              typeof result.content === 'string' || result.content === undefined
+                ? [result.content, note].filter(Boolean).join('\n\n')
+                : [...result.content, { type: 'text', text: note }];
+            continue;
+          }
+        }
         content = anthropicContent(
           commandExecutionModelContent(message),
           message.attachments,
