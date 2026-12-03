@@ -28,8 +28,6 @@ import { flakyTests, reportFlakyTests } from './flaky-tests.js';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const tsx = join(root, 'node_modules/tsx/dist/cli.mjs');
-const metricsScript = new URL('./knowledge-test-metrics.mjs', import.meta.url)
-  .href;
 
 /** What a test may take on CI before node:test ends it. */
 const TEST_TIMEOUT_MS = 240_000;
@@ -295,17 +293,12 @@ export async function runTests({
   const state = ci
     ? join(mkdtempSync(join(tmpdir(), 'circle-test-rerun-')), 'state.json')
     : undefined;
-  const ownMetricsDir = !env.CIRCLE_KNOWLEDGE_TEST_METRICS
-    ? mkdtempSync(join(tmpdir(), 'circle-knowledge-metrics-'))
-    : undefined;
   let status = 1;
   try {
     for (let attempt = 1; attempt <= (ci ? 2 : 1); attempt++) {
       if (attempt > 1)
         log('# the suite failed; running only its failed tests again');
       const args = [
-        '--import',
-        metricsScript,
         tsx,
         '--test',
         ...(ci ? [`--test-timeout=${TEST_TIMEOUT_MS}`] : []),
@@ -313,17 +306,7 @@ export async function runTests({
         ...extra,
         ...files,
       ];
-      const options = {
-        cwd,
-        env: {
-          ...env,
-          CIRCLE_KNOWLEDGE_TEST_METRICS:
-            env.CIRCLE_KNOWLEDGE_TEST_METRICS ?? ownMetricsDir,
-          CIRCLE_KNOWLEDGE_TEST_STRICT_CLEANUP:
-            env.CIRCLE_KNOWLEDGE_TEST_STRICT_CLEANUP ?? '1',
-        },
-        stdio,
-      };
+      const options = { cwd, env, stdio };
       status = ci
         ? await watchedRun(
             args,
@@ -350,7 +333,6 @@ export async function runTests({
     }
   } finally {
     if (state) rmSync(join(state, '..'), { recursive: true, force: true });
-    if (ownMetricsDir) rmSync(ownMetricsDir, { recursive: true, force: true });
   }
   return status;
 }

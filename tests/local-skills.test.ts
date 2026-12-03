@@ -983,13 +983,13 @@ test('runTool refuses scripts outside tools/ and reports a timeout', async () =>
 
 test('runTool ends the script and what it started on esc, and keeps a character split between two writes whole', async () => {
   const root = await tempRoot();
-  const pids = join(root, 'pids.json');
+  const pids = join(root, 'pids');
   const files = {
     'SKILL.md': '# 合成\n',
     'tools/wait.mjs': `import { spawn } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
-writeFileSync(${JSON.stringify(pids)}, JSON.stringify([process.pid, child.pid]));
+writeFileSync(${JSON.stringify(pids)}, process.pid + ' ' + child.pid + '\\n');
 setInterval(() => {}, 1000);
 `,
     'tools/split.mjs': `process.stdout.write(Buffer.from([0xe4]));
@@ -1017,14 +1017,12 @@ setTimeout(() => process.stdout.write(Buffer.from([0xb8, 0xad])), 100);
       script: 'tools/wait.mjs',
       signal: controller.signal,
     });
-    const { until } = await import('./helpers.js');
-    await until(
-      async () => (await stat(pids).catch(() => undefined)) !== undefined,
-      { timeout: 10_000 },
-    );
+    const { until, writtenPids } = await import('./helpers.js');
+    // The file is there before its line is: a list read too early is an empty one.
+    await until(() => writtenPids(pids) !== undefined, { timeout: 10_000 });
     controller.abort(new Error('esc'));
     await assert.rejects(running, /esc/);
-    for (const pid of JSON.parse(await readFile(pids, 'utf8')) as number[])
+    for (const pid of writtenPids(pids)!)
       await until(() => !alive(pid), { timeout: 10_000 });
     const split = await runTool({
       root,

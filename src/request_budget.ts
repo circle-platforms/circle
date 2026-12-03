@@ -145,6 +145,52 @@ const countsCacheBeside = (
       fromConnection(message, model, identity) &&
       cacheBesideInput(message.usage),
   );
+/**
+ * How long an endpoint is taken to keep a prompt prefix that nothing reads: the longest of
+ * the documented lifetimes, an hour (Anthropic's long breakpoints, OpenAI in quiet hours).
+ */
+export const PROMPT_CACHE_LIFETIME_MS = 60 * 60_000;
+/** How many of a connection's latest answers say whether its endpoint holds the conversation in its cache. */
+const CACHE_RECEIPTS = 4;
+/** A request most of which its endpoint read from the prompt cache, or wrote there for the next one to read. */
+const mostlyCached = (usage: Usage): boolean => {
+  const whole = wholeInput(usage, false);
+  return (
+    whole > 0 &&
+    (usage.cache_read_tokens + (usage.cache_write_tokens ?? 0)) * 2 >= whole
+  );
+};
+/**
+ * The conversation's latest answer, when its endpoint may still hold what was sent for it:
+ * this connection gave the answer, and its latest answers do not show an endpoint that keeps
+ * little or nothing of a conversation in its cache. A single answer shows nothing either
+ * way, since a conversation's first request has nothing to read. The caller adds the
+ * answer's age. A stopped step's counts are estimates and say nothing.
+ */
+export function cachedAnswer(
+  model: ChatModel,
+  messages: readonly Message[],
+  windowOverride?: number,
+): Message | undefined {
+  const identity = resolveBudget(model, windowOverride).identity;
+  const answers: Message[] = [];
+  for (
+    let i = messages.length - 1;
+    i >= 0 && answers.length < CACHE_RECEIPTS;
+    i--
+  ) {
+    const message = messages[i]!;
+    if (message.role !== 'assistant' || !message.usage || message.interrupted)
+      continue;
+    // Another connection's answer: its endpoint's cache is not the one the next request reads.
+    if (!fromConnection(message, model.model, identity)) break;
+    answers.push(message);
+  }
+  return answers.length > 1 &&
+    !answers.some((answer) => mostlyCached(answer.usage!))
+    ? undefined
+    : answers[0];
+}
 /** What this connection's endpoint counted for the request a stored answer was given to. */
 function storedReceipt(
   message: Message,

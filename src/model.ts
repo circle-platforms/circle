@@ -1143,6 +1143,11 @@ export class GatewayModel implements ChatModel {
         role,
         content: [{ type: 'input_text', text: content }],
       });
+    // The plan route reads top-level instructions after the input, so no step finds them in
+    // the cache and each one counts them again. As the first input item the system prompt
+    // is part of the prefix every step reads.
+    const leading = this.planRoute && Boolean(request.system?.trim());
+    if (leading) text('developer', request.system);
     for (const message of request.messages) {
       if (message.role === 'system') {
         if (message.content.trim()) text('developer', message.content);
@@ -1204,7 +1209,7 @@ export class GatewayModel implements ChatModel {
     }
     const body: ResponseCreateParamsStreaming = {
       model: this.model,
-      instructions: request.system,
+      ...(leading ? {} : { instructions: request.system }),
       input,
       stream: true,
       // Circle keeps the conversation; the endpoint keeps nothing, so reasoning

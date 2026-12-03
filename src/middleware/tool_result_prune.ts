@@ -35,6 +35,8 @@ export interface PruneOptions {
   minimumTokens?: number;
   enabled?: boolean;
   inputLimit?: number;
+  /** The endpoint still holds the conversation as it was last sent: nothing more is cut. */
+  cacheWarm?: boolean;
 }
 
 export const PRUNE_PROTECT_FLOOR = 40000;
@@ -59,6 +61,9 @@ export function nextPruneState(
   options: PruneOptions = {},
 ): ContextState {
   if (!(options.enabled ?? envFlag('CIRCLE_PRUNE_TOOL_OUTPUTS'))) return state;
+  // A batch makes the endpoint count everything after its first message again, at the
+  // full price: more than it saves while the cache holds, and compaction makes the room.
+  if (options.cacheWarm) return state;
   const configured = process.env.CIRCLE_PRUNE_PROTECT_TOKENS;
   const fromEnv = configured ? Number(configured) : NaN;
   const protect =
