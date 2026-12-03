@@ -230,8 +230,18 @@ test('a publication with nothing changed sends no stored history, whatever is st
     Math.abs(more - fewer) < 2048,
     `${fewer} and ${more} bytes for 30 and 600 stored messages`,
   );
-  const whole = serialize(large.complete.at(-1)).length;
-  assert.ok(more * 10 < whole, `${more} bytes of ${whole}`);
+  // Against the first publication, which had all of it: measured on what a window reads of
+  // stored history and on nothing else. The rest of a publication names the checkout's
+  // folder in twenty strings, and one character outside Latin-1 in that name doubles what
+  // each of them takes on the wire.
+  const stored = (update: RuntimeUpdate) =>
+    serialize(history(update.snapshot)).length;
+  const kept = stored(large.sent.at(-1)!);
+  const all = stored(large.complete.at(-1)!);
+  assert.ok(
+    kept * 10 < all,
+    `${kept} bytes of stored history in a publication with nothing changed, ${all} in the first`,
+  );
   // Both ends have all of it, from the first publication.
   assert.deepEqual(
     history(large.main.materialize().snapshot),
