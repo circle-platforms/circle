@@ -83,6 +83,37 @@ test("a rule's pattern holds at any depth without a slash, from the rule's folde
   const several = ruleMatcher(['photos [2024/**', 'lib/**/*.ts'], 'linux');
   assert.equal(several('lib/a/b.ts'), true);
   assert.equal(several('photos [2024/a.jpg'), false);
+  // More of the same
+  assert.equal(matches('a*b*c', 'a-b-c'), true);
+  assert.equal(matches('a*b*c', 'a-b-'), false);
+  assert.equal(matches('*', 'deep/er/name'), true);
+  assert.equal(matches('src/**/test/**/*.ts', 'src/test/a.ts'), true);
+  assert.equal(matches('src/**/test/**/*.ts', 'src/a/b/test/c/d.ts'), true);
+  assert.equal(matches('src/**/test/**/*.ts', 'src/a/b/c/d.ts'), false);
+  assert.equal(matches('src/**', 'src'), false);
+  assert.equal(matches('**', 'anything/at/all.md'), true);
+  assert.equal(matches('[a-c]?.md', 'bx.md'), true);
+  assert.equal(matches('[a-c]?.md', 'dx.md'), false);
+  assert.equal(matches('[\\]x].md', '].md'), true);
+  assert.equal(matches('a\\*b.md', 'a*b.md'), true);
+  assert.equal(matches('a\\*b.md', 'aXb.md'), false);
+  assert.equal(matches('文档/*.md', '文档/说明.md'), true);
+  assert.equal(matches('?.md', '说.md'), true);
+});
+
+test('no pattern makes the matcher slow, whoever wrote the rule', () => {
+  // Patterns of the kind that make an expression try every way to match: many runs in one
+  // name against a long name that fits all but the end, and many folders of any depth
+  const stars = '*a'.repeat(40) + '*b';
+  const name = 'a'.repeat(4000);
+  assert.equal(ruleMatcher([stars], 'linux')(name), false);
+  assert.equal(ruleMatcher([stars], 'linux')(name + 'b'), true);
+  const folders = '**/'.repeat(60) + 'x/**/y/**/z';
+  const deep = Array.from({ length: 600 }, () => 'd').join('/');
+  assert.equal(ruleMatcher([folders], 'linux')(deep), false);
+  assert.equal(ruleMatcher([folders], 'linux')(deep + '/x/q/y/z'), true);
+  const mixed = Array.from({ length: 30 }, () => '*d*/**').join('/') + '/end';
+  assert.equal(ruleMatcher([mixed], 'linux')(deep), false);
 });
 
 test("braces in a rule's patterns are written out within one budget for the whole list", () => {

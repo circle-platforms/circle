@@ -137,126 +137,224 @@ export function expandRulePatterns(patterns: readonly string[]): string[] {
   return out;
 }
 
-const literal = (char: string): string =>
-  char.replace(/[.+^${}()|[\]\\*?/-]/g, '\\$&');
-/** A character as itself inside brackets. */
-const classLiteral = (char: string): string =>
-  /[\\\][^-]/.test(char) ? '\\' + char : char;
+/** One place in a name: a character, any one character, one of a set, or any run of characters. */
+type Atom =
+  | { kind: 'char'; value: string }
+  | { kind: 'any' }
+  | { kind: 'star' }
+  | { kind: 'set'; negated: boolean; items: (string | [string, string])[] };
+
+/** One name of a pattern, between two slashes: its places, or `**` for any folders. */
+type Segment = Atom[] | 'folders';
 
 /**
- * One pattern of a rule as an expression over a path below the rule's folder, written with
- * forward slashes: the path itself, or a folder above it. A pattern with no slash but a last
- * one holds at any depth, as `*.md` does; one with a slash, or that begins with one, is from
- * the folder, as `/*.md` and `src/*.ts` are. `*` stays within a name, `**` crosses folders, `?`
- * is one character, `[abc]` one of those. Nothing for a pattern that cannot be read: a `[` that
- * no `]` of the same name closes.
+ * The places of one name of a pattern. `*` is any run of characters, `?` one, `[abc]` one of
+ * those, `[a-z]` one of a range, `[!a]` one that is not; a backslash makes the next character
+ * itself. Nothing for a name that cannot be read: a `[` that no `]` closes, a range that runs
+ * backwards, a backslash at the end.
+ */
+function nameAtoms(
+  text: string,
+  fold: (char: string) => string,
+): Atom[] | undefined {
+  const chars = Array.from(text);
+  const atoms: Atom[] = [];
+  for (let i = 0; i < chars.length;) {
+    const char = chars[i]!;
+    if (char === '\\') {
+      if (i + 1 >= chars.length) return undefined;
+      atoms.push({ kind: 'char', value: fold(chars[i + 1]!) });
+      i += 2;
+    } else if (char === '*') {
+      // A run of them inside a name is one
+      while (chars[i] === '*') i++;
+      atoms.push({ kind: 'star' });
+    } else if (char === '?') {
+      atoms.push({ kind: 'any' });
+      i++;
+    } else if (char === '[') {
+      let at = i + 1;
+      const negated = chars[at] === '!' || chars[at] === '^';
+      if (negated) at++;
+      const items: (string | [string, string])[] = [];
+      let closed = false;
+      // `]` first in the brackets is one of the characters
+      for (let first = true; at < chars.length; first = false) {
+        let item = chars[at]!;
+        if (item === ']' && !first) {
+          closed = true;
+          at++;
+          break;
+        }
+        if (item === '\\') {
+          if (at + 1 >= chars.length) return undefined;
+          item = chars[++at]!;
+        }
+        at++;
+        // Between two characters a dash makes a range of them
+        if (
+          chars[at] === '-' &&
+          at + 1 < chars.length &&
+          chars[at + 1] !== ']'
+        ) {
+          let last = chars[at + 1]!;
+          at += 2;
+          if (last === '\\') {
+            if (at >= chars.length) return undefined;
+            last = chars[at++]!;
+          }
+          const from = fold(item),
+            to = fold(last);
+          if (from.codePointAt(0)! > to.codePointAt(0)!) return undefined;
+          items.push([from, to]);
+        } else items.push(fold(item));
+      }
+      if (!closed) return undefined;
+      atoms.push({ kind: 'set', negated, items });
+      i = at;
+    } else {
+      atoms.push({ kind: 'char', value: fold(char) });
+      i++;
+    }
+  }
+  return atoms;
+}
+
+function atomTakes(atom: Atom, char: string): boolean {
+  if (atom.kind === 'any') return true;
+  if (atom.kind === 'char') return atom.value === char;
+  if (atom.kind !== 'set') return false;
+  const code = char.codePointAt(0)!;
+  const found = atom.items.some((item) =>
+    typeof item === 'string'
+      ? item === char
+      : item[0].codePointAt(0)! <= code && code <= item[1].codePointAt(0)!,
+  );
+  return found !== atom.negated;
+}
+
+/**
+ * Whether a name is one the places of a pattern's name describe. Each run of characters takes
+ * as few as it can and gives more when what follows does not fit: the work grows with the name
+ * times the pattern, never faster, whatever the pattern is.
+ */
+function nameMatches(atoms: readonly Atom[], name: readonly string[]): boolean {
+  let atom = 0,
+    char = 0,
+    star = -1,
+    taken = 0;
+  while (char < name.length) {
+    const here = atoms[atom];
+    if (here && here.kind !== 'star' && atomTakes(here, name[char]!)) {
+      atom++;
+      char++;
+    } else if (here?.kind === 'star') {
+      star = atom++;
+      taken = char;
+    } else if (star >= 0) {
+      atom = star + 1;
+      char = ++taken;
+    } else return false;
+  }
+  while (atoms[atom]?.kind === 'star') atom++;
+  return atom === atoms.length;
+}
+
+/** One pattern of a rule, read once: its names in order, and whether it names only folders. */
+interface RulePattern {
+  segments: Segment[];
+  folder: boolean;
+}
+
+/**
+ * One pattern of a rule over a path below the rule's folder. A pattern with no slash but a
+ * last one holds at any depth, as `*.md` does; one with a slash, or that begins with one, is
+ * from the folder, as `/*.md` and `src/*.ts` are. A name that is `**` stands for any folders,
+ * or none before another name. Nothing for a pattern that cannot be read.
  */
 function rulePattern(
   pattern: string,
-  insensitive: boolean,
-): { test: RegExp; folder: boolean } | undefined {
+  fold: (char: string) => string,
+): RulePattern | undefined {
   let text = pattern.trim();
   let anchored = text.startsWith('/');
   if (anchored) text = text.replace(/^\/+/, '');
   const folder = text.endsWith('/');
   if (folder) text = text.replace(/\/+$/, '');
   if (!text) return undefined;
-  if (text.includes('/')) anchored = true;
-  let source = '';
-  for (let i = 0; i < text.length;) {
-    const char = text[i]!;
-    if (char === '\\') {
-      if (i + 1 >= text.length) return undefined;
-      source += literal(text[i + 1]!);
-      i += 2;
-    } else if (char === '*') {
-      let end = i;
-      while (text[end] === '*') end++;
-      const whole =
-        end - i > 1 &&
-        (i === 0 || text[i - 1] === '/') &&
-        (end === text.length || text[end] === '/');
-      if (!whole) {
-        source += '[^/]*';
-        i = end;
-      } else if (end === text.length) {
-        source += '.*';
-        i = end;
-      } else {
-        // `**/`: any folders, or none
-        source += '(?:.*/)?';
-        i = end + 1;
-      }
-    } else if (char === '?') {
-      source += '[^/]';
-      i++;
-    } else if (char === '[') {
-      // `]` first in the brackets is one of the characters, as is whatever follows a backslash
-      let end = i + 1;
-      if (text[end] === '!' || text[end] === '^') end++;
-      if (text[end] === ']') end++;
-      while (end < text.length && text[end] !== ']' && text[end] !== '/') {
-        if (text[end] === '\\') end++;
-        end++;
-      }
-      if (text[end] !== ']') return undefined;
-      let body = text.slice(i + 1, end);
-      const negated = body.startsWith('!') || body.startsWith('^');
-      if (negated) body = body.slice(1);
-      let set = '';
-      for (let at = 0; at < body.length; at++) {
-        const item = body[at]!;
-        if (item === '\\' && at + 1 < body.length)
-          set += classLiteral(body[++at]!);
-        // Between two characters it makes a range of them
-        else if (item === '-' && at > 0 && at < body.length - 1) set += '-';
-        else set += classLiteral(item);
-      }
-      source += `(?!/)[${negated ? '^' : ''}${set}]`;
-      i = end + 1;
-    } else {
-      source += literal(char);
-      i++;
+  // A slash a backslash stands before is still where two names part: no name holds one
+  const names = text.split('/').filter(Boolean);
+  if (names.length > 1) anchored = true;
+  const segments: Segment[] = anchored ? [] : ['folders'];
+  for (const name of names) {
+    if (/^\*{2,}$/.test(name)) {
+      // Several in a row say no more than one
+      if (segments.at(-1) !== 'folders') segments.push('folders');
+      continue;
     }
+    const atoms = nameAtoms(name, fold);
+    if (!atoms) return undefined;
+    segments.push(atoms);
   }
-  try {
-    return {
-      test: new RegExp(
-        `^${anchored ? '' : '(?:.*/)?'}${source}$`,
-        insensitive ? 'i' : '',
-      ),
-      folder,
-    };
-  } catch {
-    // A range that runs backwards, as `[z-a]`: no bracket expression
-    return undefined;
-  }
+  return { segments, folder };
+}
+
+/**
+ * Whether a pattern's names describe a path or a folder above it: a folder the pattern names
+ * holds everything under it, and a pattern that names only folders does not name the file.
+ */
+function pathMatches(
+  { segments, folder }: RulePattern,
+  names: readonly (readonly string[])[],
+): boolean {
+  // Each pair of places is looked at once: what was found for it is kept
+  const known = new Map<number, boolean>();
+  const from = (segment: number, name: number): boolean => {
+    // Every name of the pattern is used: on the path itself, or on a folder above it
+    if (segment === segments.length)
+      return name === names.length ? !folder : name > 0;
+    const key = segment * (names.length + 1) + name;
+    const kept = known.get(key);
+    if (kept !== undefined) return kept;
+    const here = segments[segment]!;
+    const found =
+      here === 'folders'
+        ? segment === segments.length - 1
+          ? // The last name of a pattern: everything inside, which is at least one name
+            name < names.length
+          : // No folder here, or one more
+            from(segment + 1, name) ||
+            (name < names.length && from(segment, name + 1))
+        : name < names.length &&
+          nameMatches(here, names[name]!) &&
+          from(segment + 1, name + 1);
+    known.set(key, found);
+    return found;
+  };
+  return from(0, 0);
 }
 
 /**
  * Whether a path below a rule's folder is one the rule's `paths` name. The path is relative to
  * that folder, with forward slashes. A pattern that names a folder holds for every file under
  * it; one that cannot be read matches nothing, and the others still hold. File names differ by
- * case only where the system says so: not on Windows or macOS.
+ * case only where the system says so: not on Windows or macOS. No pattern, whoever wrote it,
+ * makes this slow: nothing here is an expression that tries every way to match.
  */
 export function ruleMatcher(
   patterns: readonly string[],
   platform: NodeJS.Platform = process.platform,
 ): (relative: string) => boolean {
   const insensitive = platform === 'win32' || platform === 'darwin';
+  const fold = (char: string): string =>
+    insensitive ? char.toLowerCase() : char;
   const tests = expandRulePatterns(patterns)
-    .map((pattern) => rulePattern(pattern, insensitive))
+    .map((pattern) => rulePattern(pattern, fold))
     .filter((test) => test !== undefined);
   return (relative) => {
-    const names = relative.split('/').filter(Boolean);
-    if (!names.length || names.includes('..')) return false;
-    const whole = names.join('/');
-    return tests.some(({ test, folder }) => {
-      if (!folder && test.test(whole)) return true;
-      // A folder the pattern names holds everything under it
-      for (let depth = names.length - 1; depth > 0; depth--)
-        if (test.test(names.slice(0, depth).join('/'))) return true;
-      return false;
-    });
+    const parts = relative.split('/').filter(Boolean);
+    if (!parts.length || parts.includes('..')) return false;
+    const names = parts.map((part) => Array.from(part, fold));
+    return tests.some((test) => pathMatches(test, names));
   };
 }
