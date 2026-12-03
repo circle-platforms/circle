@@ -464,6 +464,7 @@ const QUIET = new Set<HookEvent>([
   'SessionEnd',
   'Elicitation',
   'ElicitationResult',
+  'InstructionsLoaded',
 ]);
 /** The events of an MCP server's question, whose hooks answer it or change the answer. */
 const ELICITATION = new Set<HookEvent>(['Elicitation', 'ElicitationResult']);

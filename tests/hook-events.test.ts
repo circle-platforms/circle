@@ -318,6 +318,105 @@ if (!input.stop_hook_active) return { decision: 'block', reason: 'check your wor
   assert.equal(seen()[1]!.last_assistant_message, 'child answer 1');
 });
 
+test('InstructionsLoaded hooks hear of each instruction file a conversation takes, as it starts and after a summary, and cannot stop it', async (t) => {
+  const { root, workspace, runtime, seen } = setup(
+    t,
+    { InstructionsLoaded: undefined },
+    // A hook that refuses: the event has nothing to refuse
+    `process.stderr.write('not this file'); process.exit(2);`,
+    [
+      reply('hello back'),
+      reply('again back'),
+      reply(summaryOf('the summary')),
+      reply('after'),
+    ],
+  );
+  const own = join(root, 'user', '.claude', 'CLAUDE.md');
+  mkdirSync(dirname(own), { recursive: true });
+  writeFileSync(own, 'my rules');
+  writeFileSync(join(workspace, 'AGENTS.md'), 'project rules');
+  writeFileSync(join(workspace, 'CLAUDE.local.md'), 'rules of this machine');
+  writeFileSync(join(workspace, 'MEMORY.md'), '# Memory\n\n- a note\n');
+  const heard = () =>
+    seen()
+      .filter((input) => String(input.file_path).startsWith(root))
+      .map((input) => [
+        input.hook_event_name,
+        input.load_reason,
+        input.memory_type,
+        String(input.file_path).slice(root.length + 1),
+      ])
+      .sort((a, b) => String(a).localeCompare(String(b)));
+  const files = (reason: string) => [
+    [
+      'InstructionsLoaded',
+      reason,
+      'Local',
+      join('workspace', 'CLAUDE.local.md'),
+    ],
+    ['InstructionsLoaded', reason, 'Project', join('workspace', 'AGENTS.md')],
+    [
+      'InstructionsLoaded',
+      reason,
+      'User',
+      join('user', '.claude', 'CLAUDE.md'),
+    ],
+  ];
+  assert.equal((await runtime.harness.run('hello')).answer, 'hello back');
+  // Nothing waits for these hooks: they are heard of when they have run. The memory file is none of theirs.
+  await until(() => heard().length >= 3);
+  assert.deepEqual(heard(), files('session_start'));
+  // Told of once: the conversation goes on by the copy it took
+  await runtime.harness.run('again');
+  assert.deepEqual(heard(), files('session_start'));
+  for (let index = 0; index < 8; index++)
+    runtime.store.append(runtime.session.id, [
+      {
+        id: 'old-' + index,
+        role: index % 2 ? 'assistant' : 'user',
+        content: 'history ' + index,
+      },
+    ]);
+  await runtime.compact('', new AbortController().signal);
+  assert.equal(
+    (await runtime.harness.run('after the summary')).answer,
+    'after',
+  );
+  await until(() => heard().length >= 6);
+  assert.deepEqual(
+    heard(),
+    [...files('compact'), ...files('session_start')].sort((a, b) =>
+      String(a).localeCompare(String(b)),
+    ),
+  );
+});
+
+test('an InstructionsLoaded matcher names the reason a file was loaded for', async (t) => {
+  const { workspace, runtime, seen } = setup(
+    t,
+    { InstructionsLoaded: 'compact' },
+    'return undefined;',
+    [reply('hello back'), reply(summaryOf('the summary')), reply('after')],
+  );
+  writeFileSync(join(workspace, 'AGENTS.md'), 'project rules');
+  await runtime.harness.run('hello');
+  for (let index = 0; index < 8; index++)
+    runtime.store.append(runtime.session.id, [
+      {
+        id: 'old-' + index,
+        role: index % 2 ? 'assistant' : 'user',
+        content: 'history ' + index,
+      },
+    ]);
+  await runtime.compact('', new AbortController().signal);
+  await runtime.harness.run('after the summary');
+  await until(() => seen().length >= 1);
+  assert.deepEqual(
+    seen().map((input) => input.load_reason),
+    seen().map(() => 'compact'),
+  );
+});
+
 test('SessionEnd hooks hear why a conversation ends, and the next one starts as cleared', async (t) => {
   const { runtime, seen } = setup(
     t,

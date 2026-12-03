@@ -839,6 +839,14 @@ export class AgentRuntime {
   }
   /** The conversations whose person was told of files cut short or large together: once each. */
   private readonly instructionSizeTold = new Set<string>();
+  /** A copy of the files a conversation took that its InstructionsLoaded hooks have not heard of yet, and why it took it. */
+  private instructionLoads?: {
+    session: string;
+    reason: 'session_start' | 'compact';
+    files: LoadedInstruction[];
+  };
+  /** Why the next copy is taken, when it is for a summary; otherwise it is a conversation starting or its person asking. */
+  private instructionReason?: 'compact';
   private memoryLoading?: Promise<void>;
   private memoryPrompt = '';
   get sessionMemoryContext(): string {
@@ -1182,7 +1190,12 @@ export class AgentRuntime {
       compacted: (sessionId) => {
         if (sessionId !== this.session.id) return;
         this.instructions = undefined;
-        this.refreshSystemPrompt();
+        this.instructionReason = 'compact';
+        try {
+          this.refreshSystemPrompt();
+        } finally {
+          this.instructionReason = undefined;
+        }
       },
       currentFrame: (sessionId) =>
         sessionId === this.session.id ? this.harness.requestFrame() : undefined,
@@ -1620,6 +1633,7 @@ export class AgentRuntime {
         )
           this.refreshSystemPrompt();
         this.tellInstructionSize();
+        this.instructionHooks();
         this.userShells.flush();
         const messages = this.jobs.takeNotices(this.harness.sessionId);
         if (messages.length)
@@ -3121,8 +3135,44 @@ export class AgentRuntime {
     this.instructions = started
       ? { session: this.session.id, files }
       : undefined;
+    if (started)
+      this.instructionLoads = {
+        session: this.session.id,
+        reason: this.instructionReason ?? 'session_start',
+        files: files.loaded,
+      };
     this.promptFiles = files.loaded;
     return files;
+  }
+  /**
+   * InstructionsLoaded hooks, once for each instruction file of a copy the conversation took: for
+   * their side effects, such as a record of what a session read. Nothing waits for them and what
+   * they say is not used. A memory file is no instruction file and has no such event.
+   */
+  private instructionHooks(): void {
+    const loads = this.instructionLoads;
+    if (loads?.session !== this.session.id) return;
+    this.instructionLoads = undefined;
+    const runner = this.hookRunner;
+    if (!runner?.has('InstructionsLoaded')) return;
+    const type = { user: 'User', project: 'Project', local: 'Local' } as const;
+    for (const file of loads.files) {
+      if (/(^|[\\/])memory\.md$/i.test(file.path)) continue;
+      void runner
+        .run({
+          event: 'InstructionsLoaded',
+          sessionId: loads.session,
+          cwd: this.options.workspace,
+          matchValue: loads.reason,
+          fields: {
+            file_path: file.path,
+            memory_type: type[file.scope],
+            load_reason: loads.reason,
+          },
+          secrets: this.runSecrets(),
+        })
+        .catch(() => {});
+    }
   }
   /**
    * Tells the person, once for a conversation, of instruction files cut short or large together:
