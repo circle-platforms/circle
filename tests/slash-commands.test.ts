@@ -2316,7 +2316,7 @@ test('/memory writes a dated line to the workspace, lists both files, and takes 
   await app.submit('/memory rename it');
   assert.equal(
     app.state.flash,
-    'Usage: /memory [add [account] <note>|remove <number>]',
+    'Usage: /memory [add [account] <note>|remove <number>|open <number>]',
   );
   assert.equal(existsSync(projectFile), false, 'a usage flash writes nothing');
 
@@ -2361,6 +2361,92 @@ test('/memory writes a dated line to the workspace, lists both files, and takes 
 
   await app.submit('/memory remove 1');
   assert.equal(app.state.flash, 'there are only 0 memory lines now');
+});
+test('/memory lists the instruction files the session read, with whose each is and how much was read, and opens one in the editor', async (t) => {
+  const home = scratch(t);
+  const workspace = scratch(t);
+  const userHome = scratch(t);
+  const saved = trustFolder(defaultSettings(), workspace);
+  saved.initialized = true;
+  saveSettings(saved, home);
+  mkdirSync(join(userHome, '.claude'));
+  writeFileSync(join(userHome, '.claude', 'CLAUDE.md'), 'my own rules');
+  writeFileSync(join(workspace, 'AGENTS.md'), 'project rules');
+  writeFileSync(join(workspace, 'CLAUDE.local.md'), 'here only');
+  writeFileSync(join(workspace, 'CLAUDE.md'), 'x'.repeat(30_000));
+  const { app, ui } = await session(t, [], {
+    home,
+    workspace,
+    userHome,
+    settings: loadSettings(home),
+  });
+  await app.submit('/memory');
+  const list = app.state.notices.at(-1)!;
+  // The list of remembered lines is where it was; the files follow it
+  assert.match(list, /^What Circle remembers between sessions:/);
+  const rows = list
+    .split('\n')
+    .filter((line) => /^ {2}\d+\. (yours|project|this machine) · /.test(line));
+  const row = (name: string) => {
+    const found = rows.find((line) => line.includes(name));
+    assert.ok(found, `${name} in\n${list}`);
+    return found;
+  };
+  assert.match(row(join('.claude', 'CLAUDE.md')), /\. yours · .* · 12 bytes$/);
+  assert.match(row('AGENTS.md'), /\. project · .* · 13 bytes$/);
+  assert.match(row('CLAUDE.local.md'), /\. this machine · .* · 9 bytes$/);
+  assert.match(
+    row(join(workspace, 'CLAUDE.md').slice(-12)),
+    /\. project · .* · 30,000 bytes · read to 24,000$/,
+  );
+  // Yours first, then the project's, the file for this machine last in its folder
+  assert.ok(
+    rows.indexOf(row(join('.claude', 'CLAUDE.md'))) <
+      rows.indexOf(row('AGENTS.md')) &&
+      rows.indexOf(row('AGENTS.md')) < rows.indexOf(row('CLAUDE.local.md')),
+  );
+  assert.match(
+    list,
+    /instruction and memory files in this session's prompt · [\d,]+ bytes:/,
+  );
+  assert.match(list, /\/memory open <number> opens one in your editor/);
+  // Opened in the editor by its number in that list
+  const before = { VISUAL: process.env.VISUAL, EDITOR: process.env.EDITOR };
+  t.after(() => {
+    for (const [name, value] of Object.entries(before))
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+  });
+  const editor = join(home, 'editor.cjs');
+  writeFileSync(
+    editor,
+    "const fs = require('node:fs'); fs.appendFileSync(process.argv[2], '\\nedited by hand');",
+  );
+  process.env.VISUAL = `"${process.execPath}" "${editor}"`;
+  // The editor gets the terminal for as long as it runs: one of the test's own
+  const lent: unknown[] = [];
+  app.terminal = {
+    platform: process.platform,
+    write: () => {},
+    input: (on) => lent.push(on),
+    kill: () => {},
+  };
+  const number = Number(/^ {2}(\d+)\./.exec(row('AGENTS.md'))![1]);
+  await app.submit(`/memory open ${number}`);
+  assert.equal(
+    readFileSync(join(workspace, 'AGENTS.md'), 'utf8'),
+    'project rules\nedited by hand',
+  );
+  assert.equal(app.state.flash, '/memory refresh reads the files again');
+  assert.deepEqual(lent, [false, true]);
+  assert.equal(ui.externalEditor, false);
+  await app.submit('/memory open');
+  assert.equal(app.state.flash, 'Usage: /memory open <number>');
+  await app.submit('/memory open 99');
+  assert.equal(
+    app.state.flash,
+    `there are only ${rows.length} files in the list`,
+  );
 });
 test('/approvals deny writes your own rule, project deny the project, list numbers them and forget takes one away', async (t) => {
   const home = scratch(t);

@@ -4077,6 +4077,7 @@ export class SessionApp {
         this.repaint();
       },
       trustWorkspace: () => this.trustWorkspace(),
+      editFile: (path) => this.inView(owner, () => this.editFile(path)),
       clipboard: async (text) => {
         if (await this.clipboard.copyNative(text)) return true;
         // No local tool (tmux, ssh, a Linux terminal without wl-copy). OSC 52
@@ -4846,19 +4847,17 @@ export class SessionApp {
   }
   // $VISUAL, $EDITOR, or nvim, vim or nano (notepad on Windows), on the draft in full; what
   // it leaves in the file comes back to the box, whatever the editor exits with.
-  private async editor(): Promise<boolean> {
+  /**
+   * Lends the terminal to the person's editor for one file, and takes it back when the editor
+   * ends. False, with the reason in the conversation, when there is no editor or it does not start.
+   */
+  private async editFile(path: string): Promise<boolean> {
     if (this.externalEditor) throw new Error('an editor is already running');
     const words = editorCommand(process.env, this.terminal.platform);
     if (!words) {
       this.fail('No $VISUAL / $EDITOR set, and no nvim, vim or nano found');
       return false;
     }
-    const directory = mkdtempSync(join(tmpdir(), 'circle-editor-'));
-    const path = join(directory, 'draft.md');
-    // The editor gets the draft in full, pastes written out
-    writeFileSync(path, this.composer.modelText(this.state.draft), {
-      mode: 0o600,
-    });
     this.lendTerminal();
     try {
       try {
@@ -4873,6 +4872,28 @@ export class SessionApp {
       } finally {
         this.takeTerminal();
       }
+      return true;
+    } catch (error) {
+      this.fail(
+        `Could not open the editor: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      return false;
+    }
+  }
+  private async editor(): Promise<boolean> {
+    if (this.externalEditor) throw new Error('an editor is already running');
+    if (!editorCommand(process.env, this.terminal.platform)) {
+      this.fail('No $VISUAL / $EDITOR set, and no nvim, vim or nano found');
+      return false;
+    }
+    const directory = mkdtempSync(join(tmpdir(), 'circle-editor-'));
+    const path = join(directory, 'draft.md');
+    try {
+      // The editor gets the draft in full, pastes written out
+      writeFileSync(path, this.composer.modelText(this.state.draft), {
+        mode: 0o600,
+      });
+      if (!(await this.editFile(path))) return false;
       // Back in the box like a paste: a long text folded again
       this.composer.clear();
       this.composer.paste(readFileSync(path, 'utf8').replace(/\n+$/, ''));

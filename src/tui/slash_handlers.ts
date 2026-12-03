@@ -97,6 +97,8 @@ import {
   type SkillInfo,
 } from '../skills.js';
 import { CONTEXT_FILE_CAP } from '../memory_sources.js';
+import { instructionBytes } from '../instruction_files.js';
+import { shownPath } from '../plan_file.js';
 import {
   addMemory,
   allMemoryEntries,
@@ -163,6 +165,8 @@ export interface CommandHost {
   command(name: string, args: string): Promise<void>;
   setTheme(mode: CircleSettings['theme']): void;
   trustWorkspace(): void;
+  /** Open a file in the person's editor and wait until it is closed: false when there is none or it did not start. */
+  editFile?(path: string): Promise<boolean>;
   clipboard(text: string): Promise<boolean>;
   // While `list` is open it takes `rows()` again whenever a job starts, changes or ends. Following also says that the list
   // only shows the jobs: a job that ends while it is open still starts its turn. Never follow a list the person chooses from.
@@ -3095,7 +3099,42 @@ function memoryList(host: CommandHost): void {
   lines.push(
     'structured preferences: /memory team · /memory personal · /memory loaded · /memory refresh',
   );
+  lines.push(...instructionList(host));
   host.notice(lines.join('\n'));
+}
+
+/** Whose a file in the prompt is, in the list's words. */
+const INSTRUCTION_SCOPE = {
+  user: 'yours',
+  project: 'project',
+  local: 'this machine',
+} as const;
+
+/**
+ * The instruction and memory files the prompt in use was built from, numbered for
+ * `/memory open`: whose each is, where, its size, and where it was cut.
+ */
+function instructionList(host: CommandHost): string[] {
+  const files = host.runtime.loadedInstructionFiles;
+  const count = (bytes: number) => bytes.toLocaleString('en-US');
+  const lines = [''];
+  if (!files.length) {
+    lines.push('instruction files: none read in this session');
+    return lines;
+  }
+  lines.push(
+    `instruction and memory files in this session's prompt · ${count(instructionBytes(files))} bytes:`,
+  );
+  files.forEach((file, index) =>
+    lines.push(
+      `  ${index + 1}. ${INSTRUCTION_SCOPE[file.scope]} · ${shownPath(file.path)} · ${count(file.bytes)} bytes` +
+        (file.truncated ? ` · read to ${count(CONTEXT_FILE_CAP)}` : ''),
+    ),
+  );
+  lines.push(
+    '/memory open <number> opens one in your editor · /memory refresh reads them again',
+  );
+  return lines;
 }
 
 async function memory(host: CommandHost, args: string): Promise<void> {
@@ -3162,5 +3201,32 @@ async function memory(host: CommandHost, args: string): Promise<void> {
     );
     return;
   }
-  host.flash('Usage: /memory [add [account] <note>|remove <number>]');
+  if (verb === 'open') {
+    const target = trimmed.slice(verb.length).trim();
+    const files = host.runtime.loadedInstructionFiles;
+    if (!/^\d+$/.test(target)) {
+      host.flash('Usage: /memory open <number>');
+      return;
+    }
+    const file = files[Number(target) - 1];
+    if (!file) {
+      host.flash(
+        files.length
+          ? `there are only ${files.length} files in the list`
+          : 'no instruction file was read in this session',
+      );
+      return;
+    }
+    if (!host.editFile) {
+      host.notice(file.path);
+      return;
+    }
+    // The conversation goes on by the copy it read: what the editor changed counts when it reads the files again
+    if (await host.editFile(file.path))
+      host.flash('/memory refresh reads the files again', 4000);
+    return;
+  }
+  host.flash(
+    'Usage: /memory [add [account] <note>|remove <number>|open <number>]',
+  );
 }
