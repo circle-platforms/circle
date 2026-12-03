@@ -10,7 +10,7 @@ Circle coordinates model requests, tool execution, approvals, context assembly a
 
 A message you send starts a turn. Circle builds a request from the system prompt, the conversation so far and the tool definitions, and sends it to your model endpoint. The model streams a reply that can contain text and tool calls.
 
-Circle runs the tool calls one after another, except that `task` calls next to each other run at the same time, and adds the results to the conversation in the order they were made. If the model made tool calls, Circle sends another request. When the model answers without calling a tool, the turn ends and the footer shows what it cost.
+Circle runs the tool calls one after another, except that `task` calls next to each other run at the same time, and a `question` next to them is asked at once, while their subagents work. It adds the results to the conversation in the order the calls were made. If the model made tool calls, Circle sends another request. When the model answers without calling a tool, the turn ends and the footer shows what it cost.
 
 Some tool calls wait for you. A command, a file change or a question from the model pauses the turn until you answer the card on screen, and then the turn goes on from there. Before a tool runs, and before a turn ends, Circle can run [hooks](hooks.md): shell commands you configured. A hook can allow, deny or ask, and a deny stands in every approval mode. Output from a hook after a tool, or at the start of a session, is given back to the model. Every message and result is saved as it happens, so a crash loses at most the step that was running.
 

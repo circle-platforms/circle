@@ -1551,9 +1551,10 @@ export class Harness {
           }
           // A tool call starts the Stop hooks' count again
           this.stopContinuations = 0;
-          // The subagents of task calls next to each other run at the same time;
-          // every other call runs on its own, in order. Results are stored in the order of the
-          // calls, each once those before it are in.
+          // The subagents of task calls next to each other run at the same time, and a
+          // question next to them is asked meanwhile; every other call runs on its own, in
+          // order. Results are stored in the order of the calls, each once those before it
+          // are in.
           for (let index = 0; index < calls.length;) {
             let end = index + 1;
             if (this.parallel(calls[index]!))
@@ -2073,11 +2074,16 @@ export class Harness {
     });
   }
   // A task call (its name as the tool table resolves it), whose subagent can run beside others, or a call of a tool
-  // that says its calls may, as an MCP tool its server marks read-only.
+  // that says its calls may, as an MCP tool its server marks read-only. A question runs beside them too: its card
+  // waits for a person, who would otherwise see it only once the subagents next to it have ended.
   private parallel(call: ToolCall): boolean {
     try {
       const tool = prepareToolCall(call, this.offered()).tool;
-      return tool.name === 'task' || tool.parallel === true;
+      return (
+        tool.name === 'task' ||
+        tool.name === 'question' ||
+        tool.parallel === true
+      );
     } catch {
       return false;
     }

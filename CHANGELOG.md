@@ -4,6 +4,9 @@ All notable changes to Circle are listed here, newest first. Circle generally fo
 
 ## Unreleased
 
+### Fixed
+- **A question asked beside subagents is shown at once.** When the model put a `question` and `task` calls into one reply, Circle ran them in the order they stood: with the subagents first, the card appeared only when they had ended, nine and a half minutes later in one report, while the model waited for the answer; with the question first, the subagents started only after it was answered. A `question` next to `task` calls is now asked while their subagents work, and the results reach the model in the order of the calls, as before.
+
 ## 1.20.2 - 2026-12-03
 
 ### Fixed

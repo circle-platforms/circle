@@ -21,6 +21,7 @@ import { LspClient, LspManager } from '../src/lsp_tool.js';
 import { Sandbox } from '../src/sandbox.js';
 import { defaultRunOptions } from '../src/run_options.js';
 import type { Message } from '../src/types.js';
+import { emptyUsage } from '../src/types.js';
 
 function extension(root: string, name: string, source: string): void {
   const path = join(root, name);
@@ -512,6 +513,84 @@ test('main tool limits retain the subagent tool set and subagent approvals belon
   assert.equal(readFileSync(path, 'utf8'), 'child effect');
   assert.equal(approvals, 1);
   assert.equal(runtime.policy.store.rules(runtime.session.id).length, 1);
+});
+test('a question next to a task call is asked while the subagent works, whichever comes first, and the results keep the order of the calls', async (t) => {
+  for (const first of ['task', 'question'] as const) {
+    const root = scratch(t);
+    let asked!: () => void;
+    const questionAsked = new Promise<void>((resolve) => {
+      asked = resolve;
+    });
+    const order: string[] = [];
+    const task = {
+      id: 'task',
+      name: 'task',
+      args: {
+        description: 'work for a while',
+        subagent_type: 'general-purpose',
+      },
+    };
+    const question = {
+      id: 'ask',
+      name: 'question',
+      args: {
+        questions: [
+          {
+            question: 'Which one?',
+            header: 'choice',
+            options: [
+              { label: 'this', description: '' },
+              { label: 'that', description: '' },
+            ],
+          },
+        ],
+      },
+    };
+    const calls = first === 'task' ? [task, question] : [question, task];
+    const model = new ScriptedModel([
+      { message: assistant('', calls) },
+      // The subagent's one step ends once the person has been asked: a subagent that works
+      // for longer than the card takes to appear. Were the question to wait for the
+      // subagent, the step would end by itself and the order below would say so.
+      async () => {
+        await Promise.race([questionAsked, delay(5000)]);
+        order.push('subagent answered');
+        return { message: assistant('child done'), usage: emptyUsage() };
+      },
+      { message: assistant('main done') },
+    ]);
+    const runtime = new AgentRuntime({
+      home: root,
+      workspace: root,
+      settings: defaultSettings(),
+      model,
+      headless: true,
+      question: async () => {
+        order.push('question asked');
+        asked();
+        return JSON.stringify([['this']]);
+      },
+    });
+    cleanup(t, () => runtime.close());
+    await runtime.harness.run('ask and delegate');
+    assert.deepEqual(order, ['question asked', 'subagent answered'], first);
+    const results = model.requests
+      .at(-1)!
+      .messages.filter((message) => message.role === 'tool');
+    assert.deepEqual(
+      results.map((message) => message.tool_call_id),
+      calls.map((call) => call.id),
+      first,
+    );
+    assert.match(
+      results.find((message) => message.tool_call_id === 'ask')!.content,
+      /this/,
+    );
+    assert.match(
+      results.find((message) => message.tool_call_id === 'task')!.content,
+      /child done/,
+    );
+  }
 });
 test('conversation tools marked subagents false are unavailable to child models and cannot run there', async (t) => {
   const root = scratch(t);
