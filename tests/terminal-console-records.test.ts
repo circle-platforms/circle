@@ -21,11 +21,15 @@ import type {
   TerminalTransport,
 } from '../src/terminal/transport.js';
 import type { TerminalProfile } from '../src/terminal/profiles.js';
-import { scratch } from './helpers.js';
+import { SessionApp } from '../src/tui/session_app.js';
+import { ScriptedModel } from '../src/testing.js';
+import { defaultSettings, trustFolder } from '../src/settings.js';
+import { cleanup, scratch, until } from './helpers.js';
 
 class FakeConsole implements TerminalTransport {
   private end: (reason: string) => void = () => {};
   typed: string[] = [];
+  ended = false;
   onData(): void {}
   onEnd(handler: (reason: string) => void): void {
     this.end = handler;
@@ -35,6 +39,7 @@ class FakeConsole implements TerminalTransport {
   }
   resize(): void {}
   close(): void {
+    this.ended = true;
     this.end('disconnected');
   }
   /** The device hangs up. */
@@ -63,14 +68,20 @@ function host(t: TestContext, root: string, profiles: TerminalProfile[] = []) {
     onChange: () => {},
   });
   t.after(() => sessions.close());
+  const ask2 = (
+    conversation: string,
+    action: Parameters<TerminalSessions['request']>[1],
+    args: Record<string, unknown>,
+    stop: AbortSignal,
+  ) => sessions.request(conversation, action, args, stop);
   const ask = (
     conversation: string,
     action: Parameters<TerminalSessions['request']>[1],
     args: Record<string, unknown> = {},
-  ) => sessions.request(conversation, action, args, signal);
+  ) => ask2(conversation, action, args, signal);
   const list = async (conversation: string) =>
     (await ask(conversation, 'sessions')).text.split('\n### Profiles')[0];
-  return { sessions, devices, ask, list };
+  return { sessions, devices, ask, ask2, list };
 }
 const telnet = (name: string) => ({ host: name, transport: 'telnet' });
 
@@ -182,10 +193,13 @@ test('the record goes with the conversation, also when the host that lets it go 
   await first.ask('c2', 'connect', telnet('b.lan'));
   first.sessions.close();
   const folder = join(root, CONSOLE_RECORDS_FOLDER);
-  assert.deepEqual(readdirSync(folder).sort(), ['c1.json', 'c2.json']);
+  assert.equal(readdirSync(folder).length, 2);
   const second = host(t, root);
   second.sessions.releaseSession('c1');
-  assert.deepEqual(readdirSync(folder), ['c2.json']);
+  assert.deepEqual(
+    readdirSync(folder).map((name) => join(folder, name)),
+    [new ConsoleRecords(folder).file('c2')],
+  );
   assert.equal(await second.list('c1'), '### Terminals\n- none');
   assert.match(
     (await second.ask('c1', 'connect', telnet('a.lan'))).text,
@@ -208,7 +222,9 @@ test('a record names the profile and the user and nothing a console signs in wit
   const first = host(t, root, [profile]);
   await first.ask('c1', 'connect', { profile: 'jump-host' });
   first.sessions.close();
-  const file = join(root, CONSOLE_RECORDS_FOLDER, 'c1.json');
+  const file = new ConsoleRecords(join(root, CONSOLE_RECORDS_FOLDER)).file(
+    'c1',
+  );
   const kept = readFileSync(file, 'utf8');
   assert.deepEqual(Object.keys(JSON.parse(kept).open[0]).sort(), [
     'connectedAt',
@@ -217,7 +233,6 @@ test('a record names the profile and the user and nothing a console signs in wit
     'profile',
     'target',
     'transport',
-    'user',
   ]);
   for (const secret of ['JUMP_PASS', 'the value of a secret', 'password'])
     assert.ok(!kept.includes(secret), secret);
@@ -247,7 +262,7 @@ test('a record that cannot be read records nothing, an entry that is no console 
   const records = new ConsoleRecords(folder);
   assert.equal(records.read('c1'), undefined);
   mkdirSync(folder, { recursive: true });
-  writeFileSync(join(folder, 'c1.json'), '{ not json');
+  writeFileSync(records.file('c1'), '{ not json');
   assert.equal(records.read('c1'), undefined);
   const console = {
     id: 't7',
@@ -257,7 +272,7 @@ test('a record that cannot be read records nothing, an entry that is no console 
     connectedAt: 5,
   };
   writeFileSync(
-    join(folder, 'c1.json'),
+    records.file('c1'),
     JSON.stringify({
       version: 1,
       count: 2,
@@ -268,7 +283,8 @@ test('a record that cannot be read records nothing, an entry that is no console 
         'text',
         null,
       ],
-      ended: [{ ...console, id: 't4', user: 7, profile: 'rack' }],
+      // A user name is not kept, whatever a file says
+      ended: [{ ...console, id: 't4', user: 'operator', profile: 'rack' }],
     }),
   );
   assert.deepEqual(records.read('c1'), {
@@ -276,15 +292,6 @@ test('a record that cannot be read records nothing, an entry that is no console 
     open: [console],
     ended: [{ ...console, id: 't4', profile: 'rack' }],
   });
-  // A conversation whose id cannot name a file has no record, and writes none elsewhere
-  records.write('../outside', {
-    count: 1,
-    open: [console as never],
-    ended: [],
-  });
-  assert.equal(records.read('../outside'), undefined);
-  assert.ok(!existsSync(join(root, 'outside.json')));
-  assert.deepEqual(readdirSync(folder), ['c1.json']);
   // No more ended consoles are kept than a list can usefully show
   const many = Array.from({ length: 40 }, (_, index) => ({
     ...console,
@@ -296,3 +303,139 @@ test('a record that cannot be read records nothing, an entry that is no console 
     Array.from({ length: 24 }, (_, index) => `t${index + 17}`),
   );
 });
+
+test('a conversation has its record whatever its id holds, in a file of the record folder and nowhere else', async (t) => {
+  const root = scratch(t);
+  const folder = join(root, CONSOLE_RECORDS_FOLDER);
+  // What `--session-id` takes: dots, slashes that would leave the folder, any length
+  const ids = ['rel.1', '../outside', 'x'.repeat(300), 'c1'];
+  const first = host(t, root);
+  for (const id of ids) await first.ask(id, 'connect', telnet('a.lan'));
+  first.sessions.close();
+  assert.equal(readdirSync(folder).length, ids.length);
+  assert.deepEqual(readdirSync(root), [CONSOLE_RECORDS_FOLDER]);
+  const second = host(t, root);
+  for (const id of ids) {
+    assert.match(
+      (await second.list(id))!,
+      /^### Terminals\n- t1 · a\.lan:23 · telnet a\.lan:23 · closed: /,
+      id,
+    );
+    assert.match(
+      (await second.ask(id, 'connect', telnet('a.lan'))).text,
+      /^Connected: t2 · /,
+      id,
+    );
+  }
+});
+
+test('a conversation let go while a console is connected leaves no record behind, and one whose connect was stopped in its first wait has its number on record', async (t) => {
+  const root = scratch(t);
+  const records = new ConsoleRecords(join(root, CONSOLE_RECORDS_FOLDER));
+  const first = host(t, root);
+  await first.ask('c1', 'connect', telnet('a.lan'));
+  assert.ok(existsSync(records.file('c1')));
+  // The console ends as it is let go, which must not write the record again
+  first.sessions.releaseSession('c1');
+  assert.ok(!existsSync(records.file('c1')));
+  assert.ok(first.devices[0]!.ended, 'the console was closed');
+  // A connect stopped while it waits for the device's first screen: the number is spent
+  const stopped = new AbortController();
+  const connecting = first.ask2(
+    'c2',
+    'connect',
+    telnet('b.lan'),
+    stopped.signal,
+  );
+  await until(() => first.devices.length === 2);
+  // It has its number, and the record says so before the wait is over: a host that stops here has still given it
+  await until(() => records.read('c2') !== undefined);
+  assert.deepEqual(
+    records.read('c2')!.open.map((one) => one.id),
+    ['t1'],
+  );
+  stopped.abort(new Error('stopped'));
+  await assert.rejects(connecting);
+  assert.equal(records.read('c2')!.count, 1);
+  assert.deepEqual(records.read('c2')!.open, []);
+  assert.match(
+    (await first.ask('c2', 'connect', telnet('b.lan'))).text,
+    /^Connected: t2 · /,
+  );
+});
+
+test(
+  'the terminal interface keeps the record beside the profiles: a conversation opened again in another run is told of its console, and deleting it takes the record away',
+  { timeout: 60_000 },
+  async (t) => {
+    const root = scratch(t);
+    const settings = trustFolder(defaultSettings(), root);
+    const device: Connector = async () => ({ transport: new FakeConsole() });
+    const run = async (session?: string) => {
+      const app = new SessionApp(root, root, settings);
+      const ui = app as never as Record<string, any>;
+      ui.screen.render = () => {};
+      await app.attach({
+        workspace: root,
+        home: root,
+        settings,
+        model: new ScriptedModel([]),
+        headless: true,
+        ...(session ? { session } : {}),
+      });
+      const leave = async () => {
+        ui.off?.();
+        ui.offSignals?.();
+        if (ui.flashTimer) clearTimeout(ui.flashTimer);
+        ui.input.close();
+        await app.runtime?.close();
+        for (const manager of ui.terminals.values()) manager.close();
+      };
+      let left = false;
+      cleanup(t, async () => {
+        if (!left) await leave();
+      });
+      ui.terminalManager.options.connectors.telnet = device;
+      return {
+        app,
+        ui,
+        manager: ui.terminalManager as TerminalSessions,
+        leave: async () => {
+          left = true;
+          await leave();
+        },
+      };
+    };
+    const first = await run();
+    const id = first.app.runtime!.session.id;
+    // A conversation with nothing said in it is not kept
+    first.app.runtime!.store.append(id, [
+      { id: 'said', role: 'user', content: 'connect the switch' },
+    ]);
+    await first.manager.request(
+      id,
+      'connect',
+      telnet('sw1.lan'),
+      AbortSignal.timeout(5000),
+    );
+    const record = new ConsoleRecords(join(root, CONSOLE_RECORDS_FOLDER)).file(
+      id,
+    );
+    assert.ok(existsSync(record));
+    await first.leave();
+    const second = await run(id);
+    assert.equal(second.app.runtime!.session.id, id);
+    const listed = await second.manager.request(
+      id,
+      'sessions',
+      {},
+      AbortSignal.timeout(5000),
+    );
+    assert.match(
+      listed.text,
+      /^### Terminals\n- t1 · sw1\.lan:23 · telnet sw1\.lan:23 · closed: Circle was closed or started again since it was connected\n/,
+    );
+    await second.ui.deleteSession(id);
+    assert.ok(!existsSync(record));
+  },
+);

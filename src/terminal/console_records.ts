@@ -3,7 +3,9 @@
 // conversation never had a console, and goes on numbering where the old host stopped: a `t1` in the conversation's history must
 // never come to mean another device. One file for each conversation, in a folder of the host's own data and never in a
 // workspace, where the model could write it. A record holds a console's id, its name, the transport, the device's address, the
-// user and the profile's name, and when it was connected: never a password, a key or the name of a secret.
+// profile's name and when it was connected. It holds no user name: a call can write a secret's name where the user goes, and
+// what reaches the console is then the secret's value. And never a password, a key or the name of a secret.
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { isRecord, readJson, writePrivateJson } from '../settings.js';
@@ -11,8 +13,6 @@ import { isRecord, readJson, writePrivateJson } from '../settings.js';
 export const CONSOLE_RECORDS_FOLDER = 'terminal-consoles';
 /** The ended consoles one conversation keeps on record: past it the oldest go. */
 const MAX_ENDED = 24;
-/** What a conversation's id may be to name a file: what the desktop's wire takes for one. */
-const CONVERSATION_ID = /^[a-zA-Z0-9_-]{1,100}$/;
 const CONSOLE_ID = /^t[1-9][0-9]{0,8}$/;
 const MAX_TEXT = 300;
 
@@ -23,7 +23,6 @@ export interface ConsoleRecord {
   transport: 'ssh' | 'telnet';
   /** The device, as `host:port`. */
   target: string;
-  user?: string;
   /** The saved profile it was connected by, by name. */
   profile?: string;
   connectedAt: number;
@@ -59,7 +58,6 @@ function consoleRecord(value: unknown): ConsoleRecord[] {
       name: value.name,
       transport: value.transport,
       target: value.target,
-      ...(text(value.user) ? { user: value.user } : {}),
       ...(text(value.profile) ? { profile: value.profile } : {}),
       connectedAt: value.connectedAt,
     },
@@ -68,16 +66,21 @@ function consoleRecord(value: unknown): ConsoleRecord[] {
 
 export class ConsoleRecords {
   constructor(private readonly folder: string) {}
-  private file(conversation: string): string | undefined {
-    return CONVERSATION_ID.test(conversation)
-      ? join(this.folder, `${conversation}.json`)
-      : undefined;
+  /**
+   * The conversation's file. A conversation's id is whatever its session is named (`--session-id` takes dots and any length),
+   * so the file is named by a digest of it, which is a file name whatever the id holds.
+   */
+  file(conversation: string): string {
+    return join(
+      this.folder,
+      `${createHash('sha256').update(conversation).digest('hex').slice(0, 32)}.json`,
+    );
   }
   /** What is on record for the conversation. A file that cannot be read records nothing. */
   read(conversation: string): ConversationConsoles | undefined {
     const file = this.file(conversation);
     try {
-      if (!file || !existsSync(file)) return undefined;
+      if (!existsSync(file)) return undefined;
       const saved = readJson(file);
       if (!isRecord(saved)) return undefined;
       const list = (value: unknown): ConsoleRecord[] =>
@@ -103,7 +106,6 @@ export class ConsoleRecords {
   }
   write(conversation: string, consoles: ConversationConsoles): void {
     const file = this.file(conversation);
-    if (!file) return;
     mkdirSync(this.folder, { recursive: true, mode: 0o700 });
     writePrivateJson(file, {
       version: 1,
@@ -114,8 +116,7 @@ export class ConsoleRecords {
   }
   /** The conversation is gone, and what its consoles were with it. */
   remove(conversation: string): void {
-    const file = this.file(conversation);
-    if (file) rmSync(file, { force: true });
+    rmSync(this.file(conversation), { force: true });
   }
 }
 

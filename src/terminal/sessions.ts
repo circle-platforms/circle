@@ -134,8 +134,8 @@ export class TerminalSession {
   held: TerminalHeld | undefined;
   lastOutputAt = Date.now();
   startedAt = Date.now();
-  /** A device console: the user it signed in as and the saved profile it came from, for its record. */
-  origin?: { user?: string; profile?: string };
+  /** A device console: the saved profile it came from, for its record. */
+  origin?: { profile?: string };
   cols: number;
   rows: number;
   readonly screen: InstanceType<typeof Terminal>;
@@ -1142,11 +1142,10 @@ export class TerminalSessions {
       (bytes) => this.options.onOutput?.(conversation, id, bytes),
     );
     session.state = 'ready';
-    session.origin = {
-      ...(explicit.user ? { user: explicit.user } : {}),
-      ...(profile ? { profile: profile.name } : {}),
-    };
+    session.origin = profile ? { profile: profile.name } : {};
     own.sessions.set(id, session);
+    // On record from the moment it has its number: a host that stops in the wait below has still given it
+    this.record(conversation, own, true);
     own.events.push(`${name}: connected (${transport} ${explicit.target})`);
     this.options.onChange(conversation);
     // A login banner or first prompt is worth waiting the short settle for, so the

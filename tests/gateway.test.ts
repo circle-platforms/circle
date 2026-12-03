@@ -336,7 +336,13 @@ test("Anthropic Messages puts Circle's reminders into the tool result they follo
         ],
       },
       { id: 't1', role: 'tool', tool_call_id: 'c1', content: 'const x = 1;' },
-      { id: 't2', role: 'tool', tool_call_id: 'c2', content: 'const y = 2;' },
+      {
+        id: 't2',
+        role: 'tool',
+        tool_call_id: 'c2',
+        content: 'const y = 2;',
+        status: 'error',
+      },
       { id: 'lg', role: 'user', content: loop, internal: 'loop-guard' },
       { id: 'pr', role: 'user', content: plan, internal: 'plan-reminder' },
     ],
@@ -367,6 +373,8 @@ test("Anthropic Messages puts Circle's reminders into the tool result they follo
     sent[2]!.content[1]!.content,
     ['const y = 2;', loop, plan].join('\n\n'),
   );
+  // A result that failed is still one that failed
+  assert.equal((sent[2]!.content[1] as { is_error?: boolean }).is_error, true);
 });
 test('CLI runs two real HTTP requests with a file side effect and resumes persisted history in a new process', async (t) => {
   const home = scratch(t);
