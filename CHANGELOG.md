@@ -4,6 +4,9 @@ All notable changes to Circle are listed here, newest first. Circle generally fo
 
 ## Unreleased
 
+### Fixed
+- **On Windows, stopping a command can no longer end another program.** Circle ends what a command started with `taskkill /T` by the command's process ID, and asked a second time half a second or a second later, when the command had usually ended. Windows gives the ID of an ended process to the next process it starts, so that second call could end a program that had nothing to do with the command, with all that program had started. This held for a script of `skill_run` or of a pack's tool that was stopped or ran out of time, for a background job that was stopped, and for a language server that had ended by itself before Circle closed it. Circle now asks `taskkill` only while the process is still the one it started; what an ended command left running is found by walking its tree, as before.
+
 ## 1.20.0 - 2026-12-02
 
 ### Added

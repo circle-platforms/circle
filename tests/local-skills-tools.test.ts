@@ -82,8 +82,9 @@ test('tools are registered with the shared names and the execute effect when the
 });
 
 test('skill_install takes the token of the Hub entry signed in from the extension, which has no Authorization header', async (t) => {
-  const root = await mkdtemp(join(tmpdir(), 'circle-local-skills-'));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  // Removed as scratch() removes a folder, after the server is closed: a removal that fails must not keep the
+  // server, and with it this file's process, from ending
+  const root = scratch(t, 'circle-local-skills-');
   const tool = 'console.log("synthetic tool")\n';
   const files: Record<string, string> = {
     'SKILL.md': '# synthetic\n',
@@ -130,7 +131,7 @@ test('skill_install takes the token of the Hub entry signed in from the extensio
     response.end(body);
   });
   await new Promise<void>((resolve) => hub.listen(0, '127.0.0.1', resolve));
-  t.after(() => new Promise<void>((resolve) => hub.close(() => resolve())));
+  cleanup(t, () => new Promise<void>((resolve) => hub.close(() => resolve())));
   const address = hub.address();
   const endpoint = `http://127.0.0.1:${typeof address === 'object' && address ? address.port : 0}/mcp`;
   // The entry the Hub extension writes
@@ -185,8 +186,9 @@ test('skill_install takes the token of the Hub entry signed in from the extensio
 });
 
 test('skill_install gives the model what the server said when it refuses a download, and what to do about it', async (t) => {
-  const root = await mkdtemp(join(tmpdir(), 'circle-local-skills-'));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  // Removed as scratch() removes a folder, after the server is closed: a removal that fails must not keep the
+  // server, and with it this file's process, from ending
+  const root = scratch(t, 'circle-local-skills-');
   const said =
     '无权限：当前账户未获授权使用工作流「demo-tools」。请联系管理员为该账户或所在团队分配此工作流。';
   const hub = createServer((request, response) => {
@@ -199,7 +201,7 @@ test('skill_install gives the model what the server said when it refuses a downl
     response.end(said);
   });
   await new Promise<void>((resolve) => hub.listen(0, '127.0.0.1', resolve));
-  t.after(() => new Promise<void>((resolve) => hub.close(() => resolve())));
+  cleanup(t, () => new Promise<void>((resolve) => hub.close(() => resolve())));
   const address = hub.address();
   const settings = settingsWith({
     name: 'Hub',

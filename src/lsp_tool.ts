@@ -1,8 +1,4 @@
-import {
-  spawn,
-  execFile,
-  type ChildProcessWithoutNullStreams,
-} from 'node:child_process';
+import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { accessSync, constants, existsSync, readFileSync } from 'node:fs';
 import { delimiter, extname, isAbsolute, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -10,6 +6,7 @@ import type { Tool } from './types.js';
 import { Sandbox, shellEnvironment } from './sandbox.js';
 import type { ProcessConfinement } from './confinement.js';
 import { loadToolPrompt } from './system_prompt.js';
+import { taskkillTree } from './process_group.js';
 
 export interface LspServer {
   command: string;
@@ -307,12 +304,8 @@ export class LspClient {
     this.fail(new Error('language server closed'));
     const pid = this.child.pid;
     if (!pid) return;
-    if (process.platform === 'win32')
-      await new Promise<void>((resolve) =>
-        execFile('taskkill', ['/PID', String(pid), '/T', '/F'], () =>
-          resolve(),
-        ),
-      );
+    // Not for a server that has ended by itself: its PID may be another program's by now
+    if (process.platform === 'win32') await taskkillTree(this.child);
     else {
       try {
         process.kill(-pid, 'SIGTERM');

@@ -212,7 +212,13 @@ async function runIsolatedChildCheck(): Promise<void> {
     assert.deepEqual(leakedEntries, ['pack-host-home']);
   } finally {
     await controller?.close();
-    await rm(root, { recursive: true, force: true });
+    // The staged copy of node has just run, and Windows keeps a program's file for a moment after it
+    await rm(root, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    });
   }
 }
 

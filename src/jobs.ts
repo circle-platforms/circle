@@ -1,4 +1,4 @@
-import { spawn, execFile, type ChildProcess } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import {
   existsSync,
@@ -41,6 +41,7 @@ import {
   loadedChildrenApi,
   WindowsCommandTree,
 } from './windows_stranded.js';
+import { taskkillTree } from './process_group.js';
 export function plainJobOutput(text: string): string {
   return text
     .split('\n')
@@ -300,11 +301,9 @@ function groupAlive(entry: Entry): boolean {
 async function kill(entry: Entry, force: boolean): Promise<void> {
   if (!entry.pid) return;
   if (process.platform === 'win32') {
-    await new Promise<void>((resolve) =>
-      execFile('taskkill', ['/PID', String(entry.pid), '/T', '/F'], () =>
-        resolve(),
-      ),
-    );
+    // Not once the shell has ended: its PID may be another program's by then, and what it left
+    // running is ended by the walk of its tree instead
+    if (entry.child) await taskkillTree(entry.child);
   } else {
     try {
       process.kill(-entry.pid, force ? 'SIGKILL' : 'SIGTERM');

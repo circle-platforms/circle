@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { spawn, execFile } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { isAbsolute, posix, relative, resolve, sep, win32 } from 'node:path';
 import { canonicalPath, expandUser } from './paths.js';
 import {
@@ -10,6 +10,7 @@ import {
 import { decodeOutput } from './output_encoding.js';
 import { PLAN_FOLDER } from './plan_file.js';
 import { shellProgram, type ProcessConfinement } from './confinement.js';
+import { taskkillTree } from './process_group.js';
 /** The folder of a project's workflow runs in its data folder, which the model names `/workflow_runs/…`. */
 export const WORKFLOW_RUNS_FOLDER = 'workflow_runs';
 /**
@@ -322,12 +323,8 @@ export class Sandbox {
       child.stderr.on('data', collect);
       const kill = (force: boolean): void => {
         if (!child.pid) return;
-        if (process.platform === 'win32')
-          windowsKill ??= new Promise<void>((resolveKilled) =>
-            execFile('taskkill', ['/PID', String(child.pid), '/T', '/F'], () =>
-              resolveKilled(),
-            ),
-          );
+        // Nothing once the command has ended: its PID may be another program's by then
+        if (process.platform === 'win32') windowsKill ??= taskkillTree(child);
         else
           try {
             process.kill(-child.pid, force ? 'SIGKILL' : 'SIGTERM');

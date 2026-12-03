@@ -46,7 +46,13 @@ test('RuntimeController runs pack tools/*.ts scripts with relative imports via w
   let controller: RuntimeController | undefined;
   t.after(async () => {
     await controller?.close();
-    await rm(root, { recursive: true, force: true });
+    // The staged copy of node has just run, and Windows keeps a program's file for a moment after it
+    await rm(root, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    });
   });
 
   const home = join(root, 'home');

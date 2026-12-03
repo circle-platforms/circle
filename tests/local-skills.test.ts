@@ -1,5 +1,5 @@
 import { test } from 'node:test';
-import { entryOf } from './helpers.js';
+import { cleanup, entryOf, scratch } from './helpers.js';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
@@ -1039,8 +1039,9 @@ setTimeout(() => process.stdout.write(Buffer.from([0xb8, 0xad])), 100);
 });
 
 test('runTool executes .ts tools with relative imports using explicit nodeExecutable and reports missing or Electron runtimes', async (t) => {
-  const root = await realpath(await tempRoot());
-  t.after(() => rm(root, { recursive: true, force: true }));
+  // The copy of node staged here has just run when the test ends, and Windows keeps a program's file for a moment
+  // after the program: the folder is removed as scratch() removes one, trying again, and after the server is closed
+  const root = scratch(t, 'circle-local-skills-');
   const skillsRoot = join(root, 'skills');
   const workspace = join(root, 'workspace');
   const stagedDir = join(root, 'Program Files Circle', 'tools', 'node', 'bin');
@@ -1078,7 +1079,7 @@ console.log('stdin=' + stdin.trim());
   const server = await stubServer(
     new Map([[value.ref, { manifest: value.manifest, files: value.files }]]),
   );
-  t.after(() => server.close());
+  cleanup(t, () => server.close());
   await installPack({
     url: server.url,
     token: TOKEN,
