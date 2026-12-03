@@ -2274,13 +2274,14 @@ test(
     const results = toolResults(second).map((message) =>
       String(message.content),
     );
-    // The console itself did not survive the close: it is gone from the list, and the device is saved for connecting again
+    // The console itself did not survive the close: the list says so and why, and the device is saved for connecting again
     assert.match(
       results[3] ?? '',
-      /### Terminals\n- none\n### Profiles\n- jump-host \(ssh 127\.0\.0\.1:\d+\)/,
+      /### Terminals\n- t1 · jump-host · ssh 127\.0\.0\.1:\d+ · closed: Circle was closed or started again since it was connected\n### Profiles\n- jump-host \(ssh 127\.0\.0\.1:\d+\)/,
       results[3],
     );
-    assert.match(results[4] ?? '', /^Connected: t1 · jump-host /, results[4]);
+    // The new console is another one: `t1` in the conversation stays the one that ended
+    assert.match(results[4] ?? '', /^Connected: t2 · jump-host /, results[4]);
     assert.ok(
       device.connections > connectionsBefore,
       'a new login, as it must be',
