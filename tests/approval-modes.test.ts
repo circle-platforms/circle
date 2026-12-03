@@ -117,6 +117,72 @@ test('accept-edits answers for edits inside the workspace and asks for the rest'
   assert.equal(rules.needsApproval('write_file', inside, 'other'), true);
 });
 
+test('accept-edits asks before a change in the .claude folder, which later sessions read, and not for the checkouts kept in it', (t) => {
+  const root = scratch(t);
+  mkdirSync(join(root, '.claude', 'rules'), { recursive: true });
+  mkdirSync(join(root, '.claude', 'worktrees', 'fix', 'src'), {
+    recursive: true,
+  });
+  mkdirSync(join(root, 'packages', 'app', '.claude'), { recursive: true });
+  const rules = policy(root);
+  const write = (file_path: string) => ({ file_path, content: 'x' });
+  rules.setMode('s', 'accept-edits');
+  // Instructions, rules, skills and subagent definitions: what a later session is told or runs
+  for (const path of [
+    '.claude/CLAUDE.md',
+    '.claude/rules/api.md',
+    '.claude/skills/deploy/SKILL.md',
+    join(root, '.claude', 'agents', 'reviewer.md'),
+    'packages/app/.claude/CLAUDE.md',
+    // Inside a checkout kept there, its own such folder
+    '.claude/worktrees/fix/.claude/rules/api.md',
+    ...(process.platform === 'linux' ? [] : ['.CLAUDE/rules/api.md']),
+  ])
+    assert.equal(
+      rules.needsApproval('write_file', write(path), 's'),
+      true,
+      path,
+    );
+  // A checkout kept under it is a working tree, and an instruction file in the workspace's own
+  // folder is a file of the project like any other
+  for (const path of [
+    '.claude/worktrees/fix/src/a.ts',
+    'CLAUDE.md',
+    'AGENTS.md',
+    'CLAUDE.local.md',
+    'docs/.claude.md',
+  ])
+    assert.equal(
+      rules.needsApproval('write_file', write(path), 's'),
+      false,
+      path,
+    );
+  assert.equal(
+    rules.review('write_file', write('.claude/rules/api.md')).reason,
+    'changes what sessions read from .claude',
+  );
+  // No answer can be kept for it, and an answer kept for the workspace does not cover it
+  assert.equal(
+    rules.remember('kept', 'write_file', write('src/a.ts'), 'always'),
+    true,
+  );
+  assert.equal(
+    rules.needsApproval('write_file', write('.claude/rules/api.md'), 'kept'),
+    true,
+  );
+  assert.equal(
+    rules.needsApproval(
+      'apply_patch',
+      {
+        patchText:
+          '*** Begin Patch\n*** Update File: src/a.ts\n*** Add File: .claude/rules/new.md\n*** End Patch',
+      },
+      's',
+    ),
+    true,
+  );
+});
+
 test("accept-edits asks before a change to git's or Circle's own files, and no kept answer covers one", (t) => {
   const root = scratch(t);
   mkdirSync(join(root, '.git', 'hooks'), { recursive: true });
