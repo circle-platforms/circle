@@ -3783,6 +3783,7 @@ export class AgentRuntime {
     // In the window's language where the window shows it; a terminal reads English
     const chinese = desktopChinese();
     const READ = chinese ? '读入' : 'read them';
+    const LEAVE = chinese ? '不读入' : 'leave them out';
     const list = held.map((path) => '  ' + shownPath(path)).join('\n');
     const asked = (async () => {
       const reply = await this.options.question!(
@@ -3801,7 +3802,7 @@ export class AgentRuntime {
                     : "read these files with the project's instruction files",
                 },
                 {
-                  label: chinese ? '不读入' : 'leave them out',
+                  label: LEAVE,
                   description: chinese
                     ? '不读入，这个项目以后也不再询问'
                     : 'do not read them, and do not ask again for this project',
@@ -3825,10 +3826,11 @@ export class AgentRuntime {
         : isRecord(answers) && Array.isArray(answers.answers)
           ? answers.answers
           : undefined;
-      // Closed, or left without an answer: nothing is decided, and another session asks again
-      const first = [values?.[0]].flat()[0];
-      if (typeof first !== 'string' || !first) return;
-      const allowed = first === READ;
+      // Closed, left without an answer, or answered with words of the person's own and neither
+      // choice: nothing is decided, and another session asks again
+      const chosen = [values?.[0]].flat();
+      if (!chosen.includes(READ) && !chosen.includes(LEAVE)) return;
+      const allowed = chosen.includes(READ);
       saveSettingsChange(this.options.home, (settings) =>
         recordExternalImports(settings, this.options.workspace, allowed),
       );

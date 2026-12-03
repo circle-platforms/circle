@@ -316,6 +316,11 @@ test('the person is asked once whether a project may import from outside it, and
   await closed.runtime.harness.run('hello');
   assert.equal(closed.asked.length, 1);
   assert.equal(choice(), undefined);
+  // Words of the person's own in place of a choice decide nothing either
+  const said = open('maybe later');
+  await said.runtime.harness.run('hello');
+  assert.equal(said.asked.length, 1);
+  assert.equal(choice(), undefined);
   // Yes: kept for the project, and from the next turn on the file is read
   const agreed = open('read them');
   await agreed.runtime.harness.run('hello');

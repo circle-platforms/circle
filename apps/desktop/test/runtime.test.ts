@@ -43,6 +43,7 @@ import {
   trustFolder,
   defaultSettings,
 } from '../../../src/settings.ts';
+import { externalImportsChoice } from '../../../src/project_choices.ts';
 import { fallbackTitle, TITLE_MAX_TOKENS } from '../../../src/session_title.ts';
 import { visibleMessages } from '../../workbench/src/model/state.ts';
 import {
@@ -8433,6 +8434,71 @@ test("closing the desktop's question about a project's .mcp.json decides nothing
     runtime.mcp.status.find((row) => row.name === 'shared')?.approval,
     'pending',
   );
+});
+
+test("the desktop asks once whether a project's instruction files may read from outside it, and keeps the answer for the project", async (t) => {
+  const root = realpathSync.native(
+    await mkdtemp(join(tmpdir(), 'circle-core-desktop-')),
+  );
+  const home = join(root, 'home');
+  const workspace = join(root, 'workspace');
+  await mkdir(home);
+  await mkdir(workspace);
+  // The home is the test's own: a file under it is outside the project
+  await writeFile(join(home, 'team.md'), 'TEAM NOTES');
+  await writeFile(join(workspace, 'CLAUDE.md'), 'PROJECT @~/team.md');
+  saveSettings(trustFolder(defaultSettings(), workspace), home);
+  const controller = new RuntimeController({
+    home,
+    workspace,
+    userHome: home,
+    model: new ScriptedModel([]),
+    emit: () => {},
+  });
+  t.after(async () => {
+    await controller.close();
+    await rm(root, { recursive: true, force: true });
+  });
+  await controller.initialize();
+  const pending = () =>
+    controller
+      .snapshot()
+      .interactions.find(
+        (row) => row.kind === 'question' && row.status === 'pending',
+      );
+  await wait(() => Boolean(pending()), 'the question about the imports');
+  const card = pending()!;
+  assert.match(card.title ?? '', /instruction files import/);
+  assert.match(card.title ?? '', /team\.md/);
+  const answered = await controller.dispatch({
+    id: randomUUID(),
+    name: 'answer',
+    payload: {
+      id: card.id,
+      revision: card.revision,
+      // As the window sends the choice made on a question card
+      answer: JSON.stringify({ choices: ['read them'] }),
+    },
+    sessionId: card.sessionId,
+  });
+  assert.equal(answered.ok, true, answered.error);
+  const runtime = (
+    controller as unknown as { runtime(workspace: string): AgentRuntime }
+  ).runtime(workspace);
+  await wait(
+    () =>
+      (runtime as unknown as { askingForImports?: Promise<void> })
+        .askingForImports === undefined,
+    'the answer read',
+  );
+  assert.equal(externalImportsChoice(loadSettings(home), workspace), true);
+  // From here on the conversation's prompt has the file, and nothing is asked again
+  assert.ok(
+    runtime.loadedInstructionFiles.some((file) =>
+      file.path.endsWith('team.md'),
+    ),
+  );
+  assert.equal(pending(), undefined);
 });
 
 test('background job output is redacted in desktop snapshots and model requests', async (t) => {

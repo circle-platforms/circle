@@ -724,6 +724,13 @@ test('the instruction files a tool call brings are sent after its result in each
         JSON.stringify(blocks[0]!.content),
         /the contents.*NESTED RULES/,
       );
+      // The breakpoint is on that block, where it was before the files came: what the
+      // endpoint wrote to its cache for the step is what the next step reads
+      for (const body of bodies.anthropic!.slice(0, 2))
+        assert.deepEqual(Object.keys(breakpoints(body)), [
+          'system.0',
+          'messages.2.content.0',
+        ]);
     } else assert.equal(users.length, 0, protocol);
   }
 });
