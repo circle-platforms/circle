@@ -4,6 +4,9 @@ All notable changes to Circle are listed here, newest first. Circle generally fo
 
 ## Unreleased
 
+### Fixed
+- **A conversation on a ChatGPT sign-in reads its system prompt from the endpoint's cache.** OpenAI's plan route reads a request's top-level `instructions` after the conversation, where no step finds them in the cache, so every step counted the system prompt again: about 1,970 tokens of each request in a trial with Circle's own tools and no project instructions to speak of. Circle now sends the system prompt as the conversation's first message, a `developer` message, and no `instructions` on that route. In conversations of ten steps a step then left about 175 tokens of the request before it unread, and 59 of 60 steps read what the step before had written, where 24 of 30 did; in conversations of 25 short steps 89% of the input was read from the cache instead of 77%. A Responses connection with a key sends `instructions` as before: nothing was measured there. See [Models](docs/models.md#prompt-caching).
+
 ## 1.20.1 - 2026-12-03
 
 ### Fixed

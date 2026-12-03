@@ -301,7 +301,7 @@ const ask = (
   ...extra,
 });
 
-test('a plan request is compressed, carries the access token, groups tools in a namespace and sends no output cap', async (t) => {
+test('a plan request is compressed, carries the access token, opens with the system prompt, groups tools in a namespace and sends no output cap', async (t) => {
   let turn = 0;
   const gateway = await openai(t, {
     respond: (seen, res) => {
@@ -356,6 +356,22 @@ test('a plan request is compressed, carries the access token, groups tools in a 
   assert.equal(body.store, false);
   assert.equal(body.stream, true);
   assert.ok(!('max_output_tokens' in body));
+  // The route reads top-level instructions after the conversation, where no step finds
+  // them in its cache: the system prompt is the first thing the conversation holds.
+  assert.ok(!('instructions' in body));
+  const opening = body.input as Body[];
+  assert.deepEqual(opening, [
+    {
+      type: 'message',
+      role: 'developer',
+      content: [{ type: 'input_text', text: 'you are circle' }],
+    },
+    {
+      type: 'message',
+      role: 'user',
+      content: [{ type: 'input_text', text: 'read a' }],
+    },
+  ]);
   assert.deepEqual(body.tools, [
     {
       type: 'namespace',
@@ -386,6 +402,11 @@ test('a plan request is compressed, carries the access token, groups tools in a 
     (requests.length,
     gateway.seen.filter((item) => item.path === '/v1/responses')[1]!.json!
       .input as Body[]);
+  assert.deepEqual(
+    replay.slice(0, opening.length),
+    opening,
+    'the next step starts as this one did',
+  );
   assert.deepEqual(
     replay.find((item) => item.type === 'function_call'),
     {
