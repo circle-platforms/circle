@@ -11,6 +11,12 @@ import {
   pruneMessages,
   pruneProtectTokens,
 } from '../src/middleware/tool_result_prune.js';
+import {
+  BudgetExceeded,
+  cachedAnswer,
+  PROMPT_CACHE_LIFETIME_MS,
+  requestBudget,
+} from '../src/request_budget.js';
 import { planReminder, planTail } from '../src/middleware/plan_tail.js';
 import { analyze, loopReminder } from '../src/middleware/loop_guard.js';
 import { AgentRuntime } from '../src/runtime.js';
@@ -673,5 +679,221 @@ test('the context middleware sizes what pruning leaves untouched from the most i
       await prunedFor({ contextWindow: 1000000, inputLimit: 100000 }),
       oldest,
       'a model that takes 100,000 tokens of input is sized by that, not by its window',
+    );
+  }));
+
+// A scripted model under another name, and the budget an answer of that name was measured with
+const named = (name: string) =>
+  Object.assign(new ScriptedModel(), { model: name });
+const measured = (name: string): NonNullable<Message['request_budget']> =>
+  requestBudget(named(name), { system: '', tools: [], messages: [] });
+// What an agent that read some files leaves when its endpoint said what each request read from its cache
+const receipted = (
+  count: number,
+  read: (index: number) => number,
+  model = 'scripted',
+): Message[] => {
+  const messages: Message[] = [{ id: 'user', role: 'user', content: 'go' }];
+  for (let index = 0; index < count; index++)
+    messages.push(
+      {
+        ...assistant('read-' + index, 'step', 'read_file', { index }),
+        request_model: model,
+        request_budget: measured(model),
+        usage: {
+          input_tokens: 10000 * (index + 1),
+          output_tokens: 20,
+          cache_read_tokens: read(index),
+        },
+      },
+      tool('read-' + index, 'read_file', 'x'.repeat(40000)),
+    );
+  return messages;
+};
+// Every request but the first reads what the one before it sent
+const hit = (index: number) => 10000 * index;
+
+test("the latest answer stands for a cache to keep, unless the connection's latest answers show an endpoint that keeps little of a conversation", () => {
+  const scripted = new ScriptedModel();
+  assert.equal(cachedAnswer(scripted, receipted(3, hit))?.id, 'read-2');
+  assert.equal(
+    cachedAnswer(scripted, [{ id: 'user', role: 'user', content: 'go' }]),
+    undefined,
+    'nothing was sent yet',
+  );
+  assert.equal(
+    cachedAnswer(
+      scripted,
+      receipted(1, () => 0),
+    )?.id,
+    'read-0',
+    'a first request has nothing to read, so its answer shows nothing either way',
+  );
+  assert.equal(
+    cachedAnswer(
+      scripted,
+      receipted(2, () => 0),
+    ),
+    undefined,
+    'an endpoint without a cache',
+  );
+  assert.equal(
+    cachedAnswer(
+      scripted,
+      receipted(6, () => 2000),
+    ),
+    undefined,
+    'an endpoint that keeps the start of a request and none of the conversation',
+  );
+  assert.equal(
+    cachedAnswer(
+      scripted,
+      receipted(6, (index) => (index === 5 ? 0 : hit(index))),
+    )?.id,
+    'read-5',
+    'one step that reached a machine with nothing cached is no endpoint without a cache',
+  );
+  assert.equal(
+    cachedAnswer(
+      scripted,
+      receipted(6, (index) => (index < 2 ? hit(index) : 0)),
+    ),
+    undefined,
+    'the four latest answers read nothing',
+  );
+  // What an endpoint wrote at a breakpoint is what the next request reads
+  const written = receipted(2, () => 0);
+  written[3] = {
+    ...written[3]!,
+    usage: { ...written[3]!.usage!, cache_write_tokens: 20000 },
+  };
+  assert.equal(cachedAnswer(scripted, written)?.id, 'read-1');
+  // A stopped step's counts are estimates
+  const stopped = receipted(3, hit);
+  stopped[5] = { ...stopped[5]!, interrupted: true };
+  assert.equal(cachedAnswer(scripted, stopped)?.id, 'read-1');
+  // Another connection's endpoint holds nothing of what this one was sent
+  assert.equal(cachedAnswer(named('another'), receipted(3, hit)), undefined);
+  const switched = [
+    ...receipted(3, hit, 'earlier'),
+    ...receipted(1, () => 0).slice(1),
+  ];
+  assert.equal(cachedAnswer(named('earlier'), switched), undefined);
+  assert.equal(
+    cachedAnswer(scripted, switched),
+    switched.at(-2),
+    "the earlier model's answers say nothing of this one's endpoint",
+  );
+});
+
+test('old tool output is cut only when that throws away no cache the endpoint would read, or when nothing else makes the room', (t) =>
+  unlessSet(async () => {
+    t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 11, 3) });
+    const root = scratch(t);
+    const store = new CheckpointStore(root);
+    cleanup(t, () => store.close());
+    const model = new ScriptedModel();
+    const signal = new AbortController().signal;
+    // Six results of 10,000 tokens each: two of them are older than the 40,000 tokens that stay
+    assert.equal(
+      nextPruneState(receipted(6, hit), emptyContextState()).prunedIds.length,
+      2,
+    );
+    assert.equal(
+      nextPruneState(receipted(6, hit), emptyContextState(), {
+        cacheWarm: true,
+      }).prunedIds.length,
+      0,
+    );
+    // The same conversation as a session's next request finds it, this long after its last answer
+    let asked = 0;
+    const pruned = async (
+      messages: Message[],
+      options: {
+        idle?: number;
+        autoCompact?: boolean;
+        contextWindow?: number;
+      } = {},
+    ) => {
+      const session = store.create(root, 'test');
+      store.append(session.id, messages);
+      t.mock.timers.setTime(Date.now() + (options.idle ?? 0));
+      const manager = new ContextManager(store, join(root, 'data'), {
+        contextWindow: options.contextWindow ?? 400000,
+        prune: { protectTokens: 40000 },
+        autoCompact: options.autoCompact,
+        // A compaction that a hook stops: only pruning is left to make room
+        compactHooks: {
+          before: async () => {
+            asked++;
+            return { blocked: 'not in this test', instructions: '' };
+          },
+          after: async () => {},
+        },
+      });
+      const sent = await manager.prepare(session.id, model, '', [], signal);
+      const ids = store.contextState(session.id).prunedIds;
+      assert.equal(
+        sent.filter((message) => /pruned to free context/.test(message.content))
+          .length,
+        ids.length,
+      );
+      return ids.length;
+    };
+    assert.equal(
+      await pruned(receipted(6, hit)),
+      0,
+      'the endpoint reads the conversation from its cache',
+    );
+    assert.equal(
+      await pruned(receipted(6, () => 0)),
+      2,
+      'the endpoint reads nothing from a cache',
+    );
+    assert.equal(
+      await pruned(receipted(6, () => 2000)),
+      2,
+      'the endpoint keeps the start of a request only',
+    );
+    assert.equal(
+      await pruned(receipted(6, hit, 'another')),
+      2,
+      'the next request goes to another connection',
+    );
+    assert.equal(
+      await pruned(receipted(6, hit), { autoCompact: false }),
+      2,
+      'without automatic compaction nothing else makes room',
+    );
+    assert.equal(
+      await pruned(receipted(6, hit), {
+        idle: PROMPT_CACHE_LIFETIME_MS - 1000,
+      }),
+      0,
+    );
+    assert.equal(
+      await pruned(receipted(6, hit), { idle: PROMPT_CACHE_LIFETIME_MS }),
+      2,
+      'no endpoint keeps an unread prefix that long',
+    );
+    assert.equal(asked, 0, 'none of these needed a compaction');
+    // A window the conversation fits only without its two oldest results
+    const narrow = { contextWindow: 160000 };
+    const whole = requestBudget(
+      model,
+      { system: '', tools: [], messages: receipted(6, hit) },
+      narrow.contextWindow,
+    );
+    assert.equal(whole.fits, false);
+    assert.equal(
+      await pruned(receipted(6, hit), narrow),
+      2,
+      'the compaction was stopped, and the request does not fit: the cache is beside the point',
+    );
+    assert.equal(asked, 1, 'compaction is asked first');
+    // What is left when even that makes too little room
+    await assert.rejects(
+      pruned(receipted(6, hit), { contextWindow: 100000 }),
+      BudgetExceeded,
     );
   }));

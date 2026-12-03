@@ -29,6 +29,8 @@ import {
   resolveBudget,
   recallInputReceipts,
   BudgetExceeded,
+  cachedAnswer,
+  PROMPT_CACHE_LIFETIME_MS,
 } from './request_budget.js';
 import { CompactionEngine, type CompactionFrame } from './compaction_engine.js';
 // When a request would carry more images and PDFs than MEDIA_LIMIT, the older ones are left
@@ -243,6 +245,25 @@ export class ContextManager {
     }
     return next;
   }
+  /**
+   * Whether cutting old tool output now would throw away a prefix the endpoint reads from
+   * its cache. Without automatic compaction nothing else makes room, so the cut is not held.
+   */
+  private cacheWarm(
+    sessionId: string,
+    model: ChatModel,
+    raw: readonly Message[],
+  ): boolean {
+    if (!(this.options.autoCompact ?? true)) return false;
+    const answer = cachedAnswer(model, raw, this.options.contextWindow);
+    if (!answer) return false;
+    const answered = this.store
+      .tree(sessionId)
+      .findLast((checkpoint) => checkpoint.message.id === answer.id)?.created;
+    return (
+      answered !== undefined && Date.now() - answered < PROMPT_CACHE_LIFETIME_MS
+    );
+  }
   project(sessionId: string): Message[] {
     const state = this.store.contextState(sessionId);
     return this.projectWith(this.store.projectedMessages(sessionId), state);
@@ -292,14 +313,16 @@ export class ContextManager {
     const messages = this.store.projectedMessages(sessionId);
     this.recoverArtifacts(sessionId, this.store.messages(sessionId), state);
     const offloaded = this.offload(messages, state, sessionId);
+    const prune: PruneOptions = {
+      // What a request can carry, which is less than the window of a model with a smaller input limit
+      inputLimit: resolveBudget(model, this.options.contextWindow).inputLimit,
+      cacheWarm: this.cacheWarm(sessionId, model, raw),
+      ...this.options.prune,
+    };
     const pruned = nextPruneState(
       this.projectWith(messages, offloaded),
       offloaded,
-      {
-        // What a request can carry, which is less than the window of a model with a smaller input limit
-        inputLimit: resolveBudget(model, this.options.contextWindow).inputLimit,
-        ...this.options.prune,
-      },
+      prune,
     );
     const next = nextMediaState(this.projectWith(messages, pruned), pruned);
     if (next !== state) {
@@ -331,6 +354,25 @@ export class ContextManager {
         { system, tools, messages: projected },
         this.options.contextWindow,
       );
+      // The compaction made no room (a hook stopped it, or nothing was left to summarize):
+      // old tool output goes now, whatever the endpoint holds of the conversation.
+      if (!budget.fits && prune.cacheWarm) {
+        const held = this.store.contextState(sessionId);
+        const cut = nextPruneState(
+          this.projectWith(this.store.projectedMessages(sessionId), held),
+          held,
+          { ...prune, cacheWarm: false },
+        );
+        if (cut !== held) {
+          this.store.setContextState(sessionId, cut);
+          projected = this.project(sessionId);
+          budget = requestBudget(
+            model,
+            { system, tools, messages: projected },
+            this.options.contextWindow,
+          );
+        }
+      }
       if (!budget.fits) throw new BudgetExceeded(budget);
     }
     // Told once per context, while there is still room to keep what matters; without
