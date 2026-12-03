@@ -41,20 +41,22 @@ Circle creates most of these when it first needs them. Hook runs are appended to
 
 Instruction files tell Circle how to work: build commands, conventions, things to avoid. Circle reads them when a conversation starts and puts them in the system prompt, in this order:
 
-| Where                | Which files                                                                                 |
-| -------------------- | ------------------------------------------------------------------------------------------- |
-| The workspace folder | `AGENTS.override.md`, `AGENTS.md`, `CLAUDE.md`                                              |
-| The data folder      | `AGENTS.md`, `CLAUDE.md`, `MEMORY.md`, `agents.md`, `memory/AGENTS.md`                      |
-| Your home            | `~/.agents/AGENTS.md`, `CLAUDE.md`, `MEMORY.md`, `agents.md`, and `~/.deepagents/AGENTS.md` |
-| The workspace        | `MEMORY.md`, `agents.md`, `.agent/AGENTS.md`, `.circle/AGENTS.md`, `.deepagents/AGENTS.md`  |
+| Where                                                      | Which files                                                                                                           |
+| ---------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| The data folder                                            | `AGENTS.md`, `CLAUDE.md`, `MEMORY.md`, `agents.md`, `memory/AGENTS.md`                                                |
+| Your home                                                  | `~/.agents/AGENTS.md`, `CLAUDE.md`, `MEMORY.md`, `agents.md` there, `~/.deepagents/AGENTS.md`, `~/.claude/CLAUDE.md`   |
+| Every folder from the top of the disk down to the workspace | `AGENTS.override.md`, `AGENTS.md`, `CLAUDE.md`, `.claude/CLAUDE.md`, `.claude/AGENTS.md`, then `CLAUDE.local.md`      |
+| The workspace                                              | `MEMORY.md`, `agents.md`, `.agent/AGENTS.md`, `.circle/AGENTS.md`, `.deepagents/AGENTS.md`                            |
 
-Project instruction files come from the workspace folder only. A parent checkout's `AGENTS.md` is not applied to a session opened in a subdirectory. Your personal files, in the data folder and under your home directory, still apply in every folder. Each file goes into the prompt once: a file reached under two names (as `AGENTS.md` and `agents.md` are on macOS) is read once. Only the first 24,000 bytes of each file go in; a note in the prompt says when the rest was left out.
+Your own files, in the data folder and under your home, come first and apply in every folder. Then come the project's: the instruction files of every folder above the workspace, the outermost first, and the workspace's own last. What a repository says in its `AGENTS.md` therefore holds for a session opened in one of its packages, and what is nearer to the work is read later. In each folder `CLAUDE.local.md` comes last: it is for what holds on this machine only, and you keep it out of version control yourself. Only instruction files are read from the folders above the workspace; skills, commands, settings and hooks come from the workspace alone. A session a bot host holds to one member's workspace reads no folder above it.
+
+All of them go in, one after another; none replaces another. Each file goes into the prompt once: a file reached under two names (as `AGENTS.md` and `agents.md` are on macOS, or through a link) is read once, and a file that is your own is read as yours even when a folder above the workspace reaches it too. Only the first 24,000 bytes of each file go in; a note in the prompt says when the rest was left out.
 
 A conversation reads the files with its first message, or when you open an earlier conversation, and goes by them as it read them. Changing one in the middle of a conversation, whether you do it or the model does, does not change the prompt of that conversation: the start of every request stays the same, which is what an endpoint keeps in its cache. Circle reads the files again when you start a new session, open another one or switch models, when a summary takes the place of the earlier messages (see [Compaction](sessions.md#compaction)), and when you ask for it with `/reload` or `/memory refresh`. The prompt tells the model that any of those files that exist are already included, and not to call `read_file` to look for one that is not.
 
 To have Circle write a starting `AGENTS.md` for a project, run `/init`. It reads the repository and drafts one. Add a focus after it, for example `/init testing conventions`.
 
-`circle --no-context-files` (`-nc`) leaves out every `AGENTS.md`, `AGENTS.override.md` and `CLAUDE.md` for one run. `MEMORY.md` is still read.
+`circle --no-context-files` (`-nc`) leaves out every `AGENTS.md`, `AGENTS.override.md`, `CLAUDE.md` and `CLAUDE.local.md` for one run, wherever it is. `MEMORY.md` is still read.
 
 ## Memory Circle writes
 

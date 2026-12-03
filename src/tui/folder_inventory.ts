@@ -1,12 +1,18 @@
 // What trusting a folder loads from the folder itself, found by the same loaders the session
 // uses: its instruction files, skills, custom commands, extensions and project settings.
-// A parent folder's files are not this folder's. Your own skills, commands and extensions
-// are not the folder's and are left out.
+// The instruction files of the folders above it are read with its own, so they are listed
+// too, after its own; nothing else of a parent folder is this folder's. Your own instruction
+// files, skills, commands and extensions are not the folder's and are left out.
 import { existsSync, realpathSync, statSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { dirname, join, relative, resolve, isAbsolute } from 'node:path';
 import { discoverCustomCommands } from '../commands.js';
 import { ExtensionHost } from '../extensions.js';
-import { memorySourcePaths } from '../memory_sources.js';
+import { contextFilePaths, instructionFolders } from '../instruction_files.js';
+import {
+  personalSourcePaths,
+  workspaceSourcePaths,
+} from '../memory_sources.js';
 import { discoverSkills } from '../skills.js';
 import { displayPath } from './status_rows.js';
 
@@ -52,9 +58,23 @@ export function folderInventory(workspace: string): FolderItem[] {
       : roots.slice(0, 2).join(', ') + (roots.length > 2 ? ' …' : '');
   };
   const items: FolderItem[] = [];
-  const instructions = memorySourcePaths(folder, undefined, NOWHERE).filter(
-    inside,
-  );
+  // One record of what was found, so that a file under two names is listed once. Your own
+  // files under your home go in first and are not listed: a folder below your home reaches
+  // them as a parent's, and they are yours whatever the folder.
+  const found = new Set<string>();
+  personalSourcePaths(undefined, homedir(), found);
+  // The folder's own first, then the nearest folder above it and so on up: the row is cut at
+  // its end where it does not fit
+  const instructions = [
+    ...contextFilePaths(folder, { ceiling: folder, seen: found }),
+    ...workspaceSourcePaths(folder, found),
+    ...instructionFolders(folder)
+      .slice(0, -1)
+      .reverse()
+      .flatMap((parent) =>
+        contextFilePaths(parent, { ceiling: parent, seen: found }),
+      ),
+  ];
   if (instructions.length)
     items.push({
       kind: 'instructions',

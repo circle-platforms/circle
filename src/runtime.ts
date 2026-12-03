@@ -3086,6 +3086,8 @@ export class AgentRuntime {
       this.options.home,
       this.runOptions.no_context_files,
       this.options.userHome,
+      // A runtime held to its workspace reads no folder above it
+      { ancestors: !this.sandbox.confined },
     );
     // By the conversation's own record, not the harness's: a prompt is built for a conversation
     // before the harness that will run it takes the place of the one before

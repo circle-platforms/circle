@@ -1,6 +1,11 @@
-import { statSync } from 'node:fs';
-import { join, resolve } from 'node:path';
-import { formatMemorySources, readCappedText } from './memory_sources.js';
+import { dirname, join, resolve } from 'node:path';
+import {
+  fileIdentity,
+  formatMemoryFiles,
+  personalSourcePaths,
+  readCappedText,
+  workspaceSourcePaths,
+} from './memory_sources.js';
 
 /** A project instruction file as it goes into the prompt: where it is, and its text up to the cap. */
 export type InstructionFile = [path: string, text: string];
@@ -13,38 +18,96 @@ export type InstructionFile = [path: string, text: string];
  * would also cost the endpoint's cache of everything sent so far.
  */
 export interface InstructionSnapshot {
-  /** The project's instruction files, in the order the prompt has them. */
+  /** Your own files, which hold in every folder: the first of the three in the prompt. */
+  personal: string;
+  /** The project's instruction files, from the outermost folder down to the workspace. */
   files: InstructionFile[];
-  /** The memory section of the prompt, or nothing when there is no memory file. */
+  /** The workspace's own memory section, or nothing when it has no such file. */
   memory: string;
 }
 
-export function discoverContextFiles(workspace: string): InstructionFile[] {
-  const files: InstructionFile[] = [];
-  const seen = new Set<string>();
-  // This folder only. A parent checkout's AGENTS.md must not describe a
-  // different repository to a session opened in a subdirectory.
-  const directory = resolve(workspace);
-  for (const name of [
-    'AGENTS.override.md',
-    'AGENTS.md',
-    'AGENTS.MD',
-    'CLAUDE.md',
-    'CLAUDE.MD',
-  ]) {
-    const path = join(directory, name);
-    try {
-      // bigint: see fileIdentity in memory_sources.ts
-      const stat = statSync(path, { bigint: true });
-      const identity = `${stat.dev}:${stat.ino}`;
-      if (!stat.isFile() || seen.has(identity)) continue;
+/**
+ * What a folder can hold, in the order it is read: the instruction files, those kept in the
+ * folder of an agent, and last the one that stays on this machine.
+ */
+const FOLDER_FILES = [
+  'AGENTS.override.md',
+  'AGENTS.md',
+  'AGENTS.MD',
+  'CLAUDE.md',
+  'CLAUDE.MD',
+  join('.claude', 'CLAUDE.md'),
+  join('.claude', 'AGENTS.md'),
+  'CLAUDE.local.md',
+];
+
+export interface InstructionWalk {
+  /**
+   * The outermost folder read. Without it the folders are read up to the top of the file system;
+   * one that is not above the workspace changes nothing.
+   */
+  ceiling?: string;
+  /** The files the prompt already has: none of them is taken again, and the ones found are added. */
+  seen?: Set<string>;
+}
+
+/**
+ * The folders whose instruction files hold for a workspace, outermost first: the workspace and
+ * every folder above it. What a folder says of the work under it holds for a session opened
+ * further down, in one package of a repository as in the repository; and the nearer a folder is,
+ * the later the model reads it.
+ */
+export function instructionFolders(
+  workspace: string,
+  ceiling?: string,
+): string[] {
+  const top = ceiling === undefined ? undefined : resolve(ceiling);
+  const folders = [resolve(workspace)];
+  while (folders[0] !== top) {
+    const above = dirname(folders[0]!);
+    if (above === folders[0]) break;
+    folders.unshift(above);
+  }
+  return folders;
+}
+
+/** The instruction files of those folders that exist, each once however many names reach it. */
+export function contextFilePaths(
+  workspace: string,
+  walk: InstructionWalk = {},
+): string[] {
+  const seen = walk.seen ?? new Set<string>();
+  const paths: string[] = [];
+  for (const folder of instructionFolders(workspace, walk.ceiling))
+    for (const name of FOLDER_FILES) {
+      const path = join(folder, name);
+      const identity = fileIdentity(path);
+      if (!identity || seen.has(identity)) continue;
       seen.add(identity);
+      paths.push(path);
+    }
+  return paths;
+}
+
+export function discoverContextFiles(
+  workspace: string,
+  walk: InstructionWalk = {},
+): InstructionFile[] {
+  const files: InstructionFile[] = [];
+  for (const path of contextFilePaths(workspace, walk))
+    try {
       files.push([path, readCappedText(path)]);
     } catch {
-      /* No instruction file here. */
+      /* Gone since it was found: no instruction file here. */
     }
-  }
   return files;
+}
+
+export interface InstructionOptions {
+  /** False keeps to the workspace's own folder, for a runtime held to it. */
+  ancestors?: boolean;
+  /** See InstructionWalk. */
+  ceiling?: string;
 }
 
 /** Reads the files from disk: what a conversation keeps until it reads them again. */
@@ -53,16 +116,29 @@ export function readInstructions(
   home: string | undefined,
   noContextFiles: boolean,
   userHome?: string,
+  options: InstructionOptions = {},
 ): InstructionSnapshot {
-  const files = noContextFiles ? [] : discoverContextFiles(workspace);
+  // One record of what is in the prompt for the three: a file reached twice, as your own and as
+  // a folder's above the workspace, is yours and goes in once
+  const seen = new Set<string>();
+  const personal = formatMemoryFiles(
+    personalSourcePaths(home, userHome),
+    seen,
+    noContextFiles,
+  );
+  const files = noContextFiles
+    ? []
+    : discoverContextFiles(workspace, {
+        ceiling: options.ancestors === false ? workspace : options.ceiling,
+        seen,
+      });
   return {
+    personal,
     files,
-    memory: formatMemorySources(
-      workspace,
-      home,
-      files.map(([path]) => path),
+    memory: formatMemoryFiles(
+      workspaceSourcePaths(workspace),
+      seen,
       noContextFiles,
-      userHome,
     ),
   };
 }

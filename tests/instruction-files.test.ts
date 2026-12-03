@@ -1,0 +1,214 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
+import { dirname, join, parse } from 'node:path';
+import {
+  discoverContextFiles,
+  instructionFolders,
+  readInstructions,
+} from '../src/instruction_files.js';
+import { buildSystemPrompt } from '../src/system_prompt.js';
+import { defaultRunOptions } from '../src/run_options.js';
+import { AgentRuntime } from '../src/runtime.js';
+import { ScriptedModel } from '../src/testing.js';
+import { defaultSettings, trustFolder } from '../src/settings.js';
+import type { ProcessConfinement } from '../src/confinement.js';
+import { folderInventory } from '../src/tui/folder_inventory.js';
+import { cleanup, scratch } from './helpers.js';
+
+function write(path: string, text: string): void {
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, text);
+}
+
+/**
+ * A repository in a folder of its own, with a package in it that is the workspace: every kind of
+ * instruction file in the repository, two in the package, one in the folder above both.
+ */
+function tree(t: test.TestContext) {
+  const base = scratch(t),
+    top = join(base, 'top'),
+    repo = join(top, 'repo'),
+    workspace = join(repo, 'pkg'),
+    home = join(base, 'data'),
+    user = join(base, 'user');
+  for (const folder of [workspace, home, user])
+    mkdirSync(folder, { recursive: true });
+  write(join(top, 'AGENTS.md'), 'TOP');
+  write(join(repo, 'AGENTS.override.md'), 'R-OVERRIDE');
+  write(join(repo, 'AGENTS.md'), 'R-AGENTS');
+  write(join(repo, 'CLAUDE.md'), 'R-CLAUDE');
+  write(join(repo, '.claude', 'CLAUDE.md'), 'R-DOT-CLAUDE');
+  write(join(repo, '.claude', 'AGENTS.md'), 'R-DOT-AGENTS');
+  write(join(repo, 'CLAUDE.local.md'), 'R-LOCAL');
+  write(join(workspace, 'CLAUDE.md'), 'P-CLAUDE');
+  write(join(workspace, 'CLAUDE.local.md'), 'P-LOCAL');
+  return { base, top, repo, workspace, home, user };
+}
+
+test('every folder above the workspace is read, outermost first, and in a folder the file for this machine comes last', (t) => {
+  const { base, top, repo, workspace } = tree(t);
+  assert.deepEqual(instructionFolders(workspace, base), [
+    base,
+    top,
+    repo,
+    workspace,
+  ]);
+  assert.deepEqual(
+    discoverContextFiles(workspace, { ceiling: base }).map(([, text]) => text),
+    [
+      'TOP',
+      'R-OVERRIDE',
+      'R-AGENTS',
+      'R-CLAUDE',
+      'R-DOT-CLAUDE',
+      'R-DOT-AGENTS',
+      'R-LOCAL',
+      'P-CLAUDE',
+      'P-LOCAL',
+    ],
+  );
+  // Held to the workspace: its own files alone
+  assert.deepEqual(
+    discoverContextFiles(workspace, { ceiling: workspace }).map(
+      ([, text]) => text,
+    ),
+    ['P-CLAUDE', 'P-LOCAL'],
+  );
+  // Without a folder to stop at, and with one that is not above the workspace, to the top of the file system
+  const root = parse(workspace).root;
+  assert.equal(instructionFolders(workspace)[0], root);
+  assert.equal(instructionFolders(workspace, join(base, 'elsewhere'))[0], root);
+});
+
+test('a file reached under two names goes in once, and one that is your own stays yours', (t) => {
+  const { base, top, repo, workspace, home } = tree(t);
+  try {
+    symlinkSync(join(repo, 'AGENTS.md'), join(workspace, 'AGENTS.md'));
+  } catch {
+    t.skip('no symbolic links here');
+    return;
+  }
+  const texts = discoverContextFiles(workspace, { ceiling: base }).map(
+    ([, text]) => text,
+  );
+  assert.equal(texts.filter((text) => text === 'R-AGENTS').length, 1);
+  // Your home is the folder above the repository: its file is read as yours, before the project's, and not again as a folder's
+  write(join(top, '.claude', 'CLAUDE.md'), 'MINE');
+  const read = readInstructions(workspace, home, false, top, { ceiling: base });
+  assert.match(read.personal, /MINE/);
+  assert.ok(!read.files.some(([, text]) => text === 'MINE'));
+});
+
+test('the prompt has your own files, then the project from the outside in, then the memory of the workspace, and -nc leaves the instructions out', (t) => {
+  const { base, workspace, home, user } = tree(t);
+  write(join(home, 'AGENTS.md'), 'DATA-FOLDER-RULES');
+  write(join(user, '.claude', 'CLAUDE.md'), 'HOME-RULES');
+  write(join(workspace, 'MEMORY.md'), '# Memory\n\n- workspace note\n');
+  const prompt = (noContextFiles: boolean) => {
+    const options = defaultRunOptions();
+    options.no_context_files = noContextFiles;
+    return buildSystemPrompt(workspace, 'scripted', 'openai', options, home, {
+      userHome: user,
+      instructions: readInstructions(workspace, home, noContextFiles, user, {
+        ceiling: base,
+      }),
+    });
+  };
+  const all = prompt(false);
+  const order = [
+    'DATA-FOLDER-RULES',
+    'HOME-RULES',
+    '<project_context>',
+    'TOP',
+    'R-OVERRIDE',
+    'R-LOCAL',
+    'P-CLAUDE',
+    'P-LOCAL',
+    '</project_context>',
+    'workspace note',
+  ].map((text) => {
+    const index = all.indexOf(text);
+    assert.ok(index >= 0, text);
+    return index;
+  });
+  assert.deepEqual(
+    order,
+    [...order].sort((a, b) => a - b),
+  );
+  const without = prompt(true);
+  for (const text of [
+    'DATA-FOLDER-RULES',
+    'HOME-RULES',
+    'TOP',
+    'R-DOT-CLAUDE',
+    'R-LOCAL',
+    'P-CLAUDE',
+    'P-LOCAL',
+    '<project_context>',
+  ])
+    assert.ok(!without.includes(text), text);
+  assert.match(without, /workspace note/);
+});
+
+test('a session opened in a folder of a repository goes by the repository too, and one held to its workspace does not', async (t) => {
+  const { workspace, home, user } = tree(t);
+  const open = (confinement?: ProcessConfinement) => {
+    const model = new ScriptedModel([
+      { message: { id: 'one', role: 'assistant', content: 'ok' } },
+    ]);
+    const runtime = new AgentRuntime({
+      workspace,
+      home,
+      userHome: user,
+      settings: trustFolder(defaultSettings(), workspace),
+      model,
+      ...(confinement ? { confinement } : {}),
+    });
+    cleanup(t, () => runtime.close());
+    return { model, runtime };
+  };
+  const free = open();
+  await free.runtime.harness.run('hello');
+  const system = free.model.requests[0]!.system;
+  assert.ok(system.indexOf('R-AGENTS') >= 0);
+  assert.ok(system.indexOf('R-AGENTS') < system.indexOf('P-CLAUDE'));
+  assert.ok(system.indexOf('TOP') < system.indexOf('R-OVERRIDE'));
+  // A runtime held to one member's workspace: nothing above it is read, whatever is there
+  const held = open({
+    scope: { read: [], write: [] },
+    unavailable: () => undefined,
+    assertAvailable: () => {},
+    wrap: () => {
+      throw new Error('no process is started here');
+    },
+  } as unknown as ProcessConfinement);
+  assert.deepEqual(
+    held.runtime.loadedInstructions.map((file) => file.content),
+    ['P-CLAUDE', 'P-LOCAL'],
+  );
+});
+
+test('what a folder brings lists the instruction files above it after its own, the nearest folder first', (t) => {
+  const { workspace } = tree(t);
+  write(join(workspace, 'MEMORY.md'), '# Memory\n');
+  const names = folderInventory(workspace).find(
+    (item) => item.kind === 'instructions',
+  )!.names;
+  assert.deepEqual(names.slice(0, 3), [
+    'CLAUDE.md',
+    'CLAUDE.local.md',
+    'MEMORY.md',
+  ]);
+  const at = (path: string) => {
+    const index = names.findIndex((name) => name.endsWith(path));
+    assert.ok(index >= 3, `${path} in ${names.join(', ')}`);
+    return index;
+  };
+  // Each named with its folder, since the name alone would be taken for the workspace's
+  assert.ok(
+    at(join('repo', 'AGENTS.override.md')) < at(join('repo', 'AGENTS.md')),
+  );
+  assert.ok(at(join('repo', 'CLAUDE.local.md')) < at(join('top', 'AGENTS.md')));
+  assert.ok(names[at(join('top', 'AGENTS.md'))]!.length > 'AGENTS.md'.length);
+});

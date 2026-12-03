@@ -258,7 +258,7 @@ test('/mcp reload and /extensions reload rebuild the extension tool list instead
   }
 });
 
-test('project context stays in the current folder', (t) => {
+test('instruction files come from the folders above the workspace too, skills from the workspace alone', (t) => {
   const root = scratch(t);
   const repo = join(root, 'repo');
   const workspace = join(repo, 'sub');
@@ -268,8 +268,8 @@ test('project context stays in the current folder', (t) => {
   mkdirSync(join(repo, '.agents', 'skills', 'packs'), { recursive: true });
   mkdirSync(join(workspace, '.circle', 'skills', 'local'), { recursive: true });
   mkdirSync(home);
-  writeFileSync(join(repo, 'AGENTS.md'), 'PARENT REPO RULES circle-packs');
-  writeFileSync(join(workspace, 'AGENTS.md'), 'THIS FOLDER ONLY');
+  writeFileSync(join(repo, 'AGENTS.md'), 'PARENT REPO RULES');
+  writeFileSync(join(workspace, 'AGENTS.md'), 'THIS FOLDER RULES');
   writeFileSync(join(home, 'MEMORY.md'), 'personal memory marker');
   writeFileSync(
     join(repo, '.agents', 'skills', 'packs', 'SKILL.md'),
@@ -293,10 +293,17 @@ test('project context stays in the current folder', (t) => {
       })),
     },
   );
-  assert.match(prompt, /THIS FOLDER ONLY/);
-  assert.match(prompt, /personal memory marker/);
+  // What the repository says holds for a session opened in one of its folders, and is read
+  // before what that folder says; your own comes before both
+  const at = (text: string) => {
+    const index = prompt.indexOf(text);
+    assert.ok(index >= 0, text);
+    return index;
+  };
+  assert.ok(at('personal memory marker') < at('PARENT REPO RULES'));
+  assert.ok(at('PARENT REPO RULES') < at('THIS FOLDER RULES'));
   assert.match(prompt, /- local: this folder skill/);
-  assert.equal(prompt.includes('PARENT REPO RULES'), false);
+  // A skill is something the folder runs, not something it says: the repository's stays out
   assert.equal(prompt.includes('circle-packs'), false);
   // The folders give this folder's skill alone; `false` leaves out the ones Circle ships.
   assert.deepEqual(

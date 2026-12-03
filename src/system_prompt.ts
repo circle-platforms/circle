@@ -244,7 +244,7 @@ export function buildSystemPrompt(
     sections.push(catalog.sessionPreferences);
   const instructions: InstructionSnapshot =
     catalog.localContext === false
-      ? { files: [], memory: '' }
+      ? { personal: '', files: [], memory: '' }
       : (catalog.instructions ??
         readInstructions(
           workspace,
@@ -252,6 +252,9 @@ export function buildSystemPrompt(
           options.no_context_files,
           catalog.userHome,
         ));
+  // Your own files first, then the project's from the outermost folder down, then the
+  // workspace's memory: what is nearer to the work is read later
+  if (instructions.personal) sections.push(instructions.personal);
   const files = instructions.files;
   if (!options.no_context_files) {
     if (files.length)
