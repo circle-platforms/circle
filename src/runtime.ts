@@ -93,6 +93,10 @@ import {
 } from './instruction_files.js';
 import { desktopChinese, desktopRuntime } from './locale.js';
 import {
+  externalImportsChoice,
+  recordExternalImports,
+} from './project_choices.js';
+import {
   PLAN_CHOICE_NOTES,
   PLAN_CHOICES,
   planAnswer,
@@ -839,6 +843,13 @@ export class AgentRuntime {
   }
   /** The conversations whose person was told of files cut short or large together: once each. */
   private readonly instructionSizeTold = new Set<string>();
+  /** The files the project's instruction files import from outside the workspace that the last reading left out for want of the person's word. */
+  private heldImports: string[] = [];
+  /** The question about those files, while it is open, and whether this runtime has asked it: once, whatever the answer. */
+  private askingForImports?: Promise<void>;
+  private askedForImports = false;
+  /** The person said yes while a turn ran: the files are read again when the next turn starts. */
+  private instructionsStale = false;
   /** The copies of the files conversations took that their InstructionsLoaded hooks have not heard of yet, and why each was taken. */
   private instructionLoads: {
     session: string;
@@ -1610,6 +1621,11 @@ export class AgentRuntime {
           throw new Error('session is closing');
         if (this.userShells.busy) throw new Error('a user command is running');
         if (this.activeCompaction) throw new Error('a compaction is running');
+        // What the person agreed to while the last turn ran counts from this one on
+        if (this.instructionsStale) {
+          this.instructionsStale = false;
+          this.instructions = undefined;
+        }
         await this.initialize(signal);
         await this.waitForExtensionChanges(signal);
         // An MCP server's list of tools that outlived its ttlMs is listed again, so the turn offers what it lists now
@@ -3127,8 +3143,15 @@ export class AgentRuntime {
         excluded: instructionExcluder(
           this.options.settings.instructionExcludes,
         ),
+        externalImports:
+          externalImportsChoice(
+            this.options.settings,
+            this.options.workspace,
+          ) === true,
+        credential: (path) => this.sandbox.isCredentialPath(path),
       },
     );
+    this.heldImports = files.held;
     // Said something: the model has answered in it, or a turn of it is running. A note of
     // Circle's own in a conversation nobody has asked in yet (the mode it starts in, a hook's
     // words, a command the person ran) sends nothing to an endpoint. By the conversation's own
@@ -3174,16 +3197,19 @@ export class AgentRuntime {
       for (const load of loads)
         for (const file of load.files) {
           if (/(^|[\\/])memory\.md$/i.test(file.path)) continue;
+          // A file another one imports is there for that, whatever the copy was taken for
+          const reason = file.parent ? 'include' : load.reason;
           await runner
             .run({
               event: 'InstructionsLoaded',
               sessionId: session,
               cwd: this.options.workspace,
-              matchValue: load.reason,
+              matchValue: reason,
               fields: {
                 file_path: file.path,
                 memory_type: type[file.scope],
-                load_reason: load.reason,
+                load_reason: reason,
+                ...(file.parent ? { parent_file_path: file.parent } : {}),
               },
               secrets,
             })
@@ -3613,6 +3639,90 @@ export class AgentRuntime {
     }
     await this.integrationsReady;
     await this.prepareSessionMemory(active);
+    this.askForExternalImports();
+  }
+  /**
+   * Asks, in the question panel, whether this project's instruction files may import the files
+   * outside the project folder that they name. Asked once in a runtime, of a person who is there
+   * to answer; the answer is kept in settings.json for this project, and closing the panel decides
+   * nothing. Those files are other people's words in a project somebody else can write to.
+   */
+  private askForExternalImports(): void {
+    if (
+      this.askedForImports ||
+      this.askingForImports ||
+      !this.heldImports.length ||
+      !this.options.question ||
+      this.options.headless ||
+      this.options.localContext === false ||
+      externalImportsChoice(this.options.settings, this.options.workspace) !==
+        undefined
+    )
+      return;
+    this.askedForImports = true;
+    const held = [...this.heldImports];
+    const signal = this.integrationLifetime.signal;
+    const READ = 'read them';
+    const asked = (async () => {
+      const reply = await this.options.question!(
+        {
+          questions: [
+            {
+              question: `This project's instruction files import files from outside the project folder:\n${held.map((path) => '  ' + shownPath(path)).join('\n')}\nWhat they say would be read into every session here, as the project's own instruction files are. Read them?`,
+              header: 'imports',
+              options: [
+                {
+                  label: READ,
+                  description:
+                    "read these files with the project's instruction files",
+                },
+                {
+                  label: 'leave them out',
+                  description:
+                    'do not read them, and do not ask again for this project',
+                },
+              ],
+              multiple: false,
+              custom: false,
+            },
+          ],
+        },
+        signal,
+      );
+      let answers: unknown;
+      try {
+        answers = JSON.parse(reply);
+      } catch {
+        return;
+      }
+      const values = Array.isArray(answers)
+        ? answers
+        : isRecord(answers) && Array.isArray(answers.answers)
+          ? answers.answers
+          : undefined;
+      // Closed, or left without an answer: nothing is decided, and another session asks again
+      const first = [values?.[0]].flat()[0];
+      if (typeof first !== 'string' || !first) return;
+      const allowed = first === READ;
+      saveSettingsChange(this.options.home, (settings) =>
+        recordExternalImports(settings, this.options.workspace, allowed),
+      );
+      if (signal.aborted || this.closing) return;
+      recordExternalImports(
+        this.options.settings,
+        this.options.workspace,
+        allowed,
+      );
+      if (!allowed) return;
+      // Read now, or when the turn that is running has ended: never in the middle of one
+      if (this.busy) this.instructionsStale = true;
+      else this.reloadInstructions();
+    })()
+      .catch(() => {})
+      .finally(() => {
+        if (this.askingForImports === asked) this.askingForImports = undefined;
+      });
+    this.askingForImports = asked;
   }
   private async prepareSessionMemory(signal: AbortSignal): Promise<void> {
     if (

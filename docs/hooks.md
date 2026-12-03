@@ -102,7 +102,7 @@ What the matcher is tested against depends on the event:
 | `PreCompact`, `PostCompact` | `manual` or `auto` |
 | `Notification` | `permission_prompt` or `idle_prompt` |
 | `Elicitation`, `ElicitationResult` | the MCP server's name |
-| `InstructionsLoaded` | `session_start` or `compact` |
+| `InstructionsLoaded` | `session_start`, `compact` or `include` |
 | `UserPromptSubmit`, `Stop` | Nothing: every group runs |
 
 `if` holds one rule, a tool's name with what its call must match in parentheses. It is read on the four tool events only; a hook with `if` on another event never runs.
@@ -132,7 +132,7 @@ The same handler in more than one settings file runs once for an occurrence. A p
 | `Notification` | When an approval card has waited about 6 seconds, or a turn ended about a minute ago with no message since | Nothing: for side effects |
 | `Elicitation` | When an MCP server asks you something in the middle of a call, before you are asked | `hookSpecificOutput.action`: `accept` with the values in `content`, `decline` or `cancel` answers the server in your place, and you are not asked; exit 2 or `decision: "block"` declines. Nothing leaves it to you |
 | `ElicitationResult` | After you answered such a question, before the server gets the answer; not when an `Elicitation` hook answered | The same `action` and `content` replace your answer (`content` replaces all of it); exit 2 or `decision: "block"` declines. Nothing lets your answer through |
-| `InstructionsLoaded` | Once for each instruction file a conversation reads: with its first message (`session_start`), and when a summary has taken the place of the earlier messages and it reads them again (`compact`). A reload you ask for with `/reload` or `/memory refresh`, another model, and coming back to a conversation that is still open count as `session_start` too. The files of one reading are told one after another. Not for `MEMORY.md`, which is memory | Nothing: for side effects, such as a record of what a session read. Nothing waits for it, and it cannot keep a file out |
+| `InstructionsLoaded` | Once for each instruction file a conversation reads: with its first message (`session_start`), and when a summary has taken the place of the earlier messages and it reads them again (`compact`). A reload you ask for with `/reload` or `/memory refresh`, another model, and coming back to a conversation that is still open count as `session_start` too. The files of one reading are told one after another. A file another one imports with `@path` is told as `include`, whatever the reading was for. Not for `MEMORY.md`, which is memory | Nothing: for side effects, such as a record of what a session read. Nothing waits for it, and it cannot keep a file out |
 
 A subagent runs the tool events of its own calls, at every depth: a subagent's own subagents too. `SessionStart`, `UserPromptSubmit` and `Stop` are the conversation's; `SubagentStart` and `SubagentStop` are the conversation's hooks about a subagent. A subagent definition's own hooks run beside them for that subagent alone, and its `Stop` hooks run as `SubagentStop` ([Subagents](agents.md#its-own-hooks)).
 
@@ -177,7 +177,7 @@ The fields of each event:
 | `Notification` | `notification_type`, `title`, `message` |
 | `Elicitation` | `mcp_server_name`, `message`, `mode` (`form` or `url`), and `requested_schema` for a form, `url` for a page, `elicitation_id` when the server gives one |
 | `ElicitationResult` | `mcp_server_name`, `action`, `mode`, and `content` when you accepted a form, `elicitation_id` when the server gives one |
-| `InstructionsLoaded` | `file_path`, `memory_type` (`User` for your own files, `Project`, or `Local` for a `CLAUDE.local.md`) and `load_reason` |
+| `InstructionsLoaded` | `file_path`, `memory_type` (`User` for your own files, `Project`, or `Local` for a `CLAUDE.local.md`; an imported file has the type of the file that imports it), `load_reason`, and for an imported file `parent_file_path`, the file that names it |
 
 A hook of a skill or a pack also gets `skill_dir`, and a `PostToolUse` hook with `screenshot` gets `files` (see below).
 

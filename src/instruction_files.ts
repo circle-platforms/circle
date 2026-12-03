@@ -8,6 +8,7 @@ import {
   workspaceSourcePaths,
   type CappedText,
 } from './memory_sources.js';
+import { readImports, type ImportRules } from './instruction_imports.js';
 import { canonicalPath, expandUser } from './paths.js';
 import { globRegExp, normalizeGlobPath } from './path_glob.js';
 
@@ -30,6 +31,11 @@ export interface InstructionSnapshot {
   memory: string;
   /** Every file that went into the three, in the order the prompt has them. */
   loaded: LoadedInstruction[];
+  /**
+   * The files a project's instruction files import from outside the workspace that were not
+   * read, because the person has not said that this project may: what there is to ask about.
+   */
+  held: string[];
 }
 
 /** One file the prompt has: where it is, whose it is, and how much of it went in. */
@@ -41,6 +47,8 @@ export interface LoadedInstruction {
   bytes: number;
   /** Cut at the cap: the model has its first part only. */
   truncated: boolean;
+  /** The instruction file that imports it, when it is in the prompt for that. */
+  parent?: string;
 }
 
 /** More than this in instruction and memory files together is worth telling the person: every request carries them. */
@@ -201,14 +209,24 @@ export function contextFilePaths(
   return paths;
 }
 
+/** A project's instruction file, and after it the files it imports, each with the file that names it. */
+type ReadFile = [path: string, file: CappedText, parent?: string];
+
 function readContextFiles(
   workspace: string,
   walk: InstructionWalk,
-): [path: string, file: CappedText][] {
-  const files: [string, CappedText][] = [];
+  imports?: (
+    path: string,
+    text: string,
+  ) => { path: string; file: CappedText; parent: string }[],
+): ReadFile[] {
+  const files: ReadFile[] = [];
   for (const path of contextFilePaths(workspace, walk))
     try {
-      files.push([path, readCapped(path)]);
+      const file = readCapped(path);
+      files.push([path, file]);
+      for (const imported of imports?.(path, file.text) ?? [])
+        files.push([imported.path, imported.file, imported.parent]);
     } catch {
       /* Gone since it was found: no instruction file here. */
     }
@@ -232,6 +250,13 @@ export interface InstructionOptions {
   ceiling?: string;
   /** See InstructionWalk: your own files and the workspace's memory are left out by it too. */
   excluded?: (path: string) => boolean;
+  /**
+   * Whether the project's files may import from outside the workspace: what the person said for
+   * this project. Without a yes such an import is not read, and is named in `held`.
+   */
+  externalImports?: boolean;
+  /** Whether a path is a credential file by its name, as the sandbox says: no import reads one. */
+  credential?: (path: string) => boolean;
 }
 
 /** Reads the files from disk: what a conversation keeps until it reads them again. */
@@ -256,33 +281,62 @@ export function readInstructions(
       }
     : undefined;
   const loaded: LoadedInstruction[] = [];
+  // Whose a file is. One that another imports is whose the importing file is.
+  const scopes = new Map<string, LoadedInstruction['scope']>();
   const note =
     (scope: (path: string) => LoadedInstruction['scope']) =>
-    (path: string, file: CappedText) =>
+    (path: string, file: CappedText, parent?: string) => {
+      const whose = (parent && scopes.get(parent)) || scope(path);
+      scopes.set(path, whose);
       loaded.push({
         path,
-        scope: scope(path),
+        scope: whose,
         bytes: file.bytes,
         truncated: file.truncated,
+        ...(parent ? { parent } : {}),
       });
+    };
+  const held: string[] = [];
+  const rules: ImportRules = {
+    workspace,
+    ...(userHome ? { userHome } : {}),
+    seen,
+    ...(options.excluded ? { excluded: options.excluded } : {}),
+    ...(options.credential ? { credential: options.credential } : {}),
+    external: options.externalImports === true,
+    held: (path) => {
+      if (!held.includes(path)) held.push(path);
+    },
+  };
+  // What a file of your own imports is yours, wherever it is; what a project's file imports
+  // from outside the workspace waits for your word
+  const imports = (own: boolean) =>
+    noContextFiles
+      ? undefined
+      : (path: string, text: string) => readImports(path, text, own, rules);
   const personal = formatMemoryFiles(
     personalSourcePaths(home, userHome, undefined, excluded),
     seen,
     noContextFiles,
     note(() => 'user'),
+    imports(true),
   );
   const found = noContextFiles
     ? []
-    : readContextFiles(workspace, {
-        ceiling: options.ancestors === false ? workspace : options.ceiling,
-        seen,
-        ...(options.excluded ? { excluded: options.excluded } : {}),
-      });
+    : readContextFiles(
+        workspace,
+        {
+          ceiling: options.ancestors === false ? workspace : options.ceiling,
+          seen,
+          ...(options.excluded ? { excluded: options.excluded } : {}),
+        },
+        imports(false),
+      );
   // The one file of a folder that stays on this machine, by its name
   const project = note((path) =>
     /(^|[\\/])claude\.local\.md$/i.test(path) ? 'local' : 'project',
   );
-  for (const [path, file] of found) project(path, file);
+  for (const [path, file, parent] of found) project(path, file, parent);
   return {
     personal,
     files: found.map(([path, file]) => [path, file.text]),
@@ -291,7 +345,9 @@ export function readInstructions(
       seen,
       noContextFiles,
       note(() => 'project'),
+      imports(false),
     ),
     loaded,
+    held,
   };
 }

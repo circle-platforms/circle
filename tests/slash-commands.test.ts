@@ -2401,7 +2401,8 @@ test('/memory lists the instruction files the session read, with whose each is a
   mkdirSync(join(userHome, '.claude'));
   writeFileSync(join(userHome, '.claude', 'CLAUDE.md'), 'my own rules');
   writeFileSync(join(workspace, 'AGENTS.md'), 'project rules');
-  writeFileSync(join(workspace, 'CLAUDE.local.md'), 'here only');
+  writeFileSync(join(workspace, 'CLAUDE.local.md'), 'here only @notes.md');
+  writeFileSync(join(workspace, 'notes.md'), 'imported notes');
   writeFileSync(join(workspace, 'CLAUDE.md'), 'x'.repeat(30_000));
   const { app, ui } = await session(t, [], {
     home,
@@ -2423,7 +2424,15 @@ test('/memory lists the instruction files the session read, with whose each is a
   };
   assert.match(row(join('.claude', 'CLAUDE.md')), /\. yours · .* · 12 bytes$/);
   assert.match(row('AGENTS.md'), /\. project · .* · 13 bytes$/);
-  assert.match(row('CLAUDE.local.md'), /\. this machine · .* · 9 bytes$/);
+  assert.match(
+    rows.find((line) => /CLAUDE\.local\.md · \d+ bytes$/.test(line))!,
+    /\. this machine · .* · 19 bytes$/,
+  );
+  // A file another one imports is listed after it, with whose it is and the file that names it
+  assert.match(
+    row('notes.md'),
+    /\. this machine · .*notes\.md · 14 bytes · imported by .*CLAUDE\.local\.md$/,
+  );
   // The one file that was cut, found by its mark and not by a name another row could share
   const cut = rows.filter((line) => line.endsWith(' · read to 24,000'));
   assert.equal(cut.length, 1, list);

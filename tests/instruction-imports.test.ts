@@ -1,0 +1,335 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import {
+  instructionExcluder,
+  readInstructions,
+} from '../src/instruction_files.js';
+import {
+  credentialFileName,
+  importPaths,
+  networkImport,
+} from '../src/instruction_imports.js';
+import { buildSystemPrompt } from '../src/system_prompt.js';
+import { defaultRunOptions } from '../src/run_options.js';
+import { AgentRuntime } from '../src/runtime.js';
+import { ScriptedModel } from '../src/testing.js';
+import {
+  defaultSettings,
+  loadSettings,
+  saveSettings,
+  trustFolder,
+} from '../src/settings.js';
+import { externalImportsChoice } from '../src/project_choices.js';
+import { cleanup, scratch } from './helpers.js';
+
+function write(path: string, text: string | Buffer): void {
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, text);
+}
+
+/** A workspace in a folder of the test's own, with a data folder and a home beside it. */
+function tree(t: test.TestContext) {
+  const base = scratch(t),
+    workspace = join(base, 'work'),
+    home = join(base, 'data'),
+    user = join(base, 'user');
+  for (const folder of [workspace, home, user]) mkdirSync(folder);
+  const read = (
+    options: Parameters<typeof readInstructions>[4] = {},
+    noContextFiles = false,
+  ) =>
+    readInstructions(workspace, home, noContextFiles, user, {
+      ceiling: base,
+      ...options,
+    });
+  /** What is in the prompt, each file by its path under the test's folder. */
+  const files = (options: Parameters<typeof readInstructions>[4] = {}) =>
+    read(options).loaded.map((file) => file.path.slice(base.length + 1));
+  return { base, workspace, home, user, read, files };
+}
+
+test('an import is @path where it begins a word, outside code, and a space in it is written with a backslash', () => {
+  assert.deepEqual(
+    importPaths(
+      [
+        'See @README for the overview and @package.json for the commands.',
+        '- git workflow @docs/git-instructions.md',
+        '@~/.notes/mine.md',
+        '- API conventions @Design\\ Docs/api-conventions.md',
+      ].join('\n'),
+    ),
+    [
+      'README',
+      'package.json',
+      'docs/git-instructions.md',
+      '~/.notes/mine.md',
+      'Design Docs/api-conventions.md',
+    ],
+  );
+  // Not an import: inside a word, in quotes, in a code span, in a fenced block
+  assert.deepEqual(
+    importPaths(
+      [
+        'mail someone@example.com',
+        'a "@quoted" path and @"another one"',
+        'write `@README` to keep it as text, or ``a `tick` and @inside``',
+        '```',
+        '@in-a-block.md',
+        '```',
+        '~~~text',
+        '@in-another.md',
+        '~~~',
+        '    @indented-is-read.md',
+      ].join('\r\n'),
+    ),
+    ['indented-is-read.md'],
+  );
+  // A path on another machine is never looked at, where the system has such paths
+  assert.equal(networkImport('\\\\host\\share\\rules.md', 'win32'), true);
+  assert.equal(networkImport('//host/share/rules.md', 'win32'), true);
+  assert.equal(networkImport('docs\\rules.md', 'win32'), false);
+  assert.equal(networkImport('C:\\work\\rules.md', 'win32'), false);
+  assert.equal(networkImport('//host/share/rules.md', 'linux'), false);
+  assert.equal(credentialFileName('C:\\work\\.ENV', 'win32'), true);
+  assert.equal(credentialFileName('/work/.env', 'linux'), true);
+  assert.equal(credentialFileName('/work/env.md', 'linux'), false);
+});
+
+test('a file an instruction file imports is read with it, from the folder of the file that names it, four times over at most', (t) => {
+  const { workspace, files, read } = tree(t);
+  write(
+    join(workspace, 'CLAUDE.md'),
+    'RULES\nSee @docs/style.md, and @AGENTS.md too.\n@missing.md @docs @docs/pic.bin @.env @docs/keys.md @docs/mine.txt\n',
+  );
+  write(join(workspace, 'AGENTS.md'), 'SHARED RULES');
+  write(join(workspace, 'docs', 'style.md'), 'STYLE\n@more/one.md\n');
+  // From the folder of the file that names it, not from the workspace
+  write(join(workspace, 'docs', 'more', 'one.md'), 'ONE @two.md');
+  write(join(workspace, 'docs', 'more', 'two.md'), 'TWO @three.md');
+  write(join(workspace, 'docs', 'more', 'three.md'), 'THREE @four.md');
+  write(join(workspace, 'docs', 'more', 'four.md'), 'FOUR @../style.md');
+  // Not text, and a credential file: neither goes into a prompt because a file names it
+  write(join(workspace, 'docs', 'pic.bin'), Buffer.from([1, 0, 2, 0]));
+  write(join(workspace, '.env'), 'KEY=secret-value');
+  // A credential file is one under whatever name a link gives it
+  try {
+    symlinkSync(join(workspace, '.env'), join(workspace, 'docs', 'keys.md'));
+  } catch {
+    /* No links for this account, as on Windows without the right to make them. */
+  }
+  // And a name the person added to the list is one too, where the runtime's check is given
+  write(join(workspace, 'docs', 'mine.txt'), 'MY OWN SECRET');
+  assert.deepEqual(
+    files({
+      credential: (path) =>
+        credentialFileName(path) || path.endsWith('mine.txt'),
+    }),
+    [
+      join('work', 'AGENTS.md'),
+      join('work', 'CLAUDE.md'),
+      join('work', 'docs', 'style.md'),
+      join('work', 'docs', 'more', 'one.md'),
+      join('work', 'docs', 'more', 'two.md'),
+      join('work', 'docs', 'more', 'three.md'),
+    ],
+  );
+  write(join(workspace, 'docs', 'mine.txt'), Buffer.from([0]));
+  assert.deepEqual(files(), [
+    join('work', 'AGENTS.md'),
+    join('work', 'CLAUDE.md'),
+    // After the file that imports it, and what it imports after it. The shared file is in the
+    // prompt already, and is not put in a second time. A sentence's comma is not the path's.
+    join('work', 'docs', 'style.md'),
+    join('work', 'docs', 'more', 'one.md'),
+    join('work', 'docs', 'more', 'two.md'),
+    join('work', 'docs', 'more', 'three.md'),
+    // The fourth from the instruction file is the last: what it imports is not read, and a file
+    // that leads back to one already read ends there
+  ]);
+  const loaded = read().loaded;
+  assert.deepEqual(
+    loaded.map((file) => file.parent?.slice(workspace.length + 1)),
+    [
+      undefined,
+      undefined,
+      'CLAUDE.md',
+      join('docs', 'style.md'),
+      join('docs', 'more', 'one.md'),
+      join('docs', 'more', 'two.md'),
+    ],
+  );
+  assert.ok(loaded.every((file) => file.scope === 'project'));
+  const all = read()
+    .files.map(([, text]) => text)
+    .join('\n');
+  assert.doesNotMatch(all, /secret-value|FOUR/);
+  // In the prompt: one section for each file, the imported after the one that names them
+  const prompt = buildSystemPrompt(
+    workspace,
+    'scripted',
+    'openai',
+    defaultRunOptions(),
+    undefined,
+    { instructions: read() },
+  );
+  const at = (text: string) => {
+    const index = prompt.indexOf(text);
+    assert.ok(index >= 0, text);
+    return index;
+  };
+  assert.ok(at('SHARED RULES') < at('RULES\nSee'));
+  assert.ok(at('RULES\nSee') < at('STYLE'));
+  assert.ok(at('STYLE') < at('THREE'));
+  assert.equal(prompt.split('SHARED RULES').length - 1, 1);
+  assert.match(
+    prompt,
+    new RegExp(`<project_instructions path="[^"]*${'style.md'}">\\nSTYLE`),
+  );
+});
+
+test("a project's file imports from outside the workspace only when the person said it may; a file of your own imports from anywhere", (t) => {
+  const { base, workspace, user, read, files } = tree(t);
+  write(join(user, 'team.md'), 'TEAM NOTES');
+  write(join(base, 'beside.md'), 'BESIDE THE WORKSPACE');
+  write(
+    join(workspace, 'CLAUDE.md'),
+    `PROJECT\n- @~/team.md\n- @../beside.md\n- @inside.md\n`,
+  );
+  write(join(workspace, 'inside.md'), 'INSIDE');
+  // Your own file, which nobody else wrote: it imports without a question
+  write(join(user, '.claude', 'CLAUDE.md'), 'MINE @~/mine-too.md');
+  write(join(user, 'mine-too.md'), 'MINE TOO');
+  assert.deepEqual(files(), [
+    join('user', '.claude', 'CLAUDE.md'),
+    join('user', 'mine-too.md'),
+    join('work', 'CLAUDE.md'),
+    join('work', 'inside.md'),
+  ]);
+  // What was not read is named, to be asked about
+  assert.deepEqual(read().held, [
+    join(user, 'team.md'),
+    join(workspace, '..', 'beside.md'),
+  ]);
+  assert.deepEqual(read({ externalImports: false }).held.length, 2);
+  // With the person's yes for this project they are read, and nothing is left to ask
+  assert.deepEqual(files({ externalImports: true }), [
+    join('user', '.claude', 'CLAUDE.md'),
+    join('user', 'mine-too.md'),
+    join('work', 'CLAUDE.md'),
+    join('user', 'team.md'),
+    join('beside.md'),
+    join('work', 'inside.md'),
+  ]);
+  assert.deepEqual(read({ externalImports: true }).held, []);
+  assert.equal(
+    read({ externalImports: true }).loaded.find((file) =>
+      file.path.endsWith('mine-too.md'),
+    )!.scope,
+    'user',
+  );
+  // A file the settings leave out is not read because another names it, and with instruction
+  // files left out of a run nothing is imported
+  assert.ok(
+    !files({
+      excluded: instructionExcluder(['**/inside.md']),
+    }).includes(join('work', 'inside.md')),
+  );
+  assert.deepEqual(read({}, true).loaded, []);
+});
+
+test('the person is asked once whether a project may import from outside it, and the answer is kept for the project', async (t) => {
+  const { workspace, home, user } = tree(t);
+  write(join(user, 'team.md'), 'TEAM NOTES');
+  write(join(workspace, 'CLAUDE.md'), 'PROJECT\n- @~/team.md\n');
+  saveSettings(trustFolder(defaultSettings(), workspace), home);
+  const open = (
+    answer: string | undefined,
+    options: Partial<ConstructorParameters<typeof AgentRuntime>[0]> = {},
+  ) => {
+    const asked: string[] = [];
+    const model = new ScriptedModel([
+      { message: { id: 'one', role: 'assistant', content: 'ok' } },
+      { message: { id: 'two', role: 'assistant', content: 'ok' } },
+    ]);
+    const runtime = new AgentRuntime({
+      workspace,
+      home,
+      userHome: user,
+      settings: loadSettings(home),
+      model,
+      question: async (args) => {
+        asked.push(JSON.stringify(args));
+        return answer === undefined ? '' : JSON.stringify([[answer]]);
+      },
+      ...options,
+    });
+    cleanup(t, () => runtime.close());
+    return { asked, model, runtime };
+  };
+  const choice = () => externalImportsChoice(loadSettings(home), workspace);
+  // Nobody there to answer: nothing is asked, and nothing from outside is read
+  const unattended = open('read them', { headless: true });
+  await unattended.runtime.harness.run('hello');
+  assert.deepEqual(unattended.asked, []);
+  assert.doesNotMatch(unattended.model.requests[0]!.system, /TEAM NOTES/);
+  assert.equal(choice(), undefined);
+  // The panel closed without an answer: nothing is decided
+  const closed = open(undefined);
+  await closed.runtime.harness.run('hello');
+  assert.equal(closed.asked.length, 1);
+  assert.equal(choice(), undefined);
+  // Yes: kept for the project, and from the next turn on the file is read
+  const agreed = open('read them');
+  await agreed.runtime.harness.run('hello');
+  assert.equal(agreed.asked.length, 1);
+  // The files are named as the person reads them, each on a line of its own
+  assert.match(agreed.asked[0]!, /team\.md/);
+  assert.equal(choice(), true);
+  await agreed.runtime.harness.run('again');
+  assert.equal(agreed.asked.length, 1);
+  assert.match(agreed.model.requests[1]!.system, /TEAM NOTES/);
+  // Another session of the project reads it without asking
+  const later = open('leave them out');
+  await later.runtime.harness.run('hello');
+  assert.deepEqual(later.asked, []);
+  assert.match(later.model.requests[0]!.system, /TEAM NOTES/);
+});
+
+test('a no for imports from outside the project is kept too, and is not asked about again', async (t) => {
+  const { workspace, home, user } = tree(t);
+  write(join(user, 'team.md'), 'TEAM NOTES');
+  write(join(workspace, 'CLAUDE.md'), 'PROJECT\n- @~/team.md\n');
+  saveSettings(trustFolder(defaultSettings(), workspace), home);
+  const asked: string[] = [];
+  const open = () => {
+    const model = new ScriptedModel([
+      { message: { id: 'one', role: 'assistant', content: 'ok' } },
+      { message: { id: 'two', role: 'assistant', content: 'ok' } },
+    ]);
+    const runtime = new AgentRuntime({
+      workspace,
+      home,
+      userHome: user,
+      settings: loadSettings(home),
+      model,
+      question: async (args) => {
+        asked.push(JSON.stringify(args));
+        return JSON.stringify([['leave them out']]);
+      },
+    });
+    cleanup(t, () => runtime.close());
+    return { model, runtime };
+  };
+  const first = open();
+  await first.runtime.harness.run('hello');
+  await first.runtime.harness.run('again');
+  assert.equal(asked.length, 1);
+  assert.equal(externalImportsChoice(loadSettings(home), workspace), false);
+  assert.doesNotMatch(first.model.requests[1]!.system, /TEAM NOTES/);
+  const second = open();
+  await second.runtime.harness.run('hello');
+  assert.equal(asked.length, 1);
+  assert.doesNotMatch(second.model.requests[0]!.system, /TEAM NOTES/);
+});

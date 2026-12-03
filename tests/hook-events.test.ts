@@ -485,6 +485,33 @@ test('a conversation opened again is heard of, and so is the summary that follow
   assert.deepEqual(reasons(), ['session_start', 'session_start', 'compact']);
 });
 
+test('InstructionsLoaded hooks hear of a file another one imports, with the file that names it', async (t) => {
+  const { root, workspace, runtime, seen } = setup(
+    t,
+    { InstructionsLoaded: 'include' },
+    'return undefined;',
+    [reply('hello back')],
+  );
+  writeFileSync(join(workspace, 'CLAUDE.md'), 'rules, and @style.md');
+  writeFileSync(join(workspace, 'style.md'), 'the style');
+  await runtime.harness.run('hello');
+  await until(() => seen().length >= 1);
+  assert.deepEqual(
+    seen().map((input) => [
+      input.load_reason,
+      String(input.file_path).slice(root.length + 1),
+      String(input.parent_file_path).slice(root.length + 1),
+    ]),
+    [
+      [
+        'include',
+        join('workspace', 'style.md'),
+        join('workspace', 'CLAUDE.md'),
+      ],
+    ],
+  );
+});
+
 test('an InstructionsLoaded matcher names the reason a file was loaded for', async (t) => {
   const { workspace, runtime, seen } = setup(
     t,

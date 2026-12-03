@@ -54,6 +54,23 @@ All of them go in, one after another; none replaces another. To leave one out, n
 
 A comment that begins a line (`<!-- … -->`, on one line or over several) is left out before the file goes in, and does not count toward the 24,000 bytes: it is the place for notes to the people who keep the file. A comment in the middle of a line stays, and so does everything inside a fenced code block. `read_file` shows the file as it is.
 
+### Importing other files
+
+An instruction file can bring in other files with `@path`. `See @docs/conventions.md` reads that file with the one that names it and puts it into the prompt after it, as a file of its own:
+
+```markdown
+# Rules
+
+- git workflow @docs/git-instructions.md
+- what I keep for myself @~/notes/this-project.md
+```
+
+A relative path is from the folder of the file that writes it, `@~/…` is from your home, and an absolute path is taken as it is. A path ends at the first space; a space that belongs to it is written with a backslash before it (`@Design\ Docs/api.md`). An imported file can import others, four times over at most.
+
+What is no import: `@` inside a word (an address), a path in quotes, anything in a code span or a fenced code block (write `` `@README` `` to keep it as text), a folder, a file that is not text, and a [credential file](security.md#credential-files) whatever names it. A file that is already in the prompt is not put in a second time, so `@AGENTS.md` in a `CLAUDE.md` beside it adds nothing. Each imported file has 24,000 bytes of its own, `instructionExcludes` leaves one out, and `MEMORY.md` imports nothing.
+
+A project's file that imports from outside the project folder is asked about once. Circle lists the files and reads them only when you agree; the answer is kept for the project in your settings (`externalInstructionImports` under the folder in `projects`), and a no is not asked about again. Without an answer they are not read, and print, line and RPC mode do not ask. Your own instruction files, in the data folder and under your home, import from anywhere without a question: nobody else wrote them.
+
 A conversation reads the files with its first message, or when you open an earlier conversation, and goes by them as it read them. Changing one in the middle of a conversation, whether you do it or the model does, does not change the prompt of that conversation: the start of every request stays the same, which is what an endpoint keeps in its cache. Circle reads the files again when you start a new session, open another one (also when you come back to one that is still open, unless a turn of it is running) or switch models, when a summary takes the place of the earlier messages (see [Compaction](sessions.md#compaction)), and when you ask for it with `/reload` or `/memory refresh`. The prompt tells the model that any of those files that exist are already included, and not to call `read_file` to look for one that is not.
 
 To have Circle write a starting `AGENTS.md` for a project, run `/init`. It reads the repository and drafts one. Add a focus after it, for example `/init testing conventions`.

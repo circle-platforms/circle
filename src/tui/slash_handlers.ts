@@ -3128,7 +3128,8 @@ function instructionList(host: CommandHost): string[] {
   files.forEach((file, index) =>
     lines.push(
       `  ${index + 1}. ${INSTRUCTION_SCOPE[file.scope]} · ${shownPath(file.path)} · ${count(file.bytes)} bytes` +
-        (file.truncated ? ` · read to ${count(CONTEXT_FILE_CAP)}` : ''),
+        (file.truncated ? ` · read to ${count(CONTEXT_FILE_CAP)}` : '') +
+        (file.parent ? ` · imported by ${shownPath(file.parent)}` : ''),
     ),
   );
   lines.push(

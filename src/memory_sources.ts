@@ -204,27 +204,45 @@ const INSTRUCTION_NAMES = [
   'claude.md',
   'claude.local.md',
 ];
+/** Whether a file is an instruction file by its name, where MEMORY.md is memory. */
+export function instructionName(path: string): boolean {
+  return INSTRUCTION_NAMES.includes(
+    path.replaceAll('\\', '/').split('/').at(-1)!.toLowerCase(),
+  );
+}
 /**
  * One memory section of the prompt with these files. A file the prompt already has is left out:
- * `included` holds the files it has, and takes these. `read` is told of each file that went in.
+ * `included` holds the files it has, and takes these. `read` is told of each file that went in,
+ * with the file that imports it when it is there for that. `imports` gives the files an
+ * instruction file brings in, which go in after it; a memory file brings in none.
  */
 export function formatMemoryFiles(
   paths: string[],
   included: Set<string>,
   noContextFiles = false,
-  read?: (path: string, file: CappedText) => void,
+  read?: (path: string, file: CappedText, parent?: string) => void,
+  imports?: (
+    path: string,
+    text: string,
+  ) => { path: string; file: CappedText; parent: string }[],
 ): string {
   const blocks: string[] = [];
   for (const path of paths) {
     const identity = fileIdentity(path);
     if (!identity || included.has(identity)) continue;
-    const name = path.replaceAll('\\', '/').split('/').at(-1)!.toLowerCase();
-    if (noContextFiles && INSTRUCTION_NAMES.includes(name)) continue;
+    if (noContextFiles && instructionName(path)) continue;
     included.add(identity);
     try {
       const file = readCapped(path);
       blocks.push(`<memory_file path="${path}">\n${file.text}\n</memory_file>`);
       read?.(path, file);
+      if (imports && instructionName(path))
+        for (const imported of imports(path, file.text)) {
+          blocks.push(
+            `<memory_file path="${imported.path}">\n${imported.file.text}\n</memory_file>`,
+          );
+          read?.(imported.path, imported.file, imported.parent);
+        }
     } catch {
       /* A removed memory file must not break the request. */
     }
