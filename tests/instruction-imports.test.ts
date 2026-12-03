@@ -369,3 +369,56 @@ test('a no for imports from outside the project is kept too, and is not asked ab
   assert.equal(asked.length, 1);
   assert.doesNotMatch(second.model.requests[0]!.system, /TEAM NOTES/);
 });
+
+test('the question is in the language of the window that shows it, and its answer is read in that language', async (t) => {
+  const { workspace, home, user } = tree(t);
+  write(join(user, 'team.md'), 'TEAM NOTES');
+  write(join(workspace, 'CLAUDE.md'), 'PROJECT\n- @~/team.md\n');
+  saveSettings(trustFolder(defaultSettings(), workspace), home);
+  const before = {
+    CIRCLE_DESKTOP_RUNTIME_HOME: process.env.CIRCLE_DESKTOP_RUNTIME_HOME,
+    LANGUAGE: process.env.LANGUAGE,
+    LC_ALL: process.env.LC_ALL,
+    LANG: process.env.LANG,
+  };
+  t.after(() => {
+    for (const [name, value] of Object.entries(before))
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+  });
+  // As the desktop starts its runtime when its interface is Chinese
+  process.env.CIRCLE_DESKTOP_RUNTIME_HOME = home;
+  process.env.LANGUAGE = 'zh_CN';
+  const asked: { question: string; labels: string[] }[] = [];
+  const model = new ScriptedModel([
+    { message: { id: 'one', role: 'assistant', content: 'ok' } },
+    { message: { id: 'two', role: 'assistant', content: 'ok' } },
+  ]);
+  const runtime = new AgentRuntime({
+    workspace,
+    home,
+    userHome: user,
+    settings: loadSettings(home),
+    model,
+    question: async (args) => {
+      const first = (
+        args as {
+          questions: { question: string; options: { label: string }[] }[];
+        }
+      ).questions[0]!;
+      asked.push({
+        question: first.question,
+        labels: first.options.map((option) => option.label),
+      });
+      return JSON.stringify([[first.options[0]!.label]]);
+    },
+  });
+  cleanup(t, () => runtime.close());
+  await runtime.harness.run('hello');
+  assert.equal(asked.length, 1);
+  assert.match(asked[0]!.question, /项目文件夹以外的文件：\n {2}.*team\.md\n/);
+  assert.deepEqual(asked[0]!.labels, ['读入', '不读入']);
+  assert.equal(externalImportsChoice(loadSettings(home), workspace), true);
+  await runtime.harness.run('again');
+  assert.match(model.requests[1]!.system, /TEAM NOTES/);
+});

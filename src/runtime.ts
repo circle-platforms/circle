@@ -3780,24 +3780,31 @@ export class AgentRuntime {
     this.askedForImports = true;
     const held = [...new Set([...this.heldImports, ...this.heldLater])];
     const signal = this.integrationLifetime.signal;
-    const READ = 'read them';
+    // In the window's language where the window shows it; a terminal reads English
+    const chinese = desktopChinese();
+    const READ = chinese ? '读入' : 'read them';
+    const list = held.map((path) => '  ' + shownPath(path)).join('\n');
     const asked = (async () => {
       const reply = await this.options.question!(
         {
           questions: [
             {
-              question: `This project's instruction files import files from outside the project folder:\n${held.map((path) => '  ' + shownPath(path)).join('\n')}\nWhat they say would be read into every session here, as the project's own instruction files are. Read them?`,
-              header: 'imports',
+              question: chinese
+                ? `这个项目的指令文件引用了、或它的规则文件夹链接到了项目文件夹以外的文件：\n${list}\n同意后，这些文件会和项目自己的指令文件一样，读入这里的每个会话。要读入吗？`
+                : `This project's instruction files import, or its rules folder links to, files outside the project folder:\n${list}\nWhat they say would be read into every session here, as the project's own instruction files are. Read them?`,
+              header: chinese ? '外部引用' : 'imports',
               options: [
                 {
                   label: READ,
-                  description:
-                    "read these files with the project's instruction files",
+                  description: chinese
+                    ? '把这些文件和项目的指令文件一起读入'
+                    : "read these files with the project's instruction files",
                 },
                 {
-                  label: 'leave them out',
-                  description:
-                    'do not read them, and do not ask again for this project',
+                  label: chinese ? '不读入' : 'leave them out',
+                  description: chinese
+                    ? '不读入，这个项目以后也不再询问'
+                    : 'do not read them, and do not ask again for this project',
                 },
               ],
               multiple: false,
