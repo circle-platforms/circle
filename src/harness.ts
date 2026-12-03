@@ -1557,8 +1557,20 @@ export class Harness {
           // are in.
           for (let index = 0; index < calls.length;) {
             let end = index + 1;
-            if (this.parallel(calls[index]!))
-              while (end < calls.length && this.parallel(calls[end]!)) end++;
+            if (this.parallel(calls[index]!)) {
+              // One card at a time, and no call beside a question before it whose answer is
+              // kept under a name: the call may write that name
+              let question = this.asks(calls[index]!);
+              while (
+                end < calls.length &&
+                this.parallel(calls[end]!) &&
+                !question?.keeps &&
+                !(question && this.asks(calls[end]!))
+              ) {
+                question ??= this.asks(calls[end]!);
+                end++;
+              }
+            }
             const batch = calls.slice(index, end);
             const results: (Message | undefined)[] = [];
             let stored = 0;
@@ -2086,6 +2098,26 @@ export class Harness {
       );
     } catch {
       return false;
+    }
+  }
+  /** A question call, and whether it keeps an answer under a name (`key`), as a variable or a secret, for later calls to write. */
+  private asks(call: ToolCall): { keeps: boolean } | undefined {
+    try {
+      const prepared = prepareToolCall(call, this.offered());
+      if (prepared.tool.name !== 'question') return undefined;
+      const asked = prepared.call.args.questions;
+      return {
+        keeps:
+          Array.isArray(asked) &&
+          asked.some(
+            (one) =>
+              isRecord(one) &&
+              (Boolean(one.secret) ||
+                (typeof one.key === 'string' && one.key.trim() !== '')),
+          ),
+      };
+    } catch {
+      return undefined;
     }
   }
   async runCommandCall(
