@@ -200,7 +200,7 @@ test('the test files a run still has are the ones its runner started, in the ord
       pid: 10,
       ppid: 1,
       command:
-        'node --import file:///x/metrics.mjs /x/node_modules/tsx/dist/cli.mjs --test --test-timeout=240000 tests/*.test.ts',
+        'node /x/node_modules/tsx/dist/cli.mjs --test --test-timeout=240000 tests/*.test.ts',
     },
     {
       pid: 11,
