@@ -56,6 +56,10 @@ A comment that begins a line (`<!-- … -->`, on one line or over several) is le
 
 A conversation reads the files with its first message, or when you open an earlier conversation, and goes by them as it read them. Changing one in the middle of a conversation, whether you do it or the model does, does not change the prompt of that conversation: the start of every request stays the same, which is what an endpoint keeps in its cache. Circle reads the files again when you start a new session, open another one (also when you come back to one that is still open, unless a turn of it is running) or switch models, when a summary takes the place of the earlier messages (see [Compaction](sessions.md#compaction)), and when you ask for it with `/reload` or `/memory refresh`. The prompt tells the model that any of those files that exist are already included, and not to call `read_file` to look for one that is not.
 
+To have Circle write a starting `AGENTS.md` for a project, run `/init`. It reads the repository and drafts one. Add a focus after it, for example `/init testing conventions`.
+
+`circle --no-context-files` (`-nc`) leaves out every `AGENTS.md`, `AGENTS.override.md`, `CLAUDE.md` and `CLAUDE.local.md` for one run, wherever it is. `MEMORY.md` is still read.
+
 ### Importing other files
 
 An instruction file can bring in other files with `@path`. `See @docs/conventions.md` reads that file with the one that names it and puts it into the prompt after it, as a file of its own:
@@ -71,21 +75,19 @@ A relative path is from the folder of the file that writes it, `@~/…` is from 
 
 What is no import: `@` inside a word (an address), a path in quotes, anything in a code span or a fenced code block (write `` `@README` `` to keep it as text), a folder, a file that is not text, and a [credential file](security.md#credential-files) whatever names it. A file that is already in the prompt is not put in a second time, so `@AGENTS.md` in a `CLAUDE.md` beside it adds nothing. Each imported file has 24,000 bytes of its own, `instructionExcludes` leaves one out, and `MEMORY.md` imports nothing.
 
-A project's file that imports from outside the project folder is asked about once. Circle lists the files and reads them only when you agree; the answer is kept for the project in your settings (`externalInstructionImports` under the folder in `projects`), and a no is not asked about again. Without an answer they are not read, and print, line and RPC mode do not ask. Your own instruction files, in the data folder and under your home, import from anywhere without a question: nobody else wrote them.
+A project's file reads from outside the project only when you agree. Outside is a place that is neither in the workspace nor in the folder the file itself is in: a repository's `CLAUDE.md` imports from the repository when a session is opened in one of its packages, and waits for your word where an import leads out of the repository. Circle asks once, with a list of the files; it opens none of them before you answer. The answer is kept for the project in your settings (`externalInstructionImports` under the folder in `projects`), a no is not asked about again, and a yes also holds for what the project's files import later: take it back by setting the key to `false`. Without an answer the files are not read, and print, line and RPC mode do not ask. Your own instruction files, in the data folder and under your home, import from anywhere without a question: nobody else wrote them.
 
-To have Circle write a starting `AGENTS.md` for a project, run `/init`. It reads the repository and drafts one. Add a focus after it, for example `/init testing conventions`.
-
-`circle --no-context-files` (`-nc`) leaves out every `AGENTS.md`, `AGENTS.override.md`, `CLAUDE.md` and `CLAUDE.local.md` for one run, wherever it is. `MEMORY.md` is still read.
+A link is treated as an import is. An instruction file, a rule or a `.claude` folder that is a link is followed, and read without a question while it leads to a place in the project. Where it leads out of the project, the question names the link and where it leads. A link to a credential file is never read, under whatever name. Nothing is followed to another machine, neither a link nor an import: a Windows share (`\\server\share`), a device, or a path under `/net` or `/Network` is not looked at, since looking already reaches out to the machine it names. A person who works on a share is read on that share.
 
 ### Rules
 
-A folder's instructions can be split into rule files: every `.md` file under its `.claude/rules/` folder, however deep, one topic to a file. Circle reads them with the folder's instruction files, after `.claude/AGENTS.md` and before `CLAUDE.local.md`, in the order of their names. Your own rules, in `~/.claude/rules/`, are read after your own instruction files and before anything of a project.
+A folder's instructions can be split into rule files: every `.md` file under its `.claude/rules/` folder, one topic to a file, to twelve folders deep and five hundred files. Circle reads them with the folder's instruction files, after `.claude/AGENTS.md` and before `CLAUDE.local.md`, in the order of their names. Your own rules, in `~/.claude/rules/`, are read after your own instruction files and before anything of a project.
 
 A rule file may begin with YAML frontmatter between `---` lines. Circle reads one field of it, `paths`, and leaves the frontmatter out of the prompt; frontmatter that cannot be read as YAML is left out too, and the rule is read as one without `paths`. A rule without `paths` holds everywhere and is in the prompt from the start of a conversation. A rule with `paths` waits for a file it names: see [Files read while Circle works](#files-read-while-circle-works).
 
 A rule file imports other files with `@path`, is cut at 24,000 bytes and is left out by `instructionExcludes`, as any instruction file is. `/memory` lists the rules a session read, and the list of what a folder brings, shown before you trust it, names every rule file in it.
 
-A link in a rules folder is followed, to a file or to a folder of rules, so that several projects can share one set. When a link leads out of the project folder, the rules it leads to wait for the same answer as [imports from outside the project](#importing-other-files): one question lists both. Rules you keep in `~/.claude/rules/` need no answer. Nothing is followed to another machine, neither a link nor an import: a Windows share (`\\\\server\\share`) or a path under `/net` or `/Network` is not looked at, since looking already reaches out to the machine it names.
+A link in a rules folder is followed, to a file or to a folder of rules, so that several projects can share one set. When a link leads out of the project, the rules it leads to wait for the same answer as [imports from outside the project](#importing-other-files): one question lists both, a folder of rules by its link, and nothing in such a folder is looked at before you agree. After a yes, those of them without `paths` are read; a rule with `paths` that a link leads out of the project to is not read at all. Rules you keep in `~/.claude/rules/` need no answer.
 
 ### Files read while Circle works
 
@@ -106,7 +108,7 @@ Two kinds of instruction files are not in the prompt from the start. The model i
   - every endpoint validates its input
   ```
 
-`paths` is a YAML list, or one line with commas between the patterns. A pattern is written from the folder that holds the rule's `.claude` folder; in a rule of your own, from the workspace:
+`paths` is a YAML list, or one line with commas between the patterns; the first thousand patterns are read, each up to 1,024 characters. A pattern is written from the folder that holds the rule's `.claude` folder; in a rule of your own, from the workspace:
 
 | Pattern                | Matches                                           |
 | ---------------------- | ------------------------------------------------- |
@@ -119,20 +121,20 @@ Two kinds of instruction files are not in the prompt from the start. The model i
 
 `?` is one character and `[abc]` one of those. A `[` that no `]` closes makes the pattern match nothing, while the rule's other patterns still hold; write `\[` for the character itself. Braces give choices: `*.{ts,tsx}` is two patterns. A rule's whole list may come to 1,000 patterns once its braces are written out; a pattern that would take it past that is used as it is written, and its braces then match no file. Quote a pattern that begins with `*` (YAML reads a bare `*` as something else, and frontmatter that cannot be read leaves the rule without `paths`). Names differ by case where the system's files do: not on Windows or macOS. A file reached through a link is matched by the name it was given and by the one the link leads to.
 
-What counts as working on a file: `read_file`, `write_file`, `edit_file` and `apply_patch`, and a command that only shows one file: `cat`, `nl`, `bat`, `batcat`, `head`, `tail`, `sed -n '3,9p'`, `grep`, `egrep`, `fgrep` or `rg` on one file, with no pipe and no redirect (not on Windows, whose shells read a command another way). A search over many files, a folder's listing, and what a script or an MCP tool reads do not count.
+What counts as working on a file: `read_file`, `write_file`, `edit_file` and `apply_patch`, and a command that only shows one file: `cat`, `nl`, `bat`, `batcat`, `head`, `tail`, `sed -n '3,9p'`, `grep`, `egrep`, `fgrep` or `rg` on one file, with no pipe and no redirect (not on Windows, whose shells read a command another way). A search through folders or over several files, a folder's listing, and what a script or an MCP tool reads do not count.
 
-The files go into the conversation in a message of Circle's own after the tool's result, which no transcript shows. The system prompt does not change, so what an endpoint keeps in its cache of the conversation stays good. Each file is given once while that message is in the conversation. After a summary took the place of the earlier messages, or after you went back to an earlier message, a file is given again when the model next works on a file it holds for. A subagent is given them in its own conversation, and what one subagent was given is not in another's or in yours.
+The files go into the conversation in a message of Circle's own after the tool's result, which no transcript shows. The system prompt does not change, so what an endpoint keeps in its cache of the conversation stays good. Each file is given once while that message is in the conversation, as it was when it was given: a change to it does not reach the conversation by itself. A file is given again, when the model next works on a file it holds for, after a summary took the place of the earlier messages, after you went back to an earlier message, and after `/reload` or `/memory refresh`, which read every file again. A subagent is given them in its own conversation, and what one subagent was given is not in another's or in yours. The rules folder of a folder below the workspace is listed once in a conversation, when the model first works there; a rule file added to it later is found when the conversation reads its files again.
 
 Each file is cut at 24,000 bytes, with a line that tells the model to read the rest when the work needs it. One message carries 48,000 bytes of them: what does not fit is named, and the model is told to read it before it changes what it holds for.
 
 Left out:
 
-- a file in a folder named `node_modules` or `.git` brings no instruction files of the folders below the workspace: a package's `AGENTS.md` is not the project's (rules with `paths` still hold for it);
+- a file in a folder named `node_modules`, `site-packages` or `.git` brings no instruction files of the folders below the workspace: a package's `AGENTS.md` is not the project's (rules with `paths` still hold for it). For other folders of other people's code, such as `vendor`, name them in `instructionExcludes`;
 - the instruction files and rules at the top of a checkout kept under `.claude/worktrees/<name>/`, which the workspace has its own of; the folders below that top bring theirs;
 - the file the model is working on itself: reading `src/api/CLAUDE.md` does not give it back as an instruction, and the next other file of that folder does;
 - what `instructionExcludes` names, and everything in a run with `--no-context-files`.
 
-An import from outside the project in one of these files is not read with it. You are asked about it when the next turn starts, by the question [imports from outside the project](#importing-other-files) are asked with.
+An import or a link that leads out of the project from one of these files is not read with it. You are asked about it when the next turn starts, by the question [imports from outside the project](#importing-other-files) are asked with; after a yes the conversation is given its files again as it works, so that what waited comes.
 
 `/memory` lists these files after the ones in the prompt, with the patterns of a rule. A session written with `/export jsonl` leaves their text out, since a `CLAUDE.local.md` and your own rules are among them; where it is imported, the conversation is given the files of that folder again as it works.
 
