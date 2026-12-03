@@ -91,6 +91,11 @@ export interface CircleSettings {
   variables: Record<string, string>;
   /** Whether Circle's commits and pull requests credit Circle, and who authors a commit. */
   attribution: AttributionSettings;
+  /**
+   * Instruction and memory files left out of the prompt: glob patterns matched against a file's
+   * whole path (instruction_files.ts). A project adds its own to yours.
+   */
+  instructionExcludes: string[];
   [key: string]: unknown;
 }
 /** A variable's or a secret's name: capital letters, digits and _, from a letter. */
@@ -130,6 +135,7 @@ export const defaultSettings = (): CircleSettings => ({
   task_folder: '',
   variables: {},
   attribution: defaultAttribution(),
+  instructionExcludes: [],
 });
 export const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -208,6 +214,7 @@ export function loadSettingsFromDict(
   settings.credential_files = strings(raw.credential_files);
   settings.trust_cert_files = strings(raw.trust_cert_files);
   settings.allowed_commands = strings(raw.allowed_commands);
+  settings.instructionExcludes = strings(raw.instructionExcludes);
   settings.default_mode = modeName(raw.default_mode);
   settings.enabled_models = strings(raw.enabled_models);
   settings.models = Object.fromEntries(
@@ -534,6 +541,7 @@ export const PROJECT_KEYS = [
   'credential_files',
   'allowed_commands',
   'attribution',
+  'instructionExcludes',
 ] as const;
 /** Keys a project's settings.json holds that the hooks read, not the settings. */
 const PROJECT_HOOK_KEYS = ['hooks', 'disableAllHooks'];
@@ -583,9 +591,11 @@ export function applyProjectSettings(
   }
   for (const key of PROJECT_KEYS) {
     if (key === 'model' || !(key in raw)) continue;
-    // A project adds to these two lists, never narrows them.
+    // A project adds to these lists, never narrows them.
     const theirs =
-      key === 'credential_files' || key === 'allowed_commands'
+      key === 'credential_files' ||
+      key === 'allowed_commands' ||
+      key === 'instructionExcludes'
         ? [...new Set([...settings[key], ...project[key]])]
         : project[key];
     if (JSON.stringify(theirs) !== JSON.stringify(settings[key])) {

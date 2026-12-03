@@ -85,6 +85,7 @@ import {
   type ContextInstruction,
 } from './system_prompt.js';
 import {
+  instructionExcluder,
   readInstructions,
   type InstructionSnapshot,
 } from './instruction_files.js';
@@ -3086,8 +3087,13 @@ export class AgentRuntime {
       this.options.home,
       this.runOptions.no_context_files,
       this.options.userHome,
-      // A runtime held to its workspace reads no folder above it
-      { ancestors: !this.sandbox.confined },
+      {
+        // A runtime held to its workspace reads no folder above it
+        ancestors: !this.sandbox.confined,
+        excluded: instructionExcluder(
+          this.options.settings.instructionExcludes,
+        ),
+      },
     );
     // By the conversation's own record, not the harness's: a prompt is built for a conversation
     // before the harness that will run it takes the place of the one before

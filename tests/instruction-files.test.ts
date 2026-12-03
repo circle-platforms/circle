@@ -4,6 +4,7 @@ import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join, parse } from 'node:path';
 import {
   discoverContextFiles,
+  instructionExcluder,
   instructionFolders,
   readInstructions,
 } from '../src/instruction_files.js';
@@ -16,7 +17,12 @@ import { buildSystemPrompt } from '../src/system_prompt.js';
 import { defaultRunOptions } from '../src/run_options.js';
 import { AgentRuntime } from '../src/runtime.js';
 import { ScriptedModel } from '../src/testing.js';
-import { defaultSettings, trustFolder } from '../src/settings.js';
+import {
+  defaultSettings,
+  saveSettings,
+  settingsForRun,
+  trustFolder,
+} from '../src/settings.js';
 import type { ProcessConfinement } from '../src/confinement.js';
 import { folderInventory } from '../src/tui/folder_inventory.js';
 import { cleanup, scratch } from './helpers.js';
@@ -277,4 +283,105 @@ test('a comment that begins a line is left out of an instruction file, and one i
   );
   assert.match(prompt, /BUILD WITH make/);
   assert.doesNotMatch(prompt, /note for people|truncated/);
+});
+
+test('instructionExcludes leaves out the files whose whole path matches, your own and the workspace memory as well', async (t) => {
+  const { base, top, repo, workspace, home, user } = tree(t);
+  write(join(user, '.claude', 'CLAUDE.md'), 'HOME-RULES');
+  write(join(workspace, 'MEMORY.md'), '# Memory\n\n- workspace note\n');
+  const read = (patterns: string[]) => {
+    const found = readInstructions(workspace, home, false, user, {
+      ceiling: base,
+      excluded: instructionExcluder(patterns),
+    });
+    return {
+      texts: found.files.map(([, text]) => text),
+      all:
+        found.personal +
+        found.files.map(([, text]) => text).join() +
+        found.memory,
+    };
+  };
+  // A folder above the workspace, by its whole path: the repository's stay
+  assert.deepEqual(read([join(top, 'AGENTS.md')]).texts.slice(0, 2), [
+    'R-OVERRIDE',
+    'R-AGENTS',
+  ]);
+  // One star stays in a name, two cross folders
+  assert.ok(!read(['**/repo/CLAUDE*.md']).all.includes('R-CLAUDE'));
+  assert.ok(!read(['**/repo/CLAUDE*.md']).all.includes('R-LOCAL'));
+  assert.ok(read(['**/repo/CLAUDE*.md']).all.includes('R-DOT-CLAUDE'));
+  assert.ok(read(['**/repo/*.md']).all.includes('P-CLAUDE'));
+  assert.deepEqual(read([join(repo, '**')]).texts, ['TOP']);
+  // A pattern that is no whole path matches nothing
+  assert.ok(read(['CLAUDE.md', 'repo/CLAUDE.md']).all.includes('R-CLAUDE'));
+  // Your own file and the workspace's memory file are files like the others
+  assert.ok(read([]).all.includes('HOME-RULES'));
+  assert.ok(!read([join(user, '.claude', '*')]).all.includes('HOME-RULES'));
+  assert.ok(!read(['**/pkg/MEMORY.md']).all.includes('workspace note'));
+  // A link in the workspace to the repository's file. The file left out by its own path is not
+  // read through the link either; the link left out by its path leaves the file where it is.
+  let linked = true;
+  try {
+    symlinkSync(join(repo, 'AGENTS.md'), join(workspace, 'AGENTS.md'));
+  } catch {
+    linked = false;
+  }
+  if (linked) {
+    assert.ok(!read([join(repo, 'AGENTS.md')]).all.includes('R-AGENTS'));
+    assert.equal(
+      read([join(workspace, 'AGENTS.md')]).texts.filter(
+        (text) => text === 'R-AGENTS',
+      ).length,
+      1,
+    );
+    // A link whose own folder is the one left out goes with it, whatever it leads to
+    assert.ok(
+      !read([join(repo, 'AGENTS.md'), '**/pkg/**']).all.includes('R-AGENTS'),
+    );
+  }
+  // As Windows writes and compares paths
+  const windows = instructionExcluder(['C:\\Work\\**\\CLAUDE.md'], 'win32');
+  assert.ok(windows('c:\\work\\repo\\pkg\\claude.md'));
+  assert.ok(!windows('c:\\other\\CLAUDE.md'));
+  // In a session: your setting and the project's own are both applied, and a reload reads the setting again
+  const settings = trustFolder(defaultSettings(), workspace);
+  settings.instructionExcludes = [join(top, 'AGENTS.md')];
+  saveSettings(settings, home);
+  write(
+    join(workspace, '.circle', 'settings.json'),
+    JSON.stringify({ instructionExcludes: ['**/repo/AGENTS.override.md'] }),
+  );
+  const run = settingsForRun(home, workspace);
+  assert.deepEqual(run.problems, []);
+  assert.deepEqual(run.settings.instructionExcludes, [
+    join(top, 'AGENTS.md'),
+    '**/repo/AGENTS.override.md',
+  ]);
+  const model = new ScriptedModel([
+    { message: { id: 'one', role: 'assistant', content: 'ok' } },
+    { message: { id: 'two', role: 'assistant', content: 'ok' } },
+  ]);
+  const runtime = new AgentRuntime({
+    workspace,
+    home,
+    userHome: user,
+    settings: run.settings,
+    model,
+  });
+  cleanup(t, () => runtime.close());
+  await runtime.harness.run('hello');
+  const first = model.requests[0]!.system;
+  assert.ok(!first.includes('TOP') && !first.includes('R-OVERRIDE'), first);
+  assert.match(first, /R-AGENTS/);
+  write(
+    join(workspace, '.circle', 'settings.json'),
+    JSON.stringify({ instructionExcludes: ['**/repo/*.md'] }),
+  );
+  await runtime.reloadIntegrations();
+  runtime.reloadInstructions();
+  await runtime.harness.run('again');
+  const second = model.requests[1]!.system;
+  assert.ok(!second.includes('R-AGENTS') && !second.includes('R-LOCAL'));
+  assert.match(second, /P-CLAUDE/);
 });

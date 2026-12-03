@@ -6,6 +6,8 @@ import {
   readCappedText,
   workspaceSourcePaths,
 } from './memory_sources.js';
+import { canonicalPath, expandUser } from './paths.js';
+import { globRegExp, normalizeGlobPath } from './path_glob.js';
 
 /** A project instruction file as it goes into the prompt: where it is, and its text up to the cap. */
 export type InstructionFile = [path: string, text: string];
@@ -49,6 +51,35 @@ export interface InstructionWalk {
   ceiling?: string;
   /** The files the prompt already has: none of them is taken again, and the ones found are added. */
   seen?: Set<string>;
+  /** The files the settings leave out. */
+  excluded?: (path: string) => boolean;
+}
+
+/**
+ * Which instruction and memory files the `instructionExcludes` setting leaves out. A pattern is
+ * matched against the whole path of a file: `*` within one name, `**` across folders, `~` for your
+ * home. A file a link leads to is left out when the link's path or its own matches.
+ */
+export function instructionExcluder(
+  patterns: readonly string[],
+  platform: NodeJS.Platform = process.platform,
+): (path: string) => boolean {
+  const globs = patterns
+    .map((pattern) => pattern.trim())
+    .filter(Boolean)
+    .map((pattern) =>
+      globRegExp(normalizeGlobPath(expandUser(pattern), platform)),
+    );
+  if (!globs.length) return () => false;
+  return (path) => {
+    const names = [normalizeGlobPath(path, platform)];
+    try {
+      names.push(normalizeGlobPath(canonicalPath(path), platform));
+    } catch {
+      /* A link to nothing has only its own name. */
+    }
+    return globs.some((glob) => names.some((name) => glob.test(name)));
+  };
 }
 
 /**
@@ -84,7 +115,8 @@ export function contextFilePaths(
       const identity = fileIdentity(path);
       if (!identity || seen.has(identity)) continue;
       seen.add(identity);
-      paths.push(path);
+      // Left out under this name, it is not read under another either
+      if (!walk.excluded?.(path)) paths.push(path);
     }
   return paths;
 }
@@ -108,6 +140,8 @@ export interface InstructionOptions {
   ancestors?: boolean;
   /** See InstructionWalk. */
   ceiling?: string;
+  /** See InstructionWalk: your own files and the workspace's memory are left out by it too. */
+  excluded?: (path: string) => boolean;
 }
 
 /** Reads the files from disk: what a conversation keeps until it reads them again. */
@@ -121,8 +155,15 @@ export function readInstructions(
   // One record of what is in the prompt for the three: a file reached twice, as your own and as
   // a folder's above the workspace, is yours and goes in once
   const seen = new Set<string>();
+  const kept = (paths: string[]): string[] =>
+    paths.filter((path) => {
+      if (!options.excluded?.(path)) return true;
+      const identity = fileIdentity(path);
+      if (identity) seen.add(identity);
+      return false;
+    });
   const personal = formatMemoryFiles(
-    personalSourcePaths(home, userHome),
+    kept(personalSourcePaths(home, userHome)),
     seen,
     noContextFiles,
   );
@@ -131,12 +172,13 @@ export function readInstructions(
     : discoverContextFiles(workspace, {
         ceiling: options.ancestors === false ? workspace : options.ceiling,
         seen,
+        ...(options.excluded ? { excluded: options.excluded } : {}),
       });
   return {
     personal,
     files,
     memory: formatMemoryFiles(
-      workspaceSourcePaths(workspace),
+      kept(workspaceSourcePaths(workspace)),
       seen,
       noContextFiles,
     ),
