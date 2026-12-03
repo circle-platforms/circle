@@ -8,10 +8,11 @@ import {
 } from '../src/instruction_files.js';
 import {
   credentialFileName,
-  importPaths,
-  linkToNetwork,
+  localRealPath,
   networkPath,
-} from '../src/instruction_imports.js';
+  type LinkReader,
+} from '../src/instruction_access.js';
+import { importPaths } from '../src/instruction_imports.js';
 import { buildSystemPrompt } from '../src/system_prompt.js';
 import { defaultRunOptions } from '../src/run_options.js';
 import { AgentRuntime } from '../src/runtime.js';
@@ -135,31 +136,104 @@ test('an import is @path where it begins a word, outside code, and a space in it
   assert.equal(credentialFileName('/work/env.md', 'linux'), false);
 });
 
-test('a link that leads to another machine is not followed, by itself or through another link', (t) => {
-  const base = scratch(t);
-  const plain = join(base, 'plain.md');
-  writeFileSync(plain, 'HERE');
-  const link = (target: string, name: string): string | undefined => {
-    try {
-      symlinkSync(target, join(base, name));
-      return join(base, name);
-    } catch {
-      return undefined;
-    }
+/** A file system of the test's own: its links by name, and the names that exist. */
+function fakeDisk(
+  links: Record<string, string>,
+  names: string[],
+): LinkReader & { looked: string[] } {
+  const looked: string[] = [];
+  return {
+    looked,
+    lstat: (path) => {
+      looked.push(path);
+      if (path in links) return { link: true };
+      return names.includes(path) ? { link: false } : undefined;
+    },
+    readlink: (path) => links[path]!,
   };
-  const local = link(plain, 'local.md');
-  // Nothing is at the other end: the name alone is what is judged, before anything is looked at
-  const away = link('/net/host/rules.md', 'away.md');
-  const share = link('/Network/Servers/host/rules.md', 'share.md');
-  if (!local || !away || !share)
-    return t.skip('this account cannot make links');
-  const through = link(away, 'through.md')!;
-  assert.equal(linkToNetwork(plain, 'linux'), false);
-  assert.equal(linkToNetwork(local, 'linux'), false);
-  assert.equal(linkToNetwork(away, 'linux'), true);
-  assert.equal(linkToNetwork(share, 'darwin'), true);
-  assert.equal(linkToNetwork(through, 'linux'), true);
-  assert.equal(linkToNetwork(join(base, 'missing.md'), 'linux'), false);
+}
+
+test('where a path leads is found one name at a time, and nothing on the way is looked at on another machine', () => {
+  // A link to a file here, a link through a link, and links that lead away
+  const fs = fakeDisk(
+    {
+      '/work/local.md': 'docs/real.md',
+      '/work/chain.md': '/work/local.md',
+      '/work/away.md': '/net/host/rules.md',
+      '/work/via': '/net/host/share',
+      '/work/far.md': '/work/away.md',
+      '/work/loop': '/work/loop',
+    },
+    ['/work', '/work/docs', '/work/docs/real.md', '/work/plain.md'],
+  );
+  const walk = (path: string, from?: string) =>
+    localRealPath(path, { platform: 'linux', fs, ...(from ? { from } : {}) });
+  assert.deepEqual(walk('/work/plain.md'), { real: '/work/plain.md' });
+  assert.deepEqual(walk('/work/local.md'), { real: '/work/docs/real.md' });
+  assert.deepEqual(walk('/work/chain.md'), { real: '/work/docs/real.md' });
+  assert.deepEqual(walk('/work/missing.md'), { missing: true });
+  assert.deepEqual(walk('/work/loop'), { missing: true });
+  // A file link, a folder link in the middle of a path, and a link to such a link
+  assert.deepEqual(walk('/work/away.md'), { network: true });
+  assert.deepEqual(walk('/work/via/d.md'), { network: true });
+  assert.deepEqual(walk('/work/far.md'), { network: true });
+  // Written with dots that lead there, or written there outright
+  assert.deepEqual(walk('/work/../net/host/b.md'), { network: true });
+  assert.deepEqual(walk('/Network/Servers/host/c.md'), { network: true });
+  // Nothing under /net or /Network was ever asked of the disk
+  assert.deepEqual(
+    fs.looked.filter((path) => /^\/(net|Network)\b/.test(path)),
+    [],
+  );
+  // From a folder known to be where it says, only the names below it are looked at
+  fs.looked.length = 0;
+  assert.deepEqual(walk('/work/docs/real.md', '/work'), {
+    real: '/work/docs/real.md',
+  });
+  assert.deepEqual(fs.looked, ['/work/docs', '/work/docs/real.md']);
+  // A person who works on a share is read there; another share is another machine
+  const shared = fakeDisk({ '/net/host/ws/link.md': '/net/other/x.md' }, [
+    '/net',
+    '/net/host',
+    '/net/host/ws',
+    '/net/host/ws/a.md',
+  ]);
+  assert.deepEqual(
+    localRealPath('/net/host/ws/a.md', {
+      platform: 'linux',
+      fs: shared,
+      trusted: '/net/host/ws',
+    }),
+    { real: '/net/host/ws/a.md' },
+  );
+  assert.deepEqual(
+    localRealPath('/net/host/ws/link.md', {
+      platform: 'linux',
+      fs: shared,
+      trusted: '/net/host/ws',
+    }),
+    { network: true },
+  );
+  // Windows: a share by any of its names, and what only looks like one
+  const windows = fakeDisk(
+    {
+      'C:\\work\\away.md': '\\\\host\\share\\rules.md',
+      'C:\\work\\odd.md': '\\\\?\\GLOBALROOT\\Device\\Mup\\host\\share\\a.md',
+      'C:\\work\\long.md': '\\\\?\\C:\\work\\plain.md',
+    },
+    ['C:\\work', 'C:\\work\\plain.md'],
+  );
+  const onWindows = (path: string) =>
+    localRealPath(path, { platform: 'win32', fs: windows });
+  assert.deepEqual(onWindows('C:\\work\\away.md'), { network: true });
+  assert.deepEqual(onWindows('C:\\work\\odd.md'), { network: true });
+  assert.deepEqual(onWindows('\\\\host\\share\\a.md'), { network: true });
+  assert.ok('real' in onWindows('C:\\work\\plain.md'));
+  assert.equal(
+    networkPath('\\\\?\\GLOBALROOT\\Device\\Mup\\host\\share\\a.md', 'win32'),
+    true,
+  );
+  assert.equal(networkPath('\\\\.\\pipe\\x', 'win32'), true);
 });
 
 test('a file an instruction file imports is read with it, from the folder of the file that names it, four times over at most', (t) => {
@@ -272,10 +346,10 @@ test("a project's file imports from outside the workspace only when the person s
     join('work', 'CLAUDE.md'),
     join('work', 'inside.md'),
   ]);
-  // What was not read is named, to be asked about
+  // What was not read is named, to be asked about, with where it is
   assert.deepEqual(read().held, [
-    join(user, 'team.md'),
-    join(workspace, '..', 'beside.md'),
+    { path: join(user, 'team.md'), real: join(user, 'team.md') },
+    { path: join(base, 'beside.md'), real: join(base, 'beside.md') },
   ]);
   assert.deepEqual(read({ externalImports: false }).held.length, 2);
   // With the person's yes for this project they are read, and nothing is left to ask
@@ -322,6 +396,7 @@ test('the person is asked once whether a project may import from outside it, and
       workspace,
       home,
       userHome: user,
+      instructionCeiling: dirname(workspace),
       settings: loadSettings(home),
       model,
       question: async (args) => {
@@ -382,6 +457,7 @@ test('a no for imports from outside the project is kept too, and is not asked ab
       workspace,
       home,
       userHome: user,
+      instructionCeiling: dirname(workspace),
       settings: loadSettings(home),
       model,
       question: async (args) => {
@@ -432,6 +508,7 @@ test('the question is in the language of the window that shows it, and its answe
     workspace,
     home,
     userHome: user,
+    instructionCeiling: dirname(workspace),
     settings: loadSettings(home),
     model,
     question: async (args) => {

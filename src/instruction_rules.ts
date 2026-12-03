@@ -1,108 +1,145 @@
 // Rule files: the markdown files under a `.claude/rules` folder. One without `paths` in its
 // frontmatter holds for every session; one with `paths` waits until a file it names is worked on.
-import { lstatSync, readdirSync, statSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { readdirSync, statSync } from 'node:fs';
+import { join } from 'node:path';
 import { parse as parseYaml } from 'yaml';
-import { linkToNetwork } from './instruction_imports.js';
+import {
+  localRealPath,
+  type LinkReader,
+  type WalkOptions,
+} from './instruction_access.js';
 import { readCapped, type CappedText } from './memory_sources.js';
-import { canonicalPath } from './paths.js';
 import { isRecord } from './settings.js';
 import { splitFrontmatter } from './skills.js';
 
 /** The folder of a folder's rules, under the folder itself. */
 export const RULES_FOLDER = join('.claude', 'rules');
 
-/** One rules folder is read this far down and to this many files: a tree that goes on is not a set of rules. */
-const RULE_DEPTH = 12;
-const RULE_FILES = 500;
+/**
+ * How far one rules folder is read: this deep, to this many rule files, and through this many
+ * names in all. A tree that goes on is not a set of rules, and a link can lead to any tree.
+ */
+export const RULE_DEPTH = 12;
+export const RULE_FILES = 500;
+export const RULE_ENTRIES = 4000;
 
-/** A rule file as it was found: by the name it has under its rules folder, whatever links lead to it. */
+/** How much of a rule's `paths` is read: this many patterns, each this long. */
+export const RULE_PATTERNS = 1000;
+export const RULE_PATTERN_LENGTH = 1024;
+
+/** A rule file as it was found: by the name it has under its rules folder, and where that leads. */
 export interface RuleFile {
   path: string;
-  /** A link on the way to it leads out of the folder the session works in. */
+  real: string;
+  /** A link on the way to it leads out of the place its rules folder belongs to. */
   outside: boolean;
+}
+
+/** A folder of rules that a link leads out to, and that was not looked into. */
+export interface RuleFolderLink {
+  path: string;
+  real: string;
+}
+
+export interface RuleWalk extends Pick<
+  WalkOptions,
+  'from' | 'trusted' | 'platform'
+> {
+  fs?: LinkReader;
+  /** Whether a place belongs to the project the rules folder is in. Without it every place does. */
+  inside?: (real: string) => boolean;
+  /**
+   * Whether a folder a link leads out of that place to is looked into. Not before the person
+   * has said that the project may read from outside it: such a folder is named instead.
+   */
+  walkOutside?: boolean;
 }
 
 /**
  * Every `.md` file under a rules folder, in the order of their names. A link is followed to the
  * file or the folder it leads to, a folder reached twice is read once, and nothing is followed
- * to another machine. `inside` says whether a place is in the folder the session works in.
+ * to another machine. A folder that a link leads out of the project to is named and not looked
+ * into unless `walkOutside` says so.
  */
 export function listRuleFiles(
   folder: string,
-  inside?: (real: string) => boolean,
-): RuleFile[] {
-  const found: RuleFile[] = [];
+  walk: RuleWalk = {},
+): { files: RuleFile[]; folders: RuleFolderLink[] } {
+  const files: RuleFile[] = [];
+  const folders: RuleFolderLink[] = [];
   const visited = new Set<string>();
-  // Whether what a name leads to is out of the workspace, when the name or one above it is a link
-  const outsideAt = (path: string, already: boolean): boolean | undefined => {
-    if (already || !inside) return already;
+  let entries = 0;
+  const leadsTo = (
+    path: string,
+    from: string | undefined,
+  ):
+    { real: string; kind: 'file' | 'folder'; identity: string } | undefined => {
+    const where = localRealPath(path, {
+      ...(from ? { from } : {}),
+      ...(walk.trusted ? { trusted: walk.trusted } : {}),
+      ...(walk.platform ? { platform: walk.platform } : {}),
+      ...(walk.fs ? { fs: walk.fs } : {}),
+    });
+    if (!('real' in where)) return undefined;
     try {
-      return !inside(canonicalPath(path));
+      const stat = statSync(where.real, { bigint: true });
+      const kind = stat.isDirectory()
+        ? 'folder'
+        : stat.isFile()
+          ? 'file'
+          : undefined;
+      return kind
+        ? { real: where.real, kind, identity: `${stat.dev}:${stat.ino}` }
+        : undefined;
     } catch {
       return undefined;
     }
   };
-  const walk = (dir: string, outside: boolean, depth: number): void => {
+  const outsideOf = (real: string): boolean =>
+    walk.inside ? !walk.inside(real) : false;
+  const read = (
+    dir: string,
+    real: string,
+    outside: boolean,
+    depth: number,
+  ): void => {
     if (depth > RULE_DEPTH) return;
     let names: string[];
     try {
-      names = readdirSync(dir).sort();
+      names = readdirSync(real).sort();
     } catch {
       return;
     }
     for (const name of names) {
-      if (found.length >= RULE_FILES) return;
+      if (files.length >= RULE_FILES || ++entries > RULE_ENTRIES) return;
       const path = join(dir, name);
-      let link: boolean;
-      try {
-        link = lstatSync(path).isSymbolicLink();
-      } catch {
-        continue;
-      }
-      if (link && linkToNetwork(path)) continue;
-      let stat;
-      try {
-        stat = statSync(path, { bigint: true });
-      } catch {
-        // A link to nothing
-        continue;
-      }
-      const out = link ? outsideAt(path, outside) : outside;
-      if (out === undefined) continue;
-      if (stat.isDirectory()) {
-        const identity = `${stat.dev}:${stat.ino}`;
-        if (visited.has(identity)) continue;
-        visited.add(identity);
-        walk(path, out, depth + 1);
-      } else if (stat.isFile() && /\.md$/i.test(name))
-        found.push({ path, outside: out });
+      // From the folder as it was found: only the name itself can be a link here
+      const found = leadsTo(join(real, name), real);
+      if (!found) continue;
+      const out = outside || outsideOf(found.real);
+      if (found.kind === 'folder') {
+        if (visited.has(found.identity)) continue;
+        visited.add(found.identity);
+        if (out && !walk.walkOutside) {
+          folders.push({ path, real: found.real });
+          continue;
+        }
+        read(path, found.real, out, depth + 1);
+      } else if (/\.md$/i.test(name))
+        files.push({ path, real: found.real, outside: out });
     }
   };
-  // The rules folder itself, or the folder it is in, may be a link. Where neither is, the
-  // rules are where the folder's name says, and nothing has led out of anywhere: a folder
-  // above the workspace has rules of its own.
-  const above = [dirname(folder), folder];
-  if (above.some((path) => linkToNetwork(path))) return [];
-  let top;
-  try {
-    top = statSync(folder, { bigint: true });
-  } catch {
-    return [];
+  // The rules folder itself, or the folder it is in, may be a link
+  const top = leadsTo(folder, walk.from);
+  if (!top || top.kind !== 'folder') return { files, folders };
+  visited.add(top.identity);
+  const out = outsideOf(top.real);
+  if (out && !walk.walkOutside) {
+    folders.push({ path: folder, real: top.real });
+    return { files, folders };
   }
-  if (!top.isDirectory()) return [];
-  const linked = above.some((path) => {
-    try {
-      return lstatSync(path).isSymbolicLink();
-    } catch {
-      return false;
-    }
-  });
-  const out = linked ? outsideAt(folder, false) : false;
-  if (out === undefined) return [];
-  visited.add(`${top.dev}:${top.ino}`);
-  walk(folder, out, 0);
-  return found;
+  read(folder, top.real, out, 0);
+  return { files, folders };
 }
 
 /** A comma-separated list of patterns, where a comma inside braces is the pattern's own. */
@@ -130,7 +167,8 @@ function splitPatterns(text: string): string[] {
 /**
  * The patterns a rule's frontmatter gives under `paths`, as a list or as one line with commas
  * between them, or nothing when it gives none: the rule then holds everywhere. Frontmatter that
- * cannot be read gives none.
+ * cannot be read gives none. A pattern longer than a path can be is no pattern, and of a list
+ * that goes on only the first thousand are read.
  */
 export function rulePaths(block: string | undefined): string[] | undefined {
   if (block === undefined) return undefined;
@@ -148,7 +186,10 @@ export function rulePaths(block: string | undefined): string[] | undefined {
       : Array.isArray(raw)
         ? raw.filter((item): item is string => typeof item === 'string')
         : [];
-  const globs = list.map((item) => item.trim()).filter(Boolean);
+  const globs = list
+    .map((item) => item.trim())
+    .filter((item) => item && item.length <= RULE_PATTERN_LENGTH)
+    .slice(0, RULE_PATTERNS);
   return globs.length ? globs : undefined;
 }
 

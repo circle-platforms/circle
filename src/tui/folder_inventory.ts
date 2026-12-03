@@ -11,6 +11,7 @@ import { ExtensionHost } from '../extensions.js';
 import {
   folderInstructionPaths,
   instructionFolders,
+  ownRuleFiles,
 } from '../instruction_files.js';
 import {
   personalSourcePaths,
@@ -66,6 +67,7 @@ export function folderInventory(workspace: string): FolderItem[] {
   // them as a parent's, and they are yours whatever the folder.
   const found = new Set<string>();
   personalSourcePaths(undefined, homedir(), found);
+  ownRuleFiles(homedir(), found);
   // The folder's own first, then the nearest folder above it and so on up: the row is cut at
   // its end where it does not fit
   const instructions = [

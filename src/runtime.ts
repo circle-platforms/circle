@@ -13,7 +13,14 @@ import {
 import { KnowledgeService, type KnowledgeAccess } from './knowledge/service.js';
 import { createHash, randomUUID } from 'node:crypto';
 import type { GitHubConnectionBackend } from './github_connection.js';
-import { basename, join, dirname } from 'node:path';
+import {
+  basename,
+  join,
+  dirname,
+  isAbsolute,
+  relative,
+  resolve,
+} from 'node:path';
 import {
   copyFileSync,
   existsSync,
@@ -88,13 +95,17 @@ import {
   instructionExcluder,
   instructionSizeNotice,
   readInstructions,
+  type HeldFile,
   type InstructionSnapshot,
   type LoadedInstruction,
+  type RuleListing,
 } from './instruction_files.js';
 import {
   givenInstructions,
   instructionsFor,
   instructionsMessage,
+  instructionsReset,
+  type Touched,
 } from './instruction_demand.js';
 import { viewedFileWords } from './read_only_command.js';
 import { desktopChinese, desktopRuntime } from './locale.js';
@@ -136,7 +147,12 @@ import {
   type ToolGrant,
 } from './skill_tools.js';
 import { fromJsonl, toSessionBundle } from './session_export.js';
-import { projectDataDir, circleHome, normalizeWorkspace } from './paths.js';
+import {
+  projectDataDir,
+  circleHome,
+  expandUser,
+  normalizeWorkspace,
+} from './paths.js';
 import { repositoryWorktrees } from './worktrees.js';
 import { KnowledgeConnection } from './knowledge/connection.js';
 import {
@@ -342,6 +358,12 @@ export interface RuntimeOptions {
   /** How long an approval card waits, and a finished turn idles, before Notification hooks hear of it (ms). */
   notificationDelays?: { permission?: number; idle?: number };
   localContext?: boolean;
+  /**
+   * The outermost folder whose instruction files are read. Without it the folders above the
+   * workspace are read to the top of the disk; an embedder that keeps its sessions to a part of
+   * the disk, and a test, name where that part ends.
+   */
+  instructionCeiling?: string;
   /**
    * Set by the bot host (circle remote-bot), which runs the bots of several members as one user of the operating
    * system: every process this runtime starts (commands, scripts, hooks, language servers, MCP programs) goes through
@@ -868,14 +890,16 @@ export class AgentRuntime {
   /** The conversations whose person was told of files cut short or large together: once each. */
   private readonly instructionSizeTold = new Set<string>();
   /** The files the project's instruction files import from outside the workspace that the last reading left out for want of the person's word. */
-  private heldImports: string[] = [];
+  private heldImports: HeldFile[] = [];
   /** The same for files a tool call would have brought: kept apart, since the next reading of the copy knows nothing of them. */
-  private heldLater: string[] = [];
+  private heldLater: HeldFile[] = [];
+  /** The rules folders below the workspace that the conversation's copy of its files has listed (instruction_files.ts). */
+  private listedRules = new Map<string, RuleListing>();
   /** The question about those files, while it is open, and whether this runtime has asked it: once, whatever the answer. */
   private askingForImports?: Promise<void>;
   private askedForImports = false;
   /** The person said yes while a turn ran: the files are read again when the next turn starts. */
-  private instructionsStale = false;
+  private instructionsStale: false | 'copy' | 'given' = false;
   /** The copies of the files conversations took that their InstructionsLoaded hooks have not heard of yet, and why each was taken. */
   private instructionLoads: {
     session: string;
@@ -1649,6 +1673,7 @@ export class AgentRuntime {
         if (this.activeCompaction) throw new Error('a compaction is running');
         // What the person agreed to while the last turn ran counts from this one on
         if (this.instructionsStale) {
+          if (this.instructionsStale === 'given') this.forgetGiven();
           this.instructionsStale = false;
           this.instructions = undefined;
         }
@@ -3178,9 +3203,14 @@ export class AgentRuntime {
             this.options.workspace,
           ) === true,
         credential: (path) => this.sandbox.isCredentialPath(path),
+        ...(this.options.instructionCeiling
+          ? { ceiling: this.options.instructionCeiling }
+          : {}),
       },
     );
     this.heldImports = files.held;
+    // A copy read anew lists the rules folders below the workspace anew
+    this.listedRules = new Map();
     // Said something: the model has answered in it, or a turn of it is running. A note of
     // Circle's own in a conversation nobody has asked in yet (the mode it starts in, a hook's
     // words, a command the person ran) sends nothing to an endpoint. By the conversation's own
@@ -3259,35 +3289,44 @@ export class AgentRuntime {
     return this.excluder.test;
   }
   /**
-   * The files a tool call worked on, as the sandbox resolves their names: those a file tool
-   * was given, and the one file a command only shows, as `cat` and `head` do.
+   * The files a tool call worked on, as the sandbox resolves their names and as the model wrote
+   * them: those a file tool was given, and the one file a command only shows, as `cat` and
+   * `head` do.
    */
-  private touchedFiles(tool: string, args: Record<string, unknown>): string[] {
-    const resolved = (paths: unknown[]): string[] =>
-      paths.flatMap((path) => {
-        if (typeof path !== 'string' || !path.trim()) return [];
+  private touchedFiles(tool: string, args: Record<string, unknown>): Touched[] {
+    const touched = (paths: unknown[]): Touched[] => {
+      const found = new Map<string, Touched>();
+      for (const raw of paths) {
+        if (typeof raw !== 'string' || !raw.trim()) continue;
         try {
-          return [this.sandbox.resolvePath(path.trim())];
+          const path = this.sandbox.resolvePath(raw.trim());
+          // The name before any link in it was followed: a rule may be written for that name
+          const written = expandUser(raw.trim());
+          const named = isAbsolute(written)
+            ? resolve(written)
+            : resolve(this.sandbox.workspace, written);
+          if (!found.has(path))
+            found.set(path, named === path ? { path } : { path, named });
         } catch {
-          return [];
+          /* A name the sandbox refuses is no file that was worked on. */
         }
-      });
+      }
+      return [...found.values()];
+    };
     if (FILE_TOOLS.has(tool))
-      return [
-        ...new Set(resolved([...hookToolPaths(tool, args), args.filePath])),
-      ];
+      return touched([...hookToolPaths(tool, args), args.filePath]);
     if (tool !== 'execute' || args.background) return [];
     const words = viewedFileWords(String(args.command ?? ''));
     if (!words) return [];
-    // Which of its words is the file: a count of lines or a pattern to look for is none
-    const files = resolved(words).filter((path) => {
-      try {
-        return statSync(path).isFile();
-      } catch {
-        return false;
-      }
-    });
-    return files.length === 1 ? files : [];
+    // Every word that is no option has to be a file, and there has to be one: a folder among
+    // them is a search, and a word that is nothing on disk is not known to be harmless
+    const files = touched(words);
+    if (files.length !== 1 || words.length !== 1) return [];
+    try {
+      return statSync(files[0]!.path).isFile() ? files : [];
+    } catch {
+      return [];
+    }
   }
   /**
    * What a conversation, or a subagent of one, is given for the files a tool call of its own
@@ -3311,26 +3350,37 @@ export class AgentRuntime {
       workspace: this.options.workspace,
       snapshot,
       given: () =>
-        [
-          ...givenInstructions(this.store.projectedMessages(touch.sessionId)),
-          ...givenInstructions(touch.queued),
-        ].map((file) => file.path),
-      excluded: this.instructionExcluded(),
-      credential: (path) => this.sandbox.isCredentialPath(path),
-      externalImports:
-        externalImportsChoice(this.options.settings, this.options.workspace) ===
-        true,
-      // Asked about when the next turn starts: nothing is asked in the middle of one
-      held: (path) => {
-        if (!this.heldLater.includes(path)) this.heldLater.push(path);
+        givenInstructions([
+          ...this.store.projectedMessages(touch.sessionId),
+          ...touch.queued,
+        ]).map((file) => file.path),
+      gate: {
+        workspace: this.options.workspace,
+        excluded: this.instructionExcluded(),
+        credential: (path) => this.sandbox.isCredentialPath(path),
+        external:
+          externalImportsChoice(
+            this.options.settings,
+            this.options.workspace,
+          ) === true,
+        // Asked about when the next turn starts: nothing is asked in the middle of one
+        held: (path, real) => {
+          if (!this.heldLater.some((file) => file.real === real))
+            this.heldLater.push({ path, real });
+        },
       },
       ...(this.options.userHome ? { userHome: this.options.userHome } : {}),
+      listed: this.listedRules,
     });
     if (!found.length) return undefined;
     this.instructionLoads.push({
       session: this.session.id,
       reason: 'nested_traversal',
-      files: found.map(({ text: _text, ...file }) => file),
+      // A hook hears all of a rule's patterns; the conversation's record keeps the first of them
+      files: found.map(({ text: _text, allGlobs, ...file }) => ({
+        ...file,
+        ...(allGlobs ? { globs: allGlobs } : {}),
+      })),
     });
     this.instructionHooks();
     return instructionsMessage(randomUUID(), found);
@@ -3361,18 +3411,31 @@ export class AgentRuntime {
    * Reads the instruction and memory files again, for a person who changed one and wants the
    * conversation to go by it now: `/reload` and `/memory refresh`.
    */
-  reloadInstructions(): void {
+  reloadInstructions(given = true): void {
     if (this.busy) throw new Error('reload after the current turn');
     this.instructions = undefined;
+    if (given) this.forgetGiven();
     this.refreshSystemPrompt();
     this.instructionHooks();
   }
   /**
+   * The files the conversation was given while it worked no longer count as given: each is
+   * read again when the model next works where it holds. A mark in the conversation says so,
+   * since what a conversation has is read from its own messages; it says nothing to the model.
+   */
+  private forgetGiven(): void {
+    this.heldLater = [];
+    const session = this.session.id;
+    if (givenInstructions(this.store.projectedMessages(session)).length)
+      this.store.append(session, [instructionsReset(randomUUID())]);
+  }
+  /**
    * The person came back to this conversation from another one that is open: it reads its files
    * as they are now, as a conversation opened from the store does. Not in the middle of a turn.
+   * What it was given while it worked it still has.
    */
   reopened(): void {
-    if (!this.busy && !this.closing) this.reloadInstructions();
+    if (!this.busy && !this.closing) this.reloadInstructions(false);
   }
   private systemPrompt(model: string): string {
     this.loadSubagentFiles();
@@ -3778,13 +3841,37 @@ export class AgentRuntime {
     )
       return;
     this.askedForImports = true;
-    const held = [...new Set([...this.heldImports, ...this.heldLater])];
+    const held = [...this.heldImports, ...this.heldLater].filter(
+      (file, index, all) =>
+        all.findIndex((other) => other.real === file.real) === index,
+    );
+    // Files a tool call would have brought are waiting too: the conversation is given its
+    // files again after a yes, so that they come
+    const later = this.heldLater.length > 0;
     const signal = this.integrationLifetime.signal;
     // In the window's language where the window shows it; a terminal reads English
     const chinese = desktopChinese();
     const READ = chinese ? '读入' : 'read them';
     const LEAVE = chinese ? '不读入' : 'leave them out';
-    const list = held.map((path) => '  ' + shownPath(path)).join('\n');
+    // Where a name leads is said when the name does not say it: a link in the project that
+    // leads out of it, or a file that is itself a link
+    const list = held
+      .map(({ path, real }) => {
+        const below = relative(this.sandbox.workspace, resolve(path));
+        const named = !below.startsWith('..') && !isAbsolute(below);
+        let plain = resolve(path);
+        try {
+          plain = join(realpathSync(dirname(plain)), basename(plain));
+        } catch {
+          /* A folder that is gone: the name as written. */
+        }
+        return (
+          '  ' +
+          shownPath(path) +
+          (named || plain !== real ? ` → ${shownPath(real)}` : '')
+        );
+      })
+      .join('\n');
     const asked = (async () => {
       const reply = await this.options.question!(
         {
@@ -3842,8 +3929,8 @@ export class AgentRuntime {
       );
       if (!allowed) return;
       // Read now, or when the turn that is running has ended: never in the middle of one
-      if (this.busy) this.instructionsStale = true;
-      else this.reloadInstructions();
+      if (this.busy) this.instructionsStale = later ? 'given' : 'copy';
+      else this.reloadInstructions(later);
     })()
       .catch(() => {})
       .finally(() => {

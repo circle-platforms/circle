@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, join, sep } from 'node:path';
 import {
   instructionExcluder,
   readInstructions,
@@ -114,6 +114,14 @@ test('no pattern makes the matcher slow, whoever wrote the rule', () => {
   assert.equal(ruleMatcher([folders], 'linux')(deep + '/x/q/y/z'), true);
   const mixed = Array.from({ length: 30 }, () => '*d*/**').join('/') + '/end';
   assert.equal(ruleMatcher([mixed], 'linux')(deep), false);
+  // Braces that nothing closes, as many as a file can hold, are read once and are characters
+  const unclosed = '{'.repeat(200_000);
+  assert.deepEqual(expandBraces(unclosed), [unclosed]);
+  assert.deepEqual(expandBraces('{'.repeat(50_000) + 'a,b}'), [
+    '{'.repeat(49_999) + 'a',
+    '{'.repeat(49_999) + 'b',
+  ]);
+  assert.equal(ruleMatcher(['a' + unclosed], 'linux')('a'), false);
 });
 
 test("braces in a rule's patterns are written out within one budget for the whole list", () => {
@@ -373,11 +381,14 @@ test('a rule a link leads out of the workspace to waits for the yes that imports
     join('work', '.claude', 'rules', 'in.md'),
     join('work', '.claude', 'rules', 'own.md'),
   ]);
-  // What was not read is named, to be asked about with the imports; the one that would wait
-  // for a file is not, since it is never read
+  // What was not read is named, to be asked about with the imports, with where each leads.
+  // A folder a link leads out to is named as a folder: nothing in it is looked at before a yes
   assert.deepEqual(read().held, [
-    join(rulesFolder, 'review.md'),
-    join(rulesFolder, 'shared', 'security.md'),
+    { path: join(rulesFolder, 'shared') + sep, real: join(base, 'shared') },
+    {
+      path: join(rulesFolder, 'review.md'),
+      real: join(base, 'standards', 'review.md'),
+    },
   ]);
   assert.deepEqual(files({ externalImports: true }), [
     join('work', '.claude', 'rules', 'in.md'),
@@ -396,15 +407,30 @@ test('a rule a link leads out of the workspace to waits for the yes that imports
       }).includes(join('work', '.claude', 'rules', 'review.md')),
       pattern,
     );
-  // The folder of rules is itself a link in some checkouts, or the folder it is in
+  // The folder of rules is itself a link in some checkouts, or the folder it is in: named
+  // and not looked into, until the person has said the project may read from outside it
   const other = join(base, 'other');
   mkdirSync(join(other, '.claude'), { recursive: true });
   link(join(base, 'shared'), join(other, '.claude', 'rules'));
+  const inOther = (real: string) => real.startsWith(other + sep);
   assert.deepEqual(
-    listRuleFiles(join(other, '.claude', 'rules'), () => false).map((rule) => [
-      rule.path.slice(other.length + 1),
-      rule.outside,
-    ]),
+    listRuleFiles(join(other, '.claude', 'rules'), {
+      from: other,
+      inside: inOther,
+    }),
+    {
+      files: [],
+      folders: [
+        { path: join(other, '.claude', 'rules'), real: join(base, 'shared') },
+      ],
+    },
+  );
+  assert.deepEqual(
+    listRuleFiles(join(other, '.claude', 'rules'), {
+      from: other,
+      inside: inOther,
+      walkOutside: true,
+    }).files.map((rule) => [rule.path.slice(other.length + 1), rule.outside]),
     [
       [join('.claude', 'rules', 'scoped.md'), true],
       [join('.claude', 'rules', 'security.md'), true],
@@ -414,19 +440,24 @@ test('a rule a link leads out of the workspace to waits for the yes that imports
   mkdirSync(third);
   link(join(other, '.claude'), join(third, '.claude'));
   assert.deepEqual(
-    listRuleFiles(join(third, '.claude', 'rules'), () => false).map(
-      (rule) => rule.outside,
-    ),
+    listRuleFiles(join(third, '.claude', 'rules'), {
+      from: third,
+      inside: (real) => real.startsWith(third + sep),
+      walkOutside: true,
+    }).files.map((rule) => rule.outside),
     [true, true],
   );
-  // Without a link nothing has led anywhere, wherever the folder is
+  // Without a link nothing has led anywhere
   assert.deepEqual(
-    listRuleFiles(join(base, 'shared'), () => false).map(
-      (rule) => rule.outside,
-    ),
+    listRuleFiles(join(base, 'shared'), {
+      inside: (real) => real.startsWith(base + sep),
+    }).files.map((rule) => rule.outside),
     [false, false],
   );
-  assert.deepEqual(listRuleFiles(join(base, 'no-such-folder')), []);
+  assert.deepEqual(listRuleFiles(join(base, 'no-such-folder')), {
+    files: [],
+    folders: [],
+  });
 });
 
 test('what a folder brings lists its rules among its instruction files, and the rules of the folders above it', (t) => {
@@ -479,6 +510,7 @@ test('the person is asked about a rule a link leads out of the project to, with 
     workspace,
     home,
     userHome: user,
+    instructionCeiling: dirname(workspace),
     settings: loadSettings(home),
     model,
     question: async (args) => {
@@ -497,4 +529,135 @@ test('the person is asked about a rule a link leads out of the project to, with 
   assert.match(model.requests[1]!.system, /SHARED REVIEW RULES/);
   assert.match(model.requests[1]!.system, /TEAM NOTES/);
   assert.equal(asked.length, 1);
+});
+
+/** A link, or false where this account cannot make one. */
+function link(target: string, path: string): boolean {
+  mkdirSync(dirname(path), { recursive: true });
+  try {
+    symlinkSync(target, path);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+test("a link among a folder's instruction files and rules is read like an import: never a credential file, and from outside the project only after a yes", (t) => {
+  const { base, workspace, read, files } = tree(t);
+  write(join(base, 'outside', 'company.md'), 'COMPANY RULES');
+  write(join(workspace, '.env'), 'KEY=secret-value');
+  write(join(workspace, 'docs', 'real.md'), 'KEPT IN DOCS');
+  if (
+    // The project's own file kept elsewhere in the project: its own
+    !link(join(workspace, 'docs', 'real.md'), join(workspace, 'AGENTS.md')) ||
+    // An instruction file that is a link out of the project
+    !link(join(base, 'outside', 'company.md'), join(workspace, 'CLAUDE.md')) ||
+    // Rules that lead to a credential file under another name
+    !link(
+      join(workspace, '.env'),
+      join(workspace, '.claude', 'rules', 'env.md'),
+    ) ||
+    !link(join(workspace, '.env'), join(workspace, 'CLAUDE.local.md'))
+  )
+    return t.skip('this account cannot make links');
+  assert.deepEqual(files(), [join('work', 'AGENTS.md')]);
+  const found = read();
+  assert.deepEqual(found.held, [
+    {
+      path: join(workspace, 'CLAUDE.md'),
+      real: join(base, 'outside', 'company.md'),
+    },
+  ]);
+  const everything = (snapshot: ReturnType<typeof read>) =>
+    snapshot.personal +
+    snapshot.memory +
+    snapshot.files.map(([, text]) => text).join('\n');
+  assert.doesNotMatch(everything(found), /secret-value|COMPANY RULES/);
+  // After a yes the linked file is read; the credential file never is
+  const agreed = read({ externalImports: true });
+  assert.match(everything(agreed), /COMPANY RULES/);
+  assert.doesNotMatch(everything(agreed), /secret-value/);
+  assert.deepEqual(agreed.held, []);
+});
+
+test('a folder above the workspace reads what its own files import from its own tree, and waits for a yes where a link or an import leads out of it', (t) => {
+  const { base, workspace, files, read } = tree(t);
+  const packageFolder = join(workspace, 'packages', 'a');
+  mkdirSync(packageFolder, { recursive: true });
+  write(join(workspace, 'CLAUDE.md'), 'REPO RULES @docs/git.md @../beside.md');
+  write(join(workspace, 'docs', 'git.md'), 'HOW WE USE GIT');
+  write(join(base, 'beside.md'), 'BESIDE THE REPOSITORY');
+  // A session opened in one package of the repository
+  const inPackage = (options: Parameters<typeof readInstructions>[4] = {}) =>
+    readInstructions(packageFolder, undefined, false, join(base, 'user'), {
+      ceiling: base,
+      ...options,
+    });
+  const found = inPackage();
+  assert.deepEqual(
+    found.loaded.map((file) => file.path.slice(base.length + 1)),
+    [join('work', 'CLAUDE.md'), join('work', 'docs', 'git.md')],
+  );
+  // What leads out of the folder the file is in is still asked about
+  assert.deepEqual(
+    found.held.map((file) => file.path),
+    [join(base, 'beside.md')],
+  );
+  assert.ok(files().length >= 2);
+  assert.ok(read().held.length >= 1);
+});
+
+test('your own rules are yours once, where your home is a folder above the workspace', (t) => {
+  const base = scratch(t);
+  // The home is above the workspace, as it is for most projects
+  const home = join(base, 'home');
+  const workspace = join(home, 'code', 'project');
+  mkdirSync(workspace, { recursive: true });
+  write(
+    join(home, '.claude', 'rules', 'tests.md'),
+    '---\npaths: "**/*.test.ts"\n---\nMY TEST HABITS @~/notes.md',
+  );
+  write(join(home, '.claude', 'rules', 'always.md'), 'MY HABITS');
+  write(join(home, 'notes.md'), 'MY NOTES');
+  const found = readInstructions(workspace, undefined, false, home, {
+    ceiling: base,
+  });
+  assert.deepEqual(
+    found.loaded.map((file) => [file.path.slice(base.length + 1), file.scope]),
+    [[join('home', '.claude', 'rules', 'always.md'), 'user']],
+  );
+  // Named once, as yours, with its patterns written from the workspace
+  assert.deepEqual(found.rules, [
+    {
+      path: join(home, '.claude', 'rules', 'tests.md'),
+      base: workspace,
+      globs: ['**/*.test.ts'],
+      scope: 'user',
+    },
+  ]);
+  assert.deepEqual(found.held, []);
+});
+
+test('a rules folder is read to a limit of files, and a folder a link leads out to is not looked into before a yes', (t) => {
+  const { base, workspace, read } = tree(t);
+  const rules = join(workspace, '.claude', 'rules');
+  for (let index = 0; index < 520; index++)
+    write(
+      join(rules, `r${String(index).padStart(3, '0')}.md`),
+      `RULE ${index}`,
+    );
+  assert.equal(listRuleFiles(rules).files.length, 500);
+  // A folder full of other things, linked from the rules
+  for (let index = 0; index < 30; index++)
+    write(
+      join(base, 'elsewhere', `f${index}.md`),
+      'NOT A RULE OF THIS PROJECT',
+    );
+  if (!link(join(base, 'elsewhere'), join(rules, 'all')))
+    return t.skip('this account cannot make links');
+  const found = read();
+  assert.deepEqual(found.held, [
+    { path: join(rules, 'all') + sep, real: join(base, 'elsewhere') },
+  ]);
+  assert.ok(found.loaded.every((file) => !file.path.includes('elsewhere')));
 });

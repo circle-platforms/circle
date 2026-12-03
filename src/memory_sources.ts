@@ -8,6 +8,7 @@ import {
 } from 'node:fs';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
+import { localRealPath } from './instruction_access.js';
 /** Instruction and memory files stop here, with a note when the rest was left out. */
 export const CONTEXT_FILE_CAP = 24_000;
 /**
@@ -140,23 +141,47 @@ export function fileIdentity(path: string): string | undefined {
   }
 }
 const NAMES = ['AGENTS.md', 'CLAUDE.md', 'MEMORY.md', 'agents.md'];
+/** What says whether a file may be read for a prompt, and where it is: instruction_access.ts. */
+type Admit = (
+  path: string,
+) =>
+  | { ok: true; real: string; identity: string }
+  | { ok: false; why: string; identity?: string };
+
 /**
  * Those of the candidates that are files, each once however many names reach it, as the system
- * names it. `excluded` is asked of a file by the name it was looked for under, before a link in
- * that name is followed: a file left out there is not taken under a later name either.
+ * names it. `excluded` is asked of a file by the name it was looked for under: a file left out
+ * there is not taken under a later name either. `admit`, where it is given, decides instead:
+ * it knows the places a file may be read from and the names no file is read under. Without it
+ * a link is still not followed to another machine.
  */
 function existing(
   candidates: string[],
   seen: Set<string>,
   excluded?: (path: string) => boolean,
+  admit?: Admit,
 ): string[] {
   const result: string[] = [];
   for (const path of candidates) {
-    const identity = fileIdentity(path);
+    if (admit) {
+      const admitted = admit(path);
+      if (!admitted.ok) {
+        if (admitted.why === 'excluded' && admitted.identity)
+          seen.add(admitted.identity);
+        continue;
+      }
+      if (seen.has(admitted.identity)) continue;
+      seen.add(admitted.identity);
+      result.push(admitted.real);
+      continue;
+    }
+    const where = localRealPath(path);
+    if (!('real' in where)) continue;
+    const identity = fileIdentity(where.real);
     if (!identity || seen.has(identity)) continue;
     seen.add(identity);
     if (excluded?.(path)) continue;
-    result.push(realpathSync(path));
+    result.push(realpathSync(where.real));
   }
   return result;
 }
@@ -169,6 +194,7 @@ export function personalSourcePaths(
   userHome = homedir(),
   seen = new Set<string>(),
   excluded?: (path: string) => boolean,
+  admit?: Admit,
 ): string[] {
   const candidates: string[] = [];
   if (home) {
@@ -178,7 +204,7 @@ export function personalSourcePaths(
   for (const name of NAMES) candidates.push(join(userHome, '.agents', name));
   candidates.push(join(userHome, '.deepagents', 'AGENTS.md'));
   candidates.push(join(userHome, '.claude', 'CLAUDE.md'));
-  return existing(candidates, seen, excluded);
+  return existing(candidates, seen, excluded, admit);
 }
 /**
  * The workspace's own memory file, and the instruction files it keeps under its own names or in
@@ -189,6 +215,7 @@ export function workspaceSourcePaths(
   workspace: string,
   seen = new Set<string>(),
   excluded?: (path: string) => boolean,
+  admit?: Admit,
 ): string[] {
   const candidates = NAMES.map((name) => join(workspace, name));
   for (const path of [
@@ -197,7 +224,7 @@ export function workspaceSourcePaths(
     '.deepagents/AGENTS.md',
   ])
     candidates.push(join(workspace, path));
-  return existing(candidates, seen, excluded);
+  return existing(candidates, seen, excluded, admit);
 }
 export function memorySourcePaths(
   workspace: string,

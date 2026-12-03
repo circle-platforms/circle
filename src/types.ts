@@ -75,8 +75,9 @@ export interface InstructionLoad {
   reason: 'nested_traversal' | 'path_glob_match' | 'include';
   /** The file the tool worked on. */
   trigger: string;
-  /** A rule's patterns. */
+  /** A rule's patterns: the first of them, and how many more it has. */
   globs?: string[];
+  moreGlobs?: number;
   /** The file that imports it. */
   parent?: string;
   bytes: number;
@@ -140,6 +141,12 @@ export interface Message {
    * from these, so that none is given twice while its message is still in the conversation.
    */
   instructions?: InstructionLoad[];
+  /**
+   * On an `internal: 'instructions'` message with nothing in it: the files given before it no
+   * longer count as given. The person asked for the files to be read again, or agreed to files
+   * from outside the project, so each comes again when the model next works where it holds.
+   */
+  instructionsReset?: boolean;
   truncated?: boolean;
   completion?: ModelCompletion;
   recoverable?: boolean;

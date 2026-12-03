@@ -39,41 +39,37 @@ export function globRegExp(pattern: string): RegExp {
 /** What a rule's whole list of patterns may come to once its braces are written out. */
 export const RULE_PATTERN_BUDGET = { patterns: 1000, bytes: 4 * 1024 * 1024 };
 
-/** The first group of braces that holds a choice, at its outermost level: where it starts and ends, and its parts. */
+/**
+ * The first group of braces that holds a choice: where it starts and ends, and its parts. Read
+ * in one pass over the pattern, whatever it is: a brace that nothing closes is a character.
+ */
 function braceGroup(
   pattern: string,
 ): { start: number; end: number; parts: string[] } | undefined {
-  for (let start = 0; start < pattern.length; start++) {
-    if (pattern[start] === '\\') {
-      start++;
-      continue;
-    }
-    if (pattern[start] !== '{') continue;
-    const parts: string[] = [];
-    let depth = 0;
-    let part = '';
-    for (let i = start + 1; i < pattern.length; i++) {
-      const char = pattern[i]!;
-      if (char === '\\' && i + 1 < pattern.length) {
-        part += char + pattern[++i];
-      } else if (char === '{') {
-        depth++;
-        part += char;
-      } else if (char === '}' && depth > 0) {
-        depth--;
-        part += char;
-      } else if (char === '}') {
-        parts.push(part);
-        // `{a}` is no choice: the braces are the name's own
-        if (parts.length > 1) return { start, end: i, parts };
-        break;
-      } else if (char === ',' && depth === 0) {
-        parts.push(part);
-        part = '';
-      } else part += char;
+  // The groups that are open at a place, each with the commas of its own level
+  const open: { start: number; commas: number[] }[] = [];
+  let first: { start: number; end: number; commas: number[] } | undefined;
+  for (let i = 0; i < pattern.length; i++) {
+    const char = pattern[i]!;
+    if (char === '\\') i++;
+    else if (char === '{') open.push({ start: i, commas: [] });
+    else if (char === ',' && open.length) open.at(-1)!.commas.push(i);
+    else if (char === '}' && open.length) {
+      const group = open.pop()!;
+      // `{a}` is no choice: the braces are the name's own. Of the choices, the one that
+      // begins first is written out first
+      if (group.commas.length && (!first || group.start < first.start))
+        first = { ...group, end: i };
     }
   }
-  return undefined;
+  if (!first) return undefined;
+  const parts: string[] = [];
+  let from = first.start + 1;
+  for (const comma of [...first.commas, first.end]) {
+    parts.push(pattern.slice(from, comma));
+    from = comma + 1;
+  }
+  return { start: first.start, end: first.end, parts };
 }
 
 /**

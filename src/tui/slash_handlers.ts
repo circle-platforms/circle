@@ -3147,7 +3147,7 @@ function instructionList(host: CommandHost): string[] {
     (file.parent
       ? ` · imported by ${shownPath(file.parent)}`
       : file.globs?.length
-        ? ` · rule for ${file.globs.join(', ')}`
+        ? ` · rule for ${file.globs.join(', ')}${file.moreGlobs ? ` and ${file.moreGlobs} more` : ''}`
         : '');
   if (prompt.length) {
     lines.push(

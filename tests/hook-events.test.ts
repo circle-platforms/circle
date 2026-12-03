@@ -535,6 +535,9 @@ test("InstructionsLoaded hooks hear of the files a tool call brings: why each ca
       reply('done'),
     ],
   );
+  // What lies above the test's own folder is not the test's: no file there is read
+  (runtime.options as { instructionCeiling?: string }).instructionCeiling =
+    root;
   writeFileSync(join(workspace, 'AGENTS.md'), 'root rules');
   mkdirSync(join(workspace, 'src', 'api'), { recursive: true });
   mkdirSync(join(workspace, '.claude', 'rules'), { recursive: true });

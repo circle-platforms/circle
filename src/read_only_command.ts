@@ -206,13 +206,29 @@ const FILE_VIEWERS = new Set([
   'fgrep',
   'rg',
 ]);
+/** Those of them that look for something: their first word is what they look for, not a file. */
+const SEARCHERS = new Set(['grep', 'egrep', 'fgrep', 'rg']);
+/** The options of each that take the next word as their value. */
+const VALUE_OPTIONS: Record<string, Set<string>> = {
+  head: new Set(['-n', '-c', '--lines', '--bytes']),
+  tail: new Set(['-n', '-c', '--lines', '--bytes']),
+  nl: new Set(['-b', '-f', '-h', '-i', '-l', '-n', '-s', '-v', '-w']),
+  bat: new Set(['-r', '--line-range', '-l', '--language', '-H', '--theme']),
+  batcat: new Set(['-r', '--line-range', '-l', '--language', '-H', '--theme']),
+  grep: new Set(['-A', '-B', '-C', '-m', '--max-count', '--context']),
+  egrep: new Set(['-A', '-B', '-C', '-m', '--max-count', '--context']),
+  fgrep: new Set(['-A', '-B', '-C', '-m', '--max-count', '--context']),
+  rg: new Set(['-A', '-B', '-C', '-m', '--max-count', '--context', '-g', '-t']),
+};
 
 /**
- * The words of a command that may name the one file it shows, or nothing when the command is
- * not one program of those run on its own: no pipe, no redirect, nothing the shell would
- * expand. Which of the words is a file is for the caller to say, who knows the folder: a
- * command that shows one file reads it as `read_file` does. `sed` counts only as `sed -n` with
- * lines to print. Not on Windows, whose shells read a command another way.
+ * The words of a command that name the files it shows, or nothing when the command is not one
+ * program of those run on its own: no pipe, no redirect, nothing the shell would expand. What
+ * a search looks for and what an option takes as its value are no such words. A command shows
+ * one file, and so reads it as `read_file` does, when there is one such word and it is a file:
+ * that is for the caller to see, who knows the folder. A search through folders shows none,
+ * and `sed` counts only as `sed -n` with lines to print. Not on Windows, whose shells read a
+ * command another way.
  */
 export function viewedFileWords(
   command: string,
@@ -235,6 +251,32 @@ export function viewedFileWords(
       return undefined;
     return [args[2]!];
   }
-  const words = args.filter((arg) => arg !== '' && !arg.startsWith('-'));
+  const search = SEARCHERS.has(program);
+  const valued = VALUE_OPTIONS[program];
+  const words: string[] = [];
+  // The first word of a search is what it looks for, unless an option gave that
+  let sought = !search;
+  let options = true;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!;
+    if (options && arg === '--') {
+      options = false;
+      continue;
+    }
+    if (options && arg.startsWith('-') && arg !== '-') {
+      if (search && /^(?:-[A-Za-z]*[rR][A-Za-z]*|--\w*recursive)$/.test(arg))
+        return undefined;
+      if (search && ['-e', '--regexp', '-f', '--file'].includes(arg)) {
+        sought = true;
+        i++;
+      } else if (valued?.has(arg)) i++;
+      continue;
+    }
+    if (!sought) {
+      sought = true;
+      continue;
+    }
+    words.push(arg);
+  }
   return words.length ? words : undefined;
 }

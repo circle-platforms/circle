@@ -21,6 +21,7 @@ import {
 import type { Picker } from '../src/ink/components/picker.js';
 import { SessionApp } from '../src/tui/session_app.js';
 import { renderScreen, transcriptRows } from '../src/tui/render.js';
+import { shownPath } from '../src/plan_file.js';
 import {
   parseSlash,
   closeMatch,
@@ -2440,19 +2441,30 @@ test('/memory lists, after the files of the prompt, those the conversation was g
     /^read since, for the files worked on · [\d,]+ bytes:$/.test(line),
   );
   assert.ok(heading > 0, list);
-  // Numbered on from the files of the prompt, each with why it is there
+  // Numbered on from the files of the prompt, each with why it is there. A machine may have
+  // instruction files above the test's folder: the rows are found by their own files
+  const numbered = (line: string) => Number(/^ {2}(\d+)\. /.exec(line)?.[1]);
+  const last = numbered(lines[heading - 1]!);
+  assert.ok(last >= 1, list);
   assert.match(
-    lines[heading - 1]!,
-    /^ {2}1\. project · .*AGENTS\.md · 13 bytes$/,
+    lines
+      .slice(0, heading)
+      .find((line) => line.includes(shownPath(join(workspace, 'AGENTS.md'))))!,
+    /^ {2}\d+\. project · .*AGENTS\.md · 13 bytes$/,
   );
+  const after = lines.slice(heading + 1);
+  const folder = after.find((line) =>
+    line.includes(shownPath(join(workspace, 'src', 'CLAUDE.md'))),
+  )!;
+  const rule = after.find((line) =>
+    line.includes(shownPath(join(workspace, '.claude', 'rules', 'ts.md'))),
+  )!;
+  assert.match(folder, /^ {2}\d+\. project · .*CLAUDE\.md · 12 bytes$/);
   assert.match(
-    lines[heading + 1]!,
-    /^ {2}2\. project · .*CLAUDE\.md · 12 bytes$/,
+    rule,
+    /^ {2}\d+\. project · .*ts\.md · 10 bytes · rule for \*\*\/\*\.ts$/,
   );
-  assert.match(
-    lines[heading + 2]!,
-    /^ {2}3\. project · .*ts\.md · 10 bytes · rule for \*\*\/\*\.ts$/,
-  );
+  assert.ok(numbered(folder) > last && numbered(rule) > numbered(folder));
   // And opened by that number
   const opened: string[] = [];
   (
@@ -2461,7 +2473,7 @@ test('/memory lists, after the files of the prompt, those the conversation was g
     opened.push(path);
     return false;
   };
-  await app.submit('/memory open 3');
+  await app.submit(`/memory open ${numbered(rule)}`);
   assert.deepEqual(opened, [join(workspace, '.claude', 'rules', 'ts.md')]);
 });
 
@@ -2488,9 +2500,13 @@ test('/memory lists the instruction files the session read, with whose each is a
   const list = app.state.notices.at(-1)!;
   // The list of remembered lines is where it was; the files follow it
   assert.match(list, /^What Circle remembers between sessions:/);
+  // The rows of the test's own files: a machine may have instruction files above its folders
   const rows = list
     .split('\n')
-    .filter((line) => /^ {2}\d+\. (yours|project|this machine) · /.test(line));
+    .filter((line) => /^ {2}\d+\. (yours|project|this machine) · /.test(line))
+    .filter((line) =>
+      [workspace, userHome].some((folder) => line.includes(shownPath(folder))),
+    );
   const row = (name: string) => {
     const found = rows.find((line) => line.includes(name));
     assert.ok(found, `${name} in\n${list}`);
@@ -2560,7 +2576,7 @@ test('/memory lists the instruction files the session read, with whose each is a
   await app.submit('/memory open 99');
   assert.equal(
     app.state.flash,
-    `there are only ${rows.length} files in the list`,
+    `there are only ${app.runtime!.loadedInstructionFiles.length} files in the list`,
   );
 });
 test('/approvals deny writes your own rule, project deny the project, list numbers them and forget takes one away', async (t) => {
