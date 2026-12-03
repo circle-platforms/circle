@@ -9,15 +9,26 @@ import {
   saveCredentials,
   trustFolder,
 } from '../src/settings.js';
-import type { Message, ModelResponse } from '../src/types.js';
+import { emptyUsage, type Message, type ModelResponse } from '../src/types.js';
 import { cleanup, scratch, summaryOf } from './helpers.js';
 
 const reply = (content: string, id = content): Partial<ModelResponse> => ({
   message: { id, role: 'assistant', content } as Message,
 });
+/**
+ * The instruction files of the workspace itself. A runtime reads every folder above it too, up to
+ * the top of the disk, and what a machine holds above the test's own folder is not the test's.
+ */
+const own = (runtime: AgentRuntime) =>
+  runtime.loadedInstructions.filter((file) =>
+    file.path.startsWith(runtime.options.workspace),
+  );
 
 /** A workspace with its own instruction file and memory file, and a data folder and a home of the test's own. */
-function fixture(t: test.TestContext, replies: Partial<ModelResponse>[]) {
+function fixture(
+  t: test.TestContext,
+  replies: ConstructorParameters<typeof ScriptedModel>[0],
+) {
   const base = scratch(t),
     workspace = join(base, 'work'),
     home = join(base, 'data'),
@@ -66,13 +77,13 @@ test('a conversation goes by the instruction and memory files it opened with', a
   await runtime.harness.run('fourth');
   assert.equal(system(3), system(0));
   assert.deepEqual(
-    runtime.loadedInstructions.map((file) => file.content),
+    own(runtime).map((file) => file.content),
     ['RULES ONE'],
   );
   // The person asks for the files as they are now
   runtime.reloadInstructions();
   assert.deepEqual(
-    runtime.loadedInstructions.map((file) => file.content),
+    own(runtime).map((file) => file.content),
     ['RULES TWO'],
   );
   await runtime.harness.run('fifth');
@@ -88,7 +99,7 @@ test('a conversation that has said nothing yet reads the files with its first me
     reply('three'),
   ]);
   assert.deepEqual(
-    runtime.loadedInstructions.map((file) => file.content),
+    own(runtime).map((file) => file.content),
     ['RULES ONE'],
   );
   // Changed after Circle started and before anything was sent: nothing of the prompt is in a cache yet
@@ -179,7 +190,7 @@ test('another conversation, another model and a summary each read the files agai
   saveCredentials({ api_key: 'synthetic-test-key' }, home);
   runtime.setModel('another-model');
   assert.deepEqual(
-    runtime.loadedInstructions.map((file) => file.content),
+    own(runtime).map((file) => file.content),
     ['RULES FIVE'],
   );
   assert.match(runtime.harness.system, /note five/);
@@ -211,4 +222,60 @@ test('a runtime without local context keeps no files, and reads them once it has
   await runtime.reloadIntegrations();
   await runtime.harness.run('second');
   assert.match(model.requests[1]!.system, /RULES TWO/);
+});
+
+test("a note of Circle's own before the first message does not start the conversation", async (t) => {
+  const { runtime, change, system } = fixture(t, [reply('one'), reply('two')]);
+  // The mode a session starts in leaves a note in the conversation: nothing has been sent yet
+  runtime.setPlanMode(true);
+  runtime.setPlanMode(false);
+  assert.ok(runtime.store.messages(runtime.session.id).length > 0);
+  runtime.refreshPrompt();
+  change('RULES TWO', 'note two');
+  await runtime.harness.run('first');
+  assert.match(system(0), /RULES TWO/);
+  assert.match(system(0), /note two/);
+  change('RULES THREE', 'note three');
+  await runtime.harness.run('second');
+  assert.equal(system(1), system(0));
+});
+
+test('a conversation the person comes back to reads its files as they are, and one in the middle of a turn does not', async (t) => {
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  const { runtime, model, change, system } = fixture(t, [
+    reply('one'),
+    reply('two'),
+    async (request) => {
+      await held;
+      request.token('three');
+      return {
+        message: {
+          id: 'three',
+          role: 'assistant',
+          content: 'three',
+        } as Message,
+        usage: emptyUsage(),
+      };
+    },
+  ]);
+  await runtime.harness.run('first');
+  change('RULES TWO', 'note two');
+  // As when another conversation was on screen in between
+  runtime.reopened();
+  await runtime.harness.run('second');
+  assert.match(system(1), /RULES TWO/);
+  // In the middle of a turn nothing is read: the turn goes on under the prompt it started with
+  change('RULES THREE', 'note three');
+  const running = runtime.harness.run('third');
+  while (model.requests.length < 3)
+    await new Promise((resolve) => setImmediate(resolve));
+  runtime.reopened();
+  assert.deepEqual(
+    own(runtime).map((file) => file.content),
+    ['RULES TWO'],
+  );
+  release();
+  await running;
+  assert.equal(system(2), system(1));
 });

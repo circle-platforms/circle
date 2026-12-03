@@ -2366,6 +2366,31 @@ test('/memory writes a dated line to the workspace, lists both files, and takes 
   await app.submit('/memory remove 1');
   assert.equal(app.state.flash, 'there are only 0 memory lines now');
 });
+test('a conversation left for another and come back to reads its instruction files as they are then', async (t) => {
+  const home = scratch(t);
+  const workspace = scratch(t);
+  const userHome = scratch(t);
+  writeFileSync(join(workspace, 'AGENTS.md'), 'RULES ONE');
+  const { app, runtime, model } = await session(
+    t,
+    [answer('first'), answer('elsewhere'), answer('back')],
+    { home, workspace, userHome },
+  );
+  await app.submit('in the first conversation');
+  assert.match(model.requests[0]!.system, /RULES ONE/);
+  const first = runtime.session.id;
+  await app.submit('/new');
+  writeFileSync(join(workspace, 'AGENTS.md'), 'RULES TWO');
+  // The other conversation starts now, and reads the file as it is
+  await app.submit('in the second conversation');
+  assert.match(model.requests[1]!.system, /RULES TWO/);
+  // The first one is still open in this Circle with the copy it took. Coming back to it opens it again.
+  await app.submit(`/resume ${first}`);
+  assert.equal(app.runtime, runtime);
+  await app.submit('back in the first conversation');
+  assert.match(model.requests[2]!.system, /RULES TWO/);
+  assert.doesNotMatch(model.requests[2]!.system, /RULES ONE/);
+});
 test('/memory lists the instruction files the session read, with whose each is and how much was read, and opens one in the editor', async (t) => {
   const home = scratch(t);
   const workspace = scratch(t);
@@ -2399,9 +2424,12 @@ test('/memory lists the instruction files the session read, with whose each is a
   assert.match(row(join('.claude', 'CLAUDE.md')), /\. yours · .* · 12 bytes$/);
   assert.match(row('AGENTS.md'), /\. project · .* · 13 bytes$/);
   assert.match(row('CLAUDE.local.md'), /\. this machine · .* · 9 bytes$/);
+  // The one file that was cut, found by its mark and not by a name another row could share
+  const cut = rows.filter((line) => line.endsWith(' · read to 24,000'));
+  assert.equal(cut.length, 1, list);
   assert.match(
-    row(join(workspace, 'CLAUDE.md').slice(-12)),
-    /\. project · .* · 30,000 bytes · read to 24,000$/,
+    cut[0]!,
+    /\. project · .*CLAUDE\.md · 30,000 bytes · read to 24,000$/,
   );
   // Yours first, then the project's, the file for this machine last in its folder
   assert.ok(

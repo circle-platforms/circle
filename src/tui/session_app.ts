@@ -1947,7 +1947,11 @@ export class SessionApp {
       throw new Error('session is closing');
     const oldRuntime = this.runtime;
     const old = oldRuntime?.session.id;
-    if (oldRuntime && oldRuntime !== runtime) oldRuntime.yieldLease();
+    if (oldRuntime && oldRuntime !== runtime) {
+      oldRuntime.yieldLease();
+      // Opened again from another conversation: its instruction files are read as they are now
+      runtime.reopened();
+    }
     runtime.resumeLease();
     this.state.picker = undefined;
     this.jobsList = undefined;

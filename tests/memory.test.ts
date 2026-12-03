@@ -109,6 +109,16 @@ test('an empty project still tells the model not to probe for missing instructio
     'openai',
     defaultRunOptions(),
     join(root, 'data'),
+    {
+      // Up to the test's own folder, and a home of its own: what the machine holds is not the test's
+      instructions: readInstructions(
+        workspace,
+        join(root, 'data'),
+        false,
+        join(root, 'user'),
+        { ceiling: root },
+      ),
+    },
   );
   assert.match(
     prompt,

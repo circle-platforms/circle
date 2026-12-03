@@ -6092,6 +6092,8 @@ export class RuntimeController {
           await this.carryExtensions(owner, previous);
           if (owner.isClosing || this.closing)
             throw Error('session is closing');
+          // Opened again from another conversation: its instruction files are read as they are now
+          if (previous !== id) owner.reopened();
           this.selectRuntime(owner);
           if (previous !== id) await this.dropUnused(previous);
           this.maybeContinueInterruptedTurn(owner);

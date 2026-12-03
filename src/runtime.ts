@@ -91,7 +91,7 @@ import {
   type InstructionSnapshot,
   type LoadedInstruction,
 } from './instruction_files.js';
-import { desktopChinese } from './locale.js';
+import { desktopChinese, desktopRuntime } from './locale.js';
 import {
   PLAN_CHOICE_NOTES,
   PLAN_CHOICES,
@@ -839,12 +839,12 @@ export class AgentRuntime {
   }
   /** The conversations whose person was told of files cut short or large together: once each. */
   private readonly instructionSizeTold = new Set<string>();
-  /** A copy of the files a conversation took that its InstructionsLoaded hooks have not heard of yet, and why it took it. */
-  private instructionLoads?: {
+  /** The copies of the files conversations took that their InstructionsLoaded hooks have not heard of yet, and why each was taken. */
+  private instructionLoads: {
     session: string;
     reason: 'session_start' | 'compact';
     files: LoadedInstruction[];
-  };
+  }[] = [];
   /** Why the next copy is taken, when it is for a summary; otherwise it is a conversation starting or its person asking. */
   private instructionReason?: 'compact';
   private memoryLoading?: Promise<void>;
@@ -1196,6 +1196,8 @@ export class AgentRuntime {
         } finally {
           this.instructionReason = undefined;
         }
+        // Heard of now: no step may follow a summary the person asked for
+        this.instructionHooks();
       },
       currentFrame: (sessionId) =>
         sessionId === this.session.id ? this.harness.requestFrame() : undefined,
@@ -3127,20 +3129,25 @@ export class AgentRuntime {
         ),
       },
     );
-    // By the conversation's own record, not the harness's: a prompt is built for a conversation
-    // before the harness that will run it takes the place of the one before
+    // Said something: the model has answered in it, or a turn of it is running. A note of
+    // Circle's own in a conversation nobody has asked in yet (the mode it starts in, a hook's
+    // words, a command the person ran) sends nothing to an endpoint. By the conversation's own
+    // record, not the harness's: a prompt is built for a conversation before the harness that
+    // will run it takes the place of the one before.
     const started =
-      this.store.messages(this.session.id).length > 0 ||
-      (this.harness?.sessionId === this.session.id && this.busy);
+      this.store
+        .messages(this.session.id)
+        .some((message) => message.role === 'assistant') ||
+      (this.harness?.sessionId === this.session.id && this.harness.busy);
     this.instructions = started
       ? { session: this.session.id, files }
       : undefined;
     if (started)
-      this.instructionLoads = {
+      this.instructionLoads.push({
         session: this.session.id,
         reason: this.instructionReason ?? 'session_start',
         files: files.loaded,
-      };
+      });
     this.promptFiles = files.loaded;
     return files;
   }
@@ -3150,29 +3157,39 @@ export class AgentRuntime {
    * they say is not used. A memory file is no instruction file and has no such event.
    */
   private instructionHooks(): void {
-    const loads = this.instructionLoads;
-    if (loads?.session !== this.session.id) return;
-    this.instructionLoads = undefined;
+    const session = this.session.id;
+    const loads = this.instructionLoads.filter(
+      (load) => load.session === session,
+    );
+    if (!loads.length) return;
+    this.instructionLoads = this.instructionLoads.filter(
+      (load) => load.session !== session,
+    );
     const runner = this.hookRunner;
     if (!runner?.has('InstructionsLoaded')) return;
     const type = { user: 'User', project: 'Project', local: 'Local' } as const;
-    for (const file of loads.files) {
-      if (/(^|[\\/])memory\.md$/i.test(file.path)) continue;
-      void runner
-        .run({
-          event: 'InstructionsLoaded',
-          sessionId: loads.session,
-          cwd: this.options.workspace,
-          matchValue: loads.reason,
-          fields: {
-            file_path: file.path,
-            memory_type: type[file.scope],
-            load_reason: loads.reason,
-          },
-          secrets: this.runSecrets(),
-        })
-        .catch(() => {});
-    }
+    const secrets = this.runSecrets();
+    // One file after another, so that a hook that runs once has run before the next file asks
+    void (async () => {
+      for (const load of loads)
+        for (const file of load.files) {
+          if (/(^|[\\/])memory\.md$/i.test(file.path)) continue;
+          await runner
+            .run({
+              event: 'InstructionsLoaded',
+              sessionId: session,
+              cwd: this.options.workspace,
+              matchValue: load.reason,
+              fields: {
+                file_path: file.path,
+                memory_type: type[file.scope],
+                load_reason: load.reason,
+              },
+              secrets,
+            })
+            .catch(() => {});
+        }
+    })();
   }
   /**
    * Tells the person, once for a conversation, of instruction files cut short or large together:
@@ -3190,6 +3207,8 @@ export class AgentRuntime {
       this.instructions.files.loaded,
       shownPath,
       desktopChinese(),
+      // The window has no list of them to point to
+      !desktopRuntime(),
     );
     if (notice)
       this.bus.emit('info', { payload: { instructions_notice: notice } });
@@ -3202,6 +3221,14 @@ export class AgentRuntime {
     if (this.busy) throw new Error('reload after the current turn');
     this.instructions = undefined;
     this.refreshSystemPrompt();
+    this.instructionHooks();
+  }
+  /**
+   * The person came back to this conversation from another one that is open: it reads its files
+   * as they are now, as a conversation opened from the store does. Not in the middle of a turn.
+   */
+  reopened(): void {
+    if (!this.busy && !this.closing) this.reloadInstructions();
   }
   private systemPrompt(model: string): string {
     this.loadSubagentFiles();
@@ -5079,6 +5106,7 @@ export class AgentRuntime {
     // Another model has another prompt, so nothing of the old one is in a cache: the files are read again with it
     this.instructions = undefined;
     this.refreshSystemPrompt();
+    this.instructionHooks();
   }
   /** An explicit login/logout replaces every cached client, including future sessions. */
   refreshConnection(settings: CircleSettings): void {

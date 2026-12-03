@@ -378,10 +378,7 @@ test('InstructionsLoaded hooks hear of each instruction file a conversation take
       },
     ]);
   await runtime.compact('', new AbortController().signal);
-  assert.equal(
-    (await runtime.harness.run('after the summary')).answer,
-    'after',
-  );
+  // Heard of with the summary itself: nothing has to be asked after it
   await until(() => heard().length >= 6);
   assert.deepEqual(
     heard(),
@@ -389,6 +386,69 @@ test('InstructionsLoaded hooks hear of each instruction file a conversation take
       String(a).localeCompare(String(b)),
     ),
   );
+  assert.equal(
+    (await runtime.harness.run('after the summary')).answer,
+    'after',
+  );
+  assert.equal(heard().length, 6);
+});
+
+test('an InstructionsLoaded hook that runs once runs for the first file alone', async (t) => {
+  const { home, workspace, runtime, seen } = setup(
+    t,
+    { InstructionsLoaded: undefined },
+    'return undefined;',
+    [reply('hello back'), reply('again back')],
+  );
+  // The same hook, once: the settings are written again and read with a reload
+  const settings = JSON.parse(
+    readFileSync(join(home, 'settings.json'), 'utf8'),
+  );
+  settings.hooks.InstructionsLoaded[0].hooks[0].once = true;
+  writeFileSync(join(home, 'settings.json'), JSON.stringify(settings));
+  await runtime.reloadIntegrations();
+  writeFileSync(join(workspace, 'AGENTS.md'), 'project rules');
+  writeFileSync(join(workspace, 'CLAUDE.md'), 'more rules');
+  writeFileSync(join(workspace, 'CLAUDE.local.md'), 'local rules');
+  await runtime.harness.run('hello');
+  await until(() => seen().length >= 1);
+  // The files are told one after another, so the hook has run and is spent before the next
+  // file would ask for it. The turn after shows that nothing more came of the first.
+  await runtime.harness.run('again');
+  assert.equal(seen().length, 1);
+});
+
+test('a conversation opened again is heard of, and so is the summary that follows before anything is asked in it', async (t) => {
+  const { root, workspace, runtime, seen } = setup(
+    t,
+    { InstructionsLoaded: undefined },
+    'return undefined;',
+    [reply('hello back'), reply(summaryOf('the summary'))],
+  );
+  writeFileSync(join(workspace, 'AGENTS.md'), 'project rules');
+  const reasons = () =>
+    seen()
+      .filter((input) => String(input.file_path).startsWith(root))
+      .map((input) => input.load_reason);
+  await runtime.harness.run('hello');
+  await until(() => reasons().length >= 1);
+  assert.deepEqual(reasons(), ['session_start']);
+  // Another conversation, and back to the first: it takes its copy when it is opened, and no
+  // step follows yet to tell the hooks
+  const first = runtime.session.id;
+  await runtime.newSession();
+  await runtime.switchSession(first);
+  for (let index = 0; index < 8; index++)
+    runtime.store.append(runtime.session.id, [
+      {
+        id: 'old-' + index,
+        role: index % 2 ? 'assistant' : 'user',
+        content: 'history ' + index,
+      },
+    ]);
+  await runtime.compact('', new AbortController().signal);
+  await until(() => reasons().length >= 3);
+  assert.deepEqual(reasons(), ['session_start', 'session_start', 'compact']);
 });
 
 test('an InstructionsLoaded matcher names the reason a file was loaded for', async (t) => {
