@@ -6849,6 +6849,7 @@ export class RuntimeController {
         )
           throw Error('trust the workspace first');
         await runtime.reloadIntegrations();
+        runtime.reloadInstructions();
         if (!this.options.model && isReady(runtime.options.settings)) {
           if (runtime.pausedTurn && runtime.usesGatewayModel)
             runtime.refreshConnection(runtime.options.settings);

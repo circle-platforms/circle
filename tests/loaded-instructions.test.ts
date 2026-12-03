@@ -99,7 +99,7 @@ test('disabled local context reports an empty catalog rather than discovered but
   );
   assert.deepEqual(captured, []);
 });
-test('runtime catalog changes only when prompt is rebuilt and matches the next scripted model request', async (t) => {
+test('runtime catalog shows the files as they are until the first message, changes after it only when the conversation reads them again, and matches the next scripted model request', async (t) => {
   const { workspace, home } = fixture(t);
   const model = new ScriptedModel([
     { message: { id: 'reply', role: 'assistant', content: 'ok' } as Message },
@@ -142,6 +142,7 @@ test('runtime catalog changes only when prompt is rebuilt and matches the next s
   assert.deepEqual(runtime.loadedInstructions, initial);
   initial[0]!.content = 'MUTATED GETTER';
   assert.notEqual(runtime.loadedInstructions[0]!.content, 'MUTATED GETTER');
+  // The conversation has said nothing yet: a prompt built for it shows the files as they are
   runtime.refreshPrompt();
   assert.equal(
     runtime.loadedInstructions.find((file) => file.path === expectedLeaf)
@@ -162,7 +163,13 @@ test('runtime catalog changes only when prompt is rebuilt and matches the next s
     runtime.loadedInstructions.some((file) => file.path === expectedNewFile),
     'deletion does not rewrite the already-loaded prompt',
   );
+  // From its first message on, a prompt built again for another reason reads no file
   runtime.refreshPrompt();
+  assert.ok(
+    runtime.loadedInstructions.some((file) => file.path === expectedNewFile),
+    'a rebuild alone reads no file',
+  );
+  runtime.reloadInstructions();
   assert.ok(
     !runtime.loadedInstructions.some((file) => file.path === expectedNewFile),
   );

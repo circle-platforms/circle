@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, statSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { platform } from 'node:os';
 import { currentBranch } from './git_info.js';
@@ -9,7 +9,10 @@ import {
   type AttributionSettings,
 } from './attribution.js';
 import type { RunOptions } from './run_options.js';
-import { formatMemorySources, readCappedText } from './memory_sources.js';
+import {
+  readInstructions,
+  type InstructionSnapshot,
+} from './instruction_files.js';
 const prompts = fileURLToPath(new URL('./prompts/', import.meta.url));
 export function readPrompt(...parts: string[]): string {
   return readFileSync(join(prompts, ...parts), 'utf8').trim();
@@ -47,33 +50,6 @@ export function selectSessionPromptName(model: string): string {
   if (name.includes('trinity')) return 'trinity';
   if (/kimi|moonshot/.test(name)) return 'kimi';
   return 'default';
-}
-export function discoverContextFiles(workspace: string): [string, string][] {
-  const files: [string, string][] = [];
-  const seen = new Set<string>();
-  // This folder only. A parent checkout's AGENTS.md must not describe a
-  // different repository to a session opened in a subdirectory.
-  const directory = resolve(workspace);
-  for (const name of [
-    'AGENTS.override.md',
-    'AGENTS.md',
-    'AGENTS.MD',
-    'CLAUDE.md',
-    'CLAUDE.MD',
-  ]) {
-    const path = join(directory, name);
-    try {
-      // bigint: see fileIdentity in memory_sources.ts
-      const stat = statSync(path, { bigint: true });
-      const identity = `${stat.dev}:${stat.ino}`;
-      if (!stat.isFile() || seen.has(identity)) continue;
-      seen.add(identity);
-      files.push([path, readCappedText(path)]);
-    } catch {
-      /* No instruction file here. */
-    }
-  }
-  return files;
 }
 function sessionPrompt(model: string): string {
   let session = readPrompt('session', selectSessionPromptName(model) + '.md')
@@ -145,6 +121,11 @@ export interface ContextInstruction {
 export interface PromptCatalog {
   /** Reports this successful build's project context; never a later rescan. */
   onContextFiles?: (files: readonly ContextInstruction[]) => void;
+  /**
+   * The instruction and memory files as the conversation read them. Without them the files are read
+   * from disk for this one build.
+   */
+  instructions?: InstructionSnapshot;
   userHome?: string;
   localContext?: boolean;
   skills?: { name: string; description: string }[];
@@ -261,10 +242,17 @@ export function buildSystemPrompt(
       ];
   if (catalog.sessionPreferences && catalog.localContext !== false)
     sections.push(catalog.sessionPreferences);
-  const files =
-    options.no_context_files || catalog.localContext === false
-      ? []
-      : discoverContextFiles(workspace);
+  const instructions: InstructionSnapshot =
+    catalog.localContext === false
+      ? { files: [], memory: '' }
+      : (catalog.instructions ??
+        readInstructions(
+          workspace,
+          home,
+          options.no_context_files,
+          catalog.userHome,
+        ));
+  const files = instructions.files;
   if (!options.no_context_files) {
     if (files.length)
       sections.push(
@@ -278,17 +266,7 @@ export function buildSystemPrompt(
           '\n</project_context>',
       );
   }
-  const memory =
-    catalog.localContext === false
-      ? ''
-      : formatMemorySources(
-          workspace,
-          home,
-          files.map(([path]) => path),
-          options.no_context_files,
-          catalog.userHome,
-        );
-  if (memory) sections.push(memory);
+  if (instructions.memory) sections.push(instructions.memory);
   // The model otherwise probes for AGENTS.md beside a README read, and the
   // missing file shows up as a failed read_file. These files are already in
   // the prompt when they exist.

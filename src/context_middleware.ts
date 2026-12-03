@@ -101,6 +101,19 @@ export interface ContextOptions {
       summary: string,
     ) => Promise<void>;
   };
+  /**
+   * A summary took the place of a conversation's earlier messages. Told before the hooks after a
+   * compaction run, and with or without hooks.
+   */
+  compacted?: (sessionId: string) => void;
+  /**
+   * The system prompt and tools a conversation's next request has now, for a caller whose prompt
+   * `compacted` can change: the request is measured again with them. Without it, or for a
+   * conversation it knows nothing of, the ones `prepare` was given are measured.
+   */
+  currentFrame?: (
+    sessionId: string,
+  ) => { system: string; tools: Tool[] } | undefined;
 }
 export function messageTokens(messages: Message[]): number {
   return messageTokenEstimate(messages);
@@ -348,6 +361,9 @@ export class ContextManager {
         trigger:
           estimate >= budget.window * AUTO_COMPACT_SHARE ? 'auto' : 'overflow',
       });
+      // What the request will be sent with, when the compaction changed it
+      const frame = this.options.currentFrame?.(sessionId);
+      if (frame) ({ system, tools } = frame);
       projected = this.project(sessionId);
       budget = requestBudget(
         model,
@@ -418,8 +434,20 @@ export class ContextManager {
     frame: CompactionFrame = {},
   ): Promise<string> {
     const hooks = this.options.compactHooks;
-    if (!hooks)
-      return this.compactor.compact(sessionId, model, signal, hint, frame);
+    const prior = this.store.contextState(sessionId).summary?.cutoffMessageId;
+    if (!hooks) {
+      const result = await this.compactor.compact(
+        sessionId,
+        model,
+        signal,
+        hint,
+        frame,
+      );
+      const summary = this.store.contextState(sessionId).summary;
+      if (summary && summary.cutoffMessageId !== prior)
+        this.options.compacted?.(sessionId);
+      return result;
+    }
     const trigger =
       frame.hookTrigger ??
       (frame.trigger === 'auto' || frame.trigger === 'overflow'
@@ -429,7 +457,6 @@ export class ContextManager {
     const before = await hooks.before(sessionId, trigger, hint, signal);
     if (before.blocked !== undefined)
       return `Compaction blocked by a hook: ${before.blocked}`;
-    const prior = this.store.contextState(sessionId).summary?.cutoffMessageId;
     const result = await this.compactor.compact(
       sessionId,
       model,
@@ -438,8 +465,10 @@ export class ContextManager {
       frame,
     );
     const summary = this.store.contextState(sessionId).summary;
-    if (summary && summary.cutoffMessageId !== prior)
+    if (summary && summary.cutoffMessageId !== prior) {
+      this.options.compacted?.(sessionId);
       await hooks.after(sessionId, trigger, summary.text);
+    }
     return result;
   }
 }

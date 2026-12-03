@@ -264,6 +264,66 @@ test('automatic compaction uses a balanced prefix, retains raw bytes, and expose
   assert.deepEqual(artifact, raw.slice(0, 9));
   assert.equal(model.requests[0]!.tools.length, 0);
 });
+test('a summary that takes the place of earlier messages is told to the caller once, and the next request is measured with the prompt the caller has then', async (t) => {
+  const root = scratch(t);
+  const store = new CheckpointStore(root);
+  cleanup(t, () => store.close());
+  const history = (session: string) => {
+    const raw: Message[] = [];
+    for (let i = 0; i < 6; i++)
+      raw.push(
+        {
+          id: 'user-' + i,
+          role: 'user',
+          content: 'goal ' + i + 'x'.repeat(3000),
+        },
+        assistant('ai-' + i, 'answer ' + i),
+      );
+    store.append(session, raw);
+  };
+  const signal = new AbortController().signal;
+  const first = store.create(root, 'test');
+  history(first.id);
+  const told: string[] = [];
+  let system = 'the prompt before';
+  const manager = new ContextManager(store, join(root, 'data'), {
+    contextWindow: 10000,
+    compacted: (session) => {
+      told.push(session);
+      system = 'the prompt after';
+    },
+    currentFrame: () => ({ system, tools: [] }),
+  });
+  const model = new ScriptedModel([
+    { message: assistant('summary', 'structured summary') },
+  ]);
+  await manager.prepare(first.id, model, system, [], signal);
+  assert.deepEqual(told, [first.id]);
+  // The summary was asked under the prompt the conversation had, not the one its caller took afterwards
+  assert.equal(model.requests.length, 1);
+  // Nothing new to summarize: nothing is told again
+  await manager.prepare(first.id, model, system, [], signal);
+  assert.deepEqual(told, [first.id]);
+  // A caller whose prompt grew with the summary: the request that follows is measured with it, and does not fit
+  const second = store.create(root, 'test');
+  history(second.id);
+  const tight = new ContextManager(store, join(root, 'tight'), {
+    contextWindow: 10000,
+    currentFrame: () => ({ system: 'y'.repeat(60000), tools: [] }),
+  });
+  await assert.rejects(
+    tight.prepare(
+      second.id,
+      new ScriptedModel([
+        { message: assistant('summary-2', 'structured summary') },
+      ]),
+      '',
+      [],
+      signal,
+    ),
+    BudgetExceeded,
+  );
+});
 test('plan reminders are bounded, after tool results, current-turn-only and do not treat subagents as the main agent', () => {
   const todos = [{ content: 'work', status: 'in_progress' as const }];
   const raw: Message[] = [

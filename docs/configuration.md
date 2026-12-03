@@ -39,7 +39,7 @@ Circle creates most of these when it first needs them. Hook runs are appended to
 
 ## Instruction files
 
-Instruction files tell Circle how to work: build commands, conventions, things to avoid. Circle reads them when a session opens and puts them in the system prompt, in this order:
+Instruction files tell Circle how to work: build commands, conventions, things to avoid. Circle reads them when a conversation starts and puts them in the system prompt, in this order:
 
 | Where                | Which files                                                                                 |
 | -------------------- | ------------------------------------------------------------------------------------------- |
@@ -50,7 +50,7 @@ Instruction files tell Circle how to work: build commands, conventions, things t
 
 Project instruction files come from the workspace folder only. A parent checkout's `AGENTS.md` is not applied to a session opened in a subdirectory. Your personal files, in the data folder and under your home directory, still apply in every folder. Each file goes into the prompt once: a file reached under two names (as `AGENTS.md` and `agents.md` are on macOS) is read once. Only the first 24,000 bytes of each file go in; a note in the prompt says when the rest was left out.
 
-Circle reads them again when you start a new session, open another one, or switch models. The prompt then tells the model that any of those files that exist are already included, and not to call `read_file` to look for one that is not.
+A conversation reads the files with its first message, or when you open an earlier conversation, and goes by them as it read them. Changing one in the middle of a conversation, whether you do it or the model does, does not change the prompt of that conversation: the start of every request stays the same, which is what an endpoint keeps in its cache. Circle reads the files again when you start a new session, open another one or switch models, when a summary takes the place of the earlier messages (see [Compaction](sessions.md#compaction)), and when you ask for it with `/reload` or `/memory refresh`. The prompt tells the model that any of those files that exist are already included, and not to call `read_file` to look for one that is not.
 
 To have Circle write a starting `AGENTS.md` for a project, run `/init`. It reads the repository and drafts one. Add a focus after it, for example `/init testing conventions`.
 

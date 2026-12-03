@@ -4495,6 +4495,7 @@ export class SessionApp {
       for (const problem of keys.problems) this.fail(problem);
       try {
         await runtime.reloadIntegrations();
+        runtime.reloadInstructions();
       } catch (error) {
         if (this.ended || runtime.isClosing) return;
         this.inView(view, () =>

@@ -98,7 +98,7 @@ An endpoint that has cached the start of a request charges less for that part an
 
 An endpoint that refuses the breakpoints or the key gets the same request again without them, as with any other rejected parameter.
 
-The cache holds only while the start of the request stays the same. The next request writes it anew after you switch the model or the thinking depth, enter or leave plan mode, after a tool set changes (the browser or knowledge tools on first use, an MCP server connecting), after the system prompt changes (instruction files, memory, variables) and after a compaction. The footer's cache hit rate is the share of input tokens the endpoint read from its cache.
+The cache holds only while the start of the request stays the same. The next request writes it anew after you switch the model or the thinking depth, enter or leave plan mode, after a tool set changes (the browser or knowledge tools on first use, an MCP server connecting), after the system prompt changes (a variable, or the instruction and memory files when you have them read again with `/reload` or `/memory refresh`) and after a compaction. An instruction file changed in the middle of a conversation does not change its prompt: see [Instruction files](configuration.md#instruction-files). The footer's cache hit rate is the share of input tokens the endpoint read from its cache.
 
 ## When a request fails
 

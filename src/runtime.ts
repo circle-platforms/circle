@@ -85,6 +85,10 @@ import {
   type ContextInstruction,
 } from './system_prompt.js';
 import {
+  readInstructions,
+  type InstructionSnapshot,
+} from './instruction_files.js';
+import {
   PLAN_CHOICE_NOTES,
   PLAN_CHOICES,
   planAnswer,
@@ -821,6 +825,8 @@ export class AgentRuntime {
   readonly knowledge: KnowledgeConnection;
   private sessionMemory?: SessionMemory;
   private memorySession?: string;
+  /** The instruction and memory files as this conversation read them, and the conversation it was. */
+  private instructions?: { session: string; files: InstructionSnapshot };
   private memoryLoading?: Promise<void>;
   private memoryPrompt = '';
   get sessionMemoryContext(): string {
@@ -1160,6 +1166,14 @@ export class AgentRuntime {
         after: (sessionId, trigger, summary) =>
           this.postCompactHooks(sessionId, trigger, summary),
       },
+      // A summary starts a context of its own: it reads the instruction and memory files as they are now
+      compacted: (sessionId) => {
+        if (sessionId !== this.session.id) return;
+        this.instructions = undefined;
+        this.refreshSystemPrompt();
+      },
+      currentFrame: (sessionId) =>
+        sessionId === this.session.id ? this.harness.requestFrame() : undefined,
       progress: (event) => {
         const owner = this.childJobOwners.get(event.sessionId);
         // The background job a subagent works under, its own or one above it
@@ -3054,6 +3068,44 @@ export class AgentRuntime {
     }
     return { agents: [...byName.values()], problems };
   }
+  /**
+   * The instruction and memory files this conversation goes by. A conversation that has said
+   * nothing yet has none of its own: nothing of it is in any cache, so each prompt built for it
+   * shows the files as they are. From its first message on it keeps the copy read then, until it
+   * reads the files again. A runtime without local context has none.
+   */
+  private sessionInstructions(): InstructionSnapshot | undefined {
+    if (this.options.localContext === false) {
+      this.instructions = undefined;
+      return undefined;
+    }
+    if (this.instructions?.session === this.session.id)
+      return this.instructions.files;
+    const files = readInstructions(
+      this.options.workspace,
+      this.options.home,
+      this.runOptions.no_context_files,
+      this.options.userHome,
+    );
+    // By the conversation's own record, not the harness's: a prompt is built for a conversation
+    // before the harness that will run it takes the place of the one before
+    const started =
+      this.store.messages(this.session.id).length > 0 ||
+      (this.harness?.sessionId === this.session.id && this.busy);
+    this.instructions = started
+      ? { session: this.session.id, files }
+      : undefined;
+    return files;
+  }
+  /**
+   * Reads the instruction and memory files again, for a person who changed one and wants the
+   * conversation to go by it now: `/reload` and `/memory refresh`.
+   */
+  reloadInstructions(): void {
+    if (this.busy) throw new Error('reload after the current turn');
+    this.instructions = undefined;
+    this.refreshSystemPrompt();
+  }
   private systemPrompt(model: string): string {
     this.loadSubagentFiles();
     this.skills =
@@ -3064,6 +3116,7 @@ export class AgentRuntime {
             this.options.home,
             this.options.userHome,
           );
+    const instructions = this.sessionInstructions();
     const build = (sessionPreferences: string) =>
       buildSystemPrompt(
         this.options.workspace,
@@ -3073,6 +3126,7 @@ export class AgentRuntime {
         this.options.home,
         {
           sessionPreferences,
+          instructions,
           skills: this.skills,
           onContextFiles: (files) => {
             this.promptInstructions = files.map((file) => ({ ...file }));
@@ -4925,6 +4979,8 @@ export class AgentRuntime {
     nextModel.effort = effort;
     this.baseModel = nextModel;
     this.harness.model = this.modelWithSearch(this.baseModel);
+    // Another model has another prompt, so nothing of the old one is in a cache: the files are read again with it
+    this.instructions = undefined;
     this.refreshSystemPrompt();
   }
   /** An explicit login/logout replaces every cached client, including future sessions. */
