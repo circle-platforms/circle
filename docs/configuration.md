@@ -52,6 +52,8 @@ Your own files, in the data folder and under your home, come first and apply in 
 
 All of them go in, one after another; none replaces another. Each file goes into the prompt once: a file reached under two names (as `AGENTS.md` and `agents.md` are on macOS, or through a link) is read once, and a file that is your own is read as yours even when a folder above the workspace reaches it too. Only the first 24,000 bytes of each file go in; a note in the prompt says when the rest was left out.
 
+A comment that begins a line (`<!-- … -->`, on one line or over several) is left out before the file goes in, and does not count toward the 24,000 bytes: it is the place for notes to the people who keep the file. A comment in the middle of a line stays, and so does everything inside a fenced code block. `read_file` shows the file as it is.
+
 A conversation reads the files with its first message, or when you open an earlier conversation, and goes by them as it read them. Changing one in the middle of a conversation, whether you do it or the model does, does not change the prompt of that conversation: the start of every request stays the same, which is what an endpoint keeps in its cache. Circle reads the files again when you start a new session, open another one or switch models, when a summary takes the place of the earlier messages (see [Compaction](sessions.md#compaction)), and when you ask for it with `/reload` or `/memory refresh`. The prompt tells the model that any of those files that exist are already included, and not to call `read_file` to look for one that is not.
 
 To have Circle write a starting `AGENTS.md` for a project, run `/init`. It reads the repository and drafts one. Add a focus after it, for example `/init testing conventions`.

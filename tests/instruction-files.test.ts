@@ -7,6 +7,11 @@ import {
   instructionFolders,
   readInstructions,
 } from '../src/instruction_files.js';
+import {
+  CONTEXT_FILE_CAP,
+  readCappedText,
+  stripBlockComments,
+} from '../src/memory_sources.js';
 import { buildSystemPrompt } from '../src/system_prompt.js';
 import { defaultRunOptions } from '../src/run_options.js';
 import { AgentRuntime } from '../src/runtime.js';
@@ -211,4 +216,65 @@ test('what a folder brings lists the instruction files above it after its own, t
   );
   assert.ok(at(join('repo', 'CLAUDE.local.md')) < at(join('top', 'AGENTS.md')));
   assert.ok(names[at(join('top', 'AGENTS.md'))]!.length > 'AGENTS.md'.length);
+});
+
+test('a comment that begins a line is left out of an instruction file, and one in a line or in a code block stays', (t) => {
+  const kept = (text: string) => stripBlockComments(text);
+  assert.equal(
+    kept('rule one\n<!-- for maintainers -->\nrule two'),
+    'rule one\nrule two',
+  );
+  // Over several lines, with what follows it on its last line kept
+  assert.equal(kept('a\n  <!-- one\ntwo\nthree --> after\nb'), 'a\n after\nb');
+  assert.equal(kept('<!-- first -->\n<!-- second -->\nrule'), 'rule');
+  // In the middle of a line it is part of the sentence
+  assert.equal(kept('keep <!-- this --> here'), 'keep <!-- this --> here');
+  // In a code block it is the example itself: either fence, and a longer one inside a shorter stays open
+  for (const block of [
+    '```html\n<!-- shown -->\n```',
+    '~~~\n<!-- shown -->\n~~~',
+    '````\n```\n<!-- shown -->\n```\n````',
+    '    <!-- indented as code -->',
+  ])
+    assert.equal(kept(block), block);
+  assert.equal(
+    kept('```\n<!-- shown -->\n```\n<!-- gone -->\nrule'),
+    '```\n<!-- shown -->\n```\nrule',
+  );
+  // Never closed: taking it out would take the rest of the file
+  assert.equal(kept('rule\n<!-- open\nmore'), 'rule\n<!-- open\nmore');
+  // Lines that end as Windows writes them, and a file that begins with a byte order mark
+  assert.equal(kept('a\r\n<!-- x -->\r\nb'), 'a\r\nb');
+  assert.equal(kept('\uFEFF<!-- x -->\nrule'), 'rule');
+  // In the prompt, and counted before the cap: comments alone do not cut a file short
+  const base = scratch(t),
+    file = join(base, 'AGENTS.md');
+  write(
+    file,
+    `<!--\n${'note for people\n'.repeat(3000)}-->\nBUILD WITH make\n`,
+  );
+  assert.ok(
+    Buffer.byteLength('note for people\n'.repeat(3000)) > CONTEXT_FILE_CAP,
+  );
+  assert.equal(readCappedText(file), 'BUILD WITH make');
+  const prompt = buildSystemPrompt(
+    base,
+    'scripted',
+    'openai',
+    defaultRunOptions(),
+    undefined,
+    {
+      instructions: readInstructions(
+        base,
+        undefined,
+        false,
+        join(base, 'user'),
+        {
+          ceiling: base,
+        },
+      ),
+    },
+  );
+  assert.match(prompt, /BUILD WITH make/);
+  assert.doesNotMatch(prompt, /note for people|truncated/);
 });

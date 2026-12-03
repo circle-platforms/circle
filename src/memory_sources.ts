@@ -3,8 +3,58 @@ import { join } from 'node:path';
 import { homedir } from 'node:os';
 /** Instruction and memory files stop here, with a note when the rest was left out. */
 export const CONTEXT_FILE_CAP = 24_000;
+/**
+ * A Markdown text without its block comments: an HTML comment that begins a line, up to the `-->`
+ * that ends it. Such a comment is a note for the people who keep the file, and what it holds is
+ * not for the model. A comment in the middle of a line stays, and so does everything in a fenced
+ * code block. One that is never closed stays too: it would take the rest of the file with it.
+ */
+export function stripBlockComments(text: string): string {
+  const lines = text.split('\n');
+  const kept: string[] = [];
+  let fence: { mark: string; length: number } | undefined;
+  for (let index = 0; index < lines.length; index++) {
+    const line = index ? lines[index]! : lines[0]!.replace(/^\uFEFF/, '');
+    const fenced = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+    if (fence) {
+      kept.push(lines[index]!);
+      if (
+        fenced &&
+        fenced[1]![0] === fence.mark &&
+        fenced[1]!.length >= fence.length &&
+        !fenced[2]!.trim()
+      )
+        fence = undefined;
+      continue;
+    }
+    if (fenced) {
+      fence = { mark: fenced[1]![0]!, length: fenced[1]!.length };
+      kept.push(lines[index]!);
+      continue;
+    }
+    const opened = /^ {0,3}<!--/.exec(line);
+    if (!opened) {
+      kept.push(lines[index]!);
+      continue;
+    }
+    let last = index;
+    let closed = line.indexOf('-->', opened[0].length);
+    while (closed < 0 && last + 1 < lines.length)
+      closed = lines[++last]!.indexOf('-->');
+    if (closed < 0) {
+      kept.push(lines[index]!);
+      continue;
+    }
+    // What stands after the comment on its last line is not part of it
+    const rest = (last === index ? line : lines[last]!).slice(closed + 3);
+    if (rest.trim()) kept.push(rest);
+    index = last;
+  }
+  return kept.join('\n');
+}
 export function readCappedText(path: string): string {
-  const raw = readFileSync(path);
+  // The cap counts what goes in: a file whose comments alone take it over the cap is read whole
+  const raw = Buffer.from(stripBlockComments(readFileSync(path, 'utf8')));
   const text = raw.subarray(0, CONTEXT_FILE_CAP).toString('utf8').trim();
   if (raw.length <= CONTEXT_FILE_CAP) return text;
   return `${text}\n\n[truncated: instruction file exceeds ${CONTEXT_FILE_CAP} bytes]`;
