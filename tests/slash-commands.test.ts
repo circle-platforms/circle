@@ -545,6 +545,10 @@ test('/init sends the initialize template with the focus; a custom command repla
   assert.match(prompt, /^Create or update `AGENTS.md` for this repository\./);
   assert.match(prompt, /honor these\):\nfocus on the tests\n/);
   assert.ok(!prompt.includes('$ARGUMENTS'));
+  // It names Circle's own places, with no text left of a template it was adapted from (#644)
+  assert.match(prompt, /`\.circle\/settings\.json`/);
+  assert.match(prompt, /in the workspace's own folder/);
+  assert.doesNotMatch(prompt, /settings or \.agent|`the workspace root`/);
   await app.submit('/init');
   assert.match(
     model.requests[1]!.messages.at(-1)!.content,
