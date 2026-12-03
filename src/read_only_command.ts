@@ -191,3 +191,50 @@ export function gitQueryStartsOnlyGit(folder: string): boolean {
     );
   });
 }
+
+/** The programs that show a file's text, each on one file, as `cat` and `head` do. */
+const FILE_VIEWERS = new Set([
+  'cat',
+  'nl',
+  'bat',
+  'batcat',
+  'head',
+  'tail',
+  'sed',
+  'grep',
+  'egrep',
+  'fgrep',
+  'rg',
+]);
+
+/**
+ * The words of a command that may name the one file it shows, or nothing when the command is
+ * not one program of those run on its own: no pipe, no redirect, nothing the shell would
+ * expand. Which of the words is a file is for the caller to say, who knows the folder: a
+ * command that shows one file reads it as `read_file` does. `sed` counts only as `sed -n` with
+ * lines to print. Not on Windows, whose shells read a command another way.
+ */
+export function viewedFileWords(
+  command: string,
+  platform: string = process.platform,
+): string[] | undefined {
+  if (platform === 'win32' || /[$`<>\n\r\0*?~{}()!#;&|[\]]/.test(command))
+    return undefined;
+  const tokens = commandTokens(command, platform);
+  if (!tokens || tokens.length < 2) return undefined;
+  const [head, ...args] = tokens;
+  const program = head!.split('/').at(-1)!;
+  if (!FILE_VIEWERS.has(program)) return undefined;
+  if (program === 'sed') {
+    // Prints lines and changes nothing: `sed -n '3,9p' file`
+    if (
+      args.length !== 3 ||
+      args[0] !== '-n' ||
+      !/^\d+(?:,\d+)?p$/.test(args[1]!)
+    )
+      return undefined;
+    return [args[2]!];
+  }
+  const words = args.filter((arg) => arg !== '' && !arg.startsWith('-'));
+  return words.length ? words : undefined;
+}

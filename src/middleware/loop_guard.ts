@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { posix } from 'node:path';
 import type { Message } from '../types.js';
+import { lastBeforeInstructions } from '../tool_history.js';
 import { envFlag } from '../model_guard.js';
 import { patchPaths } from '../apply_patch.js';
 import { argumentOf } from '../tool_call_compat.js';
@@ -194,7 +195,10 @@ export function analyze(messages: Message[], window = 8): LoopStats {
   };
 }
 export function loopReminder(messages: Message[]): Message | undefined {
-  if (!envFlag('CIRCLE_LOOP_GUARD') || messages.at(-1)?.role !== 'tool')
+  if (
+    !envFlag('CIRCLE_LOOP_GUARD') ||
+    lastBeforeInstructions(messages)?.role !== 'tool'
+  )
     return undefined;
   const window = integer('CIRCLE_LOOP_WINDOW', 8);
   const lastUser = lastRealUserIndex(messages);

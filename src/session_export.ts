@@ -26,13 +26,41 @@ export function toJsonl(messages: Message[], meta: SessionMeta): string {
     exported: new Date().toISOString(),
   };
   return (
-    [header, ...messages.map((message) => ({ type: 'message', data: message }))]
+    [
+      header,
+      ...messages.map((message) => ({
+        type: 'message',
+        data: exportedMessage(message),
+      })),
+    ]
       .map((value) => JSON.stringify(value))
       .join('\n') + '\n'
   );
 }
+/**
+ * A message as it leaves this machine. The instruction files a conversation was given while it
+ * worked are not part of it: they are the folder's and the person's own, a file that stays on
+ * this machine among them. What is left is an empty note where they were, which no request
+ * carries; the conversation is given the files again where it is opened, when it works on them.
+ */
+function exportedMessage(message: Message): Message {
+  if (message.role !== 'user' || message.internal !== 'instructions')
+    return message;
+  const { instructions: _instructions, ...rest } = message;
+  return { ...rest, content: '' };
+}
 export function toSessionBundle(store: CheckpointStore, id: string): string {
-  const graph = store.exportGraph(id);
+  const stored = store.exportGraph(id);
+  const graph: SessionGraph = {
+    ...stored,
+    sessions: stored.sessions.map((node) => ({
+      ...node,
+      checkpoints: node.checkpoints.map((checkpoint) => ({
+        ...checkpoint,
+        message: checkpoint.message && exportedMessage(checkpoint.message),
+      })),
+    })),
+  };
   const root = graph.sessions.find(
     (node) => node.session.id === graph.root,
   )!.session;

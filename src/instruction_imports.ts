@@ -144,6 +144,8 @@ export interface ImportRules {
   external: boolean;
   /** Told of each import outside the workspace that was not read for want of that answer. */
   held?: (path: string) => void;
+  /** The line a cut file ends with, in place of the usual one. */
+  cut?: string;
 }
 
 /** A file an instruction file imports, with the file that names it. */
@@ -214,7 +216,11 @@ export function readImports(
       }
       let file: CappedText;
       try {
-        file = readCapped(target);
+        file = readCapped(
+          target,
+          undefined,
+          rules.cut ? { cut: rules.cut } : {},
+        );
       } catch {
         break;
       }

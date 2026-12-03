@@ -91,6 +91,12 @@ import {
   type InstructionSnapshot,
   type LoadedInstruction,
 } from './instruction_files.js';
+import {
+  givenInstructions,
+  instructionsFor,
+  instructionsMessage,
+} from './instruction_demand.js';
+import { viewedFileWords } from './read_only_command.js';
 import { desktopChinese, desktopRuntime } from './locale.js';
 import {
   externalImportsChoice,
@@ -259,6 +265,7 @@ import { migrateHookFiles } from './hook_migration.js';
 import {
   combineOutcomes,
   HookRunner,
+  hookToolPaths,
   loadHooks,
   type ConfiguredHook,
   type HookDefinition,
@@ -490,6 +497,13 @@ const BUILTIN_SUBAGENT_DESCRIPTIONS: Readonly<Record<string, string>> = {
 };
 /** Built-ins that only read: they get the read-only tools and run in read-only mode. */
 const READ_ONLY_BUILTINS = new Set(['explore', 'plan']);
+/** The tools whose call is work on the files it names: what holds for those files is read with the result. */
+const FILE_TOOLS = new Set([
+  'read_file',
+  'write_file',
+  'edit_file',
+  'apply_patch',
+]);
 /** Tools no subagent gets, whatever its definition lists: they ask the person, or act on the conversation itself. */
 const NOT_FOR_SUBAGENTS = new Set([
   'question',
@@ -841,10 +855,22 @@ export class AgentRuntime {
   get loadedInstructionFiles(): LoadedInstruction[] {
     return this.promptFiles.map((file) => ({ ...file }));
   }
+  /**
+   * The instruction files this conversation was given after tool calls and still has: those of
+   * folders below the workspace, and rules for the files it worked on. Not what a subagent of
+   * it was given, which is in the subagent's own conversation.
+   */
+  get givenInstructionFiles(): LoadedInstruction[] {
+    return givenInstructions(this.store.projectedMessages(this.session.id)).map(
+      (file) => ({ ...file }),
+    );
+  }
   /** The conversations whose person was told of files cut short or large together: once each. */
   private readonly instructionSizeTold = new Set<string>();
   /** The files the project's instruction files import from outside the workspace that the last reading left out for want of the person's word. */
   private heldImports: string[] = [];
+  /** The same for files a tool call would have brought: kept apart, since the next reading of the copy knows nothing of them. */
+  private heldLater: string[] = [];
   /** The question about those files, while it is open, and whether this runtime has asked it: once, whatever the answer. */
   private askingForImports?: Promise<void>;
   private askedForImports = false;
@@ -853,7 +879,7 @@ export class AgentRuntime {
   /** The copies of the files conversations took that their InstructionsLoaded hooks have not heard of yet, and why each was taken. */
   private instructionLoads: {
     session: string;
-    reason: 'session_start' | 'compact';
+    reason: 'session_start' | 'compact' | 'nested_traversal';
     files: LoadedInstruction[];
   }[] = [];
   /** Why the next copy is taken, when it is for a summary; otherwise it is a conversation starting or its person asking. */
@@ -1711,6 +1737,7 @@ export class AgentRuntime {
         }
       },
       planPrompt: () => planModePrompt(this.planFile.file),
+      instructions: (touch) => this.instructionsOnDemand(touch),
     });
     harness.planMode = restoredPlanMode(harness.messages);
     this.adoptPlan(harness.messages);
@@ -2081,6 +2108,8 @@ export class AgentRuntime {
         skills: this.skillScopes,
         hookScreenshot: this.options.hookScreenshot,
         sessionHooks: false,
+        // What holds for the files it works on is its to read too, in its own conversation
+        instructions: (touch) => this.instructionsOnDemand(touch),
         headless: this.options.headless,
         approvalSessionId: root,
         priceUsage: (model, usage) =>
@@ -3197,8 +3226,9 @@ export class AgentRuntime {
       for (const load of loads)
         for (const file of load.files) {
           if (/(^|[\\/])memory\.md$/i.test(file.path)) continue;
-          // A file another one imports is there for that, whatever the copy was taken for
-          const reason = file.parent ? 'include' : load.reason;
+          // A file another one imports is there for that, whatever the copy was taken for;
+          // one given after a tool call has its own reason
+          const reason = file.reason ?? (file.parent ? 'include' : load.reason);
           await runner
             .run({
               event: 'InstructionsLoaded',
@@ -3209,6 +3239,8 @@ export class AgentRuntime {
                 file_path: file.path,
                 memory_type: type[file.scope],
                 load_reason: reason,
+                ...(file.globs ? { globs: file.globs } : {}),
+                ...(file.trigger ? { trigger_file_path: file.trigger } : {}),
                 ...(file.parent ? { parent_file_path: file.parent } : {}),
               },
               secrets,
@@ -3216,6 +3248,92 @@ export class AgentRuntime {
             .catch(() => {});
         }
     })();
+  }
+  /** The `instructionExcludes` setting as a test of a path, built once for the patterns it has. */
+  private excluder?: { patterns: string; test: (path: string) => boolean };
+  private instructionExcluded(): (path: string) => boolean {
+    const patterns = this.options.settings.instructionExcludes;
+    const key = patterns.join('\n');
+    if (this.excluder?.patterns !== key)
+      this.excluder = { patterns: key, test: instructionExcluder(patterns) };
+    return this.excluder.test;
+  }
+  /**
+   * The files a tool call worked on, as the sandbox resolves their names: those a file tool
+   * was given, and the one file a command only shows, as `cat` and `head` do.
+   */
+  private touchedFiles(tool: string, args: Record<string, unknown>): string[] {
+    const resolved = (paths: unknown[]): string[] =>
+      paths.flatMap((path) => {
+        if (typeof path !== 'string' || !path.trim()) return [];
+        try {
+          return [this.sandbox.resolvePath(path.trim())];
+        } catch {
+          return [];
+        }
+      });
+    if (FILE_TOOLS.has(tool))
+      return [
+        ...new Set(resolved([...hookToolPaths(tool, args), args.filePath])),
+      ];
+    if (tool !== 'execute' || args.background) return [];
+    const words = viewedFileWords(String(args.command ?? ''));
+    if (!words) return [];
+    // Which of its words is the file: a count of lines or a pattern to look for is none
+    const files = resolved(words).filter((path) => {
+      try {
+        return statSync(path).isFile();
+      } catch {
+        return false;
+      }
+    });
+    return files.length === 1 ? files : [];
+  }
+  /**
+   * What a conversation, or a subagent of one, is given for the files a tool call of its own
+   * just worked on: the instruction files of the folders below the workspace that the files are
+   * in, and the rules whose patterns name them (instruction_demand.ts). The harness saves the
+   * message after the results of the call's batch; the system prompt stays as it is.
+   */
+  private instructionsOnDemand(touch: {
+    sessionId: string;
+    tool: string;
+    args: Record<string, unknown>;
+    queued: Message[];
+  }): Message | undefined {
+    if (this.options.localContext === false || this.runOptions.no_context_files)
+      return undefined;
+    const files = this.touchedFiles(touch.tool, touch.args);
+    if (!files.length) return undefined;
+    const snapshot = this.instructions?.files ?? this.sessionInstructions();
+    if (!snapshot) return undefined;
+    const found = instructionsFor(files, {
+      workspace: this.options.workspace,
+      snapshot,
+      given: () =>
+        [
+          ...givenInstructions(this.store.projectedMessages(touch.sessionId)),
+          ...givenInstructions(touch.queued),
+        ].map((file) => file.path),
+      excluded: this.instructionExcluded(),
+      credential: (path) => this.sandbox.isCredentialPath(path),
+      externalImports:
+        externalImportsChoice(this.options.settings, this.options.workspace) ===
+        true,
+      // Asked about when the next turn starts: nothing is asked in the middle of one
+      held: (path) => {
+        if (!this.heldLater.includes(path)) this.heldLater.push(path);
+      },
+      ...(this.options.userHome ? { userHome: this.options.userHome } : {}),
+    });
+    if (!found.length) return undefined;
+    this.instructionLoads.push({
+      session: this.session.id,
+      reason: 'nested_traversal',
+      files: found.map(({ text: _text, ...file }) => file),
+    });
+    this.instructionHooks();
+    return instructionsMessage(randomUUID(), found);
   }
   /**
    * Tells the person, once for a conversation, of instruction files cut short or large together:
@@ -3651,7 +3769,7 @@ export class AgentRuntime {
     if (
       this.askedForImports ||
       this.askingForImports ||
-      !this.heldImports.length ||
+      !(this.heldImports.length || this.heldLater.length) ||
       !this.options.question ||
       this.options.headless ||
       this.options.localContext === false ||
@@ -3660,7 +3778,7 @@ export class AgentRuntime {
     )
       return;
     this.askedForImports = true;
-    const held = [...this.heldImports];
+    const held = [...new Set([...this.heldImports, ...this.heldLater])];
     const signal = this.integrationLifetime.signal;
     const READ = 'read them';
     const asked = (async () => {

@@ -45,11 +45,32 @@ export function orderModeToolResults(messages: Message[]): Message[] {
   }
   return ordered;
 }
-const BATCH_NOTES = new Set(['mode-boundary', 'hook_notice', 'job_notice']);
+const BATCH_NOTES = new Set([
+  'mode-boundary',
+  'hook_notice',
+  'job_notice',
+  'instructions',
+]);
 function isBatchNotice(message: Message): boolean {
   return (
     message.role === 'user' &&
     message.internal !== undefined &&
     BATCH_NOTES.has(message.internal)
   );
+}
+
+/**
+ * The last message a reminder is decided by: the one before the instruction files a tool batch
+ * brought, which follow its results without being anything the model did or was told by a person.
+ */
+export function lastBeforeInstructions(
+  messages: readonly Message[],
+): Message | undefined {
+  for (let index = messages.length - 1; index >= 0; index--)
+    if (
+      messages[index]!.role !== 'user' ||
+      messages[index]!.internal !== 'instructions'
+    )
+      return messages[index];
+  return undefined;
 }

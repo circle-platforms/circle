@@ -512,6 +512,81 @@ test('InstructionsLoaded hooks hear of a file another one imports, with the file
   );
 });
 
+test("InstructionsLoaded hooks hear of the files a tool call brings: why each came, the file the tool worked on, and a rule's patterns", async (t) => {
+  const { root, workspace, runtime, seen } = setup(
+    t,
+    { InstructionsLoaded: 'nested_traversal|path_glob_match|include' },
+    'return undefined;',
+    [
+      {
+        message: {
+          id: 'reads',
+          role: 'assistant',
+          content: '',
+          tool_calls: [
+            {
+              id: 'read-1',
+              name: 'read_file',
+              args: { file_path: 'src/api/x.ts' },
+            },
+          ],
+        },
+      },
+      reply('done'),
+    ],
+  );
+  writeFileSync(join(workspace, 'AGENTS.md'), 'root rules');
+  mkdirSync(join(workspace, 'src', 'api'), { recursive: true });
+  mkdirSync(join(workspace, '.claude', 'rules'), { recursive: true });
+  writeFileSync(join(workspace, 'src', 'api', 'x.ts'), 'export {};');
+  writeFileSync(join(workspace, 'src', 'api', 'CLAUDE.md'), 'api, @more.md');
+  writeFileSync(join(workspace, 'src', 'api', 'more.md'), 'more');
+  writeFileSync(
+    join(workspace, '.claude', 'rules', 'ts.md'),
+    '---\npaths: "src/**/*.{ts,tsx}"\n---\ntypescript rules',
+  );
+  await runtime.harness.run('hello');
+  await until(() => seen().length >= 3);
+  const under = (value: unknown) =>
+    value === undefined ? undefined : String(value).slice(root.length + 1);
+  assert.deepEqual(
+    seen().map((input) => ({
+      reason: input.load_reason,
+      type: input.memory_type,
+      file: under(input.file_path),
+      trigger: under(input.trigger_file_path),
+      parent: under(input.parent_file_path),
+      globs: input.globs,
+    })),
+    [
+      {
+        reason: 'nested_traversal',
+        type: 'Project',
+        file: join('workspace', 'src', 'api', 'CLAUDE.md'),
+        trigger: join('workspace', 'src', 'api', 'x.ts'),
+        parent: undefined,
+        globs: undefined,
+      },
+      {
+        reason: 'include',
+        type: 'Project',
+        file: join('workspace', 'src', 'api', 'more.md'),
+        trigger: join('workspace', 'src', 'api', 'x.ts'),
+        parent: join('workspace', 'src', 'api', 'CLAUDE.md'),
+        globs: undefined,
+      },
+      {
+        reason: 'path_glob_match',
+        type: 'Project',
+        file: join('workspace', '.claude', 'rules', 'ts.md'),
+        trigger: join('workspace', 'src', 'api', 'x.ts'),
+        parent: undefined,
+        globs: ['src/**/*.{ts,tsx}'],
+      },
+    ],
+  );
+});
+
 test('an InstructionsLoaded matcher names the reason a file was loaded for', async (t) => {
   const { workspace, runtime, seen } = setup(
     t,

@@ -152,6 +152,7 @@ const INTERNAL_REMINDERS = new Set([
   'job_poll_reminder',
   'hook_notice',
   'hook_context',
+  'instructions',
   'mode-boundary',
   'model-retry',
   'skill',

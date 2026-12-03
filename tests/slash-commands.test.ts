@@ -2391,6 +2391,80 @@ test('a conversation left for another and come back to reads its instruction fil
   assert.match(model.requests[2]!.system, /RULES TWO/);
   assert.doesNotMatch(model.requests[2]!.system, /RULES ONE/);
 });
+test('/memory lists, after the files of the prompt, those the conversation was given for the files it worked on', async (t) => {
+  const home = scratch(t);
+  const workspace = scratch(t);
+  const userHome = scratch(t);
+  const saved = trustFolder(defaultSettings(), workspace);
+  saved.initialized = true;
+  saveSettings(saved, home);
+  writeFileSync(join(workspace, 'AGENTS.md'), 'project rules');
+  mkdirSync(join(workspace, 'src'));
+  mkdirSync(join(workspace, '.claude', 'rules'), { recursive: true });
+  writeFileSync(join(workspace, 'src', 'a.ts'), 'export {};');
+  writeFileSync(join(workspace, 'src', 'CLAUDE.md'), 'folder rules');
+  writeFileSync(
+    join(workspace, '.claude', 'rules', 'ts.md'),
+    '---\npaths: "**/*.ts"\n---\ntypescript',
+  );
+  const { app } = await session(
+    t,
+    [
+      {
+        message: {
+          id: 'reads',
+          role: 'assistant',
+          content: '',
+          tool_calls: [
+            {
+              id: 'read-a',
+              name: 'read_file',
+              args: { file_path: 'src/a.ts' },
+            },
+          ],
+        },
+      },
+      answer('read it'),
+    ],
+    { home, workspace, userHome, settings: loadSettings(home) },
+  );
+  await app.submit('read the file');
+  // Nothing of them is on screen: the conversation shows the call and the answer
+  const shown = transcriptRows(app.state, 100).join('\n');
+  assert.match(shown, /read it/);
+  assert.doesNotMatch(shown, /folder rules|typescript|circle-instructions/);
+  await app.submit('/memory');
+  const list = app.state.notices.at(-1)!;
+  const lines = list.split('\n');
+  const heading = lines.findIndex((line) =>
+    /^read since, for the files worked on · [\d,]+ bytes:$/.test(line),
+  );
+  assert.ok(heading > 0, list);
+  // Numbered on from the files of the prompt, each with why it is there
+  assert.match(
+    lines[heading - 1]!,
+    /^ {2}1\. project · .*AGENTS\.md · 13 bytes$/,
+  );
+  assert.match(
+    lines[heading + 1]!,
+    /^ {2}2\. project · .*CLAUDE\.md · 12 bytes$/,
+  );
+  assert.match(
+    lines[heading + 2]!,
+    /^ {2}3\. project · .*ts\.md · 10 bytes · rule for \*\*\/\*\.ts$/,
+  );
+  // And opened by that number
+  const opened: string[] = [];
+  (
+    app as unknown as { editFile: (path: string) => Promise<boolean> }
+  ).editFile = async (path) => {
+    opened.push(path);
+    return false;
+  };
+  await app.submit('/memory open 3');
+  assert.deepEqual(opened, [join(workspace, '.claude', 'rules', 'ts.md')]);
+});
+
 test('/memory lists the instruction files the session read, with whose each is and how much was read, and opens one in the editor', async (t) => {
   const home = scratch(t);
   const workspace = scratch(t);

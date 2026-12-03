@@ -97,7 +97,10 @@ import {
   type SkillInfo,
 } from '../skills.js';
 import { CONTEXT_FILE_CAP } from '../memory_sources.js';
-import { instructionBytes } from '../instruction_files.js';
+import {
+  instructionBytes,
+  type LoadedInstruction,
+} from '../instruction_files.js';
 import { shownPath } from '../plan_file.js';
 import {
   addMemory,
@@ -3110,28 +3113,56 @@ const INSTRUCTION_SCOPE = {
   local: 'this machine',
 } as const;
 
+/** The files `/memory` numbers: those in the prompt, then those given since for the files worked on. */
+function listedInstructions(host: CommandHost): {
+  prompt: LoadedInstruction[];
+  given: LoadedInstruction[];
+} {
+  return {
+    prompt: host.runtime.loadedInstructionFiles,
+    given: host.runtime.givenInstructionFiles,
+  };
+}
+
 /**
- * The instruction and memory files the prompt in use was built from, numbered for
- * `/memory open`: whose each is, where, its size, and where it was cut.
+ * The instruction and memory files the prompt in use was built from, and after them the ones
+ * the conversation was given for the files it worked on, numbered for `/memory open`: whose
+ * each is, where, its size, where it was cut and why it is there.
  */
 function instructionList(host: CommandHost): string[] {
-  const files = host.runtime.loadedInstructionFiles;
+  const { prompt, given } = listedInstructions(host);
   const count = (bytes: number) => bytes.toLocaleString('en-US');
   const lines = [''];
-  if (!files.length) {
+  if (!prompt.length && !given.length) {
     lines.push('instruction files: none read in this session');
     return lines;
   }
-  lines.push(
-    `instruction and memory files in this session's prompt · ${count(instructionBytes(files))} bytes:`,
-  );
-  files.forEach((file, index) =>
+  const row = (file: LoadedInstruction, index: number): string =>
+    `  ${index + 1}. ${INSTRUCTION_SCOPE[file.scope]} · ${shownPath(file.path)} · ${count(file.bytes)} bytes` +
+    (file.omitted
+      ? ' · named, not read'
+      : file.truncated
+        ? ` · read to ${count(CONTEXT_FILE_CAP)}`
+        : '') +
+    (file.parent
+      ? ` · imported by ${shownPath(file.parent)}`
+      : file.globs?.length
+        ? ` · rule for ${file.globs.join(', ')}`
+        : '');
+  if (prompt.length) {
     lines.push(
-      `  ${index + 1}. ${INSTRUCTION_SCOPE[file.scope]} · ${shownPath(file.path)} · ${count(file.bytes)} bytes` +
-        (file.truncated ? ` · read to ${count(CONTEXT_FILE_CAP)}` : '') +
-        (file.parent ? ` · imported by ${shownPath(file.parent)}` : ''),
-    ),
-  );
+      `instruction and memory files in this session's prompt · ${count(instructionBytes(prompt))} bytes:`,
+    );
+    prompt.forEach((file, index) => lines.push(row(file, index)));
+  }
+  if (given.length) {
+    lines.push(
+      `read since, for the files worked on · ${count(instructionBytes(given.filter((file) => !file.omitted)))} bytes:`,
+    );
+    given.forEach((file, index) =>
+      lines.push(row(file, prompt.length + index)),
+    );
+  }
   lines.push(
     '/memory open <number> opens one in your editor · /memory refresh reads them again',
   );
@@ -3204,7 +3235,8 @@ async function memory(host: CommandHost, args: string): Promise<void> {
   }
   if (verb === 'open') {
     const target = trimmed.slice(verb.length).trim();
-    const files = host.runtime.loadedInstructionFiles;
+    const listed = listedInstructions(host);
+    const files = [...listed.prompt, ...listed.given];
     if (!/^\d+$/.test(target)) {
       host.flash('Usage: /memory open <number>');
       return;

@@ -63,6 +63,28 @@ export interface ModelCompletion {
   output_limit?: number;
   client_stop?: 'repetition';
 }
+/** One instruction file given to the model after a tool call, and why. */
+export interface InstructionLoad {
+  path: string;
+  /** Yours whatever the folder, the project's, or the project's on this machine alone. */
+  scope: 'user' | 'project' | 'local';
+  /**
+   * It is in a folder below the workspace that the tool worked in, a rule whose patterns name
+   * the file the tool worked on, or a file one of those imports.
+   */
+  reason: 'nested_traversal' | 'path_glob_match' | 'include';
+  /** The file the tool worked on. */
+  trigger: string;
+  /** A rule's patterns. */
+  globs?: string[];
+  /** The file that imports it. */
+  parent?: string;
+  bytes: number;
+  /** Cut at the cap: the model has its first part and was told to read the rest. */
+  truncated: boolean;
+  /** Named to the model without its text, because the files of one message were too much together. */
+  omitted?: boolean;
+}
 export interface Message {
   id: string;
   role: 'user' | 'assistant' | 'tool' | 'system';
@@ -112,6 +134,12 @@ export interface Message {
   cache_reported?: boolean;
   model_calls?: ToolModelCall[];
   internal?: string;
+  /**
+   * The instruction files an `internal: 'instructions'` message gives the model: read when a
+   * tool worked on a file they hold for. Which files a conversation was given this way is read
+   * from these, so that none is given twice while its message is still in the conversation.
+   */
+  instructions?: InstructionLoad[];
   truncated?: boolean;
   completion?: ModelCompletion;
   recoverable?: boolean;

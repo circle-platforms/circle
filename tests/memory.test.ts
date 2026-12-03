@@ -122,7 +122,7 @@ test('an empty project still tells the model not to probe for missing instructio
   );
   assert.match(
     prompt,
-    /Do not call read_file to discover instruction files \(AGENTS\.md, CLAUDE\.md, AGENTS\.override\.md, MEMORY\.md\)\. Any of those that exist are already included in this prompt\./,
+    /Do not call read_file to discover instruction files \(AGENTS\.md, CLAUDE\.md, AGENTS\.override\.md, MEMORY\.md\)\. Those of this folder and of the folders above it are already included in this prompt when they exist\. The instructions of a folder below it, and rules that hold for certain files, are given to you after the tool call that first reads or changes a file they hold for\./,
   );
   assert.equal(prompt.includes('<project_context>'), false);
   const withheld = buildSystemPrompt(

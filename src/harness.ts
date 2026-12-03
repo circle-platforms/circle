@@ -230,6 +230,17 @@ export interface HarnessOptions {
   prepareMessages?: (signal: AbortSignal) => Promise<Message[]>;
   approvalSessionId?: string;
   parentPlanMode?: () => boolean;
+  /**
+   * What the conversation is given for the files a tool call of its own worked on: a message
+   * that goes in after the results of the call's batch, or nothing. `queued` are the messages
+   * of that kind the batch has not saved yet. A failure to find one changes nothing of the call.
+   */
+  instructions?: (touch: {
+    sessionId: string;
+    tool: string;
+    args: Record<string, unknown>;
+    queued: Message[];
+  }) => Message | undefined;
   /** A call that writes only this conversation's plan file: plan mode lets it run, and
    * it never asks. */
   planFileMutation?: (call: ToolCall) => boolean;
@@ -1744,14 +1755,35 @@ export class Harness {
       hook: notice,
     });
   }
+  /** The instruction files that hold for what a call worked on wait with the hooks' words for the batch's results. */
+  private queueInstructions(tool: string, args: Record<string, unknown>): void {
+    if (!this.options.instructions) return;
+    try {
+      const note = this.options.instructions({
+        sessionId: this.sessionId,
+        tool,
+        args,
+        queued: this.hookNotes.filter(
+          (message) => message.internal === 'instructions',
+        ),
+      });
+      if (note) this.hookNotes.push(note);
+    } catch {
+      /* A file that cannot be found or read is no reason for the call to fail. */
+    }
+  }
   private flushHookNotes(): void {
     const notes = this.hookNotes;
     if (!notes.length) return;
     this.hookNotes = [];
     for (const note of notes) this.save(note);
-    this.bus.emit('info', {
-      payload: { hook_notice: true, count: notes.length },
-    });
+    const hooks = notes.filter(
+      (note) => note.internal === 'hook_notice',
+    ).length;
+    if (hooks)
+      this.bus.emit('info', {
+        payload: { hook_notice: true, count: hooks },
+      });
   }
   private saveHook(notice: HookNotice, given = false): void {
     this.queueHook(notice, given);
@@ -2636,6 +2668,9 @@ export class Harness {
       content = after?.updatedToolOutput ?? output;
       if (hookLine) content = `${hookLine}\n\n${content}`;
       if (after) content = this.afterToolHooks(after, content);
+      // What holds for the files it worked on is the model's to read with the result. Not for
+      // a call a workflow's script makes: its result is the script's
+      if (!quiet) this.queueInstructions(call.name, args);
     } catch (error) {
       status = 'error';
       recoverable = error instanceof RecoverableToolError;

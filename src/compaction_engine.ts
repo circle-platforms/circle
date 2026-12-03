@@ -187,6 +187,10 @@ export interface CompactionFrame {
 
 /** Explicit content projection: bookkeeping and provider reasoning never enter the summary. */
 export function summaryTranscript(message: Message): string {
+  // Instruction files given for the files worked on are named, not copied: the conversation is
+  // given them again when it works on those files after the summary
+  if (message.role === 'user' && message.internal === 'instructions')
+    return `[instruction files given for the files worked on]\n${(message.instructions ?? []).map((file) => file.path).join('\n')}`;
   const rows = [`[${message.role}${message.name ? ` ${message.name}` : ''}]`];
   if (message.content) rows.push(message.content);
   for (const call of message.tool_calls ?? [])

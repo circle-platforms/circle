@@ -36,7 +36,7 @@ The model sees the conversation history and a system prompt that Circle assemble
 
 1. Base instructions chosen by the model family (Claude, GPT, Gemini, Kimi and others each get their own).
 2. Circle's guidelines and a note on how paths work.
-3. Your instruction files: your personal ones, then `AGENTS.md` or `CLAUDE.md` from every folder above the workspace down to the workspace itself. See [Configuration](configuration.md#instruction-files).
+3. Your instruction files: your personal ones, then `AGENTS.md` or `CLAUDE.md` and the rules from every folder above the workspace down to the workspace itself. See [Configuration](configuration.md#instruction-files). The instruction files of a folder below the workspace, and rules that hold for certain files, are not in the prompt: the model is given them after the tool call that first works on a file they hold for.
 4. A short description of the environment: working folder, platform, date, whether it is a git repository, model and protocol.
 5. Anything appended with `APPEND_SYSTEM.md` (the project's `.circle/` one, else the data folder's) or `--append-system-prompt`.
 6. The names and descriptions of the [skills](skills.md), and of the extension tools.
