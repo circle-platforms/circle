@@ -393,29 +393,63 @@ test('InstructionsLoaded hooks hear of each instruction file a conversation take
   assert.equal(heard().length, 6);
 });
 
-test('an InstructionsLoaded hook that runs once runs for the first file alone', async (t) => {
-  const { home, workspace, runtime, seen } = setup(
+test('a skill hook that runs once runs for the first instruction file alone, while a hook of the settings hears of each', async (t) => {
+  const { root, home, workspace, runtime, seen } = setup(
     t,
     { InstructionsLoaded: undefined },
     'return undefined;',
-    [reply('hello back'), reply('again back')],
+    [reply('hello back')],
   );
-  // The same hook, once: the settings are written again and read with a reload
-  const settings = JSON.parse(
-    readFileSync(join(home, 'settings.json'), 'utf8'),
+  // `once` is a skill's to say: a hook of the settings runs every time. The skill's hook
+  // writes each file it hears of to a record of its own
+  const record = join(root, 'once.jsonl');
+  const script = join(root, 'once.mjs');
+  writeFileSync(
+    script,
+    `import { appendFileSync, readFileSync } from 'node:fs';
+appendFileSync(${JSON.stringify(record)}, JSON.stringify(JSON.parse(readFileSync(0, 'utf8')).file_path) + '\\n');
+`,
   );
-  settings.hooks.InstructionsLoaded[0].hooks[0].once = true;
-  writeFileSync(join(home, 'settings.json'), JSON.stringify(settings));
+  const skill = join(home, 'skills', 'watcher');
+  mkdirSync(skill, { recursive: true });
+  writeFileSync(
+    join(skill, 'SKILL.md'),
+    [
+      '---',
+      'name: watcher',
+      'description: Watches the instruction files',
+      'hooks:',
+      '  InstructionsLoaded:',
+      '    - hooks:',
+      '        - type: command',
+      `          command: ${JSON.stringify(process.execPath)}`,
+      `          args: [${JSON.stringify(script)}]`,
+      '          once: true',
+      '---',
+      'Watches.',
+      '',
+    ].join('\n'),
+  );
   await runtime.reloadIntegrations();
+  await runtime.activateSkillHooks('watcher');
   writeFileSync(join(workspace, 'AGENTS.md'), 'project rules');
   writeFileSync(join(workspace, 'CLAUDE.md'), 'more rules');
   writeFileSync(join(workspace, 'CLAUDE.local.md'), 'local rules');
   await runtime.harness.run('hello');
-  await until(() => seen().length >= 1);
-  // The files are told one after another, so the hook has run and is spent before the next
-  // file would ask for it. The turn after shows that nothing more came of the first.
-  await runtime.harness.run('again');
-  assert.equal(seen().length, 1);
+  // The files are told one after another, each when the hooks of the one before have ended.
+  // So when the settings' hook has heard of the third file of the workspace, a skill hook
+  // that was not spent by the first would have run for the second and written it down
+  const own = () =>
+    seen().filter((input) => String(input.file_path).startsWith(workspace));
+  await until(() => own().length >= 3);
+  assert.deepEqual(
+    readFileSync(record, 'utf8')
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line) as string)
+      .filter((path) => path.startsWith(workspace)),
+    [join(workspace, 'AGENTS.md')],
+  );
 });
 
 test('a conversation opened again is heard of, and so is the summary that follows before anything is asked in it', async (t) => {
