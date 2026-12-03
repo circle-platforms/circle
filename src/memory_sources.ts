@@ -1,4 +1,11 @@
-import { statSync, readFileSync, realpathSync } from 'node:fs';
+import {
+  closeSync,
+  fstatSync,
+  openSync,
+  readSync,
+  realpathSync,
+  statSync,
+} from 'node:fs';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
 /** Instruction and memory files stop here, with a note when the rest was left out. */
@@ -13,8 +20,15 @@ export function stripBlockComments(text: string): string {
   const lines = text.split('\n');
   const kept: string[] = [];
   let fence: { mark: string; length: number } | undefined;
+  // A line as it is matched: without the byte order mark a file may begin with, and without the
+  // carriage return a line ends with where Windows wrote the file
+  const bare = (index: number): string =>
+    (index ? lines[index]! : lines[0]!.replace(/^\uFEFF/, '')).replace(
+      /\r$/,
+      '',
+    );
   for (let index = 0; index < lines.length; index++) {
-    const line = index ? lines[index]! : lines[0]!.replace(/^\uFEFF/, '');
+    const line = bare(index);
     const fenced = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
     if (fence) {
       kept.push(lines[index]!);
@@ -40,14 +54,15 @@ export function stripBlockComments(text: string): string {
     let last = index;
     let closed = line.indexOf('-->', opened[0].length);
     while (closed < 0 && last + 1 < lines.length)
-      closed = lines[++last]!.indexOf('-->');
+      closed = bare(++last).indexOf('-->');
     if (closed < 0) {
       kept.push(lines[index]!);
       continue;
     }
     // What stands after the comment on its last line is not part of it
-    const rest = (last === index ? line : lines[last]!).slice(closed + 3);
-    if (rest.trim()) kept.push(rest);
+    const rest = bare(last).slice(closed + 3);
+    if (rest.trim())
+      kept.push(rest + (lines[last]!.endsWith('\r') ? '\r' : ''));
     index = last;
   }
   return kept.join('\n');
@@ -58,16 +73,43 @@ export interface CappedText {
   bytes: number;
   truncated: boolean;
 }
-export function readCapped(path: string): CappedText {
+/**
+ * No more of a file than this is read. Its comments are taken out before the cap is counted, so
+ * more than the cap has to be read; but a file is looked for in every folder above the workspace,
+ * and what somebody left in one of them is not read into memory whole.
+ */
+const READ_LIMIT = 1_048_576;
+function readStart(
+  path: string,
+  limit: number,
+): { text: string; size: number } {
+  const file = openSync(path, 'r');
+  try {
+    const size = fstatSync(file).size;
+    const buffer = Buffer.alloc(Math.min(size, limit));
+    let read = 0;
+    while (read < buffer.length) {
+      const count = readSync(file, buffer, read, buffer.length - read, read);
+      if (!count) break;
+      read += count;
+    }
+    return { text: buffer.subarray(0, read).toString('utf8'), size };
+  } finally {
+    closeSync(file);
+  }
+}
+/** `readLimit` is for a test, which reads a small file as a large one is read. */
+export function readCapped(path: string, readLimit = READ_LIMIT): CappedText {
+  const start = readStart(path, readLimit);
   // The cap counts what goes in: a file whose comments alone take it over the cap is read whole
-  const raw = Buffer.from(stripBlockComments(readFileSync(path, 'utf8')));
+  const raw = Buffer.from(stripBlockComments(start.text));
   const text = raw.subarray(0, CONTEXT_FILE_CAP).toString('utf8').trim();
-  const truncated = raw.length > CONTEXT_FILE_CAP;
+  const truncated = start.size > readLimit || raw.length > CONTEXT_FILE_CAP;
   return {
     text: truncated
       ? `${text}\n\n[truncated: instruction file exceeds ${CONTEXT_FILE_CAP} bytes]`
       : text,
-    bytes: raw.length,
+    bytes: start.size > readLimit ? start.size : raw.length,
     truncated,
   };
 }
@@ -85,13 +127,22 @@ export function fileIdentity(path: string): string | undefined {
   }
 }
 const NAMES = ['AGENTS.md', 'CLAUDE.md', 'MEMORY.md', 'agents.md'];
-/** Those of the candidates that are files, each once however many names reach it, as the system names it. */
-function existing(candidates: string[], seen: Set<string>): string[] {
+/**
+ * Those of the candidates that are files, each once however many names reach it, as the system
+ * names it. `excluded` is asked of a file by the name it was looked for under, before a link in
+ * that name is followed: a file left out there is not taken under a later name either.
+ */
+function existing(
+  candidates: string[],
+  seen: Set<string>,
+  excluded?: (path: string) => boolean,
+): string[] {
   const result: string[] = [];
   for (const path of candidates) {
     const identity = fileIdentity(path);
     if (!identity || seen.has(identity)) continue;
     seen.add(identity);
+    if (excluded?.(path)) continue;
     result.push(realpathSync(path));
   }
   return result;
@@ -104,6 +155,7 @@ export function personalSourcePaths(
   home?: string,
   userHome = homedir(),
   seen = new Set<string>(),
+  excluded?: (path: string) => boolean,
 ): string[] {
   const candidates: string[] = [];
   if (home) {
@@ -113,7 +165,7 @@ export function personalSourcePaths(
   for (const name of NAMES) candidates.push(join(userHome, '.agents', name));
   candidates.push(join(userHome, '.deepagents', 'AGENTS.md'));
   candidates.push(join(userHome, '.claude', 'CLAUDE.md'));
-  return existing(candidates, seen);
+  return existing(candidates, seen, excluded);
 }
 /**
  * The workspace's own memory file, and the instruction files it keeps under its own names or in
@@ -123,6 +175,7 @@ export function personalSourcePaths(
 export function workspaceSourcePaths(
   workspace: string,
   seen = new Set<string>(),
+  excluded?: (path: string) => boolean,
 ): string[] {
   const candidates = NAMES.map((name) => join(workspace, name));
   for (const path of [
@@ -131,7 +184,7 @@ export function workspaceSourcePaths(
     '.deepagents/AGENTS.md',
   ])
     candidates.push(join(workspace, path));
-  return existing(candidates, seen);
+  return existing(candidates, seen, excluded);
 }
 export function memorySourcePaths(
   workspace: string,

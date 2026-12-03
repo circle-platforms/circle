@@ -12,6 +12,7 @@ import {
 } from '../src/instruction_files.js';
 import {
   CONTEXT_FILE_CAP,
+  readCapped,
   readCappedText,
   stripBlockComments,
 } from '../src/memory_sources.js';
@@ -253,6 +254,18 @@ test('a comment that begins a line is left out of an instruction file, and one i
   assert.equal(kept('rule\n<!-- open\nmore'), 'rule\n<!-- open\nmore');
   // Lines that end as Windows writes them, and a file that begins with a byte order mark
   assert.equal(kept('a\r\n<!-- x -->\r\nb'), 'a\r\nb');
+  assert.equal(kept('a\r\n<!-- x --> after\r\nb'), 'a\r\n after\r\nb');
+  // A code block in such a file is a code block all the same: what it shows stays, an opening
+  // it shows takes nothing after it, and a comment after the block still goes
+  for (const block of [
+    '```html\r\n<!-- shown -->\r\n```\r\nrule',
+    '~~~\r\n<!-- shown, never closed\r\n~~~\r\nrule\r\n',
+  ])
+    assert.equal(kept(block), block);
+  assert.equal(
+    kept('```\r\n<!-- shown -->\r\n```\r\n<!-- gone -->\r\nrule'),
+    '```\r\n<!-- shown -->\r\n```\r\nrule',
+  );
   assert.equal(kept('\uFEFF<!-- x -->\nrule'), 'rule');
   // In the prompt, and counted before the cap: comments alone do not cut a file short
   const base = scratch(t),
@@ -285,6 +298,14 @@ test('a comment that begins a line is left out of an instruction file, and one i
   );
   assert.match(prompt, /BUILD WITH make/);
   assert.doesNotMatch(prompt, /note for people|truncated/);
+  // No more than its start is read of a file, however large: here 64 bytes of 300
+  const large = join(base, 'LARGE.md');
+  write(large, 'x'.repeat(300));
+  const start = readCapped(large, 64);
+  assert.equal(start.truncated, true);
+  assert.equal(start.bytes, 300);
+  assert.match(start.text, /^x{64}\n\n\[truncated: /);
+  assert.equal(readCapped(large).truncated, false);
 });
 
 test('instructionExcludes leaves out the files whose whole path matches, your own and the workspace memory as well', async (t) => {
@@ -341,6 +362,44 @@ test('instructionExcludes leaves out the files whose whole path matches, your ow
     assert.ok(
       !read([join(repo, 'AGENTS.md'), '**/pkg/**']).all.includes('R-AGENTS'),
     );
+  }
+  // A folder that is a link. Your own folder leads elsewhere: the file is left out by the name
+  // it is looked for under. A pattern through a link to a folder above the workspace names the
+  // files of that folder.
+  let folders = true;
+  try {
+    mkdirSync(join(base, 'dotfiles'));
+    write(join(base, 'dotfiles', 'CLAUDE.md'), 'LINKED-HOME-RULES');
+    mkdirSync(join(base, 'other-user'));
+    symlinkSync(join(base, 'dotfiles'), join(base, 'other-user', '.claude'));
+    symlinkSync(top, join(base, 'alias'));
+  } catch {
+    folders = false;
+  }
+  if (folders) {
+    const mine = (patterns: string[]) => {
+      const found = readInstructions(
+        workspace,
+        home,
+        false,
+        join(base, 'other-user'),
+        { ceiling: base, excluded: instructionExcluder(patterns) },
+      );
+      return found.personal + found.files.map(([, text]) => text).join();
+    };
+    assert.ok(mine([]).includes('LINKED-HOME-RULES'));
+    assert.ok(
+      !mine([join(base, 'other-user', '.claude', 'CLAUDE.md')]).includes(
+        'LINKED-HOME-RULES',
+      ),
+    );
+    assert.ok(
+      !mine([join(base, 'dotfiles', '*.md')]).includes('LINKED-HOME-RULES'),
+    );
+    assert.ok(
+      !mine([join(base, 'alias', 'repo', 'CLAUDE.md')]).includes('R-CLAUDE'),
+    );
+    assert.ok(!mine([join(base, 'alias', '**')]).includes('R-AGENTS'));
   }
   // As Windows writes and compares paths
   const windows = instructionExcluder(['C:\\Work\\**\\CLAUDE.md'], 'win32');

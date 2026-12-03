@@ -58,12 +58,14 @@ export function instructionBytes(loaded: readonly LoadedInstruction[]): number {
  * What a person is told once of the files a conversation read, or nothing when there is nothing
  * to tell: which were cut at the cap, so that the model has only their first part, and how much
  * they are together when that is a lot to send with every request. `shown` writes a path as the
- * person reads it; `chinese` is the desktop with its interface in Chinese (locale.ts).
+ * person reads it; `chinese` is the desktop with its interface in Chinese (locale.ts); `listed`
+ * is false where no `/memory` lists the files, as in the desktop.
  */
 export function instructionSizeNotice(
   loaded: readonly LoadedInstruction[],
   shown: (path: string) => string = (path) => path,
   chinese = false,
+  listed = true,
 ): string | undefined {
   const count = (bytes: number) => bytes.toLocaleString('en-US');
   const cut = loaded.filter((file) => file.truncated);
@@ -84,9 +86,10 @@ export function instructionSizeNotice(
         : `instruction and memory files are ${count(total)} bytes, sent with every request`,
     );
   if (!parts.length) return undefined;
-  parts.push(
-    chinese ? '用 /memory 查看读入了什么' : '/memory lists what was read',
-  );
+  if (listed)
+    parts.push(
+      chinese ? '用 /memory 查看读入了什么' : '/memory lists what was read',
+    );
   return parts.join(' · ');
 }
 
@@ -129,9 +132,24 @@ export function instructionExcluder(
   const globs = patterns
     .map((pattern) => pattern.trim())
     .filter(Boolean)
-    .map((pattern) =>
-      globRegExp(normalizeGlobPath(expandUser(pattern), platform)),
-    );
+    .flatMap((pattern) => {
+      const written = normalizeGlobPath(expandUser(pattern), platform);
+      // A file is also known by where the links in its path lead, so the pattern is too: the
+      // folders it names before its first wildcard, as the system resolves them. Not its last
+      // name: a pattern that names a link leaves out the link, not the file it leads to.
+      const wild = written.search(/[*?]/);
+      const cut = written.lastIndexOf('/', wild < 0 ? written.length : wild);
+      let resolved = written;
+      if (cut > 0)
+        try {
+          resolved =
+            normalizeGlobPath(canonicalPath(written.slice(0, cut)), platform) +
+            written.slice(cut);
+        } catch {
+          /* Nothing there to resolve: the pattern as written is all there is. */
+        }
+      return [...new Set([written, resolved])].map(globRegExp);
+    });
   if (!globs.length) return () => false;
   return (path) => {
     const names = [normalizeGlobPath(path, platform)];
@@ -227,13 +245,16 @@ export function readInstructions(
   // One record of what is in the prompt for the three: a file reached twice, as your own and as
   // a folder's above the workspace, is yours and goes in once
   const seen = new Set<string>();
-  const kept = (paths: string[]): string[] =>
-    paths.filter((path) => {
-      if (!options.excluded?.(path)) return true;
-      const identity = fileIdentity(path);
-      if (identity) seen.add(identity);
-      return false;
-    });
+  // Asked of your own files and the workspace's memory by the name each was looked for under.
+  // One that is left out is in the record as if it were in the prompt: no other name reads it.
+  const excluded = options.excluded
+    ? (path: string): boolean => {
+        if (!options.excluded!(path)) return false;
+        const identity = fileIdentity(path);
+        if (identity) seen.add(identity);
+        return true;
+      }
+    : undefined;
   const loaded: LoadedInstruction[] = [];
   const note =
     (scope: (path: string) => LoadedInstruction['scope']) =>
@@ -245,7 +266,7 @@ export function readInstructions(
         truncated: file.truncated,
       });
   const personal = formatMemoryFiles(
-    kept(personalSourcePaths(home, userHome)),
+    personalSourcePaths(home, userHome, undefined, excluded),
     seen,
     noContextFiles,
     note(() => 'user'),
@@ -266,7 +287,7 @@ export function readInstructions(
     personal,
     files: found.map(([path, file]) => [path, file.text]),
     memory: formatMemoryFiles(
-      kept(workspaceSourcePaths(workspace)),
+      workspaceSourcePaths(workspace, undefined, excluded),
       seen,
       noContextFiles,
       note(() => 'project'),
