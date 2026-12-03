@@ -4382,6 +4382,21 @@ export class RuntimeController {
       this.notices.set(id, rows);
     }
     if (
+      event.kind === 'info' &&
+      !event.tags?.subagent &&
+      typeof event.payload.instructions_notice === 'string'
+    ) {
+      // Instruction files cut short or large together: said once for a conversation by the runtime, in the window's language
+      const rows = this.notices.get(id) ?? [];
+      rows.push({
+        id: `instructions-${randomUUID()}`,
+        after: runtime.store.get(id)?.head ?? null,
+        text: event.payload.instructions_notice,
+        at: event.ts,
+      });
+      this.notices.set(id, rows);
+    }
+    if (
       event.kind === 'run_error' &&
       event.payload.interrupted &&
       !event.payload.compaction_operation_id

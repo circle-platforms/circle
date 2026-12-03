@@ -5,7 +5,9 @@ import { dirname, join, parse } from 'node:path';
 import {
   discoverContextFiles,
   instructionExcluder,
+  instructionBytes,
   instructionFolders,
+  instructionSizeNotice,
   readInstructions,
 } from '../src/instruction_files.js';
 import {
@@ -384,4 +386,98 @@ test('instructionExcludes leaves out the files whose whole path matches, your ow
   const second = model.requests[1]!.system;
   assert.ok(!second.includes('R-AGENTS') && !second.includes('R-LOCAL'));
   assert.match(second, /P-CLAUDE/);
+});
+
+test('a person is told once for a conversation of instruction files cut short or large together, and each file is listed with whose it is and its size', async (t) => {
+  const { base, repo, workspace, home, user } = tree(t);
+  write(join(repo, 'AGENTS.md'), 'r'.repeat(CONTEXT_FILE_CAP + 5000));
+  write(join(user, '.claude', 'CLAUDE.md'), 'm'.repeat(CONTEXT_FILE_CAP));
+  write(join(workspace, 'MEMORY.md'), '# Memory\n\n- workspace note\n');
+  const loaded = readInstructions(workspace, home, false, user, {
+    ceiling: base,
+  }).loaded;
+  // In the order of the prompt: yours, the project's from the outside in with the local file of a folder last, the workspace's memory
+  assert.deepEqual(
+    loaded.map((file) => [
+      file.path.slice(base.length + 1),
+      file.scope,
+      file.truncated,
+    ]),
+    [
+      [join('user', '.claude', 'CLAUDE.md'), 'user', false],
+      [join('top', 'AGENTS.md'), 'project', false],
+      [join('top', 'repo', 'AGENTS.override.md'), 'project', false],
+      [join('top', 'repo', 'AGENTS.md'), 'project', true],
+      [join('top', 'repo', 'CLAUDE.md'), 'project', false],
+      [join('top', 'repo', '.claude', 'CLAUDE.md'), 'project', false],
+      [join('top', 'repo', '.claude', 'AGENTS.md'), 'project', false],
+      [join('top', 'repo', 'CLAUDE.local.md'), 'local', false],
+      [join('top', 'repo', 'pkg', 'CLAUDE.md'), 'project', false],
+      [join('top', 'repo', 'pkg', 'CLAUDE.local.md'), 'local', false],
+      [join('top', 'repo', 'pkg', 'MEMORY.md'), 'project', false],
+    ],
+  );
+  assert.equal(
+    loaded.find((file) => file.truncated)!.bytes,
+    CONTEXT_FILE_CAP + 5000,
+  );
+  const shown = (path: string) => path.slice(base.length + 1);
+  // Two files at the cap or over it count as the cap each, and the small ones on top make it a lot
+  const total = instructionBytes(loaded);
+  assert.ok(total > 2 * CONTEXT_FILE_CAP && total < 2 * CONTEXT_FILE_CAP + 500);
+  const bytes = total.toLocaleString('en-US');
+  assert.equal(
+    instructionSizeNotice(loaded, shown),
+    `instruction file cut at 24,000 bytes: ${join('top', 'repo', 'AGENTS.md')} · instruction and memory files are ${bytes} bytes, sent with every request · /memory lists what was read`,
+  );
+  assert.match(
+    instructionSizeNotice(loaded, shown, true)!,
+    new RegExp(
+      `^指令文件在 24,000 字节处截断：.*AGENTS\\.md · 指令和记忆文件共 ${bytes} 字节，每次请求都会带上 · 用 /memory 查看读入了什么$`,
+    ),
+  );
+  // Nothing cut and not much together: nothing to tell
+  assert.equal(
+    instructionSizeNotice(loaded.filter((file) => file.bytes < 1000)),
+    undefined,
+  );
+  assert.equal(
+    instructionSizeNotice(
+      loaded.filter((file) => file.truncated),
+      shown,
+    ),
+    `instruction file cut at 24,000 bytes: ${join('top', 'repo', 'AGENTS.md')} · /memory lists what was read`,
+  );
+  // In a session: with the first step of a conversation, and not again in it
+  const model = new ScriptedModel([
+    { message: { id: 'one', role: 'assistant', content: 'ok' } },
+    { message: { id: 'two', role: 'assistant', content: 'ok' } },
+    { message: { id: 'three', role: 'assistant', content: 'ok' } },
+  ]);
+  const runtime = new AgentRuntime({
+    workspace,
+    home,
+    userHome: user,
+    settings: trustFolder(defaultSettings(), workspace),
+    model,
+  });
+  cleanup(t, () => runtime.close());
+  const told: string[] = [];
+  runtime.bus.subscribe((event) => {
+    if (typeof event.payload.instructions_notice === 'string')
+      told.push(event.payload.instructions_notice);
+  });
+  assert.ok(runtime.loadedInstructionFiles.some((file) => file.truncated));
+  await runtime.harness.run('first');
+  assert.equal(told.length, 1);
+  assert.match(
+    told[0]!,
+    /^instruction file cut at 24,000 bytes: .*AGENTS\.md · /,
+  );
+  await runtime.harness.run('second');
+  assert.equal(told.length, 1);
+  // Another conversation is told for itself
+  await runtime.newSession();
+  await runtime.harness.run('third');
+  assert.equal(told.length, 2);
 });

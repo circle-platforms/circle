@@ -86,9 +86,12 @@ import {
 } from './system_prompt.js';
 import {
   instructionExcluder,
+  instructionSizeNotice,
   readInstructions,
   type InstructionSnapshot,
+  type LoadedInstruction,
 } from './instruction_files.js';
+import { desktopChinese } from './locale.js';
 import {
   PLAN_CHOICE_NOTES,
   PLAN_CHOICES,
@@ -828,6 +831,14 @@ export class AgentRuntime {
   private memorySession?: string;
   /** The instruction and memory files as this conversation read them, and the conversation it was. */
   private instructions?: { session: string; files: InstructionSnapshot };
+  /** The files the prompt in use was built from: the conversation's copy, or the read for one that has said nothing yet. */
+  private promptFiles: LoadedInstruction[] = [];
+  /** Every instruction and memory file in the prompt in use, in its order, with its size and whether it was cut. */
+  get loadedInstructionFiles(): LoadedInstruction[] {
+    return this.promptFiles.map((file) => ({ ...file }));
+  }
+  /** The conversations whose person was told of files cut short or large together: once each. */
+  private readonly instructionSizeTold = new Set<string>();
   private memoryLoading?: Promise<void>;
   private memoryPrompt = '';
   get sessionMemoryContext(): string {
@@ -1600,9 +1611,15 @@ export class AgentRuntime {
         this.promoteKnowledgeTools();
         if (
           this.sessionMemory ||
-          existsSync(join(this.options.home, 'knowledge', 'knowledge.sqlite'))
+          existsSync(
+            join(this.options.home, 'knowledge', 'knowledge.sqlite'),
+          ) ||
+          // The conversation has asked now: from here on it goes by a copy of its instruction files
+          (this.options.localContext !== false &&
+            this.instructions?.session !== this.session.id)
         )
           this.refreshSystemPrompt();
+        this.tellInstructionSize();
         this.userShells.flush();
         const messages = this.jobs.takeNotices(this.harness.sessionId);
         if (messages.length)
@@ -3078,6 +3095,7 @@ export class AgentRuntime {
   private sessionInstructions(): InstructionSnapshot | undefined {
     if (this.options.localContext === false) {
       this.instructions = undefined;
+      this.promptFiles = [];
       return undefined;
     }
     if (this.instructions?.session === this.session.id)
@@ -3103,7 +3121,28 @@ export class AgentRuntime {
     this.instructions = started
       ? { session: this.session.id, files }
       : undefined;
+    this.promptFiles = files.loaded;
     return files;
+  }
+  /**
+   * Tells the person, once for a conversation, of instruction files cut short or large together:
+   * when its first turn here starts, which is when it goes by a copy of them.
+   */
+  private tellInstructionSize(): void {
+    const session = this.session.id;
+    if (
+      this.instructions?.session !== session ||
+      this.instructionSizeTold.has(session)
+    )
+      return;
+    this.instructionSizeTold.add(session);
+    const notice = instructionSizeNotice(
+      this.instructions.files.loaded,
+      shownPath,
+      desktopChinese(),
+    );
+    if (notice)
+      this.bus.emit('info', { payload: { instructions_notice: notice } });
   }
   /**
    * Reads the instruction and memory files again, for a person who changed one and wants the

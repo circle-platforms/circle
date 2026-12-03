@@ -1,10 +1,12 @@
 import { dirname, join, resolve } from 'node:path';
 import {
+  CONTEXT_FILE_CAP,
   fileIdentity,
   formatMemoryFiles,
   personalSourcePaths,
-  readCappedText,
+  readCapped,
   workspaceSourcePaths,
+  type CappedText,
 } from './memory_sources.js';
 import { canonicalPath, expandUser } from './paths.js';
 import { globRegExp, normalizeGlobPath } from './path_glob.js';
@@ -26,6 +28,66 @@ export interface InstructionSnapshot {
   files: InstructionFile[];
   /** The workspace's own memory section, or nothing when it has no such file. */
   memory: string;
+  /** Every file that went into the three, in the order the prompt has them. */
+  loaded: LoadedInstruction[];
+}
+
+/** One file the prompt has: where it is, whose it is, and how much of it went in. */
+export interface LoadedInstruction {
+  path: string;
+  /** Yours whatever the folder, the project's, or the project's on this machine alone. */
+  scope: 'user' | 'project' | 'local';
+  /** The bytes of its text as a whole, without the comments left out. */
+  bytes: number;
+  /** Cut at the cap: the model has its first part only. */
+  truncated: boolean;
+}
+
+/** More than this in instruction and memory files together is worth telling the person: every request carries them. */
+export const INSTRUCTIONS_LARGE = 2 * CONTEXT_FILE_CAP;
+
+/** What the files take of each request: a file cut at the cap counts as the cap. */
+export function instructionBytes(loaded: readonly LoadedInstruction[]): number {
+  return loaded.reduce(
+    (sum, file) => sum + Math.min(file.bytes, CONTEXT_FILE_CAP),
+    0,
+  );
+}
+
+/**
+ * What a person is told once of the files a conversation read, or nothing when there is nothing
+ * to tell: which were cut at the cap, so that the model has only their first part, and how much
+ * they are together when that is a lot to send with every request. `shown` writes a path as the
+ * person reads it; `chinese` is the desktop with its interface in Chinese (locale.ts).
+ */
+export function instructionSizeNotice(
+  loaded: readonly LoadedInstruction[],
+  shown: (path: string) => string = (path) => path,
+  chinese = false,
+): string | undefined {
+  const count = (bytes: number) => bytes.toLocaleString('en-US');
+  const cut = loaded.filter((file) => file.truncated);
+  const total = instructionBytes(loaded);
+  const parts: string[] = [];
+  if (cut.length) {
+    const names = cut.map((file) => shown(file.path)).join(', ');
+    parts.push(
+      chinese
+        ? `指令文件在 ${count(CONTEXT_FILE_CAP)} 字节处截断：${names}`
+        : `instruction file${cut.length === 1 ? '' : 's'} cut at ${count(CONTEXT_FILE_CAP)} bytes: ${names}`,
+    );
+  }
+  if (total > INSTRUCTIONS_LARGE)
+    parts.push(
+      chinese
+        ? `指令和记忆文件共 ${count(total)} 字节，每次请求都会带上`
+        : `instruction and memory files are ${count(total)} bytes, sent with every request`,
+    );
+  if (!parts.length) return undefined;
+  parts.push(
+    chinese ? '用 /memory 查看读入了什么' : '/memory lists what was read',
+  );
+  return parts.join(' · ');
 }
 
 /**
@@ -121,18 +183,28 @@ export function contextFilePaths(
   return paths;
 }
 
-export function discoverContextFiles(
+function readContextFiles(
   workspace: string,
-  walk: InstructionWalk = {},
-): InstructionFile[] {
-  const files: InstructionFile[] = [];
+  walk: InstructionWalk,
+): [path: string, file: CappedText][] {
+  const files: [string, CappedText][] = [];
   for (const path of contextFilePaths(workspace, walk))
     try {
-      files.push([path, readCappedText(path)]);
+      files.push([path, readCapped(path)]);
     } catch {
       /* Gone since it was found: no instruction file here. */
     }
   return files;
+}
+
+export function discoverContextFiles(
+  workspace: string,
+  walk: InstructionWalk = {},
+): InstructionFile[] {
+  return readContextFiles(workspace, walk).map(([path, file]) => [
+    path,
+    file.text,
+  ]);
 }
 
 export interface InstructionOptions {
@@ -162,25 +234,43 @@ export function readInstructions(
       if (identity) seen.add(identity);
       return false;
     });
+  const loaded: LoadedInstruction[] = [];
+  const note =
+    (scope: (path: string) => LoadedInstruction['scope']) =>
+    (path: string, file: CappedText) =>
+      loaded.push({
+        path,
+        scope: scope(path),
+        bytes: file.bytes,
+        truncated: file.truncated,
+      });
   const personal = formatMemoryFiles(
     kept(personalSourcePaths(home, userHome)),
     seen,
     noContextFiles,
+    note(() => 'user'),
   );
-  const files = noContextFiles
+  const found = noContextFiles
     ? []
-    : discoverContextFiles(workspace, {
+    : readContextFiles(workspace, {
         ceiling: options.ancestors === false ? workspace : options.ceiling,
         seen,
         ...(options.excluded ? { excluded: options.excluded } : {}),
       });
+  // The one file of a folder that stays on this machine, by its name
+  const project = note((path) =>
+    /(^|[\\/])claude\.local\.md$/i.test(path) ? 'local' : 'project',
+  );
+  for (const [path, file] of found) project(path, file);
   return {
     personal,
-    files,
+    files: found.map(([path, file]) => [path, file.text]),
     memory: formatMemoryFiles(
       kept(workspaceSourcePaths(workspace)),
       seen,
       noContextFiles,
+      note(() => 'project'),
     ),
+    loaded,
   };
 }

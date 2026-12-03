@@ -1859,6 +1859,12 @@ export class SessionApp {
             this.addNotice(event.payload.local_tools_notice);
           } else if (
             event.kind === 'info' &&
+            typeof event.payload.instructions_notice === 'string'
+          ) {
+            // Instruction files cut short or large together: said once for a conversation, and kept in it
+            this.addNotice(event.payload.instructions_notice);
+          } else if (
+            event.kind === 'info' &&
             typeof event.payload.knowledge_sync === 'string'
           ) {
             // A sync change the person must act on leaves one notice; the rest only relight the lamp.

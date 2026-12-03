@@ -52,12 +52,27 @@ export function stripBlockComments(text: string): string {
   }
   return kept.join('\n');
 }
-export function readCappedText(path: string): string {
+/** A file as the prompt has it: its text, how many bytes it would be whole, and whether it was cut at the cap. */
+export interface CappedText {
+  text: string;
+  bytes: number;
+  truncated: boolean;
+}
+export function readCapped(path: string): CappedText {
   // The cap counts what goes in: a file whose comments alone take it over the cap is read whole
   const raw = Buffer.from(stripBlockComments(readFileSync(path, 'utf8')));
   const text = raw.subarray(0, CONTEXT_FILE_CAP).toString('utf8').trim();
-  if (raw.length <= CONTEXT_FILE_CAP) return text;
-  return `${text}\n\n[truncated: instruction file exceeds ${CONTEXT_FILE_CAP} bytes]`;
+  const truncated = raw.length > CONTEXT_FILE_CAP;
+  return {
+    text: truncated
+      ? `${text}\n\n[truncated: instruction file exceeds ${CONTEXT_FILE_CAP} bytes]`
+      : text,
+    bytes: raw.length,
+    truncated,
+  };
+}
+export function readCappedText(path: string): string {
+  return readCapped(path).text;
 }
 // As bigints: a Windows file id is 64 bits, and as a number neighbouring files' ids can round
 // to the same value, so one would be taken for a copy of the other
@@ -138,12 +153,13 @@ const INSTRUCTION_NAMES = [
 ];
 /**
  * One memory section of the prompt with these files. A file the prompt already has is left out:
- * `included` holds the files it has, and takes these.
+ * `included` holds the files it has, and takes these. `read` is told of each file that went in.
  */
 export function formatMemoryFiles(
   paths: string[],
   included: Set<string>,
   noContextFiles = false,
+  read?: (path: string, file: CappedText) => void,
 ): string {
   const blocks: string[] = [];
   for (const path of paths) {
@@ -153,9 +169,9 @@ export function formatMemoryFiles(
     if (noContextFiles && INSTRUCTION_NAMES.includes(name)) continue;
     included.add(identity);
     try {
-      blocks.push(
-        `<memory_file path="${path}">\n${readCappedText(path)}\n</memory_file>`,
-      );
+      const file = readCapped(path);
+      blocks.push(`<memory_file path="${path}">\n${file.text}\n</memory_file>`);
+      read?.(path, file);
     } catch {
       /* A removed memory file must not break the request. */
     }
