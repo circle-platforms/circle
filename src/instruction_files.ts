@@ -1,4 +1,6 @@
-import { dirname, join, resolve } from 'node:path';
+import { homedir } from 'node:os';
+import { statSync } from 'node:fs';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import {
   CONTEXT_FILE_CAP,
   fileIdentity,
@@ -7,8 +9,14 @@ import {
   readCapped,
   workspaceSourcePaths,
   type CappedText,
+  type MemoryBlock,
 } from './memory_sources.js';
-import { readImports, type ImportRules } from './instruction_imports.js';
+import {
+  linkToNetwork,
+  readImports,
+  type ImportRules,
+} from './instruction_imports.js';
+import { listRuleFiles, readRule, RULES_FOLDER } from './instruction_rules.js';
 import { canonicalPath, expandUser } from './paths.js';
 import { globRegExp, normalizeGlobPath } from './path_glob.js';
 
@@ -32,10 +40,15 @@ export interface InstructionSnapshot {
   /** Every file that went into the three, in the order the prompt has them. */
   loaded: LoadedInstruction[];
   /**
-   * The files a project's instruction files import from outside the workspace that were not
-   * read, because the person has not said that this project may: what there is to ask about.
+   * The files a project's instruction files import from outside the workspace, and the rules
+   * its links lead out of it to, that were not read because the person has not said that this
+   * project may: what there is to ask about.
    */
   held: string[];
+  /** The rules that wait for a file: yours first, then each folder's from the outermost down. */
+  rules: ScopedRule[];
+  /** The files the prompt has, and those left out by the settings, as the system knows each. */
+  seen: Set<string>;
 }
 
 /** One file the prompt has: where it is, whose it is, and how much of it went in. */
@@ -49,6 +62,15 @@ export interface LoadedInstruction {
   truncated: boolean;
   /** The instruction file that imports it, when it is in the prompt for that. */
   parent?: string;
+  /**
+   * For a file given after a tool call and not in the prompt: why it was, the file the tool
+   * worked on, and for a rule its patterns.
+   */
+  reason?: 'nested_traversal' | 'path_glob_match' | 'include';
+  trigger?: string;
+  globs?: string[];
+  /** Named to the model without its text. */
+  omitted?: boolean;
 }
 
 /** More than this in instruction and memory files together is worth telling the person: every request carries them. */
@@ -103,9 +125,9 @@ export function instructionSizeNotice(
 
 /**
  * What a folder can hold, in the order it is read: the instruction files, those kept in the
- * folder of an agent, and last the one that stays on this machine.
+ * folder of an agent, then the folder's rules, and last the one that stays on this machine.
  */
-const FOLDER_FILES = [
+const SHARED_FILES = [
   'AGENTS.override.md',
   'AGENTS.md',
   'AGENTS.MD',
@@ -113,8 +135,30 @@ const FOLDER_FILES = [
   'CLAUDE.MD',
   join('.claude', 'CLAUDE.md'),
   join('.claude', 'AGENTS.md'),
-  'CLAUDE.local.md',
 ];
+const LOCAL_FILES = ['CLAUDE.local.md'];
+
+/**
+ * Whether a folder has a file or a folder of those names at all: a quick look, for a folder
+ * that is asked about every time a file in it is worked on.
+ */
+export function holdsInstructions(folder: string): boolean {
+  for (const name of new Set(
+    [...SHARED_FILES, ...LOCAL_FILES].map((file) => file.split(sep)[0]!),
+  ))
+    try {
+      statSync(join(folder, name));
+      return true;
+    } catch {
+      /* Not this one. */
+    }
+  return false;
+}
+
+/** Whose a project's file is: the one that stays on this machine is known by its name. */
+export function projectScope(path: string): 'project' | 'local' {
+  return /(^|[\\/])claude\.local\.md$/i.test(path) ? 'local' : 'project';
+}
 
 export interface InstructionWalk {
   /**
@@ -190,54 +234,172 @@ export function instructionFolders(
   return folders;
 }
 
-/** The instruction files of those folders that exist, each once however many names reach it. */
-export function contextFilePaths(
-  workspace: string,
-  walk: InstructionWalk = {},
+/** The files of these names in a folder that exist, each once however many names reach it. */
+function folderFiles(
+  folder: string,
+  names: readonly string[],
+  walk: InstructionWalk,
+  seen: Set<string>,
 ): string[] {
-  const seen = walk.seen ?? new Set<string>();
   const paths: string[] = [];
-  for (const folder of instructionFolders(workspace, walk.ceiling))
-    for (const name of FOLDER_FILES) {
-      const path = join(folder, name);
-      const identity = fileIdentity(path);
-      if (!identity || seen.has(identity)) continue;
-      seen.add(identity);
-      // Left out under this name, it is not read under another either
-      if (!walk.excluded?.(path)) paths.push(path);
-    }
+  for (const name of names) {
+    const path = join(folder, name);
+    // Nothing is looked at on another machine, whatever a link in the folder says
+    if (linkToNetwork(path)) continue;
+    const identity = fileIdentity(path);
+    if (!identity || seen.has(identity)) continue;
+    seen.add(identity);
+    // Left out under this name, it is not read under another either
+    if (!walk.excluded?.(path)) paths.push(path);
+  }
   return paths;
 }
 
-/** A project's instruction file, and after it the files it imports, each with the file that names it. */
-type ReadFile = [path: string, file: CappedText, parent?: string];
+/**
+ * The instruction files of one folder and all its rule files, in the order the folder is read:
+ * what trusting the folder brings from it, whether a rule holds everywhere or waits for a file.
+ */
+export function folderInstructionPaths(
+  folder: string,
+  seen = new Set<string>(),
+): string[] {
+  const walk = { seen };
+  const paths = folderFiles(folder, SHARED_FILES, walk, seen);
+  for (const rule of listRuleFiles(join(folder, RULES_FOLDER))) {
+    const identity = fileIdentity(rule.path);
+    if (!identity || seen.has(identity)) continue;
+    seen.add(identity);
+    paths.push(rule.path);
+  }
+  paths.push(...folderFiles(folder, LOCAL_FILES, walk, seen));
+  return paths;
+}
+
+/** A file read for the prompt, and after it the files it imports, each with the file that names it. */
+export type ReadFile = [path: string, file: CappedText, parent?: string];
+
+/** A rule that waits for a file: its text is read when a file its patterns name is worked on. */
+export interface ScopedRule {
+  path: string;
+  /** The folder its patterns are written from. */
+  base: string;
+  globs: string[];
+  scope: 'user' | 'project';
+}
+
+/** How the files of a folder are read: the same for the folders a session starts with and for one read later. */
+export interface FolderReading extends InstructionWalk {
+  /** The files an instruction file brings in. */
+  imports?: (path: string, text: string) => MemoryBlock[];
+  /**
+   * Whether a place is in the folder the session works in. A rule a link leads out of it to is
+   * read only with the person's yes for the project, and then only when it holds everywhere.
+   */
+  inside?: (real: string) => boolean;
+  /** That yes: see InstructionOptions.externalImports. */
+  external?: boolean;
+  /** Told of each rule that was not read for want of it. */
+  held?: (path: string) => void;
+  /** The line a cut file ends with, in place of the usual one. */
+  cut?: string;
+}
+
+/**
+ * The rules of one rules folder. Those that hold everywhere are read, with what they import;
+ * those with `paths` are named, to be read when a file they hold for is worked on. `base` is
+ * the folder their patterns are written from.
+ */
+export function readRules(
+  folder: string,
+  base: string,
+  scope: ScopedRule['scope'],
+  reading: FolderReading,
+): { files: ReadFile[]; rules: ScopedRule[] } {
+  const seen = reading.seen ?? new Set<string>();
+  const files: ReadFile[] = [];
+  const rules: ScopedRule[] = [];
+  for (const rule of listRuleFiles(folder, reading.inside)) {
+    const identity = fileIdentity(rule.path);
+    if (!identity || seen.has(identity)) continue;
+    if (reading.excluded?.(rule.path)) {
+      seen.add(identity);
+      continue;
+    }
+    try {
+      const { file, globs } = readRule(rule.path, reading.cut);
+      if (globs) {
+        // One that came through a link from outside holds only when it holds everywhere
+        if (!rule.outside) rules.push({ path: rule.path, base, globs, scope });
+        continue;
+      }
+      if (rule.outside && !reading.external) {
+        reading.held?.(rule.path);
+        continue;
+      }
+      seen.add(identity);
+      files.push([rule.path, file]);
+      for (const imported of reading.imports?.(rule.path, file.text) ?? [])
+        files.push([imported.path, imported.file, imported.parent]);
+    } catch {
+      /* Gone since it was found: no rule here. */
+    }
+  }
+  return { files, rules };
+}
+
+/**
+ * What one folder holds for the prompt, in the order it is read: its instruction files, its
+ * rules that hold everywhere, the file that stays on this machine; and the rules that wait.
+ */
+export function readFolder(
+  folder: string,
+  reading: FolderReading,
+): { files: ReadFile[]; rules: ScopedRule[] } {
+  const seen = reading.seen ?? new Set<string>();
+  const walk = { ...reading, seen };
+  const files: ReadFile[] = [];
+  const take = (names: readonly string[]): void => {
+    for (const path of folderFiles(folder, names, walk, seen))
+      try {
+        const file = readCapped(
+          path,
+          undefined,
+          reading.cut ? { cut: reading.cut } : {},
+        );
+        files.push([path, file]);
+        for (const imported of reading.imports?.(path, file.text) ?? [])
+          files.push([imported.path, imported.file, imported.parent]);
+      } catch {
+        /* Gone since it was found: no instruction file here. */
+      }
+  };
+  take(SHARED_FILES);
+  const own = readRules(join(folder, RULES_FOLDER), folder, 'project', walk);
+  files.push(...own.files);
+  take(LOCAL_FILES);
+  return { files, rules: own.rules };
+}
 
 function readContextFiles(
   workspace: string,
-  walk: InstructionWalk,
-  imports?: (
-    path: string,
-    text: string,
-  ) => { path: string; file: CappedText; parent: string }[],
-): ReadFile[] {
+  reading: FolderReading,
+): { files: ReadFile[]; rules: ScopedRule[] } {
+  const seen = reading.seen ?? new Set<string>();
   const files: ReadFile[] = [];
-  for (const path of contextFilePaths(workspace, walk))
-    try {
-      const file = readCapped(path);
-      files.push([path, file]);
-      for (const imported of imports?.(path, file.text) ?? [])
-        files.push([imported.path, imported.file, imported.parent]);
-    } catch {
-      /* Gone since it was found: no instruction file here. */
-    }
-  return files;
+  const rules: ScopedRule[] = [];
+  for (const folder of instructionFolders(workspace, reading.ceiling)) {
+    const found = readFolder(folder, { ...reading, seen });
+    files.push(...found.files);
+    rules.push(...found.rules);
+  }
+  return { files, rules };
 }
 
 export function discoverContextFiles(
   workspace: string,
   walk: InstructionWalk = {},
 ): InstructionFile[] {
-  return readContextFiles(workspace, walk).map(([path, file]) => [
+  return readContextFiles(workspace, walk).files.map(([path, file]) => [
     path,
     file.text,
   ]);
@@ -314,40 +476,85 @@ export function readInstructions(
     noContextFiles
       ? undefined
       : (path: string, text: string) => readImports(path, text, own, rules);
+  const waiting: ScopedRule[] = [];
+  const reading: FolderReading = {
+    seen,
+    ...(options.excluded ? { excluded: options.excluded } : {}),
+    inside: insideOf(workspace),
+    external: options.externalImports === true,
+    held: rules.held!,
+  };
+  const personalImports = imports(true);
   const personal = formatMemoryFiles(
     personalSourcePaths(home, userHome, undefined, excluded),
     seen,
     noContextFiles,
-    note(() => 'user'),
-    imports(true),
+    {
+      read: note(() => 'user'),
+      ...(personalImports ? { imports: personalImports } : {}),
+      // Your own rules after your own files, and before anything of the project. Nobody else
+      // wrote them: where their links and imports lead is yours to say
+      more: () => {
+        if (noContextFiles) return [];
+        const own = readRules(
+          join(userHome ?? homedir(), RULES_FOLDER),
+          workspace,
+          'user',
+          {
+            seen,
+            ...(options.excluded ? { excluded: options.excluded } : {}),
+            ...(personalImports ? { imports: personalImports } : {}),
+          },
+        );
+        waiting.push(...own.rules);
+        return own.files.map(([path, file, parent]) => ({
+          path,
+          file,
+          ...(parent ? { parent } : {}),
+        }));
+      },
+    },
   );
+  const projectImports = imports(false);
   const found = noContextFiles
-    ? []
-    : readContextFiles(
-        workspace,
-        {
-          ceiling: options.ancestors === false ? workspace : options.ceiling,
-          seen,
-          ...(options.excluded ? { excluded: options.excluded } : {}),
-        },
-        imports(false),
-      );
-  // The one file of a folder that stays on this machine, by its name
-  const project = note((path) =>
-    /(^|[\\/])claude\.local\.md$/i.test(path) ? 'local' : 'project',
-  );
-  for (const [path, file, parent] of found) project(path, file, parent);
+    ? { files: [], rules: [] }
+    : readContextFiles(workspace, {
+        ...reading,
+        ceiling: options.ancestors === false ? workspace : options.ceiling,
+        ...(projectImports ? { imports: projectImports } : {}),
+      });
+  waiting.push(...found.rules);
+  const project = note(projectScope);
+  for (const [path, file, parent] of found.files) project(path, file, parent);
   return {
     personal,
-    files: found.map(([path, file]) => [path, file.text]),
+    files: found.files.map(([path, file]) => [path, file.text]),
     memory: formatMemoryFiles(
       workspaceSourcePaths(workspace, undefined, excluded),
       seen,
       noContextFiles,
-      note(() => 'project'),
-      imports(false),
+      {
+        read: note(() => 'project'),
+        ...(projectImports ? { imports: projectImports } : {}),
+      },
     ),
     loaded,
     held,
+    rules: waiting,
+    seen,
+  };
+}
+
+/** Whether a place, as the system names it, is in a folder or is the folder. */
+export function insideOf(folder: string): (real: string) => boolean {
+  let root: string;
+  try {
+    root = canonicalPath(folder);
+  } catch {
+    root = resolve(folder);
+  }
+  return (real) => {
+    const rel = relative(root, real);
+    return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
   };
 }

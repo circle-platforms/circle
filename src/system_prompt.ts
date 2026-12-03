@@ -244,7 +244,15 @@ export function buildSystemPrompt(
     sections.push(catalog.sessionPreferences);
   const instructions: InstructionSnapshot =
     catalog.localContext === false
-      ? { personal: '', files: [], memory: '', loaded: [], held: [] }
+      ? {
+          personal: '',
+          files: [],
+          memory: '',
+          loaded: [],
+          held: [],
+          rules: [],
+          seen: new Set<string>(),
+        }
       : (catalog.instructions ??
         readInstructions(
           workspace,

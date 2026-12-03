@@ -1,14 +1,17 @@
 // What trusting a folder loads from the folder itself, found by the same loaders the session
 // uses: its instruction files, skills, custom commands, extensions and project settings.
-// The instruction files of the folders above it are read with its own, so they are listed
-// too, after its own; nothing else of a parent folder is this folder's. Your own instruction
+// The instruction files and rules of the folders above it are read with its own, so they are
+// listed too, after its own; nothing else of a parent folder is this folder's. Your own instruction
 // files, skills, commands and extensions are not the folder's and are left out.
 import { existsSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, relative, resolve, isAbsolute } from 'node:path';
 import { discoverCustomCommands } from '../commands.js';
 import { ExtensionHost } from '../extensions.js';
-import { contextFilePaths, instructionFolders } from '../instruction_files.js';
+import {
+  folderInstructionPaths,
+  instructionFolders,
+} from '../instruction_files.js';
 import {
   personalSourcePaths,
   workspaceSourcePaths,
@@ -66,14 +69,12 @@ export function folderInventory(workspace: string): FolderItem[] {
   // The folder's own first, then the nearest folder above it and so on up: the row is cut at
   // its end where it does not fit
   const instructions = [
-    ...contextFilePaths(folder, { ceiling: folder, seen: found }),
+    ...folderInstructionPaths(folder, found),
     ...workspaceSourcePaths(folder, found),
     ...instructionFolders(folder)
       .slice(0, -1)
       .reverse()
-      .flatMap((parent) =>
-        contextFilePaths(parent, { ceiling: parent, seen: found }),
-      ),
+      .flatMap((parent) => folderInstructionPaths(parent, found)),
   ];
   if (instructions.length)
     items.push({

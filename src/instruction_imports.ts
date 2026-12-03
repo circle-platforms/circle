@@ -1,6 +1,12 @@
 // The files an instruction file brings in with `@path`: found in its text outside code, read
 // with it, and the files they bring in after them.
-import { closeSync, openSync, readSync } from 'node:fs';
+import {
+  closeSync,
+  lstatSync,
+  openSync,
+  readlinkSync,
+  readSync,
+} from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { DEFAULT_CREDENTIAL_FILES, matchPattern } from './file_patterns.js';
@@ -61,16 +67,45 @@ export function credentialFileName(
 }
 
 /**
- * Whether an import is written as a path on another machine: on Windows, one that begins with
- * two slashes of either kind. Looking at such a path already reaches out to that machine, with
- * the person's name, so it is never followed. A path inside a share the person works in is not
- * written that way.
+ * Whether a path is written as one on another machine: on Windows a share (`\\\\server\\share`),
+ * elsewhere a path under `/net` or `/Network`. Looking at such a path already reaches out to the
+ * machine it names, with the person's name, so no import and no link is followed there. What
+ * Windows keeps on this machine under two slashes is not such a path: a device, a drive by its
+ * long name, the files of its Linux subsystem. Neither is a relative path inside a share the
+ * person works in: it is not written that way.
  */
-export function networkImport(
+export function networkPath(
   written: string,
   platform: string = process.platform,
 ): boolean {
-  return platform === 'win32' && /^[\\/]{2}/.test(written);
+  if (platform === 'win32')
+    return (
+      /^[\\/]{2}/.test(written) &&
+      !/^[\\/]{2}(?:wsl\$|wsl\.localhost)(?:[\\/]|$)/i.test(written) &&
+      (!/^[\\/]{2}[?.](?:[\\/]|$)/.test(written) ||
+        /^[\\/]{2}[?.][\\/]UNC(?:[\\/]|$)/i.test(written))
+    );
+  return /^\/(?:net|Network)(?:\/|$)/.test(written);
+}
+
+/** Whether a path is a link that leads to another machine, through other links or by itself. */
+export function linkToNetwork(
+  path: string,
+  platform: string = process.platform,
+): boolean {
+  let at = path;
+  for (let hop = 0; hop < 8; hop++) {
+    let target: string;
+    try {
+      if (!lstatSync(at).isSymbolicLink()) return false;
+      target = readlinkSync(at);
+    } catch {
+      return false;
+    }
+    if (networkPath(target, platform)) return true;
+    at = resolve(dirname(at), target);
+  }
+  return false;
 }
 
 /** Whether a file is text by its start: one with a zero byte in it is not read into a prompt. */
@@ -149,13 +184,14 @@ export function readImports(
       written,
       written.replace(/[.,;:!?)\]}]+$/, ''),
     ])) {
-      if (!candidate || networkImport(candidate)) continue;
+      if (!candidate || networkPath(candidate)) continue;
       const target =
         candidate === '~'
           ? home
           : candidate.startsWith('~/') || candidate.startsWith('~\\')
             ? join(home, candidate.slice(2))
             : resolve(dirname(path), candidate);
+      if (linkToNetwork(target)) continue;
       const identity = fileIdentity(target);
       if (!identity) continue;
       if (rules.seen.has(identity)) break;

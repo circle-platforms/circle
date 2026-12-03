@@ -9,7 +9,8 @@ import {
 import {
   credentialFileName,
   importPaths,
-  networkImport,
+  linkToNetwork,
+  networkPath,
 } from '../src/instruction_imports.js';
 import { buildSystemPrompt } from '../src/system_prompt.js';
 import { defaultRunOptions } from '../src/run_options.js';
@@ -86,15 +87,50 @@ test('an import is @path where it begins a word, outside code, and a space in it
     ),
     ['indented-is-read.md'],
   );
-  // A path on another machine is never looked at, where the system has such paths
-  assert.equal(networkImport('\\\\host\\share\\rules.md', 'win32'), true);
-  assert.equal(networkImport('//host/share/rules.md', 'win32'), true);
-  assert.equal(networkImport('docs\\rules.md', 'win32'), false);
-  assert.equal(networkImport('C:\\work\\rules.md', 'win32'), false);
-  assert.equal(networkImport('//host/share/rules.md', 'linux'), false);
+  // A path on another machine is never looked at
+  assert.equal(networkPath('\\\\host\\share\\rules.md', 'win32'), true);
+  assert.equal(networkPath('//host/share/rules.md', 'win32'), true);
+  assert.equal(networkPath('\\\\?\\UNC\\host\\share\\a.md', 'win32'), true);
+  assert.equal(networkPath('docs\\rules.md', 'win32'), false);
+  assert.equal(networkPath('C:\\work\\rules.md', 'win32'), false);
+  // On this machine, whatever its two slashes look like
+  assert.equal(networkPath('\\\\wsl$\\Ubuntu\\home\\a.md', 'win32'), false);
+  assert.equal(networkPath('\\\\?\\C:\\work\\a.md', 'win32'), false);
+  assert.equal(networkPath('//host/share/rules.md', 'linux'), false);
+  assert.equal(networkPath('/net/host/rules.md', 'linux'), true);
+  assert.equal(networkPath('/Network/Servers/host/rules.md', 'darwin'), true);
+  assert.equal(networkPath('/network/rules.md', 'linux'), false);
+  assert.equal(networkPath('/nettle/rules.md', 'linux'), false);
   assert.equal(credentialFileName('C:\\work\\.ENV', 'win32'), true);
   assert.equal(credentialFileName('/work/.env', 'linux'), true);
   assert.equal(credentialFileName('/work/env.md', 'linux'), false);
+});
+
+test('a link that leads to another machine is not followed, by itself or through another link', (t) => {
+  const base = scratch(t);
+  const plain = join(base, 'plain.md');
+  writeFileSync(plain, 'HERE');
+  const link = (target: string, name: string): string | undefined => {
+    try {
+      symlinkSync(target, join(base, name));
+      return join(base, name);
+    } catch {
+      return undefined;
+    }
+  };
+  const local = link(plain, 'local.md');
+  // Nothing is at the other end: the name alone is what is judged, before anything is looked at
+  const away = link('/net/host/rules.md', 'away.md');
+  const share = link('/Network/Servers/host/rules.md', 'share.md');
+  if (!local || !away || !share)
+    return t.skip('this account cannot make links');
+  const through = link(away, 'through.md')!;
+  assert.equal(linkToNetwork(plain, 'linux'), false);
+  assert.equal(linkToNetwork(local, 'linux'), false);
+  assert.equal(linkToNetwork(away, 'linux'), true);
+  assert.equal(linkToNetwork(share, 'darwin'), true);
+  assert.equal(linkToNetwork(through, 'linux'), true);
+  assert.equal(linkToNetwork(join(base, 'missing.md'), 'linux'), false);
 });
 
 test('a file an instruction file imports is read with it, from the folder of the file that names it, four times over at most', (t) => {

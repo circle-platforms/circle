@@ -44,8 +44,8 @@ Instruction files tell Circle how to work: build commands, conventions, things t
 | Where                                                      | Which files                                                                                                           |
 | ---------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
 | The data folder                                            | `AGENTS.md`, `CLAUDE.md`, `MEMORY.md`, `agents.md`, `memory/AGENTS.md`                                                |
-| Your home                                                  | `~/.agents/AGENTS.md`, `CLAUDE.md`, `MEMORY.md`, `agents.md` there, `~/.deepagents/AGENTS.md`, `~/.claude/CLAUDE.md`   |
-| Every folder from the top of the disk down to the workspace | `AGENTS.override.md`, `AGENTS.md`, `CLAUDE.md`, `.claude/CLAUDE.md`, `.claude/AGENTS.md`, then `CLAUDE.local.md`      |
+| Your home                                                  | `~/.agents/AGENTS.md`, `CLAUDE.md`, `MEMORY.md`, `agents.md` there, `~/.deepagents/AGENTS.md`, `~/.claude/CLAUDE.md`, the [rules](#rules) under `~/.claude/rules/` |
+| Every folder from the top of the disk down to the workspace | `AGENTS.override.md`, `AGENTS.md`, `CLAUDE.md`, `.claude/CLAUDE.md`, `.claude/AGENTS.md`, the [rules](#rules) under `.claude/rules/`, then `CLAUDE.local.md` |
 | The workspace                                              | `MEMORY.md`, `agents.md`, `.agent/AGENTS.md`, `.circle/AGENTS.md`, `.deepagents/AGENTS.md`                            |
 
 Your own files, in the data folder and under your home, come first and apply in every folder. Then come the project's: the instruction files of every folder above the workspace, the outermost first, and the workspace's own last. What a repository says in its `AGENTS.md` therefore holds for a session opened in one of its packages, and what is nearer to the work is read later. In each folder `CLAUDE.local.md` comes last: it is for what holds on this machine only, and you keep it out of version control yourself. Only instruction files are read from the folders above the workspace; skills, commands, settings and hooks come from the workspace alone. A session a bot host holds to one member's workspace reads no folder above it.
@@ -53,6 +53,8 @@ Your own files, in the data folder and under your home, come first and apply in 
 All of them go in, one after another; none replaces another. To leave one out, name it in `instructionExcludes` in your settings or the project's ([Settings](settings.md#keys)): a folder above the workspace that belongs to another project, or a package's file in a repository you work in elsewhere. `/reload` reads the setting and the files again. `/memory` lists the files a session read, with whose each is and its size, and `/memory open <number>` opens one in your editor. Each file goes into the prompt once: a file reached under two names (as `AGENTS.md` and `agents.md` are on macOS, or through a link) is read once, and a file that is your own is read as yours even when a folder above the workspace reaches it too. Only the first 24,000 bytes of each file go in; a note in the prompt says when the rest was left out. No more than the first megabyte of a file is read at all. You are told too, once in a conversation, as its first message is sent: which file was cut, and how much the files are together when that is more than 48,000 bytes, since every request carries them.
 
 A comment that begins a line (`<!-- … -->`, on one line or over several) is left out before the file goes in, and does not count toward the 24,000 bytes: it is the place for notes to the people who keep the file. A comment in the middle of a line stays, and so does everything inside a fenced code block. `read_file` shows the file as it is.
+
+A conversation reads the files with its first message, or when you open an earlier conversation, and goes by them as it read them. Changing one in the middle of a conversation, whether you do it or the model does, does not change the prompt of that conversation: the start of every request stays the same, which is what an endpoint keeps in its cache. Circle reads the files again when you start a new session, open another one (also when you come back to one that is still open, unless a turn of it is running) or switch models, when a summary takes the place of the earlier messages (see [Compaction](sessions.md#compaction)), and when you ask for it with `/reload` or `/memory refresh`. The prompt tells the model that any of those files that exist are already included, and not to call `read_file` to look for one that is not.
 
 ### Importing other files
 
@@ -71,11 +73,19 @@ What is no import: `@` inside a word (an address), a path in quotes, anything in
 
 A project's file that imports from outside the project folder is asked about once. Circle lists the files and reads them only when you agree; the answer is kept for the project in your settings (`externalInstructionImports` under the folder in `projects`), and a no is not asked about again. Without an answer they are not read, and print, line and RPC mode do not ask. Your own instruction files, in the data folder and under your home, import from anywhere without a question: nobody else wrote them.
 
-A conversation reads the files with its first message, or when you open an earlier conversation, and goes by them as it read them. Changing one in the middle of a conversation, whether you do it or the model does, does not change the prompt of that conversation: the start of every request stays the same, which is what an endpoint keeps in its cache. Circle reads the files again when you start a new session, open another one (also when you come back to one that is still open, unless a turn of it is running) or switch models, when a summary takes the place of the earlier messages (see [Compaction](sessions.md#compaction)), and when you ask for it with `/reload` or `/memory refresh`. The prompt tells the model that any of those files that exist are already included, and not to call `read_file` to look for one that is not.
-
 To have Circle write a starting `AGENTS.md` for a project, run `/init`. It reads the repository and drafts one. Add a focus after it, for example `/init testing conventions`.
 
 `circle --no-context-files` (`-nc`) leaves out every `AGENTS.md`, `AGENTS.override.md`, `CLAUDE.md` and `CLAUDE.local.md` for one run, wherever it is. `MEMORY.md` is still read.
+
+### Rules
+
+A folder's instructions can be split into rule files: every `.md` file under its `.claude/rules/` folder, however deep, one topic to a file. Circle reads them with the folder's instruction files, after `.claude/AGENTS.md` and before `CLAUDE.local.md`, in the order of their names. Your own rules, in `~/.claude/rules/`, are read after your own instruction files and before anything of a project.
+
+A rule file may begin with YAML frontmatter between `---` lines. Circle reads one field of it, `paths`, and leaves the frontmatter out of the prompt; frontmatter that cannot be read as YAML is left out too, and the rule is read as one without `paths`. A rule without `paths` holds everywhere and is in the prompt from the start of a conversation. A rule with `paths` is not read at the start of a conversation.
+
+A rule file imports other files with `@path`, is cut at 24,000 bytes and is left out by `instructionExcludes`, as any instruction file is. `/memory` lists the rules a session read, and the list of what a folder brings, shown before you trust it, names every rule file in it.
+
+A link in a rules folder is followed, to a file or to a folder of rules, so that several projects can share one set. When a link leads out of the project folder, the rules it leads to wait for the same answer as [imports from outside the project](#importing-other-files): one question lists both. Rules you keep in `~/.claude/rules/` need no answer. Nothing is followed to another machine, neither a link nor an import: a Windows share (`\\\\server\\share`) or a path under `/net` or `/Network` is not looked at, since looking already reaches out to the machine it names.
 
 ## Memory Circle writes
 

@@ -99,15 +99,28 @@ function readStart(
   }
 }
 /** `readLimit` is for a test, which reads a small file as a large one is read. */
-export function readCapped(path: string, readLimit = READ_LIMIT): CappedText {
+/** How a file's text is taken for the prompt, where that is not the whole of it as it is. */
+export interface ReadShape {
+  /** The part that goes in: a rule's text without the frontmatter that says where it holds. */
+  body?: (text: string) => string;
+  /** The line a cut text ends with, in place of the usual one. */
+  cut?: string;
+}
+export function readCapped(
+  path: string,
+  readLimit = READ_LIMIT,
+  shape: ReadShape = {},
+): CappedText {
   const start = readStart(path, readLimit);
   // The cap counts what goes in: a file whose comments alone take it over the cap is read whole
-  const raw = Buffer.from(stripBlockComments(start.text));
+  const raw = Buffer.from(
+    stripBlockComments(shape.body ? shape.body(start.text) : start.text),
+  );
   const text = raw.subarray(0, CONTEXT_FILE_CAP).toString('utf8').trim();
   const truncated = start.size > readLimit || raw.length > CONTEXT_FILE_CAP;
   return {
     text: truncated
-      ? `${text}\n\n[truncated: instruction file exceeds ${CONTEXT_FILE_CAP} bytes]`
+      ? `${text}\n\n${shape.cut ?? `[truncated: instruction file exceeds ${CONTEXT_FILE_CAP} bytes]`}`
       : text,
     bytes: start.size > readLimit ? start.size : raw.length,
     truncated,
@@ -210,23 +223,37 @@ export function instructionName(path: string): boolean {
     path.replaceAll('\\', '/').split('/').at(-1)!.toLowerCase(),
   );
 }
+/** A file read for a memory section, with the file that imports it when it is there for that. */
+export interface MemoryBlock {
+  path: string;
+  file: CappedText;
+  parent?: string;
+}
+export interface MemoryFormat {
+  /** Told of each file that went in. */
+  read?: (path: string, file: CappedText, parent?: string) => void;
+  /** The files an instruction file brings in, which go in after it; a memory file brings in none. */
+  imports?: (path: string, text: string) => MemoryBlock[];
+  /** Files read by the caller, which close the section: asked for once the others are in. */
+  more?: () => MemoryBlock[];
+}
 /**
  * One memory section of the prompt with these files. A file the prompt already has is left out:
- * `included` holds the files it has, and takes these. `read` is told of each file that went in,
- * with the file that imports it when it is there for that. `imports` gives the files an
- * instruction file brings in, which go in after it; a memory file brings in none.
+ * `included` holds the files it has, and takes these.
  */
 export function formatMemoryFiles(
   paths: string[],
   included: Set<string>,
   noContextFiles = false,
-  read?: (path: string, file: CappedText, parent?: string) => void,
-  imports?: (
-    path: string,
-    text: string,
-  ) => { path: string; file: CappedText; parent: string }[],
+  { read, imports, more }: MemoryFormat = {},
 ): string {
   const blocks: string[] = [];
+  const add = (block: MemoryBlock): void => {
+    blocks.push(
+      `<memory_file path="${block.path}">\n${block.file.text}\n</memory_file>`,
+    );
+    read?.(block.path, block.file, block.parent);
+  };
   for (const path of paths) {
     const identity = fileIdentity(path);
     if (!identity || included.has(identity)) continue;
@@ -237,16 +264,12 @@ export function formatMemoryFiles(
       blocks.push(`<memory_file path="${path}">\n${file.text}\n</memory_file>`);
       read?.(path, file);
       if (imports && instructionName(path))
-        for (const imported of imports(path, file.text)) {
-          blocks.push(
-            `<memory_file path="${imported.path}">\n${imported.file.text}\n</memory_file>`,
-          );
-          read?.(imported.path, imported.file, imported.parent);
-        }
+        for (const imported of imports(path, file.text)) add(imported);
     } catch {
       /* A removed memory file must not break the request. */
     }
   }
+  for (const block of more?.() ?? []) add(block);
   return blocks.length
     ? '<memory>\n' + blocks.join('\n\n') + '\n</memory>'
     : '';
