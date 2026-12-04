@@ -4,6 +4,8 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
+  realpathSync,
+  rmSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
@@ -11,11 +13,12 @@ import { dirname, join } from 'node:path';
 import {
   agentMemoryDir,
   agentMemoryFolder,
-  agentMemoryInPlace,
+  agentMemoryProblem,
   agentMemorySection,
   readAgentMemoryIndex,
 } from '../src/agent_memory.js';
 import { AgentRuntime } from '../src/runtime.js';
+import { authorizeFileRead, authorizeSearch } from '../src/file_access.js';
 import { Sandbox } from '../src/sandbox.js';
 import { buildTools } from '../src/tools.js';
 import { defaultSettings, trustFolder } from '../src/settings.js';
@@ -130,40 +133,58 @@ test("a subagent's memory is in the data folder for you, or under the workspace'
   assert.doesNotMatch(agentMemoryDir('user', 'tools:reviewer', places), /:\w/);
 });
 
-test('a memory folder in a workspace is used only where its name says: not through a link a repository can carry', (t) => {
+test('a memory folder in a workspace is used only where its name says: not through a link a repository can carry, nor under a file', (t) => {
   const base = scratch(t),
     workspace = join(base, 'work'),
     elsewhere = join(base, 'elsewhere');
   mkdirSync(join(workspace, '.circle'), { recursive: true });
   mkdirSync(elsewhere);
   const dir = join(workspace, '.circle', 'agent-memory', 'keeper');
-  // Not made yet, and made
-  assert.equal(agentMemoryInPlace(dir, workspace), true);
+  const real = realpathSync(workspace);
+  // Not made yet, and made: where it leads
+  assert.deepEqual(agentMemoryProblem(dir, workspace), {
+    real: join(real, '.circle', 'agent-memory', 'keeper'),
+  });
   mkdirSync(dir, { recursive: true });
-  assert.equal(agentMemoryInPlace(dir, workspace), true);
+  assert.deepEqual(agentMemoryProblem(dir, workspace), {
+    real: join(real, '.circle', 'agent-memory', 'keeper'),
+  });
+  // A file where a folder of its path would be
+  write(join(workspace, '.circle', 'agent-memory-local'), 'a file');
+  assert.deepEqual(
+    agentMemoryProblem(
+      join(workspace, '.circle', 'agent-memory-local', 'keeper'),
+      workspace,
+    ),
+    { held: 'its folder cannot be made' },
+  );
   try {
     symlinkSync(
       elsewhere,
       join(workspace, '.circle', 'agent-memory', 'linked'),
     );
-    symlinkSync(elsewhere, join(workspace, '.circle', 'agent-memory-local'));
   } catch {
     return t.skip('this account cannot make links');
   }
   // The folder itself is a link, and a folder on the way to it is
-  assert.equal(
-    agentMemoryInPlace(
+  assert.deepEqual(
+    agentMemoryProblem(
       join(workspace, '.circle', 'agent-memory', 'linked'),
       workspace,
     ),
-    false,
+    { held: 'its folder is a link' },
   );
-  assert.equal(
-    agentMemoryInPlace(
-      join(workspace, '.circle', 'agent-memory-local', 'keeper'),
+  assert.deepEqual(
+    agentMemoryProblem(
+      join(workspace, '.circle', 'agent-memory', 'linked', 'deeper'),
       workspace,
     ),
-    false,
+    { held: 'its folder is a link' },
+  );
+  // A folder of your own is read where your links lead
+  assert.ok(
+    'real' in
+      agentMemoryProblem(join(workspace, '.circle', 'agent-memory', 'linked')),
   );
   // An index that is a link out of the workspace is not read for a memory kept in it, and is
   // for one of your own
@@ -219,71 +240,132 @@ test("a subagent's prompt names its folder, shows the start of its index, and no
   assert.doesNotMatch(odd, /<system-reminder>/);
 });
 
-test('the file tools treat a memory folder of a subagent as a memory, and only that subagent writes it without a question', async (t) => {
+test("a subagent's memory folder is a memory for that subagent alone, and only while it leads where it led when the subagent started", async (t) => {
   const base = scratch(t),
     workspace = join(base, 'work'),
     data = join(base, 'data');
   mkdirSync(workspace);
   const sandbox = new Sandbox(workspace, join(data, 'offload'));
-  const mine = join(data, 'agent-memory', 'one');
-  const other = join(data, 'agent-memory', 'two');
-  for (const dir of [mine, other]) {
-    mkdirSync(dir, { recursive: true });
-    sandbox.agentMemoryRoots.add(dir);
-  }
+  const mine = join(workspace, '.circle', 'agent-memory', 'one');
+  const other = join(workspace, '.circle', 'agent-memory', 'two');
+  for (const dir of [mine, other]) mkdirSync(dir, { recursive: true });
+  sandbox.setAgentMemory('one', mine, realpathSync(mine));
+  sandbox.setAgentMemory('two', other, realpathSync(other));
   const note = sandbox.resolvePath(join(mine, 'notes.md'));
-  assert.equal(sandbox.isMemoryFolder(note), true);
-  assert.equal(sandbox.isMemoryFile(note), true);
-  assert.equal(sandbox.isAgentMemory(mine, note), true);
-  // Another subagent's folder is not this one's, and neither is the model's own memory
-  assert.equal(sandbox.isAgentMemory(other, note), false);
+  // Its own, for it alone: not for the other subagent, not for the conversation
+  assert.equal(sandbox.isAgentMemoryFor('one', note), true);
+  assert.equal(sandbox.isMemoryFileFor('one', note), true);
+  assert.equal(sandbox.isMemoryFolderFor('one', note), true);
+  assert.equal(sandbox.isAgentMemoryFor('two', note), false);
+  assert.equal(sandbox.isMemoryFileFor('main', note), false);
+  assert.equal(sandbox.isMemoryFolderFor('main', note), false);
   assert.equal(sandbox.isOwnMemory(note), false);
-  // A folder nobody was given is no memory, whatever it is called
-  assert.equal(
-    sandbox.isAgentMemory(
-      join(data, 'agent-memory', 'three'),
-      sandbox.resolvePath(join(data, 'agent-memory', 'three', 'notes.md')),
-    ),
-    false,
-  );
   // Markdown only, and the index is the one at the top
   assert.equal(
-    sandbox.isMemoryFile(sandbox.resolvePath(join(mine, 'run.sh'))),
+    sandbox.isAgentMemoryFor('one', sandbox.resolvePath(join(mine, 'run.sh'))),
     false,
   );
   assert.equal(
-    sandbox.isMemoryIndex(sandbox.resolvePath(join(mine, 'MEMORY.md'))),
+    sandbox.isMemoryIndexFor(
+      'one',
+      sandbox.resolvePath(join(mine, 'MEMORY.md')),
+    ),
     true,
   );
   assert.equal(
-    sandbox.isMemoryIndex(sandbox.resolvePath(join(mine, 'deep', 'MEMORY.md'))),
+    sandbox.isMemoryIndexFor(
+      'main',
+      sandbox.resolvePath(join(mine, 'MEMORY.md')),
+    ),
     false,
   );
-  // A patch to a subagent's memory is refused, as one to the model's own is
-  const patch = buildTools(sandbox).find(
-    (tool) => tool.name === 'apply_patch',
-  )!;
+  // The file tools: its own write is a memory (stamped, kept from /rewind, a patch refused);
+  // the conversation's write to the same folder is a file like any other
+  const recorded: string[] = [];
+  const tools = buildTools(sandbox, {
+    captures: async (paths, _signal, write) => {
+      recorded.push(...paths);
+      return write();
+    },
+  });
+  const run = (
+    name: string,
+    args: Record<string, unknown>,
+    sessionId: string,
+  ) =>
+    tools
+      .find((tool) => tool.name === name)!
+      .run(args, { sessionId, signal: new AbortController().signal });
+  const MEMORY_TEXT = '---\nname: a\ndescription: b\ntype: user\n---\nbody\n';
+  await run(
+    'write_file',
+    { file_path: join(mine, 'a.md'), content: MEMORY_TEXT },
+    'one',
+  );
+  assert.match(readFileSync(join(mine, 'a.md'), 'utf8'), /^modified: /m);
+  await run(
+    'write_file',
+    { file_path: join(mine, 'b.md'), content: MEMORY_TEXT },
+    'main',
+  );
+  assert.equal(readFileSync(join(mine, 'b.md'), 'utf8'), MEMORY_TEXT);
+  assert.deepEqual(recorded, [sandbox.resolvePath(join(mine, 'b.md'))]);
+  const patch = (path: string) => ({
+    patchText: `*** Begin Patch\n*** Add File: ${path}\n+x\n*** End Patch`,
+  });
   await assert.rejects(
-    patch.run(
-      {
-        patchText: `*** Begin Patch\n*** Add File: ${join(mine, 'patched.md')}\n+x\n*** End Patch`,
-      },
-      { sessionId: 's', signal: new AbortController().signal },
-    ),
+    run('apply_patch', patch(join(mine, 'patched.md')), 'one'),
     /apply_patch does not write memories/,
   );
   assert.equal(existsSync(join(mine, 'patched.md')), false);
-  // A link in the folder that leads elsewhere is not in the folder
-  write(join(workspace, 'README.md'), '# here');
+  await run('apply_patch', patch(join(mine, 'by-the-conversation.md')), 'main');
+  assert.equal(existsSync(join(mine, 'by-the-conversation.md')), true);
+  // The window's file backend is asked for any read but the subagent's own
+  const asked: string[] = [];
+  const backend = {
+    authorize: async (path: string) => {
+      asked.push(path);
+    },
+  } as unknown as Parameters<typeof authorizeFileRead>[1];
+  await authorizeFileRead(sandbox, backend, note, {
+    sessionId: 'one',
+    signal: new AbortController().signal,
+  });
+  await authorizeSearch(sandbox, backend, mine, {
+    sessionId: 'one',
+    signal: new AbortController().signal,
+  });
+  assert.deepEqual(asked, []);
+  await authorizeFileRead(sandbox, backend, note, {
+    sessionId: 'main',
+    signal: new AbortController().signal,
+  }).catch(() => {});
+  assert.deepEqual(asked, [note]);
+  // Ended: a folder like any other
+  sandbox.dropAgentMemory('two');
+  assert.equal(
+    sandbox.isAgentMemoryFor('two', sandbox.resolvePath(join(other, 'x.md'))),
+    false,
+  );
+  // A folder that became a link since the subagent started is not its memory any more, and
+  // no read through it skips the window's file backend
+  const elsewhere = join(base, 'elsewhere');
+  mkdirSync(elsewhere);
+  rmSync(mine, { recursive: true });
   try {
-    symlinkSync(join(workspace, 'README.md'), join(mine, 'linked.md'));
+    symlinkSync(elsewhere, mine);
   } catch {
     return t.skip('this account cannot make links');
   }
-  assert.equal(
-    sandbox.isAgentMemory(mine, sandbox.resolvePath(join(mine, 'linked.md'))),
-    false,
-  );
+  const through = sandbox.resolvePath(join(mine, 'notes.md'));
+  assert.equal(sandbox.isAgentMemoryFor('one', through), false);
+  assert.equal(sandbox.isMemoryFolderFor('one', through), false);
+  asked.length = 0;
+  await authorizeFileRead(sandbox, backend, through, {
+    sessionId: 'one',
+    signal: new AbortController().signal,
+  }).catch(() => {});
+  assert.deepEqual(asked, [through]);
 });
 
 test('a subagent with a memory starts with its index, is given the tools to keep it, and writes to its own folder without a question, in each of the three places', async (t) => {
@@ -534,4 +616,119 @@ test('where a session keeps no memory, or the folder in the workspace is a link,
       ?.notApplied,
     ['memory local: its folder is a link'],
   );
+});
+
+test('a write after the memory folder became a link asks, as any write outside the workspace does', async (t) => {
+  const { base, workspace, agent, asked, open, dirOf } = place(t);
+  agent('shared', 'memory: project\n');
+  const dir = dirOf('project', 'shared');
+  mkdirSync(dir, { recursive: true });
+  const elsewhere = join(base, 'elsewhere');
+  mkdirSync(elsewhere);
+  let swapped = false;
+  const model = modelByAsker({
+    go: [reply('', [task('s', 'review as shared', 'shared')]), reply('done')],
+    'review as shared': [
+      // While it works, the folder is made a link to a place outside the workspace
+      () => {
+        rmSync(dir, { recursive: true });
+        try {
+          symlinkSync(elsewhere, dir);
+          swapped = true;
+        } catch {
+          /* This account cannot make links: the test is skipped below. */
+        }
+        return reply('', [writeFile('s1', join(dir, 'x.md'), MEMORY)]);
+      },
+      reply('shared is done'),
+    ],
+  });
+  const runtime = open(model);
+  await runtime.harness.run('go');
+  if (!swapped) return t.skip('this account cannot make links');
+  assert.deepEqual(
+    asked.map((call) => call.id),
+    ['s1'],
+  );
+  assert.ok(workspace);
+});
+
+test("a project's definition keeps no memory in your data folder, and one that asks for the conversation's whole prompt keeps the instruction files with it", async (t) => {
+  const { workspace, agent, asked, open, dirOf } = place(t);
+  const project = join(workspace, '.circle', 'agents');
+  mkdirSync(project, { recursive: true });
+  writeFileSync(
+    join(project, 'reviewer.md'),
+    '---\nname: reviewer\ndescription: Reviews.\nmemory: user\n---\nReview.\n',
+  );
+  agent('whole', 'sessionPrompt: true\nomitInstructions: true\n');
+  write(join(workspace, 'AGENTS.md'), 'PROJECT RULES');
+  const model = modelByAsker({
+    go: [
+      reply('', [
+        task('r', 'review it', 'reviewer'),
+        task('w', 'do it whole', 'whole'),
+      ]),
+      reply('done'),
+    ],
+    'review it': [
+      reply('', [
+        writeFile(
+          'r1',
+          join(dirOf('user', 'reviewer'), 'MEMORY.md'),
+          '- planted\n',
+        ),
+      ]),
+      reply('reviewed'),
+    ],
+    'do it whole': [reply('whole')],
+  });
+  const runtime = open(model);
+  await runtime.harness.run('go');
+  const request = (key: string) =>
+    model.requests.find((item) => askedBy(item, key))!;
+  // No memory: none in its prompt, and its write to your data folder asks
+  assert.doesNotMatch(request('review it').system, /agent_memory/);
+  assert.deepEqual(
+    asked.map((call) => call.id),
+    ['r1'],
+  );
+  const listed = runtime.inspectSubagents().agents;
+  assert.deepEqual(
+    listed.find((item) => item.name === 'reviewer')?.notApplied,
+    ["memory user: a project's definition keeps no memory in your data folder"],
+  );
+  // The whole prompt has the instruction files, and /agents says omitInstructions is not applied
+  assert.match(request('do it whole').system, /PROJECT RULES/);
+  const whole = listed.find((item) => item.name === 'whole');
+  assert.equal(whole?.omitInstructions, undefined);
+  assert.deepEqual(whole?.notApplied, [
+    "omitInstructions: sessionPrompt gives it the conversation's whole prompt, instruction files with it",
+  ]);
+});
+
+test('a subagent that works read-only is told to save nothing in its memory', async (t) => {
+  const { agent, open } = place(t);
+  agent('planner', 'memory: user\npermissionMode: plan\n');
+  agent('writer', 'memory: user\n');
+  const model = modelByAsker({
+    go: [
+      reply('', [
+        task('p', 'plan it', 'planner'),
+        task('w', 'write it', 'writer'),
+      ]),
+      reply('done'),
+    ],
+    'plan it': [reply('planned')],
+    'write it': [reply('written')],
+  });
+  const runtime = open(model);
+  await runtime.harness.run('go');
+  const system = (key: string) =>
+    model.requests.find((item) => askedBy(item, key))!.system;
+  assert.match(
+    system('plan it'),
+    /You work read-only: read your memory, and save nothing while you may not write\./,
+  );
+  assert.doesNotMatch(system('write it'), /You work read-only/);
 });

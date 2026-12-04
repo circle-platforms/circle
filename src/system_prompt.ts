@@ -190,12 +190,19 @@ export function agentMemoryPrompt(
   dir: string,
   scope: AgentMemoryScope,
   index: MemoryIndex | undefined,
+  readOnly = false,
 ): string {
-  return agentMemorySection(
-    dir,
-    scope,
-    index,
-    readPrompt('session', 'agent-memory.md'),
+  return (
+    agentMemorySection(
+      dir,
+      scope,
+      index,
+      readPrompt('session', 'agent-memory.md'),
+    ) +
+    // Its writes are refused while it works read-only: it is told so, not to save
+    (readOnly
+      ? '\nYou work read-only: read your memory, and save nothing while you may not write.'
+      : '')
   );
 }
 /**

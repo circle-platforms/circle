@@ -2893,6 +2893,21 @@ test('/agents lists the subagents, a single one, and what is wrong with a file',
 });
 
 test('/agents shows the keys a definition sets, and the ones Circle does not apply yet', async (t) => {
+  // Whether the session keeps memories decides what is said of a subagent's: these say it
+  const before = {
+    session: process.env.CIRCLE_SESSION_ID,
+    off: process.env.CIRCLE_DISABLE_AUTO_MEMORY,
+  };
+  t.after(() => {
+    for (const [name, value] of [
+      ['CIRCLE_SESSION_ID', before.session],
+      ['CIRCLE_DISABLE_AUTO_MEMORY', before.off],
+    ] as const)
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+  });
+  delete process.env.CIRCLE_SESSION_ID;
+  delete process.env.CIRCLE_DISABLE_AUTO_MEMORY;
   const root = scratch(t);
   const home = join(root, 'home');
   const workspace = join(root, 'workspace');

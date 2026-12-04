@@ -172,11 +172,20 @@ export class Sandbox {
    */
   memoryRoot?: string;
   /**
-   * The memory folders of subagents whose definition gives them one (agent_memory.ts), added
-   * by the runtime as it starts them. A file in one is written as a memory is; whether a
-   * write there is asked about is for the harness of the subagent it belongs to.
+   * The memory folders of the subagents running with one (agent_memory.ts), by the subagent's
+   * own session: the folder as named, and where it led when the subagent started. A folder is a
+   * memory for its own subagent alone, and only while it leads where it led then: a folder
+   * that became a link since is not one.
    */
-  readonly agentMemoryRoots = new Set<string>();
+  private agentMemories = new Map<string, { dir: string; real: string }>();
+  /** Records a subagent's memory folder, and where it leads now, for the time the subagent runs. */
+  setAgentMemory(sessionId: string, dir: string, real: string): void {
+    this.agentMemories.set(sessionId, { dir, real });
+  }
+  /** The subagent has ended: its folder is a folder like any other again. */
+  dropAgentMemory(sessionId: string): void {
+    this.agentMemories.delete(sessionId);
+  }
   /**
    * Whether a resolved path is a folder, itself as written, or in it. A folder or a path that
    * cannot be resolved (a link to a volume that is not there, a name under a file) holds
@@ -189,13 +198,35 @@ export class Sandbox {
       return false;
     }
   }
-  /** Whether a resolved path is a memory folder, the model's own or a subagent's, or in one. */
+  /** Whether a resolved path is the folder of the model's own memory or in it. */
   isMemoryFolder(path: string): boolean {
-    if (this.memoryRoot !== undefined && this.inFolder(this.memoryRoot, path))
-      return true;
-    for (const root of this.agentMemoryRoots)
-      if (this.inFolder(root, path)) return true;
-    return false;
+    return (
+      this.memoryRoot !== undefined && this.inFolder(this.memoryRoot, path)
+    );
+  }
+  /**
+   * Whether a resolved path is in the memory folder of the subagent with this session, while the
+   * folder leads where it led when the subagent started.
+   */
+  private inAgentMemory(sessionId: string | undefined, path: string): boolean {
+    const kept =
+      sessionId === undefined ? undefined : this.agentMemories.get(sessionId);
+    if (!kept) return false;
+    try {
+      return (
+        resolvedTarget(resolve(kept.dir)) === kept.real &&
+        within(kept.real, resolvedTarget(path))
+      );
+    } catch {
+      return false;
+    }
+  }
+  /**
+   * Whether a resolved path is a memory folder for the caller with this session, or in one: the
+   * model's own, or the caller's own as a subagent.
+   */
+  isMemoryFolderFor(sessionId: string | undefined, path: string): boolean {
+    return this.isMemoryFolder(path) || this.inAgentMemory(sessionId, path);
   }
   /**
    * Whether a resolved path names a markdown file. On Windows a name with a colon is a stream
@@ -208,49 +239,51 @@ export class Sandbox {
     );
   }
   /**
-   * Whether a resolved path is a memory as the file tools write one: a markdown file in a
-   * memory folder. A link there that leads elsewhere is not in the folder, and is written like
-   * any other file.
+   * Whether a resolved path is a memory the model writes as its own: a markdown file in that
+   * folder. A link there that leads elsewhere is not in the folder, and is written like any
+   * other file.
    */
-  isMemoryFile(path: string): boolean {
+  isOwnMemory(path: string): boolean {
     return this.markdownName(path) && this.isMemoryFolder(path);
   }
-  /** Whether a resolved path is a memory the model writes as its own: one in its own folder. */
-  isOwnMemory(path: string): boolean {
-    return (
-      this.markdownName(path) &&
-      this.memoryRoot !== undefined &&
-      this.inFolder(this.memoryRoot, path)
-    );
-  }
-  /** Whether a resolved path is a markdown file in this memory folder of a subagent. */
-  isAgentMemory(root: string, path: string): boolean {
-    return (
-      this.markdownName(path) &&
-      this.agentMemoryRoots.has(root) &&
-      this.inFolder(root, path)
-    );
+  /** Whether a resolved path is a markdown file in the memory folder of the subagent with this session. */
+  isAgentMemoryFor(sessionId: string | undefined, path: string): boolean {
+    return this.markdownName(path) && this.inAgentMemory(sessionId, path);
   }
   /**
-   * Whether a resolved path is the index of a memory: `MEMORY.md` at the top of its folder, by
-   * the case of its letters where the system's files have one.
+   * Whether a resolved path is a memory as the file tools write one for the caller with this
+   * session: the model's own, or the caller's own as a subagent. Another subagent's memory is a
+   * file like any other to it.
    */
+  isMemoryFileFor(sessionId: string | undefined, path: string): boolean {
+    return this.isOwnMemory(path) || this.isAgentMemoryFor(sessionId, path);
+  }
+  /** Whether a resolved path is `MEMORY.md` at the top of a folder, by case where the system's files have one. */
+  private indexOf(root: string, path: string): boolean {
+    let rel: string;
+    try {
+      rel = relative(resolvedTarget(resolve(root)), resolvedTarget(path));
+    } catch {
+      return false;
+    }
+    return process.platform === 'win32' || process.platform === 'darwin'
+      ? rel.toLowerCase() === 'memory.md'
+      : rel === 'MEMORY.md';
+  }
+  /** Whether a resolved path is the index of the model's own memory. */
   isMemoryIndex(path: string): boolean {
-    const roots = [
-      ...(this.memoryRoot === undefined ? [] : [this.memoryRoot]),
-      ...this.agentMemoryRoots,
-    ];
-    const caseless =
-      process.platform === 'win32' || process.platform === 'darwin';
-    return roots.some((root) => {
-      let rel: string;
-      try {
-        rel = relative(resolvedTarget(resolve(root)), resolvedTarget(path));
-      } catch {
-        return false;
-      }
-      return caseless ? rel.toLowerCase() === 'memory.md' : rel === 'MEMORY.md';
-    });
+    return this.memoryRoot !== undefined && this.indexOf(this.memoryRoot, path);
+  }
+  /** Whether a resolved path is the index of a memory for the caller with this session. */
+  isMemoryIndexFor(sessionId: string | undefined, path: string): boolean {
+    if (this.isMemoryIndex(path)) return true;
+    const kept =
+      sessionId === undefined ? undefined : this.agentMemories.get(sessionId);
+    return (
+      kept !== undefined &&
+      this.inAgentMemory(sessionId, path) &&
+      this.indexOf(kept.real, path)
+    );
   }
   /**
    * Set by a runtime whose file tools keep to the workspace (the desktop's): the other

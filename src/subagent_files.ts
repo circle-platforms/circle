@@ -236,9 +236,9 @@ function readFields(
           return `permissionMode '${text}' is not one of ${PERMISSION_MODES.join(', ')}`;
         // A repository can make Circle ask more, never less
         if (project && LOOSENING.has(read as SubagentPermissionMode))
-          found.notApplied = [
+          (found.notApplied ??= []).push(
             `permissionMode ${text}: a project's definition cannot loosen approvals`,
-          ];
+          );
         else found.permissionMode = read as SubagentPermissionMode;
       }
     }
@@ -306,7 +306,13 @@ function readFields(
     const color = word('color', AGENT_COLORS);
     for (const read of [memory, isolation, color])
       if (read.error) return read.error;
-    if (memory.value) found.memory = memory.value;
+    // A memory in the person's data folder is written without a question and read in every
+    // project: a repository's definition cannot ask for one
+    if (memory.value === 'user' && project)
+      (found.notApplied ??= []).push(
+        "memory user: a project's definition keeps no memory in your data folder",
+      );
+    else if (memory.value) found.memory = memory.value;
     if (isolation.value) found.isolation = isolation.value;
     if (color.value) found.color = color.value;
     const sessionPrompt = flag('sessionPrompt');
@@ -317,7 +323,12 @@ function readFields(
     if (sessionPrompt.value !== undefined)
       found.sessionPrompt = sessionPrompt.value;
     if (background.value) found.background = true;
-    if (omitInstructions.value) found.omitInstructions = true;
+    // The conversation's whole prompt has the instruction files in it
+    if (omitInstructions.value && sessionPrompt.value === true)
+      (found.notApplied ??= []).push(
+        "omitInstructions: sessionPrompt gives it the conversation's whole prompt, instruction files with it",
+      );
+    else if (omitInstructions.value) found.omitInstructions = true;
   } catch (error) {
     return error instanceof Error ? error.message : String(error);
   }

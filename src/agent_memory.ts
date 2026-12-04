@@ -5,6 +5,7 @@
 import { join, relative, resolve } from 'node:path';
 import {
   AUTO_MEMORY_INDEX,
+  folderCanBeMade,
   INDEX_BYTES,
   INDEX_LINES,
   plainMemoryText,
@@ -50,23 +51,36 @@ export function agentMemoryDir(
 }
 
 /**
- * Whether a memory folder of a workspace is where its name says: no link on the way to it leads
- * elsewhere. A repository can carry a link under any name, and a subagent's writes to its
- * memory are not asked about: a folder that leads out of its place is not used as one.
+ * Where a subagent's memory folder leads, or why it is not used: a folder that cannot be made
+ * (a name under a file, a link to nothing), or for one in a workspace a folder that a link on
+ * the way leads elsewhere. A repository can carry a link under any name, and a subagent's
+ * writes to its memory are not asked about: a folder that leads out of its place is not one.
+ * `workspace` is the workspace the folder is in; a folder of the person's own has none.
  */
-export function agentMemoryInPlace(dir: string, workspace: string): boolean {
-  let root: string;
+export function agentMemoryProblem(
+  dir: string,
+  workspace?: string,
+): { real: string } | { held: string } {
+  if (!folderCanBeMade(dir)) return { held: 'its folder cannot be made' };
   let real: string;
   try {
-    root = canonicalPath(workspace);
     real = canonicalPath(dir);
   } catch {
-    return false;
+    return { held: 'its folder cannot be made' };
+  }
+  if (workspace === undefined) return { real };
+  let root: string;
+  try {
+    root = canonicalPath(workspace);
+  } catch {
+    return { held: 'its folder cannot be made' };
   }
   const expected = resolve(root, relative(resolve(workspace), resolve(dir)));
-  if (process.platform === 'win32' || process.platform === 'darwin')
-    return real.toLowerCase() === expected.toLowerCase();
-  return real === expected;
+  const same =
+    process.platform === 'win32' || process.platform === 'darwin'
+      ? real.toLowerCase() === expected.toLowerCase()
+      : real === expected;
+  return same ? { real } : { held: 'its folder is a link' };
 }
 
 /**

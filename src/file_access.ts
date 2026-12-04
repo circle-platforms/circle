@@ -25,7 +25,8 @@ export async function authorizeFileRead(
 ): Promise<FileMutationTools | undefined> {
   // The model's own memory is Circle's folder too: read directly, like its other output
   const native =
-    sandbox.isOffloadOutput(path) || sandbox.isMemoryFolder(path)
+    sandbox.isOffloadOutput(path) ||
+    sandbox.isMemoryFolderFor(context.sessionId, path)
       ? undefined
       : mutations;
   if (native) await native.authorize(path, context, 'read');
@@ -57,7 +58,7 @@ export async function authorizeSearch(
   if (
     !mutations ||
     sandbox.isOffloadOutput(path) ||
-    sandbox.isMemoryFolder(path)
+    sandbox.isMemoryFolderFor(context.sessionId, path)
   )
     return;
   // The workspace, or another checkout of its repository, which counts as the workspace

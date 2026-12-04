@@ -97,7 +97,7 @@ import {
 } from './instruction_files.js';
 import {
   agentMemoryDir,
-  agentMemoryInPlace,
+  agentMemoryProblem,
   readAgentMemoryIndex,
   type AgentMemoryScope,
 } from './agent_memory.js';
@@ -542,6 +542,8 @@ const MEMORY_TOOLS = new Set(['read_file', 'write_file', 'edit_file']);
 /** A subagent's memory while it runs: its folder, and the start of its index as its prompt has it. */
 interface AgentMemory {
   dir: string;
+  /** Where the folder led when the subagent started. */
+  real: string;
   scope: AgentMemoryScope;
   index?: MemoryIndex;
 }
@@ -2207,7 +2209,14 @@ export class AgentRuntime {
                 },
               )) +
           (memory
-            ? '\n\n' + agentMemoryPrompt(memory.dir, memory.scope, memory.index)
+            ? '\n\n' +
+              agentMemoryPrompt(
+                memory.dir,
+                memory.scope,
+                memory.index,
+                callerReadOnly() ||
+                  (wanted !== undefined && approval().readOnly),
+              )
             : '') +
           this.subagentContextSuffix(
             root,
@@ -2236,7 +2245,7 @@ export class AgentRuntime {
         ...(memory
           ? {
               memoryFileMutation: (call: ToolCall) =>
-                this.writesAgentMemory(call, memory.dir),
+                this.writesAgentMemory(call, session.id),
             }
           : {}),
         headless: this.options.headless,
@@ -2300,7 +2309,11 @@ export class AgentRuntime {
         };
         signal.addEventListener('abort', abort, { once: true });
         // While it runs, a skill it loads can add its pack's tools to it, and it can start subagents of its own
-        if (memory) this.agentMemories.set(session.id, memory);
+        // Its folder is a memory, for it alone, while it runs
+        if (memory) {
+          this.agentMemories.set(session.id, memory);
+          this.sandbox.setAgentMemory(session.id, memory.dir, memory.real);
+        }
         this.childHarnesses.set(session.id, {
           harness: child,
           allows,
@@ -2372,6 +2385,7 @@ export class AgentRuntime {
           this.childJobOwners.delete(session.id);
           this.childHarnesses.delete(session.id);
           this.agentMemories.delete(session.id);
+          this.sandbox.dropAgentMemory(session.id);
           this.runningSubagents.delete(session.id);
           this.skillScopes.drop(session.id);
         }
@@ -3596,7 +3610,7 @@ export class AgentRuntime {
         : this.agentMemories.get(sessionId)?.index;
     return (
       index?.whole === true &&
-      this.sandbox.isMemoryIndex(path) &&
+      this.sandbox.isMemoryIndexFor(sessionId, path) &&
       canonicalOrSame(index.path) === canonicalOrSame(path)
     );
   }
@@ -3612,45 +3626,60 @@ export class AgentRuntime {
     name: string,
   ): AgentMemory | undefined {
     const kept = this.agentMemoryPlace(file, name);
-    if (!kept || kept.held) return undefined;
-    this.sandbox.agentMemoryRoots.add(kept.dir);
+    if (!kept || kept.held || kept.real === undefined) return undefined;
     const index = readAgentMemoryIndex(
       kept.dir,
       kept.scope,
       this.options.workspace,
       (path) => this.sandbox.isCredentialPath(path),
     );
-    return { dir: kept.dir, scope: kept.scope, ...(index ? { index } : {}) };
+    return {
+      dir: kept.dir,
+      real: kept.real,
+      scope: kept.scope,
+      ...(index ? { index } : {}),
+    };
   }
-  /** Where that memory would be, and why it is not kept when it is not. */
+  /**
+   * Where that memory would be, where its folder leads now, and why it is not kept when it is
+   * not.
+   */
   private agentMemoryPlace(
     file: SubagentFileInfo | undefined,
     name: string,
-  ): { dir: string; scope: AgentMemoryScope; held?: string } | undefined {
+  ):
+    | { dir: string; scope: AgentMemoryScope; real?: string; held?: string }
+    | undefined {
     const scope = file?.memory;
     if (!scope) return undefined;
     const dir = agentMemoryDir(scope, name, {
       home: this.options.home,
       workspace: this.options.workspace,
     });
-    const held = !this.autoMemory
-      ? 'this session keeps no memory'
-      : scope !== 'user' && !agentMemoryInPlace(dir, this.options.workspace)
-        ? 'its folder is a link'
-        : undefined;
-    return { dir, scope, ...(held ? { held } : {}) };
+    if (!this.autoMemory)
+      return { dir, scope, held: 'this session keeps no memory' };
+    const place = agentMemoryProblem(
+      dir,
+      scope === 'user' ? undefined : this.options.workspace,
+    );
+    return 'held' in place
+      ? { dir, scope, held: place.held }
+      : { dir, scope, real: place.real };
   }
   /**
-   * Whether a call only writes a memory of the subagent whose folder this is: `write_file` or
-   * `edit_file` of a markdown file in it. A patch, a delete, a move and a file anywhere else
-   * go the way of any other file.
+   * Whether a call only writes a memory of the subagent with this session: `write_file` or
+   * `edit_file` of a markdown file in its folder. A patch, a delete, a move and a file anywhere
+   * else go the way of any other file.
    */
-  private writesAgentMemory(call: ToolCall, dir: string): boolean {
+  private writesAgentMemory(call: ToolCall, sessionId: string): boolean {
     if (call.name !== 'write_file' && call.name !== 'edit_file') return false;
     const path = String(call.args.file_path || call.args.path || '');
     if (!path.trim()) return false;
     try {
-      return this.sandbox.isAgentMemory(dir, this.sandbox.resolvePath(path));
+      return this.sandbox.isAgentMemoryFor(
+        sessionId,
+        this.sandbox.resolvePath(path),
+      );
     } catch {
       return false;
     }

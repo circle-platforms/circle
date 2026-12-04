@@ -28,6 +28,11 @@ import { mcpStub } from './mcp-stub.js';
 
 // The keys of a subagent definition beyond its name, description, tools, model and effort
 
+// Whether a session keeps memories decides what a subagent's prompt and /agents say, and a
+// command a Circle session starts has the first of these: the tests decide it themselves
+delete process.env.CIRCLE_SESSION_ID;
+delete process.env.CIRCLE_DISABLE_AUTO_MEMORY;
+
 const reply = (
   content: string,
   calls: Message['tool_calls'] = [],

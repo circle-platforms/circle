@@ -156,17 +156,21 @@ export function buildTools(sandbox: Sandbox, hooks: ToolHooks = {}): Tool[] {
   const captures = hooks.captures;
   // Circle's own plan file and a memory, the model's own or a subagent's, are working notes,
   // not the person's files: /rewind leaves them.
-  const worthRecording = (path: string): boolean =>
+  const worthRecording = (path: string, context: ToolContext): boolean =>
     captures !== undefined &&
     !sandbox.isPlanFile(path) &&
-    !sandbox.isMemoryFile(path);
+    !sandbox.isMemoryFileFor(context.sessionId, path);
   const tools: Tool[] = hooks.knowledge
     ? knowledgeTools(hooks.knowledge, hooks.knowledgeShare)
     : [];
   // Plan mode's plan is Circle's own file in the data folder, as the offloaded output
   // read_file reads is: it is written directly, and the workspace's file backend, which
   // knows only granted files, has no part in it.
-  const writesPlan = (tool: string, args: Record<string, unknown>): boolean => {
+  const writesPlan = (
+    tool: string,
+    args: Record<string, unknown>,
+    context: ToolContext,
+  ): boolean => {
     try {
       const paths =
         tool === 'apply_patch'
@@ -178,7 +182,8 @@ export function buildTools(sandbox: Sandbox, hooks: ToolHooks = {}): Tool[] {
           (path) =>
             sandbox.isPlanFile(path) ||
             // A memory is written whole or edited: a patch to one is refused
-            (tool !== 'apply_patch' && sandbox.isMemoryFile(path)),
+            (tool !== 'apply_patch' &&
+              sandbox.isMemoryFileFor(context.sessionId, path)),
         )
       );
     } catch {
@@ -187,7 +192,10 @@ export function buildTools(sandbox: Sandbox, hooks: ToolHooks = {}): Tool[] {
   };
   // A memory is written whole or edited, where what goes into it is checked and stamped: a
   // patch that touches one is refused, in the window before its file backend sees it
-  const refuseMemoryPatch = (args: Record<string, unknown>): void => {
+  const refuseMemoryPatch = (
+    args: Record<string, unknown>,
+    context: ToolContext,
+  ): void => {
     let paths: string[];
     try {
       paths = patchFilePaths(string(args, 'patchText'), sandbox);
@@ -195,7 +203,9 @@ export function buildTools(sandbox: Sandbox, hooks: ToolHooks = {}): Tool[] {
       return;
     }
     // The model's own memory or a subagent's
-    const memory = paths.find((path) => sandbox.isMemoryFile(path));
+    const memory = paths.find((path) =>
+      sandbox.isMemoryFileFor(context.sessionId, path),
+    );
     if (memory)
       throw new Error(
         `apply_patch does not write memories: write ${memory} with write_file or edit_file`,
@@ -207,10 +217,11 @@ export function buildTools(sandbox: Sandbox, hooks: ToolHooks = {}): Tool[] {
     path: string,
     given: string,
     written: string,
+    context: ToolContext,
   ): string => {
     const stamp =
       written !== given ? /^modified: .*$/m.exec(written)?.[0] : undefined;
-    const notice = sandbox.isMemoryIndex(path)
+    const notice = sandbox.isMemoryIndexFor(context.sessionId, path)
       ? indexNotice(written)
       : undefined;
     return (
@@ -365,14 +376,14 @@ export function buildTools(sandbox: Sandbox, hooks: ToolHooks = {}): Tool[] {
       ['file_path', 'content'],
     ),
     async (args, context) => {
-      if (mutations && !writesPlan('write_file', args))
+      if (mutations && !writesPlan('write_file', args, context))
         return (await mutations.prepareWrite(args, context))(args, context);
       const path = sandbox.resolvePath(string(args, 'file_path', 'path'));
       sandbox.checkMutablePath(path);
       const seen = sessionRead(context);
       // A memory, the model's own or a subagent's: no credential goes into it, and it says
       // when it was written
-      const memory = sandbox.isMemoryFile(path);
+      const memory = sandbox.isMemoryFileFor(context.sessionId, path);
       const content = memory
         ? memoryFileText(string(args, 'content'))
         : string(args, 'content');
@@ -380,12 +391,15 @@ export function buildTools(sandbox: Sandbox, hooks: ToolHooks = {}): Tool[] {
         mkdirSync(dirname(path), { recursive: true });
         writeFileSync(path, content);
       };
-      if (worthRecording(path)) await captures!([path], context.signal, write);
+      if (worthRecording(path, context))
+        await captures!([path], context.signal, write);
       else write();
       seen.add(path);
       return (
         `Wrote ${path}` +
-        (memory ? memoryNotice(path, string(args, 'content'), content) : '')
+        (memory
+          ? memoryNotice(path, string(args, 'content'), content, context)
+          : '')
       );
     },
   );
@@ -402,7 +416,7 @@ export function buildTools(sandbox: Sandbox, hooks: ToolHooks = {}): Tool[] {
       ['file_path', 'old_string', 'new_string'],
     ),
     async (args, context) => {
-      if (mutations && !writesPlan('edit_file', args))
+      if (mutations && !writesPlan('edit_file', args, context))
         return (await mutations.prepareEdit(args, context))(args, context);
       const path = sandbox.resolvePath(string(args, 'file_path', 'path'));
       sandbox.checkMutablePath(path);
@@ -426,15 +440,16 @@ export function buildTools(sandbox: Sandbox, hooks: ToolHooks = {}): Tool[] {
         args.replace_all || args.replaceAll
           ? content.replaceAll(old, replacement)
           : content.replace(old, replacement);
-      const memory = sandbox.isMemoryFile(path);
+      const memory = sandbox.isMemoryFileFor(context.sessionId, path);
       const edited = memory ? memoryFileText(replaced) : replaced;
-      if (worthRecording(path))
+      if (worthRecording(path, context))
         await captures!([path], context.signal, () => {
           writeFileSync(path, edited);
         });
       else writeFileSync(path, edited);
       return (
-        `Edited ${path}` + (memory ? memoryNotice(path, replaced, edited) : '')
+        `Edited ${path}` +
+        (memory ? memoryNotice(path, replaced, edited, context) : '')
       );
     },
   );
@@ -446,8 +461,8 @@ export function buildTools(sandbox: Sandbox, hooks: ToolHooks = {}): Tool[] {
     ]),
     async (args, context) => {
       const patch = string(args, 'patchText');
-      refuseMemoryPatch(args);
-      if (mutations && !writesPlan('apply_patch', args))
+      refuseMemoryPatch(args, context);
+      if (mutations && !writesPlan('apply_patch', args, context))
         return (await mutations.preparePatch(args, context))(args, context);
       const seen = sessionRead(context);
       const apply = (): string => {
@@ -460,7 +475,7 @@ export function buildTools(sandbox: Sandbox, hooks: ToolHooks = {}): Tool[] {
       };
       const paths = patchFilePaths(patch, sandbox);
       // The person's files of the patch are recorded for /rewind, whatever else it writes
-      const recorded = paths.filter((path) => worthRecording(path));
+      const recorded = paths.filter((path) => worthRecording(path, context));
       if (recorded.length)
         // The journal needs the paths before the patch runs; applyPatch checks them again.
         return await captures!(recorded, context.signal, apply);
@@ -475,8 +490,10 @@ export function buildTools(sandbox: Sandbox, hooks: ToolHooks = {}): Tool[] {
     ] as const) {
       const tool = tools.find((tool) => tool.name === name)!;
       tool.prepare = async (args, context) => {
-        if (name === 'apply_patch') refuseMemoryPatch(args);
-        return writesPlan(name, args) ? tool.run : prepare(args, context);
+        if (name === 'apply_patch') refuseMemoryPatch(args, context);
+        return writesPlan(name, args, context)
+          ? tool.run
+          : prepare(args, context);
       };
     }
   add(
