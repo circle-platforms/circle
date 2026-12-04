@@ -27,6 +27,7 @@ All notable changes to Circle are listed here, newest first. Circle generally fo
 
 ### Fixed
 - **The `/init` prompt names Circle's own places.** Two lines still carried the text of a template (`settings or .agent/`) where `.circle/settings.json` was meant.
+- The cache hit rate now uses only the summary requests whose cache reads are known. A summary whose endpoint omitted that count used to lower the displayed rate as though every token had missed the cache.
 
 ## 1.20.4 - 2026-12-04
 

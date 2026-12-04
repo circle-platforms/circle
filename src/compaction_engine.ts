@@ -858,7 +858,10 @@ export class CompactionEngine {
             }
             const firstReceipt =
               event.usage !== undefined && current.usage === undefined;
-            if (event.usage) current.usage = event.usage;
+            if (event.usage) {
+              current.usage = event.usage;
+              current.cacheReported = event.cacheReported;
+            }
             if (event.completion) current.completion = event.completion;
             if (event.phase === 'end') {
               current.status = 'succeeded';
@@ -884,6 +887,8 @@ export class CompactionEngine {
               if (response.usageReported !== false) {
                 current.usage = response.usage;
                 current.usageComplete = true;
+                current.cacheReported =
+                  response.message.cache_reported !== false;
                 current.cost =
                   response.message.cost ??
                   this.options.priceUsage?.(

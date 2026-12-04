@@ -287,8 +287,10 @@ export function validateCompactionArchive(
     )
       throw new Error('invalid compaction usage');
     if (
-      call.usageComplete !== undefined &&
-      typeof call.usageComplete !== 'boolean'
+      (call.usageComplete !== undefined &&
+        typeof call.usageComplete !== 'boolean') ||
+      (call.cacheReported !== undefined &&
+        typeof call.cacheReported !== 'boolean')
     )
       throw new Error('invalid compaction receipt');
     calls.add(call.id);

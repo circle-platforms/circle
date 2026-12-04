@@ -339,6 +339,7 @@ export interface ModelRequest {
     phase: 'start' | 'usage' | 'end';
     budget?: import('./request_budget.js').RequestBudgetSnapshot;
     usage?: Usage;
+    cacheReported?: boolean;
     completion?: ModelCompletion;
   }) => void;
 }
