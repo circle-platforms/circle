@@ -1214,6 +1214,23 @@ test('/skill lists the skills that ship with Circle as built-in, loads one, and 
   );
 });
 
+test('/session shows the cache rate from measured input when an answer omits its cache count', async (t) => {
+  const { app } = await session(t, [
+    {
+      ...answer('first'),
+      usage: { input_tokens: 10, output_tokens: 4, cache_read_tokens: 6 },
+    },
+    {
+      message: { ...answer('second').message, cache_reported: false },
+      usage: { input_tokens: 10, output_tokens: 4, cache_read_tokens: 0 },
+    },
+  ]);
+  await app.submit('first question');
+  await app.submit('second question');
+  await app.submit('/session');
+  assert.match(app.state.notices.at(-1)!, /↑ 20 · cache 60\.0% · ↓ 8/);
+});
+
 test('/name, /session, /approvals, /themes and /effort answer in the transcript', async (t) => {
   const { app, runtime, home, key } = await session(t);
   await app.submit('/name');
