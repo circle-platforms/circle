@@ -88,8 +88,8 @@ if (said !== undefined) process.stdout.write(typeof said === 'string' ? said : J
   const seen = () =>
     existsSync(log)
       ? readFileSync(log, 'utf8')
-          .trim()
           .split('\n')
+          .slice(0, -1)
           .map((line) => JSON.parse(line) as Record<string, unknown>)
       : [];
   return { root, home, workspace, model, runtime, seen };
@@ -646,7 +646,7 @@ test('SessionEnd hooks hear why a conversation ends, and the next one starts as 
 test('Notification hooks hear of an approval card that waits and of a finished turn nobody answers', async (t) => {
   let release = () => {};
   const waiting = new Promise<void>((resolve) => (release = resolve));
-  const { runtime, seen } = setup(
+  const { root, runtime, seen } = setup(
     t,
     { Notification: undefined },
     `return undefined;`,
@@ -662,6 +662,9 @@ test('Notification hooks hear of an approval card that waits and of a finished t
       },
     },
   );
+  // A hook opens the log before it appends its first line.
+  writeFileSync(join(root, 'seen.jsonl'), '');
+  assert.deepEqual(seen(), []);
   const turn = runtime.harness.run('go');
   await until(
     () =>
@@ -669,8 +672,7 @@ test('Notification hooks hear of an approval card that waits and of a finished t
     {
       label: 'a permission_prompt notification',
     },
-  );
-  release();
+  ).finally(release);
   await turn;
   await until(
     () => seen().some((input) => input.notification_type === 'idle_prompt'),
