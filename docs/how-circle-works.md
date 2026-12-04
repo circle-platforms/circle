@@ -47,7 +47,7 @@ When the conversation passes 85% of the model's context window (from models.dev 
 
 ## Subagents
 
-`task` starts a subagent with its own fresh context and returns its answer. Circle has three, extensions can add more, and a folder of markdown files can define them — see [Subagents](agents.md).
+`task` starts a subagent with its own fresh context and returns its answer. It starts with the conversation's instruction files, but for `explore` and `plan`, and a definition can give it a memory of its own. Circle has three, extensions can add more, and a folder of markdown files can define them — see [Subagents](agents.md).
 
 | Subagent | What it can do |
 |---|---|

@@ -17,6 +17,7 @@ import {
 } from '../src/agent_memory.js';
 import { AgentRuntime } from '../src/runtime.js';
 import { Sandbox } from '../src/sandbox.js';
+import { buildTools } from '../src/tools.js';
 import { defaultSettings, trustFolder } from '../src/settings.js';
 import {
   emptyUsage,
@@ -25,6 +26,11 @@ import {
   type ToolCall,
 } from '../src/types.js';
 import { askedBy, cleanup, modelByAsker, scratch } from './helpers.js';
+
+// Whether a session keeps memories depends on these, and a command a Circle session starts has
+// the first of them: the tests decide it themselves
+delete process.env.CIRCLE_SESSION_ID;
+delete process.env.CIRCLE_DISABLE_AUTO_MEMORY;
 
 function write(path: string, text: string): void {
   mkdirSync(dirname(path), { recursive: true });
@@ -213,7 +219,7 @@ test("a subagent's prompt names its folder, shows the start of its index, and no
   assert.doesNotMatch(odd, /<system-reminder>/);
 });
 
-test('the file tools treat a memory folder of a subagent as a memory, and only that subagent writes it without a question', (t) => {
+test('the file tools treat a memory folder of a subagent as a memory, and only that subagent writes it without a question', async (t) => {
   const base = scratch(t),
     workspace = join(base, 'work'),
     data = join(base, 'data');
@@ -253,6 +259,20 @@ test('the file tools treat a memory folder of a subagent as a memory, and only t
     sandbox.isMemoryIndex(sandbox.resolvePath(join(mine, 'deep', 'MEMORY.md'))),
     false,
   );
+  // A patch to a subagent's memory is refused, as one to the model's own is
+  const patch = buildTools(sandbox).find(
+    (tool) => tool.name === 'apply_patch',
+  )!;
+  await assert.rejects(
+    patch.run(
+      {
+        patchText: `*** Begin Patch\n*** Add File: ${join(mine, 'patched.md')}\n+x\n*** End Patch`,
+      },
+      { sessionId: 's', signal: new AbortController().signal },
+    ),
+    /apply_patch does not write memories/,
+  );
+  assert.equal(existsSync(join(mine, 'patched.md')), false);
   // A link in the folder that leads elsewhere is not in the folder
   write(join(workspace, 'README.md'), '# here');
   try {
