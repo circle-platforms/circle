@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path';
 import {
   autoMemoryDir,
   autoMemoryOn,
+  folderCanBeMade,
   indexNotice,
   INDEX_BYTES,
   INDEX_LINES,
@@ -106,6 +107,16 @@ test('the checkouts of a bare repository share its memory, kept for the reposito
     autoMemoryDir(one, join(base, 'data')),
     autoMemoryDir(two, join(base, 'data')),
   );
+});
+
+test('a memory folder can be made where the nearest part of its path that is there is a folder', (t) => {
+  const base = scratch(t);
+  write(join(base, 'a-file'), 'x');
+  assert.equal(folderCanBeMade(join(base, 'new', 'memory')), true);
+  assert.equal(folderCanBeMade(base), true);
+  // Under a file: on Windows looking the name up does not fail, on other systems it does
+  assert.equal(folderCanBeMade(join(base, 'a-file', 'memory')), false);
+  assert.equal(folderCanBeMade(join(base, 'a-file')), false);
 });
 
 test('a folder the person names may not be, or hold, their home, the data folder or the workspace, nor lie where Circle reads their instructions', (t) => {

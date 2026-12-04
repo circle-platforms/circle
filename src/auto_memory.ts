@@ -9,6 +9,7 @@ import {
   openSync,
   readFileSync,
   readSync,
+  statSync,
 } from 'node:fs';
 import {
   basename,
@@ -142,6 +143,28 @@ export function memoryFolderRefusal(
       return `it is in ${join('~', name)}, which Circle reads your instructions from`;
   }
   return undefined;
+}
+
+/**
+ * Whether a folder is there or can be made: the nearest part of its path that is there is a
+ * folder, and no link on the way leads nowhere. A name under a file is no folder, though
+ * Windows does not say so when the name is looked up.
+ */
+export function folderCanBeMade(dir: string): boolean {
+  try {
+    canonicalPath(dir);
+  } catch {
+    return false;
+  }
+  for (let at = resolve(dir); ; at = dirname(at)) {
+    try {
+      return statSync(at).isDirectory();
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== 'ENOENT' && code !== 'ENOTDIR') return false;
+    }
+    if (dirname(at) === at) return false;
+  }
 }
 
 /**

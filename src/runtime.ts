@@ -98,6 +98,7 @@ import {
   autoMemoryDir,
   autoMemoryOn,
   autoMemoryPinned,
+  folderCanBeMade,
   memoryFolderRefusal,
   memoryUseNotice,
   type MemoryIndex,
@@ -151,7 +152,6 @@ import {
 import { fromJsonl, toSessionBundle } from './session_export.js';
 import {
   projectDataDir,
-  canonicalPath,
   circleHome,
   expandUser,
   normalizeWorkspace,
@@ -3427,9 +3427,7 @@ export class AgentRuntime {
       this.memoryFolderProblem = `autoMemoryDirectory is not used: ${refused}`;
       dir = usual;
     }
-    try {
-      canonicalPath(dir);
-    } catch {
+    if (!folderCanBeMade(dir)) {
       this.memoryFolderProblem = `the memory folder cannot be reached: ${dir}`;
       this.sandbox.memoryRoot = undefined;
       return;
