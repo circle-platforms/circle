@@ -229,6 +229,68 @@ export function captureNativeTranscriptAnchor() {
   };
 }
 
+/**
+ * Serialized into the renderer; the visible message once it holds still. A windowed transcript
+ * places itself by estimated row heights and corrects itself when its rows are measured, so a
+ * reading taken as soon as the body shows can be of a position nobody rests on. Resolves with the
+ * reading that stayed the same for `frames` frames and `quietMs`, or with the last reading at
+ * the deadline: what the reader asserts then decides, never the wait.
+ */
+export function settledNativeTranscriptAnchor({
+  frames = 4,
+  quietMs = 100,
+  timeoutMs = 5000,
+} = {}) {
+  const read = () => {
+    const transcript = document.querySelector('.transcript');
+    if (!transcript || transcript.closest('[hidden]')) return undefined;
+    const frame = transcript.getBoundingClientRect();
+    const node = [...transcript.querySelectorAll('[data-message-id]')].find(
+      (node) => {
+        const box = node.getBoundingClientRect();
+        return (
+          box.height > 0 && box.bottom > frame.top && box.top < frame.bottom
+        );
+      },
+    );
+    return (
+      node && {
+        id: node.dataset.messageId,
+        offset: node.getBoundingClientRect().top - frame.top,
+        scrollTop: transcript.scrollTop,
+      }
+    );
+  };
+  return new Promise((resolve, reject) => {
+    const deadline = performance.now() + timeoutMs;
+    let held;
+    let since = performance.now();
+    let same = 0;
+    const step = () => {
+      const now = read();
+      if (
+        now &&
+        held &&
+        now.id === held.id &&
+        Math.abs(now.offset - held.offset) < 0.5
+      )
+        same++;
+      else {
+        same = 0;
+        since = performance.now();
+      }
+      held = now;
+      if (now && same >= frames && performance.now() - since >= quietMs)
+        resolve(now);
+      else if (performance.now() >= deadline) {
+        if (now) resolve(now);
+        else reject(Error('no visible message for scroll continuity'));
+      } else requestAnimationFrame(step);
+    };
+    step();
+  });
+}
+
 /** Join real source records to renderer observation phases. Missing phases stay missing. */
 export function terminalObservationRows(events, timing, ax) {
   const rows = [];

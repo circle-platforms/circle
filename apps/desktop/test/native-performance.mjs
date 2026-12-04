@@ -51,6 +51,7 @@ import {
   captureNativeEditorInput,
   armNativeFeedback,
   captureNativeTranscriptAnchor,
+  settledNativeTranscriptAnchor,
   terminalObservationRows,
   terminalVisibilityCohorts,
 } from './helpers/native-performance-observation.mjs';
@@ -767,7 +768,7 @@ try {
     node.focus();
     node.setSelectionRange(3, 10);
   });
-  const panelAnchor = await page.evaluate(captureNativeTranscriptAnchor);
+  const panelAnchor = await page.evaluate(settledNativeTranscriptAnchor);
   // The roundtrips start from the open terminal mode: even clicks close it, odd ones reopen it.
   assert.equal(
     await page
@@ -789,7 +790,7 @@ try {
       .click();
     await finish('click');
     if (open) {
-      const restored = await page.evaluate(captureNativeTranscriptAnchor);
+      const restored = await page.evaluate(settledNativeTranscriptAnchor);
       assert.equal(
         restored.id,
         panelAnchor.id,
@@ -932,7 +933,7 @@ try {
     await result.click();
     await finish('sessionSwitch');
   };
-  const sessionAnchor = await page.evaluate(captureNativeTranscriptAnchor);
+  const sessionAnchor = await page.evaluate(settledNativeTranscriptAnchor);
   if (report.readingTrace) {
     report.sessionAnchor = sessionAnchor;
     report.readingTrace.push(
@@ -954,7 +955,7 @@ try {
       index % 2 ? 'performance history' : 'performance alternate',
     );
     if (index % 2) {
-      const restored = await page.evaluate(captureNativeTranscriptAnchor);
+      const restored = await page.evaluate(settledNativeTranscriptAnchor);
       if (report.readingTrace)
         report.readingTrace.push(
           await page.evaluate(captureNativeReadingTrace, {
