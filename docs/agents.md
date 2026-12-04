@@ -164,7 +164,7 @@ The desktop application's `/agents` opens the subagents panel, which lists the a
 
 A subagent's prompt is its own: the body of its file, or the built-in's words. With it come Circle's paths and environment, the run's variables, and the instruction files the conversation goes by: your own, the project's from the folders above the workspace down to it with its rules that hold everywhere, `CLAUDE.local.md` and the workspace's `MEMORY.md`, in the order your conversation has them. They are the copy the conversation took, so a subagent started later in the conversation has the same files as the first, whatever changed on disk since; `/memory refresh` reads them anew for both.
 
-`explore` and `plan` start without them, to keep research quick and cheap, and so does a definition with `omitInstructions: true`. Your conversation still has every file when it reads their answer: a rule one of them must keep belongs in the task you give it. A run with `--no-context-files` gives no subagent any.
+`explore` and `plan` start without them, to keep research quick and cheap, and so does a definition with `omitInstructions: true`, unless it also sets `sessionPrompt: true`, whose copy of the conversation's prompt has them (`/agents` says so). Your conversation still has every file when it reads their answer: a rule one of them must keep belongs in the task you give it. A run with `--no-context-files` gives no subagent any.
 
 ## Its own memory
 
@@ -174,13 +174,13 @@ A subagent's prompt is its own: the body of its file, or the built-in's words. W
 |---|---|---|
 | `user` | `agent-memory/<name>/` in the data folder | what it learns, in every project |
 | `project` | `.circle/agent-memory/<name>/` in the workspace | what it learns of the project, to share with the repository |
-| `local` | `.circle/agent-memory-local/<name>/` in the workspace | what it learns of the project, on this machine only |
+| `local` | `.circle/agent-memory-local/<name>/` in the workspace | what it learns of the project, for this machine: Circle keeps it out of nothing, so put the folder in your `.gitignore` |
 
 A pack's subagent, `<pack>:<name>`, has a folder named `<pack>+<name>`, since Windows allows no colon in one.
 
-When it starts, its prompt names the folder and has the start of the index, its first 200 lines or 25,000 bytes, with how memories are kept. It is given `read_file`, `write_file` and `edit_file` beside its own tools; `disallowedTools` still takes one away, and they work outside the folder as they always do. Its own writes of a markdown file in the folder are not asked about, and `/rewind` does not record them, as for the model's own memory: a text with a credential in it is refused, a patch that touches a memory is refused, and anything else asks. A write by another subagent or by your conversation asks.
+When it starts, its prompt names the folder and has the start of the index, its first 200 lines or 25,000 bytes, with how memories are kept. It is given `read_file`, `write_file` and `edit_file` beside its own tools; `disallowedTools` still takes one away, and they work outside the folder as they always do. Its own writes of a markdown file in the folder are not asked about, and `/rewind` does not record them, as for the model's own memory: a text with a credential in it is refused, a patch that touches a memory is refused, and anything else asks. To anyone else, another subagent or your conversation, the folder is a folder like any other: their writes ask and are recorded, and in the desktop their reads go by its rules for `.circle`. While it works read-only it is told to save nothing.
 
-It has a memory only where your session keeps one: not in print, line or RPC mode, a desktop task, a bot's session, or when [the model's own memory](configuration.md#the-models-own-memory) is turned off. A folder in the workspace that is a link, or under one, is not used, since a repository could carry it. `/agents <name>` says where it is kept, and `/agents` lists under `Not applied:` a memory the session does not keep, with why.
+It has a memory only where your session keeps [the model's own](configuration.md#the-models-own-memory): by default not in print, line or RPC mode, a desktop task or a bot's session, and not when it is turned off. A project's definition may ask for `project` or `local`, not `user`: a repository does not write your data folder without a question. A folder in the workspace that is a link, or under one, is not used, since a repository could carry it, and one that becomes a link while the subagent works stops being its memory. `/agents <name>` says where it is kept, and `/agents` lists under `Not applied:` a memory the session does not keep, with why.
 
 ## What holds for every subagent
 
