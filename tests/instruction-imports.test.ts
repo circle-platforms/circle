@@ -10,6 +10,7 @@ import {
   credentialFileName,
   localRealPath,
   networkPath,
+  shareRoot,
   type LinkReader,
 } from '../src/instruction_access.js';
 import { importPaths } from '../src/instruction_imports.js';
@@ -168,9 +169,19 @@ test('where a path leads is found one name at a time, and nothing on the way is 
   );
   const walk = (path: string, from?: string) =>
     localRealPath(path, { platform: 'linux', fs, ...(from ? { from } : {}) });
-  assert.deepEqual(walk('/work/plain.md'), { real: '/work/plain.md' });
-  assert.deepEqual(walk('/work/local.md'), { real: '/work/docs/real.md' });
-  assert.deepEqual(walk('/work/chain.md'), { real: '/work/docs/real.md' });
+  // Where it leads, and whether a link was on the way
+  assert.deepEqual(walk('/work/plain.md'), {
+    real: '/work/plain.md',
+    linked: false,
+  });
+  assert.deepEqual(walk('/work/local.md'), {
+    real: '/work/docs/real.md',
+    linked: true,
+  });
+  assert.deepEqual(walk('/work/chain.md'), {
+    real: '/work/docs/real.md',
+    linked: true,
+  });
   assert.deepEqual(walk('/work/missing.md'), { missing: true });
   assert.deepEqual(walk('/work/loop'), { missing: true });
   // A file link, a folder link in the middle of a path, and a link to such a link
@@ -189,6 +200,7 @@ test('where a path leads is found one name at a time, and nothing on the way is 
   fs.looked.length = 0;
   assert.deepEqual(walk('/work/docs/real.md', '/work'), {
     real: '/work/docs/real.md',
+    linked: false,
   });
   assert.deepEqual(fs.looked, ['/work/docs', '/work/docs/real.md']);
   // A person who works on a share is read there; another share is another machine
@@ -204,7 +216,7 @@ test('where a path leads is found one name at a time, and nothing on the way is 
       fs: shared,
       trusted: '/net/host/ws',
     }),
-    { real: '/net/host/ws/a.md' },
+    { real: '/net/host/ws/a.md', linked: false },
   );
   assert.deepEqual(
     localRealPath('/net/host/ws/link.md', {
@@ -213,6 +225,101 @@ test('where a path leads is found one name at a time, and nothing on the way is 
       trusted: '/net/host/ws',
     }),
     { network: true },
+  );
+  // Every name is asked about before it is looked at, wherever the walk came from: a link to
+  // the top of the disk does not make the names after it this machine's
+  const top = fakeDisk({ '/Volumes/Macintosh HD': '/', '/work/root': '/' }, [
+    '/Volumes',
+    '/work',
+    '/net',
+    '/net/host',
+    '/net/host/export',
+  ]);
+  for (const path of [
+    '/Volumes/Macintosh HD/net/host/export/x.md',
+    '/work/root/net/host/export/x.md',
+  ])
+    assert.deepEqual(
+      localRealPath(path, { platform: 'linux', fs: top }),
+      { network: true },
+      path,
+    );
+  assert.deepEqual(
+    top.looked.filter((path) => path.startsWith('/net')),
+    [],
+  );
+  // From a folder on a share, the folders above it are not asked for other hosts by name:
+  // `/net/AGENTS.md` would be a lookup of a machine called AGENTS.md
+  const onShare = fakeDisk({}, [
+    '/net',
+    '/net/host',
+    '/net/host/share',
+    '/net/host/share/AGENTS.md',
+  ]);
+  const trusted = '/net/host/share/proj';
+  assert.deepEqual(
+    localRealPath('/net/AGENTS.md', {
+      platform: 'linux',
+      fs: onShare,
+      from: '/net',
+      trusted,
+    }),
+    { network: true },
+  );
+  assert.deepEqual(
+    localRealPath('/net/host/share/AGENTS.md', {
+      platform: 'linux',
+      fs: onShare,
+      from: '/net/host/share',
+      trusted,
+    }),
+    { real: '/net/host/share/AGENTS.md', linked: false },
+  );
+  assert.deepEqual(onShare.looked, ['/net/host/share/AGENTS.md']);
+  // The same places under the names macOS also has for them, in any case of letters; under
+  // `/Network/Servers` each host is a machine of its own
+  for (const path of [
+    '/NET/host/a.md',
+    '/System/Volumes/Data/net/host/a.md',
+    '/System/Volumes/Data/Network/Servers/host/a.md',
+    '/network/servers/host/a.md',
+  ])
+    assert.equal(networkPath(path, 'darwin'), true, path);
+  assert.equal(networkPath('/NET/host/a.md', 'linux'), false);
+  assert.equal(
+    networkPath('/System/Volumes/Data/Users/me/a.md', 'darwin'),
+    false,
+  );
+  assert.notEqual(
+    shareRoot('/Network/Servers/one/a.md', 'darwin'),
+    shareRoot('/Network/Servers/two/a.md', 'darwin'),
+  );
+  assert.deepEqual(
+    localRealPath('/Network/Servers/two/a.md', {
+      platform: 'darwin',
+      fs: fakeDisk({}, []),
+      trusted: '/Network/Servers/one/Users/me/work',
+    }),
+    { network: true },
+  );
+  // A person whose home is on a share, working in a folder of this machine: their own files
+  // there are theirs
+  const home = fakeDisk({}, [
+    '/Network',
+    '/Network/Servers',
+    '/Network/Servers/srv',
+    '/Network/Servers/srv/Users',
+    '/Network/Servers/srv/Users/me',
+    '/Network/Servers/srv/Users/me/.claude',
+    '/Network/Servers/srv/Users/me/.claude/CLAUDE.md',
+  ]);
+  assert.ok(
+    'real' in
+      localRealPath('/Network/Servers/srv/Users/me/.claude/CLAUDE.md', {
+        platform: 'darwin',
+        fs: home,
+        trusted: ['/Users/Shared/proj', '/Network/Servers/srv/Users/me'],
+      }),
   );
   // Windows: a share by any of its names, and what only looks like one
   const windows = fakeDisk(
@@ -532,4 +639,35 @@ test('the question is in the language of the window that shows it, and its answe
   assert.equal(externalImportsChoice(loadSettings(home), workspace), true);
   await runtime.harness.run('again');
   assert.match(model.requests[1]!.system, /TEAM NOTES/);
+});
+
+test('a file is an instruction file by the name it was found under: a run without instruction files leaves a link of that name out, and a file of your own that is a link still imports', (t) => {
+  const { workspace, user, read } = tree(t);
+  write(join(workspace, 'docs', 'agent-notes.md'), 'PROJECT NOTES');
+  write(join(user, 'dotfiles', 'claude-global.md'), 'MINE @~/mine-too.md');
+  write(join(user, 'mine-too.md'), 'MINE TOO');
+  mkdirSync(join(user, '.claude'), { recursive: true });
+  try {
+    symlinkSync(
+      join(workspace, 'docs', 'agent-notes.md'),
+      join(workspace, 'AGENTS.md'),
+    );
+    symlinkSync(
+      join(user, 'dotfiles', 'claude-global.md'),
+      join(user, '.claude', 'CLAUDE.md'),
+    );
+  } catch {
+    return t.skip('this account cannot make links');
+  }
+  const everything = (snapshot: ReturnType<typeof read>) =>
+    snapshot.personal +
+    snapshot.memory +
+    snapshot.files.map(([, text]) => text).join('\n');
+  // Your own file, kept elsewhere: read with what it imports
+  assert.match(everything(read()), /MINE @/);
+  assert.match(everything(read()), /MINE TOO/);
+  assert.match(everything(read()), /PROJECT NOTES/);
+  // `-nc`: every instruction file is left out, whatever the file a link of that name leads
+  // to is called
+  assert.equal(everything(read({}, true)), '');
 });

@@ -19,11 +19,23 @@ type Platform = NodeJS.Platform | string;
 const pathsOf = (platform: Platform) => (platform === 'win32' ? win32 : posix);
 
 /**
+ * A path as the network test reads it. On macOS the maps of other machines are also reached
+ * under the data volume (`/System/Volumes/Data/net/…`), and names differ by case only where
+ * the volume says so: both spellings are one place.
+ */
+function networkForm(path: string, platform: Platform): string {
+  if (platform === 'win32') return path.replace(/[\\/]+/g, '\\').toLowerCase();
+  if (platform !== 'darwin') return path;
+  return path.replace(/^\/System\/Volumes\/Data(?=\/|$)/i, '').toLowerCase();
+}
+
+/**
  * The share a path is on when it is written as a path on another machine: on Windows
- * `\\server\share`, elsewhere the folder under `/net` or `/Network`. Nothing for a path of this
- * machine. What Windows keeps on this machine under two slashes is such a path only when it is
- * not plainly a drive (`\\?\C:\`) or the files of its Linux subsystem (`\\wsl$`): a device or
- * another namespace is refused with the shares, since where it leads is not known from its name.
+ * `\\server\share`, elsewhere the host under `/net` or `/Network/Servers`, or the folder under
+ * `/Network`. Nothing for a path of this machine. What Windows keeps on this machine under two
+ * slashes is such a path only when it is not plainly a drive (`\\?\C:\`) or the files of its
+ * Linux subsystem (`\\wsl$`): a device or another namespace is refused with the shares, since
+ * where it leads is not known from its name.
  */
 export function shareRoot(
   path: string,
@@ -37,8 +49,18 @@ export function shareRoot(
     const names = path.split(/[\\/]+/).filter(Boolean);
     return ('\\\\' + names.slice(0, 2).join('\\')).toLowerCase();
   }
-  const match = /^\/(net|Network)(?:\/([^/]+))?(?:\/|$)/.exec(path);
-  return match ? `/${match[1]}/${match[2] ?? ''}` : undefined;
+  const form = networkForm(path, platform);
+  const match = (
+    platform === 'darwin'
+      ? /^\/(net|network)(?:\/([^/]+))?(?:\/([^/]+))?(?:\/|$)/
+      : /^\/(net|Network)(?:\/([^/]+))?(?:\/([^/]+))?(?:\/|$)/
+  ).exec(form);
+  if (!match) return undefined;
+  const [, top, first = '', second = ''] = match;
+  // Under `/Network/Servers` each host is a machine of its own
+  return /^network$/i.test(top!) && /^servers$/i.test(first)
+    ? `/${top}/${first}/${second}`
+    : `/${top}/${first}`;
 }
 
 /** Whether a path is written as one on another machine. */
@@ -72,31 +94,42 @@ export interface WalkOptions {
    * is walked from there. The workspace as the system names it, or a folder found below it.
    */
   from?: string;
-  /** A place the person already works in: a path on the same share as it is followed. */
-  trusted?: string;
+  /**
+   * The places the person already works in or keeps their own files in: a path on the same
+   * share as one of them is followed.
+   */
+  trusted?: string | readonly string[];
   platform?: Platform;
   fs?: LinkReader;
 }
 
 /**
- * Where a path leads, following its links one name at a time. Before a link is followed its
- * target is read as text: one that names another machine is not followed, since looking at
- * such a path already reaches out to that machine with the person's name. `network` for such
- * a path, `missing` when a name on the way is not there.
+ * Where a path leads, following its links one name at a time, and whether a link was on the
+ * way. Before a name is looked at it is read as text: one on another machine is not looked at,
+ * since looking at such a path already reaches out to that machine with the person's name.
+ * `network` for such a path, `missing` when a name on the way is not there.
  */
 export function localRealPath(
   path: string,
   options: WalkOptions = {},
-): { real: string } | { network: true } | { missing: true } {
+): { real: string; linked: boolean } | { network: true } | { missing: true } {
   const platform = options.platform ?? process.platform;
   const api = pathsOf(platform);
   const fs = options.fs ?? disk;
-  const allowed = options.trusted
-    ? shareRoot(api.resolve(options.trusted), platform)
-    : undefined;
+  const allowed = [options.trusted ?? []]
+    .flat()
+    .map((place) => shareRoot(api.resolve(place), platform))
+    .filter((share) => share !== undefined);
+  // Whether a place is on another machine than the ones the person works on. The way to one
+  // of those is no such place: `/net` before `/net/host`.
   const refused = (target: string): boolean => {
     const share = shareRoot(target, platform);
-    return share !== undefined && share !== allowed;
+    if (share === undefined || allowed.includes(share)) return false;
+    const form = networkForm(target, platform).replace(/[\\/]+$/, '');
+    const sep = platform === 'win32' ? '\\' : '/';
+    return !allowed.some((place) =>
+      networkForm(place, platform).startsWith(form + sep),
+    );
   };
   const names = (target: string): { root: string; rest: string[] } => {
     const root = api.parse(target).root;
@@ -127,15 +160,20 @@ export function localRealPath(
     current = parts.root;
     todo = parts.rest;
   }
+  let linked = false;
   for (let hops = 0; todo.length;) {
     const name = todo.shift()!;
     const next = api.join(current, name);
+    // Asked of every name before it is looked at, wherever the walk came from: a link may
+    // lead to the top of the disk, and the names after it to another machine
+    if (refused(next)) return { network: true };
     const found = fs.lstat(next);
     if (!found) return { missing: true };
     if (!found.link) {
       current = next;
       continue;
     }
+    linked = true;
     // A link that leads round, or a chain longer than any honest one
     if (++hops > 40) return { missing: true };
     let target: string;
@@ -153,7 +191,7 @@ export function localRealPath(
     current = parts.root;
     todo.unshift(...parts.rest);
   }
-  return { real: current };
+  return { real: current, linked };
 }
 
 /**
@@ -224,6 +262,11 @@ export interface Gate {
   held?: (named: string, real: string) => void;
   /** The files the settings leave out, by the name a file was reached by or by its own. */
   excluded?: (path: string) => boolean;
+  /**
+   * Other places that are the person's own, beside the workspace: their home and Circle's data
+   * folder. A file on the share one of them is on is not on another machine to them.
+   */
+  places?: readonly string[];
   platform?: Platform;
   fs?: LinkReader;
 }
@@ -233,11 +276,12 @@ export interface Owner {
   /** A file of the person's own: where its links and imports lead is theirs to say. */
   own: boolean;
   /**
-   * The folder a project's file belongs to: the folder its instruction file was found in, the
-   * one that holds its rules folder, or that of the file that imports it. A place inside that
-   * folder is the folder's own, as one inside the workspace is.
+   * A project's file that a folder holds under a name of its own: an instruction file, a rule
+   * in its rules folder. With no link on the way it is where its name says and is read with
+   * the folder, also in a folder above the workspace. A file that an import names, or that a
+   * link leads to, is the project's own only inside the workspace.
    */
-  home?: string;
+  named?: boolean;
   /** See WalkOptions.from. */
   from?: string;
 }
@@ -272,7 +316,7 @@ export type Admission =
 export function admitFile(path: string, gate: Gate, owner: Owner): Admission {
   const where = localRealPath(path, {
     ...(owner.from ? { from: owner.from } : {}),
-    trusted: gate.workspace,
+    trusted: [gate.workspace, ...(gate.places ?? [])],
     ...(gate.platform ? { platform: gate.platform } : {}),
     ...(gate.fs ? { fs: gate.fs } : {}),
   });
@@ -294,14 +338,15 @@ export function admitFile(path: string, gate: Gate, owner: Owner): Admission {
     return { ok: false, why: 'credential', identity };
   if (gate.excluded?.(path) || gate.excluded?.(real))
     return { ok: false, why: 'excluded', identity };
-  if (!owner.own && !gate.external) {
-    const inside =
-      insideOf(gate.workspace)(real) ||
-      (owner.home !== undefined && insideOf(owner.home)(real));
-    if (!inside) {
-      gate.held?.(path, real);
-      return { ok: false, why: 'held', identity };
-    }
+  if (
+    !owner.own &&
+    !gate.external &&
+    !insideOf(gate.workspace)(real) &&
+    // In a folder above the workspace, under the folder's own name and with no link on the way
+    !(owner.named && !where.linked)
+  ) {
+    gate.held?.(path, real);
+    return { ok: false, why: 'held', identity };
   }
   if (!looksLikeText(real)) return { ok: false, why: 'binary', identity };
   return { ok: true, real, identity };

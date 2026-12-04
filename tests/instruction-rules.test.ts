@@ -12,6 +12,7 @@ import {
   expandRulePatterns,
   ruleMatcher,
 } from '../src/path_glob.js';
+import { stripBlockComments } from '../src/memory_sources.js';
 import { defaultRunOptions } from '../src/run_options.js';
 import { AgentRuntime } from '../src/runtime.js';
 import {
@@ -580,30 +581,75 @@ test("a link among a folder's instruction files and rules is read like an import
   assert.deepEqual(agreed.held, []);
 });
 
-test('a folder above the workspace reads what its own files import from its own tree, and waits for a yes where a link or an import leads out of it', (t) => {
-  const { base, workspace, files, read } = tree(t);
+test('a folder above the workspace is read by its own names; what its files import from outside the workspace, the repository included, waits for a yes', (t) => {
+  const { base, workspace, read } = tree(t);
   const packageFolder = join(workspace, 'packages', 'a');
   mkdirSync(packageFolder, { recursive: true });
   write(join(workspace, 'CLAUDE.md'), 'REPO RULES @docs/git.md @../beside.md');
   write(join(workspace, 'docs', 'git.md'), 'HOW WE USE GIT');
+  write(join(workspace, '.claude', 'rules', 'style.md'), 'REPO STYLE');
   write(join(base, 'beside.md'), 'BESIDE THE REPOSITORY');
+  write(join(packageFolder, 'AGENTS.md'), 'PACKAGE RULES @notes.md');
+  write(
+    join(packageFolder, 'notes.md'),
+    'PACKAGE NOTES @../../private/diary.txt',
+  );
+  write(join(workspace, 'private', 'diary.txt'), 'NOT FOR A PROMPT');
   // A session opened in one package of the repository
+  const user = join(base, 'user');
   const inPackage = (options: Parameters<typeof readInstructions>[4] = {}) =>
-    readInstructions(packageFolder, undefined, false, join(base, 'user'), {
+    readInstructions(packageFolder, undefined, false, user, {
       ceiling: base,
       ...options,
     });
   const found = inPackage();
+  // The repository's files and rules, by their own names; the package's with what it imports
+  // from inside the package
   assert.deepEqual(
     found.loaded.map((file) => file.path.slice(base.length + 1)),
-    [join('work', 'CLAUDE.md'), join('work', 'docs', 'git.md')],
+    [
+      join('work', 'CLAUDE.md'),
+      join('work', '.claude', 'rules', 'style.md'),
+      join('work', 'packages', 'a', 'AGENTS.md'),
+      join('work', 'packages', 'a', 'notes.md'),
+    ],
   );
-  // What leads out of the folder the file is in is still asked about
+  // Outside the folder the session works in: asked about, whether in the repository or not
   assert.deepEqual(
-    found.held.map((file) => file.path),
-    [join(base, 'beside.md')],
+    found.held.map((file) => file.path.slice(base.length + 1)).sort(),
+    [
+      'beside.md',
+      join('work', 'docs', 'git.md'),
+      join('work', 'private', 'diary.txt'),
+    ],
   );
-  assert.ok(files().length >= 2);
+  assert.deepEqual(
+    inPackage({ externalImports: true })
+      .loaded.map((file) => file.path.slice(base.length + 1))
+      .filter((path) => /git\.md|beside\.md|diary/.test(path))
+      .sort(),
+    [
+      'beside.md',
+      join('work', 'docs', 'git.md'),
+      join('work', 'private', 'diary.txt'),
+    ],
+  );
+  // A file of the project that a file of your own brings in is still the project's: what it
+  // imports from outside in turn is asked about, and not read as yours
+  write(
+    join(user, '.claude', 'CLAUDE.md'),
+    `MINE @${join(packageFolder, 'AGENTS.md')}`,
+  );
+  const through = inPackage();
+  assert.ok(
+    through.loaded.some((file) => file.path.endsWith(join('a', 'AGENTS.md'))),
+  );
+  assert.ok(
+    through.held.some((file) =>
+      file.path.endsWith(join('private', 'diary.txt')),
+    ),
+  );
+  assert.ok(through.loaded.every((file) => !file.path.includes('diary')));
   assert.ok(read().held.length >= 1);
 });
 
@@ -660,4 +706,30 @@ test('a rules folder is read to a limit of files, and a folder a link leads out 
     { path: join(rules, 'all') + sep, real: join(base, 'elsewhere') },
   ]);
   assert.ok(found.loaded.every((file) => !file.path.includes('elsewhere')));
+});
+
+test('a file written to be slow to read is read as fast as any other: frontmatter that goes on, braces that never fit, comments that never close', () => {
+  // Frontmatter of hundreds of kilobytes is not frontmatter: the rule holds everywhere
+  const keys = Array.from(
+    { length: 20_000 },
+    (_, index) => `k${index}: 1`,
+  ).join('\n');
+  assert.ok(keys.length > 64 * 1024);
+  assert.equal(rulePaths(keys + '\npaths: "src/**"'), undefined);
+  // A key written twice is no reason to refuse or to look twice
+  assert.deepEqual(rulePaths('paths: "a/**"\nnote: 1\nnote: 2'), ['a/**']);
+  // A list of patterns none of which fits the budget: each is taken as written, and after a
+  // few of them no more are tried
+  const ten = '{0,1,2,3,4,5,6,7,8,9}';
+  const misfits = Array.from(
+    { length: 1000 },
+    (_, index) => `${index}/${ten}${ten}${ten}${ten}`,
+  );
+  assert.deepEqual(expandRulePatterns(misfits), misfits);
+  // Comments that open and never close, line after line
+  const open = Array.from(
+    { length: 20_000 },
+    (_, index) => `<!-- note ${index}`,
+  ).join('\n');
+  assert.equal(stripBlockComments(open), open);
 });

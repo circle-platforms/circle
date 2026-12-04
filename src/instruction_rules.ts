@@ -23,9 +23,13 @@ export const RULE_DEPTH = 12;
 export const RULE_FILES = 500;
 export const RULE_ENTRIES = 4000;
 
-/** How much of a rule's `paths` is read: this many patterns, each this long. */
+/**
+ * How much of a rule's `paths` is read: this many patterns, each this long, from frontmatter
+ * of this size at most. Frontmatter that goes on is not read as frontmatter at all.
+ */
 export const RULE_PATTERNS = 1000;
 export const RULE_PATTERN_LENGTH = 1024;
+export const RULE_FRONTMATTER = 64 * 1024;
 
 /** A rule file as it was found: by the name it has under its rules folder, and where that leads. */
 export interface RuleFile {
@@ -46,7 +50,10 @@ export interface RuleWalk extends Pick<
   'from' | 'trusted' | 'platform'
 > {
   fs?: LinkReader;
-  /** Whether a place belongs to the project the rules folder is in. Without it every place does. */
+  /**
+   * Whether a place is in the folder the session works in. A rule that a link leads out of it
+   * to is marked. Without it no place is outside.
+   */
   inside?: (real: string) => boolean;
   /**
    * Whether a folder a link leads out of that place to is looked into. Not before the person
@@ -73,7 +80,13 @@ export function listRuleFiles(
     path: string,
     from: string | undefined,
   ):
-    { real: string; kind: 'file' | 'folder'; identity: string } | undefined => {
+    | {
+        real: string;
+        kind: 'file' | 'folder';
+        identity: string;
+        linked: boolean;
+      }
+    | undefined => {
     const where = localRealPath(path, {
       ...(from ? { from } : {}),
       ...(walk.trusted ? { trusted: walk.trusted } : {}),
@@ -89,7 +102,12 @@ export function listRuleFiles(
           ? 'file'
           : undefined;
       return kind
-        ? { real: where.real, kind, identity: `${stat.dev}:${stat.ino}` }
+        ? {
+            real: where.real,
+            kind,
+            identity: `${stat.dev}:${stat.ino}`,
+            linked: where.linked,
+          }
         : undefined;
     } catch {
       return undefined;
@@ -116,7 +134,9 @@ export function listRuleFiles(
       // From the folder as it was found: only the name itself can be a link here
       const found = leadsTo(join(real, name), real);
       if (!found) continue;
-      const out = outside || outsideOf(found.real);
+      // Out of the project only where a link leads out of it: a rules folder above the
+      // workspace is where its name says
+      const out = outside || (found.linked && outsideOf(found.real));
       if (found.kind === 'folder') {
         if (visited.has(found.identity)) continue;
         visited.add(found.identity);
@@ -133,7 +153,7 @@ export function listRuleFiles(
   const top = leadsTo(folder, walk.from);
   if (!top || top.kind !== 'folder') return { files, folders };
   visited.add(top.identity);
-  const out = outsideOf(top.real);
+  const out = top.linked && outsideOf(top.real);
   if (out && !walk.walkOutside) {
     folders.push({ path: folder, real: top.real });
     return { files, folders };
@@ -171,10 +191,12 @@ function splitPatterns(text: string): string[] {
  * that goes on only the first thousand are read.
  */
 export function rulePaths(block: string | undefined): string[] | undefined {
-  if (block === undefined) return undefined;
+  if (block === undefined || block.length > RULE_FRONTMATTER) return undefined;
   let value: unknown;
   try {
-    value = parseYaml(block);
+    // A key written twice is read as it stands: looking for such keys takes time that grows
+    // with the square of the block
+    value = parseYaml(block, { uniqueKeys: false });
   } catch {
     return undefined;
   }

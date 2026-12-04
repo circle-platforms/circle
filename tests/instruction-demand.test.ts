@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import test from 'node:test';
 import {
   mkdirSync,
@@ -904,4 +905,176 @@ test('after a yes to files from outside the project, and after the person asks f
   assert.match(notes(7).at(-1)!.content, /WEB FOLDER, REWRITTEN/);
   assert.equal(runtime.givenInstructionFiles.length, 1);
   assert.ok(given(7).length >= 1);
+});
+
+test('a rule that was the file worked on when its folder was first listed is still given for the files it names', async (t) => {
+  const { workspace, runtime, given } = project(t, [
+    // The rule file itself first: its folder's rules are listed while it is the file at hand
+    calls(read('pkg/.claude/rules/api.md')),
+    calls(read('pkg/src/x.ts')),
+    reply('done'),
+  ]);
+  write(
+    join(workspace, 'pkg', '.claude', 'rules', 'api.md'),
+    '---\npaths: "src/**"\n---\nPACKAGE API RULE',
+  );
+  write(
+    join(workspace, 'pkg', '.claude', 'rules', 'always.md'),
+    'PACKAGE RULE',
+  );
+  write(join(workspace, 'pkg', 'src', 'x.ts'), 'export {};\n');
+  await runtime.harness.run('read');
+  // Reading the rule brings the folder's other rule, not the rule for itself
+  assert.deepEqual(given(1), [join('pkg', '.claude', 'rules', 'always.md')]);
+  assert.deepEqual(given(2).slice(1), [
+    join('pkg', '.claude', 'rules', 'api.md'),
+  ]);
+});
+
+test('a yes that comes while a turn runs also brings what tool calls of that turn would have brought', async (t) => {
+  let answer: (text: string) => void = () => {};
+  const asked: string[] = [];
+  const { workspace, userHome, base, runtime, notes } = project(
+    t,
+    [
+      calls(read('src/web/z.ts')),
+      // The person answers the question while the turn is still running
+      async (): Promise<ModelResponse> => {
+        answer(JSON.stringify([['read them']]));
+        // The answer is taken in before this step's reply comes
+        await new Promise((done) => setImmediate(done));
+        return {
+          message: { id: 'one', role: 'assistant', content: 'one' },
+          usage: { input_tokens: 0, output_tokens: 0, cache_read_tokens: 0 },
+        };
+      },
+      calls(read('src/web/z.ts')),
+      reply('two'),
+    ],
+    [],
+    (args) => {
+      asked.push(JSON.stringify(args));
+      return new Promise<string>((done) => {
+        answer = done;
+      });
+    },
+  );
+  // The question opens with the turn, for a file the workspace's own instructions import
+  write(join(base, 'beside.md'), 'BESIDE THE PROJECT');
+  write(join(workspace, 'AGENTS.md'), 'ROOT RULES @../beside.md');
+  write(join(userHome, 'outside.md'), 'FROM OUTSIDE THE PROJECT');
+  write(join(workspace, 'src', 'web', 'CLAUDE.md'), 'WEB FOLDER @~/outside.md');
+  await runtime.harness.run('first');
+  assert.equal(asked.length, 1);
+  // The question is shown whole: what it lists is what the answer is about
+  assert.equal(
+    (JSON.parse(asked[0]!) as { questions: { whole?: boolean }[] })
+      .questions[0]!.whole,
+    true,
+  );
+  await runtime.harness.run('second');
+  const again = notes(3).at(-1)!;
+  assert.deepEqual(
+    again.instructions!.map((file) => file.reason),
+    ['nested_traversal', 'include'],
+  );
+  assert.match(again.content, /FROM OUTSIDE THE PROJECT/);
+});
+
+test('a conversation kept from a file while nothing was agreed is given its files again at its next turn, also when the yes came in another conversation', async (t) => {
+  let answer: (text: string) => void = () => {};
+  const asked: string[] = [];
+  const { workspace, userHome, runtime, model, notes } = project(
+    t,
+    [
+      calls(read('src/web/z.ts')),
+      reply('one'),
+      reply('elsewhere'),
+      calls(read('src/web/z.ts')),
+      reply('two'),
+    ],
+    [],
+    (args) => {
+      asked.push(JSON.stringify(args));
+      return new Promise<string>((done) => {
+        answer = done;
+      });
+    },
+  );
+  write(join(userHome, 'outside.md'), 'FROM OUTSIDE THE PROJECT');
+  write(join(workspace, 'src', 'web', 'CLAUDE.md'), 'WEB FOLDER @~/outside.md');
+  await runtime.harness.run('first');
+  // The folder's file came without what it imports from outside, and nothing was asked in
+  // the middle of the turn
+  assert.deepEqual(
+    notes(1)[0]!.instructions!.map((file) => file.reason),
+    ['nested_traversal'],
+  );
+  assert.equal(asked.length, 0);
+  const first = runtime.session.id;
+  // Another conversation: the question opens with its turn, and the yes is given there
+  await runtime.newSession();
+  await runtime.harness.run('elsewhere');
+  assert.equal(asked.length, 1);
+  assert.match(asked[0]!, /outside\.md/);
+  answer(JSON.stringify([['read them']]));
+  await new Promise((done) => setImmediate(done));
+  // Back in the first one: the folder's file again, now with what it imports
+  await runtime.switchSession(first);
+  await runtime.harness.run('second');
+  const again = notes(model.requests.length - 1).at(-1)!;
+  assert.deepEqual(
+    again.instructions!.map((file) => file.reason),
+    ['nested_traversal', 'include'],
+  );
+  assert.match(again.content, /FROM OUTSIDE THE PROJECT/);
+});
+
+test('a record of given files that is no list of files is refused where a conversation is imported, and never stops a conversation that has one', async (t) => {
+  const { runtime } = project(t, [calls(read('src/api/x.ts')), reply('one')]);
+  await runtime.harness.run('first');
+  const bundle = runtime.exportSession();
+  // Written by hand into the record of one message
+  const lines = bundle.trimEnd().split('\n');
+  const body =
+    lines
+      .slice(0, -1)
+      .join('\n')
+      .replace(
+        /"internal":"instructions"/,
+        '"internal":"instructions","instructions":5',
+      ) + '\n';
+  assert.match(body, /"instructions":5/);
+  // Sealed again, as a bundle someone made on purpose would be
+  const broken =
+    body +
+    JSON.stringify({
+      type: 'seal',
+      algorithm: 'sha256',
+      digest: createHash('sha256').update(body).digest('hex'),
+    }) +
+    '\n';
+  await assert.rejects(
+    runtime.importSession(broken),
+    /invalid instructions message/,
+  );
+  assert.deepEqual(
+    givenInstructions([
+      {
+        id: 'x',
+        role: 'user',
+        internal: 'instructions',
+        content: '',
+        instructions: 5 as never,
+      },
+      {
+        id: 'y',
+        role: 'user',
+        internal: 'instructions',
+        content: '',
+        instructions: [null as never, { path: '/a.md' } as never],
+      },
+    ]).map((file) => file.path),
+    ['/a.md'],
+  );
 });

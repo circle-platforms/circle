@@ -76,7 +76,7 @@ export function folderInventory(workspace: string): FolderItem[] {
     ...instructionFolders(folder)
       .slice(0, -1)
       .reverse()
-      .flatMap((parent) => folderInstructionPaths(parent, found)),
+      .flatMap((parent) => folderInstructionPaths(parent, found, folder)),
   ];
   if (instructions.length)
     items.push({

@@ -4,6 +4,7 @@ import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import {
   admitFile,
+  insideOf,
   networkPath,
   type Gate,
   type Owner,
@@ -109,8 +110,8 @@ export interface ImportedFile {
  * The files `text`, the text of the instruction file at `path`, imports, each followed by the ones
  * it imports itself. A relative path is from the folder of the file that writes it. `owner` says
  * whose the importing file is: a file of the person's own imports from anywhere, a project's
- * file from its own folder and the workspace, and from outside them only when the person agreed
- * to that for the project. What an imported file imports is judged as the first file is. A file
+ * file from the workspace, and from outside it only when the person agreed to that for the
+ * project. A file
  * that is already in the prompt, is left out by the settings, has a credential file's name or is
  * not text is not imported, and neither is anything that is not a file or is on another machine.
  */
@@ -138,10 +139,7 @@ export function readImports(
           : candidate.startsWith('~/') || candidate.startsWith('~\\')
             ? join(home, candidate.slice(2))
             : resolve(dirname(path), candidate);
-      const admitted = admitFile(target, rules.gate, {
-        own: owner.own,
-        ...(owner.home ? { home: owner.home } : {}),
-      });
+      const admitted = admitFile(target, rules.gate, { own: owner.own });
       if (!admitted.ok) {
         // Nothing of that name: the same without the sentence's punctuation may be a file
         if (admitted.why === 'missing' || admitted.why === 'kind') continue;
@@ -163,7 +161,13 @@ export function readImports(
       }
       rules.seen.add(admitted.identity);
       found.push({ path: target, file, parent: path });
-      found.push(...readImports(target, file.text, owner, rules, depth + 1));
+      // A file of the project is the project's whoever named it: what it imports in turn is
+      // judged as a project's import, also when a file of the person's own brought it in
+      const next: Owner =
+        owner.own && insideOf(rules.gate.workspace)(admitted.real)
+          ? { own: false }
+          : { own: owner.own };
+      found.push(...readImports(target, file.text, next, rules, depth + 1));
       break;
     }
   }

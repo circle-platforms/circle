@@ -53,6 +53,14 @@ function validateMessage(message: Message, previous: Set<string>): Set<string> {
   )
     throw new Error('invalid user shell message');
   if (
+    message.instructions !== undefined &&
+    (!Array.isArray(message.instructions) ||
+      message.instructions.some(
+        (file) => !isRecord(file) || typeof file.path !== 'string',
+      ))
+  )
+    throw new Error('invalid instructions message');
+  if (
     message.tool_calls !== undefined &&
     (!Array.isArray(message.tool_calls) || message.role !== 'assistant')
   )

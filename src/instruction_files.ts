@@ -18,9 +18,9 @@ import {
 import {
   CONTEXT_FILE_CAP,
   formatMemoryFiles,
-  personalSourcePaths,
+  personalSources,
   readCapped,
-  workspaceSourcePaths,
+  workspaceSources,
   type CappedText,
   type MemoryBlock,
 } from './memory_sources.js';
@@ -308,7 +308,7 @@ function folderFiles(
     const path = join(folder, name);
     const admitted = admitFile(path, gate, {
       own: false,
-      home: folder,
+      named: true,
       from: folder,
     });
     if (!admitted.ok) {
@@ -327,17 +327,20 @@ function folderFiles(
 /**
  * The instruction files of one folder and its rule files, in the order the folder is read: what
  * trusting the folder brings from it, whether a rule holds everywhere or waits for a file. A
- * folder of rules that a link leads out of the folder to is named by its link and not looked
- * into: nothing has been agreed to yet.
+ * folder of rules that a link leads out of the workspace to is named by its link and not looked
+ * into: nothing has been agreed to yet. `workspace` is the folder the session works in, where
+ * `folder` is one above it.
  */
 export function folderInstructionPaths(
   folder: string,
   seen = new Set<string>(),
+  workspace = folder,
 ): string[] {
   const names = (list: readonly string[]): string[] =>
     list.flatMap((name) => {
       const path = join(folder, name);
-      const where = localRealPath(path, { from: folder });
+      // On the share the workspace is on, a folder is this machine's to the person
+      const where = localRealPath(path, { from: folder, trusted: workspace });
       if (!('real' in where)) return [];
       const identity = identityOf(where.real);
       if (!identity || seen.has(identity)) return [];
@@ -347,7 +350,8 @@ export function folderInstructionPaths(
   const paths = names(SHARED_FILES);
   const rules = listRuleFiles(join(folder, RULES_FOLDER), {
     from: folder,
-    inside: insideOf(folder),
+    inside: insideOf(workspace),
+    trusted: workspace,
   });
   for (const rule of rules.files) {
     const identity = identityOf(rule.real);
@@ -365,7 +369,9 @@ export function folderInstructionPaths(
  * whatever the folder, also where your home is a folder above it.
  */
 export function ownRuleFiles(userHome: string, seen: Set<string>): void {
-  for (const rule of listRuleFiles(join(userHome, RULES_FOLDER)).files) {
+  for (const rule of listRuleFiles(join(userHome, RULES_FOLDER), {
+    trusted: userHome,
+  }).files) {
     const identity = identityOf(rule.real);
     if (identity) seen.add(identity);
   }
@@ -398,12 +404,10 @@ export function listRules(
   const own = scope === 'user';
   const seen = reading.seen ?? new Set<string>();
   const registered = reading.registered ?? new Set<string>();
-  const inside = (real: string): boolean =>
-    insideOf(gate.workspace)(real) || insideOf(base)(real);
   const found = listRuleFiles(folder, {
-    ...(own ? {} : { from: base, inside }),
+    ...(own ? {} : { from: base, inside: insideOf(gate.workspace) }),
     walkOutside: own || gate.external,
-    trusted: gate.workspace,
+    trusted: [gate.workspace, ...(gate.places ?? [])],
     ...(gate.platform ? { platform: gate.platform } : {}),
     ...(gate.fs ? { fs: gate.fs } : {}),
   });
@@ -414,7 +418,7 @@ export function listRules(
   for (const rule of found.files) {
     const admitted = admitFile(rule.path, gate, {
       own,
-      home: base,
+      named: true,
       ...(own ? {} : { from: base }),
     });
     if (!admitted.ok) {
@@ -422,8 +426,9 @@ export function listRules(
         seen.add(admitted.identity);
       continue;
     }
-    if (seen.has(admitted.identity) || registered.has(admitted.identity))
-      continue;
+    // Not left out for being in the prompt or worked on just now: a listing is kept for the
+    // conversation's whole copy, and what is read of it is decided when it is read
+    if (registered.has(admitted.identity)) continue;
     let globs: string[] | undefined;
     try {
       globs = readRule(admitted.real).globs;
@@ -435,7 +440,7 @@ export function listRules(
       continue;
     }
     // One that came through a link from outside the project holds only when it holds everywhere
-    if (!own && !inside(admitted.real)) continue;
+    if (rule.outside) continue;
     registered.add(admitted.identity);
     listing.waiting.push({ path: rule.path, base, globs, scope });
   }
@@ -459,7 +464,7 @@ export function readRuleFile(
   const seen = reading.seen ?? new Set<string>();
   const admitted = admitFile(path, gate, {
     own,
-    home: base,
+    named: true,
     ...(own ? {} : { from: base }),
   });
   if (!admitted.ok || seen.has(admitted.identity)) return [];
@@ -471,10 +476,7 @@ export function readRuleFile(
   }
   seen.add(admitted.identity);
   const files: ReadFile[] = [[path, file]];
-  for (const imported of reading.imports?.(path, file.text, {
-    own,
-    home: base,
-  }) ?? [])
+  for (const imported of reading.imports?.(path, file.text, { own }) ?? [])
     files.push([imported.path, imported.file, imported.parent]);
   return files;
 }
@@ -502,7 +504,6 @@ export function readFolder(
         files.push([path, file]);
         for (const imported of reading.imports?.(path, file.text, {
           own: false,
-          home: folder,
         }) ?? [])
           files.push([imported.path, imported.file, imported.parent]);
       } catch {
@@ -605,6 +606,8 @@ export function readInstructions(
   const held: HeldFile[] = [];
   const gate: Gate = {
     workspace: root,
+    // Your home and Circle's data folder are yours wherever they are kept
+    places: [userHome ?? homedir(), ...(home ? [home] : [])],
     external: options.externalImports === true,
     ...(options.credential ? { credential: options.credential } : {}),
     ...(options.excluded ? { excluded: options.excluded } : {}),
@@ -642,7 +645,7 @@ export function readInstructions(
     return found;
   };
   const personal = formatMemoryFiles(
-    personalSourcePaths(home, userHome, undefined, undefined, admitted(mine)),
+    personalSources(home, userHome, undefined, undefined, admitted(mine)),
     seen,
     noContextFiles,
     {
@@ -681,16 +684,16 @@ export function readInstructions(
   waiting.push(...found.rules);
   const project = note(projectScope);
   for (const [path, file, parent] of found.files) project(path, file, parent);
-  const workspaceOwner: Owner = { own: false, home: root };
+  const workspaceOwner: Owner = { own: false };
   return {
     personal,
     files: found.files.map(([path, file]) => [path, file.text]),
     memory: formatMemoryFiles(
-      workspaceSourcePaths(
+      workspaceSources(
         root,
         undefined,
         undefined,
-        admitted({ ...workspaceOwner, from: root }),
+        admitted({ own: false, named: true, from: root }),
       ),
       seen,
       noContextFiles,

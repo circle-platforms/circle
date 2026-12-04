@@ -13,14 +13,7 @@ import {
 import { KnowledgeService, type KnowledgeAccess } from './knowledge/service.js';
 import { createHash, randomUUID } from 'node:crypto';
 import type { GitHubConnectionBackend } from './github_connection.js';
-import {
-  basename,
-  join,
-  dirname,
-  isAbsolute,
-  relative,
-  resolve,
-} from 'node:path';
+import { basename, join, dirname, isAbsolute, resolve } from 'node:path';
 import {
   copyFileSync,
   existsSync,
@@ -898,8 +891,13 @@ export class AgentRuntime {
   /** The question about those files, while it is open, and whether this runtime has asked it: once, whatever the answer. */
   private askingForImports?: Promise<void>;
   private askedForImports = false;
-  /** The person said yes while a turn ran: the files are read again when the next turn starts. */
-  private instructionsStale: false | 'copy' | 'given' = false;
+  /** The conversation whose person said yes while a turn of it ran: it reads the files again when its next turn starts. */
+  private instructionsStale?: string;
+  /**
+   * The conversations a tool call of which was kept from a file for want of the person's yes.
+   * After a yes each is given its files again, so that what waited comes.
+   */
+  private deniedLater = new Set<string>();
   /** The copies of the files conversations took that their InstructionsLoaded hooks have not heard of yet, and why each was taken. */
   private instructionLoads: {
     session: string;
@@ -1672,11 +1670,21 @@ export class AgentRuntime {
         if (this.userShells.busy) throw new Error('a user command is running');
         if (this.activeCompaction) throw new Error('a compaction is running');
         // What the person agreed to while the last turn ran counts from this one on
-        if (this.instructionsStale) {
-          if (this.instructionsStale === 'given') this.forgetGiven();
-          this.instructionsStale = false;
+        // For the conversation that was open when the person agreed, and no other: another
+        // one reads its files when it is opened
+        if (this.instructionsStale === this.session.id)
           this.instructions = undefined;
-        }
+        this.instructionsStale = undefined;
+        // A conversation that was kept from a file while the question was open is given its
+        // files again, whenever its next turn is
+        if (
+          this.deniedLater.has(this.session.id) &&
+          externalImportsChoice(
+            this.options.settings,
+            this.options.workspace,
+          ) === true
+        )
+          this.forgetGiven();
         await this.initialize(signal);
         await this.waitForExtensionChanges(signal);
         // An MCP server's list of tools that outlived its ttlMs is listed again, so the turn offers what it lists now
@@ -3356,6 +3364,7 @@ export class AgentRuntime {
         ]).map((file) => file.path),
       gate: {
         workspace: this.options.workspace,
+        places: [this.options.userHome ?? homedir(), this.options.home],
         excluded: this.instructionExcluded(),
         credential: (path) => this.sandbox.isCredentialPath(path),
         external:
@@ -3367,6 +3376,10 @@ export class AgentRuntime {
         held: (path, real) => {
           if (!this.heldLater.some((file) => file.real === real))
             this.heldLater.push({ path, real });
+          // A subagent's conversation ends with its task: only the person's own is given
+          // its files again after a yes
+          if (touch.sessionId === this.session.id)
+            this.deniedLater.add(touch.sessionId);
         },
       },
       ...(this.options.userHome ? { userHome: this.options.userHome } : {}),
@@ -3426,6 +3439,7 @@ export class AgentRuntime {
   private forgetGiven(): void {
     this.heldLater = [];
     const session = this.session.id;
+    this.deniedLater.delete(session);
     if (givenInstructions(this.store.projectedMessages(session)).length)
       this.store.append(session, [instructionsReset(randomUUID())]);
   }
@@ -3845,32 +3859,21 @@ export class AgentRuntime {
       (file, index, all) =>
         all.findIndex((other) => other.real === file.real) === index,
     );
-    // Files a tool call would have brought are waiting too: the conversation is given its
-    // files again after a yes, so that they come
-    const later = this.heldLater.length > 0;
     const signal = this.integrationLifetime.signal;
     // In the window's language where the window shows it; a terminal reads English
     const chinese = desktopChinese();
     const READ = chinese ? '读入' : 'read them';
     const LEAVE = chinese ? '不读入' : 'leave them out';
-    // Where a name leads is said when the name does not say it: a link in the project that
-    // leads out of it, or a file that is itself a link
+    // Where a name leads is said whenever the name is not that place: a link on the way, in
+    // the project or above it. A name is one line, whatever is in it.
+    const oneLine = (text: string) => text.replace(/[\r\n]+/g, ' ');
     const list = held
-      .map(({ path, real }) => {
-        const below = relative(this.sandbox.workspace, resolve(path));
-        const named = !below.startsWith('..') && !isAbsolute(below);
-        let plain = resolve(path);
-        try {
-          plain = join(realpathSync(dirname(plain)), basename(plain));
-        } catch {
-          /* A folder that is gone: the name as written. */
-        }
-        return (
+      .map(
+        ({ path, real }) =>
           '  ' +
-          shownPath(path) +
-          (named || plain !== real ? ` → ${shownPath(real)}` : '')
-        );
-      })
+          oneLine(shownPath(path)) +
+          (resolve(path) !== real ? ` → ${oneLine(shownPath(real))}` : ''),
+      )
       .join('\n');
     const asked = (async () => {
       const reply = await this.options.question!(
@@ -3897,6 +3900,8 @@ export class AgentRuntime {
               ],
               multiple: false,
               custom: false,
+              // The list is what the answer is about: shown whole, not folded
+              whole: true,
             },
           ],
         },
@@ -3928,9 +3933,11 @@ export class AgentRuntime {
         allowed,
       );
       if (!allowed) return;
-      // Read now, or when the turn that is running has ended: never in the middle of one
-      if (this.busy) this.instructionsStale = later ? 'given' : 'copy';
-      else this.reloadInstructions(later);
+      // The conversation that is open reads its files again, now or when the turn that is
+      // running has ended: never in the middle of one. Where a tool call of it was kept from a
+      // file, also since the question was asked, it is given its files again so that they come.
+      if (this.busy) this.instructionsStale = this.session.id;
+      else this.reloadInstructions(this.deniedLater.has(this.session.id));
     })()
       .catch(() => {})
       .finally(() => {

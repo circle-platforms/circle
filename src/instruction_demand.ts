@@ -361,7 +361,13 @@ export function givenInstructions(
   for (const message of messages) {
     if (message.internal !== 'instructions') continue;
     if (message.instructionsReset) given = [];
-    else given.push(...(message.instructions ?? []));
+    // A record written by hand or by another version may hold anything here: only what names a file counts
+    else if (Array.isArray(message.instructions))
+      given.push(
+        ...message.instructions.filter(
+          (file) => file && typeof file.path === 'string',
+        ),
+      );
   }
   return given;
 }

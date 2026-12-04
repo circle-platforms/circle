@@ -113,13 +113,17 @@ export function expandBraces(
 export function expandRulePatterns(patterns: readonly string[]): string[] {
   const room = { ...RULE_PATTERN_BUDGET };
   const out: string[] = [];
+  // Writing out a pattern that does not fit is work done for nothing, as much as the budget
+  // allows each time: after a few such patterns the rest are taken as written
+  let misfits = 0;
   for (const pattern of patterns) {
-    if (!braceGroup(pattern)) {
+    if (misfits >= 4 || !braceGroup(pattern)) {
       out.push(pattern);
       continue;
     }
     const expanded = expandBraces(pattern, room);
     if (!expanded) {
+      misfits++;
       out.push(pattern);
       continue;
     }

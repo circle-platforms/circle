@@ -28,6 +28,9 @@ export function stripBlockComments(text: string): string {
       /\r$/,
       '',
     );
+  // Once no line from some place on closes a comment, none that opens later is closed either:
+  // each line is looked through once, however many comments a file opens and leaves open
+  let closable = true;
   for (let index = 0; index < lines.length; index++) {
     const line = bare(index);
     const fenced = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
@@ -47,7 +50,7 @@ export function stripBlockComments(text: string): string {
       kept.push(lines[index]!);
       continue;
     }
-    const opened = /^ {0,3}<!--/.exec(line);
+    const opened = closable ? /^ {0,3}<!--/.exec(line) : null;
     if (!opened) {
       kept.push(lines[index]!);
       continue;
@@ -57,6 +60,7 @@ export function stripBlockComments(text: string): string {
     while (closed < 0 && last + 1 < lines.length)
       closed = bare(++last).indexOf('-->');
     if (closed < 0) {
+      closable = false;
       kept.push(lines[index]!);
       continue;
     }
@@ -141,6 +145,16 @@ export function fileIdentity(path: string): string | undefined {
   }
 }
 const NAMES = ['AGENTS.md', 'CLAUDE.md', 'MEMORY.md', 'agents.md'];
+/**
+ * A memory or instruction file that was found: where it is, as the system names it, and the
+ * name it was looked for under. What kind of file it is goes by that name: a link called
+ * `AGENTS.md` is an instruction file whatever the file it leads to is called.
+ */
+export interface MemorySource {
+  path: string;
+  name: string;
+}
+
 /** What says whether a file may be read for a prompt, and where it is: instruction_access.ts. */
 type Admit = (
   path: string,
@@ -160,11 +174,11 @@ function existing(
   seen: Set<string>,
   excluded?: (path: string) => boolean,
   admit?: Admit,
-): string[] {
-  const result: string[] = [];
-  for (const path of candidates) {
+): MemorySource[] {
+  const result: MemorySource[] = [];
+  for (const name of candidates) {
     if (admit) {
-      const admitted = admit(path);
+      const admitted = admit(name);
       if (!admitted.ok) {
         if (admitted.why === 'excluded' && admitted.identity)
           seen.add(admitted.identity);
@@ -172,16 +186,17 @@ function existing(
       }
       if (seen.has(admitted.identity)) continue;
       seen.add(admitted.identity);
-      result.push(admitted.real);
+      result.push({ path: admitted.real, name });
       continue;
     }
-    const where = localRealPath(path);
+    // A place of the person's own or of the workspace: on a share, it is read on that share
+    const where = localRealPath(name, { trusted: name });
     if (!('real' in where)) continue;
     const identity = fileIdentity(where.real);
     if (!identity || seen.has(identity)) continue;
     seen.add(identity);
-    if (excluded?.(path)) continue;
-    result.push(realpathSync(where.real));
+    if (excluded?.(name)) continue;
+    result.push({ path: realpathSync(where.real), name });
   }
   return result;
 }
@@ -189,13 +204,13 @@ function existing(
  * Your own instruction and memory files, which hold whatever the folder: the data folder's, then
  * the ones under your home.
  */
-export function personalSourcePaths(
+export function personalSources(
   home?: string,
   userHome = homedir(),
   seen = new Set<string>(),
   excluded?: (path: string) => boolean,
   admit?: Admit,
-): string[] {
+): MemorySource[] {
   const candidates: string[] = [];
   if (home) {
     for (const name of NAMES) candidates.push(join(home, name));
@@ -206,17 +221,28 @@ export function personalSourcePaths(
   candidates.push(join(userHome, '.claude', 'CLAUDE.md'));
   return existing(candidates, seen, excluded, admit);
 }
+/** Those files by where they are, for a list of what is read. */
+export function personalSourcePaths(
+  home?: string,
+  userHome = homedir(),
+  seen = new Set<string>(),
+  excluded?: (path: string) => boolean,
+): string[] {
+  return personalSources(home, userHome, seen, excluded).map(
+    (source) => source.path,
+  );
+}
 /**
  * The workspace's own memory file, and the instruction files it keeps under its own names or in
  * the folder of an agent. The instruction files every folder above it can hold as well are found
  * with those folders (instruction_files.ts).
  */
-export function workspaceSourcePaths(
+export function workspaceSources(
   workspace: string,
   seen = new Set<string>(),
   excluded?: (path: string) => boolean,
   admit?: Admit,
-): string[] {
+): MemorySource[] {
   const candidates = NAMES.map((name) => join(workspace, name));
   for (const path of [
     '.agent/AGENTS.md',
@@ -225,6 +251,16 @@ export function workspaceSourcePaths(
   ])
     candidates.push(join(workspace, path));
   return existing(candidates, seen, excluded, admit);
+}
+/** Those files by where they are, for a list of what is read. */
+export function workspaceSourcePaths(
+  workspace: string,
+  seen = new Set<string>(),
+  excluded?: (path: string) => boolean,
+): string[] {
+  return workspaceSources(workspace, seen, excluded).map(
+    (source) => source.path,
+  );
 }
 export function memorySourcePaths(
   workspace: string,
@@ -269,7 +305,7 @@ export interface MemoryFormat {
  * `included` holds the files it has, and takes these.
  */
 export function formatMemoryFiles(
-  paths: string[],
+  sources: readonly (string | MemorySource)[],
   included: Set<string>,
   noContextFiles = false,
   { read, imports, more }: MemoryFormat = {},
@@ -281,16 +317,21 @@ export function formatMemoryFiles(
     );
     read?.(block.path, block.file, block.parent);
   };
-  for (const path of paths) {
+  for (const source of sources) {
+    const path = typeof source === 'string' ? source : source.path;
+    // An instruction file by the name it was found under, not by where a link took it
+    const instruction = instructionName(
+      typeof source === 'string' ? source : source.name,
+    );
     const identity = fileIdentity(path);
     if (!identity || included.has(identity)) continue;
-    if (noContextFiles && instructionName(path)) continue;
+    if (noContextFiles && instruction) continue;
     included.add(identity);
     try {
       const file = readCapped(path);
       blocks.push(`<memory_file path="${path}">\n${file.text}\n</memory_file>`);
       read?.(path, file);
-      if (imports && instructionName(path))
+      if (imports && instruction)
         for (const imported of imports(path, file.text)) add(imported);
     } catch {
       /* A removed memory file must not break the request. */
