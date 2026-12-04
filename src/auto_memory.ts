@@ -205,7 +205,7 @@ export function autoMemoryOn(options: {
 
 /** Names that open or close a part of a prompt Circle writes: none of them is taken from a file as it stands. */
 const MARKERS =
-  'system-reminder|auto_memory|memory|memory_file|project_context|project_instructions|session_preferences|subagent_context|env|variables|mcp_server_instructions';
+  'system-reminder|auto_memory|agent_memory|memory|memory_file|project_context|project_instructions|session_preferences|subagent_context|env|variables|mcp_server_instructions';
 
 /**
  * A memory file's text as a prompt can carry it: no character that cannot be seen, and nothing
@@ -263,20 +263,24 @@ function indexStart(text: string): { text: string; truncated: boolean } {
 /**
  * The index of a memory folder as a prompt carries it, or nothing when there is none: without
  * its frontmatter and the comments that begin a line, made plain, and cut to its first lines.
- * `credential` is the sandbox's check of a file's name.
+ * `credential` is the sandbox's check of a file's name. A memory folder in Circle's data
+ * folder is the person's own, and its index is read wherever a link of theirs leads; one kept
+ * in a workspace (`project`) is the project's, and its index is read only where it is in that
+ * workspace.
  */
 export function readMemoryIndex(
   dir: string,
   credential?: (path: string) => boolean,
+  project?: { workspace: string },
 ): MemoryIndex | undefined {
   const admitted = admitFile(
     join(dir, AUTO_MEMORY_INDEX),
     {
-      workspace: dir,
-      external: true,
+      workspace: project?.workspace ?? dir,
+      external: !project,
       ...(credential ? { credential } : {}),
     },
-    { own: true },
+    { own: !project },
   );
   if (!admitted.ok) return undefined;
   let raw: string;

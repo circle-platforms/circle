@@ -79,6 +79,7 @@ import {
 } from './secrets.js';
 import { mcpAuthPath } from './mcp_auth.js';
 import {
+  agentMemoryPrompt,
   autoMemorySection,
   buildSystemPrompt,
   ownPromptContext,
@@ -94,6 +95,12 @@ import {
   type LoadedInstruction,
   type RuleListing,
 } from './instruction_files.js';
+import {
+  agentMemoryDir,
+  agentMemoryInPlace,
+  readAgentMemoryIndex,
+  type AgentMemoryScope,
+} from './agent_memory.js';
 import {
   autoMemoryDir,
   autoMemoryOn,
@@ -530,6 +537,15 @@ const BUILTIN_SUBAGENT_DESCRIPTIONS: Readonly<Record<string, string>> = {
 };
 /** Built-ins that only read: they get the read-only tools and run in read-only mode. */
 const READ_ONLY_BUILTINS = new Set(['explore', 'plan']);
+/** The tools a subagent with a memory of its own is given with it. */
+const MEMORY_TOOLS = new Set(['read_file', 'write_file', 'edit_file']);
+/** A subagent's memory while it runs: its folder, and the start of its index as its prompt has it. */
+interface AgentMemory {
+  dir: string;
+  scope: AgentMemoryScope;
+  index?: MemoryIndex;
+}
+
 /** A path as the system names it, or as it is written when nothing is there. */
 function canonicalOrSame(path: string): string {
   try {
@@ -658,6 +674,8 @@ export interface SubagentListing {
   background?: boolean;
   /** It starts without the conversation's instruction files. */
   omitInstructions?: boolean;
+  /** Its own memory, when this session keeps it: for whom, and the folder. */
+  memory?: { scope: string; dir: string };
   /** Keys it has that Circle reads and does not apply yet, with their values. */
   unsupported?: string[];
   /** Keys a pack's definition has that are not read for a pack. */
@@ -1467,7 +1485,8 @@ export class AgentRuntime {
     const system = this.systemPrompt(model.model);
     const vision = this.visionForRun();
     let tools = buildTools(this.sandbox, {
-      memoryIndexRead: (path) => this.memoryIndexInPrompt(path),
+      memoryIndexRead: (path, sessionId) =>
+        this.memoryIndexInPrompt(path, sessionId),
       knowledge: new KnowledgeService(
         this.options.home,
         this.options.knowledgeAccess,
@@ -2005,6 +2024,17 @@ export class AgentRuntime {
       const withholds = custom?.withholds ?? (() => false);
       const callerWithheld = this.skillScopes.withheld(context.sessionId);
       const serverTools = custom?.serverTools ?? [];
+      // A memory of its own, where its definition gives it one and the session keeps memories
+      const memory = this.agentMemoryFor(file, name);
+      // With a memory come the tools that read and write it, whatever its own list says;
+      // `disallowedTools` still takes one away
+      const memoryTools = memory
+        ? this.allTools.filter(
+            (tool) =>
+              MEMORY_TOOLS.has(tool.name) &&
+              !custom?.tools?.some((item) => item.name === tool.name),
+          )
+        : [];
       const allows = (tool: Tool): boolean =>
         tool.subagents !== false &&
         !NOT_FOR_SUBAGENTS.has(tool.name) &&
@@ -2012,13 +2042,15 @@ export class AgentRuntime {
         (!builtinReadOnly || EXPLORE_TOOLS.has(tool.name)) &&
         (!custom?.tools ||
           custom.tools.some((item) => item.name === tool.name) ||
-          serverTools.some((item) => item.name === tool.name)) &&
+          serverTools.some((item) => item.name === tool.name) ||
+          memoryTools.some((item) => item.name === tool.name)) &&
         !withholds(tool.name) &&
         !callerWithheld?.has(tool.name);
       const pool = custom?.tools
         ? [
             ...custom.tools,
             ...serverTools.filter((tool) => !custom.tools!.includes(tool)),
+            ...memoryTools,
           ]
         : this.allTools;
       const childTools = pool.filter(allows);
@@ -2174,6 +2206,9 @@ export class AgentRuntime {
                     : {}),
                 },
               )) +
+          (memory
+            ? '\n\n' + agentMemoryPrompt(memory.dir, memory.scope, memory.index)
+            : '') +
           this.subagentContextSuffix(
             root,
             ownedChildTools,
@@ -2197,6 +2232,13 @@ export class AgentRuntime {
         sessionHooks: false,
         // What holds for the files it works on is its to read too, in its own conversation
         instructions: (touch) => this.instructionsOnDemand(touch),
+        // A write to its own memory is not asked about, as the conversation's to its own is not
+        ...(memory
+          ? {
+              memoryFileMutation: (call: ToolCall) =>
+                this.writesAgentMemory(call, memory.dir),
+            }
+          : {}),
         headless: this.options.headless,
         approvalSessionId: root,
         priceUsage: (model, usage) =>
@@ -2258,6 +2300,7 @@ export class AgentRuntime {
         };
         signal.addEventListener('abort', abort, { once: true });
         // While it runs, a skill it loads can add its pack's tools to it, and it can start subagents of its own
+        if (memory) this.agentMemories.set(session.id, memory);
         this.childHarnesses.set(session.id, {
           harness: child,
           allows,
@@ -2328,6 +2371,7 @@ export class AgentRuntime {
           await this.jobs.stopOwned(backgroundJob?.id ?? session.id);
           this.childJobOwners.delete(session.id);
           this.childHarnesses.delete(session.id);
+          this.agentMemories.delete(session.id);
           this.runningSubagents.delete(session.id);
           this.skillScopes.drop(session.id);
         }
@@ -3192,6 +3236,12 @@ export class AgentRuntime {
         (name) =>
           !this.skills.some((skill) => skill.name === name.toLowerCase()),
       );
+      // Its own memory, or why this session does not keep it
+      const place = this.agentMemoryPlace(file, agent.spec.name);
+      const notApplied = [
+        ...(file?.notApplied ?? []),
+        ...(place?.held ? [`memory ${place.scope}: ${place.held}`] : []),
+      ];
       byName.set(agent.spec.name, {
         name: agent.spec.name,
         description: agent.spec.description,
@@ -3220,17 +3270,19 @@ export class AgentRuntime {
           : {}),
         ...(file?.background ? { background: true } : {}),
         ...(file?.omitInstructions ? { omitInstructions: true } : {}),
-        ...(file?.memory || file?.isolation || file?.color
+        ...(place && !place.held
+          ? { memory: { scope: place.scope, dir: place.dir } }
+          : {}),
+        ...(file?.isolation || file?.color
           ? {
               unsupported: [
-                ...(file.memory ? [`memory ${file.memory}`] : []),
                 ...(file.isolation ? [`isolation ${file.isolation}`] : []),
                 ...(file.color ? [`color ${file.color}`] : []),
               ],
             }
           : {}),
         ...(file?.ignored?.length ? { ignored: file.ignored } : {}),
-        ...(file?.notApplied?.length ? { notApplied: file.notApplied } : {}),
+        ...(notApplied.length ? { notApplied } : {}),
       });
     }
     return { agents: [...byName.values()], problems };
@@ -3533,14 +3585,75 @@ export class AgentRuntime {
       return false;
     }
   }
-  /** Whether a path is the index of that memory and this conversation's prompt has all of it as it is on disk. */
-  private memoryIndexInPrompt(path: string): boolean {
-    const index = this.instructions?.files.autoMemory;
+  /**
+   * Whether a path is the index of the caller's memory and its prompt has all of it as it is on
+   * disk: the conversation's own for the conversation, a subagent's own for that subagent.
+   */
+  private memoryIndexInPrompt(path: string, sessionId: string): boolean {
+    const index =
+      sessionId === this.session.id
+        ? this.instructions?.files.autoMemory
+        : this.agentMemories.get(sessionId)?.index;
     return (
       index?.whole === true &&
       this.sandbox.isMemoryIndex(path) &&
       canonicalOrSame(index.path) === canonicalOrSame(path)
     );
+  }
+  /** The memories of the subagents that are running, each by its own conversation. */
+  private agentMemories = new Map<string, AgentMemory>();
+  /**
+   * The memory a subagent's definition gives it, or nothing: when it names none, when this
+   * session keeps no memory (auto_memory.ts), or when the folder in the workspace is not
+   * where its name says. The folder is made by the first write to it.
+   */
+  private agentMemoryFor(
+    file: SubagentFileInfo | undefined,
+    name: string,
+  ): AgentMemory | undefined {
+    const kept = this.agentMemoryPlace(file, name);
+    if (!kept || kept.held) return undefined;
+    this.sandbox.agentMemoryRoots.add(kept.dir);
+    const index = readAgentMemoryIndex(
+      kept.dir,
+      kept.scope,
+      this.options.workspace,
+      (path) => this.sandbox.isCredentialPath(path),
+    );
+    return { dir: kept.dir, scope: kept.scope, ...(index ? { index } : {}) };
+  }
+  /** Where that memory would be, and why it is not kept when it is not. */
+  private agentMemoryPlace(
+    file: SubagentFileInfo | undefined,
+    name: string,
+  ): { dir: string; scope: AgentMemoryScope; held?: string } | undefined {
+    const scope = file?.memory;
+    if (!scope) return undefined;
+    const dir = agentMemoryDir(scope, name, {
+      home: this.options.home,
+      workspace: this.options.workspace,
+    });
+    const held = !this.autoMemory
+      ? 'this session keeps no memory'
+      : scope !== 'user' && !agentMemoryInPlace(dir, this.options.workspace)
+        ? 'its folder is a link'
+        : undefined;
+    return { dir, scope, ...(held ? { held } : {}) };
+  }
+  /**
+   * Whether a call only writes a memory of the subagent whose folder this is: `write_file` or
+   * `edit_file` of a markdown file in it. A patch, a delete, a move and a file anywhere else
+   * go the way of any other file.
+   */
+  private writesAgentMemory(call: ToolCall, dir: string): boolean {
+    if (call.name !== 'write_file' && call.name !== 'edit_file') return false;
+    const path = String(call.args.file_path || call.args.path || '');
+    if (!path.trim()) return false;
+    try {
+      return this.sandbox.isAgentMemory(dir, this.sandbox.resolvePath(path));
+    } catch {
+      return false;
+    }
   }
   /** The `instructionExcludes` setting as a test of a path, built once for the patterns it has. */
   private excluder?: { patterns: string; test: (path: string) => boolean };

@@ -2,11 +2,13 @@ import { existsSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { platform } from 'node:os';
+import { agentMemorySection, type AgentMemoryScope } from './agent_memory.js';
 import {
   AUTO_MEMORY_FOLDER,
   AUTO_MEMORY_INDEX,
   INDEX_BYTES,
   INDEX_LINES,
+  type MemoryIndex,
 } from './auto_memory.js';
 import { currentBranch } from './git_info.js';
 import {
@@ -181,6 +183,19 @@ export function autoMemorySection(
     (shared
       ? '\nThe person keeps one such folder for all their work, not one for each project: say in a memory which project it is about.'
       : '')
+  );
+}
+/** What a subagent's prompt says of the memory its definition gives it (agent_memory.ts). */
+export function agentMemoryPrompt(
+  dir: string,
+  scope: AgentMemoryScope,
+  index: MemoryIndex | undefined,
+): string {
+  return agentMemorySection(
+    dir,
+    scope,
+    index,
+    readPrompt('session', 'agent-memory.md'),
   );
 }
 /**

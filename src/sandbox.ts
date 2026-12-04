@@ -172,51 +172,85 @@ export class Sandbox {
    */
   memoryRoot?: string;
   /**
-   * Whether a resolved path is the folder of the model's own memory or in it. A path that cannot
-   * be resolved is in no folder: no tool call fails for it.
+   * The memory folders of subagents whose definition gives them one (agent_memory.ts), added
+   * by the runtime as it starts them. A file in one is written as a memory is; whether a
+   * write there is asked about is for the harness of the subagent it belongs to.
    */
-  isMemoryFolder(path: string): boolean {
-    if (this.memoryRoot === undefined) return false;
+  readonly agentMemoryRoots = new Set<string>();
+  /**
+   * Whether a resolved path is a folder, itself as written, or in it. A folder or a path that
+   * cannot be resolved (a link to a volume that is not there, a name under a file) holds
+   * nothing: no tool call fails for it.
+   */
+  private inFolder(root: string, path: string): boolean {
     try {
-      return within(
-        resolvedTarget(resolve(this.memoryRoot)),
-        resolvedTarget(path),
-      );
+      return within(resolvedTarget(resolve(root)), resolvedTarget(path));
     } catch {
       return false;
     }
   }
+  /** Whether a resolved path is a memory folder, the model's own or a subagent's, or in one. */
+  isMemoryFolder(path: string): boolean {
+    if (this.memoryRoot !== undefined && this.inFolder(this.memoryRoot, path))
+      return true;
+    for (const root of this.agentMemoryRoots)
+      if (this.inFolder(root, path)) return true;
+    return false;
+  }
   /**
-   * Whether a resolved path is a memory the model writes as its own: a markdown file in that
-   * folder. A link there that leads elsewhere is not in the folder, and is written like any
-   * other file. On Windows a name with a colon is a stream of another file (`run.ps1:x.md`),
-   * not a markdown file.
+   * Whether a resolved path names a markdown file. On Windows a name with a colon is a stream
+   * of another file (`run.ps1:x.md`), not a markdown file.
    */
-  isOwnMemory(path: string): boolean {
+  private markdownName(path: string): boolean {
     return (
       /\.md$/i.test(path) &&
-      !(process.platform === 'win32' && win32.basename(path).includes(':')) &&
-      this.isMemoryFolder(path)
+      !(process.platform === 'win32' && win32.basename(path).includes(':'))
     );
   }
   /**
-   * Whether a resolved path is the index of that memory: `MEMORY.md` at the top of the folder,
-   * by the case of its letters where the system's files have one.
+   * Whether a resolved path is a memory as the file tools write one: a markdown file in a
+   * memory folder. A link there that leads elsewhere is not in the folder, and is written like
+   * any other file.
+   */
+  isMemoryFile(path: string): boolean {
+    return this.markdownName(path) && this.isMemoryFolder(path);
+  }
+  /** Whether a resolved path is a memory the model writes as its own: one in its own folder. */
+  isOwnMemory(path: string): boolean {
+    return (
+      this.markdownName(path) &&
+      this.memoryRoot !== undefined &&
+      this.inFolder(this.memoryRoot, path)
+    );
+  }
+  /** Whether a resolved path is a markdown file in this memory folder of a subagent. */
+  isAgentMemory(root: string, path: string): boolean {
+    return (
+      this.markdownName(path) &&
+      this.agentMemoryRoots.has(root) &&
+      this.inFolder(root, path)
+    );
+  }
+  /**
+   * Whether a resolved path is the index of a memory: `MEMORY.md` at the top of its folder, by
+   * the case of its letters where the system's files have one.
    */
   isMemoryIndex(path: string): boolean {
-    if (this.memoryRoot === undefined) return false;
-    let rel: string;
-    try {
-      rel = relative(
-        resolvedTarget(resolve(this.memoryRoot)),
-        resolvedTarget(path),
-      );
-    } catch {
-      return false;
-    }
-    return process.platform === 'win32' || process.platform === 'darwin'
-      ? rel.toLowerCase() === 'memory.md'
-      : rel === 'MEMORY.md';
+    const roots = [
+      ...(this.memoryRoot === undefined ? [] : [this.memoryRoot]),
+      ...this.agentMemoryRoots,
+    ];
+    const caseless =
+      process.platform === 'win32' || process.platform === 'darwin';
+    return roots.some((root) => {
+      let rel: string;
+      try {
+        rel = relative(resolvedTarget(resolve(root)), resolvedTarget(path));
+      } catch {
+        return false;
+      }
+      return caseless ? rel.toLowerCase() === 'memory.md' : rel === 'MEMORY.md';
+    });
   }
   /**
    * Set by a runtime whose file tools keep to the workspace (the desktop's): the other

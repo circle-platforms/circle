@@ -55,7 +55,7 @@ export interface ToolHooks {
    * Whether a path is the index of the model's own memory as this session's prompt has it,
    * whole: the model may then change it without reading it with read_file first.
    */
-  memoryIndexRead?: (path: string) => boolean;
+  memoryIndexRead?: (path: string, sessionId: string) => boolean;
   captures?: <T>(
     paths: string[],
     signal: AbortSignal,
@@ -154,12 +154,12 @@ export function buildTools(sandbox: Sandbox, hooks: ToolHooks = {}): Tool[] {
     ? new FileMutationTools(sandbox, hooks.fileMutations)
     : undefined;
   const captures = hooks.captures;
-  // Circle's own plan file and the model's own memory are working notes, not the person's
-  // files: /rewind leaves them.
+  // Circle's own plan file and a memory, the model's own or a subagent's, are working notes,
+  // not the person's files: /rewind leaves them.
   const worthRecording = (path: string): boolean =>
     captures !== undefined &&
     !sandbox.isPlanFile(path) &&
-    !sandbox.isOwnMemory(path);
+    !sandbox.isMemoryFile(path);
   const tools: Tool[] = hooks.knowledge
     ? knowledgeTools(hooks.knowledge, hooks.knowledgeShare)
     : [];
@@ -178,7 +178,7 @@ export function buildTools(sandbox: Sandbox, hooks: ToolHooks = {}): Tool[] {
           (path) =>
             sandbox.isPlanFile(path) ||
             // A memory is written whole or edited: a patch to one is refused
-            (tool !== 'apply_patch' && sandbox.isOwnMemory(path)),
+            (tool !== 'apply_patch' && sandbox.isMemoryFile(path)),
         )
       );
     } catch {
@@ -194,7 +194,8 @@ export function buildTools(sandbox: Sandbox, hooks: ToolHooks = {}): Tool[] {
     } catch {
       return;
     }
-    const memory = paths.find((path) => sandbox.isOwnMemory(path));
+    // The model's own memory or a subagent's
+    const memory = paths.find((path) => sandbox.isMemoryFile(path));
     if (memory)
       throw new Error(
         `apply_patch does not write memories: write ${memory} with write_file or edit_file`,
@@ -369,8 +370,9 @@ export function buildTools(sandbox: Sandbox, hooks: ToolHooks = {}): Tool[] {
       const path = sandbox.resolvePath(string(args, 'file_path', 'path'));
       sandbox.checkMutablePath(path);
       const seen = sessionRead(context);
-      // A memory of the model's own: no credential goes into it, and it says when it was written
-      const memory = sandbox.isOwnMemory(path);
+      // A memory, the model's own or a subagent's: no credential goes into it, and it says
+      // when it was written
+      const memory = sandbox.isMemoryFile(path);
       const content = memory
         ? memoryFileText(string(args, 'content'))
         : string(args, 'content');
@@ -405,7 +407,10 @@ export function buildTools(sandbox: Sandbox, hooks: ToolHooks = {}): Tool[] {
       const path = sandbox.resolvePath(string(args, 'file_path', 'path'));
       sandbox.checkMutablePath(path);
       // The index of the model's memory is in its prompt: it has read what it changes
-      if (!sessionRead(context).has(path) && !hooks.memoryIndexRead?.(path))
+      if (
+        !sessionRead(context).has(path) &&
+        !hooks.memoryIndexRead?.(path, context.sessionId)
+      )
         throw new Error('read_file must be called before editing this file');
       const content = readFileSync(path, 'utf8');
       const old = string(args, 'old_string', 'oldString');
@@ -421,7 +426,7 @@ export function buildTools(sandbox: Sandbox, hooks: ToolHooks = {}): Tool[] {
         args.replace_all || args.replaceAll
           ? content.replaceAll(old, replacement)
           : content.replace(old, replacement);
-      const memory = sandbox.isOwnMemory(path);
+      const memory = sandbox.isMemoryFile(path);
       const edited = memory ? memoryFileText(replaced) : replaced;
       if (worthRecording(path))
         await captures!([path], context.signal, () => {

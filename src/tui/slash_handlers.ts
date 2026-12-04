@@ -1393,6 +1393,9 @@ function agents(host: CommandHost, args: string): void {
           : '',
         one.background ? '  background: always' : '',
         one.omitInstructions ? '  instruction files: left out' : '',
+        one.memory
+          ? `  memory: ${one.memory.scope} · ${shortPath(one.memory.dir)}`
+          : '',
         ...(one.unsupported ?? []).map(
           (item) => `  ${item} · not supported yet`,
         ),

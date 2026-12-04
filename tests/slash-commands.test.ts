@@ -2934,13 +2934,15 @@ test('/agents shows the keys a definition sets, and the ones Circle does not app
   await app.submit('/agents');
   const listed = app.state.notices.join('\n');
   assert.match(listed, /plan\s+Read-only research before a plan/);
+  assert.match(listed, /Not supported yet:\n {2}keeper: color blue/);
+  // This session keeps no memory, so a subagent's own is not kept either, and that is said
   assert.match(
     listed,
-    /Not supported yet:\n {2}keeper: memory user, color blue/,
+    /Not applied:\n(?: {2}.*\n)*? {2}keeper: memory user: this session keeps no memory/,
   );
   assert.match(
     listed,
-    /Not applied:\n {2}editor: permissionMode acceptEdits: a project's definition cannot loosen approvals/,
+    /Not applied:\n(?: {2}.*\n)*? {2}editor: permissionMode acceptEdits: a project's definition cannot loosen approvals/,
   );
   await app.submit('/agents editor');
   assert.match(
@@ -2956,7 +2958,7 @@ test('/agents shows the keys a definition sets, and the ones Circle does not app
     'skills: nowhere · not installed: nowhere',
     'hooks: SubagentStop',
     'background: always',
-    'memory user · not supported yet',
+    'not applied: memory user: this session keeps no memory',
     'color blue · not supported yet',
   ])
     assert.ok(one.includes(line), `${line}\n${one}`);

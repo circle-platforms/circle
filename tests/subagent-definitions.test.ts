@@ -728,7 +728,7 @@ test('a run without instruction files gives a subagent none, and a definition sa
   );
 });
 
-test('memory, isolation and color are read and offered, and /agents says they are not supported yet', async (t) => {
+test('isolation and color are read and offered, and /agents says they are not supported yet; memory is read too, and is not kept where the session keeps none', async (t) => {
   const paths = folders(t);
   agent(
     join(paths.home, 'agents'),
@@ -742,11 +742,16 @@ test('memory, isolation and color are read and offered, and /agents says they ar
   const runtime = runtimeFor(t, paths, model);
   await runtime.harness.run('go');
   assert.equal(resultIn(runtime, runtime.session.id, 'k'), 'kept');
-  assert.deepEqual(
-    runtime.inspectSubagents().agents.find((item) => item.name === 'keeper')
-      ?.unsupported,
-    ['memory project', 'isolation worktree', 'color red'],
-  );
+  const keeper = runtime
+    .inspectSubagents()
+    .agents.find((item) => item.name === 'keeper');
+  assert.deepEqual(keeper?.unsupported, ['isolation worktree', 'color red']);
+  // A runtime with nobody at it keeps no memory, and its subagents none of their own
+  // (tests/agent-memory.test.ts has the session that keeps one)
+  assert.equal(keeper?.memory, undefined);
+  assert.deepEqual(keeper?.notApplied, [
+    'memory project: this session keeps no memory',
+  ]);
   // The file is read where Circle reads definitions
   assert.equal(
     discoverSubagents(paths.workspace, paths.home, paths.userHome).agents[0]
