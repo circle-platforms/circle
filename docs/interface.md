@@ -162,7 +162,7 @@ Circle folds what is long or rarely needed, and always says how to open it:
 - Long tool output ends with `… +N lines · ctrl+o`, and a very long line with `… +N chars · ctrl+o`.
 - A folded thought ends with `ctrl+t`.
 - A file read shows `Read 31 lines · ctrl+o`.
-- A running subagent shows its last calls under its row, and `… +N earlier · ctrl+o` for the others.
+- A running subagent shows its last calls under its row, and `… +N earlier · ctrl+o` for the others. Open its record to see a summary beside each completed call. For example, a multi-line JSON result can show `status: rejected`. Plain text shows its first nonempty line.
 
 Elsewhere, keys are named only where you entered something with keys of its own: under a list's title, on the line where a list asks for text or a yes or no, and on the search line. The footer's `? for shortcuts` lists the keys; [Keyboard and mouse](keybindings.md) has them all.
 
