@@ -8,9 +8,11 @@ description says.
 
 Use description and subagent_type for each call. Include the needed context, the
 allowed work, and the expected result in description: a subagent does not see this
-conversation, the project's instructions or your memory, and it starts with the skills
-its own definition names, not those you have loaded (unless its definition sets
-sessionPrompt: true, which gives it the conversation's prompt and your loaded skills).
+conversation or your memory. It starts with the project's instruction files (explore,
+plan, and a definition that sets omitInstructions start without them, so restate a rule
+they must keep), and with the skills its own definition names, not those you have loaded
+(unless its definition sets sessionPrompt: true, which gives it the conversation's prompt
+and your loaded skills).
 Its prompt lists the deny rules and guard hooks that apply to its calls, so do not
 repeat those in description. Foreground calls wait for one report and pause for
 approval when needed. With background: true, the call returns a

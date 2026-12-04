@@ -108,6 +108,8 @@ export function isTaskWorkspace(path: string, root = tasksRoot()): boolean {
     !target.slice(base.length + 1).includes(sep)
   );
 }
+/** The name the model reaches its own memory folder by (auto_memory.ts), as it reaches a plan by `session_plans`. */
+export const AUTO_MEMORY_FOLDER = 'auto_memory';
 export function projectDataDir(workspace: string, home = circleHome()): string {
   const target = normalizeWorkspace(workspace);
   const digest = createHash('sha256').update(target).digest('hex').slice(0, 12);

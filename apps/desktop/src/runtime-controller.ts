@@ -2672,6 +2672,9 @@ export class RuntimeController {
             }
           : {}),
         localContext: !!task || isFolderTrusted(settings, workspace),
+        // A conversation in the window has a person at it and keeps a memory of the model's
+        // own; a task runs unattended and keeps none
+        autoMemory: !task,
         settings,
         model:
           this.options.model ??
@@ -4382,6 +4385,36 @@ export class RuntimeController {
       this.notices.set(id, rows);
     }
     if (
+      event.kind === 'info' &&
+      !event.tags?.subagent &&
+      typeof event.payload.instructions_notice === 'string'
+    ) {
+      // Instruction files cut short or large together: said once for a conversation by the runtime, in the window's language
+      const rows = this.notices.get(id) ?? [];
+      rows.push({
+        id: `instructions-${randomUUID()}`,
+        after: runtime.store.get(id)?.head ?? null,
+        text: event.payload.instructions_notice,
+        at: event.ts,
+      });
+      this.notices.set(id, rows);
+    }
+    if (
+      event.kind === 'info' &&
+      !event.tags?.subagent &&
+      typeof event.payload.memory_notice === 'string'
+    ) {
+      // What a turn saved to the model's own memory or read from it: one line, in the window's language
+      const rows = this.notices.get(id) ?? [];
+      rows.push({
+        id: `memory-${randomUUID()}`,
+        after: runtime.store.get(id)?.head ?? null,
+        text: event.payload.memory_notice,
+        at: event.ts,
+      });
+      this.notices.set(id, rows);
+    }
+    if (
       event.kind === 'run_error' &&
       event.payload.interrupted &&
       !event.payload.compaction_operation_id
@@ -6077,6 +6110,8 @@ export class RuntimeController {
           await this.carryExtensions(owner, previous);
           if (owner.isClosing || this.closing)
             throw Error('session is closing');
+          // Opened again from another conversation: its instruction files are read as they are now
+          if (previous !== id) owner.reopened();
           this.selectRuntime(owner);
           if (previous !== id) await this.dropUnused(previous);
           this.maybeContinueInterruptedTurn(owner);
@@ -6849,6 +6884,7 @@ export class RuntimeController {
         )
           throw Error('trust the workspace first');
         await runtime.reloadIntegrations();
+        runtime.reloadInstructions();
         if (!this.options.model && isReady(runtime.options.settings)) {
           if (runtime.pausedTurn && runtime.usesGatewayModel)
             runtime.refreshConnection(runtime.options.settings);

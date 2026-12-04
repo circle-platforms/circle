@@ -197,6 +197,49 @@ async function subagents(t: Parameters<typeof scratch>[0], tasks: string[]) {
   };
 }
 
+test('a subagent record shows a JSON result in the space for its tool summary', () => {
+  const call = { id: 'probe', name: 'mcp__fixture__check', args: {} };
+  const cases = [
+    [
+      JSON.stringify({ note: 'fixture', status: 'accepted' }, null, 2),
+      'status: accepted',
+    ],
+    [JSON.stringify({ status: 'rejected' }, null, 2), 'status: rejected'],
+    [JSON.stringify({ result: { count: 2 } }, null, 2), 'result: {"count":2}'],
+    [JSON.stringify([{ count: 2 }], null, 2), '[{"count":2}]'],
+    ['\n  ordinary first line\nsecond line', 'ordinary first line'],
+    ['', 'returned'],
+  ] as const;
+  for (const [content, summary] of cases) {
+    const result: Message = {
+      id: 'result',
+      role: 'tool',
+      tool_call_id: call.id,
+      content,
+    };
+    const view = agent(1, {
+      state: 'done',
+      messages: [
+        { id: 'call', role: 'assistant', content: '', tool_calls: [call] },
+        result,
+      ],
+    });
+    const rows = detailRows(view, { width: 80, expanded: true }).map(stripAnsi);
+    assert.equal(
+      rows.find((row) => row.includes(call.name))?.trim(),
+      `● ${call.name}() ${summary}`,
+    );
+    if (summary === 'status: rejected') {
+      const narrow = detailRows(view, { width: 37, expanded: true })
+        .map(stripAnsi)
+        .find((row) => row.includes(call.name))!;
+      assert.equal(narrow.length, 37);
+      assert.ok(narrow.trimEnd().endsWith('…'));
+    }
+    assert.equal(result.content, content);
+  }
+});
+
 test('the strip lists only subagents that run: a selected one that ended leaves no row behind', () => {
   const done = agent(1, { state: 'done', updated: Date.now() });
   const live = agent(2);

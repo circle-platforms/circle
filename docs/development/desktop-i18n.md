@@ -5,7 +5,7 @@ nav_order: 7
 
 # Desktop interface language
 
-The desktop application shows its interface in English or Simplified Chinese. The terminal stays English whatever `LANG`, `LC_ALL` or `LANGUAGE` says. The desktop runs Circle's core as its runtime and starts it with `CIRCLE_DESKTOP_RUNTIME_HOME`, and in Chinese with `LANG` and `LANGUAGE` in Chinese. Only there do the few messages the window shows as the core wrote them follow that language: the database-busy and missing-API-key errors (`desktopText` in `src/locale.ts`). Everything else the window says is its own `t('…')`.
+The desktop application shows its interface in English or Simplified Chinese. The terminal stays English whatever `LANG`, `LC_ALL` or `LANGUAGE` says. The desktop runs Circle's core as its runtime and starts it with `CIRCLE_DESKTOP_RUNTIME_HOME`, and in Chinese with `LANG` and `LANGUAGE` in Chinese. Only there do the few messages the window shows as the core wrote them follow that language: the database-busy and missing-API-key errors (`desktopText` in `src/locale.ts`), the notice of instruction files cut short or large together, and the question about instruction files from outside the project (`desktopChinese`). Everything else the window says is its own `t('…')`.
 
 The first start follows the system language: any Chinese system language gives Chinese, everything else English. Settings → appearance → language changes it (follow system, English, 简体中文). The choice is kept in the window's local storage. Menus, system dialogs and notifications follow the window: the renderer tells the main process its language.
 

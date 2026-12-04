@@ -1345,6 +1345,8 @@ export class DesktopKnowledge {
       }
       if (p.op === 'refresh-memory') {
         await runtime.refreshSessionMemory();
+        // As the terminal's /memory refresh: the instruction and memory files too
+        runtime.reloadInstructions();
         return { saved: true };
       }
       if (p.op === 'disconnect') {

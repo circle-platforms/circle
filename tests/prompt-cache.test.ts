@@ -630,3 +630,107 @@ test('an OpenAI-format endpoint that refuses breakpoints gets the plain request 
   assert.equal(messages[1]!.content, 'read the file');
   assert.deepEqual(Object.keys(instance.downgrades), ['cache_control']);
 });
+
+test('the instruction files a tool call brings are sent after its result in each format, and leave what was sent before as it was', async (t) => {
+  const bodies: Record<string, Body[]> = {
+    anthropic: [],
+    openai: [],
+    responses: [],
+  };
+  const base = await gateway(t, (request, response, body) => {
+    if (request.url === '/v1/responses') {
+      bodies.responses!.push(body);
+      response.writeHead(200, { 'Content-Type': 'text/event-stream' });
+      for (const event of [
+        {
+          type: 'response.output_text.delta',
+          output_index: 0,
+          item_id: 'msg_1',
+          delta: 'done',
+        },
+        {
+          type: 'response.completed',
+          response: {
+            id: 'resp_1',
+            model: 'gateway',
+            status: 'completed',
+            usage: { input_tokens: 10, output_tokens: 4 },
+          },
+        },
+      ])
+        response.write(
+          `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`,
+        );
+      response.end();
+    } else if (request.url === '/v1/chat/completions') {
+      bodies.openai!.push(body);
+      chat(response, { text: 'done' });
+    } else {
+      bodies.anthropic!.push(body);
+      anthropic(response, { text: 'done' });
+    }
+  });
+  const note: Message = {
+    id: 'n1',
+    role: 'user',
+    internal: 'instructions',
+    content:
+      '<system-reminder data-source="circle-instructions">\nNESTED RULES\n</system-reminder>',
+    instructions: [],
+  };
+  const later: Message[] = [
+    { id: 'a2', role: 'assistant', content: 'read it' },
+    { id: 'u2', role: 'user', content: 'and now?' },
+  ];
+  for (const protocol of ['anthropic', 'openai', 'responses'] as const) {
+    const instance = model(t, base, { protocol });
+    // The step before the files came, the step they came with, and a turn after it
+    for (const messages of [turn, [...turn, note], [...turn, note, ...later]])
+      await instance.complete(request(structuredClone(messages)));
+    const [before, withNote, after] = bodies[protocol]!.map(unmarked).map(
+      (body) =>
+        (protocol === 'responses' ? body.input : body.messages) as unknown[],
+    ) as [unknown[], unknown[], unknown[]];
+    const text = JSON.stringify(withNote);
+    assert.match(text, /NESTED RULES/, protocol);
+    // Everything up to the result is what the endpoint was sent before the files came
+    const kept = before.length - 1;
+    assert.equal(
+      JSON.stringify(withNote.slice(0, kept)),
+      JSON.stringify(before.slice(0, kept)),
+      protocol,
+    );
+    // And the step that brought them is a start of every request after it
+    assert.equal(
+      JSON.stringify(after.slice(0, withNote.length)),
+      text,
+      protocol,
+    );
+    // They are not words of the person: no turn of the user's holds them as its text
+    const users = withNote.filter(
+      (item) =>
+        (item as Body).role === 'user' &&
+        JSON.stringify(item).includes('NESTED RULES'),
+    ) as Body[];
+    if (protocol === 'anthropic') {
+      // In the result's own block, after the result
+      assert.equal(users.length, 1);
+      const blocks = users[0]!.content as Body[];
+      assert.deepEqual(
+        blocks.map((block) => block.type),
+        ['tool_result'],
+      );
+      assert.match(
+        JSON.stringify(blocks[0]!.content),
+        /the contents.*NESTED RULES/,
+      );
+      // The breakpoint is on that block, where it was before the files came: what the
+      // endpoint wrote to its cache for the step is what the next step reads
+      for (const body of bodies.anthropic!.slice(0, 2))
+        assert.deepEqual(Object.keys(breakpoints(body)), [
+          'system.0',
+          'messages.2.content.0',
+        ]);
+    } else assert.equal(users.length, 0, protocol);
+  }
+});

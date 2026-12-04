@@ -37,9 +37,11 @@ the file and the line. Change nothing.
 | `skills` | no | skills loaded into its conversation in full before its task, as if it had loaded them with `skill`, up to 32 names. One that is not installed is left out, and `/agents <name>` names it |
 | `mcpServers` | no | MCP servers it gets the tools of, by the names they are configured under, beside what `tools` lists. See [MCP servers](#mcp-servers) |
 | `hooks` | no | [hooks](hooks.md) that run only for this subagent, while it runs. See [Its own hooks](#its-own-hooks) |
-| `sessionPrompt` | no | `true` opts into appending the conversation's full system prompt and inheriting caller-loaded skills; by default (or `false`) named role subagents stay isolated to their role prompt, workspace/variables context, and own `skills` |
+| `sessionPrompt` | no | `true` opts into appending the conversation's full system prompt and inheriting caller-loaded skills; by default (or `false`) named role subagents stay isolated to their role prompt, the conversation's instruction files, workspace/variables context, and own `skills` |
+| `omitInstructions` | no | `true`: it starts without the conversation's instruction files. Those of a folder below the workspace still come when it works there. See [What it starts with](#what-it-starts-with) |
+| `memory` | no | a memory of its own, kept between the times it is started: `user`, `project` or `local`. See [Its own memory](#its-own-memory) |
 | `background` | no | `true`: it runs as a [background job](background-jobs.md#background-subagents) whenever the conversation starts it, also when the call does not ask for one |
-| `memory`, `isolation`, `color` | no | read, and not applied yet: `/agents` lists them under `Not supported yet:`. See [Known issues](known-issues.md#subagents-and-tools) |
+| `isolation`, `color` | no | read, and not applied yet: `/agents` lists them under `Not supported yet:`. See [Known issues](known-issues.md#subagents-and-tools) |
 
 A key with a value it does not take — a mode, a scope or a colour that is not one of its list, `maxTurns: 0`, `background: maybe` — means the file is not offered, and `/agents` says why. A key Circle does not know is ignored.
 
@@ -148,7 +150,7 @@ Not offered:
   ghost names tools that do not exist: no_such_tool · not offered
 
 Not supported yet:
-  keeper: memory user, color blue
+  keeper: color blue
 
 Not applied:
   editor: permissionMode acceptEdits: a project's definition cannot loosen approvals
@@ -158,12 +160,36 @@ Not applied:
 
 The desktop application's `/agents` opens the subagents panel, which lists the agents of this conversation; the definitions above are the terminal's list.
 
+## What it starts with
+
+A subagent's prompt is its own: the body of its file, or the built-in's words. With it come Circle's paths and environment, the run's variables, and the instruction files the conversation goes by: your own, the project's from the folders above the workspace down to it with its rules that hold everywhere, `CLAUDE.local.md` and the workspace's `MEMORY.md`, in the order your conversation has them. They are the copy the conversation took, so a subagent started later in the conversation has the same files as the first, whatever changed on disk since; `/memory refresh` reads them anew for both.
+
+`explore` and `plan` start without them, to keep research quick and cheap, and so does a definition with `omitInstructions: true`, unless it also sets `sessionPrompt: true`, whose copy of the conversation's prompt has them (`/agents` says so). Your conversation still has every file when it reads their answer: a rule one of them must keep belongs in the task you give it. A run with `--no-context-files` gives no subagent any.
+
+## Its own memory
+
+`memory` gives a subagent a folder of its own that outlives a conversation, laid out as [the model's own memory](configuration.md#the-models-own-memory) is: `MEMORY.md`, an index with a line for each memory, and a markdown file for each memory.
+
+| `memory` | Folder | For |
+|---|---|---|
+| `user` | `agent-memory/<name>/` in the data folder | what it learns, in every project |
+| `project` | `.circle/agent-memory/<name>/` in the workspace | what it learns of the project, to share with the repository |
+| `local` | `.circle/agent-memory-local/<name>/` in the workspace | what it learns of the project, for this machine: Circle keeps it out of nothing, so put the folder in your `.gitignore` |
+
+A pack's subagent, `<pack>:<name>`, has a folder named `<pack>+<name>`, since Windows allows no colon in one.
+
+When it starts, its prompt names the folder and has the start of the index, its first 200 lines or 25,000 bytes, with how memories are kept. It is given `read_file`, `write_file` and `edit_file` beside its own tools; `disallowedTools` still takes one away, and they work outside the folder as they always do. Its own writes of a markdown file in the folder are not asked about, and `/rewind` does not record them, as for the model's own memory: a text with a credential in it is refused, a patch that touches a memory is refused, and anything else asks. To anyone else, another subagent or your conversation, the folder is a folder like any other: their writes ask and are recorded, and in the desktop their reads go by its rules for `.circle`. While it works read-only it is told to save nothing.
+
+It has a memory only where your session keeps [the model's own](configuration.md#the-models-own-memory): by default not in print, line or RPC mode, a desktop task or a bot's session, and not when it is turned off. A project's definition may ask for `project` or `local`, not `user`: a repository does not write your data folder without a question. A folder in the workspace that is a link, or under one, is not used, since a repository could carry it, and one that becomes a link while the subagent works stops being its memory. `/agents <name>` says where it is kept, and `/agents` lists under `Not applied:` a memory the session does not keep, with why.
+
 ## What holds for every subagent
 
 - `task` runs it to the end and returns its report.
 - It never gets `question`, `plan_enter`, `plan_exit` or `compact_conversation`, whatever its `tools` say: those ask you, or act on the conversation itself. It gets `task` while the depth limit allows.
 - Approvals apply as they do to the main agent, in the mode [Permission modes](#permission-modes) gives it: a write or a command asks you, `auto` runs it, read-only refuses it. See [Security](security.md).
 - Its context is its own. It sees the description `task` gives it, not your conversation, and its work stays in its own record until it answers. See [How Circle works](how-circle-works.md#subagents).
+- It has none of [the model's own memory](configuration.md#the-models-own-memory): the index is not in its prompt, also when `sessionPrompt` gives it the conversation's, and a write of its own to that folder asks. A definition can give it [a memory of its own](#its-own-memory).
+- When it works on a file, it is given the instruction files of the folders below the workspace that the file is in and the rules whose `paths` name it, as your conversation is, in its own record, `explore` and `plan` too. See [Files read while Circle works](configuration.md#files-read-while-circle-works).
 - When `task` starts a subagent while a [skill](skills.md#tools-a-skill-pre-approves-or-withholds) is withholding tools with `disallowed-tools`, the subagent is not offered them either, for as long as it runs. The skill's `allowed-tools` are not given to it: its calls ask as they do.
 - Named role subagents receive only the skills listed in their own `skills` key unless `sessionPrompt: true` opts into inheriting caller-loaded skills; workflow agents receive only their definition's `skills`.
 - Its system prompt ends with a `<subagent_context>` note when something applies to its calls: the session's plan file, a read-only or `dontAsk` mode, the [approval rules](security.md) that deny its tools (for one that can type into your terminal tabs, the `execute` rules that judge those lines too), and the `PreToolUse` and `PermissionRequest` hooks that guard calls, by their matchers alone. It leaves out what a hook runs and what it says. What a `SessionStart` hook said is not passed on; a [`SubagentStart` hook](hooks.md) gives a subagent words of its own.

@@ -26,13 +26,13 @@ export const HOOK_EVENTS = [
   'Notification',
   'Elicitation',
   'ElicitationResult',
+  'InstructionsLoaded',
 ] as const;
 export type HookEvent = (typeof HOOK_EVENTS)[number];
 
 /** Events other agents define that have nothing to fire on in Circle: a hook for one loads nowhere and says so. */
 const NOT_RUN_HERE = new Set([
   'Setup',
-  'InstructionsLoaded',
   'UserPromptExpansion',
   'MessageDisplay',
   'PermissionDenied',

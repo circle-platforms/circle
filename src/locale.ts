@@ -14,11 +14,18 @@ const DESKTOP_ZH: Record<string, string> = {
     '缺少 API 密钥；请重新运行 circle --init',
 };
 
+/** This core runs as the desktop application's runtime, not in a terminal. */
+export function desktopRuntime(
+  env: Record<string, string | undefined> = process.env,
+): boolean {
+  return Boolean(env.CIRCLE_DESKTOP_RUNTIME_HOME);
+}
+
 /** The desktop's runtime with a Chinese interface. The terminal never is. */
 export function desktopChinese(
   env: Record<string, string | undefined> = process.env,
 ): boolean {
-  if (!env.CIRCLE_DESKTOP_RUNTIME_HOME) return false;
+  if (!desktopRuntime(env)) return false;
   const raw = env.LANGUAGE || env.LC_ALL || env.LANG || '';
   return /^zh\b/i.test(raw) || /(^|:)zh(_|-|\b)/i.test(raw);
 }

@@ -13,7 +13,7 @@ import {
 import { KnowledgeService, type KnowledgeAccess } from './knowledge/service.js';
 import { createHash, randomUUID } from 'node:crypto';
 import type { GitHubConnectionBackend } from './github_connection.js';
-import { basename, join, dirname } from 'node:path';
+import { basename, join, dirname, isAbsolute, resolve } from 'node:path';
 import {
   copyFileSync,
   existsSync,
@@ -79,11 +79,62 @@ import {
 } from './secrets.js';
 import { mcpAuthPath } from './mcp_auth.js';
 import {
+  agentMemoryPrompt,
+  autoMemorySection,
   buildSystemPrompt,
   ownPromptContext,
   planModePrompt,
   type ContextInstruction,
 } from './system_prompt.js';
+import {
+  instructionExcluder,
+  instructionSizeNotice,
+  readInstructions,
+  type HeldFile,
+  type InstructionSnapshot,
+  type LoadedInstruction,
+  type RuleListing,
+} from './instruction_files.js';
+import {
+  FILE_TOKENS as RESTORE_FILE_TOKENS,
+  FILES as RESTORE_FILES,
+  loadedSkills,
+  restoredMessage,
+  skillsWithin,
+  withLess,
+  workedFiles,
+  type Restored,
+  type RestoredFile,
+} from './compaction_restore.js';
+import { tokenLen } from './middleware/tool_result_prune.js';
+import {
+  agentMemoryDir,
+  agentMemoryProblem,
+  readAgentMemoryIndex,
+  type AgentMemoryScope,
+} from './agent_memory.js';
+import {
+  autoMemoryDir,
+  autoMemoryOn,
+  autoMemoryPinned,
+  folderCanBeMade,
+  memoryFolderRefusal,
+  memoryUseNotice,
+  type MemoryIndex,
+} from './auto_memory.js';
+import {
+  givenInstructions,
+  instructionsFor,
+  instructionsMessage,
+  instructionsReset,
+  type Touched,
+} from './instruction_demand.js';
+import { viewedFileWords } from './read_only_command.js';
+import { desktopChinese, desktopRuntime } from './locale.js';
+import {
+  externalImportsChoice,
+  recordExternalImports,
+} from './project_choices.js';
 import {
   PLAN_CHOICE_NOTES,
   PLAN_CHOICES,
@@ -118,7 +169,12 @@ import {
   type ToolGrant,
 } from './skill_tools.js';
 import { fromJsonl, toSessionBundle } from './session_export.js';
-import { projectDataDir, circleHome, normalizeWorkspace } from './paths.js';
+import {
+  projectDataDir,
+  circleHome,
+  expandUser,
+  normalizeWorkspace,
+} from './paths.js';
 import { repositoryWorktrees } from './worktrees.js';
 import { KnowledgeConnection } from './knowledge/connection.js';
 import {
@@ -163,6 +219,7 @@ import {
   loadCredentials,
   migrateMcpSettings,
   withConnectionLock,
+  projectTurnsMemoryOff,
   saveSettingsChange,
   settingsForRun,
   VARIABLE_NAME,
@@ -247,6 +304,7 @@ import { migrateHookFiles } from './hook_migration.js';
 import {
   combineOutcomes,
   HookRunner,
+  hookToolPaths,
   loadHooks,
   type ConfiguredHook,
   type HookDefinition,
@@ -323,6 +381,19 @@ export interface RuntimeOptions {
   /** How long an approval card waits, and a finished turn idles, before Notification hooks hear of it (ms). */
   notificationDelays?: { permission?: number; idle?: number };
   localContext?: boolean;
+  /**
+   * What the place this session runs in says of keeping a memory of the model's own
+   * (auto_memory.ts): true where a person is at it, in a terminal or a window. The person's
+   * setting and `CIRCLE_DISABLE_AUTO_MEMORY` decide over it. Unset, as in a run nobody
+   * attends, the session keeps none.
+   */
+  autoMemory?: boolean;
+  /**
+   * The outermost folder whose instruction files are read. Without it the folders above the
+   * workspace are read to the top of the disk; an embedder that keeps its sessions to a part of
+   * the disk, and a test, name where that part ends.
+   */
+  instructionCeiling?: string;
   /**
    * Set by the bot host (circle remote-bot), which runs the bots of several members as one user of the operating
    * system: every process this runtime starts (commands, scripts, hooks, language servers, MCP programs) goes through
@@ -478,6 +549,32 @@ const BUILTIN_SUBAGENT_DESCRIPTIONS: Readonly<Record<string, string>> = {
 };
 /** Built-ins that only read: they get the read-only tools and run in read-only mode. */
 const READ_ONLY_BUILTINS = new Set(['explore', 'plan']);
+/** The tools a subagent with a memory of its own is given with it. */
+const MEMORY_TOOLS = new Set(['read_file', 'write_file', 'edit_file']);
+/** A subagent's memory while it runs: its folder, and the start of its index as its prompt has it. */
+interface AgentMemory {
+  dir: string;
+  /** Where the folder led when the subagent started. */
+  real: string;
+  scope: AgentMemoryScope;
+  index?: MemoryIndex;
+}
+
+/** A path as the system names it, or as it is written when nothing is there. */
+function canonicalOrSame(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch {
+    return resolve(path);
+  }
+}
+/** The tools whose call is work on the files it names: what holds for those files is read with the result. */
+const FILE_TOOLS = new Set([
+  'read_file',
+  'write_file',
+  'edit_file',
+  'apply_patch',
+]);
 /** Tools no subagent gets, whatever its definition lists: they ask the person, or act on the conversation itself. */
 const NOT_FOR_SUBAGENTS = new Set([
   'question',
@@ -589,6 +686,10 @@ export interface SubagentListing {
   /** Why its hooks do not run: hooks are off, or its project folder is not trusted. */
   hooksHeld?: string;
   background?: boolean;
+  /** It starts without the conversation's instruction files. */
+  omitInstructions?: boolean;
+  /** Its own memory, when this session keeps it: for whom, and the folder. */
+  memory?: { scope: string; dir: string };
   /** Keys it has that Circle reads and does not apply yet, with their values. */
   unsupported?: string[];
   /** Keys a pack's definition has that are not read for a pack. */
@@ -622,7 +723,7 @@ interface SessionStats {
   stamp: string;
   exists: boolean;
   children?: string[];
-  receipts: { usage?: import('./types.js').Usage; cost?: unknown }[];
+  receipts: import('./compaction.js').CompactionAttempt[];
   messages: Message[];
   calls: { usage: import('./types.js').Usage; cost?: unknown }[];
 }
@@ -821,6 +922,50 @@ export class AgentRuntime {
   readonly knowledge: KnowledgeConnection;
   private sessionMemory?: SessionMemory;
   private memorySession?: string;
+  /** The instruction and memory files as this conversation read them, and the conversation it was. */
+  private instructions?: { session: string; files: InstructionSnapshot };
+  /** The files the prompt in use was built from: the conversation's copy, or the read for one that has said nothing yet. */
+  private promptFiles: LoadedInstruction[] = [];
+  /** Every instruction and memory file in the prompt in use, in its order, with its size and whether it was cut. */
+  get loadedInstructionFiles(): LoadedInstruction[] {
+    return this.promptFiles.map((file) => ({ ...file }));
+  }
+  /**
+   * The instruction files this conversation was given after tool calls and still has: those of
+   * folders below the workspace, and rules for the files it worked on. Not what a subagent of
+   * it was given, which is in the subagent's own conversation.
+   */
+  get givenInstructionFiles(): LoadedInstruction[] {
+    return givenInstructions(this.store.projectedMessages(this.session.id)).map(
+      (file) => ({ ...file }),
+    );
+  }
+  /** The conversations whose person was told of files cut short or large together: once each. */
+  private readonly instructionSizeTold = new Set<string>();
+  /** The files the project's instruction files import from outside the workspace that the last reading left out for want of the person's word. */
+  private heldImports: HeldFile[] = [];
+  /** The same for files a tool call would have brought: kept apart, since the next reading of the copy knows nothing of them. */
+  private heldLater: HeldFile[] = [];
+  /** The rules folders below the workspace that the conversation's copy of its files has listed (instruction_files.ts). */
+  private listedRules = new Map<string, RuleListing>();
+  /** The question about those files, while it is open, and whether this runtime has asked it: once, whatever the answer. */
+  private askingForImports?: Promise<void>;
+  private askedForImports = false;
+  /** The conversation whose person said yes while a turn of it ran: it reads the files again when its next turn starts. */
+  private instructionsStale?: string;
+  /**
+   * The conversations a tool call of which was kept from a file for want of the person's yes.
+   * After a yes each is given its files again, so that what waited comes.
+   */
+  private deniedLater = new Set<string>();
+  /** The copies of the files conversations took that their InstructionsLoaded hooks have not heard of yet, and why each was taken. */
+  private instructionLoads: {
+    session: string;
+    reason: 'session_start' | 'compact' | 'nested_traversal';
+    files: LoadedInstruction[];
+  }[] = [];
+  /** Why the next copy is taken, when it is for a summary; otherwise it is a conversation starting or its person asking. */
+  private instructionReason?: 'compact';
   private memoryLoading?: Promise<void>;
   private memoryPrompt = '';
   get sessionMemoryContext(): string {
@@ -987,6 +1132,7 @@ export class AgentRuntime {
     );
     // The plan folder takes this conversation's plan and nothing else
     this.sandbox.ownPlan = () => this.planFile;
+    this.syncAutoMemory();
     // Where file tools keep to the workspace (the desktop's backend), another checkout of
     // its repository counts as the workspace: read, searched and changed without a grant
     if (options.fileMutations) {
@@ -1160,6 +1306,23 @@ export class AgentRuntime {
         after: (sessionId, trigger, summary) =>
           this.postCompactHooks(sessionId, trigger, summary),
       },
+      // A summary starts a context of its own: it reads the instruction and memory files as they are now
+      compacted: (sessionId) => {
+        if (sessionId !== this.session.id) return;
+        this.instructions = undefined;
+        this.instructionReason = 'compact';
+        try {
+          this.refreshSystemPrompt();
+        } finally {
+          this.instructionReason = undefined;
+        }
+        // Heard of now: no step may follow a summary the person asked for
+        this.instructionHooks();
+        // What the summary keeps in words, the conversation is given again whole
+        return this.restoreAfterSummary(sessionId);
+      },
+      currentFrame: (sessionId) =>
+        sessionId === this.session.id ? this.harness.requestFrame() : undefined,
       progress: (event) => {
         const owner = this.childJobOwners.get(event.sessionId);
         // The background job a subagent works under, its own or one above it
@@ -1237,6 +1400,9 @@ export class AgentRuntime {
           usage: event.usage,
         });
         if (this.toolsStale) this.scheduleToolRefresh();
+        if (!event.tags.subagent) this.tellMemoryUse();
+      } else if (event.kind === 'run_error') {
+        if (!event.tags.subagent) this.tellMemoryUse();
       } else if (event.kind === 'tool_result')
         this.extensions.emit('tool_result', {
           ...event.payload,
@@ -1335,6 +1501,10 @@ export class AgentRuntime {
     const system = this.systemPrompt(model.model);
     const vision = this.visionForRun();
     let tools = buildTools(this.sandbox, {
+      readFiles: this.readFiles,
+      ...(this.mutationTools ? { mutationTools: this.mutationTools } : {}),
+      memoryIndexRead: (path, sessionId) =>
+        this.memoryIndexInPrompt(path, sessionId),
       knowledge: new KnowledgeService(
         this.options.home,
         this.options.knowledgeAccess,
@@ -1569,6 +1739,28 @@ export class AgentRuntime {
           throw new Error('session is closing');
         if (this.userShells.busy) throw new Error('a user command is running');
         if (this.activeCompaction) throw new Error('a compaction is running');
+        // What the person agreed to while the last turn ran counts from this one on
+        // The memory was switched while the last turn ran
+        if (this.autoMemoryStale) {
+          this.autoMemoryStale = false;
+          this.syncAutoMemory();
+          this.instructions = undefined;
+        }
+        // For the conversation that was open when the person agreed, and no other: another
+        // one reads its files when it is opened
+        if (this.instructionsStale === this.session.id)
+          this.instructions = undefined;
+        this.instructionsStale = undefined;
+        // A conversation that was kept from a file while the question was open is given its
+        // files again, whenever its next turn is
+        if (
+          this.deniedLater.has(this.session.id) &&
+          externalImportsChoice(
+            this.options.settings,
+            this.options.workspace,
+          ) === true
+        )
+          this.forgetGiven();
         await this.initialize(signal);
         await this.waitForExtensionChanges(signal);
         // An MCP server's list of tools that outlived its ttlMs is listed again, so the turn offers what it lists now
@@ -1585,9 +1777,16 @@ export class AgentRuntime {
         this.promoteKnowledgeTools();
         if (
           this.sessionMemory ||
-          existsSync(join(this.options.home, 'knowledge', 'knowledge.sqlite'))
+          existsSync(
+            join(this.options.home, 'knowledge', 'knowledge.sqlite'),
+          ) ||
+          // The conversation has asked now: from here on it goes by a copy of its instruction files
+          (this.options.localContext !== false &&
+            this.instructions?.session !== this.session.id)
         )
           this.refreshSystemPrompt();
+        this.tellInstructionSize();
+        this.instructionHooks();
         this.userShells.flush();
         const messages = this.jobs.takeNotices(this.harness.sessionId);
         if (messages.length)
@@ -1647,6 +1846,8 @@ export class AgentRuntime {
         }
       },
       planPrompt: () => planModePrompt(this.planFile.file),
+      memoryFileMutation: (call) => this.writesOwnMemory(call),
+      instructions: (touch) => this.instructionsOnDemand(touch),
     });
     harness.planMode = restoredPlanMode(harness.messages);
     this.adoptPlan(harness.messages);
@@ -1841,6 +2042,17 @@ export class AgentRuntime {
       const withholds = custom?.withholds ?? (() => false);
       const callerWithheld = this.skillScopes.withheld(context.sessionId);
       const serverTools = custom?.serverTools ?? [];
+      // A memory of its own, where its definition gives it one and the session keeps memories
+      const memory = this.agentMemoryFor(file, name);
+      // With a memory come the tools that read and write it, whatever its own list says;
+      // `disallowedTools` still takes one away
+      const memoryTools = memory
+        ? this.allTools.filter(
+            (tool) =>
+              MEMORY_TOOLS.has(tool.name) &&
+              !custom?.tools?.some((item) => item.name === tool.name),
+          )
+        : [];
       const allows = (tool: Tool): boolean =>
         tool.subagents !== false &&
         !NOT_FOR_SUBAGENTS.has(tool.name) &&
@@ -1848,13 +2060,15 @@ export class AgentRuntime {
         (!builtinReadOnly || EXPLORE_TOOLS.has(tool.name)) &&
         (!custom?.tools ||
           custom.tools.some((item) => item.name === tool.name) ||
-          serverTools.some((item) => item.name === tool.name)) &&
+          serverTools.some((item) => item.name === tool.name) ||
+          memoryTools.some((item) => item.name === tool.name)) &&
         !withholds(tool.name) &&
         !callerWithheld?.has(tool.name);
       const pool = custom?.tools
         ? [
             ...custom.tools,
             ...serverTools.filter((tool) => !custom.tools!.includes(tool)),
+            ...memoryTools,
           ]
         : this.allTools;
       const childTools = pool.filter(allows);
@@ -1935,6 +2149,14 @@ export class AgentRuntime {
         file?.hooks?.length && !this.agentHooksHeld(file)
           ? file.hooks
           : undefined;
+      // The instruction files the conversation goes by, as it read them: a subagent starts with
+      // them, but for the read-only ones that ship with Circle and a definition that leaves
+      // them out. What holds for a folder below the workspace comes to any of them as it
+      // works there.
+      const startFiles =
+        builtinReadOnly || file?.omitInstructions === true
+          ? undefined
+          : (this.instructions?.files ?? this.sessionInstructions());
       const child: Harness = new Harness({
         commandExecution: {
           epoch: this.jobs.runName,
@@ -1985,7 +2207,7 @@ export class AgentRuntime {
           (launch?.schema ? '\n\n' + STRUCTURED_OUTPUT_PROMPT : '') +
           '\n' +
           (file?.sessionPrompt === true
-            ? this.harness.system
+            ? this.promptWithoutMemory()
             : ownPromptContext(
                 this.options.workspace,
                 ownModel ?? caller.model.model,
@@ -1994,8 +2216,24 @@ export class AgentRuntime {
                   outputFolder: this.commandOutputFolder(),
                   variables: this.runVariables(),
                   secrets: Object.keys(this.runSecrets()).sort(),
+                  ...(startFiles
+                    ? {
+                        instructions: startFiles,
+                        noContextFiles: this.runOptions.no_context_files,
+                      }
+                    : {}),
                 },
               )) +
+          (memory
+            ? '\n\n' +
+              agentMemoryPrompt(
+                memory.dir,
+                memory.scope,
+                memory.index,
+                callerReadOnly() ||
+                  (wanted !== undefined && approval().readOnly),
+              )
+            : '') +
           this.subagentContextSuffix(
             root,
             ownedChildTools,
@@ -2017,6 +2255,15 @@ export class AgentRuntime {
         skills: this.skillScopes,
         hookScreenshot: this.options.hookScreenshot,
         sessionHooks: false,
+        // What holds for the files it works on is its to read too, in its own conversation
+        instructions: (touch) => this.instructionsOnDemand(touch),
+        // A write to its own memory is not asked about, as the conversation's to its own is not
+        ...(memory
+          ? {
+              memoryFileMutation: (call: ToolCall) =>
+                this.writesAgentMemory(call, session.id),
+            }
+          : {}),
         headless: this.options.headless,
         approvalSessionId: root,
         priceUsage: (model, usage) =>
@@ -2078,6 +2325,11 @@ export class AgentRuntime {
         };
         signal.addEventListener('abort', abort, { once: true });
         // While it runs, a skill it loads can add its pack's tools to it, and it can start subagents of its own
+        // Its folder is a memory, for it alone, while it runs
+        if (memory) {
+          this.agentMemories.set(session.id, memory);
+          this.sandbox.setAgentMemory(session.id, memory.dir, memory.real);
+        }
         this.childHarnesses.set(session.id, {
           harness: child,
           allows,
@@ -2148,6 +2400,8 @@ export class AgentRuntime {
           await this.jobs.stopOwned(backgroundJob?.id ?? session.id);
           this.childJobOwners.delete(session.id);
           this.childHarnesses.delete(session.id);
+          this.agentMemories.delete(session.id);
+          this.sandbox.dropAgentMemory(session.id);
           this.runningSubagents.delete(session.id);
           this.skillScopes.drop(session.id);
         }
@@ -3012,6 +3266,12 @@ export class AgentRuntime {
         (name) =>
           !this.skills.some((skill) => skill.name === name.toLowerCase()),
       );
+      // Its own memory, or why this session does not keep it
+      const place = this.agentMemoryPlace(file, agent.spec.name);
+      const notApplied = [
+        ...(file?.notApplied ?? []),
+        ...(place?.held ? [`memory ${place.scope}: ${place.held}`] : []),
+      ];
       byName.set(agent.spec.name, {
         name: agent.spec.name,
         description: agent.spec.description,
@@ -3039,21 +3299,711 @@ export class AgentRuntime {
             }
           : {}),
         ...(file?.background ? { background: true } : {}),
-        ...(file?.memory || file?.isolation || file?.color
+        ...(file?.omitInstructions ? { omitInstructions: true } : {}),
+        ...(place && !place.held
+          ? { memory: { scope: place.scope, dir: place.dir } }
+          : {}),
+        ...(file?.isolation || file?.color
           ? {
               unsupported: [
-                ...(file.memory ? [`memory ${file.memory}`] : []),
                 ...(file.isolation ? [`isolation ${file.isolation}`] : []),
                 ...(file.color ? [`color ${file.color}`] : []),
               ],
             }
           : {}),
         ...(file?.ignored?.length ? { ignored: file.ignored } : {}),
-        ...(file?.notApplied?.length ? { notApplied: file.notApplied } : {}),
+        ...(notApplied.length ? { notApplied } : {}),
       });
     }
     return { agents: [...byName.values()], problems };
   }
+  /**
+   * The instruction and memory files this conversation goes by. A conversation that has said
+   * nothing yet has none of its own: nothing of it is in any cache, so each prompt built for it
+   * shows the files as they are. From its first message on it keeps the copy read then, until it
+   * reads the files again. A runtime without local context has none.
+   */
+  private sessionInstructions(): InstructionSnapshot | undefined {
+    if (this.options.localContext === false) {
+      this.instructions = undefined;
+      this.promptFiles = [];
+      return undefined;
+    }
+    if (this.instructions?.session === this.session.id)
+      return this.instructions.files;
+    const files = readInstructions(
+      this.options.workspace,
+      this.options.home,
+      this.runOptions.no_context_files,
+      this.options.userHome,
+      {
+        // A runtime held to its workspace reads no folder above it
+        ancestors: !this.sandbox.confined,
+        excluded: instructionExcluder(
+          this.options.settings.instructionExcludes,
+        ),
+        externalImports:
+          externalImportsChoice(
+            this.options.settings,
+            this.options.workspace,
+          ) === true,
+        credential: (path) => this.sandbox.isCredentialPath(path),
+        ...(this.options.instructionCeiling
+          ? { ceiling: this.options.instructionCeiling }
+          : {}),
+        ...(this.sandbox.memoryRoot
+          ? { memoryDir: this.sandbox.memoryRoot }
+          : {}),
+      },
+    );
+    // Coming back to a conversation keeps the index it had
+    const carried = this.carriedIndex;
+    this.carriedIndex = undefined;
+    if (carried?.session === this.session.id && this.sandbox.memoryRoot) {
+      if (carried.index) files.autoMemory = carried.index;
+      else delete files.autoMemory;
+    }
+    this.heldImports = files.held;
+    // A copy read anew lists the rules folders below the workspace anew
+    this.listedRules = new Map();
+    // Said something: the model has answered in it, or a turn of it is running. A note of
+    // Circle's own in a conversation nobody has asked in yet (the mode it starts in, a hook's
+    // words, a command the person ran) sends nothing to an endpoint. By the conversation's own
+    // record, not the harness's: a prompt is built for a conversation before the harness that
+    // will run it takes the place of the one before.
+    const started =
+      this.store
+        .messages(this.session.id)
+        .some((message) => message.role === 'assistant') ||
+      (this.harness?.sessionId === this.session.id && this.harness.busy);
+    this.instructions = started
+      ? { session: this.session.id, files }
+      : undefined;
+    if (started)
+      this.instructionLoads.push({
+        session: this.session.id,
+        reason: this.instructionReason ?? 'session_start',
+        files: files.loaded,
+      });
+    this.promptFiles = files.loaded;
+    return files;
+  }
+  /**
+   * InstructionsLoaded hooks, once for each instruction file of a copy the conversation took: for
+   * their side effects, such as a record of what a session read. Nothing waits for them and what
+   * they say is not used. A memory file is no instruction file and has no such event.
+   */
+  private instructionHooks(): void {
+    const session = this.session.id;
+    const loads = this.instructionLoads.filter(
+      (load) => load.session === session,
+    );
+    if (!loads.length) return;
+    this.instructionLoads = this.instructionLoads.filter(
+      (load) => load.session !== session,
+    );
+    const runner = this.hookRunner;
+    if (!runner?.has('InstructionsLoaded')) return;
+    const type = { user: 'User', project: 'Project', local: 'Local' } as const;
+    const secrets = this.runSecrets();
+    // One file after another, so that a hook that runs once has run before the next file asks
+    void (async () => {
+      for (const load of loads)
+        for (const file of load.files) {
+          if (/(^|[\\/])memory\.md$/i.test(file.path)) continue;
+          // A file another one imports is there for that, whatever the copy was taken for;
+          // one given after a tool call has its own reason
+          const reason = file.reason ?? (file.parent ? 'include' : load.reason);
+          await runner
+            .run({
+              event: 'InstructionsLoaded',
+              sessionId: session,
+              cwd: this.options.workspace,
+              matchValue: reason,
+              fields: {
+                file_path: file.path,
+                memory_type: type[file.scope],
+                load_reason: reason,
+                ...(file.globs ? { globs: file.globs } : {}),
+                ...(file.trigger ? { trigger_file_path: file.trigger } : {}),
+                ...(file.parent ? { parent_file_path: file.parent } : {}),
+              },
+              secrets,
+            })
+            .catch(() => {});
+        }
+    })();
+  }
+  /**
+   * Whether this session keeps a memory of the model's own: where it runs says so, the
+   * person's setting says otherwise, and the environment decides over both (auto_memory.ts).
+   * Never without local context, where nothing of the folder or the person is read.
+   */
+  get autoMemory(): boolean {
+    return (
+      this.options.localContext !== false &&
+      autoMemoryOn({
+        fallback: this.options.autoMemory === true,
+        ...(this.options.settings.autoMemoryEnabled === undefined
+          ? {}
+          : { setting: this.options.settings.autoMemoryEnabled }),
+      })
+    );
+  }
+  /** The folder of that memory, or nothing when the session keeps none. */
+  get autoMemoryFolder(): string | undefined {
+    return this.sandbox.memoryRoot;
+  }
+  /**
+   * The conversation's system prompt as a subagent that asks for it gets it: without the
+   * memory of the model's own, which is the conversation's and not a subagent's to read or keep.
+   */
+  private promptWithoutMemory(): string {
+    const system = this.harness.system;
+    if (!this.sandbox.memoryRoot) return system;
+    const block = autoMemorySection(
+      (this.instructions?.files ?? this.sessionInstructions())?.autoMemory,
+      this.sharedMemory,
+    );
+    return system.replace('\n\n' + block, '').replace(block, '');
+  }
+  /** The memories of the model's own that the turn in progress wrote and read, apart from their index. */
+  private memoryUse = { saved: new Set<string>(), recalled: new Set<string>() };
+  /** Keeps count of the conversation's own use of its memory: a subagent has none of it. */
+  private noteMemoryUse(
+    touch: { sessionId: string; tool: string },
+    files: readonly Touched[],
+  ): void {
+    if (touch.sessionId !== this.session.id) return;
+    const kind =
+      touch.tool === 'write_file' || touch.tool === 'edit_file'
+        ? this.memoryUse.saved
+        : touch.tool === 'read_file'
+          ? this.memoryUse.recalled
+          : undefined;
+    if (!kind) return;
+    for (const { path } of files)
+      if (this.sandbox.isOwnMemory(path) && !this.sandbox.isMemoryIndex(path))
+        kind.add(path);
+  }
+  /**
+   * Says in one line what the turn that just ended saved to the model's memory and read from
+   * it. The line stays in the conversation: what was remembered is worth seeing later.
+   */
+  private tellMemoryUse(): void {
+    const { saved, recalled } = this.memoryUse;
+    this.memoryUse = { saved: new Set(), recalled: new Set() };
+    // What was written in the turn was not recalled in it
+    for (const path of saved) recalled.delete(path);
+    const notice = memoryUseNotice(saved.size, recalled.size, desktopChinese());
+    if (notice) this.bus.emit('info', { payload: { memory_notice: notice } });
+  }
+  /**
+   * Gives the sandbox the folder the model reaches as `/auto_memory/`, or takes it away: as the
+   * settings are now. A folder the settings name that may not be one is not used, and the
+   * repository's usual folder is; a folder that cannot be reached at all (a link to a volume
+   * that is not there) keeps the session without a memory. `/memory` says which.
+   */
+  private syncAutoMemory(): void {
+    this.memoryFolderProblem = undefined;
+    this.sharedMemory = false;
+    if (!this.autoMemory) {
+      this.sandbox.memoryRoot = undefined;
+      return;
+    }
+    const named = this.options.settings.autoMemoryDirectory;
+    let dir = autoMemoryDir(this.options.workspace, this.options.home, named);
+    const usual = autoMemoryDir(this.options.workspace, this.options.home);
+    const refused =
+      dir === usual
+        ? undefined
+        : memoryFolderRefusal(dir, {
+            userHome: this.options.userHome ?? homedir(),
+            home: this.options.home,
+            workspace: this.options.workspace,
+          });
+    if (refused) {
+      this.memoryFolderProblem = `autoMemoryDirectory is not used: ${refused}`;
+      dir = usual;
+    }
+    if (!folderCanBeMade(dir)) {
+      this.memoryFolderProblem = `the memory folder cannot be reached: ${dir}`;
+      this.sandbox.memoryRoot = undefined;
+      return;
+    }
+    this.sandbox.memoryRoot = dir;
+    this.sharedMemory = dir !== usual;
+  }
+  /** Why the memory folder is not the one the settings name, or why there is none: for `/memory`. */
+  private memoryFolderProblem?: string;
+  /** That, while the session keeps a memory in the usual folder in place of the named one. */
+  get autoMemoryProblem(): string | undefined {
+    return this.sandbox.memoryRoot ? this.memoryFolderProblem : undefined;
+  }
+  /** The memory folder is one the person named, shared by every project. */
+  private sharedMemory = false;
+  /**
+   * Why this session keeps no memory of the model's own, in `/memory`'s words, or nothing when
+   * it keeps one.
+   */
+  autoMemoryOffReason(): string | undefined {
+    if (this.sandbox.memoryRoot) return undefined;
+    const pinned = autoMemoryPinned();
+    if (pinned && !pinned.on) return pinned.why;
+    if (this.memoryFolderProblem) return this.memoryFolderProblem;
+    if (this.options.localContext === false)
+      return 'this session reads no files of the folder';
+    if (
+      this.options.settings.autoMemoryEnabled === false &&
+      projectTurnsMemoryOff(this.options.workspace)
+    )
+      return "this project's .circle/settings.json turns it off";
+    if (this.options.settings.autoMemoryEnabled === false)
+      return '/memory auto on turns it on';
+    return 'a session nobody is at keeps none';
+  }
+  /**
+   * Turns the memory off, or back on, for sessions from here on, as `/memory auto off|on` asks.
+   * Off is kept as `false` in the person's settings; on takes that away, so that the memory is
+   * on where a person is at the session and off where nobody is, as before. A project that
+   * turns it off for itself still does. Returns the setting as it now holds here, for the other
+   * conversations of the same window.
+   */
+  setAutoMemory(on: boolean): boolean | undefined {
+    if (this.busy) throw new Error('change this after the current turn');
+    saveSettingsChange(this.options.home, (settings) => {
+      // Set to nothing, the key is left out of the file; deleted, the file's own would stay
+      settings.autoMemoryEnabled = on ? undefined : false;
+    });
+    const value = settingsForRun(
+      this.options.home,
+      this.options.workspace,
+      this.options.modelOverride,
+    ).settings.autoMemoryEnabled;
+    this.applyAutoMemorySetting(value);
+    return value;
+  }
+  /**
+   * The person's memory setting as it now holds, after they changed it here or in another
+   * conversation of the same window: in effect from this conversation's next turn on.
+   */
+  applyAutoMemorySetting(value: boolean | undefined): void {
+    if (value === undefined) delete this.options.settings.autoMemoryEnabled;
+    else this.options.settings.autoMemoryEnabled = value;
+    // Not in the middle of a turn: the folder and the prompt change when the next one starts
+    if (this.busy) {
+      this.autoMemoryStale = true;
+      return;
+    }
+    this.syncAutoMemory();
+    this.reloadInstructions(false);
+  }
+  /** The setting changed while a turn ran: the next one goes by it. */
+  private autoMemoryStale = false;
+  /**
+   * Whether a call only writes memories of the model's own: `write_file` or `edit_file` of a
+   * markdown file in the memory folder. Such a call is not asked about. A patch, a delete and
+   * a move go the way of any other file.
+   */
+  private writesOwnMemory(call: ToolCall): boolean {
+    if (call.name !== 'write_file' && call.name !== 'edit_file') return false;
+    const path = String(call.args.file_path || call.args.path || '');
+    if (!path.trim()) return false;
+    try {
+      return this.sandbox.isOwnMemory(this.sandbox.resolvePath(path));
+    } catch {
+      return false;
+    }
+  }
+  /**
+   * Whether a path is the index of the caller's memory and its prompt has all of it as it is on
+   * disk: the conversation's own for the conversation, a subagent's own for that subagent.
+   */
+  private memoryIndexInPrompt(path: string, sessionId: string): boolean {
+    const index =
+      sessionId === this.session.id
+        ? this.instructions?.files.autoMemory
+        : this.agentMemories.get(sessionId)?.index;
+    return (
+      index?.whole === true &&
+      this.sandbox.isMemoryIndexFor(sessionId, path) &&
+      canonicalOrSame(index.path) === canonicalOrSame(path)
+    );
+  }
+  /** The files each conversation has read, by its session: the file tools' own record of it. */
+  private readFiles = new Map<string, Set<string>>();
+  /** The window's file backend as the conversation's file tools use it, when there is one. */
+  private get mutationTools(): FileMutationTools | undefined {
+    if (this.options.fileMutations && !this.ownMutationTools)
+      this.ownMutationTools = new FileMutationTools(
+        this.sandbox,
+        this.options.fileMutations,
+      );
+    return this.ownMutationTools;
+  }
+  private ownMutationTools?: FileMutationTools;
+  /**
+   * After a summary took the place of the conversation's earlier messages: the skills it
+   * loaded, the files it worked on last and its plan, as they are now, in a message of Circle's
+   * own after the summary (compaction_restore.ts). The request keeps short of the point at which
+   * the model is told its context fills: what does not fit is left out, a file first. The files
+   * given back count as read. Nothing given back is no reason for the summary to fail.
+   */
+  private async restoreAfterSummary(sessionId: string): Promise<void> {
+    try {
+      const record = this.store.messages(sessionId);
+      const plan = this.plan();
+      let restored: Restored | undefined = {
+        skills: skillsWithin(loadedSkills(record)),
+        files: await this.filesToRestore(workedFiles(record), sessionId),
+        ...(plan?.text.trim()
+          ? {
+              plan: { path: plan.file, text: this.redact(plan.text, {}) },
+            }
+          : {}),
+      };
+      const frame = this.harness.requestFrame();
+      while (restored) {
+        const message = restoredMessage(randomUUID(), restored);
+        if (!message) return;
+        if (
+          this.context.fitsBeforeNotice(sessionId, this.harness.model, frame, [
+            message,
+          ])
+        ) {
+          this.store.append(sessionId, [message]);
+          let read = this.readFiles.get(sessionId);
+          if (!read) this.readFiles.set(sessionId, (read = new Set()));
+          for (const file of restored.files)
+            if (file.text !== undefined) read.add(file.path);
+          return;
+        }
+        restored = withLess(restored);
+      }
+    } catch {
+      /* The summary stands without them. */
+    }
+  }
+  /**
+   * The files to give back after a summary, of those the conversation read or changed: those of
+   * the workspace that are still there and that read_file would give, the most recently changed
+   * first, five at most. One too long to give, or longer than a quick read, is named alone. A
+   * credential file, Circle's own output and the plan are not among them.
+   */
+  private async filesToRestore(
+    written: readonly string[],
+    sessionId: string,
+  ): Promise<RestoredFile[]> {
+    const found: { path: string; mtime: number; size: number }[] = [];
+    const seen = new Set<string>();
+    for (const name of written) {
+      let path: string;
+      try {
+        path = this.sandbox.resolvePath(name);
+      } catch {
+        continue;
+      }
+      if (
+        seen.has(path) ||
+        !this.sandbox.isInside(path) ||
+        this.sandbox.isCredentialPath(path) ||
+        this.sandbox.isOffloadOutput(path) ||
+        this.sandbox.isPlanFile(path)
+      )
+        continue;
+      seen.add(path);
+      try {
+        const stat = statSync(path);
+        if (stat.isFile())
+          found.push({ path, mtime: stat.mtimeMs, size: stat.size });
+      } catch {
+        /* Gone since: nothing to give back. */
+      }
+    }
+    found.sort((a, b) => b.mtime - a.mtime);
+    const files: RestoredFile[] = [];
+    for (const file of found) {
+      if (files.length >= RESTORE_FILES) break;
+      // Well past what a file may be to come back whole, it is not read at all
+      if (file.size > RESTORE_FILE_TOKENS * 8) {
+        files.push({ path: file.path });
+        continue;
+      }
+      let text: string;
+      try {
+        // In the window, as its file backend gives it: what that refuses comes back as nothing,
+        // and what it reads counts as read for an edit after it
+        if (this.mutationTools) {
+          const read = await this.mutationTools.read(file.path, {
+            sessionId,
+            signal: new AbortController().signal,
+          });
+          text = read.content ?? '';
+          if (text.includes('\0')) continue;
+        } else {
+          const bytes = readFileSync(file.path);
+          if (bytes.includes(0)) continue;
+          text = bytes.toString('utf8');
+        }
+      } catch {
+        continue;
+      }
+      files.push(
+        tokenLen(text) > RESTORE_FILE_TOKENS
+          ? { path: file.path }
+          : { path: file.path, text: this.redact(text, {}) },
+      );
+    }
+    return files;
+  }
+  /** The memories of the subagents that are running, each by its own conversation. */
+  private agentMemories = new Map<string, AgentMemory>();
+  /**
+   * The memory a subagent's definition gives it, or nothing: when it names none, when this
+   * session keeps no memory (auto_memory.ts), or when the folder in the workspace is not
+   * where its name says. The folder is made by the first write to it.
+   */
+  private agentMemoryFor(
+    file: SubagentFileInfo | undefined,
+    name: string,
+  ): AgentMemory | undefined {
+    const kept = this.agentMemoryPlace(file, name);
+    if (!kept || kept.held || kept.real === undefined) return undefined;
+    const index = readAgentMemoryIndex(
+      kept.dir,
+      kept.scope,
+      this.options.workspace,
+      (path) => this.sandbox.isCredentialPath(path),
+    );
+    return {
+      dir: kept.dir,
+      real: kept.real,
+      scope: kept.scope,
+      ...(index ? { index } : {}),
+    };
+  }
+  /**
+   * Where that memory would be, where its folder leads now, and why it is not kept when it is
+   * not.
+   */
+  private agentMemoryPlace(
+    file: SubagentFileInfo | undefined,
+    name: string,
+  ):
+    | { dir: string; scope: AgentMemoryScope; real?: string; held?: string }
+    | undefined {
+    const scope = file?.memory;
+    if (!scope) return undefined;
+    const dir = agentMemoryDir(scope, name, {
+      home: this.options.home,
+      workspace: this.options.workspace,
+    });
+    if (!this.autoMemory)
+      return { dir, scope, held: 'this session keeps no memory' };
+    const place = agentMemoryProblem(
+      dir,
+      scope === 'user' ? undefined : this.options.workspace,
+    );
+    return 'held' in place
+      ? { dir, scope, held: place.held }
+      : { dir, scope, real: place.real };
+  }
+  /**
+   * Whether a call only writes a memory of the subagent with this session: `write_file` or
+   * `edit_file` of a markdown file in its folder. A patch, a delete, a move and a file anywhere
+   * else go the way of any other file.
+   */
+  private writesAgentMemory(call: ToolCall, sessionId: string): boolean {
+    if (call.name !== 'write_file' && call.name !== 'edit_file') return false;
+    const path = String(call.args.file_path || call.args.path || '');
+    if (!path.trim()) return false;
+    try {
+      return this.sandbox.isAgentMemoryFor(
+        sessionId,
+        this.sandbox.resolvePath(path),
+      );
+    } catch {
+      return false;
+    }
+  }
+  /** The `instructionExcludes` setting as a test of a path, built once for the patterns it has. */
+  private excluder?: { patterns: string; test: (path: string) => boolean };
+  private instructionExcluded(): (path: string) => boolean {
+    const patterns = this.options.settings.instructionExcludes;
+    const key = patterns.join('\n');
+    if (this.excluder?.patterns !== key)
+      this.excluder = { patterns: key, test: instructionExcluder(patterns) };
+    return this.excluder.test;
+  }
+  /**
+   * The files a tool call worked on, as the sandbox resolves their names and as the model wrote
+   * them: those a file tool was given, and the one file a command only shows, as `cat` and
+   * `head` do.
+   */
+  private touchedFiles(tool: string, args: Record<string, unknown>): Touched[] {
+    const touched = (paths: unknown[]): Touched[] => {
+      const found = new Map<string, Touched>();
+      for (const raw of paths) {
+        if (typeof raw !== 'string' || !raw.trim()) continue;
+        try {
+          const path = this.sandbox.resolvePath(raw.trim());
+          // The name before any link in it was followed: a rule may be written for that name
+          const written = expandUser(raw.trim());
+          const named = isAbsolute(written)
+            ? resolve(written)
+            : resolve(this.sandbox.workspace, written);
+          if (!found.has(path))
+            found.set(path, named === path ? { path } : { path, named });
+        } catch {
+          /* A name the sandbox refuses is no file that was worked on. */
+        }
+      }
+      return [...found.values()];
+    };
+    if (FILE_TOOLS.has(tool))
+      return touched([...hookToolPaths(tool, args), args.filePath]);
+    if (tool !== 'execute' || args.background) return [];
+    const words = viewedFileWords(String(args.command ?? ''));
+    if (!words) return [];
+    // Every word that is no option has to be a file, and there has to be one: a folder among
+    // them is a search, and a word that is nothing on disk is not known to be harmless
+    const files = touched(words);
+    if (files.length !== 1 || words.length !== 1) return [];
+    try {
+      return statSync(files[0]!.path).isFile() ? files : [];
+    } catch {
+      return [];
+    }
+  }
+  /**
+   * What a conversation, or a subagent of one, is given for the files a tool call of its own
+   * just worked on: the instruction files of the folders below the workspace that the files are
+   * in, and the rules whose patterns name them (instruction_demand.ts). The harness saves the
+   * message after the results of the call's batch; the system prompt stays as it is.
+   */
+  private instructionsOnDemand(touch: {
+    sessionId: string;
+    tool: string;
+    args: Record<string, unknown>;
+    queued: Message[];
+  }): Message | undefined {
+    const files = this.touchedFiles(touch.tool, touch.args);
+    if (!files.length) return undefined;
+    this.noteMemoryUse(touch, files);
+    if (this.options.localContext === false || this.runOptions.no_context_files)
+      return undefined;
+    const snapshot = this.instructions?.files ?? this.sessionInstructions();
+    if (!snapshot) return undefined;
+    const found = instructionsFor(files, {
+      workspace: this.options.workspace,
+      snapshot,
+      given: () =>
+        givenInstructions([
+          ...this.store.projectedMessages(touch.sessionId),
+          ...touch.queued,
+        ]).map((file) => file.path),
+      gate: {
+        workspace: this.options.workspace,
+        places: [this.options.userHome ?? homedir(), this.options.home],
+        excluded: this.instructionExcluded(),
+        credential: (path) => this.sandbox.isCredentialPath(path),
+        external:
+          externalImportsChoice(
+            this.options.settings,
+            this.options.workspace,
+          ) === true,
+        // Asked about when the next turn starts: nothing is asked in the middle of one
+        held: (path, real) => {
+          if (!this.heldLater.some((file) => file.real === real))
+            this.heldLater.push({ path, real });
+          // A subagent's conversation ends with its task: only the person's own is given
+          // its files again after a yes
+          if (touch.sessionId === this.session.id)
+            this.deniedLater.add(touch.sessionId);
+        },
+      },
+      ...(this.options.userHome ? { userHome: this.options.userHome } : {}),
+      listed: this.listedRules,
+    });
+    if (!found.length) return undefined;
+    this.instructionLoads.push({
+      session: this.session.id,
+      reason: 'nested_traversal',
+      // A hook hears all of a rule's patterns; the conversation's record keeps the first of them
+      files: found.map(({ text: _text, allGlobs, ...file }) => ({
+        ...file,
+        ...(allGlobs ? { globs: allGlobs } : {}),
+      })),
+    });
+    this.instructionHooks();
+    return instructionsMessage(randomUUID(), found);
+  }
+  /**
+   * Tells the person, once for a conversation, of instruction files cut short or large together:
+   * when its first turn here starts, which is when it goes by a copy of them.
+   */
+  private tellInstructionSize(): void {
+    const session = this.session.id;
+    if (
+      this.instructions?.session !== session ||
+      this.instructionSizeTold.has(session)
+    )
+      return;
+    this.instructionSizeTold.add(session);
+    const notice = instructionSizeNotice(
+      this.instructions.files.loaded,
+      shownPath,
+      desktopChinese(),
+      // The window has no list of them to point to
+      !desktopRuntime(),
+    );
+    if (notice)
+      this.bus.emit('info', { payload: { instructions_notice: notice } });
+  }
+  /**
+   * Reads the instruction and memory files again, for a person who changed one and wants the
+   * conversation to go by it now: `/reload` and `/memory refresh`.
+   */
+  reloadInstructions(given = true): void {
+    if (this.busy) throw new Error('reload after the current turn');
+    this.instructions = undefined;
+    // Read anew whatever a reopen carried, unless it carried it just now for this read
+    if (given) this.carriedIndex = undefined;
+    if (given) this.forgetGiven();
+    this.refreshSystemPrompt();
+    this.instructionHooks();
+  }
+  /**
+   * The files the conversation was given while it worked no longer count as given: each is
+   * read again when the model next works where it holds. A mark in the conversation says so,
+   * since what a conversation has is read from its own messages; it says nothing to the model.
+   */
+  private forgetGiven(): void {
+    this.heldLater = [];
+    const session = this.session.id;
+    this.deniedLater.delete(session);
+    if (givenInstructions(this.store.projectedMessages(session)).length)
+      this.store.append(session, [instructionsReset(randomUUID())]);
+  }
+  /**
+   * The person came back to this conversation from another one that is open: it reads its files
+   * as they are now, as a conversation opened from the store does. Not in the middle of a turn.
+   * What it was given while it worked it still has.
+   */
+  reopened(): void {
+    if (this.busy || this.closing) return;
+    // The index of the model's own memory is the conversation's own work: what it wrote since is
+    // in its record, and the prompt keeps the index it had, so that coming back does not change
+    // the prompt. A new conversation, a summary or `/memory refresh` reads it anew.
+    if (this.instructions?.session === this.session.id)
+      this.carriedIndex = {
+        session: this.session.id,
+        index: this.instructions.files.autoMemory,
+      };
+    this.reloadInstructions(false);
+  }
+  /** The index a conversation had when it was left, kept for it over a reopen. */
+  private carriedIndex?: { session: string; index: MemoryIndex | undefined };
   private systemPrompt(model: string): string {
     this.loadSubagentFiles();
     this.skills =
@@ -3064,6 +4014,7 @@ export class AgentRuntime {
             this.options.home,
             this.options.userHome,
           );
+    const instructions = this.sessionInstructions();
     const build = (sessionPreferences: string) =>
       buildSystemPrompt(
         this.options.workspace,
@@ -3073,6 +4024,7 @@ export class AgentRuntime {
         this.options.home,
         {
           sessionPreferences,
+          instructions,
           skills: this.skills,
           onContextFiles: (files) => {
             this.promptInstructions = files.map((file) => ({ ...file }));
@@ -3087,6 +4039,9 @@ export class AgentRuntime {
           mcpInstructions: this.mcp.instructions(),
           githubSetup: Boolean(this.options.githubConnection),
           outputFolder: this.commandOutputFolder(),
+          // Only with a folder to keep it in
+          autoMemory: Boolean(this.sandbox.memoryRoot),
+          sharedMemory: this.sharedMemory,
         },
       );
     let cap = SESSION_MEMORY_BYTES;
@@ -3435,6 +4390,116 @@ export class AgentRuntime {
     }
     await this.integrationsReady;
     await this.prepareSessionMemory(active);
+    this.askForExternalImports();
+  }
+  /**
+   * Asks, in the question panel, whether this project's instruction files may import the files
+   * outside the project folder that they name. Asked once in a runtime, of a person who is there
+   * to answer; the answer is kept in settings.json for this project, and closing the panel decides
+   * nothing. Those files are other people's words in a project somebody else can write to.
+   */
+  private askForExternalImports(): void {
+    if (
+      this.askedForImports ||
+      this.askingForImports ||
+      !(this.heldImports.length || this.heldLater.length) ||
+      !this.options.question ||
+      this.options.headless ||
+      this.options.localContext === false ||
+      externalImportsChoice(this.options.settings, this.options.workspace) !==
+        undefined
+    )
+      return;
+    this.askedForImports = true;
+    const held = [...this.heldImports, ...this.heldLater].filter(
+      (file, index, all) =>
+        all.findIndex((other) => other.real === file.real) === index,
+    );
+    const signal = this.integrationLifetime.signal;
+    // In the window's language where the window shows it; a terminal reads English
+    const chinese = desktopChinese();
+    const READ = chinese ? '读入' : 'read them';
+    const LEAVE = chinese ? '不读入' : 'leave them out';
+    // Where a name leads is said whenever the name is not that place: a link on the way, in
+    // the project or above it. A name is one line, whatever is in it.
+    const oneLine = (text: string) => text.replace(/[\r\n]+/g, ' ');
+    const list = held
+      .map(
+        ({ path, real }) =>
+          '  ' +
+          oneLine(shownPath(path)) +
+          (resolve(path) !== real ? ` → ${oneLine(shownPath(real))}` : ''),
+      )
+      .join('\n');
+    const asked = (async () => {
+      const reply = await this.options.question!(
+        {
+          questions: [
+            {
+              question: chinese
+                ? `这个项目的指令文件引用了、或它的规则文件夹链接到了项目文件夹以外的文件：\n${list}\n同意后，这些文件会和项目自己的指令文件一样，读入这里的每个会话。要读入吗？`
+                : `This project's instruction files import, or its rules folder links to, files outside the project folder:\n${list}\nWhat they say would be read into every session here, as the project's own instruction files are. Read them?`,
+              header: chinese ? '外部引用' : 'imports',
+              options: [
+                {
+                  label: READ,
+                  description: chinese
+                    ? '把这些文件和项目的指令文件一起读入'
+                    : "read these files with the project's instruction files",
+                },
+                {
+                  label: LEAVE,
+                  description: chinese
+                    ? '不读入，这个项目以后也不再询问'
+                    : 'do not read them, and do not ask again for this project',
+                },
+              ],
+              multiple: false,
+              custom: false,
+              // The list is what the answer is about: shown whole, not folded
+              whole: true,
+            },
+          ],
+        },
+        signal,
+      );
+      let answers: unknown;
+      try {
+        answers = JSON.parse(reply);
+      } catch {
+        return;
+      }
+      const values = Array.isArray(answers)
+        ? answers
+        : isRecord(answers) && Array.isArray(answers.answers)
+          ? answers.answers
+          : undefined;
+      // Closed, left without an answer, or answered with words of the person's own and neither
+      // choice: nothing is decided, and another session asks again
+      const chosen = [values?.[0]].flat();
+      if (!chosen.includes(READ) && !chosen.includes(LEAVE)) return;
+      const allowed = chosen.includes(READ);
+      saveSettingsChange(this.options.home, (settings) =>
+        recordExternalImports(settings, this.options.workspace, allowed),
+      );
+      if (signal.aborted || this.closing) return;
+      recordExternalImports(
+        this.options.settings,
+        this.options.workspace,
+        allowed,
+      );
+      if (!allowed) return;
+      // The conversation that is open reads its files again, now or when the turn that is
+      // running has ended: never in the middle of one. Where a tool call of it was kept from a
+      // file, also since the question was asked, it is given its files again so that they come.
+      if (this.busy) this.instructionsStale = this.session.id;
+      else this.reloadInstructions(this.deniedLater.has(this.session.id));
+    })()
+      .catch(() => {})
+      .finally(() => {
+        if (this.askingForImports === asked) this.askingForImports = undefined;
+      });
+    this.askingForImports = asked;
   }
   private async prepareSessionMemory(signal: AbortSignal): Promise<void> {
     if (
@@ -4703,6 +5768,7 @@ export class AgentRuntime {
       this.options.modelOverride,
     ).settings;
     this.policy.setAllowedCommands(this.options.settings.allowed_commands);
+    this.syncAutoMemory();
     this.reloadHooks();
     this.integrationsReady = undefined;
     this.sessionMemory = undefined;
@@ -4925,7 +5991,10 @@ export class AgentRuntime {
     nextModel.effort = effort;
     this.baseModel = nextModel;
     this.harness.model = this.modelWithSearch(this.baseModel);
+    // Another model has another prompt, so nothing of the old one is in a cache: the files are read again with it
+    this.instructions = undefined;
     this.refreshSystemPrompt();
+    this.instructionHooks();
   }
   /** An explicit login/logout replaces every cached client, including future sessions. */
   refreshConnection(settings: CircleSettings): void {
@@ -5134,9 +6203,15 @@ export class AgentRuntime {
     const costs = messageCosts(messages);
     const compactions = new UsageCostTotals();
     const root = inputs(this.session.id);
-    const addCompactionReceipts = (calls: SessionStats['receipts']) => {
+    const addCompactionReceipts = (
+      calls: { usage?: Usage; cacheReported?: boolean; cost?: unknown }[],
+    ) => {
       for (const call of calls) {
-        if (call.usage) addUsage(usage, call.usage);
+        if (call.usage) {
+          addUsage(usage, call.usage);
+          if (!(call.cacheReported ?? call.usage.cache_read_tokens > 0))
+            unreportedIn += call.usage.input_tokens;
+        }
         compactions.add(call.cost);
       }
     };
@@ -5162,15 +6237,9 @@ export class AgentRuntime {
             for (const call of message.model_calls) compactions.add(call.cost);
           else compactions.add(message.cost, message.interrupted === true);
         }
-      for (const call of child.calls) {
-        addUsage(usage, call.usage);
-        compactions.add(call.cost);
-      }
+      addCompactionReceipts(child.calls);
     }
-    for (const call of root.calls) {
-      addUsage(usage, call.usage);
-      compactions.add(call.cost);
-    }
+    addCompactionReceipts(root.calls);
     const summary = compactions.snapshot();
     for (const [currency, amount] of Object.entries(summary.amounts))
       costs.amounts[currency] = (costs.amounts[currency] ?? 0) + amount;

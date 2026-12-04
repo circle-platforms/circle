@@ -1398,7 +1398,10 @@ export class CheckpointStore {
     const messages = this.messages(sessionId);
     const last = messages.findLast(
       (message) =>
-        message.internal !== 'job_notice' && message.internal !== 'hook_notice',
+        message.internal !== 'job_notice' &&
+        message.internal !== 'hook_notice' &&
+        message.internal !== 'instructions' &&
+        message.internal !== 'restored',
     );
     if (!last) return false;
     if (last.internal === 'interrupted') {

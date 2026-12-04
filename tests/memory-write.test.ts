@@ -8,10 +8,8 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { join } from 'node:path';
-import {
-  CONTEXT_FILE_CAP,
-  formatMemorySources,
-} from '../src/memory_sources.js';
+import { CONTEXT_FILE_CAP } from '../src/memory_sources.js';
+import { readInstructions } from '../src/instruction_files.js';
 import {
   MEMORY_LINE_MAX,
   addMemory,
@@ -209,10 +207,20 @@ test('the memory Circle wrote survives --no-context-files, which leaves instruct
   const { workspace } = folders(t);
   writeFileSync(join(workspace, 'AGENTS.md'), 'be terse\n');
   addMemory(project(workspace), 'the release branch is 9.3', DAY);
-  const withInstructions = formatMemorySources(workspace, undefined, [], false);
-  assert.match(withInstructions, /be terse/);
-  const without = formatMemorySources(workspace, undefined, [], true);
-  assert.doesNotMatch(without, /be terse/);
-  assert.match(without, /the release branch is 9\.3/);
-  assert.ok(without.includes(join(workspace, 'MEMORY.md')));
+  const user = join(workspace, '..', 'user');
+  const read = (noContextFiles: boolean) =>
+    readInstructions(workspace, undefined, noContextFiles, user, {
+      ceiling: workspace,
+    });
+  const withInstructions = read(false);
+  assert.deepEqual(
+    withInstructions.files.map(([, text]) => text),
+    ['be terse'],
+  );
+  assert.match(withInstructions.memory, /the release branch is 9\.3/);
+  const without = read(true);
+  assert.deepEqual(without.files, []);
+  assert.doesNotMatch(without.memory, /be terse/);
+  assert.match(without.memory, /the release branch is 9\.3/);
+  assert.ok(without.memory.includes(join(workspace, 'MEMORY.md')));
 });

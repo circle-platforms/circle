@@ -54,6 +54,26 @@ export function protectedWorkspaceName(
 }
 
 /**
+ * Whether a path, given as its names from the top of a checkout down, is in a `.claude` folder:
+ * the instruction files, rules, skills and subagent definitions a session reads from there. A
+ * change to one of them changes what later sessions are told or run, so it asks each time, as a
+ * change under `.circle` does. The checkouts kept under `.claude/worktrees` are working trees and
+ * not such files; a `.claude` folder inside one of them is.
+ */
+export function sessionFolderName(
+  names: readonly string[],
+  platform: string,
+): boolean {
+  const fold = platform === 'darwin' || platform === 'win32';
+  const named = (name: string | undefined, wanted: string) =>
+    name !== undefined && (fold ? name.toLowerCase() : name) === wanted;
+  return names.some(
+    (name, index) =>
+      named(name, '.claude') && !named(names[index + 1], 'worktrees'),
+  );
+}
+
+/**
  * The file names Circle protects whatever `credential_files` says: a command or
  * a file tool may not read, copy or change one of these. `credential_files` adds
  * to this list and can never narrow it. Matched against the file's name, not its

@@ -187,6 +187,13 @@ export interface CompactionFrame {
 
 /** Explicit content projection: bookkeeping and provider reasoning never enter the summary. */
 export function summaryTranscript(message: Message): string {
+  // Instruction files given for the files worked on are named, not copied: the conversation is
+  // given them again when it works on those files after the summary
+  if (message.role === 'user' && message.internal === 'instructions')
+    return `[instruction files given for the files worked on]\n${(message.instructions ?? []).map((file) => file.path).join('\n')}`;
+  // What an earlier summary gave back is given back again after this one, from the record
+  if (message.role === 'user' && message.internal === 'restored')
+    return '[skills, files and the plan given again after an earlier summary]';
   const rows = [`[${message.role}${message.name ? ` ${message.name}` : ''}]`];
   if (message.content) rows.push(message.content);
   for (const call of message.tool_calls ?? [])
@@ -851,7 +858,10 @@ export class CompactionEngine {
             }
             const firstReceipt =
               event.usage !== undefined && current.usage === undefined;
-            if (event.usage) current.usage = event.usage;
+            if (event.usage) {
+              current.usage = event.usage;
+              current.cacheReported = event.cacheReported;
+            }
             if (event.completion) current.completion = event.completion;
             if (event.phase === 'end') {
               current.status = 'succeeded';
@@ -877,6 +887,8 @@ export class CompactionEngine {
               if (response.usageReported !== false) {
                 current.usage = response.usage;
                 current.usageComplete = true;
+                current.cacheReported =
+                  response.message.cache_reported !== false;
                 current.cost =
                   response.message.cost ??
                   this.options.priceUsage?.(

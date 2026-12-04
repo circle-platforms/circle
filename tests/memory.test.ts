@@ -2,11 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { mkdirSync, writeFileSync, realpathSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import {
-  fileIdentity,
-  memorySourcePaths,
-  formatMemorySources,
-} from '../src/memory_sources.js';
+import { fileIdentity, memorySourcePaths } from '../src/memory_sources.js';
+import { readInstructions } from '../src/instruction_files.js';
 import { buildSystemPrompt } from '../src/system_prompt.js';
 import { defaultRunOptions } from '../src/run_options.js';
 import { scratch } from './helpers.js';
@@ -19,32 +16,50 @@ test('memory discovery follows account, personal and workspace priorities and ex
     workspace,
     home,
     join(user, '.agents'),
+    join(user, '.claude'),
     join(workspace, '.circle'),
   ])
     mkdirSync(directory, { recursive: true });
   const account = join(home, 'MEMORY.md');
   const personal = join(user, '.agents', 'AGENTS.md');
+  const own = join(user, '.claude', 'CLAUDE.md');
   const project = join(workspace, 'AGENTS.md');
   const local = join(workspace, '.circle', 'AGENTS.md');
   for (const [path, content] of [
     [account, 'account memory'],
     [personal, 'personal instructions'],
+    [own, 'own instructions'],
     [project, 'project instructions'],
     [local, 'nested instructions'],
   ])
     writeFileSync(path!, content!);
   assert.deepEqual(
     memorySourcePaths(workspace, home, user),
-    [account, personal, project, local].map((path) => realpathSync(path)),
+    [account, personal, own, project, local].map((path) => realpathSync(path)),
   );
-  const text = formatMemorySources(workspace, home, [project], false, user);
-  assert.match(text, /account memory/);
-  assert.match(text, /personal instructions/);
-  assert.ok(!text.includes('project instructions'));
-  assert.match(text, /nested instructions/);
-  const noContext = formatMemorySources(workspace, home, [], true, user);
-  assert.match(noContext, /account memory/);
-  assert.ok(!noContext.includes('instructions'));
+  // In the prompt: your own files, the project's instruction files, the workspace's memory
+  const read = readInstructions(workspace, home, false, user, {
+    ceiling: workspace,
+  });
+  assert.ok(
+    read.personal.indexOf('account memory') <
+      read.personal.indexOf('personal instructions') &&
+      read.personal.indexOf('personal instructions') <
+        read.personal.indexOf('own instructions'),
+    read.personal,
+  );
+  assert.deepEqual(
+    read.files.map(([, text]) => text),
+    ['project instructions'],
+  );
+  assert.ok(!read.memory.includes('project instructions'));
+  assert.match(read.memory, /nested instructions/);
+  const noContext = readInstructions(workspace, home, true, user, {
+    ceiling: workspace,
+  });
+  assert.match(noContext.personal, /account memory/);
+  assert.deepEqual(noContext.files, []);
+  assert.ok(!(noContext.personal + noContext.memory).includes('instructions'));
 });
 test('real prompt assembly includes account memory once and no-context leaves MEMORY.md available', (t) => {
   const root = scratch(t);
@@ -94,10 +109,20 @@ test('an empty project still tells the model not to probe for missing instructio
     'openai',
     defaultRunOptions(),
     join(root, 'data'),
+    {
+      // Up to the test's own folder, and a home of its own: what the machine holds is not the test's
+      instructions: readInstructions(
+        workspace,
+        join(root, 'data'),
+        false,
+        join(root, 'user'),
+        { ceiling: root },
+      ),
+    },
   );
   assert.match(
     prompt,
-    /Do not call read_file to discover instruction files \(AGENTS\.md, CLAUDE\.md, AGENTS\.override\.md, MEMORY\.md\)\. Any of those that exist are already included in this prompt\./,
+    /Do not call read_file to discover instruction files \(AGENTS\.md, CLAUDE\.md, AGENTS\.override\.md, MEMORY\.md\)\. Those of this folder and the folders above it are already in this prompt; those of a folder below it, and rules for certain files, are given to you when you first work on a file they hold for\./,
   );
   assert.equal(prompt.includes('<project_context>'), false);
   const withheld = buildSystemPrompt(

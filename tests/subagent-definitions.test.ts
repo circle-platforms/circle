@@ -7,9 +7,13 @@ import {
   realpathSync,
   writeFileSync,
 } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { AgentRuntime, subagentApproval } from '../src/runtime.js';
-import { defaultSettings, type CircleSettings } from '../src/settings.js';
+import {
+  defaultSettings,
+  trustFolder,
+  type CircleSettings,
+} from '../src/settings.js';
 import { discoverSubagents } from '../src/subagent_files.js';
 import type { ScriptedModel } from '../src/testing.js';
 import {
@@ -23,6 +27,11 @@ import { askedBy, cleanup, modelByAsker, scratch } from './helpers.js';
 import { mcpStub } from './mcp-stub.js';
 
 // The keys of a subagent definition beyond its name, description, tools, model and effort
+
+// Whether a session keeps memories decides what a subagent's prompt and /agents say, and a
+// command a Circle session starts has the first of these: the tests decide it themselves
+delete process.env.CIRCLE_SESSION_ID;
+delete process.env.CIRCLE_DISABLE_AUTO_MEMORY;
 
 const reply = (
   content: string,
@@ -75,6 +84,8 @@ function runtimeFor(
     settings?: CircleSettings;
     approve?: () => Promise<'approve'>;
     extraTools?: Tool[];
+    /** The outermost folder instruction files are read from: nothing above the test's own. */
+    ceiling?: string;
   } = {},
 ) {
   const runtime = new AgentRuntime({
@@ -85,6 +96,7 @@ function runtimeFor(
     model,
     ...(options.approve ? { approve: options.approve } : {}),
     ...(options.extraTools ? { extraTools: options.extraTools } : {}),
+    ...(options.ceiling ? { instructionCeiling: options.ceiling } : {}),
   });
   cleanup(t, () => runtime.close());
   return runtime;
@@ -576,7 +588,152 @@ test('the built-in plan researches read-only from a prompt of its own', async (t
   assert.match(description, /The built-in\s+explore and plan only read/);
 });
 
-test('memory, isolation and color are read and offered, and /agents says they are not supported yet', async (t) => {
+/** A file with the folders it is in. */
+function put(path: string, text: string): void {
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, text);
+}
+
+test("a subagent starts with the instruction files the conversation goes by; explore, plan and a definition with omitInstructions start without them, and still get a folder's files when they work in it", async (t) => {
+  const paths = folders(t);
+  const { workspace, userHome, home } = paths;
+  put(join(workspace, 'AGENTS.md'), 'PROJECT RULES');
+  put(join(workspace, '.claude', 'rules', 'always.md'), 'ALWAYS RULE');
+  put(join(workspace, 'MEMORY.md'), 'PROJECT NOTES');
+  put(join(userHome, '.claude', 'CLAUDE.md'), 'MY RULES');
+  put(join(workspace, 'sub', 'CLAUDE.md'), 'SUB FOLDER RULES');
+  put(join(workspace, 'sub', 'x.ts'), 'export {};\n');
+  agent(join(home, 'agents'), 'worker', '');
+  agent(join(home, 'agents'), 'bare', 'omitInstructions: true\n');
+  const read = (id: string) => ({
+    id,
+    name: 'read_file',
+    args: { file_path: 'sub/x.ts' },
+  });
+  const model = modelByAsker({
+    go: [
+      reply('', [
+        task('g', 'do the general work', 'general-purpose'),
+        task('w', 'do the work', 'worker'),
+        task('b', 'do it bare', 'bare'),
+        task('e', 'look around', 'explore'),
+        task('p', 'research it', 'plan'),
+      ]),
+      reply('done'),
+      // The next turn of the same conversation
+      reply('', [task('l', 'do it later', 'worker')]),
+      reply('done again'),
+    ],
+    'do the general work': [reply('general')],
+    'do the work': [reply('', [read('rw')]), reply('worked')],
+    'do it bare': [reply('', [read('rb')]), reply('bare')],
+    'look around': [reply('', [read('re')]), reply('looked')],
+    'research it': [reply('researched')],
+    'do it later': [reply('later')],
+  });
+  const runtime = runtimeFor(t, paths, model, {
+    settings: trustFolder(defaultSettings(), workspace),
+    ceiling: paths.root,
+  });
+  runtime.policy.setYolo(runtime.session.id, true);
+  await runtime.harness.run('go');
+  const requestsOf = (key: string) =>
+    model.requests.filter((request) => askedBy(request, key));
+  const systemOf = (key: string): string => requestsOf(key)[0]!.system;
+  // The files as the conversation's own prompt has them: yours, the project's with its rules,
+  // the workspace's memory, and the word that they are here
+  const conversation = runtime.harness.system;
+  const parts = [
+    /<memory_file path="[^"]*CLAUDE\.md">\nMY RULES\n<\/memory_file>/,
+    /<project_instructions path="[^"]*AGENTS\.md">\nPROJECT RULES\n<\/project_instructions>/,
+    /<project_instructions path="[^"]*always\.md">\nALWAYS RULE\n<\/project_instructions>/,
+    /<memory_file path="[^"]*MEMORY\.md">\nPROJECT NOTES\n<\/memory_file>/,
+    /Those of this folder and the folders above it are already in this prompt/,
+  ];
+  for (const part of parts) assert.match(conversation, part);
+  for (const key of ['do the general work', 'do the work']) {
+    const system = systemOf(key);
+    for (const part of parts) assert.match(system, part, key);
+    // After Circle's paths and before the environment, in the order the conversation has them
+    const at = (text: string) => system.indexOf(text);
+    assert.ok(at('# Paths (Circle)') < at('MY RULES'), key);
+    assert.ok(at('MY RULES') < at('PROJECT RULES'), key);
+    assert.ok(at('PROJECT RULES') < at('PROJECT NOTES'), key);
+    assert.ok(at('PROJECT NOTES') < at('<env>'), key);
+    // Its own prompt, not the conversation's
+    assert.ok(!system.includes('# Doing tasks'), key);
+  }
+  // The read-only ones that ship with Circle, and a definition that leaves them out
+  for (const key of ['do it bare', 'look around', 'research it'])
+    assert.doesNotMatch(
+      systemOf(key),
+      /PROJECT RULES|ALWAYS RULE|MY RULES|PROJECT NOTES|already in this prompt/,
+      key,
+    );
+  // What holds for a folder below the workspace comes to each of them as it works there
+  for (const key of ['do the work', 'do it bare', 'look around']) {
+    const given = requestsOf(key)[1]!.messages.filter(
+      (message) => message.internal === 'instructions',
+    );
+    assert.equal(given.length, 1, key);
+    assert.match(given[0]!.content, /SUB FOLDER RULES/, key);
+    assert.doesNotMatch(given[0]!.content, /PROJECT RULES/, key);
+  }
+  // A subagent started later in the conversation goes by the conversation's copy, not by
+  // what the disk has since
+  writeFileSync(join(workspace, 'AGENTS.md'), 'CHANGED SINCE');
+  await runtime.harness.run('go again');
+  assert.match(systemOf('do it later'), /PROJECT RULES/);
+  assert.doesNotMatch(systemOf('do it later'), /CHANGED SINCE/);
+  // /agents says which definition starts without them
+  const listing = runtime.inspectSubagents().agents;
+  assert.equal(
+    listing.find((item) => item.name === 'bare')?.omitInstructions,
+    true,
+  );
+  assert.equal(
+    listing.find((item) => item.name === 'worker')?.omitInstructions,
+    undefined,
+  );
+});
+
+test('a run without instruction files gives a subagent none, and a definition says omitInstructions with true or false only', async (t) => {
+  const paths = folders(t);
+  const { workspace, userHome, home } = paths;
+  put(join(workspace, 'AGENTS.md'), 'PROJECT RULES');
+  put(join(userHome, '.claude', 'CLAUDE.md'), 'MY RULES');
+  agent(join(home, 'agents'), 'worker', '');
+  agent(join(home, 'agents'), 'unsure', 'omitInstructions: maybe\n');
+  const model = modelByAsker({
+    go: [reply('', [task('w', 'do the work', 'worker')]), reply('done')],
+    'do the work': [reply('worked')],
+  });
+  const runtime = runtimeFor(t, paths, model, {
+    settings: trustFolder(defaultSettings(), workspace),
+    ceiling: paths.root,
+  });
+  runtime.runOptions.no_context_files = true;
+  runtime.policy.setYolo(runtime.session.id, true);
+  await runtime.harness.run('go');
+  const system = model.requests.find((request) =>
+    askedBy(request, 'do the work'),
+  )!.system;
+  assert.doesNotMatch(system, /PROJECT RULES|MY RULES|already in this prompt/);
+  assert.match(system, /# Paths \(Circle\)/);
+  // A value that is neither keeps the definition from being offered, with the reason
+  const { agents, problems } = runtime.inspectSubagents();
+  assert.ok(!agents.some((item) => item.name === 'unsure'));
+  assert.ok(
+    problems.some((line) =>
+      /unsure\.md.*omitInstructions must be true or false, not "maybe"/.test(
+        line,
+      ),
+    ),
+    problems.join('\n'),
+  );
+});
+
+test('isolation and color are read and offered, and /agents says they are not supported yet; memory is read too, and is not kept where the session keeps none', async (t) => {
   const paths = folders(t);
   agent(
     join(paths.home, 'agents'),
@@ -590,11 +747,16 @@ test('memory, isolation and color are read and offered, and /agents says they ar
   const runtime = runtimeFor(t, paths, model);
   await runtime.harness.run('go');
   assert.equal(resultIn(runtime, runtime.session.id, 'k'), 'kept');
-  assert.deepEqual(
-    runtime.inspectSubagents().agents.find((item) => item.name === 'keeper')
-      ?.unsupported,
-    ['memory project', 'isolation worktree', 'color red'],
-  );
+  const keeper = runtime
+    .inspectSubagents()
+    .agents.find((item) => item.name === 'keeper');
+  assert.deepEqual(keeper?.unsupported, ['isolation worktree', 'color red']);
+  // A runtime with nobody at it keeps no memory, and its subagents none of their own
+  // (tests/agent-memory.test.ts has the session that keeps one)
+  assert.equal(keeper?.memory, undefined);
+  assert.deepEqual(keeper?.notApplied, [
+    'memory project: this session keeps no memory',
+  ]);
   // The file is read where Circle reads definitions
   assert.equal(
     discoverSubagents(paths.workspace, paths.home, paths.userHome).agents[0]

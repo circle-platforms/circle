@@ -2,7 +2,7 @@
 // line with its type, calls, time and tokens and, while it runs, its last three calls;
 // ctrl+o lists them all. Its page: a band on the panel background (lamp, name, position among its siblings,
 // status, calls, tokens, time, and the text buttons `main · prev · next`), then its record
-// top to bottom: a row per call with the first line it returned, each round's reasoning
+// top to bottom: a row per call with a summary of its result, each round's reasoning
 // where it happened, and how it ended. Colours come from the palette at every paint.
 import { lampSgr, palette, sgrJoin, type LampState } from '../ink/theme.js';
 import { stringWidth, truncate, wrap } from '../ink/string_width.js';
@@ -20,6 +20,7 @@ import {
   fitSummary,
   reasoningSummary,
   tintedRow,
+  toolResultLines,
   toolTint,
 } from './tool_rows.js';
 
@@ -317,7 +318,7 @@ function formatChars(count: number): string {
     : `${count} chars`;
 }
 
-// A call on the page: its row and the first line of what came back (`returned` for nothing).
+// A call on the page with the first line of its formatted result.
 function callLine(step: ToolStep, width: number, now: number): string {
   const p = palette();
   const segments: [string, string][] = [
@@ -325,11 +326,16 @@ function callLine(step: ToolStep, width: number, now: number): string {
     ...callSegments(step, width - 1, now),
   ];
   if (step.status !== 'running') {
-    const first =
-      terminalText(step.result?.content ?? '')
-        .split('\n')
-        .map((line) => line.trim())
-        .find(Boolean) ?? '';
+    const output = terminalText(step.result?.content ?? '').trim();
+    const lines = output
+      ? toolResultLines(
+          step.call.name,
+          output,
+          step.status === 'error',
+          'summary',
+        )
+      : [];
+    const first = lines.find((line) => line.trim())?.trim() ?? '';
     const summary = clip(first.replace(/^[✓✗❌✖●]\s*/u, ''), 120);
     const room =
       width - segments.reduce((sum, [, text]) => sum + stringWidth(text), 0);

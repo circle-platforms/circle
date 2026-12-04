@@ -56,7 +56,7 @@ export class QuestionCard implements Card<string[][] | null> {
     if (this.origin) title = `${this.origin} · ${title}`;
     const text = question.question.split('\n');
     const lines: CardLine[] =
-      text.length > 6 && !this.expanded
+      text.length > 6 && !this.expanded && !question.whole
         ? [
             ...text
               .slice(0, 4)

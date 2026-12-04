@@ -1,5 +1,6 @@
 import { lstatSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { isAbsolute, join, posix, relative, sep } from 'node:path';
+import { AUTO_MEMORY_FOLDER } from './paths.js';
 import { glob } from 'glob';
 import type { Sandbox } from './sandbox.js';
 import { MAX_LINE_CHARS } from './file_read.js';
@@ -141,7 +142,18 @@ function pathShower(sandbox: Sandbox): (path: string) => string {
         return root;
       }
     });
+  let memory: string | undefined;
+  if (sandbox.memoryRoot)
+    try {
+      memory = realpathSync(sandbox.memoryRoot);
+    } catch {
+      memory = sandbox.memoryRoot;
+    }
   return (path) => {
+    // The model's own memory, by the name the model has for it
+    const kept = memory === undefined ? undefined : inside(memory, path);
+    if (kept !== undefined)
+      return `/${AUTO_MEMORY_FOLDER}/${kept.split(sep).join('/')}`;
     for (const root of roots) {
       const rel = inside(root, path);
       if (rel !== undefined) return '/' + rel.split(sep).join('/');

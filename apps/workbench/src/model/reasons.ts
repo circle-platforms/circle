@@ -13,6 +13,8 @@ const REASONS: Record<string, () => string> = {
     t('changes files outside the workspace'),
   "changes git's or Circle's own files": () =>
     t("changes git's or Circle's own files"),
+  'changes what sessions read from .claude': () =>
+    t('changes what sessions read from .claude'),
   'deletes files': () => t('deletes files'),
   'runs a shell command': () => t('runs a shell command'),
   'only reads': () => t('only reads'),

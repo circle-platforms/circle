@@ -191,3 +191,92 @@ export function gitQueryStartsOnlyGit(folder: string): boolean {
     );
   });
 }
+
+/** The programs that show a file's text, each on one file, as `cat` and `head` do. */
+const FILE_VIEWERS = new Set([
+  'cat',
+  'nl',
+  'bat',
+  'batcat',
+  'head',
+  'tail',
+  'sed',
+  'grep',
+  'egrep',
+  'fgrep',
+  'rg',
+]);
+/** Those of them that look for something: their first word is what they look for, not a file. */
+const SEARCHERS = new Set(['grep', 'egrep', 'fgrep', 'rg']);
+/** The options of each that take the next word as their value. */
+const VALUE_OPTIONS: Record<string, Set<string>> = {
+  head: new Set(['-n', '-c', '--lines', '--bytes']),
+  tail: new Set(['-n', '-c', '--lines', '--bytes']),
+  nl: new Set(['-b', '-f', '-h', '-i', '-l', '-n', '-s', '-v', '-w']),
+  bat: new Set(['-r', '--line-range', '-l', '--language', '-H', '--theme']),
+  batcat: new Set(['-r', '--line-range', '-l', '--language', '-H', '--theme']),
+  grep: new Set(['-A', '-B', '-C', '-m', '--max-count', '--context']),
+  egrep: new Set(['-A', '-B', '-C', '-m', '--max-count', '--context']),
+  fgrep: new Set(['-A', '-B', '-C', '-m', '--max-count', '--context']),
+  rg: new Set(['-A', '-B', '-C', '-m', '--max-count', '--context', '-g', '-t']),
+};
+
+/**
+ * The words of a command that name the files it shows, or nothing when the command is not one
+ * program of those run on its own: no pipe, no redirect, nothing the shell would expand. What
+ * a search looks for and what an option takes as its value are no such words. A command shows
+ * one file, and so reads it as `read_file` does, when there is one such word and it is a file:
+ * that is for the caller to see, who knows the folder. A search through folders shows none,
+ * and `sed` counts only as `sed -n` with lines to print. Not on Windows, whose shells read a
+ * command another way.
+ */
+export function viewedFileWords(
+  command: string,
+  platform: string = process.platform,
+): string[] | undefined {
+  if (platform === 'win32' || /[$`<>\n\r\0*?~{}()!#;&|[\]]/.test(command))
+    return undefined;
+  const tokens = commandTokens(command, platform);
+  if (!tokens || tokens.length < 2) return undefined;
+  const [head, ...args] = tokens;
+  const program = head!.split('/').at(-1)!;
+  if (!FILE_VIEWERS.has(program)) return undefined;
+  if (program === 'sed') {
+    // Prints lines and changes nothing: `sed -n '3,9p' file`
+    if (
+      args.length !== 3 ||
+      args[0] !== '-n' ||
+      !/^\d+(?:,\d+)?p$/.test(args[1]!)
+    )
+      return undefined;
+    return [args[2]!];
+  }
+  const search = SEARCHERS.has(program);
+  const valued = VALUE_OPTIONS[program];
+  const words: string[] = [];
+  // The first word of a search is what it looks for, unless an option gave that
+  let sought = !search;
+  let options = true;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!;
+    if (options && arg === '--') {
+      options = false;
+      continue;
+    }
+    if (options && arg.startsWith('-') && arg !== '-') {
+      if (search && /^(?:-[A-Za-z]*[rR][A-Za-z]*|--\w*recursive)$/.test(arg))
+        return undefined;
+      if (search && ['-e', '--regexp', '-f', '--file'].includes(arg)) {
+        sought = true;
+        i++;
+      } else if (valued?.has(arg)) i++;
+      continue;
+    }
+    if (!sought) {
+      sought = true;
+      continue;
+    }
+    words.push(arg);
+  }
+  return words.length ? words : undefined;
+}

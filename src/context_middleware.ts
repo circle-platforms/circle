@@ -13,6 +13,7 @@ import { planReminder } from './middleware/plan_tail.js';
 import { loopReminder } from './middleware/loop_guard.js';
 import {
   AUTO_COMPACT_SHARE,
+  atContextNoticeThreshold,
   compactionPoint,
   contextReminder,
 } from './middleware/context_notice.js';
@@ -33,6 +34,7 @@ import {
   PROMPT_CACHE_LIFETIME_MS,
 } from './request_budget.js';
 import { CompactionEngine, type CompactionFrame } from './compaction_engine.js';
+import { laterRestoredOnly } from './compaction_restore.js';
 // When a request would carry more images and PDFs than MEDIA_LIMIT, the older ones are left
 // out down to the newest that fit MEDIA_KEEP, all in one go, so the requests after stay the
 // same (and cached) until they fill up again. The newest message keeps its own whatever size.
@@ -101,6 +103,19 @@ export interface ContextOptions {
       summary: string,
     ) => Promise<void>;
   };
+  /**
+   * A summary took the place of a conversation's earlier messages. Told before the hooks after a
+   * compaction run, and with or without hooks.
+   */
+  compacted?: (sessionId: string) => void | Promise<void>;
+  /**
+   * The system prompt and tools a conversation's next request has now, for a caller whose prompt
+   * `compacted` can change: the request is measured again with them. Without it, or for a
+   * conversation it knows nothing of, the ones `prepare` was given are measured.
+   */
+  currentFrame?: (
+    sessionId: string,
+  ) => { system: string; tools: Tool[] } | undefined;
 }
 export function messageTokens(messages: Message[]): number {
   return messageTokenEstimate(messages);
@@ -270,8 +285,11 @@ export class ContextManager {
   }
   private projectWith(messages: Message[], state: ContextState): Message[] {
     const droppedMedia = new Set(state.droppedMedia ?? []);
+    // What a summary gave back holds until the next summary gives it back again: an earlier
+    // one that the next summary kept in the conversation's last messages keeps its place, one
+    // message for one, and says nothing more
     return pruneMessages(
-      messages.map((message) => {
+      laterRestoredOnly(messages).map((message) => {
         if (droppedMedia.has(message.id) && message.attachments?.length)
           message = {
             ...message,
@@ -348,6 +366,9 @@ export class ContextManager {
         trigger:
           estimate >= budget.window * AUTO_COMPACT_SHARE ? 'auto' : 'overflow',
       });
+      // What the request will be sent with, when the compaction changed it
+      const frame = this.options.currentFrame?.(sessionId);
+      if (frame) ({ system, tools } = frame);
       projected = this.project(sessionId);
       budget = requestBudget(
         model,
@@ -410,6 +431,29 @@ export class ContextManager {
     }
     return projected;
   }
+  /**
+   * Whether a conversation's next request, with these messages after what it has now, stays
+   * short of the point at which the model is told that its context fills: what a summary gives
+   * back may not have a summary asked for again at once.
+   */
+  fitsBeforeNotice(
+    sessionId: string,
+    model: ChatModel,
+    frame: { system: string; tools: Tool[] },
+    extra: Message[],
+  ): boolean {
+    const budget = requestBudget(
+      model,
+      {
+        system: frame.system,
+        tools: frame.tools,
+        // A give-back among them makes an earlier one the short one it will be
+        messages: laterRestoredOnly([...this.project(sessionId), ...extra]),
+      },
+      this.options.contextWindow,
+    );
+    return budget.fits && !atContextNoticeThreshold(budget);
+  }
   async compact(
     sessionId: string,
     model: ChatModel,
@@ -418,8 +462,20 @@ export class ContextManager {
     frame: CompactionFrame = {},
   ): Promise<string> {
     const hooks = this.options.compactHooks;
-    if (!hooks)
-      return this.compactor.compact(sessionId, model, signal, hint, frame);
+    const prior = this.store.contextState(sessionId).summary?.cutoffMessageId;
+    if (!hooks) {
+      const result = await this.compactor.compact(
+        sessionId,
+        model,
+        signal,
+        hint,
+        frame,
+      );
+      const summary = this.store.contextState(sessionId).summary;
+      if (summary && summary.cutoffMessageId !== prior)
+        await this.options.compacted?.(sessionId);
+      return result;
+    }
     const trigger =
       frame.hookTrigger ??
       (frame.trigger === 'auto' || frame.trigger === 'overflow'
@@ -429,7 +485,6 @@ export class ContextManager {
     const before = await hooks.before(sessionId, trigger, hint, signal);
     if (before.blocked !== undefined)
       return `Compaction blocked by a hook: ${before.blocked}`;
-    const prior = this.store.contextState(sessionId).summary?.cutoffMessageId;
     const result = await this.compactor.compact(
       sessionId,
       model,
@@ -438,8 +493,10 @@ export class ContextManager {
       frame,
     );
     const summary = this.store.contextState(sessionId).summary;
-    if (summary && summary.cutoffMessageId !== prior)
+    if (summary && summary.cutoffMessageId !== prior) {
+      await this.options.compacted?.(sessionId);
       await hooks.after(sessionId, trigger, summary.text);
+    }
     return result;
   }
 }

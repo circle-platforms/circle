@@ -107,6 +107,7 @@ export const common: Record<string, string> = {
   'changes files in the workspace': '修改工作区内的文件',
   'changes files outside the workspace': '修改工作区外的文件',
   "changes git's or Circle's own files": '修改 git 或 Circle 自身的文件',
+  'changes what sessions read from .claude': '修改会话从 .claude 读取的内容',
   'deletes files': '删除文件',
   'runs a shell command': '运行 shell 命令',
   'only reads': '只读取',

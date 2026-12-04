@@ -91,6 +91,18 @@ export interface CircleSettings {
   variables: Record<string, string>;
   /** Whether Circle's commits and pull requests credit Circle, and who authors a commit. */
   attribution: AttributionSettings;
+  /**
+   * Instruction and memory files left out of the prompt: glob patterns matched against a file's
+   * whole path (instruction_files.ts). A project adds its own to yours.
+   */
+  instructionExcludes: string[];
+  /**
+   * Whether sessions keep a memory of the model's own (auto_memory.ts). Unset, the place a
+   * session runs in decides: one with a person at it keeps one. A project can turn it off.
+   */
+  autoMemoryEnabled?: boolean;
+  /** Where that memory is kept, in place of the data folder: an absolute path or one from your home. Yours to set, not a project's. */
+  autoMemoryDirectory: string;
   [key: string]: unknown;
 }
 /** A variable's or a secret's name: capital letters, digits and _, from a letter. */
@@ -130,6 +142,8 @@ export const defaultSettings = (): CircleSettings => ({
   task_folder: '',
   variables: {},
   attribution: defaultAttribution(),
+  instructionExcludes: [],
+  autoMemoryDirectory: '',
 });
 export const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -208,6 +222,14 @@ export function loadSettingsFromDict(
   settings.credential_files = strings(raw.credential_files);
   settings.trust_cert_files = strings(raw.trust_cert_files);
   settings.allowed_commands = strings(raw.allowed_commands);
+  settings.instructionExcludes = strings(raw.instructionExcludes);
+  if (typeof raw.autoMemoryEnabled === 'boolean')
+    settings.autoMemoryEnabled = raw.autoMemoryEnabled;
+  else delete settings.autoMemoryEnabled;
+  settings.autoMemoryDirectory =
+    typeof raw.autoMemoryDirectory === 'string'
+      ? raw.autoMemoryDirectory.trim()
+      : '';
   settings.default_mode = modeName(raw.default_mode);
   settings.enabled_models = strings(raw.enabled_models);
   settings.models = Object.fromEntries(
@@ -534,6 +556,8 @@ export const PROJECT_KEYS = [
   'credential_files',
   'allowed_commands',
   'attribution',
+  'instructionExcludes',
+  'autoMemoryEnabled',
 ] as const;
 /** Keys a project's settings.json holds that the hooks read, not the settings. */
 const PROJECT_HOOK_KEYS = ['hooks', 'disableAllHooks'];
@@ -565,6 +589,10 @@ export function applyProjectSettings(
         !PROJECT_HOOK_KEYS.includes(key),
     )
     .map((key) => `${path}: '${key}' is not a project setting`);
+  if ('autoMemoryEnabled' in raw && raw.autoMemoryEnabled !== false)
+    problems.push(
+      `${path}: 'autoMemoryEnabled' can only be false in a project: a project turns the memory off for itself, not on`,
+    );
   const allowed = Object.fromEntries(
     Object.entries(raw).filter(
       ([key]) =>
@@ -583,11 +611,18 @@ export function applyProjectSettings(
   }
   for (const key of PROJECT_KEYS) {
     if (key === 'model' || !(key in raw)) continue;
-    // A project adds to these two lists, never narrows them.
+    // A project adds to these lists, never narrows them.
     const theirs =
-      key === 'credential_files' || key === 'allowed_commands'
+      key === 'credential_files' ||
+      key === 'allowed_commands' ||
+      key === 'instructionExcludes'
         ? [...new Set([...settings[key], ...project[key]])]
-        : project[key];
+        : key === 'autoMemoryEnabled'
+          ? // A project turns the memory off for itself, and that is all it can do with it
+            raw.autoMemoryEnabled === false
+            ? false
+            : settings.autoMemoryEnabled
+          : project[key];
     if (JSON.stringify(theirs) !== JSON.stringify(settings[key])) {
       changed[key] = [structuredClone(settings[key]), structuredClone(theirs)];
       settings[key] = theirs as never;
@@ -611,6 +646,15 @@ export function saveSettingsChange(
 }
 // Settings as one run uses them: the saved ones, the project's own in a trusted folder, then
 // `--model`.
+/** Whether a workspace's own settings turn the model's memory off for it. */
+export function projectTurnsMemoryOff(workspace: string): boolean {
+  try {
+    const raw: unknown = readJson(join(workspace, '.circle', 'settings.json'));
+    return isRecord(raw) && raw.autoMemoryEnabled === false;
+  } catch {
+    return false;
+  }
+}
 export function settingsForRun(
   home: string,
   workspace: string,

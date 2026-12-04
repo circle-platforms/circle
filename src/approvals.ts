@@ -22,6 +22,7 @@ import {
   DEFAULT_CREDENTIAL_FILES,
   matchPattern,
   protectedWorkspaceName,
+  sessionFolderName,
 } from './file_patterns.js';
 import {
   decideRule,
@@ -1346,6 +1347,8 @@ export class ApprovalPolicy {
       // What git or Circle will later run or obey: a hook, a filter in the repository's
       // configuration, the project's own settings, rules, hooks and extensions.
       let own = false;
+      // What later sessions read from the `.claude` folder: instructions, rules, skills, subagents
+      let read = false;
       const inside =
         paths.length > 0 &&
         paths.every((path) => {
@@ -1357,16 +1360,21 @@ export class ApprovalPolicy {
           const rel = relative(root, target);
           const within =
             !isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + sep);
-          if (within || this.worktree?.(target) === true)
-            own ||= (within ? rel.split(sep) : checkoutNames(target)).some(
-              (name) => protectedWorkspaceName(name, [], process.platform),
+          if (within || this.worktree?.(target) === true) {
+            const names = within ? rel.split(sep) : checkoutNames(target);
+            own ||= names.some((name) =>
+              protectedWorkspaceName(name, [], process.platform),
             );
+            read ||= sessionFolderName(names, process.platform);
+          }
           return Boolean(path) && (within || this.worktree?.(target) === true);
         });
       // Not a change like any other in the workspace: `accept edits` and an answer kept
       // for workspace changes do not cover it, so it asks each time.
       if (inside && own)
         return review('ASK', "changes git's or Circle's own files");
+      if (inside && read)
+        return review('ASK', 'changes what sessions read from .claude');
       return review(
         'ASK',
         inside

@@ -10,6 +10,7 @@ import {
   rmSync,
 } from 'node:fs';
 import { dirname, isAbsolute, join, sep } from 'node:path';
+import { indexNotice, memoryFileText } from './auto_memory.js';
 import { tmpdir } from 'node:os';
 import { glob } from 'glob';
 import type { Tool, ToolContext } from './types.js';
@@ -50,6 +51,21 @@ export interface ToolHooks {
   knowledge?: KnowledgeService;
   knowledgeShare?: Parameters<typeof knowledgeTools>[1];
   fileMutations?: FileMutations;
+  /**
+   * Whether a path is the index of the model's own memory as this session's prompt has it,
+   * whole: the model may then change it without reading it with read_file first.
+   */
+  memoryIndexRead?: (path: string, sessionId: string) => boolean;
+  /**
+   * The files each conversation has read, by its session, kept by the caller: a file a summary
+   * gave back counts as read, as one read with read_file does.
+   */
+  readFiles?: Map<string, Set<string>>;
+  /**
+   * The window's file backend as the caller keeps it, in place of one made here from
+   * `fileMutations`: what it reads for the caller counts as read for these tools.
+   */
+  mutationTools?: FileMutationTools;
   captures?: <T>(
     paths: string[],
     signal: AbortSignal,
@@ -134,7 +150,7 @@ const answerCommand = (
   return commandAnswer(output, exitCode, timedOut);
 };
 export function buildTools(sandbox: Sandbox, hooks: ToolHooks = {}): Tool[] {
-  const readBySession = new Map<string, Set<string>>();
+  const readBySession = hooks.readFiles ?? new Map<string, Set<string>>();
   const sessionRead = (context: ToolContext): Set<string> => {
     const key = context.sessionId ?? '';
     let seen = readBySession.get(key);
@@ -144,31 +160,86 @@ export function buildTools(sandbox: Sandbox, hooks: ToolHooks = {}): Tool[] {
     }
     return seen;
   };
-  const mutations = hooks.fileMutations
-    ? new FileMutationTools(sandbox, hooks.fileMutations)
-    : undefined;
+  const mutations =
+    hooks.mutationTools ??
+    (hooks.fileMutations
+      ? new FileMutationTools(sandbox, hooks.fileMutations)
+      : undefined);
   const captures = hooks.captures;
-  // Circle's own plan file is a working note, not the person's file: /rewind leaves it.
-  const worthRecording = (path: string): boolean =>
-    captures !== undefined && !sandbox.isPlanFile(path);
+  // Circle's own plan file and a memory, the model's own or a subagent's, are working notes,
+  // not the person's files: /rewind leaves them.
+  const worthRecording = (path: string, context: ToolContext): boolean =>
+    captures !== undefined &&
+    !sandbox.isPlanFile(path) &&
+    !sandbox.isMemoryFileFor(context.sessionId, path);
   const tools: Tool[] = hooks.knowledge
     ? knowledgeTools(hooks.knowledge, hooks.knowledgeShare)
     : [];
   // Plan mode's plan is Circle's own file in the data folder, as the offloaded output
   // read_file reads is: it is written directly, and the workspace's file backend, which
   // knows only granted files, has no part in it.
-  const writesPlan = (tool: string, args: Record<string, unknown>): boolean => {
+  const writesPlan = (
+    tool: string,
+    args: Record<string, unknown>,
+    context: ToolContext,
+  ): boolean => {
     try {
       const paths =
         tool === 'apply_patch'
           ? patchFilePaths(string(args, 'patchText'), sandbox)
           : [sandbox.resolvePath(string(args, 'file_path', 'path'))];
       return (
-        paths.length > 0 && paths.every((path) => sandbox.isPlanFile(path))
+        paths.length > 0 &&
+        paths.every(
+          (path) =>
+            sandbox.isPlanFile(path) ||
+            // A memory is written whole or edited: a patch to one is refused
+            (tool !== 'apply_patch' &&
+              sandbox.isMemoryFileFor(context.sessionId, path)),
+        )
       );
     } catch {
       return false;
     }
+  };
+  // A memory is written whole or edited, where what goes into it is checked and stamped: a
+  // patch that touches one is refused, in the window before its file backend sees it
+  const refuseMemoryPatch = (
+    args: Record<string, unknown>,
+    context: ToolContext,
+  ): void => {
+    let paths: string[];
+    try {
+      paths = patchFilePaths(string(args, 'patchText'), sandbox);
+    } catch {
+      return;
+    }
+    // The model's own memory or a subagent's
+    const memory = paths.find((path) =>
+      sandbox.isMemoryFileFor(context.sessionId, path),
+    );
+    if (memory)
+      throw new Error(
+        `apply_patch does not write memories: write ${memory} with write_file or edit_file`,
+      );
+  };
+  // What the model is told with the result of a write to its memory: the line the frontmatter
+  // was given, which an edit after it has to match, and for the index how long it is
+  const memoryNotice = (
+    path: string,
+    given: string,
+    written: string,
+    context: ToolContext,
+  ): string => {
+    const stamp =
+      written !== given ? /^modified: .*$/m.exec(written)?.[0] : undefined;
+    const notice = sandbox.isMemoryIndexFor(context.sessionId, path)
+      ? indexNotice(written)
+      : undefined;
+    return (
+      (stamp ? `\nIts frontmatter now says ${stamp}.` : '') +
+      (notice ? `\n${notice}` : '')
+    );
   };
   // See authorizeFileRead: the rules MCP file parameters read by too
   const authorizeRead = (
@@ -317,20 +388,31 @@ export function buildTools(sandbox: Sandbox, hooks: ToolHooks = {}): Tool[] {
       ['file_path', 'content'],
     ),
     async (args, context) => {
-      if (mutations && !writesPlan('write_file', args))
+      if (mutations && !writesPlan('write_file', args, context))
         return (await mutations.prepareWrite(args, context))(args, context);
       const path = sandbox.resolvePath(string(args, 'file_path', 'path'));
       sandbox.checkMutablePath(path);
       const seen = sessionRead(context);
-      const content = string(args, 'content');
+      // A memory, the model's own or a subagent's: no credential goes into it, and it says
+      // when it was written
+      const memory = sandbox.isMemoryFileFor(context.sessionId, path);
+      const content = memory
+        ? memoryFileText(string(args, 'content'))
+        : string(args, 'content');
       const write = (): void => {
         mkdirSync(dirname(path), { recursive: true });
         writeFileSync(path, content);
       };
-      if (worthRecording(path)) await captures!([path], context.signal, write);
+      if (worthRecording(path, context))
+        await captures!([path], context.signal, write);
       else write();
       seen.add(path);
-      return `Wrote ${path}`;
+      return (
+        `Wrote ${path}` +
+        (memory
+          ? memoryNotice(path, string(args, 'content'), content, context)
+          : '')
+      );
     },
   );
   add(
@@ -346,11 +428,15 @@ export function buildTools(sandbox: Sandbox, hooks: ToolHooks = {}): Tool[] {
       ['file_path', 'old_string', 'new_string'],
     ),
     async (args, context) => {
-      if (mutations && !writesPlan('edit_file', args))
+      if (mutations && !writesPlan('edit_file', args, context))
         return (await mutations.prepareEdit(args, context))(args, context);
       const path = sandbox.resolvePath(string(args, 'file_path', 'path'));
       sandbox.checkMutablePath(path);
-      if (!sessionRead(context).has(path))
+      // The index of the model's memory is in its prompt: it has read what it changes
+      if (
+        !sessionRead(context).has(path) &&
+        !hooks.memoryIndexRead?.(path, context.sessionId)
+      )
         throw new Error('read_file must be called before editing this file');
       const content = readFileSync(path, 'utf8');
       const old = string(args, 'old_string', 'oldString');
@@ -362,16 +448,21 @@ export function buildTools(sandbox: Sandbox, hooks: ToolHooks = {}): Tool[] {
         throw new Error(
           'Found multiple matches for oldString. Provide more surrounding lines or use replaceAll.',
         );
-      const edited =
+      const replaced =
         args.replace_all || args.replaceAll
           ? content.replaceAll(old, replacement)
           : content.replace(old, replacement);
-      if (worthRecording(path))
+      const memory = sandbox.isMemoryFileFor(context.sessionId, path);
+      const edited = memory ? memoryFileText(replaced) : replaced;
+      if (worthRecording(path, context))
         await captures!([path], context.signal, () => {
           writeFileSync(path, edited);
         });
       else writeFileSync(path, edited);
-      return `Edited ${path}`;
+      return (
+        `Edited ${path}` +
+        (memory ? memoryNotice(path, replaced, edited, context) : '')
+      );
     },
   );
   add(
@@ -382,7 +473,8 @@ export function buildTools(sandbox: Sandbox, hooks: ToolHooks = {}): Tool[] {
     ]),
     async (args, context) => {
       const patch = string(args, 'patchText');
-      if (mutations && !writesPlan('apply_patch', args))
+      refuseMemoryPatch(args, context);
+      if (mutations && !writesPlan('apply_patch', args, context))
         return (await mutations.preparePatch(args, context))(args, context);
       const seen = sessionRead(context);
       const apply = (): string => {
@@ -394,9 +486,11 @@ export function buildTools(sandbox: Sandbox, hooks: ToolHooks = {}): Tool[] {
         return patchSummary(changes);
       };
       const paths = patchFilePaths(patch, sandbox);
-      if (paths.length && paths.every((path) => worthRecording(path)))
+      // The person's files of the patch are recorded for /rewind, whatever else it writes
+      const recorded = paths.filter((path) => worthRecording(path, context));
+      if (recorded.length)
         // The journal needs the paths before the patch runs; applyPatch checks them again.
-        return await captures!(paths, context.signal, apply);
+        return await captures!(recorded, context.signal, apply);
       return apply();
     },
   );
@@ -407,8 +501,12 @@ export function buildTools(sandbox: Sandbox, hooks: ToolHooks = {}): Tool[] {
       ['apply_patch', mutations.preparePatch],
     ] as const) {
       const tool = tools.find((tool) => tool.name === name)!;
-      tool.prepare = async (args, context) =>
-        writesPlan(name, args) ? tool.run : prepare(args, context);
+      tool.prepare = async (args, context) => {
+        if (name === 'apply_patch') refuseMemoryPatch(args, context);
+        return writesPlan(name, args, context)
+          ? tool.run
+          : prepare(args, context);
+      };
     }
   add(
     'ls',

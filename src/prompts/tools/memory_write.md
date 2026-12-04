@@ -1,1 +1,1 @@
-Create, replace, enable, disable or delete personal memory against expected_head. Always requires person confirmation; credential and size checks run before persistence.
+Create, replace, enable, disable or delete personal memory against expected_head. Always requires person confirmation; credential and size checks run before persistence. This is the person's own preference document, which they confirm and which follows them to their other machines. Notes of your own about a project are not written here: where a session has a memory folder, they are files in it.

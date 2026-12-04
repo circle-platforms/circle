@@ -230,9 +230,26 @@ export interface HarnessOptions {
   prepareMessages?: (signal: AbortSignal) => Promise<Message[]>;
   approvalSessionId?: string;
   parentPlanMode?: () => boolean;
+  /**
+   * What the conversation is given for the files a tool call of its own worked on: a message
+   * that goes in after the results of the call's batch, or nothing. `queued` are the messages
+   * of that kind the batch has not saved yet. A failure to find one changes nothing of the call.
+   */
+  instructions?: (touch: {
+    sessionId: string;
+    tool: string;
+    args: Record<string, unknown>;
+    queued: Message[];
+  }) => Message | undefined;
   /** A call that writes only this conversation's plan file: plan mode lets it run, and
    * it never asks. */
   planFileMutation?: (call: ToolCall) => boolean;
+  /**
+   * Whether a call only writes a memory of the model's own (auto_memory.ts): it is not asked
+   * about, as the plan file is not. Unlike the plan file it is still refused in read-only
+   * mode, where nothing is written but the plan.
+   */
+  memoryFileMutation?: (call: ToolCall) => boolean;
   /** What plan mode tells the model, with the path of its plan file. Without it, a
    * read-only harness, such as a subagent's, may change nothing. */
   planPrompt?: () => string;
@@ -1744,14 +1761,35 @@ export class Harness {
       hook: notice,
     });
   }
+  /** The instruction files that hold for what a call worked on wait with the hooks' words for the batch's results. */
+  private queueInstructions(tool: string, args: Record<string, unknown>): void {
+    if (!this.options.instructions) return;
+    try {
+      const note = this.options.instructions({
+        sessionId: this.sessionId,
+        tool,
+        args,
+        queued: this.hookNotes.filter(
+          (message) => message.internal === 'instructions',
+        ),
+      });
+      if (note) this.hookNotes.push(note);
+    } catch {
+      /* A file that cannot be found or read is no reason for the call to fail. */
+    }
+  }
   private flushHookNotes(): void {
     const notes = this.hookNotes;
     if (!notes.length) return;
     this.hookNotes = [];
     for (const note of notes) this.save(note);
-    this.bus.emit('info', {
-      payload: { hook_notice: true, count: notes.length },
-    });
+    const hooks = notes.filter(
+      (note) => note.internal === 'hook_notice',
+    ).length;
+    if (hooks)
+      this.bus.emit('info', {
+        payload: { hook_notice: true, count: hooks },
+      });
   }
   private saveHook(notice: HookNotice, given = false): void {
     this.queueHook(notice, given);
@@ -2436,6 +2474,7 @@ export class Harness {
           !skillAllowed &&
           !workflowAllowed &&
           !this.options.planFileMutation?.(call) &&
+          !this.options.memoryFileMutation?.(call) &&
           effect !== 'read' &&
           tool.approval !== false &&
           (this.options.policy.needsApproval(
@@ -2636,6 +2675,9 @@ export class Harness {
       content = after?.updatedToolOutput ?? output;
       if (hookLine) content = `${hookLine}\n\n${content}`;
       if (after) content = this.afterToolHooks(after, content);
+      // What holds for the files it worked on is the model's to read with the result. Not for
+      // a call a workflow's script makes: its result is the script's
+      if (!quiet) this.queueInstructions(call.name, args);
     } catch (error) {
       status = 'error';
       recoverable = error instanceof RecoverableToolError;

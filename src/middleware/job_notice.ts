@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { Message } from '../types.js';
+import { lastBeforeInstructions } from '../tool_history.js';
 import { jobLine, type Job } from '../jobs.js';
 export function runningJobReminder(
   jobs: Job[],
@@ -21,7 +22,8 @@ export function pollingJobReminder(
   jobs: Job[],
   raw: Message[],
 ): Message | undefined {
-  if (!jobs.length || raw.at(-1)?.role !== 'tool') return undefined;
+  if (!jobs.length || lastBeforeInstructions(raw)?.role !== 'tool')
+    return undefined;
   const lastUser = raw.findLastIndex(
     (message) => message.role === 'user' && !message.internal,
   );

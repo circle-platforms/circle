@@ -1,7 +1,15 @@
 import { existsSync, readFileSync, statSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { platform } from 'node:os';
+import { agentMemorySection, type AgentMemoryScope } from './agent_memory.js';
+import {
+  AUTO_MEMORY_FOLDER,
+  AUTO_MEMORY_INDEX,
+  INDEX_BYTES,
+  INDEX_LINES,
+  type MemoryIndex,
+} from './auto_memory.js';
 import { currentBranch } from './git_info.js';
 import {
   attributionSection,
@@ -9,7 +17,10 @@ import {
   type AttributionSettings,
 } from './attribution.js';
 import type { RunOptions } from './run_options.js';
-import { formatMemorySources, readCappedText } from './memory_sources.js';
+import {
+  readInstructions,
+  type InstructionSnapshot,
+} from './instruction_files.js';
 const prompts = fileURLToPath(new URL('./prompts/', import.meta.url));
 export function readPrompt(...parts: string[]): string {
   return readFileSync(join(prompts, ...parts), 'utf8').trim();
@@ -47,33 +58,6 @@ export function selectSessionPromptName(model: string): string {
   if (name.includes('trinity')) return 'trinity';
   if (/kimi|moonshot/.test(name)) return 'kimi';
   return 'default';
-}
-export function discoverContextFiles(workspace: string): [string, string][] {
-  const files: [string, string][] = [];
-  const seen = new Set<string>();
-  // This folder only. A parent checkout's AGENTS.md must not describe a
-  // different repository to a session opened in a subdirectory.
-  const directory = resolve(workspace);
-  for (const name of [
-    'AGENTS.override.md',
-    'AGENTS.md',
-    'AGENTS.MD',
-    'CLAUDE.md',
-    'CLAUDE.MD',
-  ]) {
-    const path = join(directory, name);
-    try {
-      // bigint: see fileIdentity in memory_sources.ts
-      const stat = statSync(path, { bigint: true });
-      const identity = `${stat.dev}:${stat.ino}`;
-      if (!stat.isFile() || seen.has(identity)) continue;
-      seen.add(identity);
-      files.push([path, readCappedText(path)]);
-    } catch {
-      /* No instruction file here. */
-    }
-  }
-  return files;
 }
 function sessionPrompt(model: string): string {
   let session = readPrompt('session', selectSessionPromptName(model) + '.md')
@@ -145,6 +129,11 @@ export interface ContextInstruction {
 export interface PromptCatalog {
   /** Reports this successful build's project context; never a later rescan. */
   onContextFiles?: (files: readonly ContextInstruction[]) => void;
+  /**
+   * The instruction and memory files as the conversation read them. Without them the files are read
+   * from disk for this one build.
+   */
+  instructions?: InstructionSnapshot;
   userHome?: string;
   localContext?: boolean;
   skills?: { name: string; description: string }[];
@@ -167,6 +156,54 @@ export interface PromptCatalog {
    * reads back.
    */
   outputFolder?: string;
+  /**
+   * The session keeps a memory of the model's own (auto_memory.ts): the prompt says how it is
+   * kept, and has the start of its index when the conversation's files have one.
+   */
+  autoMemory?: boolean;
+  /** That memory is a folder the person named, one for every project. */
+  sharedMemory?: boolean;
+}
+
+/**
+ * What a prompt says of the model's own memory: the start of the index when there is one, and
+ * how memories are kept. One block, so that a prompt handed on to a subagent can go without it.
+ * `shared` is a folder the person named, which every project shares.
+ */
+export function autoMemorySection(
+  index: InstructionSnapshot['autoMemory'],
+  shared = false,
+): string {
+  const shown = index
+    ? `<auto_memory path="/${AUTO_MEMORY_FOLDER}/${AUTO_MEMORY_INDEX}">\n${index.text}${index.truncated ? `\n[the index goes on: a session reads its first ${INDEX_LINES} lines or ${INDEX_BYTES.toLocaleString('en-US')} bytes. Shorten it]` : ''}\n</auto_memory>\n\n`
+    : '';
+  return (
+    shown +
+    readPrompt('session', 'auto-memory.md') +
+    (shared
+      ? '\nThe person keeps one such folder for all their work, not one for each project: say in a memory which project it is about.'
+      : '')
+  );
+}
+/** What a subagent's prompt says of the memory its definition gives it (agent_memory.ts). */
+export function agentMemoryPrompt(
+  dir: string,
+  scope: AgentMemoryScope,
+  index: MemoryIndex | undefined,
+  readOnly = false,
+): string {
+  return (
+    agentMemorySection(
+      dir,
+      scope,
+      index,
+      readPrompt('session', 'agent-memory.md'),
+    ) +
+    // Its writes are refused while it works read-only: it is told so, not to save
+    (readOnly
+      ? '\nYou work read-only: read your memory, and save nothing while you may not write.'
+      : '')
+  );
 }
 /**
  * One MCP server's instructions, set apart as the server's own words, which rank below the
@@ -225,14 +262,64 @@ function variablesSection(
     '\n</variables>'
   );
 }
+/**
+ * A conversation's instruction and memory files as the sections of a prompt, in the order they
+ * are read: your own first, then the project's from the outermost folder down, then the
+ * workspace's memory. What is nearer to the work is read later. A run without instruction
+ * files has no project's.
+ */
+function instructionSections(
+  instructions: InstructionSnapshot,
+  noContextFiles: boolean,
+): string[] {
+  const sections: string[] = [];
+  if (instructions.personal) sections.push(instructions.personal);
+  if (!noContextFiles && instructions.files.length)
+    sections.push(
+      '<project_context>\n' +
+        instructions.files
+          .map(
+            ([path, text]) =>
+              `<project_instructions path="${path}">\n${text}\n</project_instructions>`,
+          )
+          .join('\n\n') +
+        '\n</project_context>',
+    );
+  if (instructions.memory) sections.push(instructions.memory);
+  return sections;
+}
+
+// The model otherwise probes for AGENTS.md beside a README read, and the missing file shows
+// up as a failed read_file. Those of this folder and the folders above it are already in the
+// prompt when they exist, and those of a folder below it come by themselves when it works there.
+const INSTRUCTIONS_ARE_HERE =
+  'Do not call read_file to discover instruction files (AGENTS.md, CLAUDE.md, AGENTS.override.md, MEMORY.md). Those of this folder and the folders above it are already in this prompt; those of a folder below it, and rules for certain files, are given to you when you first work on a file they hold for.';
+
+/**
+ * What a subagent's prompt has beside its own words: Circle's paths, the conversation's
+ * instruction files when it is given them (`instructions`, the copy the conversation goes by),
+ * the environment, and the run's variables.
+ */
 export function ownPromptContext(
   workspace: string,
   model: string,
   protocol: string,
-  catalog: Pick<PromptCatalog, 'outputFolder' | 'variables' | 'secrets'> = {},
+  catalog: Pick<PromptCatalog, 'outputFolder' | 'variables' | 'secrets'> & {
+    instructions?: InstructionSnapshot;
+    noContextFiles?: boolean;
+  } = {},
 ): string {
   return [
     readPrompt('circle_paths.md'),
+    ...(catalog.instructions
+      ? [
+          ...instructionSections(
+            catalog.instructions,
+            catalog.noContextFiles === true,
+          ),
+          ...(catalog.noContextFiles ? [] : [INSTRUCTIONS_ARE_HERE]),
+        ]
+      : []),
     environmentSection(workspace, model, protocol),
     catalog.outputFolder && outputFolderSection(catalog.outputFolder),
     variablesSection(catalog.variables, catalog.secrets),
@@ -261,41 +348,35 @@ export function buildSystemPrompt(
       ];
   if (catalog.sessionPreferences && catalog.localContext !== false)
     sections.push(catalog.sessionPreferences);
-  const files =
-    options.no_context_files || catalog.localContext === false
-      ? []
-      : discoverContextFiles(workspace);
-  if (!options.no_context_files) {
-    if (files.length)
-      sections.push(
-        '<project_context>\n' +
-          files
-            .map(
-              ([path, text]) =>
-                `<project_instructions path="${path}">\n${text}\n</project_instructions>`,
-            )
-            .join('\n\n') +
-          '\n</project_context>',
-      );
-  }
-  const memory =
+  const instructions: InstructionSnapshot =
     catalog.localContext === false
-      ? ''
-      : formatMemorySources(
+      ? {
+          personal: '',
+          files: [],
+          memory: '',
+          loaded: [],
+          held: [],
+          rules: [],
+          seen: new Set<string>(),
+        }
+      : (catalog.instructions ??
+        readInstructions(
           workspace,
           home,
-          files.map(([path]) => path),
           options.no_context_files,
           catalog.userHome,
-        );
-  if (memory) sections.push(memory);
-  // The model otherwise probes for AGENTS.md beside a README read, and the
-  // missing file shows up as a failed read_file. These files are already in
-  // the prompt when they exist.
-  if (!options.no_context_files && catalog.localContext !== false)
+        ));
+  const files = instructions.files;
+  sections.push(
+    ...instructionSections(instructions, options.no_context_files === true),
+  );
+  // The model's own memory is memory, not an instruction file: `-nc` leaves it in
+  if (catalog.autoMemory && catalog.localContext !== false)
     sections.push(
-      'Do not call read_file to discover instruction files (AGENTS.md, CLAUDE.md, AGENTS.override.md, MEMORY.md). Any of those that exist are already included in this prompt.',
+      autoMemorySection(instructions.autoMemory, catalog.sharedMemory === true),
     );
+  if (!options.no_context_files && catalog.localContext !== false)
+    sections.push(INSTRUCTIONS_ARE_HERE);
   sections.push(environmentSection(workspace, model, protocol));
   if (catalog.outputFolder)
     sections.push(outputFolderSection(catalog.outputFolder));

@@ -583,6 +583,8 @@ export async function structuredMemoryCommand(
   const [verb = '', ...parts] = args.trim().split(/\s+/);
   if (verb === 'refresh') {
     await host.runtime.refreshSessionMemory();
+    // The instruction and memory files too: a file changed since the conversation read it counts from here on
+    host.runtime.reloadInstructions();
     notice(host, 'session memory refreshed');
     return true;
   }

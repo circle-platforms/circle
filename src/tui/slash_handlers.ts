@@ -7,10 +7,13 @@ import { botCommand } from './bot_commands.js';
 // The slash commands of the full-screen interface. SessionApp keeps /models, /login, /reload
 // and /editor, which use its own state, and routes every command through runCommand.
 import { randomUUID } from 'node:crypto';
+import { autoMemoryPinned } from '../auto_memory.js';
 import { networkSummary } from '../net.js';
+import { cacheRateLabel } from '../pricing.js';
 import { hookFileShown } from '../hooks.js';
 import {
   mkdirSync,
+  readdirSync,
   readFileSync,
   statSync,
   unlinkSync,
@@ -98,6 +101,11 @@ import {
 } from '../skills.js';
 import { CONTEXT_FILE_CAP } from '../memory_sources.js';
 import {
+  instructionBytes,
+  type LoadedInstruction,
+} from '../instruction_files.js';
+import { shownPath } from '../plan_file.js';
+import {
   addMemory,
   allMemoryEntries,
   memoryEntries,
@@ -162,7 +170,11 @@ export interface CommandHost {
   send(text: string): Promise<void>;
   command(name: string, args: string): Promise<void>;
   setTheme(mode: CircleSettings['theme']): void;
+  /** Every conversation open in this window, the current one with them. */
+  eachRuntime?(act: (runtime: AgentRuntime) => void): void;
   trustWorkspace(): void;
+  /** Open a file in the person's editor and wait until it is closed: false when there is none or it did not start. */
+  editFile?(path: string): Promise<boolean>;
   clipboard(text: string): Promise<boolean>;
   // While `list` is open it takes `rows()` again whenever a job starts, changes or ends. Following also says that the list
   // only shows the jobs: a job that ends while it is open still starts its turn. Never follow a list the person chooses from.
@@ -668,10 +680,7 @@ function session(host: CommandHost): void {
     ? 'in memory only (--no-session)'
     : shortPath(join(host.home, 'circle.sqlite'));
   const used = host.state.usage;
-  const cached =
-    used.input_tokens && used.cache_read_tokens
-      ? ` · ${Math.round((used.cache_read_tokens / used.input_tokens) * 100)}% cached`
-      : '';
+  const cached = used.input_tokens ? ` · cache ${cacheRateLabel(used)}` : '';
   const title = runtime.store.get(runtime.session.id)?.title;
   const rows = [
     `session  ${runtime.session.id}${title ? ` · ${title}` : ''}`,
@@ -1381,6 +1390,10 @@ function agents(host: CommandHost, args: string): void {
             (one.hooksHeld ? ` · not run: ${one.hooksHeld}` : '')
           : '',
         one.background ? '  background: always' : '',
+        one.omitInstructions ? '  instruction files: left out' : '',
+        one.memory
+          ? `  memory: ${one.memory.scope} · ${shortPath(one.memory.dir)}`
+          : '',
         ...(one.unsupported ?? []).map(
           (item) => `  ${item} · not supported yet`,
         ),
@@ -3095,7 +3108,98 @@ function memoryList(host: CommandHost): void {
   lines.push(
     'structured preferences: /memory team · /memory personal · /memory loaded · /memory refresh',
   );
+  lines.push(...instructionList(host));
+  lines.push(...autoMemoryLines(host));
   host.notice(lines.join('\n'));
+}
+
+/**
+ * What `/memory` says of the model's own memory: whether this session keeps one, where it
+ * is and how many memories it holds, and what turns it on or off.
+ */
+function autoMemoryLines(host: CommandHost): string[] {
+  const folder = host.runtime.autoMemoryFolder;
+  const pinned = autoMemoryPinned();
+  if (!folder)
+    return ['', `auto memory off · ${host.runtime.autoMemoryOffReason()}`];
+  let memories = 0;
+  try {
+    memories = readdirSync(folder).filter(
+      (name) => /\.md$/i.test(name) && name.toLowerCase() !== 'memory.md',
+    ).length;
+  } catch {
+    /* Nothing is kept yet: the folder is made with the first memory. */
+  }
+  const problem = host.runtime.autoMemoryProblem;
+  return [
+    '',
+    `auto memory on · ${shownPath(folder)} · ${memories} ${memories === 1 ? 'memory' : 'memories'}`,
+    ...(problem ? [problem] : []),
+    pinned?.on ? pinned.why : '/memory auto off turns it off',
+  ];
+}
+
+/** Whose a file in the prompt is, in the list's words. */
+const INSTRUCTION_SCOPE = {
+  user: 'yours',
+  project: 'project',
+  local: 'this machine',
+} as const;
+
+/** The files `/memory` numbers: those in the prompt, then those given since for the files worked on. */
+function listedInstructions(host: CommandHost): {
+  prompt: LoadedInstruction[];
+  given: LoadedInstruction[];
+} {
+  return {
+    prompt: host.runtime.loadedInstructionFiles,
+    given: host.runtime.givenInstructionFiles,
+  };
+}
+
+/**
+ * The instruction and memory files the prompt in use was built from, and after them the ones
+ * the conversation was given for the files it worked on, numbered for `/memory open`: whose
+ * each is, where, its size, where it was cut and why it is there.
+ */
+function instructionList(host: CommandHost): string[] {
+  const { prompt, given } = listedInstructions(host);
+  const count = (bytes: number) => bytes.toLocaleString('en-US');
+  const lines = [''];
+  if (!prompt.length && !given.length) {
+    lines.push('instruction files: none read in this session');
+    return lines;
+  }
+  const row = (file: LoadedInstruction, index: number): string =>
+    `  ${index + 1}. ${INSTRUCTION_SCOPE[file.scope]} · ${shownPath(file.path)} · ${count(file.bytes)} bytes` +
+    (file.omitted
+      ? ' · named, not read'
+      : file.truncated
+        ? ` · read to ${count(CONTEXT_FILE_CAP)}`
+        : '') +
+    (file.parent
+      ? ` · imported by ${shownPath(file.parent)}`
+      : file.globs?.length
+        ? ` · rule for ${file.globs.join(', ')}${file.moreGlobs ? ` and ${file.moreGlobs} more` : ''}`
+        : '');
+  if (prompt.length) {
+    lines.push(
+      `instruction and memory files in this session's prompt · ${count(instructionBytes(prompt))} bytes:`,
+    );
+    prompt.forEach((file, index) => lines.push(row(file, index)));
+  }
+  if (given.length) {
+    lines.push(
+      `read since, for the files worked on · ${count(instructionBytes(given.filter((file) => !file.omitted)))} bytes:`,
+    );
+    given.forEach((file, index) =>
+      lines.push(row(file, prompt.length + index)),
+    );
+  }
+  lines.push(
+    '/memory open <number> opens one in your editor · /memory refresh reads them again',
+  );
+  return lines;
 }
 
 async function memory(host: CommandHost, args: string): Promise<void> {
@@ -3162,5 +3266,62 @@ async function memory(host: CommandHost, args: string): Promise<void> {
     );
     return;
   }
-  host.flash('Usage: /memory [add [account] <note>|remove <number>]');
+  if (verb === 'auto') {
+    const want = trimmed.slice(verb.length).trim().toLowerCase();
+    if (want !== 'on' && want !== 'off') {
+      host.flash('Usage: /memory auto on|off');
+      return;
+    }
+    let value: boolean | undefined;
+    try {
+      value = host.runtime.setAutoMemory(want === 'on');
+    } catch (error) {
+      host.flash(error instanceof Error ? error.message : String(error));
+      return;
+    }
+    // The conversation opened next goes by it, and so do the others open here, from their
+    // next turn on
+    if (value === undefined) delete host.settings.autoMemoryEnabled;
+    else host.settings.autoMemoryEnabled = value;
+    host.eachRuntime?.((runtime) => {
+      if (runtime !== host.runtime) runtime.applyAutoMemorySetting(value);
+    });
+    // Kept in the settings either way; what this session does can be decided elsewhere
+    const now = Boolean(host.runtime.autoMemoryFolder);
+    host.notice(
+      now === (want === 'on')
+        ? `auto memory ${want}`
+        : `auto memory stays ${now ? 'on' : 'off'} here · ${now ? (autoMemoryPinned()?.why ?? '') : host.runtime.autoMemoryOffReason()}`,
+    );
+    return;
+  }
+  if (verb === 'open') {
+    const target = trimmed.slice(verb.length).trim();
+    const listed = listedInstructions(host);
+    const files = [...listed.prompt, ...listed.given];
+    if (!/^\d+$/.test(target)) {
+      host.flash('Usage: /memory open <number>');
+      return;
+    }
+    const file = files[Number(target) - 1];
+    if (!file) {
+      host.flash(
+        files.length
+          ? `there are only ${files.length} files in the list`
+          : 'no instruction file was read in this session',
+      );
+      return;
+    }
+    if (!host.editFile) {
+      host.notice(file.path);
+      return;
+    }
+    // The conversation goes on by the copy it read: what the editor changed counts when it reads the files again
+    if (await host.editFile(file.path))
+      host.flash('/memory refresh reads the files again', 4000);
+    return;
+  }
+  host.flash(
+    'Usage: /memory [add [account] <note>|remove <number>|open <number>|auto on|off]',
+  );
 }

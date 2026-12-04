@@ -180,6 +180,8 @@ test('footer totals over seventy subagents read nothing again until one writes',
   const first = runtime.stats();
   // The root's answer, seventy subagents, the grandchild and one summary call.
   assert.equal(first.costs.calls, 73);
+  // The older summary receipt recorded zero without recording whether its endpoint sent it.
+  assert.equal(first.usage.cache_unreported_input, 40);
   assert.equal(
     first.usage.input_tokens,
     100 + 70 * 10 + (69 * 70) / 2 + 7 + 40,

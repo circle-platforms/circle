@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { Message } from '../types.js';
+import { lastBeforeInstructions } from '../tool_history.js';
 import type { Todo } from '../tools.js';
 export function planTail(todos: Todo[]): string {
   const items = todos.filter(
@@ -35,8 +36,8 @@ export function planReminder(
 ): Message | undefined {
   if (
     subagent ||
-    raw.at(-1)?.role !== 'tool' ||
-    visible.at(-1)?.role !== 'tool'
+    lastBeforeInstructions(raw)?.role !== 'tool' ||
+    lastBeforeInstructions(visible)?.role !== 'tool'
   )
     return undefined;
   const content = planTail(todos);

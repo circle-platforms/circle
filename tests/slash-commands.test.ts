@@ -21,6 +21,7 @@ import {
 import type { Picker } from '../src/ink/components/picker.js';
 import { SessionApp } from '../src/tui/session_app.js';
 import { renderScreen, transcriptRows } from '../src/tui/render.js';
+import { shownPath } from '../src/plan_file.js';
 import {
   parseSlash,
   closeMatch,
@@ -60,6 +61,8 @@ async function session(
     integrations?: boolean;
     /** In place of the extensions that ship with Circle. */
     bundledExtensions?: string;
+    /** A person is at it: the model keeps a memory of its own. */
+    autoMemory?: boolean;
   } = {},
 ) {
   const home = options.home ?? scratch(t);
@@ -84,6 +87,9 @@ async function session(
     modelOverride: options.modelOverride,
     integrations: options.integrations,
     bundledExtensions: options.bundledExtensions,
+    ...(options.autoMemory === undefined
+      ? {}
+      : { autoMemory: options.autoMemory }),
   });
   const runtime = app.runtime!;
   cleanup(t, async () => {
@@ -545,6 +551,10 @@ test('/init sends the initialize template with the focus; a custom command repla
   assert.match(prompt, /^Create or update `AGENTS.md` for this repository\./);
   assert.match(prompt, /honor these\):\nfocus on the tests\n/);
   assert.ok(!prompt.includes('$ARGUMENTS'));
+  // It names Circle's own places, with no text left of a template it was adapted from (#644)
+  assert.match(prompt, /`\.circle\/settings\.json`/);
+  assert.match(prompt, /in the workspace's own folder/);
+  assert.doesNotMatch(prompt, /settings or \.agent|`the workspace root`/);
   await app.submit('/init');
   assert.match(
     model.requests[1]!.messages.at(-1)!.content,
@@ -1202,6 +1212,23 @@ test('/skill lists the skills that ship with Circle as built-in, loads one, and 
     ],
     list,
   );
+});
+
+test('/session shows the cache rate from measured input when an answer omits its cache count', async (t) => {
+  const { app } = await session(t, [
+    {
+      ...answer('first'),
+      usage: { input_tokens: 10, output_tokens: 4, cache_read_tokens: 6 },
+    },
+    {
+      message: { ...answer('second').message, cache_reported: false },
+      usage: { input_tokens: 10, output_tokens: 4, cache_read_tokens: 0 },
+    },
+  ]);
+  await app.submit('first question');
+  await app.submit('second question');
+  await app.submit('/session');
+  assert.match(app.state.notices.at(-1)!, /↑ 20 · cache 60\.0% · ↓ 8/);
 });
 
 test('/name, /session, /approvals, /themes and /effort answer in the transcript', async (t) => {
@@ -2316,7 +2343,7 @@ test('/memory writes a dated line to the workspace, lists both files, and takes 
   await app.submit('/memory rename it');
   assert.equal(
     app.state.flash,
-    'Usage: /memory [add [account] <note>|remove <number>]',
+    'Usage: /memory [add [account] <note>|remove <number>|open <number>|auto on|off]',
   );
   assert.equal(existsSync(projectFile), false, 'a usage flash writes nothing');
 
@@ -2361,6 +2388,365 @@ test('/memory writes a dated line to the workspace, lists both files, and takes 
 
   await app.submit('/memory remove 1');
   assert.equal(app.state.flash, 'there are only 0 memory lines now');
+});
+test('a conversation left for another and come back to reads its instruction files as they are then', async (t) => {
+  const home = scratch(t);
+  const workspace = scratch(t);
+  const userHome = scratch(t);
+  writeFileSync(join(workspace, 'AGENTS.md'), 'RULES ONE');
+  const { app, runtime, model } = await session(
+    t,
+    [answer('first'), answer('elsewhere'), answer('back')],
+    { home, workspace, userHome },
+  );
+  await app.submit('in the first conversation');
+  assert.match(model.requests[0]!.system, /RULES ONE/);
+  const first = runtime.session.id;
+  await app.submit('/new');
+  writeFileSync(join(workspace, 'AGENTS.md'), 'RULES TWO');
+  // The other conversation starts now, and reads the file as it is
+  await app.submit('in the second conversation');
+  assert.match(model.requests[1]!.system, /RULES TWO/);
+  // The first one is still open in this Circle with the copy it took. Coming back to it opens it again.
+  await app.submit(`/resume ${first}`);
+  assert.equal(app.runtime, runtime);
+  await app.submit('back in the first conversation');
+  assert.match(model.requests[2]!.system, /RULES TWO/);
+  assert.doesNotMatch(model.requests[2]!.system, /RULES ONE/);
+});
+test('/memory lists, after the files of the prompt, those the conversation was given for the files it worked on', async (t) => {
+  const home = scratch(t);
+  const workspace = scratch(t);
+  const userHome = scratch(t);
+  const saved = trustFolder(defaultSettings(), workspace);
+  saved.initialized = true;
+  saveSettings(saved, home);
+  writeFileSync(join(workspace, 'AGENTS.md'), 'project rules');
+  mkdirSync(join(workspace, 'src'));
+  mkdirSync(join(workspace, '.claude', 'rules'), { recursive: true });
+  writeFileSync(join(workspace, 'src', 'a.ts'), 'export {};');
+  writeFileSync(join(workspace, 'src', 'CLAUDE.md'), 'folder rules');
+  writeFileSync(
+    join(workspace, '.claude', 'rules', 'ts.md'),
+    '---\npaths: "**/*.ts"\n---\ntypescript',
+  );
+  const { app } = await session(
+    t,
+    [
+      {
+        message: {
+          id: 'reads',
+          role: 'assistant',
+          content: '',
+          tool_calls: [
+            {
+              id: 'read-a',
+              name: 'read_file',
+              args: { file_path: 'src/a.ts' },
+            },
+          ],
+        },
+      },
+      answer('read it'),
+    ],
+    { home, workspace, userHome, settings: loadSettings(home) },
+  );
+  await app.submit('read the file');
+  // Nothing of them is on screen: the conversation shows the call and the answer
+  const shown = transcriptRows(app.state, 100).join('\n');
+  assert.match(shown, /read it/);
+  assert.doesNotMatch(shown, /folder rules|typescript|circle-instructions/);
+  await app.submit('/memory');
+  const list = app.state.notices.at(-1)!;
+  const lines = list.split('\n');
+  const heading = lines.findIndex((line) =>
+    /^read since, for the files worked on · [\d,]+ bytes:$/.test(line),
+  );
+  assert.ok(heading > 0, list);
+  // Numbered on from the files of the prompt, each with why it is there. A machine may have
+  // instruction files above the test's folder: the rows are found by their own files
+  const numbered = (line: string) => Number(/^ {2}(\d+)\. /.exec(line)?.[1]);
+  const last = numbered(lines[heading - 1]!);
+  assert.ok(last >= 1, list);
+  assert.match(
+    lines
+      .slice(0, heading)
+      .find((line) => line.includes(shownPath(join(workspace, 'AGENTS.md'))))!,
+    /^ {2}\d+\. project · .*AGENTS\.md · 13 bytes$/,
+  );
+  const after = lines.slice(heading + 1);
+  const folder = after.find((line) =>
+    line.includes(shownPath(join(workspace, 'src', 'CLAUDE.md'))),
+  )!;
+  const rule = after.find((line) =>
+    line.includes(shownPath(join(workspace, '.claude', 'rules', 'ts.md'))),
+  )!;
+  assert.match(folder, /^ {2}\d+\. project · .*CLAUDE\.md · 12 bytes$/);
+  assert.match(
+    rule,
+    /^ {2}\d+\. project · .*ts\.md · 10 bytes · rule for \*\*\/\*\.ts$/,
+  );
+  assert.ok(numbered(folder) > last && numbered(rule) > numbered(folder));
+  // And opened by that number
+  const opened: string[] = [];
+  (
+    app as unknown as { editFile: (path: string) => Promise<boolean> }
+  ).editFile = async (path) => {
+    opened.push(path);
+    return false;
+  };
+  await app.submit(`/memory open ${numbered(rule)}`);
+  assert.deepEqual(opened, [join(workspace, '.claude', 'rules', 'ts.md')]);
+});
+
+test("a turn that saves or reads memories of the model's own leaves a line, and /memory says whether one is kept and turns it on and off", async (t) => {
+  // Whether a session keeps a memory depends on these, and a command a Circle session starts
+  // has the first of them
+  const before = {
+    session: process.env.CIRCLE_SESSION_ID,
+    off: process.env.CIRCLE_DISABLE_AUTO_MEMORY,
+  };
+  t.after(() => {
+    for (const [name, value] of [
+      ['CIRCLE_SESSION_ID', before.session],
+      ['CIRCLE_DISABLE_AUTO_MEMORY', before.off],
+    ] as const)
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+  });
+  delete process.env.CIRCLE_SESSION_ID;
+  delete process.env.CIRCLE_DISABLE_AUTO_MEMORY;
+  const home = scratch(t);
+  const workspace = scratch(t);
+  const userHome = scratch(t);
+  const saved = trustFolder(defaultSettings(), workspace);
+  saved.initialized = true;
+  saveSettings(saved, home);
+  const memory =
+    '---\nname: build\ndescription: builds with make\ntype: project\n---\nRun make.\n';
+  const call = (id: string, name: string, args: Record<string, unknown>) => ({
+    id,
+    name,
+    args,
+  });
+  const { app, runtime } = await session(
+    t,
+    [
+      {
+        message: {
+          id: 'saves',
+          role: 'assistant',
+          content: '',
+          tool_calls: [
+            call('w1', 'write_file', {
+              file_path: '/auto_memory/build.md',
+              content: memory,
+            }),
+            call('w2', 'write_file', {
+              file_path: '/auto_memory/owner.md',
+              content: memory.replace('build', 'owner'),
+            }),
+            call('w3', 'write_file', {
+              file_path: '/auto_memory/MEMORY.md',
+              content:
+                '- [Build](build.md) — make\n- [Owner](owner.md) — who\n',
+            }),
+          ],
+        },
+      },
+      answer('noted'),
+      {
+        message: {
+          id: 'reads',
+          role: 'assistant',
+          content: '',
+          tool_calls: [
+            call('r1', 'read_file', { file_path: '/auto_memory/build.md' }),
+          ],
+        },
+      },
+      answer('it says make'),
+    ],
+    // A person is at it, as at a terminal
+    {
+      home,
+      workspace,
+      userHome,
+      settings: loadSettings(home),
+      autoMemory: true,
+    },
+  );
+  await app.submit('we build with make, and I decide');
+  // The index is how the memories are found, not one of them
+  assert.ok(
+    app.state.notices.includes('saved 2 memories'),
+    app.state.notices.join(' | '),
+  );
+  assert.ok(!app.state.notices.some((line) => /recalled/.test(line)));
+  // No card was shown for any of the three writes
+  assert.equal(app.state.dialog, undefined);
+  await app.submit('how do we build?');
+  assert.ok(
+    app.state.notices.includes('recalled 1 memory'),
+    app.state.notices.join(' | '),
+  );
+  assert.equal(
+    app.state.notices.filter((line) => line === 'saved 2 memories').length,
+    1,
+  );
+  await app.submit('/memory');
+  const folder = runtime.autoMemoryFolder!;
+  const list = app.state.notices.at(-1)!.split('\n');
+  assert.deepEqual(list.slice(-2), [
+    `auto memory on · ${shownPath(folder)} · 2 memories`,
+    '/memory auto off turns it off',
+  ]);
+  await app.submit('/memory auto off');
+  assert.equal(app.state.notices.at(-1), 'auto memory off');
+  assert.equal(loadSettings(home).autoMemoryEnabled, false);
+  assert.equal(runtime.autoMemoryFolder, undefined);
+  await app.submit('/memory');
+  assert.equal(
+    app.state.notices.at(-1)!.split('\n').at(-1),
+    'auto memory off · /memory auto on turns it on',
+  );
+  // On is the default again, not a word of its own: a run nobody attends still keeps none
+  await app.submit('/memory auto on');
+  assert.equal(app.state.notices.at(-1), 'auto memory on');
+  assert.equal(loadSettings(home).autoMemoryEnabled, undefined);
+  assert.equal(runtime.autoMemoryFolder, folder);
+  await app.submit('/memory auto');
+  assert.equal(app.state.flash, 'Usage: /memory auto on|off');
+  // Off holds for the conversation opened next
+  await app.submit('/memory auto off');
+  await app.submit('/new');
+  assert.notEqual(app.runtime, runtime);
+  assert.equal(app.runtime!.autoMemoryFolder, undefined);
+  await app.submit('/memory auto on');
+  assert.equal(app.runtime!.autoMemoryFolder, folder);
+  // and for the conversation that was open before it, from its next turn on
+  assert.equal(runtime.autoMemoryFolder, folder);
+  // A project that turns it off for itself keeps it off, and on says so
+  await app.submit('/memory auto off');
+  mkdirSync(join(workspace, '.circle'), { recursive: true });
+  writeFileSync(
+    join(workspace, '.circle', 'settings.json'),
+    JSON.stringify({ autoMemoryEnabled: false }),
+  );
+  await app.submit('/memory auto on');
+  assert.equal(
+    app.state.notices.at(-1),
+    "auto memory stays off here · this project's .circle/settings.json turns it off",
+  );
+  assert.equal(loadSettings(home).autoMemoryEnabled, undefined);
+  await app.submit('/memory');
+  assert.equal(
+    app.state.notices.at(-1)!.split('\n').at(-1),
+    "auto memory off · this project's .circle/settings.json turns it off",
+  );
+});
+
+test('/memory lists the instruction files the session read, with whose each is and how much was read, and opens one in the editor', async (t) => {
+  const home = scratch(t);
+  const workspace = scratch(t);
+  const userHome = scratch(t);
+  const saved = trustFolder(defaultSettings(), workspace);
+  saved.initialized = true;
+  saveSettings(saved, home);
+  mkdirSync(join(userHome, '.claude'));
+  writeFileSync(join(userHome, '.claude', 'CLAUDE.md'), 'my own rules');
+  writeFileSync(join(workspace, 'AGENTS.md'), 'project rules');
+  writeFileSync(join(workspace, 'CLAUDE.local.md'), 'here only @notes.md');
+  writeFileSync(join(workspace, 'notes.md'), 'imported notes');
+  writeFileSync(join(workspace, 'CLAUDE.md'), 'x'.repeat(30_000));
+  const { app, ui } = await session(t, [], {
+    home,
+    workspace,
+    userHome,
+    settings: loadSettings(home),
+  });
+  await app.submit('/memory');
+  const list = app.state.notices.at(-1)!;
+  // The list of remembered lines is where it was; the files follow it
+  assert.match(list, /^What Circle remembers between sessions:/);
+  // The rows of the test's own files: a machine may have instruction files above its folders
+  const rows = list
+    .split('\n')
+    .filter((line) => /^ {2}\d+\. (yours|project|this machine) · /.test(line))
+    .filter((line) =>
+      [workspace, userHome].some((folder) => line.includes(shownPath(folder))),
+    );
+  const row = (name: string) => {
+    const found = rows.find((line) => line.includes(name));
+    assert.ok(found, `${name} in\n${list}`);
+    return found;
+  };
+  assert.match(row(join('.claude', 'CLAUDE.md')), /\. yours · .* · 12 bytes$/);
+  assert.match(row('AGENTS.md'), /\. project · .* · 13 bytes$/);
+  assert.match(
+    rows.find((line) => /CLAUDE\.local\.md · \d+ bytes$/.test(line))!,
+    /\. this machine · .* · 19 bytes$/,
+  );
+  // A file another one imports is listed after it, with whose it is and the file that names it
+  assert.match(
+    row('notes.md'),
+    /\. this machine · .*notes\.md · 14 bytes · imported by .*CLAUDE\.local\.md$/,
+  );
+  // The one file that was cut, found by its mark and not by a name another row could share
+  const cut = rows.filter((line) => line.endsWith(' · read to 24,000'));
+  assert.equal(cut.length, 1, list);
+  assert.match(
+    cut[0]!,
+    /\. project · .*CLAUDE\.md · 30,000 bytes · read to 24,000$/,
+  );
+  // Yours first, then the project's, the file for this machine last in its folder
+  assert.ok(
+    rows.indexOf(row(join('.claude', 'CLAUDE.md'))) <
+      rows.indexOf(row('AGENTS.md')) &&
+      rows.indexOf(row('AGENTS.md')) < rows.indexOf(row('CLAUDE.local.md')),
+  );
+  assert.match(
+    list,
+    /instruction and memory files in this session's prompt · [\d,]+ bytes:/,
+  );
+  assert.match(list, /\/memory open <number> opens one in your editor/);
+  // Opened in the editor by its number in that list
+  const before = { VISUAL: process.env.VISUAL, EDITOR: process.env.EDITOR };
+  t.after(() => {
+    for (const [name, value] of Object.entries(before))
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+  });
+  const editor = join(home, 'editor.cjs');
+  writeFileSync(
+    editor,
+    "const fs = require('node:fs'); fs.appendFileSync(process.argv[2], '\\nedited by hand');",
+  );
+  process.env.VISUAL = `"${process.execPath}" "${editor}"`;
+  // The editor gets the terminal for as long as it runs: one of the test's own
+  const lent: unknown[] = [];
+  app.terminal = {
+    platform: process.platform,
+    write: () => {},
+    input: (on) => lent.push(on),
+    kill: () => {},
+  };
+  const number = Number(/^ {2}(\d+)\./.exec(row('AGENTS.md'))![1]);
+  await app.submit(`/memory open ${number}`);
+  assert.equal(
+    readFileSync(join(workspace, 'AGENTS.md'), 'utf8'),
+    'project rules\nedited by hand',
+  );
+  assert.equal(app.state.flash, '/memory refresh reads the files again');
+  assert.deepEqual(lent, [false, true]);
+  assert.equal(ui.externalEditor, false);
+  await app.submit('/memory open');
+  assert.equal(app.state.flash, 'Usage: /memory open <number>');
+  await app.submit('/memory open 99');
+  assert.equal(
+    app.state.flash,
+    `there are only ${app.runtime!.loadedInstructionFiles.length} files in the list`,
+  );
 });
 test('/approvals deny writes your own rule, project deny the project, list numbers them and forget takes one away', async (t) => {
   const home = scratch(t);
@@ -2524,6 +2910,21 @@ test('/agents lists the subagents, a single one, and what is wrong with a file',
 });
 
 test('/agents shows the keys a definition sets, and the ones Circle does not apply yet', async (t) => {
+  // Whether the session keeps memories decides what is said of a subagent's: these say it
+  const before = {
+    session: process.env.CIRCLE_SESSION_ID,
+    off: process.env.CIRCLE_DISABLE_AUTO_MEMORY,
+  };
+  t.after(() => {
+    for (const [name, value] of [
+      ['CIRCLE_SESSION_ID', before.session],
+      ['CIRCLE_DISABLE_AUTO_MEMORY', before.off],
+    ] as const)
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+  });
+  delete process.env.CIRCLE_SESSION_ID;
+  delete process.env.CIRCLE_DISABLE_AUTO_MEMORY;
   const root = scratch(t);
   const home = join(root, 'home');
   const workspace = join(root, 'workspace');
@@ -2565,13 +2966,15 @@ test('/agents shows the keys a definition sets, and the ones Circle does not app
   await app.submit('/agents');
   const listed = app.state.notices.join('\n');
   assert.match(listed, /plan\s+Read-only research before a plan/);
+  assert.match(listed, /Not supported yet:\n {2}keeper: color blue/);
+  // This session keeps no memory, so a subagent's own is not kept either, and that is said
   assert.match(
     listed,
-    /Not supported yet:\n {2}keeper: memory user, color blue/,
+    /Not applied:\n(?: {2}.*\n)*? {2}keeper: memory user: this session keeps no memory/,
   );
   assert.match(
     listed,
-    /Not applied:\n {2}editor: permissionMode acceptEdits: a project's definition cannot loosen approvals/,
+    /Not applied:\n(?: {2}.*\n)*? {2}editor: permissionMode acceptEdits: a project's definition cannot loosen approvals/,
   );
   await app.submit('/agents editor');
   assert.match(
@@ -2587,7 +2990,7 @@ test('/agents shows the keys a definition sets, and the ones Circle does not app
     'skills: nowhere · not installed: nowhere',
     'hooks: SubagentStop',
     'background: always',
-    'memory user · not supported yet',
+    'not applied: memory user: this session keeps no memory',
     'color blue · not supported yet',
   ])
     assert.ok(one.includes(line), `${line}\n${one}`);

@@ -264,6 +264,46 @@ try {
       : {}),
   });
 
+  {
+    const { page } = await open(1280, 'dark', 'en');
+    for (const [cacheRead, cache] of [
+      [6, '60.0%'],
+      [0, 'N/A'],
+      [0, '0.0%'],
+    ]) {
+      await page.evaluate(
+        ({ cacheRead, cache }) => {
+          const key = 'circle.workbench.preview.v1';
+          const state = JSON.parse(localStorage.getItem(key));
+          const session = state.sessions.find(
+            (s) => s.id === state.activeSessionId,
+          );
+          session.meters = {
+            input: 20,
+            output: 8,
+            cacheRead,
+            cache,
+            cost: 'N/A',
+            contextInput: 10,
+            contextWindow: 1000,
+          };
+          localStorage.setItem(key, JSON.stringify(state));
+          location.hash = '/page/models';
+        },
+        { cacheRead, cache },
+      );
+      await page.reload();
+      const fact = settings(page)
+        .locator('dt')
+        .filter({ hasText: /^cache usage$/ });
+      assert.equal(await fact.locator('..').locator('dd').innerText(), cache);
+    }
+    await page.close();
+    checks.push(
+      'model settings show the session cache rate when a request omitted its cache counts',
+    );
+  }
+
   // --- the window, English, wide ---
   {
     const { page, problems } = await open(1280, 'light', 'en');
