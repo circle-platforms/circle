@@ -6,6 +6,7 @@ import {
   appendNativeEditorText,
   armNativeFeedback,
   captureNativeTranscriptAnchor,
+  settledNativeTranscriptAnchor,
   terminalObservationRows,
   terminalVisibilityCohorts,
 } from './helpers/native-performance-observation.mjs';
@@ -112,6 +113,15 @@ function renderer() {
         '(' + captureNativeTranscriptAnchor.toString() + ')',
         context,
       )(),
+    transcript,
+    advance: (ms) => {
+      now += ms;
+    },
+    settled: (options) =>
+      runInNewContext(
+        '(' + settledNativeTranscriptAnchor.toString() + ')',
+        context,
+      )(options),
   };
 }
 
@@ -560,5 +570,101 @@ test('paste feedback requires actual trusted clipboard bytes and records no orig
   assert.deepEqual(
     JSON.parse(JSON.stringify(r.window.__circleNativePerfClipboardObservation)),
     { trusted: true, exact: true, characters: 8 },
+  );
+});
+
+/** A message row of the fake transcript, movable between frames. */
+function row(id, top, height = 80) {
+  const box = { top, height };
+  return {
+    box,
+    dataset: { messageId: id },
+    closest: () => null,
+    getBoundingClientRect: () => ({
+      width: 500,
+      height: box.height,
+      top: box.top,
+      bottom: box.top + box.height,
+    }),
+  };
+}
+/** Whether the promise has settled by now, and with what. */
+async function outcome(promise) {
+  let seen = { settled: false };
+  promise.then(
+    (value) => (seen = { settled: true, value }),
+    (error) => (seen = { settled: true, error }),
+  );
+  await new Promise((resolve) => setImmediate(resolve));
+  return seen;
+}
+
+test('the reading anchor is taken when the transcript has stopped moving, not when it first shows', async () => {
+  const r = renderer();
+  // The list stands by estimated heights: the row above is not laid out yet
+  const above = row('message-above', 40, 0);
+  const below = row('message-below', 130);
+  r.transcript.querySelectorAll = () => [above, below];
+  assert.equal(r.anchor().id, 'message-below');
+  const reading = r.settled({ frames: 4, quietMs: 100, timeoutMs: 5000 });
+  r.frame();
+  r.frame();
+  assert.equal((await outcome(reading)).settled, false);
+  // The rows are measured and the list corrects itself: the row above is the one in view
+  above.box.height = 80;
+  below.box.top = 140;
+  // Seen the same in four frames after the first, 64 ms in all: not yet still for 100 ms
+  for (let frame = 0; frame < 5; frame++) r.frame();
+  assert.equal((await outcome(reading)).settled, false);
+  for (let frame = 0; frame < 2; frame++) r.frame();
+  assert.equal((await outcome(reading)).settled, false);
+  r.frame();
+  const seen = await outcome(reading);
+  assert.equal(seen.settled, true);
+  // The reading comes from the renderer's own context: compared by its fields
+  assert.deepEqual(
+    { ...seen.value },
+    { id: 'message-above', offset: -60, scrollTop: 500 },
+  );
+  // On a machine whose frames are long, time alone does not make a reading a settled one
+  const slow = renderer();
+  const only = row('message-only', 110);
+  slow.transcript.querySelectorAll = () => [only];
+  const late = slow.settled({ frames: 4, quietMs: 100, timeoutMs: 5000 });
+  for (let frame = 0; frame < 3; frame++) {
+    slow.advance(200);
+    slow.frame();
+  }
+  assert.equal((await outcome(late)).settled, false);
+  slow.frame();
+  assert.equal((await outcome(late)).settled, true);
+});
+
+test('a transcript that never stops moving is read at the deadline, and one that never shows fails there', async () => {
+  const r = renderer();
+  const moving = row('message-moving', 110);
+  r.transcript.querySelectorAll = () => [moving];
+  const reading = r.settled({ frames: 4, quietMs: 100, timeoutMs: 160 });
+  for (let frame = 0; frame < 9; frame++) {
+    moving.box.top += 3;
+    r.frame();
+  }
+  assert.equal((await outcome(reading)).settled, false);
+  moving.box.top += 3;
+  r.frame();
+  const seen = await outcome(reading);
+  assert.equal(seen.settled, true);
+  assert.equal(seen.value.id, 'message-moving');
+  assert.equal(seen.value.offset, 110 + 30 - 100);
+  // Nothing in view at all: the wait ends with the reason
+  const empty = renderer();
+  empty.transcript.querySelectorAll = () => [];
+  const none = empty.settled({ frames: 4, quietMs: 100, timeoutMs: 48 });
+  for (let frame = 0; frame < 3; frame++) empty.frame();
+  const failed = await outcome(none);
+  assert.equal(failed.settled, true);
+  assert.match(
+    String(failed.error),
+    /no visible message for scroll continuity/,
   );
 });
