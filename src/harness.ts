@@ -27,6 +27,7 @@ import { CheckpointStore, type Session } from './checkpoint_store.js';
 import { attachPrompt } from './mentions.js';
 import { prepareToolCall, RecoverableToolError } from './tool_call_compat.js';
 import { CommandFailure } from './jobs.js';
+import { escapeReminder } from './reminder_tag.js';
 import { redact } from './redact.js';
 import type { CallIdentity } from './sandbox.js';
 import { isRecord } from './settings.js';
@@ -358,11 +359,6 @@ function namedSecrets(
       typeof value === 'string' ? redactSecrets(value, secrets) : value,
     ]),
   );
-}
-
-/** A hook's words go to the model inside a reminder: a tag of that name in them is written so it cannot close one. */
-function escapeReminder(text: string): string {
-  return text.replace(/<(\/?system-reminder)/gi, '&lt;$1');
 }
 
 function turnsLeftToRemind(maxTurns: number): number {
