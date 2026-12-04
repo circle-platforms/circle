@@ -30,16 +30,20 @@ export interface SkillInfo {
   disallowed_tools?: string[];
 }
 
-export function splitFrontmatter(text: string): {
+export function splitFrontmatter(
+  text: string,
+  partial = false,
+): {
   block?: string;
   body: string;
 } {
   const match = text.match(
     /^\uFEFF?---[ \t]*\r?\n(?:([\s\S]*?)\r?\n)?---[^\r\n]*(?:\r?\n|$)/,
   );
-  return match
-    ? { block: match[1] ?? '', body: text.slice(match[0].length) }
-    : { body: text };
+  if (match)
+    return { block: match[1] ?? '', body: text.slice(match[0].length) };
+  const open = partial && /^\uFEFF?---[ \t]*\r?\n/.test(text);
+  return { body: open ? '' : text };
 }
 
 const unquoted = (text: string): string => text.replace(/^['"]|['"]$/g, '');

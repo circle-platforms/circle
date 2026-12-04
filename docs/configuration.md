@@ -179,7 +179,7 @@ Each memory is a markdown file that begins with frontmatter: `name`, `descriptio
 
 What a session reads of it:
 
-- **The start of the index is in the prompt**: its first 200 lines or 25,000 bytes, whichever ends first, read when the conversation reads its instruction files and kept as it was then, also when you come back to the conversation from another one: what the model wrote since is in the conversation already. A new conversation, a summary and `/memory refresh` read it anew. Frontmatter, comments that begin a line, and characters that cannot be seen are left out.
+- **The start of the index is in the prompt**: its first 200 lines or 25,000 bytes, whichever ends first, read when the conversation reads its instruction files and kept as it was then, also when you come back to the conversation from another one: what the model wrote since is in the conversation already. A new conversation, a summary and `/memory refresh` read it anew. Frontmatter, comments that begin a line, and characters that cannot be seen are left out. Circle reads up to 200,000 bytes of the file to find those entries. If more remains on disk, the prompt marks the index as partial and the model must call `read_file` before editing it.
 - **A memory itself is not.** The model opens one with `read_file` when its line in the index bears on the work. It is told to check that a file, a command or a setting a memory names still exists before it relies on it.
 
 How it is written:

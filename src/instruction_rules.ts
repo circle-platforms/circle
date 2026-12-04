@@ -222,8 +222,8 @@ export function readRule(
 ): { file: CappedText; globs?: string[] } {
   let block: string | undefined;
   const file = readCapped(path, undefined, {
-    body: (text) => {
-      const split = splitFrontmatter(text);
+    body: (text, partial) => {
+      const split = splitFrontmatter(text, partial);
       block = split.block;
       return split.body;
     },

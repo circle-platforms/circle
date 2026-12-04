@@ -3,14 +3,7 @@
 // line for each memory, whose start every session's prompt has; each memory is a file of its
 // own, which the model reads when a line of the index bears on the work. The model writes
 // them with its ordinary file tools.
-import {
-  closeSync,
-  lstatSync,
-  openSync,
-  readFileSync,
-  readSync,
-  statSync,
-} from 'node:fs';
+import { lstatSync, readFileSync, statSync } from 'node:fs';
 import {
   basename,
   dirname,
@@ -22,7 +15,7 @@ import {
 } from 'node:path';
 import { admitFile } from './instruction_access.js';
 import { requireClean } from './knowledge/verification.js';
-import { stripBlockComments } from './memory_sources.js';
+import { readStart, stripBlockComments } from './memory_sources.js';
 import {
   AUTO_MEMORY_FOLDER,
   canonicalPath,
@@ -283,30 +276,27 @@ export function readMemoryIndex(
     { own: !project },
   );
   if (!admitted.ok) return undefined;
-  let raw: string;
+  let raw: ReturnType<typeof readStart>;
   try {
-    // More than the limits by far, so that what is left out for being a comment does not
-    // shorten what goes in; never a file of any size whole
-    const start = Buffer.alloc(8 * INDEX_BYTES);
-    const file = openSync(admitted.real, 'r');
-    let read = 0;
-    try {
-      read = readSync(file, start, 0, start.length, 0);
-    } finally {
-      closeSync(file);
-    }
-    raw = start.subarray(0, read).toString('utf8');
+    // Leave room for comments and frontmatter before applying the prompt's limits.
+    raw = readStart(admitted.real, 8 * INDEX_BYTES);
   } catch {
     return undefined;
   }
-  const body = plainMemoryText(stripBlockComments(splitFrontmatter(raw).body));
+  const body = plainMemoryText(
+    stripBlockComments(
+      splitFrontmatter(raw.text, raw.truncated).body,
+      raw.truncated,
+    ),
+  );
   const start = indexStart(body);
-  if (!start.text) return undefined;
+  if (!start.text && !raw.truncated) return undefined;
+  const truncated = raw.truncated || start.truncated;
   return {
     path: admitted.real,
     text: start.text,
-    truncated: start.truncated,
-    whole: !start.truncated && start.text === raw.trim(),
+    truncated,
+    whole: !truncated && start.text === raw.text.trim(),
   };
 }
 

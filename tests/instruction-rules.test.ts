@@ -6,7 +6,11 @@ import {
   instructionExcluder,
   readInstructions,
 } from '../src/instruction_files.js';
-import { listRuleFiles, rulePaths } from '../src/instruction_rules.js';
+import {
+  listRuleFiles,
+  readRule,
+  rulePaths,
+} from '../src/instruction_rules.js';
 import {
   expandBraces,
   expandRulePatterns,
@@ -258,6 +262,21 @@ test("a folder's rules are read after its instruction files and before the file 
   );
   assert.deepEqual(read({}, true).loaded, []);
   assert.deepEqual(read({}, true).rules, []);
+});
+
+test('rule frontmatter that continues past the read limit stays out of the instructions', (t) => {
+  const root = scratch(t);
+  const file = join(root, 'rule.md');
+  writeFileSync(
+    file,
+    '---\nmetadata: for maintainers\nitems:\n' +
+      '  - generated item\n'.repeat(60_000) +
+      '---\nActual instructions.',
+  );
+  const { file: read } = readRule(file);
+  assert.equal(read.truncated, true);
+  assert.match(read.text, /truncated/);
+  assert.doesNotMatch(read.text, /metadata|generated item/);
 });
 
 test("a rule's frontmatter stays out of the prompt, and one with paths waits for a file it names", (t) => {

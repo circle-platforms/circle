@@ -265,6 +265,32 @@ test('a memory with a credential in it is not written, an index past what a sess
   );
 });
 
+test('an index read only up to the byte limit is reported as partial and must be read before an edit', async (t) => {
+  const { folder, open } = place(t);
+  const path = join(folder, 'MEMORY.md');
+  const first = '- [First](first.md)';
+  const last = '- [Last](last.md)';
+  const original = first + '\n'.repeat(250_000) + last;
+  write(path, original);
+  const { runtime, system, result } = open([
+    calls([
+      'edit_file',
+      {
+        file_path: '/auto_memory/MEMORY.md',
+        old_string: first,
+        new_string: '- Updated entry',
+      },
+    ]),
+    reply('done'),
+  ]);
+  await runtime.harness.run('edit the first index entry');
+  assert.ok(system(0).includes(first));
+  assert.ok(!system(0).includes(last));
+  assert.match(system(0), /the index goes on/);
+  assert.match(result(0).content, /read_file must be called before editing/);
+  assert.equal(readFileSync(path, 'utf8'), original);
+});
+
 test('what is not a plain write of a memory asks as any change outside the workspace does, and read-only mode writes none', async (t) => {
   const { folder, asked, open } = place(t);
   write(join(folder, 'old.md'), MEMORY);

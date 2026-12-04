@@ -15,9 +15,10 @@ export const CONTEXT_FILE_CAP = 24_000;
  * A Markdown text without its block comments: an HTML comment that begins a line, up to the `-->`
  * that ends it. Such a comment is a note for the people who keep the file, and what it holds is
  * not for the model. A comment in the middle of a line stays, and so does everything in a fenced
- * code block. One that is never closed stays too: it would take the rest of the file with it.
+ * code block. One that is never closed in a complete file stays. If the read stopped in the
+ * comment, its ending may still be ahead.
  */
-export function stripBlockComments(text: string): string {
+export function stripBlockComments(text: string, partial = false): string {
   const lines = text.split('\n');
   const kept: string[] = [];
   let fence: { mark: string; length: number } | undefined;
@@ -60,6 +61,7 @@ export function stripBlockComments(text: string): string {
     while (closed < 0 && last + 1 < lines.length)
       closed = bare(++last).indexOf('-->');
     if (closed < 0) {
+      if (partial) break;
       closable = false;
       kept.push(lines[index]!);
       continue;
@@ -84,10 +86,10 @@ export interface CappedText {
  * and what somebody left in one of them is not read into memory whole.
  */
 const READ_LIMIT = 1_048_576;
-function readStart(
+export function readStart(
   path: string,
   limit: number,
-): { text: string; size: number } {
+): { text: string; size: number; truncated: boolean } {
   const file = openSync(path, 'r');
   try {
     const size = fstatSync(file).size;
@@ -98,7 +100,11 @@ function readStart(
       if (!count) break;
       read += count;
     }
-    return { text: buffer.subarray(0, read).toString('utf8'), size };
+    return {
+      text: buffer.subarray(0, read).toString('utf8'),
+      size,
+      truncated: read < size,
+    };
   } finally {
     closeSync(file);
   }
@@ -107,7 +113,7 @@ function readStart(
 /** How a file's text is taken for the prompt, where that is not the whole of it as it is. */
 export interface ReadShape {
   /** The part that goes in: a rule's text without the frontmatter that says where it holds. */
-  body?: (text: string) => string;
+  body?: (text: string, partial: boolean) => string;
   /** The line a cut text ends with, in place of the usual one. */
   cut?: string;
 }
@@ -119,15 +125,18 @@ export function readCapped(
   const start = readStart(path, readLimit);
   // The cap counts what goes in: a file whose comments alone take it over the cap is read whole
   const raw = Buffer.from(
-    stripBlockComments(shape.body ? shape.body(start.text) : start.text),
+    stripBlockComments(
+      shape.body ? shape.body(start.text, start.truncated) : start.text,
+      start.truncated,
+    ),
   );
   const text = raw.subarray(0, CONTEXT_FILE_CAP).toString('utf8').trim();
-  const truncated = start.size > readLimit || raw.length > CONTEXT_FILE_CAP;
+  const truncated = start.truncated || raw.length > CONTEXT_FILE_CAP;
   return {
     text: truncated
       ? `${text}\n\n${shape.cut ?? `[truncated: instruction file exceeds ${CONTEXT_FILE_CAP} bytes]`}`
       : text,
-    bytes: start.size > readLimit ? start.size : raw.length,
+    bytes: start.truncated ? start.size : raw.length,
     truncated,
   };
 }

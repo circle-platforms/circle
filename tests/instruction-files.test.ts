@@ -306,6 +306,14 @@ test('a comment that begins a line is left out of an instruction file, and one i
   assert.equal(start.bytes, 300);
   assert.match(start.text, /^x{64}\n\n\[truncated: /);
   assert.equal(readCapped(large).truncated, false);
+  write(
+    large,
+    'Build.\n<!-- for maintainers\n' + 'note\n'.repeat(30) + '-->\nTest.',
+  );
+  const cutInComment = readCapped(large, 64);
+  assert.equal(cutInComment.truncated, true);
+  assert.match(cutInComment.text, /^Build\.\n\n\[truncated: /);
+  assert.equal(readCapped(large).text, 'Build.\nTest.');
 });
 
 test('instructionExcludes leaves out the files whose whole path matches, your own and the workspace memory as well', async (t) => {

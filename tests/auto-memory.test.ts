@@ -276,6 +276,16 @@ test('a prompt has the start of the index: two hundred lines or 25,000 bytes, wi
     ) + '\n',
   );
   assert.equal(readMemoryIndex(dir)!.truncated, false);
+  write(
+    join(dir, 'MEMORY.md'),
+    '---\nsummary: metadata\nentries:\n' +
+      '  - generated item\n'.repeat(12_000) +
+      '---\nLast entry.',
+  );
+  const metadata = readMemoryIndex(dir)!;
+  assert.equal(metadata.text, '');
+  assert.equal(metadata.truncated, true);
+  assert.equal(metadata.whole, false);
   // The other marks Circle puts around the parts of a prompt
   assert.equal(
     plainMemoryText('<env> </variables> <mcp_server_instructions server="x">'),
