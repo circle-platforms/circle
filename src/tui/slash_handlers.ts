@@ -8,6 +8,7 @@ import { botCommand } from './bot_commands.js';
 // and /editor, which use its own state, and routes every command through runCommand.
 import { randomUUID } from 'node:crypto';
 import { networkSummary } from '../net.js';
+import { cacheRateLabel } from '../pricing.js';
 import { hookFileShown } from '../hooks.js';
 import {
   mkdirSync,
@@ -668,10 +669,7 @@ function session(host: CommandHost): void {
     ? 'in memory only (--no-session)'
     : shortPath(join(host.home, 'circle.sqlite'));
   const used = host.state.usage;
-  const cached =
-    used.input_tokens && used.cache_read_tokens
-      ? ` · ${Math.round((used.cache_read_tokens / used.input_tokens) * 100)}% cached`
-      : '';
+  const cached = used.input_tokens ? ` · cache ${cacheRateLabel(used)}` : '';
   const title = runtime.store.get(runtime.session.id)?.title;
   const rows = [
     `session  ${runtime.session.id}${title ? ` · ${title}` : ''}`,
