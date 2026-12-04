@@ -48,6 +48,8 @@ export interface SubagentFileInfo {
   hooks?: HookDefinition[];
   background?: boolean;
   sessionPrompt?: boolean;
+  /** It starts without the conversation's instruction files. */
+  omitInstructions?: boolean;
   memory?: (typeof MEMORY_SCOPES)[number];
   isolation?: 'worktree';
   color?: (typeof AGENT_COLORS)[number];
@@ -128,6 +130,7 @@ const KEYS = [
   'memory',
   'background',
   'sessionPrompt',
+  'omitInstructions',
   'isolation',
   'color',
 ] as const;
@@ -308,11 +311,13 @@ function readFields(
     if (color.value) found.color = color.value;
     const sessionPrompt = flag('sessionPrompt');
     const background = flag('background');
-    for (const read of [sessionPrompt, background])
+    const omitInstructions = flag('omitInstructions');
+    for (const read of [sessionPrompt, background, omitInstructions])
       if (read.error) return read.error;
     if (sessionPrompt.value !== undefined)
       found.sessionPrompt = sessionPrompt.value;
     if (background.value) found.background = true;
+    if (omitInstructions.value) found.omitInstructions = true;
   } catch (error) {
     return error instanceof Error ? error.message : String(error);
   }

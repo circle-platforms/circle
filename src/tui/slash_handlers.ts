@@ -1392,6 +1392,7 @@ function agents(host: CommandHost, args: string): void {
             (one.hooksHeld ? ` · not run: ${one.hooksHeld}` : '')
           : '',
         one.background ? '  background: always' : '',
+        one.omitInstructions ? '  instruction files: left out' : '',
         ...(one.unsupported ?? []).map(
           (item) => `  ${item} · not supported yet`,
         ),

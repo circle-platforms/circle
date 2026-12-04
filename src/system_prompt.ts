@@ -240,14 +240,64 @@ function variablesSection(
     '\n</variables>'
   );
 }
+/**
+ * A conversation's instruction and memory files as the sections of a prompt, in the order they
+ * are read: your own first, then the project's from the outermost folder down, then the
+ * workspace's memory. What is nearer to the work is read later. A run without instruction
+ * files has no project's.
+ */
+function instructionSections(
+  instructions: InstructionSnapshot,
+  noContextFiles: boolean,
+): string[] {
+  const sections: string[] = [];
+  if (instructions.personal) sections.push(instructions.personal);
+  if (!noContextFiles && instructions.files.length)
+    sections.push(
+      '<project_context>\n' +
+        instructions.files
+          .map(
+            ([path, text]) =>
+              `<project_instructions path="${path}">\n${text}\n</project_instructions>`,
+          )
+          .join('\n\n') +
+        '\n</project_context>',
+    );
+  if (instructions.memory) sections.push(instructions.memory);
+  return sections;
+}
+
+// The model otherwise probes for AGENTS.md beside a README read, and the missing file shows
+// up as a failed read_file. Those of this folder and the folders above it are already in the
+// prompt when they exist, and those of a folder below it come by themselves when it works there.
+const INSTRUCTIONS_ARE_HERE =
+  'Do not call read_file to discover instruction files (AGENTS.md, CLAUDE.md, AGENTS.override.md, MEMORY.md). Those of this folder and the folders above it are already in this prompt; those of a folder below it, and rules for certain files, are given to you when you first work on a file they hold for.';
+
+/**
+ * What a subagent's prompt has beside its own words: Circle's paths, the conversation's
+ * instruction files when it is given them (`instructions`, the copy the conversation goes by),
+ * the environment, and the run's variables.
+ */
 export function ownPromptContext(
   workspace: string,
   model: string,
   protocol: string,
-  catalog: Pick<PromptCatalog, 'outputFolder' | 'variables' | 'secrets'> = {},
+  catalog: Pick<PromptCatalog, 'outputFolder' | 'variables' | 'secrets'> & {
+    instructions?: InstructionSnapshot;
+    noContextFiles?: boolean;
+  } = {},
 ): string {
   return [
     readPrompt('circle_paths.md'),
+    ...(catalog.instructions
+      ? [
+          ...instructionSections(
+            catalog.instructions,
+            catalog.noContextFiles === true,
+          ),
+          ...(catalog.noContextFiles ? [] : [INSTRUCTIONS_ARE_HERE]),
+        ]
+      : []),
     environmentSection(workspace, model, protocol),
     catalog.outputFolder && outputFolderSection(catalog.outputFolder),
     variablesSection(catalog.variables, catalog.secrets),
@@ -294,37 +344,17 @@ export function buildSystemPrompt(
           options.no_context_files,
           catalog.userHome,
         ));
-  // Your own files first, then the project's from the outermost folder down, then the
-  // workspace's memory: what is nearer to the work is read later
-  if (instructions.personal) sections.push(instructions.personal);
   const files = instructions.files;
-  if (!options.no_context_files) {
-    if (files.length)
-      sections.push(
-        '<project_context>\n' +
-          files
-            .map(
-              ([path, text]) =>
-                `<project_instructions path="${path}">\n${text}\n</project_instructions>`,
-            )
-            .join('\n\n') +
-          '\n</project_context>',
-      );
-  }
-  if (instructions.memory) sections.push(instructions.memory);
+  sections.push(
+    ...instructionSections(instructions, options.no_context_files === true),
+  );
   // The model's own memory is memory, not an instruction file: `-nc` leaves it in
   if (catalog.autoMemory && catalog.localContext !== false)
     sections.push(
       autoMemorySection(instructions.autoMemory, catalog.sharedMemory === true),
     );
-  // The model otherwise probes for AGENTS.md beside a README read, and the
-  // missing file shows up as a failed read_file. Those of this folder and the
-  // folders above it are already in the prompt when they exist, and those of a
-  // folder below it come by themselves when it works there.
   if (!options.no_context_files && catalog.localContext !== false)
-    sections.push(
-      'Do not call read_file to discover instruction files (AGENTS.md, CLAUDE.md, AGENTS.override.md, MEMORY.md). Those of this folder and the folders above it are already in this prompt; those of a folder below it, and rules for certain files, are given to you when you first work on a file they hold for.',
-    );
+    sections.push(INSTRUCTIONS_ARE_HERE);
   sections.push(environmentSection(workspace, model, protocol));
   if (catalog.outputFolder)
     sections.push(outputFolderSection(catalog.outputFolder));

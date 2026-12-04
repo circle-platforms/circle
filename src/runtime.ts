@@ -656,6 +656,8 @@ export interface SubagentListing {
   /** Why its hooks do not run: hooks are off, or its project folder is not trusted. */
   hooksHeld?: string;
   background?: boolean;
+  /** It starts without the conversation's instruction files. */
+  omitInstructions?: boolean;
   /** Keys it has that Circle reads and does not apply yet, with their values. */
   unsupported?: string[];
   /** Keys a pack's definition has that are not read for a pack. */
@@ -2097,6 +2099,14 @@ export class AgentRuntime {
         file?.hooks?.length && !this.agentHooksHeld(file)
           ? file.hooks
           : undefined;
+      // The instruction files the conversation goes by, as it read them: a subagent starts with
+      // them, but for the read-only ones that ship with Circle and a definition that leaves
+      // them out. What holds for a folder below the workspace comes to any of them as it
+      // works there.
+      const startFiles =
+        builtinReadOnly || file?.omitInstructions === true
+          ? undefined
+          : (this.instructions?.files ?? this.sessionInstructions());
       const child: Harness = new Harness({
         commandExecution: {
           epoch: this.jobs.runName,
@@ -2156,6 +2166,12 @@ export class AgentRuntime {
                   outputFolder: this.commandOutputFolder(),
                   variables: this.runVariables(),
                   secrets: Object.keys(this.runSecrets()).sort(),
+                  ...(startFiles
+                    ? {
+                        instructions: startFiles,
+                        noContextFiles: this.runOptions.no_context_files,
+                      }
+                    : {}),
                 },
               )) +
           this.subagentContextSuffix(
@@ -3203,6 +3219,7 @@ export class AgentRuntime {
             }
           : {}),
         ...(file?.background ? { background: true } : {}),
+        ...(file?.omitInstructions ? { omitInstructions: true } : {}),
         ...(file?.memory || file?.isolation || file?.color
           ? {
               unsupported: [
