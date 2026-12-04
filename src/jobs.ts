@@ -36,6 +36,7 @@ import type {
   CommandDescendantCoverage,
 } from './command_process.js';
 import { commandExecutionReceipt } from './command_process.js';
+import { escapeReminder } from './reminder_tag.js';
 import {
   loadChildrenApi,
   loadedChildrenApi,
@@ -1368,7 +1369,8 @@ export class JobRegistry {
         id: randomUUID(),
         role: 'user',
         content: this.redact(
-          `<system-reminder data-source="circle-jobs">\n${taken.map(jobNotice).join('\n\n')}\n\nThis is a background-job notice.\n</system-reminder>`,
+          // What a job printed or reported is not Circle's: it cannot end the notice early
+          `<system-reminder data-source="circle-jobs">\n${taken.map((job) => escapeReminder(jobNotice(job))).join('\n\n')}\n\nThis is a background-job notice.\n</system-reminder>`,
           sessionId,
         ),
         display: this.redact(taken.map(noticeLine).join('\n'), sessionId),
