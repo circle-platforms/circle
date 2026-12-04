@@ -49,6 +49,7 @@ import {
 } from '../model/state';
 import { EFFORT_TEXT, MODE_TEXT } from './Composer';
 import { settingsSectionOf } from '../model/settings-sections';
+import { contextUsage } from '../model/context-usage';
 import { shownTime } from '../model/time';
 import { armComposerFocus } from '../model/composer-focus';
 import { workspaceLabel } from '../model/workspace-label';
@@ -452,9 +453,7 @@ export function ModelsPage({ onDialog }: { onDialog: Props['onDialog'] }) {
           values={{
             [t('input price')]: price(usageModel?.inputPrice),
             [t('output price')]: price(usageModel?.outputPrice),
-            [t('cache usage')]: session.meters?.input
-              ? `${((Math.min(session.meters.cacheRead, session.meters.input) / session.meters.input) * 100).toFixed(1)}%`
-              : 'N/A',
+            [t('cache usage')]: contextUsage(session).cache,
             [t('source')]:
               runtime.mode === 'live'
                 ? t('models.dev and your settings')
