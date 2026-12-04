@@ -167,6 +167,18 @@ function isInternalReminder(message: Message): boolean {
   );
 }
 
+/**
+ * The notice of a background job that ended. With nothing of the model's or the person's between
+ * a tool result and the notice, as when the job ended while a turn ran, the notice is sent as
+ * part of that result on every protocol: it holds what a process printed, and travels with the
+ * tools' output. Any other, as the one that wakes an idle conversation, stays a message of its
+ * own: the request ends with it, and many endpoints take a request that ends with the user's
+ * turn and no other.
+ */
+function isJobNotice(message: Message): boolean {
+  return message.role === 'user' && message.internal === 'job_notice';
+}
+
 function appendTextToChatContent(
   existing: string | ChatCompletionContentPart[],
   note: string,
@@ -777,6 +789,11 @@ export class GatewayModel implements ChatModel {
         if (!attachNote(content, !toolMedia.length)) pendingNotes.push(content);
         continue;
       }
+      if (isJobNotice(message) && messages.at(-1)?.role === 'tool') {
+        const content = commandExecutionModelContent(message);
+        if (content.trim()) attachNote(content, false);
+        continue;
+      }
       // Chat Completions allows media only in user content. Keep the complete
       // tool-result batch together, then project its media into a user item.
       if (message.role !== 'tool') flushToolMedia();
@@ -1148,21 +1165,26 @@ export class GatewayModel implements ChatModel {
     // is part of the prefix every step reads.
     const leading = this.planRoute && Boolean(request.system?.trim());
     if (leading) text('developer', request.system);
+    // The result a job's notice becomes part of: the last one sent, until the model or the
+    // person says something after it.
+    let lastResult: ResponseInputItem.FunctionCallOutput | undefined;
     for (const message of request.messages) {
       if (message.role === 'system') {
         if (message.content.trim()) text('developer', message.content);
       } else if (message.role === 'tool') {
         const output =
           commandExecutionModelContent(message) || EMPTY_TOOL_RESULT;
-        input.push({
+        lastResult = {
           type: 'function_call_output',
           call_id: message.tool_call_id!,
           // A tool's pictures travel in its own result, as opencode sends them.
           output: message.attachments?.length
             ? responsesContent(output, message.attachments)
             : output,
-        });
+        };
+        input.push(lastResult);
       } else if (message.role === 'assistant') {
+        const sent = input.length;
         if (this.replaysReasoning(message))
           for (const item of message.reasoning_items ?? [])
             if (
@@ -1193,13 +1215,22 @@ export class GatewayModel implements ChatModel {
             name: call.name,
             arguments: JSON.stringify(call.args),
           });
+        if (input.length > sent) lastResult = undefined;
       } else if (isInternalReminder(message)) {
         const content = commandExecutionModelContent(message);
         if (content.trim()) text('developer', content);
+      } else if (lastResult && isJobNotice(message)) {
+        const note = commandExecutionModelContent(message);
+        if (note.trim())
+          lastResult.output =
+            typeof lastResult.output === 'string'
+              ? `${lastResult.output}\n\n${note}`
+              : [...lastResult.output, { type: 'input_text', text: note }];
       } else {
         const content = commandExecutionModelContent(message);
         // An empty prompt says nothing, and strict gateways reject it.
         if (!message.attachments?.length && !content.trim()) continue;
+        lastResult = undefined;
         input.push({
           type: 'message',
           role: 'user',
@@ -1679,10 +1710,11 @@ export class GatewayModel implements ChatModel {
             ];
       } else {
         role = 'user';
-        // A reminder of Circle's own goes into the tool result it follows, as on the other
-        // protocols. Messages has no role for it, and text beside a result in the user's
-        // turn reads as the person's words, to a relay that splits the turn most of all.
-        if (isInternalReminder(message)) {
+        // A reminder of Circle's own goes into the tool result it follows, as on Chat
+        // Completions, and so does the notice of a background job. Messages has no role for
+        // them, and text beside a result in the user's turn reads as the person's words, to
+        // a relay that splits the turn most of all.
+        if (isInternalReminder(message) || isJobNotice(message)) {
           const note = commandExecutionModelContent(message);
           const before = messages.at(-1);
           const result =

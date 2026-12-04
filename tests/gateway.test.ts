@@ -5,11 +5,20 @@ import {
   type IncomingMessage,
   type ServerResponse,
 } from 'node:http';
-import { mkdtempSync, rmSync, existsSync, readFileSync } from 'node:fs';
+import {
+  mkdtempSync,
+  rmSync,
+  existsSync,
+  readFileSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { GatewayModel } from '../src/model.js';
+import { commandExecutionModelContent } from '../src/command_process.js';
+import { until } from './helpers.js';
 import { AgentRuntime } from '../src/runtime.js';
 import {
   defaultSettings,
@@ -266,44 +275,48 @@ test('Anthropic streaming preserves thinking signatures and tool payloads for th
   );
   assert.deepEqual(tokens, ['reason', 'answer']);
 });
+/** An Anthropic Messages stream that answers "ok". */
+function anthropicOk(response: import('node:http').ServerResponse): void {
+  response.writeHead(200, { 'Content-Type': 'text/event-stream' });
+  const event = (name: string, data: unknown) =>
+    response.write(`event: ${name}\ndata: ${JSON.stringify(data)}\n\n`);
+  event('message_start', {
+    type: 'message_start',
+    message: {
+      id: 'msg',
+      type: 'message',
+      role: 'assistant',
+      model: 'gateway',
+      content: [],
+      stop_reason: null,
+      stop_sequence: null,
+      usage: { input_tokens: 8, output_tokens: 0 },
+    },
+  });
+  event('content_block_start', {
+    type: 'content_block_start',
+    index: 0,
+    content_block: { type: 'text', text: '' },
+  });
+  event('content_block_delta', {
+    type: 'content_block_delta',
+    index: 0,
+    delta: { type: 'text_delta', text: 'ok' },
+  });
+  event('content_block_stop', { type: 'content_block_stop', index: 0 });
+  event('message_delta', {
+    type: 'message_delta',
+    delta: { stop_reason: 'end_turn', stop_sequence: null },
+    usage: { output_tokens: 1 },
+  });
+  event('message_stop', { type: 'message_stop' });
+  response.end();
+}
 test("Anthropic Messages puts Circle's reminders into the tool result they follow, and one that follows your message after it", async (t) => {
   let requestBody: Record<string, unknown> = {};
   const base = await server(t, (_request, response, body) => {
     requestBody = body;
-    response.writeHead(200, { 'Content-Type': 'text/event-stream' });
-    const event = (name: string, data: unknown) =>
-      response.write(`event: ${name}\ndata: ${JSON.stringify(data)}\n\n`);
-    event('message_start', {
-      type: 'message_start',
-      message: {
-        id: 'msg',
-        type: 'message',
-        role: 'assistant',
-        model: 'gateway',
-        content: [],
-        stop_reason: null,
-        stop_sequence: null,
-        usage: { input_tokens: 8, output_tokens: 0 },
-      },
-    });
-    event('content_block_start', {
-      type: 'content_block_start',
-      index: 0,
-      content_block: { type: 'text', text: '' },
-    });
-    event('content_block_delta', {
-      type: 'content_block_delta',
-      index: 0,
-      delta: { type: 'text_delta', text: 'ok' },
-    });
-    event('content_block_stop', { type: 'content_block_stop', index: 0 });
-    event('message_delta', {
-      type: 'message_delta',
-      delta: { stop_reason: 'end_turn', stop_sequence: null },
-      usage: { output_tokens: 1 },
-    });
-    event('message_stop', { type: 'message_stop' });
-    response.end();
+    anthropicOk(response);
   });
   const home = scratch(t);
   const settings = defaultSettings();
@@ -375,6 +388,110 @@ test("Anthropic Messages puts Circle's reminders into the tool result they follo
   );
   // A result that failed is still one that failed
   assert.equal((sent[2]!.content[1] as { is_error?: boolean }).is_error, true);
+});
+test('Anthropic Messages puts the notice of a background job into the tool result it follows, and keeps one that follows anything else a message of its own', async (t) => {
+  let requestBody: Record<string, unknown> = {};
+  const base = await server(t, (_request, response, body) => {
+    requestBody = body;
+    anthropicOk(response);
+  });
+  const home = scratch(t);
+  const settings = defaultSettings();
+  settings.auth = {
+    ...settings.auth,
+    base_url: base,
+    model: 'gateway',
+    protocol: 'anthropic',
+  };
+  saveCredentials({ api_key: 'test-key' }, home);
+  const model = new GatewayModel(settings, home);
+  const notice =
+    '<system-reminder data-source="circle-jobs">\nj1 · shell · done, exit 0\n\nThis is a background-job notice.\n</system-reminder>';
+  const loop =
+    '<system-reminder data-source="loop-guard">note</system-reminder>';
+  const ask = (messages: import('../src/types.js').Message[]) =>
+    model.complete({
+      system: 'system',
+      messages,
+      tools: [],
+      signal: new AbortController().signal,
+      token: () => {},
+    });
+  const sent = () =>
+    requestBody.messages as {
+      role: string;
+      content: { type: string; text?: string; content?: unknown }[];
+    }[];
+  const worked: import('../src/types.js').Message[] = [
+    { id: 'u1', role: 'user', content: 'fix bug' },
+    {
+      id: 'a1',
+      role: 'assistant',
+      content: '',
+      tool_calls: [
+        { id: 'c1', name: 'read_file', args: { file_path: 'a.ts' } },
+        { id: 'c2', name: 'read_file', args: { file_path: 'b.ts' } },
+      ],
+    },
+    { id: 't1', role: 'tool', tool_call_id: 'c1', content: 'const x = 1;' },
+    { id: 't2', role: 'tool', tool_call_id: 'c2', content: 'const y = 2;' },
+  ];
+  // The job's own receipt travels with its notice, and names the job
+  const jn: import('../src/types.js').Message = {
+    id: 'jn',
+    role: 'user',
+    content: notice,
+    internal: 'job_notice',
+    commandExecutions: [
+      {
+        executionId: 'exec-1',
+        epoch: 'epoch-1',
+        ownerSessionId: 's1',
+        executionSessionId: 's1',
+        status: 'done',
+        started: 1,
+        jobId: 'j1',
+        exitCode: 0,
+        completion: {
+          kind: 'pty-group',
+          descendantCoverage: { state: 'unknown', observedAt: 2 },
+        },
+      },
+    ],
+  };
+  const told = commandExecutionModelContent(jn);
+  assert.match(told, /"jobId":"j1"/);
+  await ask([
+    ...worked,
+    jn,
+    { id: 'lg', role: 'user', content: loop, internal: 'loop-guard' },
+  ]);
+  assert.deepEqual(
+    sent().map((message) => message.role),
+    ['user', 'assistant', 'user'],
+  );
+  // The turn that carries the results carries nothing beside them, and the notice is in the last
+  assert.deepEqual(
+    sent()[2]!.content.map((block) => [block.type, block.content]),
+    [
+      ['tool_result', 'const x = 1;'],
+      ['tool_result', ['const y = 2;', told, loop].join('\n\n')],
+    ],
+  );
+  // After the turn that used the tools has ended, a notice wakes the conversation as after any other
+  await ask([...worked, { id: 'a2', role: 'assistant', content: 'fixed' }, jn]);
+  assert.deepEqual(
+    sent().map((message) => message.role),
+    ['user', 'assistant', 'user', 'assistant', 'user'],
+  );
+  assert.deepEqual(
+    sent()[2]!.content.map((block) => block.content),
+    ['const x = 1;', 'const y = 2;'],
+  );
+  assert.deepEqual(
+    sent()[4]!.content.map((block) => [block.type, block.text]),
+    [['text', told]],
+  );
 });
 test('CLI runs two real HTTP requests with a file side effect and resumes persisted history in a new process', async (t) => {
   const home = scratch(t);
@@ -557,4 +674,254 @@ test('OpenAI Chat Completions folds internal reminders instead of emitting synth
   assert.match(toolMessage.content, /data-source="circle-plan"/);
   assert.match(toolMessage.content, /<hook-notice>allowed<\/hook-notice>/);
   assert.match(toolMessage.content, /stop repeating/);
+});
+test('OpenAI Chat Completions puts the notice of a background job into the tool result it follows, and keeps one that follows anything else a message of its own', async (t) => {
+  let requestBody: Record<string, unknown> = {};
+  const base = await server(t, (_request, response, body) => {
+    requestBody = body;
+    response.writeHead(200, { 'Content-Type': 'text/event-stream' });
+    sse(response, {
+      choices: [{ index: 0, delta: { content: 'ok' }, finish_reason: 'stop' }],
+    });
+    response.end('data: [DONE]\n\n');
+  });
+  const home = scratch(t);
+  const settings = defaultSettings();
+  settings.auth = {
+    ...settings.auth,
+    base_url: base + '/v1',
+    model: 'gateway',
+  };
+  saveCredentials({ api_key: 'test-key' }, home);
+  const model = new GatewayModel(settings, home);
+  const notice =
+    '<system-reminder data-source="circle-jobs">\nj1 · shell · done, exit 0\n\nThis is a background-job notice.\n</system-reminder>';
+  const loop =
+    '<system-reminder data-source="loop-guard">note</system-reminder>';
+  const ask = (messages: import('../src/types.js').Message[]) =>
+    model.complete({
+      system: 'system',
+      messages,
+      tools: [],
+      signal: new AbortController().signal,
+      token: () => {},
+    });
+  const sent = () =>
+    requestBody.messages as { role: string; content: unknown }[];
+  const called: import('../src/types.js').Message[] = [
+    { id: 'u1', role: 'user', content: 'fix bug' },
+    {
+      id: 'a1',
+      role: 'assistant',
+      content: '',
+      tool_calls: [
+        { id: 'c1', name: 'read_file', args: { file_path: 'a.ts' } },
+        { id: 'c2', name: 'read_file', args: { file_path: 'b.ts' } },
+      ],
+    },
+    { id: 't1', role: 'tool', tool_call_id: 'c1', content: 'const x = 1;' },
+  ];
+  const second: import('../src/types.js').Message = {
+    id: 't2',
+    role: 'tool',
+    tool_call_id: 'c2',
+    content: 'const y = 2;',
+  };
+  // The job's own receipt travels with its notice, and names the job
+  const jn: import('../src/types.js').Message = {
+    id: 'jn',
+    role: 'user',
+    content: notice,
+    internal: 'job_notice',
+    commandExecutions: [
+      {
+        executionId: 'exec-1',
+        epoch: 'epoch-1',
+        ownerSessionId: 's1',
+        executionSessionId: 's1',
+        status: 'done',
+        started: 1,
+        jobId: 'j1',
+        exitCode: 0,
+        completion: {
+          kind: 'pty-group',
+          descendantCoverage: { state: 'unknown', observedAt: 2 },
+        },
+      },
+    ],
+  };
+  await ask([
+    ...called,
+    second,
+    jn,
+    { id: 'lg', role: 'user', content: loop, internal: 'loop-guard' },
+  ]);
+  assert.deepEqual(
+    sent().map((message) => message.role),
+    ['system', 'user', 'assistant', 'tool', 'tool'],
+  );
+  assert.equal(sent()[1]!.content, 'fix bug');
+  // In the last result of the batch, and in no other
+  assert.equal(sent()[3]!.content, 'const x = 1;');
+  const withReceipt = commandExecutionModelContent(jn);
+  assert.match(
+    withReceipt,
+    /<\/system-reminder>\n\n<circle-command-execution-scope>\n.*"jobId":"j1"/,
+  );
+  assert.equal(
+    sent()[4]!.content,
+    ['const y = 2;', withReceipt, loop].join('\n\n'),
+  );
+  // A result with a picture: the notice is in the result, before the message that carries the picture
+  await ask([
+    ...called,
+    {
+      ...second,
+      content: 'a picture',
+      attachments: [
+        {
+          kind: 'image',
+          mime_type: 'image/png',
+          filename: 'a.png',
+          data: 'iVBORw0KGgo=',
+          sha256: createHash('sha256')
+            .update(Buffer.from('iVBORw0KGgo=', 'base64'))
+            .digest('hex'),
+        },
+      ],
+    },
+    { ...jn, commandExecutions: undefined },
+  ]);
+  assert.deepEqual(
+    sent().map((message) => message.role),
+    ['system', 'user', 'assistant', 'tool', 'tool', 'user'],
+  );
+  assert.equal(sent()[4]!.content, ['a picture', notice].join('\n\n'));
+  assert.deepEqual(
+    (sent()[5]!.content as { type: string }[]).map((part) => part.type),
+    ['text', 'image_url'],
+  );
+  // After the turn that used the tools has ended, a notice wakes the conversation as after any other
+  await ask([
+    ...called,
+    second,
+    { id: 'a2', role: 'assistant', content: 'fixed' },
+    { ...jn, commandExecutions: undefined },
+  ]);
+  assert.deepEqual(
+    sent().map((message) => [message.role, message.content]),
+    [
+      ['system', 'system'],
+      ['user', 'fix bug'],
+      ['assistant', ''],
+      ['tool', 'const x = 1;'],
+      ['tool', 'const y = 2;'],
+      ['assistant', 'fixed'],
+      ['user', notice],
+    ],
+  );
+});
+test('a background command that ends during a turn reaches the endpoint in the result of the step it followed', async (t) => {
+  const root = scratch(t);
+  const home = join(root, 'home');
+  const gate = join(root, 'gate');
+  writeFileSync(join(root, 'a.txt'), 'file text\n');
+  writeFileSync(
+    join(root, 'job.cjs'),
+    "const fs = require('fs'); const tick = () => fs.existsSync(process.argv[2]) ? (console.log('job-output'), process.exit(0)) : setTimeout(tick, 20); tick();",
+  );
+  const bodies: { messages: { role: string; content: unknown }[] }[] = [];
+  let runtime: AgentRuntime | undefined;
+  const call = (id: string, name: string, args: unknown) => ({
+    choices: [
+      {
+        index: 0,
+        delta: {
+          tool_calls: [
+            {
+              index: 0,
+              id,
+              type: 'function',
+              function: { name, arguments: JSON.stringify(args) },
+            },
+          ],
+        },
+        finish_reason: 'tool_calls',
+      },
+    ],
+  });
+  const says = (content: string) => ({
+    choices: [{ index: 0, delta: { content }, finish_reason: 'stop' }],
+  });
+  const base = await server(t, async (_request, response, body) => {
+    response.writeHead(200, { 'Content-Type': 'text/event-stream' });
+    // A request without tools is a side request (a title), no step of the turn
+    if (!(body.tools as unknown[] | undefined)?.length) {
+      sse(response, says('title'));
+    } else {
+      bodies.push(body as (typeof bodies)[number]);
+      if (bodies.length === 1)
+        sse(
+          response,
+          call('c1', 'execute', {
+            command: `"${process.execPath}" "${join(root, 'job.cjs')}" "${gate}"`,
+            description: 'print a line',
+            background: true,
+          }),
+        );
+      else if (bodies.length === 2) {
+        // The job ends while the model is asked for its second step, and not before
+        writeFileSync(gate, '');
+        await until(() => runtime!.jobs.hasNotices(runtime!.session.id), {
+          timeout: 20_000,
+          label: 'the notice of the background command',
+        });
+        sse(response, call('c2', 'read_file', { file_path: 'a.txt' }));
+      } else sse(response, says('done'));
+    }
+    response.end('data: [DONE]\n\n');
+  });
+  const settings = defaultSettings();
+  settings.auth = {
+    ...settings.auth,
+    base_url: base + '/v1',
+    model: 'gateway',
+  };
+  saveCredentials({ api_key: 'test-key' }, home);
+  runtime = new AgentRuntime({
+    workspace: root,
+    home,
+    userHome: root,
+    localContext: true,
+    headless: true,
+    model: new GatewayModel(settings, home),
+    settings,
+  });
+  try {
+    runtime.policy.setYolo(runtime.session.id, true);
+    assert.equal((await runtime.harness.run('start it')).answer, 'done');
+    // Stored as it always was: a note of its own after the result
+    const stored = runtime.store.messages(runtime.session.id);
+    const at = stored.findIndex((message) => message.internal === 'job_notice');
+    assert.equal(stored[at]!.role, 'user');
+    assert.equal(stored[at - 1]!.tool_call_id, 'c2');
+    // Sent in the result of the step it followed, and in no turn of the user
+    assert.equal(bodies.length, 3);
+    const last = bodies[2]!.messages;
+    assert.equal(last.at(-1)!.role, 'tool');
+    assert.match(
+      String(last.at(-1)!.content),
+      /^[^]*file text[^]*\n\n<system-reminder data-source="circle-jobs">\n[^]*job-output[^]*\n<\/system-reminder>/,
+    );
+    assert.deepEqual(
+      last
+        .filter((message) =>
+          JSON.stringify(message.content).includes('circle-jobs'),
+        )
+        .map((message) => message.role),
+      ['tool'],
+    );
+  } finally {
+    await runtime.close();
+  }
 });

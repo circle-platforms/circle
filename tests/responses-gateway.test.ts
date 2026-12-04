@@ -12,6 +12,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { GatewayModel } from '../src/model.js';
+import { commandExecutionModelContent } from '../src/command_process.js';
 import {
   defaultSettings,
   saveCredentials,
@@ -872,4 +873,176 @@ test('Responses wire body sends internal reminders as developer messages instead
   assert.ok(
     developerTexts.some((text) => text.includes('data-source="circle-plan"')),
   );
+});
+test('Responses wire body puts the notice of a background job into the tool result it follows, and keeps one that follows anything else a message of its own', async (t) => {
+  let capturedBody: Record<string, unknown> = {};
+  const base = await server(t, (_request, response, body) => {
+    capturedBody = body;
+    stream(response, [
+      {
+        type: 'response.output_item.added',
+        output_index: 0,
+        item: { id: 'msg_1', type: 'message', role: 'assistant', content: [] },
+      },
+      {
+        type: 'response.output_text.delta',
+        output_index: 0,
+        item_id: 'msg_1',
+        delta: 'done',
+      },
+      completed(),
+    ]);
+  });
+  const home = scratch(t);
+  const gateway = model(base, home);
+  const notice =
+    '<system-reminder data-source="circle-jobs">\nj1 · shell · done, exit 0\n\nThis is a background-job notice.\n</system-reminder>';
+  const loop =
+    '<system-reminder data-source="loop-guard">note</system-reminder>';
+  // Each item as who or what it is, and the text it carries
+  const sent = () =>
+    (
+      capturedBody.input as {
+        type?: string;
+        role?: string;
+        content?: { text?: string }[];
+        output?: string | { type: string; text?: string }[];
+      }[]
+    ).map((item) => [
+      item.role ?? item.type,
+      ...(item.type === 'function_call_output'
+        ? typeof item.output === 'string'
+          ? [item.output]
+          : item.output!.map((part) => part.text ?? part.type)
+        : item.role === 'assistant'
+          ? []
+          : (item.content?.map((part) => part.text) ?? [])),
+    ]);
+  const worked: Message[] = [
+    { id: 'u1', role: 'user', content: 'fix bug' },
+    {
+      id: 'a1',
+      role: 'assistant',
+      content: '',
+      tool_calls: [
+        { id: 'c1', name: 'read_file', args: { file_path: 'a.ts' } },
+      ],
+    },
+    { id: 't1', role: 'tool', tool_call_id: 'c1', content: 'const x = 1;' },
+  ];
+  // The job's own receipt travels with its notice, and names the job
+  const jn: Message = {
+    id: 'jn',
+    role: 'user',
+    content: notice,
+    internal: 'job_notice',
+    commandExecutions: [
+      {
+        executionId: 'exec-1',
+        epoch: 'epoch-1',
+        ownerSessionId: 's1',
+        executionSessionId: 's1',
+        status: 'done',
+        started: 1,
+        jobId: 'j1',
+        exitCode: 0,
+        completion: {
+          kind: 'pty-group',
+          descendantCoverage: { state: 'unknown', observedAt: 2 },
+        },
+      },
+    ],
+  };
+  const told = commandExecutionModelContent(jn);
+  assert.match(told, /"jobId":"j1"/);
+  const lg: Message = {
+    id: 'lg',
+    role: 'user',
+    content: loop,
+    internal: 'loop-guard',
+  };
+  const folded = [
+    ['user', 'fix bug'],
+    ['function_call'],
+    ['function_call_output', ['const x = 1;', told].join('\n\n')],
+    ['developer', loop],
+  ];
+  // What a job printed is a tool's output: it is no developer message, before a reminder or behind one
+  await gateway.complete(request([...worked, jn, lg]));
+  assert.deepEqual(sent(), folded);
+  await gateway.complete(request([...worked, lg, jn]));
+  assert.deepEqual(sent(), folded);
+  // A step of the model that left nothing to send does not stand between them
+  await gateway.complete(
+    request([...worked, { id: 'a0', role: 'assistant', content: '' }, jn]),
+  );
+  assert.deepEqual(sent(), folded.slice(0, 3));
+  // Nor does a message of the person that says nothing
+  await gateway.complete(
+    request([...worked, { id: 'u0', role: 'user', content: ' ' }, jn]),
+  );
+  assert.deepEqual(sent(), folded.slice(0, 3));
+  // A result with a picture gets the notice as one more part
+  await gateway.complete(
+    request([
+      ...worked.slice(0, 2),
+      {
+        ...worked[2]!,
+        content: 'a picture',
+        attachments: [
+          {
+            kind: 'image',
+            mime_type: 'image/png',
+            filename: 'a.png',
+            data: 'iVBORw0KGgo=',
+            sha256: createHash('sha256')
+              .update(Buffer.from('iVBORw0KGgo=', 'base64'))
+              .digest('hex'),
+          },
+        ],
+      },
+      jn,
+    ]),
+  );
+  assert.deepEqual(sent().at(-1), [
+    'function_call_output',
+    'a picture',
+    'input_image',
+    told,
+  ]);
+  // A notice that wakes an idle conversation is the message the request ends with
+  await gateway.complete(
+    request([
+      { id: 'u1', role: 'user', content: 'fix bug' },
+      { id: 'a1', role: 'assistant', content: 'started it' },
+      jn,
+    ]),
+  );
+  assert.deepEqual(sent(), [
+    ['user', 'fix bug'],
+    ['assistant'],
+    ['user', told],
+  ]);
+  // So it is after a turn that used tools has ended
+  await gateway.complete(
+    request([...worked, { id: 'a2', role: 'assistant', content: 'fixed' }, jn]),
+  );
+  assert.deepEqual(sent().slice(-3), [
+    ['function_call_output', 'const x = 1;'],
+    ['assistant'],
+    ['user', told],
+  ]);
+  // One taken with words the person sent during the turn follows their words, as theirs do
+  await gateway.complete(
+    request([
+      ...worked,
+      { id: 'u2', role: 'user', content: 'one more thing' },
+      jn,
+    ]),
+  );
+  assert.deepEqual(sent().slice(-3), [
+    ['function_call_output', 'const x = 1;'],
+    ['user', 'one more thing'],
+    ['user', told],
+  ]);
 });

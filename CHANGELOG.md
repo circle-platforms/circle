@@ -4,6 +4,9 @@ All notable changes to Circle are listed here, newest first. Circle generally fo
 
 ## Unreleased
 
+### Fixed
+- **The notice of a background job that follows a tool result is sent as part of that result, not as a message of yours.** Since 1.19.0 Circle's reminders travel in the tool result they follow or as developer messages (since 1.20.3 on the Anthropic protocol too), but the notice that a job ended was still sent as a user message wherever it stood. When nothing the model or you said stands between a tool result and the notice, as when the job ends between two steps of a turn, the notice is now sent inside that result on every protocol: it holds what a process printed, and travels with the tools' output. Any other notice stays a message of its own, marked as Circle's: the one that wakes an idle conversation is what the request ends with, and one taken together with words you sent during the turn follows your words. In a trial with an open model served on one machine (gpt-oss 20B; a todo list, twelve file reads and a background command came before the question; ten conversations on each of the three protocols) the model named the messages the user had sent correctly in 25 of 30 conversations, where with the notice as a user message it did in 13 of 30, and with no job in the conversation in 25 of 30. (#573)
+
 ## 1.20.3 - 2026-12-03
 
 ### Fixed
