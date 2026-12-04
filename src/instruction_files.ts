@@ -8,6 +8,7 @@ import {
   type Gate,
   type Owner,
 } from './instruction_access.js';
+import { readMemoryIndex, type MemoryIndex } from './auto_memory.js';
 import { readImports, type ImportRules } from './instruction_imports.js';
 import {
   listRuleFiles,
@@ -56,6 +57,8 @@ export interface InstructionSnapshot {
   rules: ScopedRule[];
   /** The files the prompt has, and those left out by the settings, as the system knows each. */
   seen: Set<string>;
+  /** The start of the index of the model's own memory, when the session keeps one and it has entries. */
+  autoMemory?: MemoryIndex;
 }
 
 /** A file that waits for the person's yes: the name it was reached by, and where that leads. */
@@ -570,6 +573,8 @@ export interface InstructionOptions {
   externalImports?: boolean;
   /** Whether a path is a credential file by its name, as the sandbox says: no such file is read. */
   credential?: (path: string) => boolean;
+  /** The folder of the model's own memory, where the session keeps one: the start of its index is read. */
+  memoryDir?: string;
 }
 
 /** Reads the files from disk: what a conversation keeps until it reads them again. */
@@ -685,6 +690,9 @@ export function readInstructions(
   const project = note(projectScope);
   for (const [path, file, parent] of found.files) project(path, file, parent);
   const workspaceOwner: Owner = { own: false };
+  const index = options.memoryDir
+    ? readMemoryIndex(options.memoryDir, options.credential)
+    : undefined;
   return {
     personal,
     files: found.files.map(([path, file]) => [path, file.text]),
@@ -708,6 +716,7 @@ export function readInstructions(
     held,
     rules: waiting,
     seen,
+    ...(index ? { autoMemory: index } : {}),
   };
 }
 

@@ -2,6 +2,12 @@ import { existsSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { platform } from 'node:os';
+import {
+  AUTO_MEMORY_FOLDER,
+  AUTO_MEMORY_INDEX,
+  INDEX_BYTES,
+  INDEX_LINES,
+} from './auto_memory.js';
 import { currentBranch } from './git_info.js';
 import {
   attributionSection,
@@ -148,6 +154,24 @@ export interface PromptCatalog {
    * reads back.
    */
   outputFolder?: string;
+  /**
+   * The session keeps a memory of the model's own (auto_memory.ts): the prompt says how it is
+   * kept, and has the start of its index when the conversation's files have one.
+   */
+  autoMemory?: boolean;
+}
+
+/**
+ * What a prompt says of the model's own memory: the start of the index when there is one, and
+ * how memories are kept. One block, so that a prompt handed on to a subagent can go without it.
+ */
+export function autoMemorySection(
+  index: InstructionSnapshot['autoMemory'],
+): string {
+  const shown = index
+    ? `<auto_memory path="/${AUTO_MEMORY_FOLDER}/${AUTO_MEMORY_INDEX}">\n${index.text}${index.truncated ? `\n[the index goes on: a session reads its first ${INDEX_LINES} lines or ${INDEX_BYTES.toLocaleString('en-US')} bytes. Shorten it]` : ''}\n</auto_memory>\n\n`
+    : '';
+  return shown + readPrompt('session', 'auto-memory.md');
 }
 /**
  * One MCP server's instructions, set apart as the server's own words, which rank below the
@@ -278,6 +302,9 @@ export function buildSystemPrompt(
       );
   }
   if (instructions.memory) sections.push(instructions.memory);
+  // The model's own memory is memory, not an instruction file: `-nc` leaves it in
+  if (catalog.autoMemory && catalog.localContext !== false)
+    sections.push(autoMemorySection(instructions.autoMemory));
   // The model otherwise probes for AGENTS.md beside a README read, and the
   // missing file shows up as a failed read_file. Those of this folder and the
   // folders above it are already in the prompt when they exist, and those of a

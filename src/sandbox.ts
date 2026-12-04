@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { isAbsolute, posix, relative, resolve, sep, win32 } from 'node:path';
-import { canonicalPath, expandUser } from './paths.js';
+import { AUTO_MEMORY_FOLDER, canonicalPath, expandUser } from './paths.js';
 import {
   classifyCommand,
   DEFAULT_CREDENTIAL_FILES,
@@ -133,7 +133,12 @@ export class Sandbox {
     let full: string;
     const virtual = raw.replace(/^\/+/, '').replace(/\\/g, '/');
     const top = virtual.split('/')[0];
-    if (
+    if (this.memoryRoot && top === AUTO_MEMORY_FOLDER)
+      full = resolve(
+        this.memoryRoot,
+        virtual.slice(top.length).replace(/^\/+/, ''),
+      );
+    else if (
       this.offloadRoot &&
       [
         'conversation_history',
@@ -152,12 +157,43 @@ export class Sandbox {
     if (
       this.confined &&
       !within(this.workspace, target) &&
-      !(this.offloadRoot && within(resolvedTarget(this.offloadRoot), target))
+      !(this.offloadRoot && within(resolvedTarget(this.offloadRoot), target)) &&
+      !this.isMemoryFolder(target)
     )
       throw new Error(
         `Denied: ${raw} is outside the workspace, and this bot works only in its own member's workspace`,
       );
     return target;
+  }
+  /**
+   * Set by a runtime that keeps a memory for the model between sessions (auto_memory.ts): the
+   * folder the model names `/auto_memory/…`. Unset, that name is a folder of the workspace like
+   * any other.
+   */
+  memoryRoot?: string;
+  /** Whether a resolved path is the folder of the model's own memory or in it. */
+  isMemoryFolder(path: string): boolean {
+    return (
+      this.memoryRoot !== undefined &&
+      within(resolvedTarget(resolve(this.memoryRoot)), resolvedTarget(path))
+    );
+  }
+  /**
+   * Whether a resolved path is a memory the model writes as its own: a markdown file in that
+   * folder. A link there that leads elsewhere is not in the folder, and is written like any
+   * other file.
+   */
+  isOwnMemory(path: string): boolean {
+    return /\.md$/i.test(path) && this.isMemoryFolder(path);
+  }
+  /** Whether a resolved path is the index of that memory: `MEMORY.md` at the top of the folder. */
+  isMemoryIndex(path: string): boolean {
+    if (this.memoryRoot === undefined) return false;
+    const rel = relative(
+      resolvedTarget(resolve(this.memoryRoot)),
+      resolvedTarget(path),
+    );
+    return rel.toLowerCase() === 'memory.md';
   }
   /**
    * Set by a runtime whose file tools keep to the workspace (the desktop's): the other

@@ -244,6 +244,12 @@ export interface HarnessOptions {
   /** A call that writes only this conversation's plan file: plan mode lets it run, and
    * it never asks. */
   planFileMutation?: (call: ToolCall) => boolean;
+  /**
+   * Whether a call only writes a memory of the model's own (auto_memory.ts): it is not asked
+   * about, as the plan file is not. Unlike the plan file it is still refused in read-only
+   * mode, where nothing is written but the plan.
+   */
+  memoryFileMutation?: (call: ToolCall) => boolean;
   /** What plan mode tells the model, with the path of its plan file. Without it, a
    * read-only harness, such as a subagent's, may change nothing. */
   planPrompt?: () => string;
@@ -2468,6 +2474,7 @@ export class Harness {
           !skillAllowed &&
           !workflowAllowed &&
           !this.options.planFileMutation?.(call) &&
+          !this.options.memoryFileMutation?.(call) &&
           effect !== 'read' &&
           tool.approval !== false &&
           (this.options.policy.needsApproval(

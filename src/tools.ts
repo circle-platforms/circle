@@ -10,6 +10,7 @@ import {
   rmSync,
 } from 'node:fs';
 import { dirname, isAbsolute, join, sep } from 'node:path';
+import { indexNotice, memoryFileText } from './auto_memory.js';
 import { tmpdir } from 'node:os';
 import { glob } from 'glob';
 import type { Tool, ToolContext } from './types.js';
@@ -50,6 +51,11 @@ export interface ToolHooks {
   knowledge?: KnowledgeService;
   knowledgeShare?: Parameters<typeof knowledgeTools>[1];
   fileMutations?: FileMutations;
+  /**
+   * Whether a path is the index of the model's own memory as this session's prompt has it,
+   * whole: the model may then change it without reading it with read_file first.
+   */
+  memoryIndexRead?: (path: string) => boolean;
   captures?: <T>(
     paths: string[],
     signal: AbortSignal,
@@ -148,9 +154,12 @@ export function buildTools(sandbox: Sandbox, hooks: ToolHooks = {}): Tool[] {
     ? new FileMutationTools(sandbox, hooks.fileMutations)
     : undefined;
   const captures = hooks.captures;
-  // Circle's own plan file is a working note, not the person's file: /rewind leaves it.
+  // Circle's own plan file and the model's own memory are working notes, not the person's
+  // files: /rewind leaves them.
   const worthRecording = (path: string): boolean =>
-    captures !== undefined && !sandbox.isPlanFile(path);
+    captures !== undefined &&
+    !sandbox.isPlanFile(path) &&
+    !sandbox.isOwnMemory(path);
   const tools: Tool[] = hooks.knowledge
     ? knowledgeTools(hooks.knowledge, hooks.knowledgeShare)
     : [];
@@ -164,11 +173,23 @@ export function buildTools(sandbox: Sandbox, hooks: ToolHooks = {}): Tool[] {
           ? patchFilePaths(string(args, 'patchText'), sandbox)
           : [sandbox.resolvePath(string(args, 'file_path', 'path'))];
       return (
-        paths.length > 0 && paths.every((path) => sandbox.isPlanFile(path))
+        paths.length > 0 &&
+        paths.every(
+          (path) =>
+            sandbox.isPlanFile(path) ||
+            // A memory is written whole or edited: a patch goes the way of any other file
+            (tool !== 'apply_patch' && sandbox.isOwnMemory(path)),
+        )
       );
     } catch {
       return false;
     }
+  };
+  // What the model is told with the result of a write to the index of its memory
+  const memoryNotice = (path: string, written: string): string => {
+    if (!sandbox.isMemoryIndex(path)) return '';
+    const notice = indexNotice(written);
+    return notice ? `\n${notice}` : '';
   };
   // See authorizeFileRead: the rules MCP file parameters read by too
   const authorizeRead = (
@@ -322,7 +343,11 @@ export function buildTools(sandbox: Sandbox, hooks: ToolHooks = {}): Tool[] {
       const path = sandbox.resolvePath(string(args, 'file_path', 'path'));
       sandbox.checkMutablePath(path);
       const seen = sessionRead(context);
-      const content = string(args, 'content');
+      // A memory of the model's own: no credential goes into it, and it says when it was written
+      const memory = sandbox.isOwnMemory(path);
+      const content = memory
+        ? memoryFileText(string(args, 'content'))
+        : string(args, 'content');
       const write = (): void => {
         mkdirSync(dirname(path), { recursive: true });
         writeFileSync(path, content);
@@ -330,7 +355,7 @@ export function buildTools(sandbox: Sandbox, hooks: ToolHooks = {}): Tool[] {
       if (worthRecording(path)) await captures!([path], context.signal, write);
       else write();
       seen.add(path);
-      return `Wrote ${path}`;
+      return `Wrote ${path}` + (memory ? memoryNotice(path, content) : '');
     },
   );
   add(
@@ -350,7 +375,8 @@ export function buildTools(sandbox: Sandbox, hooks: ToolHooks = {}): Tool[] {
         return (await mutations.prepareEdit(args, context))(args, context);
       const path = sandbox.resolvePath(string(args, 'file_path', 'path'));
       sandbox.checkMutablePath(path);
-      if (!sessionRead(context).has(path))
+      // The index of the model's memory is in its prompt: it has read what it changes
+      if (!sessionRead(context).has(path) && !hooks.memoryIndexRead?.(path))
         throw new Error('read_file must be called before editing this file');
       const content = readFileSync(path, 'utf8');
       const old = string(args, 'old_string', 'oldString');
@@ -362,16 +388,18 @@ export function buildTools(sandbox: Sandbox, hooks: ToolHooks = {}): Tool[] {
         throw new Error(
           'Found multiple matches for oldString. Provide more surrounding lines or use replaceAll.',
         );
-      const edited =
+      const replaced =
         args.replace_all || args.replaceAll
           ? content.replaceAll(old, replacement)
           : content.replace(old, replacement);
+      const memory = sandbox.isOwnMemory(path);
+      const edited = memory ? memoryFileText(replaced) : replaced;
       if (worthRecording(path))
         await captures!([path], context.signal, () => {
           writeFileSync(path, edited);
         });
       else writeFileSync(path, edited);
-      return `Edited ${path}`;
+      return `Edited ${path}` + (memory ? memoryNotice(path, edited) : '');
     },
   );
   add(

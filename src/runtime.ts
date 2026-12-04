@@ -79,6 +79,7 @@ import {
 } from './secrets.js';
 import { mcpAuthPath } from './mcp_auth.js';
 import {
+  autoMemorySection,
   buildSystemPrompt,
   ownPromptContext,
   planModePrompt,
@@ -93,6 +94,7 @@ import {
   type LoadedInstruction,
   type RuleListing,
 } from './instruction_files.js';
+import { autoMemoryDir, autoMemoryOn } from './auto_memory.js';
 import {
   givenInstructions,
   instructionsFor,
@@ -352,6 +354,13 @@ export interface RuntimeOptions {
   notificationDelays?: { permission?: number; idle?: number };
   localContext?: boolean;
   /**
+   * What the place this session runs in says of keeping a memory of the model's own
+   * (auto_memory.ts): true where a person is at it, in a terminal or a window. The person's
+   * setting and `CIRCLE_DISABLE_AUTO_MEMORY` decide over it. Unset, as in a run nobody
+   * attends, the session keeps none.
+   */
+  autoMemory?: boolean;
+  /**
    * The outermost folder whose instruction files are read. Without it the folders above the
    * workspace are read to the top of the disk; an embedder that keeps its sessions to a part of
    * the disk, and a test, name where that part ends.
@@ -512,6 +521,14 @@ const BUILTIN_SUBAGENT_DESCRIPTIONS: Readonly<Record<string, string>> = {
 };
 /** Built-ins that only read: they get the read-only tools and run in read-only mode. */
 const READ_ONLY_BUILTINS = new Set(['explore', 'plan']);
+/** A path as the system names it, or as it is written when nothing is there. */
+function canonicalOrSame(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch {
+    return resolve(path);
+  }
+}
 /** The tools whose call is work on the files it names: what holds for those files is read with the result. */
 const FILE_TOOLS = new Set([
   'read_file',
@@ -1072,6 +1089,7 @@ export class AgentRuntime {
     );
     // The plan folder takes this conversation's plan and nothing else
     this.sandbox.ownPlan = () => this.planFile;
+    this.syncAutoMemory();
     // Where file tools keep to the workspace (the desktop's backend), another checkout of
     // its repository counts as the workspace: read, searched and changed without a grant
     if (options.fileMutations) {
@@ -1435,6 +1453,7 @@ export class AgentRuntime {
     const system = this.systemPrompt(model.model);
     const vision = this.visionForRun();
     let tools = buildTools(this.sandbox, {
+      memoryIndexRead: (path) => this.memoryIndexInPrompt(path),
       knowledge: new KnowledgeService(
         this.options.home,
         this.options.knowledgeAccess,
@@ -1770,6 +1789,7 @@ export class AgentRuntime {
         }
       },
       planPrompt: () => planModePrompt(this.planFile.file),
+      memoryFileMutation: (call) => this.writesOwnMemory(call),
       instructions: (touch) => this.instructionsOnDemand(touch),
     });
     harness.planMode = restoredPlanMode(harness.messages);
@@ -2109,7 +2129,7 @@ export class AgentRuntime {
           (launch?.schema ? '\n\n' + STRUCTURED_OUTPUT_PROMPT : '') +
           '\n' +
           (file?.sessionPrompt === true
-            ? this.harness.system
+            ? this.promptWithoutMemory()
             : ownPromptContext(
                 this.options.workspace,
                 ownModel ?? caller.model.model,
@@ -3214,6 +3234,9 @@ export class AgentRuntime {
         ...(this.options.instructionCeiling
           ? { ceiling: this.options.instructionCeiling }
           : {}),
+        ...(this.sandbox.memoryRoot
+          ? { memoryDir: this.sandbox.memoryRoot }
+          : {}),
       },
     );
     this.heldImports = files.held;
@@ -3286,6 +3309,85 @@ export class AgentRuntime {
             .catch(() => {});
         }
     })();
+  }
+  /**
+   * Whether this session keeps a memory of the model's own: where it runs says so, the
+   * person's setting says otherwise, and the environment decides over both (auto_memory.ts).
+   * Never without local context, where nothing of the folder or the person is read.
+   */
+  get autoMemory(): boolean {
+    return (
+      this.options.localContext !== false &&
+      autoMemoryOn({
+        fallback: this.options.autoMemory === true,
+        ...(this.options.settings.autoMemoryEnabled === undefined
+          ? {}
+          : { setting: this.options.settings.autoMemoryEnabled }),
+      })
+    );
+  }
+  /** The folder of that memory, or nothing when the session keeps none. */
+  get autoMemoryFolder(): string | undefined {
+    return this.sandbox.memoryRoot;
+  }
+  /**
+   * The conversation's system prompt as a subagent that asks for it gets it: without the
+   * memory of the model's own, which is the conversation's and not a subagent's to read or keep.
+   */
+  private promptWithoutMemory(): string {
+    const system = this.harness.system;
+    if (!this.autoMemory) return system;
+    const block = autoMemorySection(
+      (this.instructions?.files ?? this.sessionInstructions())?.autoMemory,
+    );
+    return system.replace('\n\n' + block, '').replace(block, '');
+  }
+  /** Gives the sandbox the folder the model reaches as `/auto_memory/`, or takes it away: as the settings are now. */
+  private syncAutoMemory(): void {
+    this.sandbox.memoryRoot = this.autoMemory
+      ? autoMemoryDir(
+          this.options.workspace,
+          this.options.home,
+          this.options.settings.autoMemoryDirectory,
+        )
+      : undefined;
+  }
+  /**
+   * Turns the memory on or off for sessions from here on, as `/memory auto on|off` asks: kept
+   * in the person's settings, and in effect for this conversation when it next reads its files.
+   */
+  setAutoMemory(on: boolean): void {
+    if (this.busy) throw new Error('change this after the current turn');
+    saveSettingsChange(this.options.home, (settings) => {
+      settings.autoMemoryEnabled = on;
+    });
+    this.options.settings.autoMemoryEnabled = on;
+    this.syncAutoMemory();
+    this.reloadInstructions(false);
+  }
+  /**
+   * Whether a call only writes memories of the model's own: `write_file` or `edit_file` of a
+   * markdown file in the memory folder. Such a call is not asked about. A patch, a delete and
+   * a move go the way of any other file.
+   */
+  private writesOwnMemory(call: ToolCall): boolean {
+    if (call.name !== 'write_file' && call.name !== 'edit_file') return false;
+    const path = String(call.args.file_path || call.args.path || '');
+    if (!path.trim()) return false;
+    try {
+      return this.sandbox.isOwnMemory(this.sandbox.resolvePath(path));
+    } catch {
+      return false;
+    }
+  }
+  /** Whether a path is the index of that memory and this conversation's prompt has all of it as it is on disk. */
+  private memoryIndexInPrompt(path: string): boolean {
+    const index = this.instructions?.files.autoMemory;
+    return (
+      index?.whole === true &&
+      this.sandbox.isMemoryIndex(path) &&
+      canonicalOrSame(index.path) === canonicalOrSame(path)
+    );
   }
   /** The `instructionExcludes` setting as a test of a path, built once for the patterns it has. */
   private excluder?: { patterns: string; test: (path: string) => boolean };
@@ -3486,6 +3588,7 @@ export class AgentRuntime {
           mcpInstructions: this.mcp.instructions(),
           githubSetup: Boolean(this.options.githubConnection),
           outputFolder: this.commandOutputFolder(),
+          autoMemory: this.autoMemory,
         },
       );
     let cap = SESSION_MEMORY_BYTES;
@@ -5212,6 +5315,7 @@ export class AgentRuntime {
       this.options.modelOverride,
     ).settings;
     this.policy.setAllowedCommands(this.options.settings.allowed_commands);
+    this.syncAutoMemory();
     this.reloadHooks();
     this.integrationsReady = undefined;
     this.sessionMemory = undefined;

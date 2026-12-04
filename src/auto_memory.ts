@@ -16,11 +16,16 @@ import {
 import { admitFile } from './instruction_access.js';
 import { requireClean } from './knowledge/verification.js';
 import { stripBlockComments } from './memory_sources.js';
-import { canonicalPath, expandUser, projectDataDir } from './paths.js';
+import {
+  AUTO_MEMORY_FOLDER,
+  canonicalPath,
+  expandUser,
+  projectDataDir,
+} from './paths.js';
+
+export { AUTO_MEMORY_FOLDER };
 import { splitFrontmatter } from './skills.js';
 
-/** The name the model reaches the folder by, as it reaches a conversation's plan by `session_plans`. */
-export const AUTO_MEMORY_FOLDER = 'auto_memory';
 /** The index of the folder. */
 export const AUTO_MEMORY_INDEX = 'MEMORY.md';
 /** How much of the index a session's prompt has: this many lines or this many bytes, whichever ends first. */

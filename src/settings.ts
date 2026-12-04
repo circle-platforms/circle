@@ -96,6 +96,13 @@ export interface CircleSettings {
    * whole path (instruction_files.ts). A project adds its own to yours.
    */
   instructionExcludes: string[];
+  /**
+   * Whether sessions keep a memory of the model's own (auto_memory.ts). Unset, the place a
+   * session runs in decides: one with a person at it keeps one. A project can turn it off.
+   */
+  autoMemoryEnabled?: boolean;
+  /** Where that memory is kept, in place of the data folder: an absolute path or one from your home. Yours to set, not a project's. */
+  autoMemoryDirectory: string;
   [key: string]: unknown;
 }
 /** A variable's or a secret's name: capital letters, digits and _, from a letter. */
@@ -136,6 +143,7 @@ export const defaultSettings = (): CircleSettings => ({
   variables: {},
   attribution: defaultAttribution(),
   instructionExcludes: [],
+  autoMemoryDirectory: '',
 });
 export const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -215,6 +223,13 @@ export function loadSettingsFromDict(
   settings.trust_cert_files = strings(raw.trust_cert_files);
   settings.allowed_commands = strings(raw.allowed_commands);
   settings.instructionExcludes = strings(raw.instructionExcludes);
+  if (typeof raw.autoMemoryEnabled === 'boolean')
+    settings.autoMemoryEnabled = raw.autoMemoryEnabled;
+  else delete settings.autoMemoryEnabled;
+  settings.autoMemoryDirectory =
+    typeof raw.autoMemoryDirectory === 'string'
+      ? raw.autoMemoryDirectory.trim()
+      : '';
   settings.default_mode = modeName(raw.default_mode);
   settings.enabled_models = strings(raw.enabled_models);
   settings.models = Object.fromEntries(
@@ -542,6 +557,7 @@ export const PROJECT_KEYS = [
   'allowed_commands',
   'attribution',
   'instructionExcludes',
+  'autoMemoryEnabled',
 ] as const;
 /** Keys a project's settings.json holds that the hooks read, not the settings. */
 const PROJECT_HOOK_KEYS = ['hooks', 'disableAllHooks'];
@@ -597,7 +613,12 @@ export function applyProjectSettings(
       key === 'allowed_commands' ||
       key === 'instructionExcludes'
         ? [...new Set([...settings[key], ...project[key]])]
-        : project[key];
+        : key === 'autoMemoryEnabled'
+          ? // A project turns the memory off for itself; it does not turn on what you turned off
+            settings.autoMemoryEnabled === false
+            ? false
+            : project.autoMemoryEnabled
+          : project[key];
     if (JSON.stringify(theirs) !== JSON.stringify(settings[key])) {
       changed[key] = [structuredClone(settings[key]), structuredClone(theirs)];
       settings[key] = theirs as never;
