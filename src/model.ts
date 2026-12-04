@@ -153,6 +153,7 @@ const INTERNAL_REMINDERS = new Set([
   'hook_notice',
   'hook_context',
   'instructions',
+  'restored',
   'mode-boundary',
   'model-retry',
   'skill',

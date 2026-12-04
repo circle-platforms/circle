@@ -56,6 +56,11 @@ export interface ToolHooks {
    * whole: the model may then change it without reading it with read_file first.
    */
   memoryIndexRead?: (path: string, sessionId: string) => boolean;
+  /**
+   * The files each conversation has read, by its session, kept by the caller: a file a summary
+   * gave back counts as read, as one read with read_file does.
+   */
+  readFiles?: Map<string, Set<string>>;
   captures?: <T>(
     paths: string[],
     signal: AbortSignal,
@@ -140,7 +145,7 @@ const answerCommand = (
   return commandAnswer(output, exitCode, timedOut);
 };
 export function buildTools(sandbox: Sandbox, hooks: ToolHooks = {}): Tool[] {
-  const readBySession = new Map<string, Set<string>>();
+  const readBySession = hooks.readFiles ?? new Map<string, Set<string>>();
   const sessionRead = (context: ToolContext): Set<string> => {
     const key = context.sessionId ?? '';
     let seen = readBySession.get(key);

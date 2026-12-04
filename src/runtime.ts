@@ -96,6 +96,18 @@ import {
   type RuleListing,
 } from './instruction_files.js';
 import {
+  FILE_TOKENS as RESTORE_FILE_TOKENS,
+  FILES as RESTORE_FILES,
+  loadedSkills,
+  restoredMessage,
+  skillsWithin,
+  withLess,
+  workedFiles,
+  type Restored,
+  type RestoredFile,
+} from './compaction_restore.js';
+import { tokenLen } from './middleware/tool_result_prune.js';
+import {
   agentMemoryDir,
   agentMemoryProblem,
   readAgentMemoryIndex,
@@ -1306,6 +1318,8 @@ export class AgentRuntime {
         }
         // Heard of now: no step may follow a summary the person asked for
         this.instructionHooks();
+        // What the summary keeps in words, the conversation is given again whole
+        this.restoreAfterSummary(sessionId);
       },
       currentFrame: (sessionId) =>
         sessionId === this.session.id ? this.harness.requestFrame() : undefined,
@@ -1487,6 +1501,7 @@ export class AgentRuntime {
     const system = this.systemPrompt(model.model);
     const vision = this.visionForRun();
     let tools = buildTools(this.sandbox, {
+      readFiles: this.readFiles,
       memoryIndexRead: (path, sessionId) =>
         this.memoryIndexInPrompt(path, sessionId),
       knowledge: new KnowledgeService(
@@ -3613,6 +3628,108 @@ export class AgentRuntime {
       this.sandbox.isMemoryIndexFor(sessionId, path) &&
       canonicalOrSame(index.path) === canonicalOrSame(path)
     );
+  }
+  /** The files each conversation has read, by its session: the file tools' own record of it. */
+  private readFiles = new Map<string, Set<string>>();
+  /**
+   * After a summary took the place of the conversation's earlier messages: the skills it
+   * loaded, the files it worked on last and its plan, as they are now, in a message of Circle's
+   * own after the summary (compaction_restore.ts). The request keeps short of the point at which
+   * the model is told its context fills: what does not fit is left out, a file first. The files
+   * given back count as read. Nothing given back is no reason for the summary to fail.
+   */
+  private restoreAfterSummary(sessionId: string): void {
+    try {
+      const record = this.store.messages(sessionId);
+      const plan = this.plan();
+      let restored: Restored | undefined = {
+        skills: skillsWithin(loadedSkills(record)),
+        files: this.filesToRestore(workedFiles(record)),
+        ...(plan?.text.trim()
+          ? {
+              plan: { path: plan.file, text: this.redact(plan.text, {}) },
+            }
+          : {}),
+      };
+      const frame = this.harness.requestFrame();
+      while (restored) {
+        const message = restoredMessage(randomUUID(), restored);
+        if (!message) return;
+        if (
+          this.context.fitsBeforeNotice(sessionId, this.harness.model, frame, [
+            message,
+          ])
+        ) {
+          this.store.append(sessionId, [message]);
+          let read = this.readFiles.get(sessionId);
+          if (!read) this.readFiles.set(sessionId, (read = new Set()));
+          for (const file of restored.files)
+            if (file.text !== undefined) read.add(file.path);
+          return;
+        }
+        restored = withLess(restored);
+      }
+    } catch {
+      /* The summary stands without them. */
+    }
+  }
+  /**
+   * The files to give back after a summary, of those the conversation read or changed: those of
+   * the workspace that are still there and that read_file would give, the most recently changed
+   * first, five at most. One too long to give, or longer than a quick read, is named alone. A
+   * credential file, Circle's own output and the plan are not among them.
+   */
+  private filesToRestore(written: readonly string[]): RestoredFile[] {
+    const found: { path: string; mtime: number; size: number }[] = [];
+    const seen = new Set<string>();
+    for (const name of written) {
+      let path: string;
+      try {
+        path = this.sandbox.resolvePath(name);
+      } catch {
+        continue;
+      }
+      if (
+        seen.has(path) ||
+        !this.sandbox.isInside(path) ||
+        this.sandbox.isCredentialPath(path) ||
+        this.sandbox.isOffloadOutput(path) ||
+        this.sandbox.isPlanFile(path)
+      )
+        continue;
+      seen.add(path);
+      try {
+        const stat = statSync(path);
+        if (stat.isFile())
+          found.push({ path, mtime: stat.mtimeMs, size: stat.size });
+      } catch {
+        /* Gone since: nothing to give back. */
+      }
+    }
+    found.sort((a, b) => b.mtime - a.mtime);
+    const files: RestoredFile[] = [];
+    for (const file of found) {
+      if (files.length >= RESTORE_FILES) break;
+      // Well past what a file may be to come back whole, it is not read at all
+      if (file.size > RESTORE_FILE_TOKENS * 8) {
+        files.push({ path: file.path });
+        continue;
+      }
+      let text: string;
+      try {
+        const bytes = readFileSync(file.path);
+        if (bytes.includes(0)) continue;
+        text = bytes.toString('utf8');
+      } catch {
+        continue;
+      }
+      files.push(
+        tokenLen(text) > RESTORE_FILE_TOKENS
+          ? { path: file.path }
+          : { path: file.path, text: this.redact(text, {}) },
+      );
+    }
+    return files;
   }
   /** The memories of the subagents that are running, each by its own conversation. */
   private agentMemories = new Map<string, AgentMemory>();

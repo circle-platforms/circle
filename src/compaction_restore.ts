@@ -1,0 +1,207 @@
+// What a conversation is given again once a summary took the place of its earlier messages: the
+// skills it loaded, the files it worked on last, and its plan. The summary keeps in words what
+// happened; these it keeps whole, so that the model goes on from the same instructions and the
+// files as they are. They are found in the conversation's whole record, not in what the request
+// still has, so that after a second summary they are the originals still, never a summary's
+// account of them.
+import { tokenLen } from './middleware/tool_result_prune.js';
+import { escapeReminder } from './reminder_tag.js';
+import type { Message } from './types.js';
+
+/** What a skill's text may take, each and all of them together, and which skills go first. */
+export const SKILL_TOKENS = 5_000;
+export const SKILLS_TOKENS = 25_000;
+/** How many of the files worked on come back, and how long one may be to come back whole. */
+export const FILES = 5;
+export const FILE_TOKENS = 5_000;
+
+/** A skill as the conversation loaded it last: its name, and its text from the record. */
+export interface LoadedSkill {
+  name: string;
+  text: string;
+}
+
+/** A skill given back: cut to its start when it was longer than a skill may be. */
+export interface RestoredSkill extends LoadedSkill {
+  cut: boolean;
+}
+
+/** A file given back: whole, or by its name alone when it is too long to give. */
+export interface RestoredFile {
+  path: string;
+  text?: string;
+}
+
+export interface Restored {
+  /** Oldest loaded first. */
+  skills: RestoredSkill[];
+  /** Most recently changed first. */
+  files: RestoredFile[];
+  plan?: { path: string; text: string };
+}
+
+const SKILL_BLOCK =
+  /<skill_content name="([^"]+)">[\s\S]*?(?:<\/skill_content>|$)/;
+
+/**
+ * The skills a conversation loaded, the last load of each, the one loaded longest ago first: by
+ * the `skill` tool, by `/skill`, or given to it before its task. A load that failed is none.
+ */
+export function loadedSkills(messages: readonly Message[]): LoadedSkill[] {
+  const found = new Map<string, LoadedSkill>();
+  for (const message of messages) {
+    const loaded =
+      message.internal === 'skill' ||
+      (message.role === 'tool' &&
+        message.name === 'skill' &&
+        message.status !== 'error');
+    if (!loaded) continue;
+    const block = SKILL_BLOCK.exec(String(message.content ?? ''));
+    if (!block) continue;
+    const name = block[1]!;
+    // Loaded again: it counts from the later load
+    found.delete(name);
+    found.set(name, { name, text: block[0] });
+  }
+  return [...found.values()];
+}
+
+const PATCH_PATHS = /^\*\*\* (?:Add File|Update File|Move to): (.+)$/gm;
+
+/**
+ * The files a conversation read or changed with its file tools, as the model named them, the
+ * one used last at the end. A command that read a file is not counted, nor a file a patch
+ * deleted.
+ */
+export function workedFiles(messages: readonly Message[]): string[] {
+  const found = new Set<string>();
+  const use = (path: unknown): void => {
+    if (typeof path !== 'string' || !path.trim()) return;
+    found.delete(path);
+    found.add(path);
+  };
+  for (const message of messages) {
+    if (message.role !== 'assistant') continue;
+    for (const call of message.tool_calls ?? []) {
+      const args = call.args ?? {};
+      if (['read_file', 'write_file', 'edit_file'].includes(call.name))
+        use(args.file_path ?? args.path);
+      else if (call.name === 'apply_patch')
+        for (const match of String(args.patchText ?? '').matchAll(PATCH_PATHS))
+          use(match[1]!.trim());
+    }
+  }
+  return [...found];
+}
+
+/** A text cut to its start, at a line end where one is near, so that it costs `tokens` at most. */
+export function startOf(text: string, tokens: number): string {
+  if (tokenLen(text) <= tokens) return text;
+  // The longest start that fits, found by halves
+  let low = 0;
+  let high = text.length;
+  while (low < high) {
+    const middle = Math.ceil((low + high) / 2);
+    if (tokenLen(text.slice(0, middle)) <= tokens) low = middle;
+    else high = middle - 1;
+  }
+  const start = text.slice(0, low);
+  const line = start.lastIndexOf('\n');
+  return line > low * 0.8 ? start.slice(0, line) : start;
+}
+
+/**
+ * The skills to give back: each cut to its first SKILL_TOKENS, and of all of them the ones
+ * loaded last, as many as SKILLS_TOKENS hold. Oldest loaded first.
+ */
+export function skillsWithin(skills: readonly LoadedSkill[]): RestoredSkill[] {
+  const kept: RestoredSkill[] = [];
+  let total = 0;
+  for (const skill of [...skills].reverse()) {
+    const text = startOf(skill.text, SKILL_TOKENS);
+    const cost = tokenLen(text);
+    if (total + cost > SKILLS_TOKENS) break;
+    total += cost;
+    kept.unshift({ ...skill, text, cut: text !== skill.text });
+  }
+  return kept;
+}
+
+/** A value inside an attribute: nothing of it reads as markup, and it is one line. */
+const attribute = (value: string): string =>
+  value
+    .replaceAll('&', '&amp;')
+    .replaceAll('"', '&quot;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replace(/[\r\n]+/g, ' ');
+
+/**
+ * The message that gives them back: a reminder of Circle's own, which no transcript shows, or
+ * nothing when there is nothing to give. Nothing a file or a skill says can end the reminder.
+ */
+export function restoredMessage(
+  id: string,
+  restored: Restored,
+): Message | undefined {
+  const whole = restored.files.filter((file) => file.text !== undefined);
+  const named = restored.files.filter((file) => file.text === undefined);
+  if (!restored.skills.length && !restored.files.length && !restored.plan)
+    return undefined;
+  const parts: string[] = [
+    'The conversation before this point was summarized. These were part of it and are given again as they are now: they hold as they did before the summary.',
+  ];
+  if (restored.skills.length)
+    parts.push(
+      'The skills you loaded:\n\n' +
+        restored.skills
+          .map(
+            (skill) =>
+              escapeReminder(skill.text) +
+              (skill.cut
+                ? `\n[the skill goes on: load ${skill.name} again for the rest]`
+                : ''),
+          )
+          .join('\n\n'),
+    );
+  if (whole.length)
+    parts.push(
+      'The files you worked on last, as they are now:\n\n' +
+        whole
+          .map(
+            (file) =>
+              `<file path="${attribute(file.path)}">\n${escapeReminder(file.text!)}\n</file>`,
+          )
+          .join('\n\n'),
+    );
+  if (named.length)
+    parts.push(
+      'Also worked on, too long to give again; read one with read_file before you change it:\n' +
+        named
+          .map((file) => `- ${file.path.replace(/[\r\n]+/g, ' ')}`)
+          .join('\n'),
+    );
+  if (restored.plan)
+    parts.push(
+      `Your plan:\n\n<plan path="${attribute(restored.plan.path)}">\n${escapeReminder(restored.plan.text)}\n</plan>`,
+    );
+  return {
+    id,
+    role: 'user',
+    internal: 'restored',
+    content: `<system-reminder data-source="circle-restored">\n${parts.join('\n\n')}\n</system-reminder>`,
+  };
+}
+
+/**
+ * The same with less in it, for a request that has no room for all of it: a file first, the
+ * one changed longest ago, then the skill loaded longest ago, the plan last. Nothing when
+ * nothing is left.
+ */
+export function withLess(restored: Restored): Restored | undefined {
+  if (restored.files.length)
+    return { ...restored, files: restored.files.slice(0, -1) };
+  if (restored.skills.length)
+    return { ...restored, skills: restored.skills.slice(1) };
+  return undefined;
+}

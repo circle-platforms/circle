@@ -191,6 +191,9 @@ export function summaryTranscript(message: Message): string {
   // given them again when it works on those files after the summary
   if (message.role === 'user' && message.internal === 'instructions')
     return `[instruction files given for the files worked on]\n${(message.instructions ?? []).map((file) => file.path).join('\n')}`;
+  // What an earlier summary gave back is given back again after this one, from the record
+  if (message.role === 'user' && message.internal === 'restored')
+    return '[skills, files and the plan given again after an earlier summary]';
   const rows = [`[${message.role}${message.name ? ` ${message.name}` : ''}]`];
   if (message.content) rows.push(message.content);
   for (const call of message.tool_calls ?? [])

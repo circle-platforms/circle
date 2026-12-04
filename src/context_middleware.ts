@@ -13,6 +13,7 @@ import { planReminder } from './middleware/plan_tail.js';
 import { loopReminder } from './middleware/loop_guard.js';
 import {
   AUTO_COMPACT_SHARE,
+  atContextNoticeThreshold,
   compactionPoint,
   contextReminder,
 } from './middleware/context_notice.js';
@@ -283,21 +284,31 @@ export class ContextManager {
   }
   private projectWith(messages: Message[], state: ContextState): Message[] {
     const droppedMedia = new Set(state.droppedMedia ?? []);
+    // What a summary gave back holds until the next summary gives it back again: an earlier
+    // one that the next summary kept in the conversation's last messages says nothing more
+    const restored = messages.findLastIndex(
+      (message) => message.internal === 'restored',
+    );
     return pruneMessages(
-      messages.map((message) => {
-        if (droppedMedia.has(message.id) && message.attachments?.length)
-          message = {
+      messages
+        .filter(
+          (message, index) =>
+            message.internal !== 'restored' || index === restored,
+        )
+        .map((message) => {
+          if (droppedMedia.has(message.id) && message.attachments?.length)
+            message = {
+              ...message,
+              attachments: undefined,
+              content: `${message.content}\n\n[${message.attachments.map((item) => item.filename).join(', ')} left out of this request to make room for newer images. Read the file or call the tool again if you need to see it.]`,
+            };
+          const path = state.offloaded[message.id];
+          if (message.role !== 'tool' || !path) return message;
+          return {
             ...message,
-            attachments: undefined,
-            content: `${message.content}\n\n[${message.attachments.map((item) => item.filename).join(', ')} left out of this request to make room for newer images. Read the file or call the tool again if you need to see it.]`,
+            content: `Tool output is too large to include here. Full output saved at ${path}. Use read_file with offset and limit to recover it.\n\n${Array.from(message.content).slice(0, 1600).join('')}\n…`,
           };
-        const path = state.offloaded[message.id];
-        if (message.role !== 'tool' || !path) return message;
-        return {
-          ...message,
-          content: `Tool output is too large to include here. Full output saved at ${path}. Use read_file with offset and limit to recover it.\n\n${Array.from(message.content).slice(0, 1600).join('')}\n…`,
-        };
-      }),
+        }),
       state,
     );
   }
@@ -425,6 +436,28 @@ export class ContextManager {
       }
     }
     return projected;
+  }
+  /**
+   * Whether a conversation's next request, with these messages after what it has now, stays
+   * short of the point at which the model is told that its context fills: what a summary gives
+   * back may not have a summary asked for again at once.
+   */
+  fitsBeforeNotice(
+    sessionId: string,
+    model: ChatModel,
+    frame: { system: string; tools: Tool[] },
+    extra: Message[],
+  ): boolean {
+    const budget = requestBudget(
+      model,
+      {
+        system: frame.system,
+        tools: frame.tools,
+        messages: [...this.project(sessionId), ...extra],
+      },
+      this.options.contextWindow,
+    );
+    return budget.fits && !atContextNoticeThreshold(budget);
   }
   async compact(
     sessionId: string,

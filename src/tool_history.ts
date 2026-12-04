@@ -50,6 +50,7 @@ const BATCH_NOTES = new Set([
   'hook_notice',
   'job_notice',
   'instructions',
+  'restored',
 ]);
 function isBatchNotice(message: Message): boolean {
   return (
@@ -61,7 +62,8 @@ function isBatchNotice(message: Message): boolean {
 
 /**
  * The last message a reminder is decided by: the one before the instruction files a tool batch
- * brought, which follow its results without being anything the model did or was told by a person.
+ * brought and what a summary gave back, which follow the results without being anything the
+ * model did or was told by a person.
  */
 export function lastBeforeInstructions(
   messages: readonly Message[],
@@ -69,7 +71,8 @@ export function lastBeforeInstructions(
   for (let index = messages.length - 1; index >= 0; index--)
     if (
       messages[index]!.role !== 'user' ||
-      messages[index]!.internal !== 'instructions'
+      (messages[index]!.internal !== 'instructions' &&
+        messages[index]!.internal !== 'restored')
     )
       return messages[index];
   return undefined;
