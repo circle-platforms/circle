@@ -622,7 +622,7 @@ interface SessionStats {
   stamp: string;
   exists: boolean;
   children?: string[];
-  receipts: { usage?: import('./types.js').Usage; cost?: unknown }[];
+  receipts: import('./compaction.js').CompactionAttempt[];
   messages: Message[];
   calls: { usage: import('./types.js').Usage; cost?: unknown }[];
 }
@@ -5134,9 +5134,15 @@ export class AgentRuntime {
     const costs = messageCosts(messages);
     const compactions = new UsageCostTotals();
     const root = inputs(this.session.id);
-    const addCompactionReceipts = (calls: SessionStats['receipts']) => {
+    const addCompactionReceipts = (
+      calls: { usage?: Usage; cacheReported?: boolean; cost?: unknown }[],
+    ) => {
       for (const call of calls) {
-        if (call.usage) addUsage(usage, call.usage);
+        if (call.usage) {
+          addUsage(usage, call.usage);
+          if (!(call.cacheReported ?? call.usage.cache_read_tokens > 0))
+            unreportedIn += call.usage.input_tokens;
+        }
         compactions.add(call.cost);
       }
     };
@@ -5162,15 +5168,9 @@ export class AgentRuntime {
             for (const call of message.model_calls) compactions.add(call.cost);
           else compactions.add(message.cost, message.interrupted === true);
         }
-      for (const call of child.calls) {
-        addUsage(usage, call.usage);
-        compactions.add(call.cost);
-      }
+      addCompactionReceipts(child.calls);
     }
-    for (const call of root.calls) {
-      addUsage(usage, call.usage);
-      compactions.add(call.cost);
-    }
+    addCompactionReceipts(root.calls);
     const summary = compactions.snapshot();
     for (const [currency, amount] of Object.entries(summary.amounts))
       costs.amounts[currency] = (costs.amounts[currency] ?? 0) + amount;

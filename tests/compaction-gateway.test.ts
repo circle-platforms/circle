@@ -527,6 +527,7 @@ test('cancelling after a provider input receipt retains that usage as incomplete
   const attempt = store.compactions.attempts(state.operationId)[0]!;
   assert.equal(attempt.usage?.input_tokens, 37);
   assert.notEqual(attempt.usageComplete, true);
+  assert.equal(attempt.cacheReported, false);
   assert.equal(f.bodies.length, 1);
 });
 

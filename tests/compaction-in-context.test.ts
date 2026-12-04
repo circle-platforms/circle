@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { createServer, type ServerResponse } from 'node:http';
 import { join } from 'node:path';
 import { GatewayModel } from '../src/model.js';
+import { cacheRateLabel } from '../src/pricing.js';
 import { AgentRuntime } from '../src/runtime.js';
 import { CheckpointStore } from '../src/checkpoint_store.js';
 import { ContextManager } from '../src/context_middleware.js';
@@ -79,6 +80,7 @@ const asksSummarizer = (body: Record<string, any>) =>
 async function responses(
   t: Parameters<typeof scratch>[0],
   answer: (body: Record<string, any>) => Record<string, unknown>[],
+  cacheReads?: (body: Record<string, any>) => number | undefined,
 ) {
   const seen: Seen[] = [];
   const server = createServer(async (request, response: ServerResponse) => {
@@ -88,6 +90,7 @@ async function responses(
     const session = request.headers.session_id;
     seen.push({ session: Array.isArray(session) ? session[0] : session, body });
     response.writeHead(200, { 'Content-Type': 'text/event-stream' });
+    const cached = cacheReads?.(body);
     const events = [
       ...answer(body),
       {
@@ -96,7 +99,13 @@ async function responses(
           id: 'resp_1',
           model: 'gpt-test',
           status: 'completed',
-          usage: { input_tokens: 10, output_tokens: 4 },
+          usage: {
+            input_tokens: 10,
+            output_tokens: 4,
+            ...(cached === undefined
+              ? {}
+              : { input_tokens_details: { cached_tokens: cached } }),
+          },
         },
       },
     ];
@@ -142,6 +151,26 @@ async function responses(
     })),
   );
   return { seen, runtime };
+}
+
+for (const cached of [undefined, 0]) {
+  test(`the cache rate after a summary whose endpoint ${cached === undefined ? 'omits cache reads' : 'reports zero cache reads'}`, async (t) => {
+    const { runtime } = await responses(
+      t,
+      (body) => text(asksConversation(body) ? SUMMARY : 'answered'),
+      (body) => (asksConversation(body) ? cached : 6),
+    );
+    await runtime.harness.run('continue');
+    await runtime.compact();
+    const usage = runtime.stats().usage;
+    assert.equal(runtime.compactionHistory().at(-1)?.status, 'succeeded');
+    assert.equal(usage.input_tokens, 20);
+    assert.equal(usage.cache_read_tokens, 6);
+    assert.equal(
+      cacheRateLabel(usage),
+      cached === undefined ? '60.0%' : '30.0%',
+    );
+  });
 }
 
 test('a summary is first asked of the conversation itself: its own request with one instruction after it', async (t) => {

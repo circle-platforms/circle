@@ -616,6 +616,7 @@ export class GatewayModel implements ChatModel {
         phase,
         budget,
         usage,
+        ...(usage ? { cacheReported } : {}),
         completion: finish,
       });
     };
@@ -1043,7 +1044,7 @@ export class GatewayModel implements ChatModel {
             usage.cache_read_tokens = Math.max(usage.cache_read_tokens, cached);
           }
           request.progress?.('usage');
-          observe('usage', { ...usage });
+          observe('usage', { ...usage }, undefined, cacheReported);
         }
         const choice = chunk.choices[0];
         if (!choice) continue;
@@ -1511,7 +1512,7 @@ export class GatewayModel implements ChatModel {
                 cacheReported = true;
                 usage.cache_read_tokens = cached;
               }
-              observe('usage', { ...usage });
+              observe('usage', { ...usage }, undefined, cacheReported);
             }
             request.progress?.('usage');
             break;
@@ -1865,6 +1866,9 @@ export class GatewayModel implements ChatModel {
     request.progress?.('connected');
     let snapshot: Anthropic.Message | undefined;
     let outputUsageReported = false;
+    const reportsCache = (usage: Anthropic.Usage) =>
+      typeof usage.cache_read_input_tokens === 'number' ||
+      typeof usage.cache_creation_input_tokens === 'number';
     const inputParts = new Map<number, string>();
     let messageStopped = false;
     let guardedStop = false;
@@ -1873,14 +1877,19 @@ export class GatewayModel implements ChatModel {
         if (request.signal.aborted) break;
         if (event.type === 'message_start') {
           snapshot = structuredClone(event.message);
-          observe('usage', {
-            input_tokens:
-              (snapshot.usage.input_tokens ?? 0) +
-              (snapshot.usage.cache_read_input_tokens ?? 0) +
-              (snapshot.usage.cache_creation_input_tokens ?? 0),
-            output_tokens: snapshot.usage.output_tokens ?? 0,
-            cache_read_tokens: snapshot.usage.cache_read_input_tokens ?? 0,
-          });
+          observe(
+            'usage',
+            {
+              input_tokens:
+                (snapshot.usage.input_tokens ?? 0) +
+                (snapshot.usage.cache_read_input_tokens ?? 0) +
+                (snapshot.usage.cache_creation_input_tokens ?? 0),
+              output_tokens: snapshot.usage.output_tokens ?? 0,
+              cache_read_tokens: snapshot.usage.cache_read_input_tokens ?? 0,
+            },
+            undefined,
+            reportsCache(snapshot.usage),
+          );
           for (const block of snapshot.content) {
             if (block.type === 'text' && block.text) request.token(block.text);
             else if (block.type === 'thinking' && block.thinking)
@@ -1918,6 +1927,7 @@ export class GatewayModel implements ChatModel {
             snapshot.stop_reason
               ? completion('anthropic', snapshot.stop_reason, body.max_tokens)
               : undefined,
+            reportsCache(snapshot.usage),
           );
         } else if (event.type === 'content_block_start') {
           const block = structuredClone(event.content_block);
@@ -2042,10 +2052,7 @@ export class GatewayModel implements ChatModel {
         thinking,
         tool_calls,
         provider_content: final.content,
-        ...(typeof final.usage.cache_read_input_tokens === 'number' ||
-        typeof final.usage.cache_creation_input_tokens === 'number'
-          ? {}
-          : { cache_reported: false }),
+        ...(reportsCache(final.usage) ? {} : { cache_reported: false }),
         completion: {
           ...completion(
             'anthropic',

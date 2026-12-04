@@ -189,6 +189,8 @@ export interface CompactionAttempt {
   budget?: RequestBudgetSnapshot;
   usage?: Usage;
   usageComplete?: boolean;
+  /** Older attempts saved a zero for both an omitted cache count and a reported zero. */
+  cacheReported?: boolean;
   cost?: PriceReceipt;
   completion?: ModelCompletion;
   error?: string;
