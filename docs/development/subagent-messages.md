@@ -19,7 +19,7 @@ Three mechanisms already cover most of what a message needs:
 | Mechanism | Where | What it already does |
 | --- | --- | --- |
 | Steering queue | `src/harness.ts` (`queuedMessages`, `steering`, `followUp`) | A message stored against a session, consumed at the next model request of that session, never in the middle of one. It survives a restart, can be edited away, and carries a `display` form for the transcript. |
-| Job notices | `src/jobs.ts` (`takeNotices`, `jobNotice`, `noticeLine`) | A `user` message wrapped in `<system-reminder data-source="circle-jobs">`, marked `internal: job_notice`, redacted for the conversation that receives it, with a one-line form the transcript shows. |
+| Job notices | `src/jobs.ts` (`takeNotices`, `jobNotice`, `noticeLine`) | A `user` message wrapped in `<system-reminder data-source="circle-jobs">`, marked `internal: job_notice`, redacted for the conversation that receives it, with a one-line form the transcript shows. A request carries one that follows a tool result, with nothing of the model's or the person's between them, as part of that result on every protocol, and any other as a user message (`src/model.ts`, `isJobNotice`). A reminder tag in what the job printed or reported is escaped (`src/reminder_tag.ts`). |
 | Job tools | `src/tools.ts` (`list_jobs`, `stop_job`, `wait_jobs`) | The job id (`j3`) is the address. The owner of the calling conversation is resolved with `jobOwner`, so a call is read against the jobs that belong to it. |
 
 A background subagent already reaches the person while it runs: its approval card appears whether a turn is running or not, titled after the job (`j3 general-purpose · Bash needs your permission`), and `ctrl+c` does not answer it (`docs/background-jobs.md`).
