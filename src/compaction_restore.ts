@@ -43,18 +43,41 @@ export interface Restored {
 const SKILL_BLOCK =
   /<skill_content name="([^"]+)">[\s\S]*?(?:<\/skill_content>|$)/;
 
+/** The calls of a record by their id, with whether each got a result that was no error. */
+function callsOf(
+  messages: readonly Message[],
+): Map<string, { name: string; args: Record<string, unknown>; ok?: boolean }> {
+  const calls = new Map<
+    string,
+    { name: string; args: Record<string, unknown>; ok?: boolean }
+  >();
+  for (const message of messages) {
+    if (message.role === 'assistant')
+      for (const call of message.tool_calls ?? [])
+        calls.set(call.id, { name: call.name, args: call.args ?? {} });
+    else if (message.role === 'tool' && message.tool_call_id) {
+      const call = calls.get(message.tool_call_id);
+      if (call) call.ok = message.status !== 'error';
+    }
+  }
+  return calls;
+}
+
 /**
  * The skills a conversation loaded, the last load of each, the one loaded longest ago first: by
- * the `skill` tool, by `/skill`, or given to it before its task. A load that failed is none.
+ * the `skill` tool, by `/skill`, or given to it before its task. A load that failed is none,
+ * and so is one of a skill's reference files, which comes in the skill's name but is not it.
  */
 export function loadedSkills(messages: readonly Message[]): LoadedSkill[] {
+  const calls = callsOf(messages);
   const found = new Map<string, LoadedSkill>();
   for (const message of messages) {
     const loaded =
       message.internal === 'skill' ||
       (message.role === 'tool' &&
         message.name === 'skill' &&
-        message.status !== 'error');
+        message.status !== 'error' &&
+        !calls.get(message.tool_call_id ?? '')?.args.reference);
     if (!loaded) continue;
     const block = SKILL_BLOCK.exec(String(message.content ?? ''));
     if (!block) continue;
@@ -70,8 +93,9 @@ const PATCH_PATHS = /^\*\*\* (?:Add File|Update File|Move to): (.+)$/gm;
 
 /**
  * The files a conversation read or changed with its file tools, as the model named them, the
- * one used last at the end. A command that read a file is not counted, nor a file a patch
- * deleted.
+ * one used last at the end. Only a call that succeeded counts: a read that was refused, by a
+ * rule, a hook or the window's file backend, brings nothing back. A command that read a file is
+ * not counted, nor a file a patch deleted.
  */
 export function workedFiles(messages: readonly Message[]): string[] {
   const found = new Set<string>();
@@ -80,16 +104,14 @@ export function workedFiles(messages: readonly Message[]): string[] {
     found.delete(path);
     found.add(path);
   };
-  for (const message of messages) {
-    if (message.role !== 'assistant') continue;
-    for (const call of message.tool_calls ?? []) {
-      const args = call.args ?? {};
-      if (['read_file', 'write_file', 'edit_file'].includes(call.name))
-        use(args.file_path ?? args.path);
-      else if (call.name === 'apply_patch')
-        for (const match of String(args.patchText ?? '').matchAll(PATCH_PATHS))
-          use(match[1]!.trim());
-    }
+  for (const call of callsOf(messages).values()) {
+    if (!call.ok) continue;
+    const args = call.args;
+    if (['read_file', 'write_file', 'edit_file'].includes(call.name))
+      use(args.file_path ?? args.filePath ?? args.path);
+    else if (call.name === 'apply_patch')
+      for (const match of String(args.patchText ?? '').matchAll(PATCH_PATHS))
+        use(match[1]!.trim());
   }
   return [...found];
 }
@@ -127,6 +149,13 @@ export function skillsWithin(skills: readonly LoadedSkill[]): RestoredSkill[] {
   return kept;
 }
 
+/**
+ * A text inside the message: nothing of it can end the reminder, nor the file or the plan it
+ * is given in.
+ */
+const inner = (text: string): string =>
+  escapeReminder(text).replace(/<(\/?(?:file|plan)\b)/gi, '&lt;$1');
+
 /** A value inside an attribute: nothing of it reads as markup, and it is one line. */
 const attribute = (value: string): string =>
   value
@@ -159,7 +188,7 @@ export function restoredMessage(
             (skill) =>
               escapeReminder(skill.text) +
               (skill.cut
-                ? `\n[the skill goes on: load ${skill.name} again for the rest]`
+                ? `\n[the skill goes on: load ${attribute(skill.name)} again for the rest]`
                 : ''),
           )
           .join('\n\n'),
@@ -170,27 +199,44 @@ export function restoredMessage(
         whole
           .map(
             (file) =>
-              `<file path="${attribute(file.path)}">\n${escapeReminder(file.text!)}\n</file>`,
+              `<file path="${attribute(file.path)}">\n${inner(file.text!)}\n</file>`,
           )
           .join('\n\n'),
     );
   if (named.length)
     parts.push(
       'Also worked on, too long to give again; read one with read_file before you change it:\n' +
-        named
-          .map((file) => `- ${file.path.replace(/[\r\n]+/g, ' ')}`)
-          .join('\n'),
+        named.map((file) => `- ${attribute(file.path)}`).join('\n'),
     );
   if (restored.plan)
     parts.push(
-      `Your plan:\n\n<plan path="${attribute(restored.plan.path)}">\n${escapeReminder(restored.plan.text)}\n</plan>`,
+      `Your plan:\n\n<plan path="${attribute(restored.plan.path)}">\n${inner(restored.plan.text)}\n</plan>`,
     );
   return {
     id,
     role: 'user',
     internal: 'restored',
-    content: `<system-reminder data-source="circle-restored">\n${parts.join('\n\n')}\n</system-reminder>`,
+    content: `<system-reminder data-source="circle-restored">\n${escapeReminder(parts.join('\n\n'))}\n</system-reminder>`,
   };
+}
+
+/**
+ * What an earlier give-back says once a later summary gave back again: it keeps its place in the
+ * conversation, and says nothing more.
+ */
+export const EARLIER_RESTORED =
+  '<system-reminder data-source="circle-restored">\nWhat an earlier summary gave back is given again after a later one.\n</system-reminder>';
+
+/** Messages with every give-back but the last made the short one that says so. */
+export function laterRestoredOnly(messages: readonly Message[]): Message[] {
+  const last = messages.findLastIndex(
+    (message) => message.internal === 'restored',
+  );
+  return messages.map((message, index) =>
+    message.internal === 'restored' && index !== last
+      ? { ...message, content: EARLIER_RESTORED }
+      : message,
+  );
 }
 
 /**

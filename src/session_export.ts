@@ -40,11 +40,15 @@ export function toJsonl(messages: Message[], meta: SessionMeta): string {
 /**
  * A message as it leaves this machine. The instruction files a conversation was given while it
  * worked are not part of it: they are the folder's and the person's own, a file that stays on
- * this machine among them. What is left is an empty note where they were, which no request
+ * this machine among them. Nor is what a summary gave back: the files as they were on this
+ * machine's disk at the time. What is left is an empty note where they were, which no request
  * carries; the conversation is given the files again where it is opened, when it works on them.
  */
 function exportedMessage(message: Message): Message {
-  if (message.role !== 'user' || message.internal !== 'instructions')
+  if (
+    message.role !== 'user' ||
+    (message.internal !== 'instructions' && message.internal !== 'restored')
+  )
     return message;
   const { instructions: _instructions, ...rest } = message;
   return { ...rest, content: '' };

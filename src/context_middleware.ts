@@ -34,6 +34,7 @@ import {
   PROMPT_CACHE_LIFETIME_MS,
 } from './request_budget.js';
 import { CompactionEngine, type CompactionFrame } from './compaction_engine.js';
+import { laterRestoredOnly } from './compaction_restore.js';
 // When a request would carry more images and PDFs than MEDIA_LIMIT, the older ones are left
 // out down to the newest that fit MEDIA_KEEP, all in one go, so the requests after stay the
 // same (and cached) until they fill up again. The newest message keeps its own whatever size.
@@ -106,7 +107,7 @@ export interface ContextOptions {
    * A summary took the place of a conversation's earlier messages. Told before the hooks after a
    * compaction run, and with or without hooks.
    */
-  compacted?: (sessionId: string) => void;
+  compacted?: (sessionId: string) => void | Promise<void>;
   /**
    * The system prompt and tools a conversation's next request has now, for a caller whose prompt
    * `compacted` can change: the request is measured again with them. Without it, or for a
@@ -285,30 +286,23 @@ export class ContextManager {
   private projectWith(messages: Message[], state: ContextState): Message[] {
     const droppedMedia = new Set(state.droppedMedia ?? []);
     // What a summary gave back holds until the next summary gives it back again: an earlier
-    // one that the next summary kept in the conversation's last messages says nothing more
-    const restored = messages.findLastIndex(
-      (message) => message.internal === 'restored',
-    );
+    // one that the next summary kept in the conversation's last messages keeps its place, one
+    // message for one, and says nothing more
     return pruneMessages(
-      messages
-        .filter(
-          (message, index) =>
-            message.internal !== 'restored' || index === restored,
-        )
-        .map((message) => {
-          if (droppedMedia.has(message.id) && message.attachments?.length)
-            message = {
-              ...message,
-              attachments: undefined,
-              content: `${message.content}\n\n[${message.attachments.map((item) => item.filename).join(', ')} left out of this request to make room for newer images. Read the file or call the tool again if you need to see it.]`,
-            };
-          const path = state.offloaded[message.id];
-          if (message.role !== 'tool' || !path) return message;
-          return {
+      laterRestoredOnly(messages).map((message) => {
+        if (droppedMedia.has(message.id) && message.attachments?.length)
+          message = {
             ...message,
-            content: `Tool output is too large to include here. Full output saved at ${path}. Use read_file with offset and limit to recover it.\n\n${Array.from(message.content).slice(0, 1600).join('')}\n…`,
+            attachments: undefined,
+            content: `${message.content}\n\n[${message.attachments.map((item) => item.filename).join(', ')} left out of this request to make room for newer images. Read the file or call the tool again if you need to see it.]`,
           };
-        }),
+        const path = state.offloaded[message.id];
+        if (message.role !== 'tool' || !path) return message;
+        return {
+          ...message,
+          content: `Tool output is too large to include here. Full output saved at ${path}. Use read_file with offset and limit to recover it.\n\n${Array.from(message.content).slice(0, 1600).join('')}\n…`,
+        };
+      }),
       state,
     );
   }
@@ -453,7 +447,8 @@ export class ContextManager {
       {
         system: frame.system,
         tools: frame.tools,
-        messages: [...this.project(sessionId), ...extra],
+        // A give-back among them makes an earlier one the short one it will be
+        messages: laterRestoredOnly([...this.project(sessionId), ...extra]),
       },
       this.options.contextWindow,
     );
@@ -478,7 +473,7 @@ export class ContextManager {
       );
       const summary = this.store.contextState(sessionId).summary;
       if (summary && summary.cutoffMessageId !== prior)
-        this.options.compacted?.(sessionId);
+        await this.options.compacted?.(sessionId);
       return result;
     }
     const trigger =
@@ -499,7 +494,7 @@ export class ContextManager {
     );
     const summary = this.store.contextState(sessionId).summary;
     if (summary && summary.cutoffMessageId !== prior) {
-      this.options.compacted?.(sessionId);
+      await this.options.compacted?.(sessionId);
       await hooks.after(sessionId, trigger, summary.text);
     }
     return result;

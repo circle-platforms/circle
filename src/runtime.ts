@@ -1319,7 +1319,7 @@ export class AgentRuntime {
         // Heard of now: no step may follow a summary the person asked for
         this.instructionHooks();
         // What the summary keeps in words, the conversation is given again whole
-        this.restoreAfterSummary(sessionId);
+        return this.restoreAfterSummary(sessionId);
       },
       currentFrame: (sessionId) =>
         sessionId === this.session.id ? this.harness.requestFrame() : undefined,
@@ -1502,6 +1502,7 @@ export class AgentRuntime {
     const vision = this.visionForRun();
     let tools = buildTools(this.sandbox, {
       readFiles: this.readFiles,
+      ...(this.mutationTools ? { mutationTools: this.mutationTools } : {}),
       memoryIndexRead: (path, sessionId) =>
         this.memoryIndexInPrompt(path, sessionId),
       knowledge: new KnowledgeService(
@@ -3631,6 +3632,16 @@ export class AgentRuntime {
   }
   /** The files each conversation has read, by its session: the file tools' own record of it. */
   private readFiles = new Map<string, Set<string>>();
+  /** The window's file backend as the conversation's file tools use it, when there is one. */
+  private get mutationTools(): FileMutationTools | undefined {
+    if (this.options.fileMutations && !this.ownMutationTools)
+      this.ownMutationTools = new FileMutationTools(
+        this.sandbox,
+        this.options.fileMutations,
+      );
+    return this.ownMutationTools;
+  }
+  private ownMutationTools?: FileMutationTools;
   /**
    * After a summary took the place of the conversation's earlier messages: the skills it
    * loaded, the files it worked on last and its plan, as they are now, in a message of Circle's
@@ -3638,13 +3649,13 @@ export class AgentRuntime {
    * the model is told its context fills: what does not fit is left out, a file first. The files
    * given back count as read. Nothing given back is no reason for the summary to fail.
    */
-  private restoreAfterSummary(sessionId: string): void {
+  private async restoreAfterSummary(sessionId: string): Promise<void> {
     try {
       const record = this.store.messages(sessionId);
       const plan = this.plan();
       let restored: Restored | undefined = {
         skills: skillsWithin(loadedSkills(record)),
-        files: this.filesToRestore(workedFiles(record)),
+        files: await this.filesToRestore(workedFiles(record), sessionId),
         ...(plan?.text.trim()
           ? {
               plan: { path: plan.file, text: this.redact(plan.text, {}) },
@@ -3679,7 +3690,10 @@ export class AgentRuntime {
    * first, five at most. One too long to give, or longer than a quick read, is named alone. A
    * credential file, Circle's own output and the plan are not among them.
    */
-  private filesToRestore(written: readonly string[]): RestoredFile[] {
+  private async filesToRestore(
+    written: readonly string[],
+    sessionId: string,
+  ): Promise<RestoredFile[]> {
     const found: { path: string; mtime: number; size: number }[] = [];
     const seen = new Set<string>();
     for (const name of written) {
@@ -3717,9 +3731,20 @@ export class AgentRuntime {
       }
       let text: string;
       try {
-        const bytes = readFileSync(file.path);
-        if (bytes.includes(0)) continue;
-        text = bytes.toString('utf8');
+        // In the window, as its file backend gives it: what that refuses comes back as nothing,
+        // and what it reads counts as read for an edit after it
+        if (this.mutationTools) {
+          const read = await this.mutationTools.read(file.path, {
+            sessionId,
+            signal: new AbortController().signal,
+          });
+          text = read.content ?? '';
+          if (text.includes('\0')) continue;
+        } else {
+          const bytes = readFileSync(file.path);
+          if (bytes.includes(0)) continue;
+          text = bytes.toString('utf8');
+        }
       } catch {
         continue;
       }

@@ -61,6 +61,11 @@ export interface ToolHooks {
    * gave back counts as read, as one read with read_file does.
    */
   readFiles?: Map<string, Set<string>>;
+  /**
+   * The window's file backend as the caller keeps it, in place of one made here from
+   * `fileMutations`: what it reads for the caller counts as read for these tools.
+   */
+  mutationTools?: FileMutationTools;
   captures?: <T>(
     paths: string[],
     signal: AbortSignal,
@@ -155,9 +160,11 @@ export function buildTools(sandbox: Sandbox, hooks: ToolHooks = {}): Tool[] {
     }
     return seen;
   };
-  const mutations = hooks.fileMutations
-    ? new FileMutationTools(sandbox, hooks.fileMutations)
-    : undefined;
+  const mutations =
+    hooks.mutationTools ??
+    (hooks.fileMutations
+      ? new FileMutationTools(sandbox, hooks.fileMutations)
+      : undefined);
   const captures = hooks.captures;
   // Circle's own plan file and a memory, the model's own or a subagent's, are working notes,
   // not the person's files: /rewind leaves them.
