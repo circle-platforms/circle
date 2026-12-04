@@ -522,6 +522,25 @@ test('several questions share one card, and esc asks before it drops a choice or
   );
 });
 
+test("a question of Circle's own that lists what the answer decides is shown whole, however long", () => {
+  const card = new QuestionCard([
+    {
+      ...panelQuestion({
+        question: Array.from({ length: 9 }, (_, i) => `line ${i + 1}`).join(
+          '\n',
+        ),
+        options: ['read them', 'leave them out'],
+        custom: false,
+      }),
+      whole: true,
+    },
+  ]);
+  const text = dialogRows(card.state(), 80, 40).map(stripAnsi).join('\n');
+  for (let line = 1; line <= 9; line++)
+    assert.match(text, new RegExp(`line ${line}\\b`));
+  assert.doesNotMatch(text, /ctrl\+o/);
+});
+
 test('a typed answer is one more entry, an empty one is refused, and a long question folds behind ctrl+o', () => {
   const card = new QuestionCard([
     panelQuestion({

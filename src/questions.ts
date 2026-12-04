@@ -11,6 +11,11 @@ export interface Question {
   options: QuestionOption[];
   multiple: boolean;
   custom: boolean;
+  /**
+   * The question is shown whole, however long: what it lists is what the answer decides. Set
+   * by Circle for a question of its own; the model's questions are folded past a few lines.
+   */
+  whole?: boolean;
 }
 export interface QuestionHooks {
   ask?: (
