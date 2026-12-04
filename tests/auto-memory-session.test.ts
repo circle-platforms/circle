@@ -20,7 +20,14 @@ import {
 } from '../src/settings.js';
 import { ScriptedModel } from '../src/testing.js';
 import type { Message, ModelResponse, ToolCall } from '../src/types.js';
+import { Sandbox } from '../src/sandbox.js';
+import { buildTools } from '../src/tools.js';
 import { cleanup, scratch } from './helpers.js';
+
+// Whether a session keeps a memory depends on these, and a command a Circle session starts has
+// the first of them: the tests decide it themselves
+delete process.env.CIRCLE_SESSION_ID;
+delete process.env.CIRCLE_DISABLE_AUTO_MEMORY;
 
 const reply = (content: string): Partial<ModelResponse> => ({
   message: { id: 'reply-' + content, role: 'assistant', content } as Message,
@@ -288,6 +295,14 @@ test('what is not a plain write of a memory asks as any change outside the works
     asked.map((call) => call.name),
     ['apply_patch', 'write_file'],
   );
+  // A patch to a memory is refused even with a yes: what goes into one is checked and stamped
+  // where it is written whole or edited
+  assert.equal(result(0).status, 'error');
+  assert.match(
+    result(0).content,
+    /apply_patch does not write memories: write .*old\.md with write_file or edit_file/,
+  );
+  assert.equal(existsSync(join(folder, 'old.md')), true);
   // In plan mode nothing is written but the plan
   runtime.setPlanMode(true);
   await runtime.harness.run('note this while planning');
@@ -308,7 +323,7 @@ test('the memory can be turned off by the person, by a project for itself and by
     open([], { settings: on, autoMemory: false }).runtime.autoMemory,
     true,
   );
-  // A project turns it off for itself, and cannot turn on what the person turned off
+  // A project turns it off for itself, and that is all it can do with it
   write(
     join(workspace, '.circle', 'settings.json'),
     JSON.stringify({ autoMemoryEnabled: false }),
@@ -333,6 +348,28 @@ test('the memory can be turned off by the person, by a project for itself and by
     outcome.problems.join('\n'),
     /'autoMemoryDirectory' is not a project setting/,
   );
+  assert.match(
+    outcome.problems.join('\n'),
+    /'autoMemoryEnabled' can only be false in a project/,
+  );
+  // Nor on where the person said nothing: a run nobody attends keeps none, whatever the
+  // repository says
+  const unset = loadSettings(home);
+  applyProjectSettings(unset, workspace, home);
+  assert.equal(unset.autoMemoryEnabled, undefined);
+  assert.equal(
+    open([], { settings: unset, autoMemory: false }).runtime.autoMemory,
+    false,
+  );
+  // A value that is not false leaves the person's own as it is
+  write(
+    join(workspace, '.circle', 'settings.json'),
+    JSON.stringify({ autoMemoryEnabled: 'off' }),
+  );
+  const kept = loadSettings(home);
+  kept.autoMemoryEnabled = true;
+  applyProjectSettings(kept, workspace, home);
+  assert.equal(kept.autoMemoryEnabled, true);
   // The person's own choice of a folder
   const moved = loadSettings(home);
   moved.autoMemoryDirectory = join(base, 'my-memory');
@@ -382,10 +419,144 @@ test("turning the memory off and on in a session is kept in the person's setting
   assert.equal(loadSettings(home).autoMemoryEnabled, false);
   await runtime.harness.run('again');
   assert.doesNotMatch(system(1), /auto_memory/);
+  // On takes the person's no away: the memory is on where a person is at the session, as
+  // before, and a run nobody attends still keeps none
   runtime.setAutoMemory(true);
-  assert.equal(loadSettings(home).autoMemoryEnabled, true);
+  assert.equal(loadSettings(home).autoMemoryEnabled, undefined);
+  assert.doesNotMatch(
+    readFileSync(join(home, 'settings.json'), 'utf8'),
+    /autoMemoryEnabled/,
+  );
   await runtime.harness.run('once more');
   assert.match(system(2), /<auto_memory/);
+});
+
+test('the model is told the line the stamp gave a memory, so that its next edit can match it, and a patch records what it writes of the workspace whatever else it writes', async (t) => {
+  const { workspace, home, open } = place(t);
+  const { runtime, result } = open([
+    calls([
+      'write_file',
+      { file_path: '/auto_memory/build.md', content: MEMORY },
+    ]),
+    reply('noted'),
+  ]);
+  await runtime.harness.run('note it');
+  assert.match(
+    result(0).content,
+    /^Wrote .*build\.md\nIts frontmatter now says modified: \d{4}-\d\d-\d\dT[\d:.]+Z\.$/,
+  );
+  // A patch that writes the session's plan and a file of the workspace: /rewind has the file
+  const recorded: string[] = [];
+  const sandbox = new Sandbox(workspace, join(home, 'offload'));
+  const patch = buildTools(sandbox, {
+    captures: async (paths, _signal, write) => {
+      recorded.push(...paths);
+      return write();
+    },
+  }).find((tool) => tool.name === 'apply_patch')!;
+  await patch.run(
+    {
+      patchText: [
+        '*** Begin Patch',
+        '*** Add File: /session_plans/plan.md',
+        '+# plan',
+        '*** Add File: src/a.txt',
+        '+a',
+        '*** End Patch',
+      ].join('\n'),
+    },
+    { sessionId: 's', signal: new AbortController().signal },
+  );
+  assert.deepEqual(recorded, [join(sandbox.workspace, 'src', 'a.txt')]);
+  assert.equal(readFileSync(join(workspace, 'src', 'a.txt'), 'utf8'), 'a\n');
+});
+
+test('coming back to a conversation keeps the index its prompt had, while a new conversation reads the index anew', async (t) => {
+  const { folder, open } = place(t);
+  write(join(folder, 'MEMORY.md'), '- [Build](build.md) — make\n');
+  const { runtime, system } = open([
+    calls([
+      'write_file',
+      {
+        file_path: '/auto_memory/MEMORY.md',
+        content: '- [Build](build.md) — make\n- [Owner](owner.md) — who\n',
+      },
+    ]),
+    reply('noted'),
+    reply('two'),
+    reply('three'),
+  ]);
+  await runtime.harness.run('note the owner');
+  // The person looked at another conversation and came back
+  runtime.reopened();
+  await runtime.harness.run('again');
+  assert.equal(system(2), system(0));
+  assert.doesNotMatch(system(2), /Owner/);
+  // Asked for, the files and the index are read anew
+  runtime.reloadInstructions();
+  await runtime.harness.run('once more');
+  assert.match(system(3), /- \[Owner\]\(owner\.md\) — who/);
+});
+
+test('a folder the person names is one memory for every project, and one that holds their home, the data folder or the workspace is not used, nor one that cannot be reached', async (t) => {
+  const { base, workspace, home, userHome, folder, asked, open } = place(t);
+  const named = (dir: string) => {
+    const settings = loadSettings(home);
+    settings.autoMemoryDirectory = dir;
+    return settings;
+  };
+  // A folder of the person's own: the prompt says every project shares it
+  const shared = open([reply('one')], {
+    settings: named(join(base, 'notes')),
+  });
+  await shared.runtime.harness.run('hello');
+  assert.equal(shared.runtime.autoMemoryFolder, join(base, 'notes'));
+  assert.match(
+    shared.system(0),
+    /The person keeps one such folder for all their work, not one for each project/,
+  );
+  // One that would let every markdown file of the home folder, the data folder or the
+  // workspace be written without a question: the repository's usual folder is used, and
+  // /memory says why
+  for (const [dir, why] of [
+    [userHome, 'it holds your home folder'],
+    [home, "it holds Circle's data folder"],
+    [base, 'it holds your home folder'],
+    [workspace, 'it holds the workspace'],
+    [join(home, 'skills'), "it is in Circle's data folder"],
+    [join(userHome, '.claude'), 'which Circle reads your instructions from'],
+  ] as const) {
+    const { runtime } = open([], { settings: named(dir) });
+    assert.equal(runtime.autoMemoryFolder, folder, dir);
+    assert.ok(
+      runtime.autoMemoryProblem?.includes(why),
+      runtime.autoMemoryProblem,
+    );
+  }
+  // One that cannot be reached: a name under a file. No memory, and every other file works
+  write(join(base, 'a-file'), 'x');
+  write(join(workspace, 'notes.txt'), 'notes');
+  const broken = open(
+    [
+      calls(
+        ['read_file', { file_path: 'notes.txt' }],
+        ['write_file', { file_path: 'NOTES.md', content: '# notes' }],
+      ),
+      reply('done'),
+    ],
+    { settings: named(join(base, 'a-file', 'memory')) },
+  );
+  assert.equal(broken.runtime.autoMemoryFolder, undefined);
+  assert.match(
+    broken.runtime.autoMemoryOffReason()!,
+    /^the memory folder cannot be reached: /,
+  );
+  await broken.runtime.harness.run('read and write');
+  assert.notEqual(broken.result(0).status, 'error');
+  assert.notEqual(broken.result(1).status, 'error');
+  assert.equal(readFileSync(join(workspace, 'NOTES.md'), 'utf8'), '# notes');
+  assert.doesNotMatch(broken.system(0), /auto_memory/);
+  assert.ok(asked.some((call) => call.name === 'write_file'));
 });
 
 test("a subagent has none of the conversation's memory, in the prompt it works under or without a question", async (t) => {

@@ -3,7 +3,13 @@
 // line for each memory, whose start every session's prompt has; each memory is a file of its
 // own, which the model reads when a line of the index bears on the work. The model writes
 // them with its ordinary file tools.
-import { readFileSync, statSync } from 'node:fs';
+import {
+  closeSync,
+  lstatSync,
+  openSync,
+  readFileSync,
+  readSync,
+} from 'node:fs';
 import {
   basename,
   dirname,
@@ -60,20 +66,27 @@ const inside = (root: string, path: string): boolean => {
  * A linked checkout names its repository in its `.git` file, and anybody can write such a
  * file. It is believed only when the repository names the checkout back, as git links the
  * two: a folder that merely claims to be a checkout of another repository keeps a memory of
- * its own.
+ * its own, and so does one whose `.git` is a link. The checkouts of a bare repository have the
+ * repository's folder in place of a main checkout.
  */
 export function repositoryRoot(workspace: string): string {
   const start = realFolder(workspace);
   for (let folder = start; ; folder = dirname(folder)) {
     const marker = join(folder, '.git');
-    let kind: 'folder' | 'file' | undefined;
+    let kind: 'folder' | 'file' | 'link' | undefined;
     try {
-      const stat = statSync(marker);
-      kind = stat.isDirectory() ? 'folder' : stat.isFile() ? 'file' : undefined;
+      const stat = lstatSync(marker);
+      kind = stat.isSymbolicLink()
+        ? 'link'
+        : stat.isDirectory()
+          ? 'folder'
+          : stat.isFile()
+            ? 'file'
+            : undefined;
     } catch {
       /* No repository begins here. */
     }
-    if (kind === 'folder') return folder;
+    if (kind === 'folder' || kind === 'link') return folder;
     if (kind === 'file') {
       try {
         const pointer = /^gitdir:\s*(.+?)\s*$/m.exec(
@@ -90,10 +103,10 @@ export function repositoryRoot(workspace: string): string {
         const back = readFileSync(join(record, 'gitdir'), 'utf8').trim();
         if (
           inside(join(common, 'worktrees'), record) &&
-          canonicalPath(resolve(record, back)) === canonicalPath(marker) &&
-          basename(common) === '.git'
+          canonicalPath(resolve(record, back)) === canonicalPath(marker)
         )
-          return dirname(common);
+          // The main checkout, or for a bare repository the repository itself
+          return basename(common) === '.git' ? dirname(common) : common;
       } catch {
         /* A submodule, or a file that leads nowhere: the folder is its own. */
       }
@@ -104,9 +117,37 @@ export function repositoryRoot(workspace: string): string {
 }
 
 /**
+ * Why a folder the person's settings name cannot be the memory folder, or nothing when it can.
+ * Every markdown file in the memory folder is written without a question, so it may not be, or
+ * hold, the person's home, Circle's data folder or the workspace, nor lie in the data folder or
+ * a folder Circle reads the person's own instructions and skills from.
+ */
+export function memoryFolderRefusal(
+  dir: string,
+  places: { userHome: string; home: string; workspace: string },
+): string | undefined {
+  const real = realFolder(dir);
+  const holds = (place: string): boolean => {
+    const at = realFolder(place);
+    return at === real || inside(real, at);
+  };
+  if (holds(places.userHome)) return 'it holds your home folder';
+  if (holds(places.home)) return "it holds Circle's data folder";
+  if (holds(places.workspace)) return 'it holds the workspace';
+  if (inside(realFolder(places.home), real))
+    return "it is in Circle's data folder";
+  for (const name of ['.claude', '.agents', '.deepagents']) {
+    const at = realFolder(join(places.userHome, name));
+    if (at === real || inside(at, real))
+      return `it is in ${join('~', name)}, which Circle reads your instructions from`;
+  }
+  return undefined;
+}
+
+/**
  * Where a workspace's memory is: `memory` in the data folder's place for the repository, or
- * the folder the person's own settings name. A folder named there is taken only as an absolute
- * path or one from their home.
+ * the folder the person's own settings name, which is then one memory for every project. A
+ * folder named there is taken only as an absolute path or one from their home.
  */
 export function autoMemoryDir(
   workspace: string,
@@ -141,7 +182,7 @@ export function autoMemoryOn(options: {
 
 /** Names that open or close a part of a prompt Circle writes: none of them is taken from a file as it stands. */
 const MARKERS =
-  'system-reminder|auto_memory|memory|memory_file|project_context|project_instructions|session_preferences|subagent_context';
+  'system-reminder|auto_memory|memory|memory_file|project_context|project_instructions|session_preferences|subagent_context|env|variables|mcp_server_instructions';
 
 /**
  * A memory file's text as a prompt can carry it: no character that cannot be seen, and nothing
@@ -169,7 +210,8 @@ export interface MemoryIndex {
 
 /** The first lines of a text up to the limits of the index, and whether that is all of it. */
 function indexStart(text: string): { text: string; truncated: boolean } {
-  const lines = text.split('\n');
+  // A file that ends its last line has no empty line after it
+  const lines = text.replace(/\n+$/, '').split('\n');
   let kept = lines.slice(0, INDEX_LINES);
   let truncated = lines.length > INDEX_LINES;
   let out = kept.join('\n');
@@ -182,6 +224,14 @@ function indexStart(text: string): { text: string; truncated: boolean } {
       if (bytes > INDEX_BYTES) break;
       kept.push(line);
     }
+    // A first line past the limit is cut where a character ends, not left out with the rest
+    if (!kept.length)
+      kept.push(
+        Buffer.from(lines[0]!)
+          .subarray(0, INDEX_BYTES)
+          .toString('utf8')
+          .replace(/\uFFFD+$/, ''),
+      );
     out = kept.join('\n');
   }
   return { text: out.trim(), truncated };
@@ -210,8 +260,15 @@ export function readMemoryIndex(
   try {
     // More than the limits by far, so that what is left out for being a comment does not
     // shorten what goes in; never a file of any size whole
-    const bytes = readFileSync(admitted.real).subarray(0, 8 * INDEX_BYTES);
-    raw = bytes.toString('utf8');
+    const start = Buffer.alloc(8 * INDEX_BYTES);
+    const file = openSync(admitted.real, 'r');
+    let read = 0;
+    try {
+      read = readSync(file, start, 0, start.length, 0);
+    } finally {
+      closeSync(file);
+    }
+    raw = start.subarray(0, read).toString('utf8');
   } catch {
     return undefined;
   }
@@ -232,7 +289,7 @@ export function readMemoryIndex(
  * next session. The write stands either way.
  */
 export function indexNotice(text: string): string | undefined {
-  const lines = text.split('\n').length;
+  const lines = text.replace(/\n+$/, '').split('\n').length;
   const bytes = Buffer.byteLength(text);
   const how =
     'Keep one line for each memory, move detail into the memory files, and merge or delete entries that are stale.';
@@ -256,8 +313,10 @@ export function memoryFileText(text: string, now: Date = new Date()): string {
       `a memory is no place for a credential: ${error instanceof Error ? error.message : String(error)}. Leave the secret out and write again`,
     );
   }
-  const match =
-    /^(﻿?---[ \t]*\r?\n)([\s\S]*?)(\r?\n---[^\r\n]*(?:\r?\n|$))/.exec(text);
+  // Closed by a line of three dashes alone: a rule of four or a line that says more is text
+  const match = /^(﻿?---[ \t]*\r?\n)([\s\S]*?)(\r?\n---[ \t]*(?:\r?\n|$))/.exec(
+    text,
+  );
   if (!match) return text;
   const eol = match[1]!.endsWith('\r\n') ? '\r\n' : '\n';
   const stamp = `modified: ${now.toISOString()}`;

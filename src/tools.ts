@@ -177,7 +177,7 @@ export function buildTools(sandbox: Sandbox, hooks: ToolHooks = {}): Tool[] {
         paths.every(
           (path) =>
             sandbox.isPlanFile(path) ||
-            // A memory is written whole or edited: a patch goes the way of any other file
+            // A memory is written whole or edited: a patch to one is refused
             (tool !== 'apply_patch' && sandbox.isOwnMemory(path)),
         )
       );
@@ -185,11 +185,37 @@ export function buildTools(sandbox: Sandbox, hooks: ToolHooks = {}): Tool[] {
       return false;
     }
   };
-  // What the model is told with the result of a write to the index of its memory
-  const memoryNotice = (path: string, written: string): string => {
-    if (!sandbox.isMemoryIndex(path)) return '';
-    const notice = indexNotice(written);
-    return notice ? `\n${notice}` : '';
+  // A memory is written whole or edited, where what goes into it is checked and stamped: a
+  // patch that touches one is refused, in the window before its file backend sees it
+  const refuseMemoryPatch = (args: Record<string, unknown>): void => {
+    let paths: string[];
+    try {
+      paths = patchFilePaths(string(args, 'patchText'), sandbox);
+    } catch {
+      return;
+    }
+    const memory = paths.find((path) => sandbox.isOwnMemory(path));
+    if (memory)
+      throw new Error(
+        `apply_patch does not write memories: write ${memory} with write_file or edit_file`,
+      );
+  };
+  // What the model is told with the result of a write to its memory: the line the frontmatter
+  // was given, which an edit after it has to match, and for the index how long it is
+  const memoryNotice = (
+    path: string,
+    given: string,
+    written: string,
+  ): string => {
+    const stamp =
+      written !== given ? /^modified: .*$/m.exec(written)?.[0] : undefined;
+    const notice = sandbox.isMemoryIndex(path)
+      ? indexNotice(written)
+      : undefined;
+    return (
+      (stamp ? `\nIts frontmatter now says ${stamp}.` : '') +
+      (notice ? `\n${notice}` : '')
+    );
   };
   // See authorizeFileRead: the rules MCP file parameters read by too
   const authorizeRead = (
@@ -355,7 +381,10 @@ export function buildTools(sandbox: Sandbox, hooks: ToolHooks = {}): Tool[] {
       if (worthRecording(path)) await captures!([path], context.signal, write);
       else write();
       seen.add(path);
-      return `Wrote ${path}` + (memory ? memoryNotice(path, content) : '');
+      return (
+        `Wrote ${path}` +
+        (memory ? memoryNotice(path, string(args, 'content'), content) : '')
+      );
     },
   );
   add(
@@ -399,7 +428,9 @@ export function buildTools(sandbox: Sandbox, hooks: ToolHooks = {}): Tool[] {
           writeFileSync(path, edited);
         });
       else writeFileSync(path, edited);
-      return `Edited ${path}` + (memory ? memoryNotice(path, edited) : '');
+      return (
+        `Edited ${path}` + (memory ? memoryNotice(path, replaced, edited) : '')
+      );
     },
   );
   add(
@@ -410,6 +441,7 @@ export function buildTools(sandbox: Sandbox, hooks: ToolHooks = {}): Tool[] {
     ]),
     async (args, context) => {
       const patch = string(args, 'patchText');
+      refuseMemoryPatch(args);
       if (mutations && !writesPlan('apply_patch', args))
         return (await mutations.preparePatch(args, context))(args, context);
       const seen = sessionRead(context);
@@ -422,9 +454,11 @@ export function buildTools(sandbox: Sandbox, hooks: ToolHooks = {}): Tool[] {
         return patchSummary(changes);
       };
       const paths = patchFilePaths(patch, sandbox);
-      if (paths.length && paths.every((path) => worthRecording(path)))
+      // The person's files of the patch are recorded for /rewind, whatever else it writes
+      const recorded = paths.filter((path) => worthRecording(path));
+      if (recorded.length)
         // The journal needs the paths before the patch runs; applyPatch checks them again.
-        return await captures!(paths, context.signal, apply);
+        return await captures!(recorded, context.signal, apply);
       return apply();
     },
   );
@@ -435,8 +469,10 @@ export function buildTools(sandbox: Sandbox, hooks: ToolHooks = {}): Tool[] {
       ['apply_patch', mutations.preparePatch],
     ] as const) {
       const tool = tools.find((tool) => tool.name === name)!;
-      tool.prepare = async (args, context) =>
-        writesPlan(name, args) ? tool.run : prepare(args, context);
+      tool.prepare = async (args, context) => {
+        if (name === 'apply_patch') refuseMemoryPatch(args);
+        return writesPlan(name, args) ? tool.run : prepare(args, context);
+      };
     }
   add(
     'ls',

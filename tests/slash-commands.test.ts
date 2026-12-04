@@ -61,6 +61,8 @@ async function session(
     integrations?: boolean;
     /** In place of the extensions that ship with Circle. */
     bundledExtensions?: string;
+    /** A person is at it: the model keeps a memory of its own. */
+    autoMemory?: boolean;
   } = {},
 ) {
   const home = options.home ?? scratch(t);
@@ -85,6 +87,9 @@ async function session(
     modelOverride: options.modelOverride,
     integrations: options.integrations,
     bundledExtensions: options.bundledExtensions,
+    ...(options.autoMemory === undefined
+      ? {}
+      : { autoMemory: options.autoMemory }),
   });
   const runtime = app.runtime!;
   cleanup(t, async () => {
@@ -2478,13 +2483,27 @@ test('/memory lists, after the files of the prompt, those the conversation was g
 });
 
 test("a turn that saves or reads memories of the model's own leaves a line, and /memory says whether one is kept and turns it on and off", async (t) => {
+  // Whether a session keeps a memory depends on these, and a command a Circle session starts
+  // has the first of them
+  const before = {
+    session: process.env.CIRCLE_SESSION_ID,
+    off: process.env.CIRCLE_DISABLE_AUTO_MEMORY,
+  };
+  t.after(() => {
+    for (const [name, value] of [
+      ['CIRCLE_SESSION_ID', before.session],
+      ['CIRCLE_DISABLE_AUTO_MEMORY', before.off],
+    ] as const)
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+  });
+  delete process.env.CIRCLE_SESSION_ID;
+  delete process.env.CIRCLE_DISABLE_AUTO_MEMORY;
   const home = scratch(t);
   const workspace = scratch(t);
   const userHome = scratch(t);
   const saved = trustFolder(defaultSettings(), workspace);
   saved.initialized = true;
-  // The person's own word: the tests' sessions have nobody at them, and would keep none
-  saved.autoMemoryEnabled = true;
   saveSettings(saved, home);
   const memory =
     '---\nname: build\ndescription: builds with make\ntype: project\n---\nRun make.\n';
@@ -2531,7 +2550,14 @@ test("a turn that saves or reads memories of the model's own leaves a line, and 
       },
       answer('it says make'),
     ],
-    { home, workspace, userHome, settings: loadSettings(home) },
+    // A person is at it, as at a terminal
+    {
+      home,
+      workspace,
+      userHome,
+      settings: loadSettings(home),
+      autoMemory: true,
+    },
   );
   await app.submit('we build with make, and I decide');
   // The index is how the memories are found, not one of them
@@ -2567,11 +2593,40 @@ test("a turn that saves or reads memories of the model's own leaves a line, and 
     app.state.notices.at(-1)!.split('\n').at(-1),
     'auto memory off · /memory auto on turns it on',
   );
+  // On is the default again, not a word of its own: a run nobody attends still keeps none
   await app.submit('/memory auto on');
   assert.equal(app.state.notices.at(-1), 'auto memory on');
-  assert.equal(loadSettings(home).autoMemoryEnabled, true);
+  assert.equal(loadSettings(home).autoMemoryEnabled, undefined);
+  assert.equal(runtime.autoMemoryFolder, folder);
   await app.submit('/memory auto');
   assert.equal(app.state.flash, 'Usage: /memory auto on|off');
+  // Off holds for the conversation opened next
+  await app.submit('/memory auto off');
+  await app.submit('/new');
+  assert.notEqual(app.runtime, runtime);
+  assert.equal(app.runtime!.autoMemoryFolder, undefined);
+  await app.submit('/memory auto on');
+  assert.equal(app.runtime!.autoMemoryFolder, folder);
+  // and for the conversation that was open before it, from its next turn on
+  assert.equal(runtime.autoMemoryFolder, folder);
+  // A project that turns it off for itself keeps it off, and on says so
+  await app.submit('/memory auto off');
+  mkdirSync(join(workspace, '.circle'), { recursive: true });
+  writeFileSync(
+    join(workspace, '.circle', 'settings.json'),
+    JSON.stringify({ autoMemoryEnabled: false }),
+  );
+  await app.submit('/memory auto on');
+  assert.equal(
+    app.state.notices.at(-1),
+    "auto memory stays off here · this project's .circle/settings.json turns it off",
+  );
+  assert.equal(loadSettings(home).autoMemoryEnabled, undefined);
+  await app.submit('/memory');
+  assert.equal(
+    app.state.notices.at(-1)!.split('\n').at(-1),
+    "auto memory off · this project's .circle/settings.json turns it off",
+  );
 });
 
 test('/memory lists the instruction files the session read, with whose each is and how much was read, and opens one in the editor', async (t) => {

@@ -589,6 +589,10 @@ export function applyProjectSettings(
         !PROJECT_HOOK_KEYS.includes(key),
     )
     .map((key) => `${path}: '${key}' is not a project setting`);
+  if ('autoMemoryEnabled' in raw && raw.autoMemoryEnabled !== false)
+    problems.push(
+      `${path}: 'autoMemoryEnabled' can only be false in a project: a project turns the memory off for itself, not on`,
+    );
   const allowed = Object.fromEntries(
     Object.entries(raw).filter(
       ([key]) =>
@@ -614,10 +618,10 @@ export function applyProjectSettings(
       key === 'instructionExcludes'
         ? [...new Set([...settings[key], ...project[key]])]
         : key === 'autoMemoryEnabled'
-          ? // A project turns the memory off for itself; it does not turn on what you turned off
-            settings.autoMemoryEnabled === false
+          ? // A project turns the memory off for itself, and that is all it can do with it
+            raw.autoMemoryEnabled === false
             ? false
-            : project.autoMemoryEnabled
+            : settings.autoMemoryEnabled
           : project[key];
     if (JSON.stringify(theirs) !== JSON.stringify(settings[key])) {
       changed[key] = [structuredClone(settings[key]), structuredClone(theirs)];
@@ -642,6 +646,15 @@ export function saveSettingsChange(
 }
 // Settings as one run uses them: the saved ones, the project's own in a trusted folder, then
 // `--model`.
+/** Whether a workspace's own settings turn the model's memory off for it. */
+export function projectTurnsMemoryOff(workspace: string): boolean {
+  try {
+    const raw: unknown = readJson(join(workspace, '.circle', 'settings.json'));
+    return isRecord(raw) && raw.autoMemoryEnabled === false;
+  } catch {
+    return false;
+  }
+}
 export function settingsForRun(
   home: string,
   workspace: string,

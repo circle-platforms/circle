@@ -171,29 +171,52 @@ export class Sandbox {
    * any other.
    */
   memoryRoot?: string;
-  /** Whether a resolved path is the folder of the model's own memory or in it. */
+  /**
+   * Whether a resolved path is the folder of the model's own memory or in it. A path that cannot
+   * be resolved is in no folder: no tool call fails for it.
+   */
   isMemoryFolder(path: string): boolean {
-    return (
-      this.memoryRoot !== undefined &&
-      within(resolvedTarget(resolve(this.memoryRoot)), resolvedTarget(path))
-    );
+    if (this.memoryRoot === undefined) return false;
+    try {
+      return within(
+        resolvedTarget(resolve(this.memoryRoot)),
+        resolvedTarget(path),
+      );
+    } catch {
+      return false;
+    }
   }
   /**
    * Whether a resolved path is a memory the model writes as its own: a markdown file in that
    * folder. A link there that leads elsewhere is not in the folder, and is written like any
-   * other file.
+   * other file. On Windows a name with a colon is a stream of another file (`run.ps1:x.md`),
+   * not a markdown file.
    */
   isOwnMemory(path: string): boolean {
-    return /\.md$/i.test(path) && this.isMemoryFolder(path);
+    return (
+      /\.md$/i.test(path) &&
+      !(process.platform === 'win32' && win32.basename(path).includes(':')) &&
+      this.isMemoryFolder(path)
+    );
   }
-  /** Whether a resolved path is the index of that memory: `MEMORY.md` at the top of the folder. */
+  /**
+   * Whether a resolved path is the index of that memory: `MEMORY.md` at the top of the folder,
+   * by the case of its letters where the system's files have one.
+   */
   isMemoryIndex(path: string): boolean {
     if (this.memoryRoot === undefined) return false;
-    const rel = relative(
-      resolvedTarget(resolve(this.memoryRoot)),
-      resolvedTarget(path),
-    );
-    return rel.toLowerCase() === 'memory.md';
+    let rel: string;
+    try {
+      rel = relative(
+        resolvedTarget(resolve(this.memoryRoot)),
+        resolvedTarget(path),
+      );
+    } catch {
+      return false;
+    }
+    return process.platform === 'win32' || process.platform === 'darwin'
+      ? rel.toLowerCase() === 'memory.md'
+      : rel === 'MEMORY.md';
   }
   /**
    * Set by a runtime whose file tools keep to the workspace (the desktop's): the other

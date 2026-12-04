@@ -94,7 +94,14 @@ import {
   type LoadedInstruction,
   type RuleListing,
 } from './instruction_files.js';
-import { autoMemoryDir, autoMemoryOn, memoryUseNotice } from './auto_memory.js';
+import {
+  autoMemoryDir,
+  autoMemoryOn,
+  autoMemoryPinned,
+  memoryFolderRefusal,
+  memoryUseNotice,
+  type MemoryIndex,
+} from './auto_memory.js';
 import {
   givenInstructions,
   instructionsFor,
@@ -144,6 +151,7 @@ import {
 import { fromJsonl, toSessionBundle } from './session_export.js';
 import {
   projectDataDir,
+  canonicalPath,
   circleHome,
   expandUser,
   normalizeWorkspace,
@@ -192,6 +200,7 @@ import {
   loadCredentials,
   migrateMcpSettings,
   withConnectionLock,
+  projectTurnsMemoryOff,
   saveSettingsChange,
   settingsForRun,
   VARIABLE_NAME,
@@ -1692,6 +1701,12 @@ export class AgentRuntime {
         if (this.userShells.busy) throw new Error('a user command is running');
         if (this.activeCompaction) throw new Error('a compaction is running');
         // What the person agreed to while the last turn ran counts from this one on
+        // The memory was switched while the last turn ran
+        if (this.autoMemoryStale) {
+          this.autoMemoryStale = false;
+          this.syncAutoMemory();
+          this.instructions = undefined;
+        }
         // For the conversation that was open when the person agreed, and no other: another
         // one reads its files when it is opened
         if (this.instructionsStale === this.session.id)
@@ -3242,6 +3257,13 @@ export class AgentRuntime {
           : {}),
       },
     );
+    // Coming back to a conversation keeps the index it had
+    const carried = this.carriedIndex;
+    this.carriedIndex = undefined;
+    if (carried?.session === this.session.id && this.sandbox.memoryRoot) {
+      if (carried.index) files.autoMemory = carried.index;
+      else delete files.autoMemory;
+    }
     this.heldImports = files.held;
     // A copy read anew lists the rules folders below the workspace anew
     this.listedRules = new Map();
@@ -3339,9 +3361,10 @@ export class AgentRuntime {
    */
   private promptWithoutMemory(): string {
     const system = this.harness.system;
-    if (!this.autoMemory) return system;
+    if (!this.sandbox.memoryRoot) return system;
     const block = autoMemorySection(
       (this.instructions?.files ?? this.sessionInstructions())?.autoMemory,
+      this.sharedMemory,
     );
     return system.replace('\n\n' + block, '').replace(block, '');
   }
@@ -3376,29 +3399,110 @@ export class AgentRuntime {
     const notice = memoryUseNotice(saved.size, recalled.size, desktopChinese());
     if (notice) this.bus.emit('info', { payload: { memory_notice: notice } });
   }
-  /** Gives the sandbox the folder the model reaches as `/auto_memory/`, or takes it away: as the settings are now. */
+  /**
+   * Gives the sandbox the folder the model reaches as `/auto_memory/`, or takes it away: as the
+   * settings are now. A folder the settings name that may not be one is not used, and the
+   * repository's usual folder is; a folder that cannot be reached at all (a link to a volume
+   * that is not there) keeps the session without a memory. `/memory` says which.
+   */
   private syncAutoMemory(): void {
-    this.sandbox.memoryRoot = this.autoMemory
-      ? autoMemoryDir(
-          this.options.workspace,
-          this.options.home,
-          this.options.settings.autoMemoryDirectory,
-        )
-      : undefined;
+    this.memoryFolderProblem = undefined;
+    this.sharedMemory = false;
+    if (!this.autoMemory) {
+      this.sandbox.memoryRoot = undefined;
+      return;
+    }
+    const named = this.options.settings.autoMemoryDirectory;
+    let dir = autoMemoryDir(this.options.workspace, this.options.home, named);
+    const usual = autoMemoryDir(this.options.workspace, this.options.home);
+    const refused =
+      dir === usual
+        ? undefined
+        : memoryFolderRefusal(dir, {
+            userHome: this.options.userHome ?? homedir(),
+            home: this.options.home,
+            workspace: this.options.workspace,
+          });
+    if (refused) {
+      this.memoryFolderProblem = `autoMemoryDirectory is not used: ${refused}`;
+      dir = usual;
+    }
+    try {
+      canonicalPath(dir);
+    } catch {
+      this.memoryFolderProblem = `the memory folder cannot be reached: ${dir}`;
+      this.sandbox.memoryRoot = undefined;
+      return;
+    }
+    this.sandbox.memoryRoot = dir;
+    this.sharedMemory = dir !== usual;
+  }
+  /** Why the memory folder is not the one the settings name, or why there is none: for `/memory`. */
+  private memoryFolderProblem?: string;
+  /** That, while the session keeps a memory in the usual folder in place of the named one. */
+  get autoMemoryProblem(): string | undefined {
+    return this.sandbox.memoryRoot ? this.memoryFolderProblem : undefined;
+  }
+  /** The memory folder is one the person named, shared by every project. */
+  private sharedMemory = false;
+  /**
+   * Why this session keeps no memory of the model's own, in `/memory`'s words, or nothing when
+   * it keeps one.
+   */
+  autoMemoryOffReason(): string | undefined {
+    if (this.sandbox.memoryRoot) return undefined;
+    const pinned = autoMemoryPinned();
+    if (pinned && !pinned.on) return pinned.why;
+    if (this.memoryFolderProblem) return this.memoryFolderProblem;
+    if (this.options.localContext === false)
+      return 'this session reads no files of the folder';
+    if (
+      this.options.settings.autoMemoryEnabled === false &&
+      projectTurnsMemoryOff(this.options.workspace)
+    )
+      return "this project's .circle/settings.json turns it off";
+    if (this.options.settings.autoMemoryEnabled === false)
+      return '/memory auto on turns it on';
+    return 'a session nobody is at keeps none';
   }
   /**
-   * Turns the memory on or off for sessions from here on, as `/memory auto on|off` asks: kept
-   * in the person's settings, and in effect for this conversation when it next reads its files.
+   * Turns the memory off, or back on, for sessions from here on, as `/memory auto off|on` asks.
+   * Off is kept as `false` in the person's settings; on takes that away, so that the memory is
+   * on where a person is at the session and off where nobody is, as before. A project that
+   * turns it off for itself still does. Returns the setting as it now holds here, for the other
+   * conversations of the same window.
    */
-  setAutoMemory(on: boolean): void {
+  setAutoMemory(on: boolean): boolean | undefined {
     if (this.busy) throw new Error('change this after the current turn');
     saveSettingsChange(this.options.home, (settings) => {
-      settings.autoMemoryEnabled = on;
+      // Set to nothing, the key is left out of the file; deleted, the file's own would stay
+      settings.autoMemoryEnabled = on ? undefined : false;
     });
-    this.options.settings.autoMemoryEnabled = on;
+    const value = settingsForRun(
+      this.options.home,
+      this.options.workspace,
+      this.options.modelOverride,
+    ).settings.autoMemoryEnabled;
+    this.applyAutoMemorySetting(value);
+    return value;
+  }
+  /**
+   * The person's memory setting as it now holds, after they changed it here or in another
+   * conversation of the same window: in effect from this conversation's next turn on.
+   */
+  applyAutoMemorySetting(value: boolean | undefined): void {
+    if (value === undefined) delete this.options.settings.autoMemoryEnabled;
+    else this.options.settings.autoMemoryEnabled = value;
+    // Not in the middle of a turn: the folder and the prompt change when the next one starts
+    if (this.busy) {
+      this.autoMemoryStale = true;
+      return;
+    }
     this.syncAutoMemory();
     this.reloadInstructions(false);
   }
+  /** The setting changed while a turn ran: the next one goes by it. */
+  private autoMemoryStale = false;
   /**
    * Whether a call only writes memories of the model's own: `write_file` or `edit_file` of a
    * markdown file in the memory folder. Such a call is not asked about. A patch, a delete and
@@ -3564,6 +3668,8 @@ export class AgentRuntime {
   reloadInstructions(given = true): void {
     if (this.busy) throw new Error('reload after the current turn');
     this.instructions = undefined;
+    // Read anew whatever a reopen carried, unless it carried it just now for this read
+    if (given) this.carriedIndex = undefined;
     if (given) this.forgetGiven();
     this.refreshSystemPrompt();
     this.instructionHooks();
@@ -3586,8 +3692,19 @@ export class AgentRuntime {
    * What it was given while it worked it still has.
    */
   reopened(): void {
-    if (!this.busy && !this.closing) this.reloadInstructions(false);
+    if (this.busy || this.closing) return;
+    // The index of the model's own memory is the conversation's own work: what it wrote since is
+    // in its record, and the prompt keeps the index it had, so that coming back does not change
+    // the prompt. A new conversation, a summary or `/memory refresh` reads it anew.
+    if (this.instructions?.session === this.session.id)
+      this.carriedIndex = {
+        session: this.session.id,
+        index: this.instructions.files.autoMemory,
+      };
+    this.reloadInstructions(false);
   }
+  /** The index a conversation had when it was left, kept for it over a reopen. */
+  private carriedIndex?: { session: string; index: MemoryIndex | undefined };
   private systemPrompt(model: string): string {
     this.loadSubagentFiles();
     this.skills =
@@ -3623,7 +3740,9 @@ export class AgentRuntime {
           mcpInstructions: this.mcp.instructions(),
           githubSetup: Boolean(this.options.githubConnection),
           outputFolder: this.commandOutputFolder(),
-          autoMemory: this.autoMemory,
+          // Only with a folder to keep it in
+          autoMemory: Boolean(this.sandbox.memoryRoot),
+          sharedMemory: this.sharedMemory,
         },
       );
     let cap = SESSION_MEMORY_BYTES;

@@ -169,6 +169,8 @@ export interface CommandHost {
   send(text: string): Promise<void>;
   command(name: string, args: string): Promise<void>;
   setTheme(mode: CircleSettings['theme']): void;
+  /** Every conversation open in this window, the current one with them. */
+  eachRuntime?(act: (runtime: AgentRuntime) => void): void;
   trustWorkspace(): void;
   /** Open a file in the person's editor and wait until it is closed: false when there is none or it did not start. */
   editFile?(path: string): Promise<boolean>;
@@ -3117,12 +3119,7 @@ function autoMemoryLines(host: CommandHost): string[] {
   const folder = host.runtime.autoMemoryFolder;
   const pinned = autoMemoryPinned();
   if (!folder)
-    return [
-      '',
-      pinned && !pinned.on
-        ? `auto memory off · ${pinned.why}`
-        : 'auto memory off · /memory auto on turns it on',
-    ];
+    return ['', `auto memory off · ${host.runtime.autoMemoryOffReason()}`];
   let memories = 0;
   try {
     memories = readdirSync(folder).filter(
@@ -3131,9 +3128,11 @@ function autoMemoryLines(host: CommandHost): string[] {
   } catch {
     /* Nothing is kept yet: the folder is made with the first memory. */
   }
+  const problem = host.runtime.autoMemoryProblem;
   return [
     '',
     `auto memory on · ${shownPath(folder)} · ${memories} ${memories === 1 ? 'memory' : 'memories'}`,
+    ...(problem ? [problem] : []),
     pinned?.on ? pinned.why : '/memory auto off turns it off',
   ];
 }
@@ -3271,19 +3270,26 @@ async function memory(host: CommandHost, args: string): Promise<void> {
       host.flash('Usage: /memory auto on|off');
       return;
     }
+    let value: boolean | undefined;
     try {
-      host.runtime.setAutoMemory(want === 'on');
+      value = host.runtime.setAutoMemory(want === 'on');
     } catch (error) {
       host.flash(error instanceof Error ? error.message : String(error));
       return;
     }
+    // The conversation opened next goes by it, and so do the others open here, from their
+    // next turn on
+    if (value === undefined) delete host.settings.autoMemoryEnabled;
+    else host.settings.autoMemoryEnabled = value;
+    host.eachRuntime?.((runtime) => {
+      if (runtime !== host.runtime) runtime.applyAutoMemorySetting(value);
+    });
     // Kept in the settings either way; what this session does can be decided elsewhere
-    const now = host.runtime.autoMemory;
-    const pinned = autoMemoryPinned();
+    const now = Boolean(host.runtime.autoMemoryFolder);
     host.notice(
       now === (want === 'on')
         ? `auto memory ${want}`
-        : `auto memory stays ${now ? 'on' : 'off'} here · ${pinned?.why ?? 'this session reads no files of the folder'}`,
+        : `auto memory stays ${now ? 'on' : 'off'} here · ${now ? (autoMemoryPinned()?.why ?? '') : host.runtime.autoMemoryOffReason()}`,
     );
     return;
   }

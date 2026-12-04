@@ -8440,6 +8440,22 @@ test("closing the desktop's question about a project's .mcp.json decides nothing
 });
 
 test("a conversation in the window keeps the model's own memory: a write to it needs no card and no file grant, and the turn that saved one says so", async (t) => {
+  // Whether a session keeps a memory depends on these, and a command a Circle session starts
+  // has the first of them
+  const before = {
+    session: process.env.CIRCLE_SESSION_ID,
+    off: process.env.CIRCLE_DISABLE_AUTO_MEMORY,
+  };
+  t.after(() => {
+    for (const [name, value] of [
+      ['CIRCLE_SESSION_ID', before.session],
+      ['CIRCLE_DISABLE_AUTO_MEMORY', before.off],
+    ] as const)
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+  });
+  delete process.env.CIRCLE_SESSION_ID;
+  delete process.env.CIRCLE_DISABLE_AUTO_MEMORY;
   const memory =
     '---\nname: build\ndescription: builds with make\ntype: project\n---\nRun make.\n';
   const f = await setup(t, [

@@ -9,6 +9,7 @@ import {
   INDEX_BYTES,
   INDEX_LINES,
   memoryFileText,
+  memoryFolderRefusal,
   plainMemoryText,
   readMemoryIndex,
   repositoryRoot,
@@ -73,6 +74,70 @@ test('a repository has one memory: for its main checkout, a folder inside it and
   const broken = join(base, 'broken');
   write(join(broken, '.git'), 'not a pointer\n');
   assert.equal(repositoryRoot(broken), broken);
+  // A folder whose .git is a link to a checkout's .git file is not that checkout
+  const borrowed = join(base, 'borrowed');
+  mkdirSync(borrowed);
+  try {
+    symlinkSync(join(linked, '.git'), join(borrowed, '.git'));
+  } catch {
+    return t.skip('this account cannot make links');
+  }
+  assert.equal(repositoryRoot(borrowed), borrowed);
+});
+
+test('the checkouts of a bare repository share its memory, kept for the repository itself', (t) => {
+  const base = scratch(t);
+  const bare = join(base, 'project.git');
+  const one = join(base, 'one');
+  const two = join(base, 'two');
+  for (const [checkout, name] of [
+    [one, 'one'],
+    [two, 'two'],
+  ] as const) {
+    const record = join(bare, 'worktrees', name);
+    mkdirSync(record, { recursive: true });
+    write(join(record, 'commondir'), '../..\n');
+    write(join(record, 'gitdir'), join(checkout, '.git') + '\n');
+    write(join(checkout, '.git'), `gitdir: ${record}\n`);
+  }
+  assert.equal(repositoryRoot(one), bare);
+  assert.equal(repositoryRoot(two), bare);
+  assert.equal(
+    autoMemoryDir(one, join(base, 'data')),
+    autoMemoryDir(two, join(base, 'data')),
+  );
+});
+
+test('a folder the person names may not be, or hold, their home, the data folder or the workspace, nor lie where Circle reads their instructions', (t) => {
+  const base = scratch(t);
+  const places = {
+    userHome: join(base, 'user'),
+    home: join(base, 'user', '.circle'),
+    workspace: join(base, 'user', 'work'),
+  };
+  for (const folder of Object.values(places))
+    mkdirSync(folder, { recursive: true });
+  const refusal = (dir: string) => memoryFolderRefusal(dir, places);
+  assert.equal(refusal(join(base, 'user', 'notes')), undefined);
+  assert.equal(refusal(join(base, 'elsewhere', 'memory')), undefined);
+  assert.equal(refusal(base), 'it holds your home folder');
+  assert.equal(refusal(places.userHome), 'it holds your home folder');
+  assert.equal(refusal(places.home), "it holds Circle's data folder");
+  assert.equal(refusal(places.workspace), 'it holds the workspace');
+  assert.equal(
+    refusal(join(places.home, 'skills')),
+    "it is in Circle's data folder",
+  );
+  for (const name of ['.claude', '.agents', '.deepagents']) {
+    assert.match(
+      refusal(join(places.userHome, name))!,
+      /which Circle reads your instructions from$/,
+    );
+    assert.match(
+      refusal(join(places.userHome, name, 'memory'))!,
+      /which Circle reads your instructions from$/,
+    );
+  }
 });
 
 test("the memory folder is where the person's own settings put it, when they name an absolute place or one under their home", (t) => {
@@ -185,6 +250,26 @@ test('a prompt has the start of the index: two hundred lines or 25,000 bytes, wi
   assert.match(wide.text.split('\n').at(-1)!, /^- \d+ x{500}$/);
   assert.equal(wide.truncated, true);
   assert.equal(plainMemoryText('a\tb\u0000c\ud800d'), 'a\tb cd');
+  // A first line longer than the limit is cut where a character ends, not left out
+  write(join(dir, 'MEMORY.md'), '- ' + 'é'.repeat(20_000) + '\n- second\n');
+  const one = readMemoryIndex(dir)!;
+  assert.ok(Buffer.byteLength(one.text) <= INDEX_BYTES);
+  assert.ok(Buffer.byteLength(one.text) > INDEX_BYTES - 4);
+  assert.match(one.text, /^- é+$/);
+  assert.equal(one.truncated, true);
+  // Two hundred lines that end with a line end are all of it
+  write(
+    join(dir, 'MEMORY.md'),
+    Array.from({ length: 200 }, (_, index) => `- line ${index + 1}`).join(
+      '\n',
+    ) + '\n',
+  );
+  assert.equal(readMemoryIndex(dir)!.truncated, false);
+  // The other marks Circle puts around the parts of a prompt
+  assert.equal(
+    plainMemoryText('<env> </variables> <mcp_server_instructions server="x">'),
+    '&lt;env> &lt;/variables> &lt;mcp_server_instructions server="x">',
+  );
 });
 
 test('an index that is a link to a credential file is not read', (t) => {
@@ -219,6 +304,11 @@ test('the model is told when the index nears what a session reads, and that what
   assert.match(
     indexNotice(index(50, 420))!,
     /near the 200 lines or 25,000 bytes/,
+  );
+  // A last line end is no line of its own
+  assert.match(
+    indexNotice(index(200) + '\n')!,
+    /^The index is 200 lines and .* near the 200 lines/,
   );
   assert.match(indexNotice(index(50, 520))!, /rewrite the index now/);
 });
@@ -255,6 +345,10 @@ test('a memory file is written with the time of the write in its frontmatter, an
   // The index, and any file without frontmatter, is written as it is
   const index = '- [Build](build-with-make.md) — make, not npm\n';
   assert.equal(memoryFileText(index, now), index);
+  // Frontmatter ends at a line of three dashes alone: a rule of four, or a line that says more
+  // after them, is the body's
+  const rules = '---\nbetween two rules\n---- x\nmore\n';
+  assert.equal(memoryFileText(rules, now), rules);
   // A credential is no memory, and what refuses it does not repeat it
   assert.throws(
     () => memoryFileText(memory + '\nPassword=Syn9theticRejectedValue\n', now),

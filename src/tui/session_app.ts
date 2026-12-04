@@ -4034,6 +4034,9 @@ export class SessionApp {
       },
       home: this.home,
       workspace: this.workspace,
+      eachRuntime: (act: (runtime: AgentRuntime) => void) => {
+        for (const runtime of app.views.keys()) act(runtime);
+      },
       get settings() {
         return app.settings;
       },
