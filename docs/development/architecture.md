@@ -31,6 +31,7 @@ Circle is a TypeScript program for Node.js 24, under `src/`, compiled with stric
 | `instruction_files.ts` | The instruction files of the workspace and of every folder above it, the copy of them a conversation goes by until it reads them again, the `instructionExcludes` matcher, and what a person is told of files cut short or large together. |
 | `instruction_imports.ts` | The files an instruction file brings in with `@path`: found in its text outside code, read with it four times over at most, and never from a credential file or another machine. |
 | `instruction_rules.ts` | Rule files under a `.claude/rules` folder: listed through links, their frontmatter taken off, and the patterns a rule's `paths` give. |
+| `auto_memory.ts` | The memory the model keeps for itself: the one folder of a repository in the data folder, the start of its index for a prompt, the time stamp and the credential check of a write, and whether a session keeps one. |
 | `instruction_demand.ts` | What a conversation is given while it works: the instruction files of the folders below the workspace that a tool worked in, and the rules whose patterns name the file. The message that carries them after the tool's result. |
 | `project_choices.ts` | What a person decided for one project and Circle keeps in settings.json under its folder: whether its instruction files may import from outside it. |
 | `memory_sources.ts` | Your own instruction and memory files and the workspace's memory files: where they are, read up to the cap, with the comments that begin a line taken out. |

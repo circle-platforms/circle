@@ -158,9 +158,57 @@ Three limits, each with its reason:
 | 240 characters at most, counting the date                                   | one fact per line; the refusal says how far over it came                                                         |
 | the file is never grown past 24,000 bytes                                   | that is all the prompt reads, so a line past the end would be written and never seen · trim it, or remove a line |
 
-Nothing is captured on its own: a line appears when you say so. The `add` notice carries the number that takes it back, because removing a line moves the ones under it up.
+Nothing is added to these files on its own: a line appears when you say so. What the model decides to keep for itself goes into [its own memory](#the-models-own-memory), which is another place. The `add` notice carries the number that takes it back, because removing a line moves the ones under it up.
 
 `-nc` does not leave these out. `--no-context-files` is about instructions; a dated note is memory, and both `MEMORY.md` files are still read with it.
+
+## The model's own memory
+
+In a session with a person at it, the model keeps notes for later sessions without being asked: a correction you gave it, a preference or a decision you stated, something of the project that its files do not say. It does not note what it can read from the code or from your instruction files.
+
+The notes are in a folder in Circle's data folder, `projects/<repository>-<id>/memory/`, one folder for a repository: every checkout of it and every folder inside it has the same one. Outside a repository the folder is the workspace's. It stays on this machine and is not synchronized.
+
+```text
+memory/
+├── MEMORY.md             the index: one line a memory
+├── build-with-make.md    one memory
+└── who-decides.md        another
+```
+
+Each memory is a markdown file that begins with frontmatter: `name`, `description`, and `type`, which is `user` (who you are and how you work), `feedback` (a correction, or a way of working you confirmed, with the reason), `project` (work, decisions and dates the code does not show) or `reference` (where something outside the project is found). Circle adds `modified`, the time of the last write.
+
+What a session reads of it:
+
+- **The start of the index is in the prompt**: its first 200 lines or 25,000 bytes, whichever ends first, read when the conversation reads its instruction files and kept as it was then. Frontmatter, comments that begin a line, and characters that cannot be seen are left out.
+- **A memory itself is not.** The model opens one with `read_file` when its line in the index bears on the work. It is told to check that a file, a command or a setting a memory names still exists before it relies on it.
+
+How it is written:
+
+- The model reaches the folder as `/auto_memory/` and writes there with `write_file` and `edit_file`. **These writes are not asked about** in any mode, and `/rewind` does not record them: they are the model's notes, not your files. Read-only (plan) mode writes none.
+- Only markdown files, and only by those two tools. A patch, a delete, another kind of file and a command ask as any change outside the workspace does.
+- A text that holds a credential is refused and not written.
+- When the index nears what a session reads, the result of the write tells the model to shorten it; past that, the write still stands and the model is told that what lies beyond is lost to the next session.
+
+A turn in which the model saved or read memories leaves one line in the conversation: `saved 2 memories`, `recalled 1 memory`. `/memory` says whether the session keeps a memory, where the folder is and how many memories it holds. They are plain files: read, change or delete them as you like.
+
+Turning it on and off:
+
+| What | Effect |
+| --- | --- |
+| `/memory auto off`, `/memory auto on` | Writes `autoMemoryEnabled` to your settings: for every session from then on, and for this conversation from its next message |
+| `autoMemoryEnabled` in your [settings](settings.md#keys) | The same. In a project's `.circle/settings.json` it can turn the memory off for that project; it cannot turn on what you turned off |
+| `autoMemoryDirectory` in your settings | Keeps the folder elsewhere: an absolute path or one from your home. A project cannot set it, since it names a place that is written without a question |
+| `CIRCLE_DISABLE_AUTO_MEMORY` | `1` turns it off whatever else says, `0` on |
+
+Without a setting, a session keeps a memory where a person is at it: in the terminal and in a conversation of the desktop application. It keeps none in print, line and RPC mode, in a desktop task, in a bot's session, and in a session that a command of another Circle session started. A subagent has none of it: the index is not in its prompt, also when it asks for the conversation's whole prompt, and its writes there ask.
+
+Three things are called memory, and they are kept apart:
+
+| | Who writes it | Where it is | What a session reads |
+| --- | --- | --- | --- |
+| `MEMORY.md` ([above](#memory-circle-writes)) | You, with `/memory add` | The workspace, and the data folder for every project | The whole file, up to 24,000 bytes |
+| The model's own memory | The model, with its file tools | The data folder, a folder for a repository | The start of the index; a memory when the model opens it |
+| Personal and team memory (`/memory personal`, `/memory team`) | You, or the model with `memory_write` and your confirmation each time | The data folder, synchronized to your other machines | The preferences that are enabled |
 
 ## System prompt
 
