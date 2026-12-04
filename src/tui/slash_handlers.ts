@@ -7,10 +7,12 @@ import { botCommand } from './bot_commands.js';
 // The slash commands of the full-screen interface. SessionApp keeps /models, /login, /reload
 // and /editor, which use its own state, and routes every command through runCommand.
 import { randomUUID } from 'node:crypto';
+import { autoMemoryPinned } from '../auto_memory.js';
 import { networkSummary } from '../net.js';
 import { hookFileShown } from '../hooks.js';
 import {
   mkdirSync,
+  readdirSync,
   readFileSync,
   statSync,
   unlinkSync,
@@ -3103,7 +3105,37 @@ function memoryList(host: CommandHost): void {
     'structured preferences: /memory team · /memory personal · /memory loaded · /memory refresh',
   );
   lines.push(...instructionList(host));
+  lines.push(...autoMemoryLines(host));
   host.notice(lines.join('\n'));
+}
+
+/**
+ * What `/memory` says of the model's own memory: whether this session keeps one, where it
+ * is and how many memories it holds, and what turns it on or off.
+ */
+function autoMemoryLines(host: CommandHost): string[] {
+  const folder = host.runtime.autoMemoryFolder;
+  const pinned = autoMemoryPinned();
+  if (!folder)
+    return [
+      '',
+      pinned && !pinned.on
+        ? `auto memory off · ${pinned.why}`
+        : 'auto memory off · /memory auto on turns it on',
+    ];
+  let memories = 0;
+  try {
+    memories = readdirSync(folder).filter(
+      (name) => /\.md$/i.test(name) && name.toLowerCase() !== 'memory.md',
+    ).length;
+  } catch {
+    /* Nothing is kept yet: the folder is made with the first memory. */
+  }
+  return [
+    '',
+    `auto memory on · ${shownPath(folder)} · ${memories} ${memories === 1 ? 'memory' : 'memories'}`,
+    pinned?.on ? pinned.why : '/memory auto off turns it off',
+  ];
 }
 
 /** Whose a file in the prompt is, in the list's words. */
@@ -3233,6 +3265,28 @@ async function memory(host: CommandHost, args: string): Promise<void> {
     );
     return;
   }
+  if (verb === 'auto') {
+    const want = trimmed.slice(verb.length).trim().toLowerCase();
+    if (want !== 'on' && want !== 'off') {
+      host.flash('Usage: /memory auto on|off');
+      return;
+    }
+    try {
+      host.runtime.setAutoMemory(want === 'on');
+    } catch (error) {
+      host.flash(error instanceof Error ? error.message : String(error));
+      return;
+    }
+    // Kept in the settings either way; what this session does can be decided elsewhere
+    const now = host.runtime.autoMemory;
+    const pinned = autoMemoryPinned();
+    host.notice(
+      now === (want === 'on')
+        ? `auto memory ${want}`
+        : `auto memory stays ${now ? 'on' : 'off'} here · ${pinned?.why ?? 'this session reads no files of the folder'}`,
+    );
+    return;
+  }
   if (verb === 'open') {
     const target = trimmed.slice(verb.length).trim();
     const listed = listedInstructions(host);
@@ -3260,6 +3314,6 @@ async function memory(host: CommandHost, args: string): Promise<void> {
     return;
   }
   host.flash(
-    'Usage: /memory [add [account] <note>|remove <number>|open <number>]',
+    'Usage: /memory [add [account] <note>|remove <number>|open <number>|auto on|off]',
   );
 }

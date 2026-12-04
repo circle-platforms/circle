@@ -44,6 +44,7 @@ import {
   defaultSettings,
 } from '../../../src/settings.ts';
 import { externalImportsChoice } from '../../../src/project_choices.ts';
+import { autoMemoryDir } from '../../../src/auto_memory.ts';
 import { fallbackTitle, TITLE_MAX_TOKENS } from '../../../src/session_title.ts';
 import { visibleMessages } from '../../workbench/src/model/state.ts';
 import {
@@ -522,7 +523,9 @@ test('an automatic compaction failure keeps its typed reason on the source sessi
     },
   ]);
   const model = f.model as ChatModel;
-  model.contextWindow = 30000;
+  // The window has to hold the system prompt of a conversation in the window and leave room
+  // for a summary. At 30,000 one more paragraph in the prompt left none.
+  model.contextWindow = 32000;
   model.outputBudget = 100;
   const active = (f.controller as unknown as { active: AgentRuntime }).active;
   active.store.append(
@@ -8433,6 +8436,59 @@ test("closing the desktop's question about a project's .mcp.json decides nothing
   assert.equal(
     runtime.mcp.status.find((row) => row.name === 'shared')?.approval,
     'pending',
+  );
+});
+
+test("a conversation in the window keeps the model's own memory: a write to it needs no card and no file grant, and the turn that saved one says so", async (t) => {
+  const memory =
+    '---\nname: build\ndescription: builds with make\ntype: project\n---\nRun make.\n';
+  const f = await setup(t, [
+    {
+      message: assistant('', [
+        {
+          id: 'saves',
+          name: 'write_file',
+          args: { file_path: '/auto_memory/build.md', content: memory },
+        },
+      ]),
+    },
+    { message: assistant('noted') },
+  ]);
+  await f.call('prompt', { text: 'we build with make here' });
+  await wait(
+    () => f.updates.some((row) => row.event?.kind === 'run_end'),
+    'the turn ends',
+  );
+  // The prompt says how the memory is kept
+  assert.match(
+    f.model.requests[0]!.system,
+    /# Memory\n\/auto_memory\/ is your own folder/,
+  );
+  // Written into the data folder, with the time of the write
+  const folder = autoMemoryDir(f.workspace, f.home);
+  assert.match(
+    readFileSync(join(folder, 'build.md'), 'utf8'),
+    /^modified: \d{4}-/m,
+  );
+  // Nobody was asked: no card for the write, and no grant of a file outside the workspace
+  const snapshot = f.controller.snapshot();
+  assert.deepEqual(
+    snapshot.interactions.filter((row) => row.kind !== 'question'),
+    [],
+  );
+  assert.equal(
+    (f.model.requests[1]!.messages.at(-1) as Message).status ?? 'success',
+    'success',
+  );
+  // One line for what the turn saved
+  const session = snapshot.sessions.find(
+    (row) => row.id === snapshot.activeSessionId,
+  )!;
+  assert.deepEqual(
+    session.messages
+      .filter((row) => row.role === 'notice')
+      .map((row) => row.text),
+    ['saved 1 memory'],
   );
 });
 

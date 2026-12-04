@@ -143,7 +143,7 @@ export const BUILTIN_SLASH: SlashCommand[] = [
   {
     name: 'memory',
     description:
-      'Memory notes, the instruction files read, personal and team memory: /memory [add [account] <note>|remove N|open N|personal|write|team|loaded|refresh]',
+      "Memory notes, the instruction files read, the model's own memory, personal and team memory: /memory [add [account] <note>|remove N|open N|auto on|off|personal|write|team|loaded|refresh]",
   },
   {
     name: 'skill',

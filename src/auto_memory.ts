@@ -267,3 +267,46 @@ export function memoryFileText(text: string, now: Date = new Date()): string {
   else lines.push(stamp);
   return match[1]! + lines.join(eol) + match[3]! + text.slice(match[0].length);
 }
+
+/**
+ * Why the setting does not decide whether this session keeps a memory, when it does not: the
+ * environment says, or another session started this one. For the word `/memory` has on it.
+ */
+export function autoMemoryPinned(
+  env: Record<string, string | undefined> = process.env,
+): { on: boolean; why: string } | undefined {
+  const off = env.CIRCLE_DISABLE_AUTO_MEMORY?.trim().toLowerCase();
+  if (off === '1' || off === 'true')
+    return { on: false, why: 'CIRCLE_DISABLE_AUTO_MEMORY is set' };
+  if (off === '0' || off === 'false')
+    return { on: true, why: 'CIRCLE_DISABLE_AUTO_MEMORY=0 keeps it on' };
+  if (env.CIRCLE_SESSION_ID)
+    return { on: false, why: 'another session started this one' };
+  return undefined;
+}
+
+/**
+ * The line a turn leaves when the model wrote or read memories of its own in it, or nothing
+ * when it did neither: `saved 2 memories · recalled 1 memory`. `chinese` is the desktop with
+ * its interface in Chinese (locale.ts).
+ */
+export function memoryUseNotice(
+  saved: number,
+  recalled: number,
+  chinese = false,
+): string | undefined {
+  const parts: string[] = [];
+  if (saved)
+    parts.push(
+      chinese
+        ? `保存了 ${saved} 条记忆`
+        : `saved ${saved} ${saved === 1 ? 'memory' : 'memories'}`,
+    );
+  if (recalled)
+    parts.push(
+      chinese
+        ? `读取了 ${recalled} 条记忆`
+        : `recalled ${recalled} ${recalled === 1 ? 'memory' : 'memories'}`,
+    );
+  return parts.length ? parts.join(' · ') : undefined;
+}

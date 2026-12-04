@@ -94,7 +94,7 @@ import {
   type LoadedInstruction,
   type RuleListing,
 } from './instruction_files.js';
-import { autoMemoryDir, autoMemoryOn } from './auto_memory.js';
+import { autoMemoryDir, autoMemoryOn, memoryUseNotice } from './auto_memory.js';
 import {
   givenInstructions,
   instructionsFor,
@@ -1355,6 +1355,9 @@ export class AgentRuntime {
           usage: event.usage,
         });
         if (this.toolsStale) this.scheduleToolRefresh();
+        if (!event.tags.subagent) this.tellMemoryUse();
+      } else if (event.kind === 'run_error') {
+        if (!event.tags.subagent) this.tellMemoryUse();
       } else if (event.kind === 'tool_result')
         this.extensions.emit('tool_result', {
           ...event.payload,
@@ -3342,6 +3345,37 @@ export class AgentRuntime {
     );
     return system.replace('\n\n' + block, '').replace(block, '');
   }
+  /** The memories of the model's own that the turn in progress wrote and read, apart from their index. */
+  private memoryUse = { saved: new Set<string>(), recalled: new Set<string>() };
+  /** Keeps count of the conversation's own use of its memory: a subagent has none of it. */
+  private noteMemoryUse(
+    touch: { sessionId: string; tool: string },
+    files: readonly Touched[],
+  ): void {
+    if (touch.sessionId !== this.session.id) return;
+    const kind =
+      touch.tool === 'write_file' || touch.tool === 'edit_file'
+        ? this.memoryUse.saved
+        : touch.tool === 'read_file'
+          ? this.memoryUse.recalled
+          : undefined;
+    if (!kind) return;
+    for (const { path } of files)
+      if (this.sandbox.isOwnMemory(path) && !this.sandbox.isMemoryIndex(path))
+        kind.add(path);
+  }
+  /**
+   * Says in one line what the turn that just ended saved to the model's memory and read from
+   * it. The line stays in the conversation: what was remembered is worth seeing later.
+   */
+  private tellMemoryUse(): void {
+    const { saved, recalled } = this.memoryUse;
+    this.memoryUse = { saved: new Set(), recalled: new Set() };
+    // What was written in the turn was not recalled in it
+    for (const path of saved) recalled.delete(path);
+    const notice = memoryUseNotice(saved.size, recalled.size, desktopChinese());
+    if (notice) this.bus.emit('info', { payload: { memory_notice: notice } });
+  }
   /** Gives the sandbox the folder the model reaches as `/auto_memory/`, or takes it away: as the settings are now. */
   private syncAutoMemory(): void {
     this.sandbox.memoryRoot = this.autoMemory
@@ -3450,10 +3484,11 @@ export class AgentRuntime {
     args: Record<string, unknown>;
     queued: Message[];
   }): Message | undefined {
-    if (this.options.localContext === false || this.runOptions.no_context_files)
-      return undefined;
     const files = this.touchedFiles(touch.tool, touch.args);
     if (!files.length) return undefined;
+    this.noteMemoryUse(touch, files);
+    if (this.options.localContext === false || this.runOptions.no_context_files)
+      return undefined;
     const snapshot = this.instructions?.files ?? this.sessionInstructions();
     if (!snapshot) return undefined;
     const found = instructionsFor(files, {

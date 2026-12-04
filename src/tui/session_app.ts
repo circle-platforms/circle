@@ -1522,6 +1522,8 @@ export class SessionApp {
     runtime = new AgentRuntime({
       ...options,
       deferSession: true,
+      // A person is at this terminal: the model keeps a memory of its own, unless they said no
+      autoMemory: options.autoMemory ?? options.headless !== true,
       // An after_tool hook that asks for a screenshot gets the page the terminal's browser shows
       ...(browser ? { hookScreenshot: hookScreenshot(browser) } : {}),
       extraTools: [
@@ -1863,6 +1865,12 @@ export class SessionApp {
           ) {
             // Instruction files cut short or large together: said once for a conversation, and kept in it
             this.addNotice(event.payload.instructions_notice);
+          } else if (
+            event.kind === 'info' &&
+            typeof event.payload.memory_notice === 'string'
+          ) {
+            // What the turn saved to the model's own memory or read from it
+            this.addNotice(event.payload.memory_notice);
           } else if (
             event.kind === 'info' &&
             typeof event.payload.knowledge_sync === 'string'

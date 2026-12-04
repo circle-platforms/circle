@@ -2321,7 +2321,7 @@ test('/memory writes a dated line to the workspace, lists both files, and takes 
   await app.submit('/memory rename it');
   assert.equal(
     app.state.flash,
-    'Usage: /memory [add [account] <note>|remove <number>|open <number>]',
+    'Usage: /memory [add [account] <note>|remove <number>|open <number>|auto on|off]',
   );
   assert.equal(existsSync(projectFile), false, 'a usage flash writes nothing');
 
@@ -2475,6 +2475,103 @@ test('/memory lists, after the files of the prompt, those the conversation was g
   };
   await app.submit(`/memory open ${numbered(rule)}`);
   assert.deepEqual(opened, [join(workspace, '.claude', 'rules', 'ts.md')]);
+});
+
+test("a turn that saves or reads memories of the model's own leaves a line, and /memory says whether one is kept and turns it on and off", async (t) => {
+  const home = scratch(t);
+  const workspace = scratch(t);
+  const userHome = scratch(t);
+  const saved = trustFolder(defaultSettings(), workspace);
+  saved.initialized = true;
+  // The person's own word: the tests' sessions have nobody at them, and would keep none
+  saved.autoMemoryEnabled = true;
+  saveSettings(saved, home);
+  const memory =
+    '---\nname: build\ndescription: builds with make\ntype: project\n---\nRun make.\n';
+  const call = (id: string, name: string, args: Record<string, unknown>) => ({
+    id,
+    name,
+    args,
+  });
+  const { app, runtime } = await session(
+    t,
+    [
+      {
+        message: {
+          id: 'saves',
+          role: 'assistant',
+          content: '',
+          tool_calls: [
+            call('w1', 'write_file', {
+              file_path: '/auto_memory/build.md',
+              content: memory,
+            }),
+            call('w2', 'write_file', {
+              file_path: '/auto_memory/owner.md',
+              content: memory.replace('build', 'owner'),
+            }),
+            call('w3', 'write_file', {
+              file_path: '/auto_memory/MEMORY.md',
+              content:
+                '- [Build](build.md) — make\n- [Owner](owner.md) — who\n',
+            }),
+          ],
+        },
+      },
+      answer('noted'),
+      {
+        message: {
+          id: 'reads',
+          role: 'assistant',
+          content: '',
+          tool_calls: [
+            call('r1', 'read_file', { file_path: '/auto_memory/build.md' }),
+          ],
+        },
+      },
+      answer('it says make'),
+    ],
+    { home, workspace, userHome, settings: loadSettings(home) },
+  );
+  await app.submit('we build with make, and I decide');
+  // The index is how the memories are found, not one of them
+  assert.ok(
+    app.state.notices.includes('saved 2 memories'),
+    app.state.notices.join(' | '),
+  );
+  assert.ok(!app.state.notices.some((line) => /recalled/.test(line)));
+  // No card was shown for any of the three writes
+  assert.equal(app.state.dialog, undefined);
+  await app.submit('how do we build?');
+  assert.ok(
+    app.state.notices.includes('recalled 1 memory'),
+    app.state.notices.join(' | '),
+  );
+  assert.equal(
+    app.state.notices.filter((line) => line === 'saved 2 memories').length,
+    1,
+  );
+  await app.submit('/memory');
+  const folder = runtime.autoMemoryFolder!;
+  const list = app.state.notices.at(-1)!.split('\n');
+  assert.deepEqual(list.slice(-2), [
+    `auto memory on · ${shownPath(folder)} · 2 memories`,
+    '/memory auto off turns it off',
+  ]);
+  await app.submit('/memory auto off');
+  assert.equal(app.state.notices.at(-1), 'auto memory off');
+  assert.equal(loadSettings(home).autoMemoryEnabled, false);
+  assert.equal(runtime.autoMemoryFolder, undefined);
+  await app.submit('/memory');
+  assert.equal(
+    app.state.notices.at(-1)!.split('\n').at(-1),
+    'auto memory off · /memory auto on turns it on',
+  );
+  await app.submit('/memory auto on');
+  assert.equal(app.state.notices.at(-1), 'auto memory on');
+  assert.equal(loadSettings(home).autoMemoryEnabled, true);
+  await app.submit('/memory auto');
+  assert.equal(app.state.flash, 'Usage: /memory auto on|off');
 });
 
 test('/memory lists the instruction files the session read, with whose each is and how much was read, and opens one in the editor', async (t) => {
