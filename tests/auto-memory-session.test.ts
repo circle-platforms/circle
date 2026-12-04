@@ -420,3 +420,38 @@ test("a subagent has none of the conversation's memory, in the prompt it works u
     ['write_file'],
   );
 });
+
+test('the model searches and lists its memory by the name it writes it under, a run without instruction files still has it, and one without local context has none', async (t) => {
+  const { folder, open } = place(t);
+  write(join(folder, 'MEMORY.md'), '- [Build](build.md) — make\n');
+  write(join(folder, 'build.md'), MEMORY);
+  const searching = open([
+    calls(
+      ['grep', { pattern: 'make check', path: '/auto_memory' }],
+      ['ls', { path: '/auto_memory' }],
+    ),
+    reply('found'),
+  ]);
+  await searching.runtime.harness.run('what do we know about the build?');
+  // The file that matches, under the name the model has for the folder
+  assert.equal(searching.result(0).content.trim(), '/auto_memory/build.md');
+  assert.deepEqual(searching.result(1).content.split('\n').sort(), [
+    'MEMORY.md',
+    'build.md',
+  ]);
+  await searching.runtime.close();
+  // `-nc` leaves instruction files out; the memory is memory
+  const bare = open([reply('one')]);
+  bare.runtime.runOptions.no_context_files = true;
+  await bare.runtime.harness.run('hello');
+  assert.match(
+    bare.system(0),
+    /<auto_memory path="\/auto_memory\/MEMORY\.md">/,
+  );
+  await bare.runtime.close();
+  // Nothing of the folder or the person is read without local context: no memory either
+  const without = open([reply('two')], { localContext: false });
+  await without.runtime.harness.run('hello');
+  assert.doesNotMatch(without.system(0), /auto_memory/);
+  assert.equal(without.runtime.autoMemoryFolder, undefined);
+});
