@@ -175,7 +175,7 @@ export function toolRow(
 
 // A result as lines: a JSON list of names one per line, a JSON object with its telling
 // fields first, anything else as it came.
-export function resultContent(raw: string): string[] {
+export function resultContent(raw: string, singleLine = false): string[] {
   let value: unknown;
   try {
     value = JSON.parse(raw);
@@ -186,7 +186,7 @@ export function resultContent(raw: string): string[] {
   if (Array.isArray(value) && value.every((item) => typeof item === 'string'))
     return value.length ? value : ['(empty)'];
   if (!value || typeof value !== 'object' || Array.isArray(value))
-    return JSON.stringify(value, null, 2).split('\n');
+    return JSON.stringify(value, null, singleLine ? undefined : 2).split('\n');
   const priority = [
     'status',
     'verdict',
@@ -207,9 +207,9 @@ export function resultContent(raw: string): string[] {
   const lines: string[] = [];
   for (const key of Object.keys(value).sort((a, b) => rank(a) - rank(b))) {
     const item = (value as Record<string, unknown>)[key];
-    if (typeof item === 'string' && item.includes('\n'))
+    if (!singleLine && typeof item === 'string' && item.includes('\n'))
       lines.push(`${key}:`, ...item.split('\n').map((part) => `  ${part}`));
-    else if (item && typeof item === 'object')
+    else if (!singleLine && item && typeof item === 'object')
       lines.push(
         `${key}:`,
         ...JSON.stringify(item, null, 2)
@@ -220,8 +220,21 @@ export function resultContent(raw: string): string[] {
       lines.push(
         `${key}: ${typeof item === 'string' ? item : JSON.stringify(item)}`,
       );
+    if (singleLine) break;
   }
   return lines.length ? lines : ['{}'];
+}
+
+export function toolResultLines(
+  name: string,
+  output: string,
+  error: boolean,
+  layout: 'transcript' | 'summary' = 'transcript',
+): string[] {
+  return (
+    knowledgeResultLines(name, output, error) ??
+    resultContent(output, layout === 'summary')
+  );
 }
 
 // Characters into rows of `width` columns; with `maxRows`, how many characters were left.
@@ -284,8 +297,7 @@ export function resultRows(
         ),
       ];
   }
-  let lines =
-    knowledgeResultLines(call.name, output, error) ?? resultContent(output);
+  let lines = toolResultLines(call.name, output, error);
   while (lines.length && !lines.at(-1)) lines.pop();
   if (!lines.length) lines = ['(no output)'];
   const items = options.expanded ? lines : lines.slice(0, PREVIEW_LINES);
