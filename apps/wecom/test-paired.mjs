@@ -382,7 +382,7 @@ if (hubSourceDir) {
     identityIssuer,
   } = await moduleAt('hub/server/personal-bot.ts');
   const { recordReaderFor } = await moduleAt('hub/server/readers.ts');
-  // A Hub from before decision 226 has no bind codes; the section that binds by a code is then left out.
+  // A Hub from before decision 230 has no bind codes; the section that binds by a code is then left out.
   const bindCodes = await moduleAt('hub/server/bind-codes.ts').catch(
     () => null,
   );
@@ -872,7 +872,7 @@ try {
   assert.equal(sent[9].markdown.content.includes('Hub'), false);
   let boundByCode = false;
   if (realHubHelpers?.bindCodesOf) {
-    // Without the self-built application (decision 226): the Hub hands the adapter no identity and the sender id goes to the Hub as
+    // Without the self-built application (decision 230): the Hub hands the adapter no identity and the sender id goes to the Hub as
     // it is. A person nobody is bound to gets a code from the bot; the member types it on the console (here: what the console does
     // with it), and the bot tells the person he is bound.
     const { realHub, identityProfileName, bindCodesOf } = realHubHelpers;
