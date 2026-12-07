@@ -900,8 +900,12 @@ export interface FakeHubChannel {
   disable(): void;
   /** The member scans the code on the Hub's web page: this account of the messaging service is his from now on. */
   bind(subject: string, member: string): void;
-  /** The member asks the console for a binding code: six digits that make the account which sends them to the bot his, once. */
-  issueCode(member: string): string;
+  /**
+   * The member enters in the console the code the adapter told him (the Hub issued it to his account when the adapter asked for one, at his
+   * first message): the account is his from now on, and the Hub asks the adapter to tell him so, over its socket. False when the Hub holds
+   * no such code or it has run out, with nothing bound and nobody told; else whether the adapter said that it told him.
+   */
+  enterCode(member: string, code: string): Promise<boolean>;
   /** The administrator unbinds the account. */
   unbind(subject: string): void;
   /** Every request of the adapter, in order. */
@@ -2056,7 +2060,7 @@ function createBotSurface(
   }
 
   // ---- the channel door -----------------------------------------------------------------------------------------------------
-  // POST /api/bot-channel/v1 (authorize, inbound, decide, next, receipt, bind) and GET or PUT /api/bot-channel/v1/files/<sha256>: what the
+  // POST /api/bot-channel/v1 (authorize, inbound, decide, next, receipt, bind-code) and GET or PUT /api/bot-channel/v1/files/<sha256>: what the
   // adapter of the messaging service (WeChat Work) reaches of the Hub. Written from the Hub's own sources, never from the adapter's
   // reading of them:
   //  - hub/server/personal-bot.ts: handleBotChannel (a POST of JSON with no Origin, the channel token, the channel saved and
@@ -2073,8 +2077,14 @@ function createBotSurface(
   const stagingDirOfId = (id: string) =>
     join(hostDir, 'channel-staging', ownerHash(id));
   const bindings = new Map<string, string>();
-  // The binding codes the console gave out, and the name of the member each was given to
-  const bindCodes = new Map<string, string>();
+  // The binding codes the Hub issued, each for the account that was refused as unbound, and the one that still waits for each account
+  interface IssuedCode {
+    code: string;
+    subject: string;
+    expires: number;
+  }
+  const bindCodes = new Map<string, IssuedCode>();
+  const codeOfSubject = new Map<string, IssuedCode>();
   const intents = new Map<
     string,
     { member: string; subject: string; fileSha256: string | null }
@@ -2145,15 +2155,10 @@ function createBotSurface(
           channelWord(input.subject)
           ? input
           : undefined;
-      // Written from the brief of the change that adds it: the Hub's own channelInput does not have the operation yet
-      case 'bind':
-        return shape(
-          ['action', 'subject', 'code'],
-          ['action', 'subject', 'code'],
-        ) &&
-          channelWord(input.subject) &&
-          typeof input.code === 'string' &&
-          /^[0-9]{6}$/.test(input.code)
+      // Written from the brief of the change that adds it: the operation is a subject and nothing else
+      case 'bind-code':
+        return shape(['action', 'subject'], ['action', 'subject']) &&
+          channelWord(input.subject)
           ? input
           : undefined;
       case 'inbound': {
@@ -2788,45 +2793,21 @@ function createBotSurface(
     }
 
     const subject = String(op.subject);
-    if (action === 'bind') {
-      // The code the console gave a member, sent by the account that is to be his: 200 { bound, member } when it is taken, 403 for a code
-      // that is wrong or has expired, 409 for an account or a member that is bound to another
-      const name = bindCodes.get(String(op.code));
-      if (name === undefined)
-        return channelReply(
-          response,
-          action,
-          subject,
-          403,
-          botError(
-            'BOT_CLIENT_FORBIDDEN',
-            '绑定码不对或已过期',
-            '请成员在控制台重新获取绑定码后重试',
-          ),
-        );
-      const id = idOf(name);
-      const holder = bindings.get(subject);
-      const account = [...bindings].find(([, bound]) => bound === id)?.[0];
-      if (
-        (holder !== undefined && holder !== id) ||
-        (account !== undefined && account !== subject)
-      )
-        return channelReply(
-          response,
-          action,
-          subject,
-          409,
-          botError(
-            'BOT_CONFLICT',
-            '这个外部身份或这个成员已绑定另一方',
-            '请先在控制台解除原有绑定后重试',
-          ),
-        );
-      bindings.set(subject, id);
-      bindCodes.delete(String(op.code));
+    if (action === 'bind-code') {
+      // The code for an account the adapter was refused for, to be entered in the console: the one that still waits for the account,
+      // else a new one that is good for ten minutes. 200 { code, expires_at }
+      let issued = codeOfSubject.get(subject);
+      if (issued === undefined || issued.expires <= Date.now()) {
+        let code: string;
+        do code = String(100000 + (randomBytes(4).readUInt32BE() % 900000));
+        while (bindCodes.has(code));
+        issued = { code, subject, expires: Date.now() + 600_000 };
+        bindCodes.set(code, issued);
+        codeOfSubject.set(subject, issued);
+      }
       return channelReply(response, action, subject, 200, {
-        bound: true,
-        member: name,
+        code: issued.code,
+        expires_at: new Date(issued.expires).toISOString(),
       });
     }
     const member = bindings.get(subject);
@@ -3090,12 +3071,22 @@ function createBotSurface(
       bind(subject, member) {
         bindings.set(subject, idOf(member));
       },
-      issueCode(member) {
-        let code: string;
-        do code = String(100000 + (randomBytes(4).readUInt32BE() % 900000));
-        while (bindCodes.has(code));
-        bindCodes.set(code, member);
-        return code;
+      async enterCode(member, code) {
+        const issued = bindCodes.get(code);
+        if (issued === undefined || issued.expires <= Date.now()) return false;
+        bindCodes.delete(code);
+        codeOfSubject.delete(issued.subject);
+        bindings.set(issued.subject, idOf(member));
+        const told = await callChannelSocket({
+          action: 'notify',
+          subject: issued.subject,
+          code: 'bound',
+          member,
+        });
+        return (
+          told.status === 200 &&
+          (told.body as { sent?: unknown } | null)?.sent === true
+        );
       },
       unbind(subject) {
         bindings.delete(subject);

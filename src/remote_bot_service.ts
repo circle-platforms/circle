@@ -9,6 +9,8 @@ import { lstat, mkdir, unlink } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
 import lockfile from 'proper-lockfile';
 import { confinementStatus } from './confinement.js';
+import { connectionModels } from './connection_models.js';
+import { PROVIDER_PRESETS, providerPreset } from './providers.js';
 import {
   BotError,
   RemoteBot,
@@ -153,6 +155,87 @@ export function renewalToken(delegation: unknown): string {
   return delegation.token;
 }
 
+/**
+ * The model services the host has presets for, as the Hub's console lists them for its model form: which protocol each speaks, the
+ * address it is reached at, and whether the person has to give the address (a service of his own, or one whose address belongs to
+ * his account). A service that signs in (a ChatGPT plan) has no key to enter, and is not offered.
+ */
+export function providerList(): Array<{
+  id: string;
+  name: string;
+  protocol: string | null;
+  base_url: string;
+  needs_url: boolean;
+  source: 'endpoint' | 'preset';
+}> {
+  return PROVIDER_PRESETS.flatMap((item) =>
+    item.source === 'signin'
+      ? []
+      : [
+          {
+            id: item.id,
+            name: item.name,
+            protocol: item.protocol ?? null,
+            base_url: item.baseUrl,
+            needs_url: item.id === 'custom' || !item.baseUrl,
+            source: item.source,
+          },
+        ],
+  );
+}
+
+/**
+ * What a model service offers to a key, as Circle's own setup finds it: the preset's list for a service that publishes none, else
+ * what the service answers to a request for its models (at most ten seconds for each request the probe makes). A service that does not
+ * answer, or answers with what is no list, is an answer: status `failed`, with what the probe saw. What is wrong with the request
+ * itself (a field missing or not a string, a provider the host does not know, an address that is none, an empty key) is a bad request.
+ * The key is never in what is answered.
+ */
+export async function providerModels(op: {
+  provider?: unknown;
+  base_url?: unknown;
+  key?: unknown;
+}): Promise<{
+  protocol: string;
+  base_url: string;
+  models: string[];
+  status: string;
+  inferred: boolean;
+  detail: string;
+}> {
+  const bad = (message: string) =>
+    new BotError(400, 'invalid_request', message);
+  if (typeof op.provider !== 'string' || !op.provider)
+    throw bad('missing provider');
+  if (op.base_url !== undefined && typeof op.base_url !== 'string')
+    throw bad('invalid base_url');
+  if (typeof op.key !== 'string' || !op.key) throw bad('missing API key');
+  const key = op.key;
+  const mask = (text: string) =>
+    key.length >= 4 ? text.replaceAll(key, '***') : text;
+  let found;
+  try {
+    const preset = providerPreset(op.provider);
+    if (preset.source === 'signin')
+      throw new Error('this provider signs in and takes no key');
+    found = await connectionModels(
+      op.base_url || preset.baseUrl,
+      key,
+      op.provider,
+    );
+  } catch (error) {
+    throw bad(mask(error instanceof Error ? error.message : 'invalid request'));
+  }
+  return {
+    protocol: found.protocol,
+    base_url: found.base_url,
+    models: found.models,
+    status: found.status,
+    inferred: found.inferred,
+    detail: mask(found.detail),
+  };
+}
+
 function answer(response: ServerResponse, status: number, body: unknown) {
   response
     .writeHead(status, {
@@ -234,6 +317,13 @@ export async function serveRemoteBot(directory: string) {
               | { action: 'disable' }
               | { action: 'test' }
               | { action: 'working' }
+              | { action: 'providers' }
+              | {
+                  action: 'models';
+                  provider?: unknown;
+                  base_url?: unknown;
+                  key?: unknown;
+                }
               | { action: 'renew' }
               | { action: 'claim'; issuer: string }
               | {
@@ -360,6 +450,23 @@ export async function serveRemoteBot(directory: string) {
               members: host.working(),
               since: host.workingSince(),
             });
+          }
+          // The Hub's console asks which model services the host has presets for, and what one offers to a key: the host's own presets and
+          // its own probe, so the Hub keeps no list and calls no model. Only the Hub asks, as with who works.
+          if (frame.op.action === 'providers' || frame.op.action === 'models') {
+            if (frame.owner !== HUB_OWNER)
+              throw new BotError(
+                400,
+                'invalid_request',
+                'only the Hub asks for the model services',
+              );
+            return answer(
+              response,
+              200,
+              frame.op.action === 'providers'
+                ? { providers: providerList() }
+                : await providerModels(frame.op),
+            );
           }
           if (frame.op.action === 'renew')
             return answer(response, 200, {

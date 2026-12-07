@@ -75,7 +75,8 @@ import { openStory } from './support/reopen-session.js';
 import { PASSWORD, startDevice } from './support/terminal-device.js';
 import { answer } from './support/terminal-steps.js';
 import {
-  TELLS_TO_SEND_THE_CODE,
+  TELLS_THE_CODE,
+  codeToldIn,
   startWecom,
   type Wecom,
 } from './support/wecom-service.js';
@@ -2094,7 +2095,7 @@ function boundAccount(wecom: Wecom, name: string, member: string) {
 }
 
 test(
-  'S19-1 还没绑定就在企业微信里找机器人：只告诉他怎么绑定（在控制台拿一个 6 位绑定码发给机器人），别的不回答',
+  'S19-1 还没绑定就在企业微信里找机器人：只告诉他绑定码（在控制台填上就绑定了），别的不回答；他填上以后收到「已绑定控制台账户」，再问的问题就由他的机器人回答',
   LIMIT,
   async (t) => {
     const scene = await botScene(t, {
@@ -2110,7 +2111,7 @@ test(
       (message) => message.text.includes('the bot answers: hello bot'),
       'the bot to answer the account that is bound',
     );
-    // One that is not bound is told how to bind
+    // One that is not bound is told the code to enter in the console
     wecom.service.say(stranger, 'what is the weather today');
     const told = await wecom.service.waitFor(
       stranger,
@@ -2119,8 +2120,8 @@ test(
     );
     assert.match(
       told.text,
-      TELLS_TO_SEND_THE_CODE,
-      'he is not told to send the code: ' + told.text,
+      TELLS_THE_CODE,
+      'he is not told the code to enter: ' + told.text,
     );
     assert.match(
       told.text,
@@ -2132,7 +2133,7 @@ test(
     assert.deepEqual(
       wecom.service.received(stranger).map((message) => message.text),
       [told.text],
-      'he was sent more than how to bind',
+      'he was sent more than the code',
     );
     assert.equal(
       scene.model.calls.some((call) =>
@@ -2141,19 +2142,40 @@ test(
       false,
       "the bot's model was asked about what the account that is not bound said",
     );
+    // The Hub took in no word of his: it refused it and gave the adapter a code for his account, and that is all it did for him
     assert.deepEqual(
-      wecom.channel.requests.filter(
-        (request) =>
-          request.subject === stranger.userId && request.status === 200,
-      ),
-      [],
-      'the Hub took in something from the account that is not bound',
+      wecom.channel.requests
+        .filter((request) => request.subject === stranger.userId)
+        .map((request) => [request.action, request.status]),
+      [
+        ['inbound', 403],
+        ['bind-code', 200],
+      ],
+      'the Hub did something else for the account that is not bound',
+    );
+    // He enters the code in the console. The Hub binds his account and has the adapter tell him; the adapter finds him by the id he
+    // writes from, which is not the enterprise's id the Hub knows him by
+    const code = codeToldIn(told);
+    assert.ok(code, 'no code in what he was told: ' + told.text);
+    assert.equal(await wecom.channel.enterCode(OTHER, code), true);
+    await wecom.service.waitFor(
+      stranger,
+      (message) => message.text === '已绑定控制台账户 ' + OTHER + '。',
+      'the account to be told it is bound',
+    );
+    // What he asks now is answered by his own bot
+    wecom.service.say(stranger, 'what is the weather today');
+    await wecom.service.waitFor(
+      stranger,
+      (message) =>
+        message.text.includes('the bot answers: what is the weather today'),
+      'the bot to answer the account that is bound now',
     );
   },
 );
 
 test(
-  'S19-1 企业没有自建应用时：成员把控制台给的 6 位绑定码发给机器人就绑定了，再问的问题以他本人的身份到达 Hub，适配器没有问过企业的接口',
+  'S19-1 企业没有自建应用时：成员给机器人发一句话，机器人回一个绑定码，他在控制台填上以后收到「已绑定控制台账户」，再问的问题以他本人的身份到达 Hub，适配器没有问过企业的接口',
   LIMIT,
   async (t) => {
     const scene = await botScene(t, {
@@ -2164,7 +2186,7 @@ test(
     });
     const wecom = await startWecom(t, scene, { selfBuiltApp: false });
     const account = wecom.service.account('member-a');
-    // Not bound yet: he is told to get the code in the console and send it here, and what he asked is not taken in
+    // Not bound yet: he is told the code to enter in the console, and what he asked is not taken in
     wecom.service.say(account, 'compile the cases');
     const told = await wecom.service.waitFor(
       account,
@@ -2173,19 +2195,15 @@ test(
     );
     assert.match(
       told.text,
-      TELLS_TO_SEND_THE_CODE,
-      'he is not told to send the code: ' + told.text,
+      TELLS_THE_CODE,
+      'he is not told the code to enter: ' + told.text,
     );
-    // A code that is wrong is told so, and binds nobody
-    wecom.service.say(account, '000000');
-    await wecom.service.waitFor(
-      account,
-      (message) => /绑定未完成：绑定码不对或已过期/.test(message.text),
-      'a wrong code to be told wrong',
-    );
-    // The code the console gave him binds his account to him, and he is told whose account it is now
-    const code = wecom.channel.issueCode(MEMBER);
-    wecom.service.say(account, code);
+    // A code the Hub does not hold binds nobody and tells nobody
+    assert.equal(await wecom.channel.enterCode(MEMBER, '000000'), false);
+    // The code he was told, entered in the console, binds his account to him, and he is told whose account it is now
+    const code = codeToldIn(told);
+    assert.ok(code, 'no code in what he was told: ' + told.text);
+    assert.equal(await wecom.channel.enterCode(MEMBER, code), true);
     await wecom.service.waitFor(
       account,
       (message) => message.text === '已绑定控制台账户 ' + MEMBER + '。',
@@ -2207,8 +2225,8 @@ test(
       'the Hub did not get the call of the bot as his own; ' +
         offeredLine(scene),
     );
-    // The Hub knew him by the id the platform gave, never by another; it refused the wrong code, took the right one, and took in
-    // nothing of his but what he asked after it
+    // The Hub knew him by the id the platform gave, never by another; it refused his first message and gave a code for his account,
+    // and took in nothing of his but what he asked after he was bound
     const requests = wecom.channel.requests.filter(
       (request) => request.subject !== undefined,
     );
@@ -2221,7 +2239,7 @@ test(
         (request) => request.action === action && request.status === status,
       ).length;
     assert.deepEqual(
-      [took('bind', 403), took('bind', 200), took('inbound', 200)],
+      [took('inbound', 403), took('bind-code', 200), took('inbound', 200)],
       [1, 1, 1],
     );
     // and the adapter never asked the enterprise who he is: it has no application to ask
@@ -2274,10 +2292,10 @@ test(
     const account = boundAccount(wecom, 'member-a', MEMBER);
     wecom.service.say(account, 'compile the cases');
     await reachedOrExplain(scene, compiling, 'the compile on the Hub');
-    // The compile is under way, and has not ended: a word of how far it is reaches him, naming the step it is at
+    // The compile is under way, and has not ended: a word of how far it is reaches him, naming the step it is at by what it does
     await wecom.service.waitFor(
       account,
-      (message) => /start_run/.test(message.text),
+      (message) => /启动工作流/.test(message.text),
       'a word of progress to come back to WeChat Work while the compile is under way',
       10_000,
     );

@@ -14,7 +14,11 @@ import {
 } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import type { WSClient } from '@wecom/aibot-node-sdk';
+import {
+  WSAuthFailureError,
+  WSReconnectExhaustedError,
+  type WSClient,
+} from '@wecom/aibot-node-sdk';
 import {
   ChannelSession,
   formatChannelNotice,
@@ -1576,34 +1580,35 @@ test('formatChannelNotice says in Chinese that the tools of the Hub or the comma
 });
 
 test('formatChannelNotice says in Chinese how far a request is, with the step it is at and the steps that are done, as it does for a stop', () => {
-  // The host writes both in one form; the steps are the tools' own words, and the code decides which sentence they stand in
+  // The host writes both in one form, with the tools' own names; the member is told what the steps do, and the code decides which
+  // sentence they stand in
   assert.equal(
     formatChannelNotice(
       'reply_progress',
       'reply in progress at step "start_run (Hub)"; completed: get_nodes (Hub), glob',
     ),
-    '仍在处理（当前步骤「start_run (Hub)」，已完成：get_nodes (Hub), glob）。',
+    '仍在处理（正在启动工作流；已完成：查阅手册、查找资料）。',
   );
   assert.equal(
     formatChannelNotice(
       'reply_stopped',
       'reply stopped at step "start_run (Hub)"; completed: get_nodes (Hub), glob',
     ),
-    '已停止回复（停在步骤「start_run (Hub)」，已完成：get_nodes (Hub), glob）。',
+    '已停止回复（停在步骤「启动工作流」，已完成：查阅手册、查找资料）。',
   );
   assert.equal(
     formatChannelNotice(
       'reply_progress',
       'reply in progress; completed: get_nodes (Hub)',
     ),
-    '仍在处理（已完成：get_nodes (Hub)）。',
+    '仍在处理（已完成：查阅手册）。',
   );
   assert.equal(
     formatChannelNotice(
       'reply_progress',
       'reply in progress at step "running turn"',
     ),
-    '仍在处理（当前步骤「生成回答」）。',
+    '仍在处理（正在生成回答）。',
   );
   // With no step to name, and with words the host did not write in this form, no English reaches the member
   for (const raw of ['reply in progress', 'still going', ''])
@@ -1620,14 +1625,14 @@ test('formatChannelNotice tells the steps that failed or were refused apart from
       'reply_progress',
       'reply in progress at step "start_run (Hub)"; completed: get_nodes (Hub), glob; failed: write_file, read_file',
     ),
-    '仍在处理（当前步骤「start_run (Hub)」，已完成：get_nodes (Hub), glob，未成功：write_file, read_file）。',
+    '仍在处理（正在启动工作流；已完成：查阅手册、查找资料；未成功：整理结果、查找资料）。',
   );
   assert.equal(
     formatChannelNotice(
       'reply_stopped',
       'reply stopped at step "start_run (Hub)"; completed: get_nodes (Hub), glob; failed: read_file',
     ),
-    '已停止回复（停在步骤「start_run (Hub)」，已完成：get_nodes (Hub), glob，未成功：read_file）。',
+    '已停止回复（停在步骤「启动工作流」，已完成：查阅手册、查找资料，未成功：查找资料）。',
   );
   // Only the steps that failed, with and without the step it is at
   assert.equal(
@@ -1635,14 +1640,14 @@ test('formatChannelNotice tells the steps that failed or were refused apart from
       'reply_progress',
       'reply in progress; failed: read_file',
     ),
-    '仍在处理（未成功：read_file）。',
+    '仍在处理（未成功：查找资料）。',
   );
   assert.equal(
     formatChannelNotice(
       'reply_stopped',
       'reply stopped at step "running turn"; failed: delete',
     ),
-    '已停止回复（停在步骤「生成回答」，未成功：delete）。',
+    '已停止回复（停在步骤「生成回答」，未成功：处理中）。',
   );
   // The steps that are done are still told as they were where nothing failed
   assert.equal(
@@ -1650,31 +1655,98 @@ test('formatChannelNotice tells the steps that failed or were refused apart from
       'reply_stopped',
       'reply stopped at step "fetch"; completed: init, parse',
     ),
-    '已停止回复（停在步骤「fetch」，已完成：init, parse）。',
+    '已停止回复（停在步骤「查找网上资料」，已完成：处理中 2 次）。',
   );
 });
 
-test("formatChannelNotice names the host's own steps in Chinese and leaves a tool's name as it is", () => {
+test("formatChannelNotice names the host's own steps in Chinese and every tool by what it does, never by its name", () => {
+  const phrases: Array<[labels: string[], phrase: string]> = [
+    [['preparing workspace'], '准备工作区'],
+    [['running turn'], '生成回答'],
+    [['get_nodes (Hub)', 'resolve_reference (Hub)'], '查阅手册'],
+    [['list_task_packs (Hub)'], '查看可用的工作流'],
+    // The name decides, whatever the server: only `Hub-<id>` is a server of its own
+    [['start_run (Hub)', 'start_run (Hubris)', 'start_run'], '启动工作流'],
+    [['submit_result (Hub)'], '提交结果'],
+    [['upload_file (Hub)'], '上传文件'],
+    // A component the Hub hosts is a server of its own, whatever its tools are called
+    [
+      ['run_case (Hub-env)', 'start_run (Hub-env)', 'grep (Hub-a-b)'],
+      '使用测试环境',
+    ],
+    [
+      ['grep', 'glob', 'read_file', 'list_dir', 'ls', 'search_files'],
+      '查找资料',
+    ],
+    [['write_file', 'edit_file', 'apply_patch', 'write'], '整理结果'],
+    [['bash', 'shell', 'run_command', 'exec', 'execute', 'Bash'], '执行命令'],
+    [
+      ['web_search', 'web_fetch', 'fetch', 'websearch', 'webfetch'],
+      '查找网上资料',
+    ],
+    // Anything else, a name that is a property of every object and a server that is only called Hub-something included
+    [
+      [
+        'delete',
+        'init',
+        'something (Other)',
+        'Hub',
+        'run_case (Hubris)',
+        'run_case (Hub-)',
+        'constructor',
+        '__proto__',
+        'toString',
+      ],
+      '处理中',
+    ],
+  ];
+  for (const [labels, phrase] of phrases)
+    for (const label of labels) {
+      assert.equal(
+        formatChannelNotice(
+          'reply_progress',
+          'reply in progress at step "' + label + '"',
+        ),
+        '仍在处理（正在' + phrase + '）。',
+        label,
+      );
+      assert.equal(
+        formatChannelNotice(
+          'reply_stopped',
+          'reply stopped at step "' + label + '"',
+        ),
+        '已停止回复（停在步骤「' + phrase + '」）。',
+        label,
+      );
+    }
+});
+
+test('formatChannelNotice groups the steps by what they do, in the order they first came, and says how many times when it is more than once', () => {
+  const done =
+    'list_task_packs (Hub), get_nodes (Hub), resolve_reference (Hub), get_nodes (Hub), grep, glob, read_file, grep, read_file, get_nodes (Hub), resolve_reference (Hub), resolve_reference (Hub), grep, glob, grep';
   assert.equal(
     formatChannelNotice(
       'reply_progress',
-      'reply in progress at step "running turn"',
+      'reply in progress; completed: ' + done,
     ),
-    '仍在处理（当前步骤「生成回答」）。',
+    '仍在处理（已完成：查看可用的工作流、查阅手册 6 次、查找资料 8 次）。',
   );
+  // The same for a stop, and for the steps that failed, each list on its own
   assert.equal(
     formatChannelNotice(
       'reply_stopped',
-      'reply stopped at step "preparing workspace"',
+      'reply stopped at step "submit_result (Hub)"; completed: ' +
+        done +
+        '; failed: bash, execute, read_file',
     ),
-    '已停止回复（停在步骤「准备工作区」）。',
+    '已停止回复（停在步骤「提交结果」，已完成：查看可用的工作流、查阅手册 6 次、查找资料 8 次，未成功：执行命令 2 次、查找资料）。',
   );
   assert.equal(
     formatChannelNotice(
       'reply_progress',
-      'reply in progress at step "start_run (Hub)"; completed: get_nodes (Hub)',
+      'reply in progress at step "run_case (Hub-env)"; completed: start_run (Hub), run_case (Hub-env), run_case (Hub-env); failed: submit_result (Hub)',
     ),
-    '仍在处理（当前步骤「start_run (Hub)」，已完成：get_nodes (Hub)）。',
+    '仍在处理（正在使用测试环境；已完成：启动工作流、使用测试环境 2 次；未成功：提交结果）。',
   );
 });
 
@@ -3235,7 +3307,7 @@ test('F5 & F7: rejection notices avoid "Hub", rate-limit per (sender, reasonKey)
     await adapter.flush();
     assert.equal(sentNotices.length, 3);
 
-    // Verify all 3 warning paths on failure (!run.ready, thrown error, non-zero errcode).
+    // Verify all 3 warning paths on failure (connection not in state connected, thrown error, non-zero errcode).
     warnLogs.length = 0;
     disconnectOn403 = true;
     emitText('fail-peer', 'fp-1', 'not ready');
@@ -4796,9 +4868,11 @@ test('S19: WeCom approval prompts, interactive decision replies, quota/step noti
     'reply_stopped',
     'reply stopped at step "fetch"; completed: init, parse',
   );
-  assert.match(stoppedDetail, /已停止回复/);
-  assert.match(stoppedDetail, /fetch/);
-  assert.match(stoppedDetail, /init, parse/);
+  // The step is said by what it does: no tool name reaches the member
+  assert.equal(
+    stoppedDetail,
+    '已停止回复（停在步骤「查找网上资料」，已完成：处理中 2 次）。',
+  );
 
   const dir = await mkdtemp(join(tmpdir(), 'wecom-s19-approval-'));
   const sentNotices: Array<{ to: string; content: string }> = [];
@@ -5035,7 +5109,7 @@ test('S19: WeCom approval prompts, interactive decision replies, quota/step noti
     assert.equal(postedOps.at(-1)?.action, 'inbound');
     assert.equal(postedOps.at(-1)?.text, '1');
 
-    // 5. Unbound 403 tells the member to get the 6-digit bind code in the console and send it here (zero "Hub", no QR code), and CHANNEL_DISABLED 403 mentions channel disabled (zero "Hub").
+    // 5. A 403 that does not say CHANNEL_IDENTITY_UNBOUND is told as it is (zero "Hub", no QR code), and CHANNEL_DISABLED 403 mentions channel disabled (zero "Hub").
     inboundStatusMode = 'unbound_403';
     sdk.emit('message', {
       body: {
@@ -5051,7 +5125,7 @@ test('S19: WeCom approval prompts, interactive decision replies, quota/step noti
     const unboundNotice = sentNotices.at(-1)?.content ?? '';
     assert.equal(
       unboundNotice,
-      '消息未送达：这个企业微信账号还没有绑定控制台账户，或绑定的账户已停用。请在控制台「设置 › 个人设置 › 企业微信」获取 6 位绑定码，发到这里。',
+      '消息未送达：这个企业微信账号还没有绑定控制台账户，或绑定的账户已停用。',
     );
     assert.doesNotMatch(unboundNotice, /二维码|扫码|扫描/);
     assert.equal(unboundNotice.includes('Hub'), false);
@@ -5272,22 +5346,25 @@ test("S19: the notice that the tools of the Hub's components are not in this req
   );
 });
 
-// ---- no self-built application, and a member binding his account by the code of the console ----------------------------------------
+// ---- no self-built application, and a member binding his account by a code of the console ----------------------------------------
 
 const UNBOUND_BODY = {
   code: 'CHANNEL_IDENTITY_UNBOUND',
   message: '外部身份未绑定有效成员',
 };
 const UNBOUND_NOTICE =
-  '消息未送达：这个企业微信账号还没有绑定控制台账户，或绑定的账户已停用。请在控制台「设置 › 个人设置 › 企业微信」获取 6 位绑定码，发到这里。';
-const WRONG_CODE_NOTICE =
-  '绑定未完成：绑定码不对或已过期。请在控制台重新获取；10 分钟内错满 5 次的，要过 10 分钟再发。';
-const CONFLICT_NOTICE =
-  '绑定未完成：这个企业微信账号已绑定别的控制台账户，或这个控制台账户已绑定别的企业微信账号。';
+  '消息未送达：这个企业微信账号还没有绑定控制台账户，或绑定的账户已停用。';
+const codeNotice = (code: string, minutes: number) =>
+  '这个企业微信账号还没有绑定控制台账户。请在控制台「设置 › 个人设置 › 企业微信」填写绑定码 ' +
+  code +
+  '（' +
+  minutes +
+  ' 分钟内有效）。';
 
 /**
  * An adapter in front of a Hub that knows which accounts are bound: an inbound message of one it does not know is refused with
- * CHANNEL_IDENTITY_UNBOUND (403), as the Hub does, and a bind is answered as the test sets it. With an application the enterprise's
+ * CHANNEL_IDENTITY_UNBOUND (403), as the Hub does, and a request for a bind code is answered as the Hub does unless the test says
+ * otherwise (the code that still waits for the sender, else a new one good for ten minutes). With an application the enterprise's
  * interface turns a sender into "u-<sender>"; without one the sender goes to the Hub as it came.
  */
 async function bindScene(options: { app?: boolean } = {}) {
@@ -5305,6 +5382,22 @@ async function bindScene(options: { app?: boolean } = {}) {
       return { headers: { req_id: 'r-' + sent.length }, errcode: 0 };
     },
   });
+  const codes = new Map<string, { code: string; expires: number }>();
+  const issue = (op: Record<string, unknown>): Response => {
+    const subject = String(op.subject);
+    let held = codes.get(subject);
+    if (!held || held.expires <= time) {
+      held = {
+        code: String(482900 + codes.size + 1),
+        expires: time + 600_000,
+      };
+      codes.set(subject, held);
+    }
+    return Response.json({
+      code: held.code,
+      expires_at: new Date(held.expires).toISOString(),
+    });
+  };
   const hub = {
     /** Every operation the adapter sent the Hub, in order, but the polling for what is to be delivered. */
     ops: [] as Array<Record<string, unknown>>,
@@ -5312,9 +5405,14 @@ async function bindScene(options: { app?: boolean } = {}) {
     enterprise: [] as string[],
     /** The subjects the Hub has a member for. */
     bound: new Set<string>(),
-    /** What the Hub answers a bind with. */
-    bind: (_op: Record<string, unknown>): Response | Promise<Response> =>
-      Response.json({}, { status: 403 }),
+    /** The bind codes the Hub holds, by subject, with the moment each stops being good. */
+    codes,
+    /** What the Hub itself answers a request for a bind code with. */
+    issue,
+    /** What the Hub answers a request for a bind code with: the test sets it. */
+    bindCode: issue as (
+      op: Record<string, unknown>,
+    ) => Response | Promise<Response>,
     /** What the Hub answers an inbound message of a subject it does not know with. */
     refusal: (): Response => Response.json(UNBOUND_BODY, { status: 403 }),
     /** What the Hub answers an authorize with, in place of what it says of a subject it does or does not know. */
@@ -5363,8 +5461,8 @@ async function bindScene(options: { app?: boolean } = {}) {
       hub.ops.push(op);
       const known = hub.bound.has(String(op.subject));
       switch (op.action) {
-        case 'bind':
-          return hub.bind(op);
+        case 'bind-code':
+          return hub.bindCode(op);
         case 'authorize':
           return hub.authorizeStatus !== undefined
             ? Response.json({}, { status: hub.authorizeStatus })
@@ -5401,6 +5499,7 @@ async function bindScene(options: { app?: boolean } = {}) {
   return {
     adapter,
     hub,
+    sdk,
     sent,
     logged,
     /** What the Hub is told a sender is. */
@@ -5439,6 +5538,13 @@ async function bindScene(options: { app?: boolean } = {}) {
           .prepare('SELECT body FROM part WHERE platform_id=?')
           .get(platformId) as { body: string }
       ).body,
+    /** The ids the adapter kept for the subjects of members: where the Hub's word to one of them is sent. */
+    peers: () =>
+      (
+        adapter.db
+          .prepare('SELECT subject,sender FROM peer ORDER BY subject')
+          .all() as Array<{ subject: string; sender: string }>
+      ).map((one) => ({ subject: one.subject, sender: one.sender })),
     async close() {
       console.warn = saved.warn;
       console.error = saved.error;
@@ -5601,50 +5707,92 @@ test('a configure frame may leave the identity out; one that is there and is not
 
 for (const app of [false, true]) {
   test(
-    'a message of six digits from an account the Hub does not know is sent as a binding code, and the member is told whose account he is bound to' +
+    'a message from an account the Hub does not know is answered with the bind code the Hub issues for it, told once in five minutes, and the Hub can tell the member when he has entered it' +
       (app ? ' (with an application)' : ''),
     async () => {
       const scene = await bindScene({ app });
       try {
         const { hub } = scene;
-        hub.bind = (op) => {
-          hub.bound.add(String(op.subject));
-          return Response.json({ bound: true, member: '张三' });
-        };
         const subject = scene.subjectOf('wo-new');
-        scene.emit('wo-new', 'c-1', ' 482913 ');
+        // Any message: the Hub is asked, as for every message, and refuses it; then it is asked for a code for the account it does not know
+        scene.emit('wo-new', 'c-1', 'hello');
         await scene.flush();
-        // The Hub is asked first, as for any message; it is the Hub that does not take the digits as a message
         assert.deepEqual(
           hub.ops.map((op) => op.action),
-          ['inbound', 'bind'],
+          ['inbound', 'bind-code'],
         );
-        assert.deepEqual(hub.ops[1], {
-          action: 'bind',
-          subject,
-          code: '482913',
-        });
+        assert.deepEqual(hub.ops[1], { action: 'bind-code', subject });
+        const code = hub.codes.get(subject)!.code;
         assert.deepEqual(scene.sent, [
-          { to: 'wo-new', content: '已绑定控制台账户 张三。' },
+          { to: 'wo-new', content: codeNotice(code, 10) },
         ]);
-        assert.equal(scene.row('c-1').state, 'accepted');
+        // What he wrote is not kept or sent anywhere: the batch ends refused
+        assert.equal(scene.row('c-1').state, 'failed');
         assert.equal(scene.body('c-1'), '');
+        // The adapter kept the id he writes from for this subject: with an application the two are not the same
+        assert.deepEqual(scene.peers(), [{ subject, sender: 'wo-new' }]);
 
-        // From now on he is bound: what he says goes in as it is, six digits too, and is never sent as a code again
-        hub.ops.length = 0;
-        scene.emit('wo-new', 'c-2', 'hello');
+        // A minute later he writes the code itself: nothing of what he writes is special. The Hub is asked again and he is not told again
+        scene.advance(60_000);
+        scene.emit('wo-new', 'c-2', code);
         await scene.flush();
-        scene.emit('wo-new', 'c-3', '111111');
+        assert.deepEqual(
+          hub.ops.slice(2).map((op) => op.action),
+          ['inbound', 'bind-code'],
+        );
+        assert.equal(scene.sent.length, 1);
+        assert.equal(scene.row('c-2').state, 'failed');
+        // Five minutes after he was told he is told again, with the minutes the code has left, rounded up: three and a half is four
+        scene.advance(330_000);
+        scene.emit('wo-new', 'c-3', 'hello again');
+        await scene.flush();
+        assert.deepEqual(scene.sent.at(-1), {
+          to: 'wo-new',
+          content: codeNotice(code, 4),
+        });
+        assert.equal(scene.sent.length, 2);
+        // When the code has run out the Hub gives another, and he is told that one
+        scene.advance(400_000);
+        scene.emit('wo-new', 'c-4', 'hello once more');
+        await scene.flush();
+        const next = hub.codes.get(subject)!.code;
+        assert.notEqual(next, code);
+        assert.deepEqual(scene.sent.at(-1), {
+          to: 'wo-new',
+          content: codeNotice(next, 10),
+        });
+
+        // He enters the code in the console: the Hub binds the account and asks the adapter to tell him, which finds him by what it kept
+        hub.bound.add(subject);
+        assert.equal(await scene.adapter.notify(subject, '张三'), true);
+        assert.deepEqual(scene.sent.at(-1), {
+          to: 'wo-new',
+          content: '已绑定控制台账户 张三。',
+        });
+        // From now on what he says goes in as it is, six digits too, and the Hub is not asked for a code
+        hub.ops.length = 0;
+        scene.emit('wo-new', 'c-5', 'hello');
+        await scene.flush();
+        scene.emit('wo-new', 'c-6', '111111');
         await scene.flush();
         assert.deepEqual(hub.ops, [
-          { action: 'inbound', subject, platformId: 'c-2', text: 'hello' },
-          { action: 'inbound', subject, platformId: 'c-3', text: '111111' },
+          { action: 'inbound', subject, platformId: 'c-5', text: 'hello' },
+          { action: 'inbound', subject, platformId: 'c-6', text: '111111' },
         ]);
-        assert.equal(scene.sent.length, 1);
-        assert.equal(scene.row('c-3').state, 'accepted');
+        assert.equal(scene.row('c-6').state, 'accepted');
+        // The adapter never sent the Hub a code to bind with, and asked the enterprise nothing but what an application is for
+        assert.equal(
+          hub.ops.some((op) => op.action === 'bind'),
+          false,
+        );
+        if (!app) assert.deepEqual(hub.enterprise, []);
         // No code and no word of his is in what the adapter logs
-        assert.equal(JSON.stringify(scene.logged).includes('482913'), false);
-        assert.equal(JSON.stringify(scene.logged).includes('111111'), false);
+        for (const secret of [code, next, 'hello', '111111'])
+          assert.equal(
+            JSON.stringify(scene.logged).includes(secret),
+            false,
+            secret,
+          );
       } finally {
         await scene.close();
       }
@@ -5652,83 +5800,90 @@ for (const app of [false, true]) {
   );
 }
 
-test('a code the Hub takes as wrong or in conflict fails the batch and is answered with a notice of its own, each time', async () => {
+test('messages written together are one batch: the Hub is asked for a code once and he is told once', async () => {
   const scene = await bindScene();
   try {
-    const { hub } = scene;
-    const cases: Array<[answer: () => Response, notice: string]> = [
-      [() => Response.json({}, { status: 403 }), WRONG_CODE_NOTICE],
-      [
-        () =>
-          Response.json(
-            { code: 'BOT_CLIENT_FORBIDDEN', message: 'refused' },
-            { status: 403 },
-          ),
-        WRONG_CODE_NOTICE,
-      ],
-      [() => new Response('not json', { status: 403 }), WRONG_CODE_NOTICE],
-      [() => Response.json({}, { status: 409 }), CONFLICT_NOTICE],
-    ];
-    for (const [i, [answer, notice]] of cases.entries()) {
-      const code = String(100000 + i * 11111);
-      hub.bind = answer;
-      scene.emit('wo-' + i, 'w-' + i, code);
-      await scene.flush();
-      assert.deepEqual(scene.sent.at(-1), { to: 'wo-' + i, content: notice });
-      assert.equal(notice.includes('Hub'), false);
-      assert.equal(scene.row('w-' + i).state, 'failed');
-      assert.equal(scene.body('w-' + i), '');
-      assert.deepEqual(hub.ops.at(-1), {
-        action: 'bind',
-        subject: 'wo-' + i,
-        code,
-      });
-    }
-    assert.equal(scene.sent.length, cases.length);
-
-    // The same account typing a wrong code again, at once, is told again; so is a conflict
-    hub.bind = () => Response.json({}, { status: 403 });
-    for (const code of ['111111', '222222', '333333']) {
-      scene.advance(1000);
-      scene.emit('wo-again', 'again-' + code, code);
-      await scene.flush();
-    }
-    assert.deepEqual(
-      scene.sent
-        .filter((one) => one.to === 'wo-again')
-        .map((one) => one.content),
-      [WRONG_CODE_NOTICE, WRONG_CODE_NOTICE, WRONG_CODE_NOTICE],
-    );
-    hub.bind = () => Response.json({}, { status: 409 });
-    scene.emit('wo-again', 'again-conflict', '444444');
+    scene.emit('wo-two', 't-1', 'one');
+    scene.emit('wo-two', 't-2', 'two');
     await scene.flush();
-    assert.equal(scene.sent.at(-1)?.content, CONFLICT_NOTICE);
-
-    // The code is in no log
-    assert.equal(JSON.stringify(scene.logged).includes('222222'), false);
-    assert.equal(JSON.stringify(scene.logged).includes('444444'), false);
+    assert.deepEqual(
+      scene.hub.ops.map((op) => op.action),
+      ['inbound', 'bind-code'],
+    );
+    assert.equal(scene.hub.ops[0]!.text, 'one\ntwo');
+    assert.deepEqual(scene.sent, [
+      {
+        to: 'wo-two',
+        content: codeNotice(scene.hub.codes.get('wo-two')!.code, 10),
+      },
+    ]);
   } finally {
     await scene.close();
   }
 });
 
-test('any other answer to a binding code is the unbound notice, sent once in five minutes for each account as it ever was', async () => {
+test('a batch with a file is answered with a code as well: the file was kept, and the Hub refuses the batch as unbound', async () => {
   const scene = await bindScene();
   try {
     const { hub } = scene;
+    const { aeskey, encrypted } = encryptWeComBytes(
+      Buffer.from('a note'),
+      0x31,
+    );
+    hub.media = encrypted;
+    // The Hub could not be asked about the file (its authorize is down): the file was kept and goes with the words
+    hub.authorizeStatus = 503;
+    scene.emitFile('wo-file', 'f-1', aeskey);
+    scene.emit('wo-file', 'f-2', 'compile this');
+    await untilPartSettled(scene.adapter, 'f-1');
+    scene.advance(3001);
+    await scene.flush();
+    const withFile = hub.ops.filter(
+      (op) => op.action === 'inbound' && op.subject === 'wo-file',
+    );
+    assert.equal(withFile.length, 1);
+    assert.equal((withFile[0]!.files as unknown[]).length, 1);
+    assert.equal(hub.ops.filter((op) => op.action === 'bind-code').length, 1);
+    assert.deepEqual(scene.sent, [
+      {
+        to: 'wo-file',
+        content: codeNotice(hub.codes.get('wo-file')!.code, 10),
+      },
+    ]);
+    assert.equal(scene.row('f-1').state, 'failed');
+  } finally {
+    await scene.close();
+  }
+});
+
+test('a Hub that gives no usable code leaves the member the unbound notice, sent once in five minutes for each account as it ever was', async () => {
+  const scene = await bindScene();
+  try {
+    const { hub } = scene;
+    const expires = new Date(1_000_000 + 600_000).toISOString();
     const answers: Array<() => Response> = [
+      // An older Hub does not know the operation, and any other refusal is as good
       () => Response.json({}, { status: 400 }),
+      () => Response.json({}, { status: 403 }),
       () => Response.json({}, { status: 404 }),
+      () => Response.json({}, { status: 409 }),
       () => Response.json({}, { status: 422 }),
+      // An answer that is not a code and the moment it stops being good
       () => Response.json({}),
-      () => Response.json({ bound: false, member: '张三' }),
-      () => Response.json({ bound: true }),
-      () => Response.json({ bound: true, member: 7 }),
+      () => Response.json({ code: '123456' }),
+      () => Response.json({ expires_at: expires }),
+      () => Response.json({ code: 123456, expires_at: expires }),
+      () => Response.json({ code: '', expires_at: expires }),
+      () => Response.json({ code: '12 34', expires_at: expires }),
+      () => Response.json({ code: '123456', expires_at: 'tomorrow' }),
+      () => Response.json({ code: '123456', expires_at: null }),
+      () => Response.json([]),
+      () => Response.json(null),
       () => new Response('not json', { status: 200 }),
     ];
     for (const [i, answer] of answers.entries()) {
-      hub.bind = answer;
-      scene.emit('wo-' + i, 'o-' + i, '555555');
+      hub.bindCode = answer;
+      scene.emit('wo-' + i, 'o-' + i, 'hello');
       await scene.flush();
       assert.deepEqual(scene.sent.at(-1), {
         to: 'wo-' + i,
@@ -5738,39 +5893,55 @@ test('any other answer to a binding code is the unbound notice, sent once in fiv
       assert.equal(scene.body('o-' + i), '');
     }
     assert.equal(scene.sent.length, answers.length);
+    // With no code there is nobody the Hub could ask the adapter to tell
+    assert.deepEqual(scene.peers(), []);
 
-    // The notice is the one every unbound message gets, with the same limit: a code answered so, after a word, is not told again
-    hub.bind = () => Response.json({}, { status: 400 });
+    // The notice is the one every unbound message gets, with the same limit: a message after a word is not told again
+    hub.bindCode = () => Response.json({}, { status: 400 });
     scene.emit('wo-limit', 'l-1', 'hello');
     await scene.flush();
     scene.advance(60_000);
-    scene.emit('wo-limit', 'l-2', '666666');
+    scene.emit('wo-limit', 'l-2', 'hello again');
     await scene.flush();
     assert.equal(scene.sent.filter((one) => one.to === 'wo-limit').length, 1);
     assert.equal(scene.row('l-2').state, 'failed');
     scene.advance(5 * 60_000);
-    scene.emit('wo-limit', 'l-3', '777777');
+    scene.emit('wo-limit', 'l-3', 'hello once more');
     await scene.flush();
     assert.equal(scene.sent.filter((one) => one.to === 'wo-limit').length, 2);
+
+    // The notice that carries a code has a limit of its own: the notice told before without one does not hold it back, and it does not release that one
+    scene.advance(1000);
+    hub.bindCode = hub.issue;
+    scene.emit('wo-limit', 'l-4', 'and now');
+    await scene.flush();
+    assert.equal(
+      scene.sent.at(-1)?.content,
+      codeNotice(hub.codes.get('wo-limit')!.code, 10),
+    );
+    hub.bindCode = () => Response.json({}, { status: 400 });
+    scene.advance(1000);
+    scene.emit('wo-limit', 'l-5', 'and then');
+    await scene.flush();
+    assert.equal(scene.sent.filter((one) => one.to === 'wo-limit').length, 3);
   } finally {
     await scene.close();
   }
 });
 
-test('an answer to a binding code that cannot be had makes the whole batch be tried again, and nothing is told meanwhile', async () => {
+test('a code that cannot be had makes the whole batch be tried again, and nothing is told meanwhile', async () => {
   const scene = await bindScene();
   try {
     const { hub } = scene;
     const failures: Array<number | 'network'> = [503, 429, 408, 401, 'network'];
     let tries = 0;
-    hub.bind = (op) => {
+    hub.bindCode = (op) => {
       const failure = failures[tries++];
       if (failure === 'network') throw new TypeError('fetch failed');
       if (failure !== undefined) return Response.json({}, { status: failure });
-      hub.bound.add(String(op.subject));
-      return Response.json({ bound: true, member: '李四' });
+      return hub.issue(op);
     };
-    scene.emit('wo-retry', 'r-1', '135790');
+    scene.emit('wo-retry', 'r-1', 'hello');
     for (let i = 1; i <= failures.length; i++) {
       await scene.flush();
       const row = scene.row('r-1');
@@ -5781,92 +5952,32 @@ test('an answer to a binding code that cannot be had makes the whole batch be tr
       scene.advance(120_000);
     }
     await scene.flush();
-    assert.equal(scene.row('r-1').state, 'accepted');
+    assert.equal(scene.row('r-1').state, 'failed');
     assert.deepEqual(scene.sent, [
-      { to: 'wo-retry', content: '已绑定控制台账户 李四。' },
+      {
+        to: 'wo-retry',
+        content: codeNotice(hub.codes.get('wo-retry')!.code, 10),
+      },
     ]);
-    // Each try asked the Hub again whether it knows him, and then sent the code
+    // Each try asked the Hub again whether it knows him, and then for a code
     assert.deepEqual(
       hub.ops.map((op) => op.action),
       Array.from({ length: failures.length + 1 }, () => [
         'inbound',
-        'bind',
+        'bind-code',
       ]).flat(),
     );
-    assert.equal(JSON.stringify(scene.logged).includes('135790'), false);
+    assert.equal(
+      JSON.stringify(scene.logged).includes(hub.codes.get('wo-retry')!.code),
+      false,
+    );
+    assert.equal(JSON.stringify(scene.logged).includes('hello'), false);
   } finally {
     await scene.close();
   }
 });
 
-test('only a message of six digits and nothing else is sent as a code', async () => {
-  const scene = await bindScene();
-  try {
-    const { hub } = scene;
-    const texts = [
-      'hello',
-      '12345',
-      '1234567',
-      '12345a',
-      'a123456',
-      '１２３４５６',
-      '123 456',
-      '123456 hello',
-      '绑定码 123456',
-      '+123456',
-      '123456.',
-    ];
-    for (const [i, text] of texts.entries())
-      scene.emit('wo-' + i, 'n-' + i, text);
-    await scene.flush();
-    assert.deepEqual(
-      hub.ops.filter((op) => op.action === 'bind'),
-      [],
-    );
-    assert.deepEqual(
-      scene.sent.map((one) => one.content),
-      texts.map(() => UNBOUND_NOTICE),
-    );
-
-    // Two messages of one batch are one text: the digits of each are not the code
-    scene.emit('wo-two', 't-1', '123456');
-    scene.emit('wo-two', 't-2', '654321');
-    await scene.flush();
-    assert.deepEqual(
-      hub.ops.filter((op) => op.action === 'bind'),
-      [],
-    );
-    assert.equal(hub.ops.at(-1)?.text, '123456\n654321');
-
-    // Six digits with a file in the batch: the Hub could not be asked about the file (its authorize is down), the file was kept
-    // and goes with the digits
-    const plain = Buffer.from('a note');
-    const { aeskey, encrypted } = encryptWeComBytes(plain, 0x31);
-    hub.media = encrypted;
-    hub.authorizeStatus = 503;
-    scene.emitFile('wo-file', 'f-1', aeskey);
-    scene.emit('wo-file', 'f-2', '246810');
-    await untilPartSettled(scene.adapter, 'f-1');
-    scene.advance(3001);
-    await scene.flush();
-    const withFile = hub.ops.filter(
-      (op) => op.action === 'inbound' && op.subject === 'wo-file',
-    );
-    assert.equal(withFile.length, 1);
-    assert.equal((withFile[0]!.files as unknown[]).length, 1);
-    assert.equal(withFile[0]!.text, '246810');
-    assert.deepEqual(
-      hub.ops.filter((op) => op.action === 'bind'),
-      [],
-    );
-    assert.equal(scene.sent.at(-1)?.to, 'wo-file');
-    assert.equal(scene.sent.at(-1)?.content, UNBOUND_NOTICE);
-  } finally {
-    await scene.close();
-  }
-});
-
-test('a code is sent only after the Hub said CHANNEL_IDENTITY_UNBOUND in the code of its answer, whatever the words', async () => {
+test('a code is asked for only after the Hub said CHANNEL_IDENTITY_UNBOUND in the code of its answer, whatever the words', async () => {
   const scene = await bindScene();
   try {
     const { hub } = scene;
@@ -5894,12 +6005,402 @@ test('a code is sent only after the Hub said CHANNEL_IDENTITY_UNBOUND in the cod
       scene.emit('wo-' + i, 'x-' + i, '987654');
       await scene.flush();
       assert.match(scene.sent.at(-1)?.content ?? '', notice);
+      assert.equal(
+        (scene.sent.at(-1)?.content ?? '').includes('绑定码'),
+        false,
+      );
     }
     assert.equal(scene.sent.length, refusals.length);
     assert.deepEqual(
-      hub.ops.filter((op) => op.action === 'bind'),
+      hub.ops.filter((op) => op.action === 'bind-code'),
       [],
     );
+    assert.deepEqual(scene.peers(), []);
+  } finally {
+    await scene.close();
+  }
+});
+
+// ---- where the long connection is, and the Hub's word to a member -----------------------------------------------------------------
+
+function callSocket(dir: string, payload: unknown) {
+  return new Promise<{ status: number; body: unknown }>((ok, fail) => {
+    const bytes = Buffer.from(JSON.stringify(payload));
+    const req = unixRequest(
+      {
+        socketPath: join(dir, 'channel.sock'),
+        path: '/chat',
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'content-length': bytes.length,
+        },
+      },
+      (res) => {
+        const chunks: Buffer[] = [];
+        res.on('data', (chunk: Buffer) => chunks.push(chunk));
+        res.on('end', () => {
+          try {
+            ok({
+              status: res.statusCode ?? 500,
+              body: JSON.parse(Buffer.concat(chunks).toString('utf8')),
+            });
+          } catch (error) {
+            fail(error);
+          }
+        });
+      },
+    );
+    req.on('error', fail);
+    req.end(bytes);
+  });
+}
+
+test("the channel keeps where its long connection is from what the SDK's client says, and tells it with the reason and the time it came to it", async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'wecom-status-'));
+  let time = Date.UTC(2031, 0, 5, 8, 0, 0);
+  const at = () => new Date(time).toISOString();
+  const clients: EventEmitter[] = [];
+  const adapter = new ChannelSession(
+    dir,
+    () => {
+      const client = Object.assign(new EventEmitter(), {
+        connect() {},
+        disconnect() {},
+      });
+      clients.push(client);
+      return client as unknown as WSClient;
+    },
+    async () => Response.json({ delivery: null }),
+    () => time,
+  );
+  // Another secret is another configuration, and so another connection
+  const connection = (n: number) => {
+    adapter.configure({ ...channel, secret: 'secret-' + n });
+    return clients.at(-1)!;
+  };
+  try {
+    assert.deepEqual(adapter.status(), { state: 'not_configured' });
+
+    // The client is made and has said nothing; the socket opens, and the platform has not taken the bot yet
+    const one = connection(1);
+    const began = at();
+    assert.deepEqual(adapter.status(), { state: 'connecting', since: began });
+    time += 1000;
+    one.emit('connected');
+    assert.deepEqual(adapter.status(), { state: 'connecting', since: began });
+    time += 1000;
+    one.emit('authenticated');
+    const upAt = at();
+    assert.deepEqual(adapter.status(), { state: 'connected', since: upAt });
+    // The same word again changes nothing, the time included
+    time += 1000;
+    one.emit('authenticated');
+    assert.deepEqual(adapter.status(), { state: 'connected', since: upAt });
+    // The connection is lost and the SDK tries again, once and again
+    time += 1000;
+    one.emit('disconnected', 'code: 1006');
+    assert.deepEqual(adapter.status(), {
+      state: 'disconnected',
+      reason: 'code: 1006',
+      since: at(),
+    });
+    time += 1000;
+    one.emit('reconnecting', 1);
+    const retryAt = at();
+    assert.deepEqual(adapter.status(), {
+      state: 'reconnecting',
+      reason: 'attempt 1',
+      since: retryAt,
+    });
+    time += 1000;
+    one.emit('reconnecting', 2);
+    assert.deepEqual(adapter.status(), {
+      state: 'reconnecting',
+      reason: 'attempt 2',
+      since: retryAt,
+    });
+    time += 1000;
+    one.emit('connected');
+    one.emit('authenticated');
+    assert.deepEqual(adapter.status(), { state: 'connected', since: at() });
+    // A disconnect that says nothing is a disconnect with no reason
+    time += 1000;
+    one.emit('disconnected');
+    assert.deepEqual(adapter.status(), { state: 'disconnected', since: at() });
+
+    // The platform does not take the bot id or the secret: the SDK says it by an error, then the end of the connection, then (when it
+    // will not try again) another error. What the first said stays, with the code the platform gave
+    const two = connection(2);
+    two.emit('connected');
+    time += 1000;
+    two.emit(
+      'error',
+      new Error('Authentication failed: invalid secret (code: 40013)'),
+    );
+    const refused = {
+      state: 'refused',
+      reason: 'Authentication failed: invalid secret (code: 40013)',
+      errcode: 40013,
+      since: at(),
+    };
+    assert.deepEqual(adapter.status(), refused);
+    time += 1000;
+    two.emit('disconnected', 'code: 1006');
+    two.emit('error', new WSAuthFailureError(0));
+    assert.deepEqual(adapter.status(), refused);
+    // The end of the retries alone is a refusal too, with no code to give
+    const three = connection(3);
+    three.emit('error', new WSAuthFailureError(0));
+    assert.deepEqual(adapter.status(), {
+      state: 'refused',
+      reason: 'Max auth failure attempts exceeded (0)',
+      since: at(),
+    });
+    // No secret of the channel is in what it says
+    const four = connection(4);
+    four.emit(
+      'error',
+      new Error(
+        'Authentication failed: bad secret-4 and ' +
+          channel.token +
+          ' (code: 40013)',
+      ),
+    );
+    assert.equal(
+      adapter.status().reason,
+      'Authentication failed: bad [REDACTED] and [REDACTED] (code: 40013)',
+    );
+
+    // A newer connection of the same bot takes this one over: the SDK says it by an event and then the end of the connection, and does
+    // not try again
+    const five = connection(5);
+    five.emit('authenticated');
+    time += 1000;
+    five.emit('event.disconnected_event', {});
+    const kicked = {
+      state: 'kicked',
+      reason: 'new connection established',
+      since: at(),
+    };
+    assert.deepEqual(adapter.status(), kicked);
+    time += 1000;
+    five.emit(
+      'disconnected',
+      'New connection established, server disconnected this connection',
+    );
+    assert.deepEqual(adapter.status(), kicked);
+    // An SDK that says only the end of the connection says the same in it
+    const six = connection(6);
+    six.emit('authenticated');
+    time += 1000;
+    six.emit(
+      'disconnected',
+      'New connection established, server disconnected this connection',
+    );
+    assert.deepEqual(adapter.status(), {
+      state: 'kicked',
+      reason: 'New connection established, server disconnected this connection',
+      since: at(),
+    });
+
+    // The SDK gives up trying again
+    const seven = connection(7);
+    seven.emit('authenticated');
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      time += 1000;
+      seven.emit('disconnected', 'code: 1006');
+      seven.emit('reconnecting', attempt);
+    }
+    time += 1000;
+    seven.emit('disconnected', 'code: 1006');
+    seven.emit('error', new WSReconnectExhaustedError(10));
+    const failed = {
+      state: 'failed',
+      reason: 'Max reconnect attempts exceeded (10)',
+      since: at(),
+    };
+    assert.deepEqual(adapter.status(), failed);
+    time += 1000;
+    seven.emit('disconnected', 'code: 1006');
+    assert.deepEqual(adapter.status(), failed);
+
+    // Any other error says nothing of where the connection is, and neither does what a connection that was replaced says
+    const eight = connection(8);
+    eight.emit('authenticated');
+    const stable = adapter.status();
+    time += 1000;
+    eight.emit('error', new Error('getaddrinfo ENOTFOUND example.invalid'));
+    eight.emit('error', 'not an error');
+    eight.emit('error', undefined);
+    assert.deepEqual(adapter.status(), stable);
+    one.emit('disconnected', 'code: 1006');
+    one.emit('error', new WSAuthFailureError(0));
+    assert.deepEqual(adapter.status(), stable);
+
+    adapter.disconnect();
+    assert.deepEqual(adapter.status(), { state: 'not_configured' });
+  } finally {
+    await adapter.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('the Hub asks the channel over its socket where the connection is, and has it tell a member that his account is bound', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'wecom-frames-'));
+  let time = Date.UTC(2031, 0, 5, 8, 0, 0);
+  const at = () => new Date(time).toISOString();
+  const emitter = new EventEmitter();
+  const sent: Array<{ to: string; content: string }> = [];
+  let sending: 'ok' | 'throw' | 'errcode' = 'ok';
+  const sdk = Object.assign(emitter, {
+    connect() {},
+    disconnect() {},
+    async sendMessage(to: string, body: { markdown?: { content?: string } }) {
+      if (sending === 'throw') throw new Error('send failed ' + channel.token);
+      if (sending === 'errcode')
+        return {
+          headers: { req_id: 'r-bad' },
+          errcode: 45009,
+          errmsg: 'freq limit',
+        };
+      sent.push({ to, content: body.markdown?.content ?? '' });
+      return { headers: { req_id: 'r-' + sent.length }, errcode: 0 };
+    },
+  });
+  const warned: unknown[][] = [];
+  const savedWarn = console.warn;
+  console.warn = (...args: unknown[]) => warned.push(args);
+  const close = await serveChannel(dir, {
+    create: () => sdk as unknown as WSClient,
+    fetcher: async () => Response.json({ delivery: null }),
+    now: () => time,
+  });
+  const status = () => callSocket(dir, { action: 'status' });
+  const notify = (extra: Record<string, unknown> = {}) =>
+    callSocket(dir, {
+      action: 'notify',
+      subject: 'wo-a',
+      code: 'bound',
+      member: '张三',
+      ...extra,
+    });
+  try {
+    // Nothing is configured: nothing is connected, and nobody can be told
+    assert.deepEqual(await status(), {
+      status: 200,
+      body: { state: 'not_configured' },
+    });
+    assert.deepEqual(await notify(), { status: 200, body: { sent: false } });
+
+    // Configured, and the platform has not taken the bot yet: where it is, and nobody is told
+    assert.equal(
+      (await callSocket(dir, { action: 'configure', channel })).status,
+      200,
+    );
+    assert.deepEqual(await status(), {
+      status: 200,
+      body: { state: 'connecting', since: at() },
+    });
+    assert.deepEqual(await notify(), { status: 200, body: { sent: false } });
+    assert.deepEqual(sent, []);
+    assert.equal(
+      (warned.at(-1)![1] as { error: string }).error,
+      'channel not ready',
+    );
+
+    // Connected: told, to the id the Hub named, and every time it asks
+    time += 1000;
+    emitter.emit('authenticated');
+    assert.deepEqual(await status(), {
+      status: 200,
+      body: { state: 'connected', since: at() },
+    });
+    assert.deepEqual(await notify(), { status: 200, body: { sent: true } });
+    assert.deepEqual(await notify(), { status: 200, body: { sent: true } });
+    assert.deepEqual(sent, [
+      { to: 'wo-a', content: '已绑定控制台账户 张三。' },
+      { to: 'wo-a', content: '已绑定控制台账户 张三。' },
+    ]);
+    // A code the channel cannot say, and what is not there or is not a name, is refused and says nothing
+    for (const wrong of [
+      { code: 'unbound' },
+      { code: undefined },
+      { code: 'bound ' },
+      { subject: '' },
+      { subject: 7 },
+      { subject: undefined },
+      { member: '' },
+      { member: '  ' },
+      { member: 7 },
+      { member: undefined },
+    ])
+      assert.deepEqual(
+        await notify(wrong),
+        { status: 400, body: {} },
+        JSON.stringify(wrong),
+      );
+    assert.equal(sent.length, 2);
+
+    // A send that fails is not sent, and what is logged of it has no secret
+    warned.length = 0;
+    sending = 'throw';
+    assert.deepEqual(await notify(), { status: 200, body: { sent: false } });
+    sending = 'errcode';
+    assert.deepEqual(await notify(), { status: 200, body: { sent: false } });
+    sending = 'ok';
+    assert.equal(warned.length, 2);
+    assert.equal(JSON.stringify(warned).includes(channel.token), false);
+    assert.equal((warned[1]![1] as { errcode: number }).errcode, 45009);
+
+    // A connection that has ended is not one to tell on
+    time += 1000;
+    emitter.emit('disconnected', 'code: 1006');
+    assert.deepEqual(await status(), {
+      status: 200,
+      body: { state: 'disconnected', reason: 'code: 1006', since: at() },
+    });
+    assert.deepEqual(await notify(), { status: 200, body: { sent: false } });
+    assert.equal(sent.length, 2);
+
+    // After a disconnect nothing is configured again
+    assert.equal((await callSocket(dir, { action: 'disconnect' })).status, 200);
+    assert.deepEqual(await status(), {
+      status: 200,
+      body: { state: 'not_configured' },
+    });
+  } finally {
+    console.warn = savedWarn;
+    await close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('how far a request is reaches the member in plain Chinese, the tools of the host named by what they do', async () => {
+  const scene = await bindScene();
+  try {
+    const text =
+      'reply in progress at step "start_run (Hub)"; completed: get_nodes (Hub), get_nodes (Hub), grep; failed: bash';
+    const intent = makeDeliveryIntent(text);
+    scene.hub.deliveries.push({
+      subject: 'wo-member',
+      receipt: '77777777-7777-4777-8777-777777777777',
+      role: 'notice',
+      code: 'reply_progress',
+      text,
+      sha256: intent.sha256,
+      size: intent.size,
+      file: null,
+      intent,
+    });
+    await scene.flush();
+    assert.deepEqual(scene.sent, [
+      {
+        to: 'wo-member',
+        content:
+          '仍在处理（正在启动工作流；已完成：查阅手册 2 次、查找资料；未成功：执行命令）。',
+      },
+    ]);
   } finally {
     await scene.close();
   }
