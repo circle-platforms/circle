@@ -901,9 +901,9 @@ export interface FakeHubChannel {
   /** The member scans the code on the Hub's web page: this account of the messaging service is his from now on. */
   bind(subject: string, member: string): void;
   /**
-   * The member enters in the console the code the adapter told him (the Hub issued it to his account when the adapter asked for one, at his
-   * first message): the account is his from now on, and the Hub asks the adapter to tell him so, over its socket. False when the Hub holds
-   * no such code or it has run out, with nothing bound and nobody told; else whether the adapter said that it told him.
+   * The member enters in the console the code the adapter told them (the Hub issued it to their account when the adapter asked for one, at their
+   * first message): the account is theirs from now on, and the Hub asks the adapter to tell them so, over its socket. False when the Hub holds
+   * no such code or it has run out, with nothing bound and nobody told; else whether the adapter said that it told them.
    */
   enterCode(member: string, code: string): Promise<boolean>;
   /** The administrator unbinds the account. */

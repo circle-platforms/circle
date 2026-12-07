@@ -5346,7 +5346,7 @@ test("S19: the notice that the tools of the Hub's components are not in this req
   );
 });
 
-// ---- no self-built application, and a member binding his account by a code of the console ----------------------------------------
+// ---- no self-built application, and a member binding their account by a code the bot gives ----------------------------------------
 
 const UNBOUND_BODY = {
   code: 'CHANNEL_IDENTITY_UNBOUND',
@@ -5609,7 +5609,7 @@ test("without a self-built application the sender goes to the Hub as it came, th
     );
     assert.notEqual(raw.row('m-1').scope, withApp.row('m-1').scope);
 
-    // What the Hub has for him goes to the id the platform gave, with no peer to look up
+    // What the Hub has for the member goes to the id the platform gave, with no peer to look up
     raw.hub.deliveries.push(userDelivery('wo-sender', 'from Mac'));
     await raw.flush();
     assert.deepEqual(
@@ -5707,7 +5707,7 @@ test('a configure frame may leave the identity out; one that is there and is not
 
 for (const app of [false, true]) {
   test(
-    'a message from an account the Hub does not know is answered with the bind code the Hub issues for it, told once in five minutes, and the Hub can tell the member when he has entered it' +
+    'a message from an account the Hub does not know is answered with the bind code the Hub issues for it, told once in five minutes, and the Hub can tell the member when they have entered it' +
       (app ? ' (with an application)' : ''),
     async () => {
       const scene = await bindScene({ app });
@@ -5726,13 +5726,13 @@ for (const app of [false, true]) {
         assert.deepEqual(scene.sent, [
           { to: 'wo-new', content: codeNotice(code, 10) },
         ]);
-        // What he wrote is not kept or sent anywhere: the batch ends refused
+        // What they wrote is not kept or sent anywhere: the batch ends refused
         assert.equal(scene.row('c-1').state, 'failed');
         assert.equal(scene.body('c-1'), '');
-        // The adapter kept the id he writes from for this subject: with an application the two are not the same
+        // The adapter kept the id they write from for this subject: with an application the two are not the same
         assert.deepEqual(scene.peers(), [{ subject, sender: 'wo-new' }]);
 
-        // A minute later he writes the code itself: nothing of what he writes is special. The Hub is asked again and he is not told again
+        // A minute later they write the code itself: nothing of what they write is special. The Hub is asked again and they are not told again
         scene.advance(60_000);
         scene.emit('wo-new', 'c-2', code);
         await scene.flush();
@@ -5742,7 +5742,7 @@ for (const app of [false, true]) {
         );
         assert.equal(scene.sent.length, 1);
         assert.equal(scene.row('c-2').state, 'failed');
-        // Five minutes after he was told he is told again, with the minutes the code has left, rounded up: three and a half is four
+        // Five minutes after they were told they are told again, with the minutes the code has left, rounded up: three and a half is four
         scene.advance(330_000);
         scene.emit('wo-new', 'c-3', 'hello again');
         await scene.flush();
@@ -5751,7 +5751,7 @@ for (const app of [false, true]) {
           content: codeNotice(code, 4),
         });
         assert.equal(scene.sent.length, 2);
-        // When the code has run out the Hub gives another, and he is told that one
+        // When the code has run out the Hub gives another, and they are told that one
         scene.advance(400_000);
         scene.emit('wo-new', 'c-4', 'hello once more');
         await scene.flush();
@@ -5762,14 +5762,14 @@ for (const app of [false, true]) {
           content: codeNotice(next, 10),
         });
 
-        // He enters the code in the console: the Hub binds the account and asks the adapter to tell him, which finds him by what it kept
+        // They enter the code in the console: the Hub binds the account and asks the adapter to tell them, which finds them by what it kept
         hub.bound.add(subject);
         assert.equal(await scene.adapter.notify(subject, '张三'), true);
         assert.deepEqual(scene.sent.at(-1), {
           to: 'wo-new',
           content: '已绑定控制台账户 张三。',
         });
-        // From now on what he says goes in as it is, six digits too, and the Hub is not asked for a code
+        // From now on what they say goes in as it is, six digits too, and the Hub is not asked for a code
         hub.ops.length = 0;
         scene.emit('wo-new', 'c-5', 'hello');
         await scene.flush();
@@ -5786,7 +5786,7 @@ for (const app of [false, true]) {
           false,
         );
         if (!app) assert.deepEqual(hub.enterprise, []);
-        // No code and no word of his is in what the adapter logs
+        // No code and no word of theirs is in what the adapter logs
         for (const secret of [code, next, 'hello', '111111'])
           assert.equal(
             JSON.stringify(scene.logged).includes(secret),
@@ -5800,7 +5800,7 @@ for (const app of [false, true]) {
   );
 }
 
-test('messages written together are one batch: the Hub is asked for a code once and he is told once', async () => {
+test('messages written together are one batch: the Hub is asked for a code once and the sender is told once', async () => {
   const scene = await bindScene();
   try {
     scene.emit('wo-two', 't-1', 'one');
@@ -5959,7 +5959,7 @@ test('a code that cannot be had makes the whole batch be tried again, and nothin
         content: codeNotice(hub.codes.get('wo-retry')!.code, 10),
       },
     ]);
-    // Each try asked the Hub again whether it knows him, and then for a code
+    // Each try asked the Hub again whether it knows the sender, and then for a code
     assert.deepEqual(
       hub.ops.map((op) => op.action),
       Array.from({ length: failures.length + 1 }, () => [
@@ -6246,7 +6246,7 @@ test("the channel keeps where its long connection is from what the SDK's client 
   }
 });
 
-test('the Hub asks the channel over its socket where the connection is, and has it tell a member that his account is bound', async () => {
+test('the Hub asks the channel over its socket where the connection is, and has it tell a member that their account is bound', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'wecom-frames-'));
   let time = Date.UTC(2031, 0, 5, 8, 0, 0);
   const at = () => new Date(time).toISOString();

@@ -502,10 +502,10 @@ export async function startWecom(
   return { service, channel };
 }
 
-/** Words that tell a person how to bind his account: the code the Hub issued for it, which he enters in the console. */
+/** Words that tell a person how to bind their account: the code the Hub issued for it, which they enter in the console. */
 export const TELLS_THE_CODE = /绑定码 [0-9]{6}（[0-9]+ 分钟内有效）/;
 
-/** The code a person was told to enter in the console, as he reads it in what the bot sent him; undefined where there is none. */
+/** The code a person was told to enter in the console, as they read it in what the bot sent them; undefined where there is none. */
 export function codeToldIn(message: WecomSeen): string | undefined {
   return /绑定码 ([0-9]{6})（/.exec(message.text)?.[1];
 }

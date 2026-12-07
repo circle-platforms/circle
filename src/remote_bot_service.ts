@@ -157,8 +157,8 @@ export function renewalToken(delegation: unknown): string {
 
 /**
  * The model services the host has presets for, as the Hub's console lists them for its model form: which protocol each speaks, the
- * address it is reached at, and whether the person has to give the address (a service of his own, or one whose address belongs to
- * his account). A service that signs in (a ChatGPT plan) has no key to enter, and is not offered.
+ * address it is reached at, and whether the person has to give the address (a service of their own, or one whose address belongs to
+ * their account). A service that signs in (a ChatGPT plan) has no key to enter, and is not offered.
  */
 export function providerList(): Array<{
   id: string;

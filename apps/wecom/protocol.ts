@@ -97,7 +97,7 @@ export interface ChannelStatus {
   since?: string;
 }
 
-/** What the Hub tells the adapter to say to a person: a `notify` frame; today only that his account is bound to a member. */
+/** What the Hub tells the adapter to say to a person: a `notify` frame; today only that their account is bound to a member. */
 export interface NotifyFrame {
   action: 'notify';
   subject: string;

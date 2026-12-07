@@ -686,7 +686,7 @@ test(
       { provider: 'no-such-service', key: 'synthetic-key', base_url: base },
       // A plan that signs in has no key to try
       { provider: 'chatgpt', key: 'synthetic-key' },
-      // A service of the person's own, and one of his account, need the address
+      // A service of the person's own, and one of their account, need the address
       { provider: 'custom', key: 'synthetic-key' },
       { provider: 'azure', key: 'synthetic-key' },
       { provider: 'custom', key: 'synthetic-key', base_url: 'not a url' },

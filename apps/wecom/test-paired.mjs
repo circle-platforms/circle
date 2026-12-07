@@ -874,7 +874,7 @@ try {
   if (realHubHelpers?.bindCodesOf) {
     // Without the self-built application (decision 230): the Hub hands the adapter no identity and the sender id goes to the Hub as
     // it is. A person nobody is bound to gets a code from the bot; the member types it on the console (here: what the console does
-    // with it), and the bot tells the person he is bound.
+    // with it), and the bot tells the person they are bound.
     const { realHub, identityProfileName, bindCodesOf } = realHubHelpers;
     await realHub.records.vault.remove(identityProfileName);
     adapter.configure(channel);

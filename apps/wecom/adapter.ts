@@ -418,7 +418,7 @@ class PermanentInboundError extends Error {
   readonly reason?: RejectionReason;
   // The registered code the Hub's refusal carried, when it carried one
   readonly code?: string;
-  // The code to tell the sender, when the Hub issued one for him: held here and nowhere else, never in the message that is logged
+  // The code to tell the sender, when the Hub issued one for them: held here and nowhere else, never in the message that is logged
   readonly bindCode?: IssuedBindCode;
 
   constructor(
@@ -669,7 +669,7 @@ export class ChannelSession {
     id: string;
     scope: string;
     channel: Channel;
-    // Absent when the Hub has no self-built application: the sender is then the bot's own id of him, as it came
+    // Absent when the Hub has no self-built application: the sender is then the bot's own id for the person, as it came
     app?: WeComApplication;
     client: WSClient;
     // Where the long connection is, why, the platform's error code when it gave one, and since when (an ISO time): the `status` frame
@@ -966,7 +966,7 @@ export class ChannelSession {
   }
 
   /**
-   * Tells a person that his account is bound to a member now, as the Hub asks it when the member entered his code in the console. It goes
+   * Tells a person that their account is bound to a member now, as the Hub asks it when the member entered their code in the console. It goes
    * to the id the sender wrote from when this adapter has one for the subject (it kept it when it issued the code), else to the subject.
    * It is said when it is asked for, once, and is not held to the limit of the refusals; whether the platform took it is the answer.
    */
@@ -2086,7 +2086,7 @@ export class ChannelSession {
                 accepted,
                 'hub inbound status ',
               );
-              // The Hub knows no member of this account: it gives a code the member can enter in the console, and he is told it
+              // The Hub knows no member of this account: it gives a code the member can enter in the console, and they are told it
               throw refused.code === UNBOUND_CODE
                 ? await this.unboundWithCode(run, subject, sender, refused)
                 : refused;
@@ -2201,7 +2201,7 @@ export class ChannelSession {
 
   // The Hub refused an inbound message because it knows no member of this account: this asks it for a code the member can enter in the
   // console to bind the account, and returns what the batch ends with, a refusal as any other. With a code, the refusal carries it for
-  // the notice that tells him, and the adapter keeps where to find him (the Hub asks it to tell him when he has entered the code).
+  // the notice that tells them, and the adapter keeps where to find them (the Hub asks it to tell them when they have entered the code).
   // Without one (an older Hub does not know the operation, or what it answered is not a code) the refusal is the unbound notice as it
   // was. When the Hub cannot be reached it throws a retry of the whole batch.
   private async unboundWithCode(
@@ -2220,7 +2220,7 @@ export class ChannelSession {
       }
       return unbound;
     }
-    // An answer that is no JSON, or is no code, gave him nothing to enter
+    // An answer that is no JSON, or is no code, gave them nothing to enter
     const issued = issuedBindCode(await answer.json().catch(() => null));
     if (!issued) return unbound;
     this.db

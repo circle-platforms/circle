@@ -2,7 +2,7 @@
 
 同一个企业机器人服务所有已绑定的成员。智能机器人使用官方长连接 SDK；自建应用是可选的，它负责扫码身份，并把机器人收到的发件人编号换成企业成员的 userid。有自建应用时，成员在 Hub 设置页先用本人账号发起绑定，登录回调路径为 `/console/identity/callback`。
 
-没有自建应用时，Hub 下发的 `configure` 帧不带 `identity`（省略或为 `null`）：适配器不构造企业应用，不为查发件人去访问企业微信的企业接口（不取 `gettoken`，也不换 `openuserid_to_userid`），把单聊帧里的发件人 `from.userid` 原样作为主体（`subject`）发给 Hub，向成员发消息也直接用这个编号。`identity` 给出了却不完整（`tenant`、`application`、`secret` 须都是字符串）的帧会被拒收（`503`），不会被当作没有，已有配置不变。本地库的行按作用域保存：有自建应用时是 `digest([tenant, bot])`，没有时是 `digest([bot])`，两个数组长度不同，序列化结果永不相等，一种模式的行不会被当作另一种的。这时成员的账号靠绑定码绑定：他给机器人发一条消息，机器人回一个绑定码，他在控制台「设置 › 个人设置 › 企业微信」填写。适配器不区分有无自建应用：只要 Hub 对 `inbound` 回 `CHANNEL_IDENTITY_UNBOUND`，就按下面处理。
+没有自建应用时，Hub 下发的 `configure` 帧不带 `identity`（省略或为 `null`）：适配器不构造企业应用，不为查发件人去访问企业微信的企业接口（不取 `gettoken`，也不换 `openuserid_to_userid`），把单聊帧里的发件人 `from.userid` 原样作为主体（`subject`）发给 Hub，向成员发消息也直接用这个编号。`identity` 给出了却不完整（`tenant`、`application`、`secret` 须都是字符串）的帧会被拒收（`503`），不会被当作没有，已有配置不变。本地库的行按作用域保存：有自建应用时是 `digest([tenant, bot])`，没有时是 `digest([bot])`，两个数组长度不同，序列化结果永不相等，一种模式的行不会被当作另一种的。这时成员的账号靠绑定码绑定：成员给机器人发一条消息，机器人回一个绑定码，成员在控制台「设置 › 个人设置 › 企业微信」填写。适配器不区分有无自建应用：只要 Hub 对 `inbound` 回 `CHANNEL_IDENTITY_UNBOUND`，就按下面处理。
 
 绑定码（通道操作 `bind-code`）：Hub 对 `inbound`（任何一批：文本或带文件）回 `403`，响应体的 `code` 字段为 `CHANNEL_IDENTITY_UNBOUND`（只读这个已登记的代码，不看文字）时，适配器向同一通道入口（认证同其他操作）发 `{"action":"bind-code","subject":<主体>}`，按回应处理：
 

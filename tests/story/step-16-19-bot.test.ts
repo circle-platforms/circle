@@ -2095,7 +2095,7 @@ function boundAccount(wecom: Wecom, name: string, member: string) {
 }
 
 test(
-  'S19-1 还没绑定就在企业微信里找机器人：只告诉他绑定码（在控制台填上就绑定了），别的不回答；他填上以后收到「已绑定控制台账户」，再问的问题就由他的机器人回答',
+  'S19-1 还没绑定就在企业微信里找机器人：只告诉对方绑定码（在控制台填上就绑定了），别的不回答；对方填上以后收到「已绑定控制台账户」，再问的问题就由对方的机器人回答',
   LIMIT,
   async (t) => {
     const scene = await botScene(t, {
@@ -2121,7 +2121,7 @@ test(
     assert.match(
       told.text,
       TELLS_THE_CODE,
-      'he is not told the code to enter: ' + told.text,
+      'the sender is not told the code to enter: ' + told.text,
     );
     assert.match(
       told.text,
@@ -2133,7 +2133,7 @@ test(
     assert.deepEqual(
       wecom.service.received(stranger).map((message) => message.text),
       [told.text],
-      'he was sent more than the code',
+      'the sender was sent more than the code',
     );
     assert.equal(
       scene.model.calls.some((call) =>
@@ -2142,7 +2142,7 @@ test(
       false,
       "the bot's model was asked about what the account that is not bound said",
     );
-    // The Hub took in no word of his: it refused it and gave the adapter a code for his account, and that is all it did for him
+    // The Hub took in no word of theirs: it refused it and gave the adapter a code for their account, and that is all it did for them
     assert.deepEqual(
       wecom.channel.requests
         .filter((request) => request.subject === stranger.userId)
@@ -2153,17 +2153,17 @@ test(
       ],
       'the Hub did something else for the account that is not bound',
     );
-    // He enters the code in the console. The Hub binds his account and has the adapter tell him; the adapter finds him by the id he
-    // writes from, which is not the enterprise's id the Hub knows him by
+    // They enter the code in the console. The Hub binds their account and has the adapter tell them; the adapter finds them by the id they
+    // write from, which is not the enterprise's id the Hub knows them by
     const code = codeToldIn(told);
-    assert.ok(code, 'no code in what he was told: ' + told.text);
+    assert.ok(code, 'no code in what the sender was told: ' + told.text);
     assert.equal(await wecom.channel.enterCode(OTHER, code), true);
     await wecom.service.waitFor(
       stranger,
       (message) => message.text === '已绑定控制台账户 ' + OTHER + '。',
       'the account to be told it is bound',
     );
-    // What he asks now is answered by his own bot
+    // What they ask now is answered by their own bot
     wecom.service.say(stranger, 'what is the weather today');
     await wecom.service.waitFor(
       stranger,
@@ -2175,7 +2175,7 @@ test(
 );
 
 test(
-  'S19-1 企业没有自建应用时：成员给机器人发一句话，机器人回一个绑定码，他在控制台填上以后收到「已绑定控制台账户」，再问的问题以他本人的身份到达 Hub，适配器没有问过企业的接口',
+  'S19-1 企业没有自建应用时：成员给机器人发一句话，机器人回一个绑定码，成员在控制台填上以后收到「已绑定控制台账户」，再问的问题以成员本人的身份到达 Hub，适配器没有问过企业的接口',
   LIMIT,
   async (t) => {
     const scene = await botScene(t, {
@@ -2186,7 +2186,7 @@ test(
     });
     const wecom = await startWecom(t, scene, { selfBuiltApp: false });
     const account = wecom.service.account('member-a');
-    // Not bound yet: he is told the code to enter in the console, and what he asked is not taken in
+    // Not bound yet: they are told the code to enter in the console, and what they asked is not taken in
     wecom.service.say(account, 'compile the cases');
     const told = await wecom.service.waitFor(
       account,
@@ -2196,20 +2196,20 @@ test(
     assert.match(
       told.text,
       TELLS_THE_CODE,
-      'he is not told the code to enter: ' + told.text,
+      'the sender is not told the code to enter: ' + told.text,
     );
     // A code the Hub does not hold binds nobody and tells nobody
     assert.equal(await wecom.channel.enterCode(MEMBER, '000000'), false);
-    // The code he was told, entered in the console, binds his account to him, and he is told whose account it is now
+    // The code they were told, entered in the console, binds their account to them, and they are told whose account it is now
     const code = codeToldIn(told);
-    assert.ok(code, 'no code in what he was told: ' + told.text);
+    assert.ok(code, 'no code in what the sender was told: ' + told.text);
     assert.equal(await wecom.channel.enterCode(MEMBER, code), true);
     await wecom.service.waitFor(
       account,
       (message) => message.text === '已绑定控制台账户 ' + MEMBER + '。',
       'the account to be told it is bound',
     );
-    // What he asks now is the bot's work, done on the Hub as his own call
+    // What they ask now is the bot's work, done on the Hub as their own call
     wecom.service.say(account, 'compile the cases');
     await wecom.service.waitFor(
       account,
@@ -2222,11 +2222,11 @@ test(
         .filter((call) => call.tool === 'start_run')
         .map((call) => call.member),
       [scene.bot.memberId(MEMBER)],
-      'the Hub did not get the call of the bot as his own; ' +
+      'the Hub did not get the call of the bot as their own; ' +
         offeredLine(scene),
     );
-    // The Hub knew him by the id the platform gave, never by another; it refused his first message and gave a code for his account,
-    // and took in nothing of his but what he asked after he was bound
+    // The Hub knew them by the id the platform gave, never by another; it refused their first message and gave a code for their account,
+    // and took in nothing of theirs but what they asked after they were bound
     const requests = wecom.channel.requests.filter(
       (request) => request.subject !== undefined,
     );
@@ -2242,7 +2242,7 @@ test(
       [took('inbound', 403), took('bind-code', 200), took('inbound', 200)],
       [1, 1, 1],
     );
-    // and the adapter never asked the enterprise who he is: it has no application to ask
+    // and the adapter never asked the enterprise who they are: it has no application to ask
     assert.deepEqual(wecom.service.enterpriseRequests, []);
   },
 );
@@ -2292,7 +2292,7 @@ test(
     const account = boundAccount(wecom, 'member-a', MEMBER);
     wecom.service.say(account, 'compile the cases');
     await reachedOrExplain(scene, compiling, 'the compile on the Hub');
-    // The compile is under way, and has not ended: a word of how far it is reaches him, naming the step it is at by what it does
+    // The compile is under way, and has not ended: a word of how far it is reaches them, naming the step it is at by what it does
     await wecom.service.waitFor(
       account,
       (message) => /启动工作流/.test(message.text),
