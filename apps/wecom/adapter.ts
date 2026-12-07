@@ -31,15 +31,20 @@ import {
   loginUrl,
 } from './identity.ts';
 import {
+  identityOf,
   inspectPrivateInput,
   privateInput,
   safeAttachmentName,
   type Channel,
+  type ChannelStatus,
+  type ConfigureFrame,
+  type ConnectionState,
   type DeliveryItem,
   type FileRef,
   type Frame,
   type Identity,
   type Media,
+  type NotifyFrame,
   type ReceiptOutcome,
 } from './protocol.ts';
 
@@ -60,6 +65,10 @@ const DEFAULT_MAX_STAGING_AGE_MS = 2 * 60 * 60_000;
 const REJECTION_NOTICE_WINDOW_MS = 5 * 60_000;
 const MAX_HUB_INBOUND_TEXT_CHARS = 16000;
 const MAX_HUB_INBOUND_FILES = 8;
+// What the Hub registers for a refusal because the sender is bound to no member: it is read as the code of the answer, never by its words
+const UNBOUND_CODE = 'CHANNEL_IDENTITY_UNBOUND';
+// What the SDK says to the old connection when a newer one of the same bot took its place
+const NEW_CONNECTION_RE = /new connection established/i;
 const TRANSIENT_WECOM_ERRCODES = new Set([
   -1, 40014, 42001, 42007, 45009, 45011, 45033,
 ]);
@@ -236,13 +245,80 @@ function parseWeComApprovalReply(
   return undefined;
 }
 
-// The host's own words for where a turn is before and between its tools; a tool's own name is shown as it is
+// The host's own words for where a turn is before and between its tools
 const HOST_STEP_NAMES: Record<string, string> = {
   'preparing workspace': '准备工作区',
   'running turn': '生成回答',
 };
-const hostStepName = (step: string): string =>
-  Object.hasOwn(HOST_STEP_NAMES, step) ? HOST_STEP_NAMES[step]! : step;
+// What a tool is for, in the words of a person who asked a question and chose no tool: the member is told what a step does, never the
+// name of the tool. The host names a step `tool` or `tool (server)`. `execute`, `webfetch` and `websearch` are the names of Circle's
+// own tools for a command and for the web, beside the names other servers give theirs.
+const STEP_PHRASES = new Map<string, string>(
+  (
+    [
+      [['get_nodes', 'resolve_reference'], '查阅手册'],
+      [['list_task_packs'], '查看可用的工作流'],
+      [['start_run'], '启动工作流'],
+      [['submit_result'], '提交结果'],
+      [['upload_file'], '上传文件'],
+      [
+        ['grep', 'glob', 'read_file', 'list_dir', 'ls', 'search_files'],
+        '查找资料',
+      ],
+      [['write_file', 'edit_file', 'apply_patch', 'write'], '整理结果'],
+      [['bash', 'shell', 'run_command', 'exec', 'execute'], '执行命令'],
+      [
+        ['web_search', 'web_fetch', 'fetch', 'websearch', 'webfetch'],
+        '查找网上资料',
+      ],
+    ] as const
+  ).flatMap(([names, phrase]) => names.map((name) => [name, phrase] as const)),
+);
+// The tools of a component the Hub hosts are those of the test environment, whatever they are called: their server is `Hub-<id>`
+const COMPONENT_SERVER_RE = /^Hub-./;
+const UNKNOWN_STEP_PHRASE = '处理中';
+
+function stepPhrase(step: string): string {
+  const label = step.trim();
+  if (Object.hasOwn(HOST_STEP_NAMES, label)) return HOST_STEP_NAMES[label]!;
+  const named = /^(.+?) \((.+)\)$/.exec(label);
+  if (named && COMPONENT_SERVER_RE.test(named[2]!)) return '使用测试环境';
+  return (
+    STEP_PHRASES.get((named ? named[1]! : label).trim().toLowerCase()) ??
+    UNKNOWN_STEP_PHRASE
+  );
+}
+
+// The steps of one list the host wrote (joined by ", "), each phrase once, in the order they first came, with how many times when more
+// than once: "查阅手册 6 次、查找资料 8 次"
+function groupedSteps(steps: string): string {
+  const counts = new Map<string, number>();
+  for (const step of steps.split(', ')) {
+    if (!step.trim()) continue;
+    const phrase = stepPhrase(step);
+    counts.set(phrase, (counts.get(phrase) ?? 0) + 1);
+  }
+  return [...counts]
+    .map(([phrase, count]) => (count === 1 ? phrase : `${phrase} ${count} 次`))
+    .join('、');
+}
+
+// The parts of what a request says of where it is, in the words of the member: the step it is at, the steps done and the steps that
+// failed, each there only when it has something to say. `match` is REPLY_STOPPED_RE or REPLY_PROGRESS_RE.
+function stepParts(
+  match: RegExpMatchArray,
+  before: string,
+  after = '',
+): string[] {
+  const at = match[1] ? stepPhrase(match[1]) : '';
+  const done = match[2] ? groupedSteps(match[2]) : '';
+  const failed = match[3] ? groupedSteps(match[3]) : '';
+  return [
+    ...(at ? [`${before}${at}${after}`] : []),
+    ...(done ? [`已完成：${done}`] : []),
+    ...(failed ? [`未成功：${failed}`] : []),
+  ];
+}
 
 export function formatChannelNotice(
   code: string | undefined,
@@ -272,24 +348,14 @@ export function formatChannelNotice(
   }
   if (code === 'reply_stopped') {
     const match = trimmed.match(REPLY_STOPPED_RE);
-    if (match && (match[1] || match[2] || match[3])) {
-      const parts: string[] = [];
-      if (match[1]) parts.push(`停在步骤「${hostStepName(match[1])}」`);
-      if (match[2]) parts.push(`已完成：${match[2]}`);
-      if (match[3]) parts.push(`未成功：${match[3]}`);
-      return `已停止回复（${parts.join('，')}）。`;
-    }
+    const parts = match ? stepParts(match, '停在步骤「', '」') : [];
+    if (parts.length) return `已停止回复（${parts.join('，')}）。`;
     return CHANNEL_NOTICE_MESSAGES.reply_stopped!;
   }
   if (code === 'reply_progress') {
     const match = trimmed.match(REPLY_PROGRESS_RE);
-    if (match && (match[1] || match[2] || match[3])) {
-      const parts: string[] = [];
-      if (match[1]) parts.push(`当前步骤「${hostStepName(match[1])}」`);
-      if (match[2]) parts.push(`已完成：${match[2]}`);
-      if (match[3]) parts.push(`未成功：${match[3]}`);
-      return `仍在处理（${parts.join('，')}）。`;
-    }
+    const parts = match ? stepParts(match, '正在') : [];
+    if (parts.length) return `仍在处理（${parts.join('；')}）。`;
     return CHANNEL_NOTICE_MESSAGES.reply_progress!;
   }
   if (code && Object.hasOwn(CHANNEL_NOTICE_MESSAGES, code)) {
@@ -341,15 +407,33 @@ class TransientInboundError extends Error {
   }
 }
 
+// A code the Hub issued for a sender nobody is bound to, and when it stops being good (milliseconds since the epoch)
+interface IssuedBindCode {
+  code: string;
+  expiresAt: number;
+}
+
 class PermanentInboundError extends Error {
   readonly status: number;
   readonly reason?: RejectionReason;
+  // The registered code the Hub's refusal carried, when it carried one
+  readonly code?: string;
+  // The code to tell the sender, when the Hub issued one for them: held here and nowhere else, never in the message that is logged
+  readonly bindCode?: IssuedBindCode;
 
-  constructor(status: number, message: string, reason?: RejectionReason) {
+  constructor(
+    status: number,
+    message: string,
+    reason?: RejectionReason,
+    code?: string,
+    bindCode?: IssuedBindCode,
+  ) {
     super(message);
     this.name = 'PermanentInboundError';
     this.status = status;
     this.reason = reason;
+    this.code = code;
+    this.bindCode = bindCode;
   }
 }
 
@@ -511,6 +595,29 @@ function splitInboundChunks(
   return chunks.length > 0 ? chunks : [{ text, files }];
 }
 
+// The code the Hub issued and the moment it stops being good, from the Hub's answer to `bind-code`; undefined when the answer is not
+// that. The moment is an ISO time (as the Hub writes it) or milliseconds since the epoch.
+function issuedBindCode(body: unknown): IssuedBindCode | undefined {
+  if (typeof body !== 'object' || body === null) return undefined;
+  const { code, expires_at: expires } = body as {
+    code?: unknown;
+    expires_at?: unknown;
+  };
+  const expiresAt =
+    typeof expires === 'string'
+      ? Date.parse(expires)
+      : typeof expires === 'number'
+        ? expires
+        : Number.NaN;
+  if (
+    typeof code !== 'string' ||
+    !/^[^\s\p{Cc}]{1,64}$/u.test(code) ||
+    !Number.isFinite(expiresAt)
+  )
+    return undefined;
+  return { code, expiresAt };
+}
+
 function splitChunkPlatformId(
   request: string,
   idx: number,
@@ -530,7 +637,8 @@ type RejectionReason =
   | 'staging_limit'
   | 'staging_expired'
   | 'channel_disabled'
-  | 'approval_stale';
+  | 'approval_stale'
+  | 'unbound_code';
 
 export interface ServeChannelOptions {
   mediaHosts?: Iterable<string>;
@@ -561,9 +669,14 @@ export class ChannelSession {
     id: string;
     scope: string;
     channel: Channel;
-    app: WeComApplication;
+    // Absent when the Hub has no self-built application: the sender is then the bot's own id for the person, as it came
+    app?: WeComApplication;
     client: WSClient;
-    ready: boolean;
+    // Where the long connection is, why, the platform's error code when it gave one, and since when (an ISO time): the `status` frame
+    state: ConnectionState;
+    reason?: string;
+    errcode?: number;
+    since: string;
   };
   private busy = false;
   private flushing?: Promise<void>;
@@ -716,7 +829,7 @@ export class ChannelSession {
 
   configure(
     channel: Channel,
-    identity: Identity,
+    identity?: Identity,
     mediaHosts?: Iterable<string>,
   ) {
     this.allowedMediaHosts =
@@ -729,19 +842,16 @@ export class ChannelSession {
     const client = this.create(channel);
     const runtime = (this.current = {
       id,
-      scope: digest([identity.tenant, channel.bot]),
+      // Rows of an application are kept under [tenant, bot], rows of raw sender ids under [bot]: arrays of two lengths never serialize
+      // alike, so one kind of row is never read as the other's
+      scope: digest(identity ? [identity.tenant, channel.bot] : [channel.bot]),
       channel,
-      app: this.application(identity),
+      app: identity ? this.application(identity) : undefined,
       client,
-      ready: false,
+      state: 'connecting',
+      since: this.stamp(),
     } as NonNullable<typeof this.current>);
-    client.on('authenticated', () => {
-      runtime.ready = true;
-    });
-    client.on('disconnected', () => {
-      runtime.ready = false;
-    });
-    client.on('error', () => {});
+    this.followConnection(runtime);
     client.on('message', (frame) => {
       if (this.current !== runtime) return;
       const parsed = inspectPrivateInput(frame as Frame, channel.bot);
@@ -759,6 +869,120 @@ export class ChannelSession {
       this.enqueueInbound(runtime, parsed.value);
     });
     client.connect();
+  }
+
+  private stamp(): string {
+    return new Date(this.now()).toISOString();
+  }
+
+  private link(
+    runtime: NonNullable<typeof this.current>,
+    state: ConnectionState,
+    detail: { reason?: string; errcode?: number } = {},
+  ) {
+    if (runtime.state !== state) runtime.since = this.stamp();
+    runtime.state = state;
+    runtime.reason = detail.reason;
+    runtime.errcode = detail.errcode;
+  }
+
+  // What the SDK's client says of its connection, kept as the state of the channel. The SDK says a refusal by an error, then the end of
+  // the connection, then (when it will not try again) another error: what ended the connection is what the state keeps. An event that
+  // never comes, from a fake or an older SDK, leaves the state where it was.
+  private followConnection(runtime: NonNullable<typeof this.current>) {
+    const { client } = runtime;
+    const reasonOf = (value: unknown): string | undefined => {
+      const text =
+        value instanceof Error
+          ? value.message
+          : typeof value === 'string'
+            ? value
+            : '';
+      return text.trim()
+        ? sanitizeLogError(text, this.runtimeSecrets(runtime))
+        : undefined;
+    };
+    client.on('connected', () => this.link(runtime, 'connecting'));
+    client.on('authenticated', () => this.link(runtime, 'connected'));
+    client.on('reconnecting', (attempt) =>
+      this.link(
+        runtime,
+        'reconnecting',
+        typeof attempt === 'number' ? { reason: `attempt ${attempt}` } : {},
+      ),
+    );
+    client.on('event.disconnected_event', () =>
+      this.link(runtime, 'kicked', { reason: 'new connection established' }),
+    );
+    client.on('disconnected', (reason) => {
+      if (typeof reason === 'string' && NEW_CONNECTION_RE.test(reason)) {
+        if (runtime.state !== 'kicked')
+          this.link(runtime, 'kicked', { reason: reasonOf(reason) });
+        return;
+      }
+      if (
+        runtime.state === 'refused' ||
+        runtime.state === 'kicked' ||
+        runtime.state === 'failed'
+      )
+        return;
+      this.link(runtime, 'disconnected', { reason: reasonOf(reason) });
+    });
+    client.on('error', (error) => {
+      const message = error instanceof Error ? error.message : '';
+      const code = (error as { code?: unknown } | undefined)?.code;
+      if (
+        code === 'WS_AUTH_FAILURE_EXHAUSTED' ||
+        message.startsWith('Authentication failed')
+      ) {
+        // The end of the retries comes after the platform's own refusal, which said why
+        if (code === 'WS_AUTH_FAILURE_EXHAUSTED' && runtime.state === 'refused')
+          return;
+        const errcode = Number(/\(code:\s*(-?\d+)\)\s*$/.exec(message)?.[1]);
+        this.link(runtime, 'refused', {
+          reason: reasonOf(error),
+          ...(Number.isSafeInteger(errcode) ? { errcode } : {}),
+        });
+      } else if (
+        code === 'WS_RECONNECT_EXHAUSTED' ||
+        (error as { name?: unknown } | undefined)?.name ===
+          'WSReconnectExhaustedError'
+      ) {
+        this.link(runtime, 'failed', { reason: reasonOf(error) });
+      }
+    });
+  }
+
+  /** What the channel says of its connection to the chat platform, for the Hub's `status` frame. */
+  status(): ChannelStatus {
+    const run = this.current;
+    if (!run) return { state: 'not_configured' };
+    return {
+      state: run.state,
+      ...(run.reason === undefined ? {} : { reason: run.reason }),
+      ...(run.errcode === undefined ? {} : { errcode: run.errcode }),
+      since: run.since,
+    };
+  }
+
+  /**
+   * Tells a person that their account is bound to a member now, as the Hub asks it when the member entered their code in the console. It goes
+   * to the id the sender wrote from when this adapter has one for the subject (it kept it when it issued the code), else to the subject.
+   * It is said when it is asked for, once, and is not held to the limit of the refusals; whether the platform took it is the answer.
+   */
+  async notify(subject: string, member: string): Promise<boolean> {
+    const run = this.current;
+    if (!run) return false;
+    const peer = this.db
+      .prepare('SELECT sender FROM peer WHERE scope=? AND subject=?')
+      .get(run.scope, subject);
+    return this.sendNotice(
+      run,
+      String(peer?.sender ?? subject),
+      'bound',
+      `已绑定控制台账户 ${member}。`,
+      { limited: false, label: 'bound notice' },
+    );
   }
 
   private enqueueInbound(
@@ -1101,7 +1325,7 @@ export class ChannelSession {
       }
       let authorizedSubject: string | undefined;
       try {
-        const subject = await runtime.app.fromBot(input.sender);
+        const subject = await this.subjectOf(runtime, input.sender);
         const allowed = await this.post(runtime, {
           action: 'authorize',
           subject,
@@ -1325,9 +1549,18 @@ export class ChannelSession {
     });
   }
 
+  // The enterprise's userid of the person a sender id stands for when the Hub has an application to ask; without one the id is the subject
+  private async subjectOf(
+    run: NonNullable<typeof this.current>,
+    sender: string,
+  ): Promise<string> {
+    return run.app ? run.app.fromBot(sender) : sender;
+  }
+
   private runtimeSecrets(run: NonNullable<typeof this.current>): string[] {
-    return [run.channel.token, run.channel.secret, run.app.app.secret].filter(
-      (s) => typeof s === 'string' && (s.length >= 4 || /[\r\n\s]/.test(s)),
+    return [run.channel.token, run.channel.secret, run.app?.app.secret].filter(
+      (s): s is string =>
+        typeof s === 'string' && (s.length >= 4 || /[\r\n\s]/.test(s)),
     );
   }
 
@@ -1415,6 +1648,7 @@ export class ChannelSession {
     prefix: string,
   ): Promise<PermanentInboundError> {
     let reason: RejectionReason = response.status;
+    let code: string | undefined;
     if (response.status === 403) {
       try {
         const raw = await response.text();
@@ -1423,6 +1657,7 @@ export class ChannelSession {
             code?: unknown;
             error?: unknown;
           };
+          if (typeof data?.code === 'string') code = data.code;
           if (
             data?.code === 'CHANNEL_DISABLED' ||
             data?.error === 'channel_disabled'
@@ -1440,10 +1675,14 @@ export class ChannelSession {
       response.status,
       prefix + response.status,
       reason,
+      code,
     );
   }
 
-  private rejectionContent(reason: RejectionReason): {
+  private rejectionContent(
+    reason: RejectionReason,
+    bindCode?: IssuedBindCode,
+  ): {
     key: string;
     content: string;
   } {
@@ -1490,11 +1729,21 @@ export class ChannelSession {
         content: '该审批请求已失效或已完成处理，请直接发送新消息。',
       };
     }
+    if (reason === 'unbound_code' && bindCode) {
+      const minutes = Math.max(
+        1,
+        Math.ceil((bindCode.expiresAt - this.now()) / 60_000),
+      );
+      return {
+        key: 'unbound_code',
+        content: `这个企业微信账号还没有绑定控制台账户。请在控制台「设置 › 个人设置 › 企业微信」填写绑定码 ${bindCode.code}（${minutes} 分钟内有效）。`,
+      };
+    }
     if (reason === 403) {
       return {
         key: '403',
         content:
-          '消息未送达：当前企业账号尚未绑定机器人或访问权限已停用。请打开控制台设置页的机器人管理，扫描企业微信绑定二维码完成一次绑定，或联系管理员确认访问权限。',
+          '消息未送达：这个企业微信账号还没有绑定控制台账户，或绑定的账户已停用。',
       };
     }
     if (reason === 413) {
@@ -1559,36 +1808,54 @@ export class ChannelSession {
     run: NonNullable<typeof this.current>,
     sender: string,
     reason: RejectionReason,
+    bindCode?: IssuedBindCode,
   ): Promise<void> {
-    const { key, content } = this.rejectionContent(reason);
+    const { key, content } = this.rejectionContent(reason, bindCode);
+    await this.sendNotice(run, sender, key, content);
+  }
+
+  // A notice to a member's account; true when the platform took it. A limited one goes once in REJECTION_NOTICE_WINDOW_MS for each
+  // (sender, key); one the Hub asked for is not a repeat of anything, and is sent each time.
+  private async sendNotice(
+    run: NonNullable<typeof this.current>,
+    sender: string,
+    key: string,
+    content: string,
+    { limited = true, label = 'rejection notice' } = {},
+  ): Promise<boolean> {
     const now = this.now();
     const limitKey = `${run.scope}\0${sender}\0${key}`;
-    const lastSentAt = this.rejectionNoticeAt.get(limitKey);
-    if (
-      lastSentAt !== undefined &&
-      now - lastSentAt < REJECTION_NOTICE_WINDOW_MS
-    ) {
-      return;
+    if (limited) {
+      const lastSentAt = this.rejectionNoticeAt.get(limitKey);
+      if (
+        lastSentAt !== undefined &&
+        now - lastSentAt < REJECTION_NOTICE_WINDOW_MS
+      ) {
+        return false;
+      }
     }
-    if (!run.ready || typeof run.client.sendMessage !== 'function') {
-      console.warn('[wecom] rejection notice failed:', {
+    if (
+      run.state !== 'connected' ||
+      typeof run.client.sendMessage !== 'function'
+    ) {
+      console.warn(`[wecom] ${label} failed:`, {
         sender,
         reason: key,
         error: 'channel not ready',
       });
-      return;
+      return false;
     }
-    this.recordRejectionNotice(limitKey, now);
+    if (limited) this.recordRejectionNotice(limitKey, now);
     try {
       const result = await run.client.sendMessage(sender, {
         msgtype: 'markdown',
         markdown: { content },
       });
       if (typeof result?.errcode === 'number' && result.errcode !== 0) {
-        if (this.rejectionNoticeAt.get(limitKey) === now) {
+        if (limited && this.rejectionNoticeAt.get(limitKey) === now) {
           this.rejectionNoticeAt.delete(limitKey);
         }
-        console.warn('[wecom] rejection notice failed:', {
+        console.warn(`[wecom] ${label} failed:`, {
           sender,
           reason: key,
           errcode: result.errcode,
@@ -1597,17 +1864,19 @@ export class ChannelSession {
             this.runtimeSecrets(run),
           ),
         });
-        return;
+        return false;
       }
+      return true;
     } catch (error) {
-      if (this.rejectionNoticeAt.get(limitKey) === now) {
+      if (limited && this.rejectionNoticeAt.get(limitKey) === now) {
         this.rejectionNoticeAt.delete(limitKey);
       }
-      console.warn('[wecom] rejection notice failed:', {
+      console.warn(`[wecom] ${label} failed:`, {
         sender,
         reason: key,
         error: sanitizeLogError(error, this.runtimeSecrets(run)),
       });
+      return false;
     }
   }
 
@@ -1715,7 +1984,7 @@ export class ChannelSession {
           .join('\n');
         const chunks = splitInboundChunks(text, files);
         try {
-          const subject = await run.app.fromBot(sender);
+          const subject = await this.subjectOf(run, sender);
           const pendingApproval =
             !files.length && chunks.length === 1
               ? (this.db
@@ -1813,10 +2082,14 @@ export class ChannelSession {
                   'hub inbound status ' + accepted.status,
                 );
               }
-              throw await this.rejectionErrorForResponse(
+              const refused = await this.rejectionErrorForResponse(
                 accepted,
                 'hub inbound status ',
               );
+              // The Hub knows no member of this account: it gives a code the member can enter in the console, and they are told it
+              throw refused.code === UNBOUND_CODE
+                ? await this.unboundWithCode(run, subject, sender, refused)
+                : refused;
             }
           }
           if (run !== this.current) {
@@ -1885,6 +2158,9 @@ export class ChannelSession {
               error instanceof PermanentInboundError
                 ? (error.reason ?? error.status)
                 : 0,
+              error instanceof PermanentInboundError
+                ? error.bindCode
+                : undefined,
             );
             progressed = true;
           } else {
@@ -1921,6 +2197,44 @@ export class ChannelSession {
       }
       if (!progressed) break;
     }
+  }
+
+  // The Hub refused an inbound message because it knows no member of this account: this asks it for a code the member can enter in the
+  // console to bind the account, and returns what the batch ends with, a refusal as any other. With a code, the refusal carries it for
+  // the notice that tells them, and the adapter keeps where to find them (the Hub asks it to tell them when they have entered the code).
+  // Without one (an older Hub does not know the operation, or what it answered is not a code) the refusal is the unbound notice as it
+  // was. When the Hub cannot be reached it throws a retry of the whole batch.
+  private async unboundWithCode(
+    run: NonNullable<typeof this.current>,
+    subject: string,
+    sender: string,
+    unbound: PermanentInboundError,
+  ): Promise<PermanentInboundError> {
+    const answer = await this.post(run, { action: 'bind-code', subject });
+    if (answer.status !== 200) {
+      await answer.body?.cancel();
+      if (this.isTransientStatus(answer.status)) {
+        throw new TransientInboundError(
+          'hub bind-code status ' + answer.status,
+        );
+      }
+      return unbound;
+    }
+    // An answer that is no JSON, or is no code, gave them nothing to enter
+    const issued = issuedBindCode(await answer.json().catch(() => null));
+    if (!issued) return unbound;
+    this.db
+      .prepare(
+        'INSERT INTO peer VALUES(?,?,?) ON CONFLICT(scope,subject) DO UPDATE SET sender=excluded.sender',
+      )
+      .run(run.scope, subject, sender);
+    return new PermanentInboundError(
+      unbound.status,
+      'hub inbound status ' + unbound.status,
+      'unbound_code',
+      unbound.code,
+      issued,
+    );
   }
 
   private async flushOutbound(run: NonNullable<typeof this.current>) {
@@ -2062,7 +2376,7 @@ export class ChannelSession {
 
   async flush() {
     const run = this.current;
-    if (!run?.ready || this.busy) return;
+    if (run?.state !== 'connected' || this.busy) return;
     this.busy = true;
     const task = (async () => {
       try {
@@ -2153,6 +2467,7 @@ export async function serveChannel(
       const frame = JSON.parse(Buffer.concat(parts).toString());
       switch (frame.action) {
         case 'configure': {
+          const configure: ConfigureFrame = frame;
           let mediaHosts: string[] | undefined;
           if (frame.mediaHosts !== undefined) {
             if (
@@ -2163,12 +2478,33 @@ export async function serveChannel(
             }
             mediaHosts = frame.mediaHosts as string[];
           }
-          adapter.configure(frame.channel, frame.identity, mediaHosts);
+          adapter.configure(
+            configure.channel,
+            identityOf(configure.identity),
+            mediaHosts,
+          );
           return reply(200, { configured: true });
         }
         case 'disconnect':
           adapter.disconnect();
           return reply(200, {});
+        case 'status':
+          return reply(200, adapter.status());
+        case 'notify': {
+          const notify: Partial<Record<keyof NotifyFrame, unknown>> = frame;
+          // Only what the adapter knows how to say: today that an account is bound to a member
+          if (
+            notify.code !== 'bound' ||
+            typeof notify.subject !== 'string' ||
+            !notify.subject ||
+            typeof notify.member !== 'string' ||
+            !notify.member.trim()
+          )
+            return reply(400, {});
+          return reply(200, {
+            sent: await adapter.notify(notify.subject, notify.member.trim()),
+          });
+        }
         case 'qr':
           return reply(200, {
             location: loginUrl(frame, frame.redirect, frame.state),

@@ -2,7 +2,7 @@
 // credential with the address it is good for.
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { request } from 'node:http';
+import { createServer, request } from 'node:http';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
@@ -11,6 +11,7 @@ import {
   newMemberSecretKey,
   sealMemberSecret,
 } from '../src/member_secret_seal.js';
+import { PROVIDER_PRESETS, providerPreset } from '../src/providers.js';
 import { BotError } from '../src/remote_bot.js';
 import {
   frameContext,
@@ -518,3 +519,246 @@ test(
     assert.equal(await modeOf(), 'auto');
   },
 );
+
+// What the Hub's console asks of the host for its model form: which services the host has presets for, and what one offers to a key.
+test(
+  'over its socket the host lists the model services it has presets for, to the Hub alone, and a sign-in is not one of them',
+  { skip: process.platform === 'win32' },
+  async (t) => {
+    const dir = scratch(t, 'rb-providers-');
+    const stop = await serveRemoteBot(dir);
+    cleanup(t, stop);
+    const call = (frame: unknown) => callHost(dir, frame);
+    const listed = await call({ owner: '_hub', op: { action: 'providers' } });
+    assert.equal(listed.status, 200);
+    const providers = listed.body.providers as Array<{
+      id: string;
+      name: string;
+      protocol: string | null;
+      base_url: string;
+      needs_url: boolean;
+      source: string;
+    }>;
+    // Every preset but the one that signs in (a ChatGPT plan has no key to enter), in the order the presets are written
+    assert.deepEqual(
+      providers.map((one) => one.id),
+      PROVIDER_PRESETS.filter((one) => one.source !== 'signin').map(
+        (one) => one.id,
+      ),
+    );
+    assert.equal(
+      providers.some((one) => one.id === 'chatgpt'),
+      false,
+    );
+    // The service of the person's own is told by its address: it has none, so the form asks for one, and it speaks no protocol yet
+    assert.deepEqual(
+      providers.find((one) => one.id === 'custom'),
+      {
+        id: 'custom',
+        name: 'custom',
+        protocol: null,
+        base_url: '',
+        needs_url: true,
+        source: 'endpoint',
+      },
+    );
+    // So is one whose address belongs to the person's account; one with an address of its own does not ask for it
+    for (const one of providers) {
+      assert.equal(
+        one.needs_url,
+        one.id === 'custom' || one.base_url === '',
+        one.id,
+      );
+      assert.ok(
+        ['openai', 'anthropic', 'responses', null].includes(one.protocol),
+      );
+      assert.ok(['endpoint', 'preset'].includes(one.source));
+    }
+    assert.equal(providers.find((one) => one.id === 'azure')!.needs_url, true);
+    assert.equal(
+      providers.find((one) => one.id === 'openai')!.needs_url,
+      false,
+    );
+    // Only the Hub asks
+    for (const frame of [
+      { owner: 'member', op: { action: 'providers' } },
+      { op: { action: 'providers' } },
+    ]) {
+      const refused = await call(frame);
+      assert.equal(refused.status, 400, JSON.stringify(frame));
+      assert.equal(refused.body.code, 'invalid_request');
+    }
+  },
+);
+
+test(
+  'over its socket the host says what a model service offers to a key, as its own probe finds it: the list, the protocol and the address that answered, and what the service said when it did not',
+  { skip: process.platform === 'win32' },
+  async (t) => {
+    const dir = scratch(t, 'rb-models-');
+    const stop = await serveRemoteBot(dir);
+    cleanup(t, stop);
+    const call = (frame: unknown) => callHost(dir, frame);
+    // A service on this machine that lists its models the way an OpenAI one does, for the key it knows
+    const seen: Array<{ url: string; authorization: string | undefined }> = [];
+    const service = createServer((req, res) => {
+      seen.push({
+        url: req.url ?? '',
+        authorization: req.headers.authorization,
+      });
+      if (req.headers.authorization !== 'Bearer synthetic-key')
+        return void res.writeHead(401).end();
+      if (req.url !== '/v1/models') return void res.writeHead(404).end();
+      res
+        .writeHead(200, { 'content-type': 'application/json' })
+        .end(JSON.stringify({ data: [{ id: 'model-a' }, { id: 'model-b' }] }));
+    });
+    await new Promise<void>((ok) => service.listen(0, '127.0.0.1', ok));
+    cleanup(t, () => new Promise<void>((ok) => void service.close(() => ok())));
+    const address = service.address();
+    if (!address || typeof address !== 'object') throw new Error('no address');
+    const base = 'http://127.0.0.1:' + address.port;
+
+    // The list, the protocol the service speaks, and the address that gave it: the service has no version in its address, and the
+    // probe asked for it where it is
+    const listed = await call({
+      owner: '_hub',
+      op: {
+        action: 'models',
+        provider: 'custom',
+        base_url: base,
+        key: 'synthetic-key',
+      },
+    });
+    assert.deepEqual(listed, {
+      status: 200,
+      body: {
+        protocol: 'openai',
+        base_url: base + '/v1',
+        models: ['model-a', 'model-b'],
+        status: 'discovered',
+        inferred: false,
+        detail: '',
+      },
+    });
+    assert.ok(
+      seen.every((one) => one.authorization === 'Bearer synthetic-key'),
+    );
+
+    // A service that refuses the key is an answer too, with what it said, and no model: not a failure of the host's. The key is
+    // in none of it
+    const refused = await call({
+      owner: '_hub',
+      op: {
+        action: 'models',
+        provider: 'custom',
+        base_url: base,
+        key: 'another-key',
+      },
+    });
+    assert.equal(refused.status, 200);
+    assert.equal(refused.body.status, 'failed');
+    assert.equal(refused.body.detail, 'http 401');
+    assert.deepEqual(refused.body.models, []);
+    assert.equal(JSON.stringify(refused.body).includes('another-key'), false);
+
+    // A preset that publishes its models is answered from the preset, with no request to the service: the address is the preset's
+    const asked = seen.length;
+    const preset = await call({
+      owner: '_hub',
+      op: { action: 'models', provider: 'bailian', key: 'synthetic-key' },
+    });
+    assert.equal(preset.status, 200);
+    assert.equal(preset.body.status, 'preset');
+    assert.equal(preset.body.protocol, 'openai');
+    assert.equal(preset.body.base_url, providerPreset('bailian').baseUrl);
+    assert.deepEqual(preset.body.models, providerPreset('bailian').models);
+    assert.equal(seen.length, asked);
+
+    // What is wrong with the request is a bad request, with the reason, and nothing is asked of the service
+    for (const wrong of [
+      {},
+      { provider: 'custom' },
+      { provider: 'custom', key: '', base_url: base },
+      { provider: 'custom', key: 7, base_url: base },
+      { key: 'synthetic-key', base_url: base },
+      { provider: 7, key: 'synthetic-key' },
+      { provider: 'no-such-service', key: 'synthetic-key', base_url: base },
+      // A plan that signs in has no key to try
+      { provider: 'chatgpt', key: 'synthetic-key' },
+      // A service of the person's own, and one of their account, need the address
+      { provider: 'custom', key: 'synthetic-key' },
+      { provider: 'azure', key: 'synthetic-key' },
+      { provider: 'custom', key: 'synthetic-key', base_url: 'not a url' },
+      { provider: 'custom', key: 'synthetic-key', base_url: 7 },
+      {
+        provider: 'custom',
+        key: 'synthetic-key',
+        base_url: 'ftp://127.0.0.1/v1',
+      },
+      {
+        provider: 'custom',
+        key: 'synthetic-key',
+        base_url: 'https://name:password@example.invalid/v1',
+      },
+    ]) {
+      const answered = await call({
+        owner: '_hub',
+        op: { action: 'models', ...wrong },
+      });
+      assert.equal(answered.status, 400, JSON.stringify(wrong));
+      assert.equal(answered.body.code, 'invalid_request');
+      assert.equal(typeof answered.body.message, 'string');
+      assert.equal(
+        JSON.stringify(answered.body).includes('synthetic-key'),
+        false,
+      );
+    }
+    assert.equal(seen.length, asked);
+
+    // Only the Hub asks
+    for (const frame of [
+      {
+        owner: 'member',
+        op: { action: 'models', provider: 'bailian', key: 'k' },
+      },
+      { op: { action: 'models', provider: 'bailian', key: 'k' } },
+    ]) {
+      const forbidden = await call(frame);
+      assert.equal(forbidden.status, 400, JSON.stringify(frame));
+      assert.equal(forbidden.body.code, 'invalid_request');
+    }
+  },
+);
+
+/** One frame to the host over its socket, and what it answered. */
+function callHost(dir: string, frame: unknown) {
+  return new Promise<{ status: number; body: Record<string, unknown> }>(
+    (resolve, reject) => {
+      const payload = Buffer.from(JSON.stringify(frame));
+      const req = request(
+        {
+          socketPath: join(dir, 'host.sock'),
+          path: '/chat',
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            'content-length': payload.length,
+          },
+        },
+        (response) => {
+          const chunks: Buffer[] = [];
+          response.on('data', (chunk: Buffer) => chunks.push(chunk));
+          response.on('end', () =>
+            resolve({
+              status: response.statusCode ?? 500,
+              body: JSON.parse(Buffer.concat(chunks).toString('utf8')),
+            }),
+          );
+        },
+      );
+      req.on('error', reject);
+      req.end(payload);
+    },
+  );
+}

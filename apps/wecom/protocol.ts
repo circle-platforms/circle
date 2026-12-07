@@ -36,11 +36,73 @@ export interface Identity {
   secret: string;
 }
 
+/**
+ * What the Hub tells the adapter over its private socket. `identity` (the self-built application that turns the bot's sender id into
+ * the enterprise's userid) is there only when the Hub has such an application; without it the sender id goes to the Hub as it is.
+ */
+export interface ConfigureFrame {
+  action: 'configure';
+  channel: Channel;
+  identity?: Identity;
+  mediaHosts?: string[];
+}
+
+/**
+ * The identity of a `configure` frame: none when the frame leaves it out (or says null), the identity when it is whole. One that is
+ * there but is not whole is refused, never read as none: that would switch the adapter to raw sender ids by a mistake in the frame.
+ */
+export function identityOf(value: unknown): Identity | undefined {
+  if (value === undefined || value === null) return undefined;
+  const fields = value as Partial<Record<keyof Identity, unknown>>;
+  if (
+    typeof value !== 'object' ||
+    typeof fields.tenant !== 'string' ||
+    typeof fields.application !== 'string' ||
+    typeof fields.secret !== 'string'
+  )
+    throw new Error('invalid identity');
+  return value as Identity;
+}
+
 export interface Channel {
   bot: string;
   secret: string;
   token: string;
   hub: string;
+}
+
+/**
+ * Where the long connection to the chat platform is, kept from the SDK's own events: 'connecting' until the platform has accepted the
+ * bot (the socket may already be open), 'connected' once it has, 'refused' when it did not take the bot id and secret, 'kicked' when a
+ * newer connection of the same bot took this one over (the SDK does not reconnect after that), 'reconnecting' while the SDK tries
+ * again, 'disconnected' for a connection that ended otherwise, and 'failed' when the SDK gave up reconnecting.
+ */
+export type ConnectionState =
+  | 'connecting'
+  | 'connected'
+  | 'refused'
+  | 'kicked'
+  | 'reconnecting'
+  | 'disconnected'
+  | 'failed';
+
+/**
+ * What the `status` frame answers: the state of the connection, why (the SDK's own words, with no secret in them), the error code the
+ * platform gave when it gave one, and when the connection came to this state. With no channel configured it is only `not_configured`.
+ */
+export interface ChannelStatus {
+  state: ConnectionState | 'not_configured';
+  reason?: string;
+  errcode?: number;
+  since?: string;
+}
+
+/** What the Hub tells the adapter to say to a person: a `notify` frame; today only that their account is bound to a member. */
+export interface NotifyFrame {
+  action: 'notify';
+  subject: string;
+  code: 'bound';
+  member: string;
 }
 
 export interface DeliveryIntent {
