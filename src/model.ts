@@ -39,6 +39,7 @@ import {
   isEncryptedReasoningError,
   isMissingThoughtSignatureError,
   isExtraContentError,
+  isReasoningContentError,
 } from './model_guard.js';
 import { apiFamily, CHATGPT_PROTOCOL, speaksResponses } from './protocols.js';
 import { zstdCompressSync } from 'node:zlib';
@@ -144,6 +145,17 @@ export function defaultEffort(
     return fallback;
   return chosen;
 }
+/**
+ * The catalog routes whose endpoints ask for a response's `reasoning_content` back with the
+ * response: Moonshot's, for the Kimi models that always think. Another model is given it
+ * with `replay_reasoning` in its settings.
+ */
+const REASONING_REPLAY = new Set([
+  'moonshotai',
+  'moonshotai-cn',
+  'kimi-code-plan-cn',
+  'kimi-code-plan-global',
+]);
 const INTERNAL_REMINDERS = new Set([
   'loop-guard',
   'plan-reminder',
@@ -238,6 +250,8 @@ export class GatewayModel implements ChatModel {
   private signUnsignedSteps = false;
   /** The endpoint refused a call's `extra_content`: none is sent from then on. */
   private omitExtraContent = false;
+  /** The endpoint refused a response's `reasoning_content`: none is sent from then on. */
+  private omitReasoningContent = false;
   private observedContextLimit?: number;
   private observedInputLimit?: number;
   private observedOutputLimit?: number;
@@ -758,6 +772,7 @@ export class GatewayModel implements ChatModel {
   private openAIBody(
     request: ModelRequest,
   ): ChatCompletionCreateParamsStreaming {
+    const replay = this.replaysReasoningContent();
     const messages: ChatCompletionMessageParam[] = [
       { role: 'system', content: request.system },
     ];
@@ -826,12 +841,15 @@ export class GatewayModel implements ChatModel {
         // Preserve it in history, but do not send it: there is nothing to say.
         if (!message.content?.trim() && !message.tool_calls?.length) continue;
         flushPendingNotes();
+        const reasoning = this.sentReasoning(message, replay);
         // Content is a string on every row, '' beside tool calls. OpenAI takes
         // '' as it takes null; strict gateways such as DashScope reject null
         // ("The content field is a required field") and accept ''.
         messages.push({
           role: 'assistant',
           content: message.content || '',
+          // Not a field of the OpenAI API: the endpoints that write it ask for it back
+          ...(reasoning ? { reasoning_content: reasoning } : {}),
           ...(message.tool_calls?.length
             ? {
                 tool_calls: message.tool_calls.map((call, index) => {
@@ -952,6 +970,28 @@ export class GatewayModel implements ChatModel {
     (body as unknown as Record<string, unknown>).cache_control = cache;
   }
   /**
+   * Whether this connection is sent its own reasoning back on Chat Completions: the model's
+   * `replay_reasoning` setting when it has one, and otherwise yes for the routes that ask
+   * for the whole response back (Moonshot's Kimi models).
+   */
+  private replaysReasoningContent(): boolean {
+    const chosen = this.settings.models[this.model]?.replay_reasoning;
+    if (typeof chosen === 'boolean') return chosen;
+    return REASONING_REPLAY.has(this.modelFacts.connectionProvider ?? '');
+  }
+  /**
+   * What a stored response sends back in `reasoning_content`: the reasoning this connection
+   * wrote, and nothing of another model's or endpoint's.
+   */
+  private sentReasoning(message: Message, replay: boolean): string | undefined {
+    return replay &&
+      !this.omitReasoningContent &&
+      message.thinking_scope === this.thinkingScope &&
+      message.thinking?.trim()
+      ? message.thinking
+      : undefined;
+  }
+  /**
    * What a stored call sends back in `extra_content`: its own, to the connection that
    * wrote it. Gemini checks the first call of each step, so once it has refused an unsigned
    * one, such a call gets Google's value for a call its API did not write.
@@ -993,6 +1033,13 @@ export class GatewayModel implements ChatModel {
         )
       )
         this.omitExtraContent = true;
+      else if (
+        isReasoningContentError(error) &&
+        !this.omitReasoningContent &&
+        this.replaysReasoningContent() &&
+        request.messages.some((message) => this.sentReasoning(message, true))
+      )
+        this.omitReasoningContent = true;
       else throw error;
       request.recovery?.take();
       try {
@@ -1117,7 +1164,8 @@ export class GatewayModel implements ChatModel {
         content,
         thinking,
         tool_calls,
-        ...(tool_calls.some((call) => call.extra_content)
+        // Whose reasoning and signed calls these are: sent back to this connection only
+        ...(thinking.trim() || tool_calls.some((call) => call.extra_content)
           ? { thinking_scope: this.thinkingScope }
           : {}),
         ...(cacheReported ? {} : { cache_reported: false }),

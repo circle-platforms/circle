@@ -918,3 +918,156 @@ test('title requests send the off switch declared for the configured API', async
     ['low', undefined],
   ]);
 });
+
+async function moonshot(
+  t: Parameters<typeof scratch>[0],
+  base: string,
+  name = 'kimi-k3.1-pro',
+  own: Record<string, unknown> = {},
+): Promise<GatewayModel> {
+  const home = scratch(t);
+  const settings = defaultSettings();
+  settings.auth.base_url = base;
+  settings.auth.model = name;
+  settings.models[name] = own;
+  const { ModelCatalog, slimCatalog } = await import('../src/model_catalog.js');
+  const catalog = new ModelCatalog(home, {
+    data: slimCatalog({
+      moonshotai: {
+        api: base,
+        npm: '@ai-sdk/openai-compatible',
+        models: {
+          'kimi-k3.1-pro': { limit: { context: 262144 } },
+          'kimi-k3': { limit: { context: 262144 } },
+        },
+      },
+    }),
+  });
+  return new GatewayModel(settings, home, undefined, {}, catalog, 'fixture');
+}
+/** A Chat Completions endpoint that thinks, answers, and keeps every request it was sent. */
+async function thinker(
+  t: Parameters<typeof scratch>[0],
+  refuse = false,
+): Promise<{ base: string; bodies: Record<string, any>[] }> {
+  const bodies: Record<string, any>[] = [];
+  const base = await gateway(t, (_request, response, body) => {
+    bodies.push(body);
+    const sentBack = (body.messages as Record<string, unknown>[]).some(
+      (message) => 'reasoning_content' in message,
+    );
+    if (refuse && sentBack) {
+      response.writeHead(400, { 'Content-Type': 'application/json' });
+      response.end(
+        JSON.stringify({
+          error: {
+            type: 'invalid_request_error',
+            message: 'messages[1]: unknown field reasoning_content',
+          },
+        }),
+      );
+      return;
+    }
+    response.writeHead(200, { 'Content-Type': 'text/event-stream' });
+    chunk(response, { reasoning_content: 'weigh the options, ' });
+    chunk(response, { reasoning_content: 'then pick one' });
+    chunk(response, { content: `answer ${bodies.length}` }, 'stop');
+    response.end('data: [DONE]\n\n');
+  });
+  return { base, bodies };
+}
+const followUp = (first: ModelResponse): ModelRequest => ({
+  ...request(),
+  messages: [
+    { id: 'user', role: 'user', content: 'hello' },
+    first.message,
+    { id: 'next', role: 'user', content: 'and then?' },
+  ],
+});
+const sentReasoning = (body: Record<string, any>): unknown[] =>
+  (body.messages as Record<string, unknown>[])
+    .filter((message) => message.role === 'assistant')
+    .map((message) => message.reasoning_content);
+
+test('a Moonshot route is sent the reasoning it wrote back with the response, and a gateway that is not one is not', async (t) => {
+  const { base, bodies } = await thinker(t);
+  const kimi = await moonshot(t, base);
+  const first = await kimi.complete(request());
+  assert.equal(first.message.thinking, 'weigh the options, then pick one');
+  assert.ok(first.message.thinking_scope);
+  await kimi.complete(followUp(first));
+  assert.deepEqual(sentReasoning(bodies[1]!), [
+    'weigh the options, then pick one',
+  ]);
+  assert.equal(bodies[1]!.messages[2].content, 'answer 1');
+
+  // A gateway the catalog does not know keeps the reasoning and sends none of it
+  const plain = model(t, base);
+  const plainFirst = await plain.complete(request());
+  assert.equal(plainFirst.message.thinking, 'weigh the options, then pick one');
+  await plain.complete(followUp(plainFirst));
+  assert.deepEqual(sentReasoning(bodies[3]!), [undefined]);
+});
+test("the reasoning sent back is the connection's own, and a model's setting turns it on or off", async (t) => {
+  const { base, bodies } = await thinker(t);
+  const kimi = await moonshot(t, base);
+  const first = await kimi.complete(request());
+
+  // Another model of the same endpoint did not write it
+  const other = await moonshot(t, base, 'kimi-k3');
+  await other.complete(followUp(first));
+  assert.deepEqual(sentReasoning(bodies.at(-1)!), [undefined]);
+  // Nor is reasoning with no word of whose it is, as responses stored before this were
+  await kimi.complete(
+    followUp({
+      ...first,
+      message: { ...first.message, thinking_scope: undefined },
+    }),
+  );
+  assert.deepEqual(sentReasoning(bodies.at(-1)!), [undefined]);
+
+  // `replay_reasoning: false` leaves it out on a Moonshot route
+  const off = await moonshot(t, base, 'kimi-k3.1-pro', {
+    replay_reasoning: false,
+  });
+  await off.complete(followUp(await off.complete(request())));
+  assert.deepEqual(sentReasoning(bodies.at(-1)!), [undefined]);
+
+  // `replay_reasoning: true` sends it on a gateway the catalog does not know
+  const home = scratch(t);
+  const settings = defaultSettings();
+  settings.auth.base_url = base;
+  settings.auth.model = 'test-model';
+  settings.models['test-model'] = { replay_reasoning: true };
+  saveCredentials({ api_key: 'fake-key' }, home);
+  const on = new GatewayModel(settings, home);
+  await on.complete(followUp(await on.complete(request())));
+  assert.deepEqual(sentReasoning(bodies.at(-1)!), [
+    'weigh the options, then pick one',
+  ]);
+});
+test('an endpoint that refuses reasoning_content is sent the request again without it, and none after that', async (t) => {
+  const { base, bodies } = await thinker(t, true);
+  const kimi = await moonshot(t, base);
+  const first = await kimi.complete(request());
+  const second = await kimi.complete(followUp(first));
+  assert.equal(second.message.content, 'answer 3');
+  assert.deepEqual(sentReasoning(bodies[1]!), [
+    'weigh the options, then pick one',
+  ]);
+  assert.deepEqual(sentReasoning(bodies[2]!), [undefined]);
+  await kimi.complete(followUp(second));
+  assert.equal(bodies.length, 4);
+  assert.deepEqual(sentReasoning(bodies[3]!), [undefined]);
+
+  // The refusal is of a field of a message: no parameter of the request is dropped for it
+  const { rejectedParameters, isReasoningContentError } =
+    await import('../src/model_guard.js');
+  const refusal = error(400, 'messages[1]: unknown field reasoning_content');
+  assert.equal(isReasoningContentError(refusal), true);
+  assert.deepEqual(rejectedParameters(refusal), []);
+  assert.equal(
+    isReasoningContentError(error(500, 'reasoning_content failed')),
+    false,
+  );
+});
