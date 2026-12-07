@@ -4,6 +4,13 @@ All notable changes to Circle are listed here, newest first. Circle generally fo
 
 ## Unreleased
 
+## 1.22.0 - 2026-12-07
+
+### Added
+- **The WeCom adapter of a Circle Hub runs without a self-built application, and gives a person who is not bound a code.** A Hub whose WeCom bot has no self-built application can now open the private chat channel: the adapter names a sender by the id the bot receives and asks no enterprise interface. When the Hub does not know a sender, the adapter asks it for a six-digit bind code and sends the code to the person, once in five minutes, and tells them when the code has been entered on the Hub's personal settings. The earlier way, a code from the web page sent to the bot, is gone; with an older Hub the adapter keeps its earlier reply. Needs circle-hub 0.5.8.
+- **The WeCom adapter reports its connection, and its progress notices say what the bot is doing.** The adapter follows the official SDK's connection events and answers the Hub's question about the connection with connecting, connected, credentials refused, taken over by another connection, reconnecting, disconnected or given up, so that saving the bot's credentials on the Hub shows whether the bot is connected. Progress notices name what a step does (查阅手册, 查找资料, 执行命令, …) and count the finished steps, instead of listing tool names.
+- **A bot host lists model services and models for its Hub.** `circle remote-bot` answers two questions that only its Hub may ask: which services of Circle's own login need no browser sign-in, and which models one of them offers for a key, with the protocol and address it found. The Hub's console then picks the bot's model as Circle's login does; the Hub keeps no list of its own and calls no model. Needs circle-hub 0.5.8.
+
 ## 1.21.0 - 2026-12-04
 
 ### Added
