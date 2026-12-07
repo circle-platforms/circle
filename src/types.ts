@@ -245,6 +245,14 @@ export interface Tool {
     args: Record<string, unknown>,
     secrets: readonly string[],
   ) => Effect;
+  /**
+   * Why this call is not run, for the model, when the tool itself refuses it: asked before
+   * the hooks and the approval, so nothing is approved and then refused. Nothing otherwise.
+   */
+  refuse?: (
+    args: Record<string, unknown>,
+    context: Pick<ToolContext, 'sessionId'>,
+  ) => string | undefined;
   /** Snapshot authorized inputs before waiting for approval; never perform writes here. */
   prepare?: (
     args: Record<string, unknown>,

@@ -2343,6 +2343,14 @@ export class Harness {
         const review = this.options.policy.review(call.name, resolved);
         if (review.verdict === 'DENY')
           throw new Error(review.message || review.reason);
+        // The tool's own refusal: the model can write the call another way, and is told how
+        const refusal = quiet
+          ? undefined
+          : tool.refuse?.(resolved, { sessionId: this.sessionId });
+        if (refusal)
+          throw new RecoverableToolError(
+            this.redact(refusal, secrets, () => written(this.messages)),
+          );
         return {
           call,
           tool,

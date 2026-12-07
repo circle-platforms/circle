@@ -333,9 +333,25 @@ test('reminders name forgotten running jobs after compaction once and polling ad
     },
     { id: 'result', role: 'tool', tool_call_id: 'b', content: 'ok' },
   ];
-  assert.match(
+  assert.equal(
     pollingJobReminder([job], raw)!.content,
-    /End your turn instead of polling/,
+    '<system-reminder data-source="circle-jobs">\nYou are polling a background job that is still running: j1 (remote run). End your turn now: you will be notified when it ends, and you continue the task from there. Do not poll, sleep, or re-read its output while you wait.\n</system-reminder>',
+  );
+  // Several are named together, and a subagent's is left out: it starts no turn here
+  assert.match(
+    pollingJobReminder(
+      [
+        job,
+        { ...job, id: 'j2', title: 'second run' },
+        { ...job, id: 'j3', title: "a subagent's", parent: 'agent-1' },
+      ],
+      raw,
+    )!.content,
+    /\nYou are polling background jobs that are still running: j1 \(remote run\), j2 \(second run\)\. End your turn now: you will be notified when each ends, and you continue the task from there\. Do not poll, sleep, or re-read their output while you wait\.\n/,
+  );
+  assert.equal(
+    pollingJobReminder([{ ...job, parent: 'agent-1' }], raw),
+    undefined,
   );
   raw[1]!.tool_calls![1]!.args.background = true;
   assert.equal(pollingJobReminder([job], raw), undefined);

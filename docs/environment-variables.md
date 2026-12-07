@@ -99,6 +99,7 @@ A model that does not read images can have pictures described by a side vision m
 | `CIRCLE_LOOP_EMPTY_THRESHOLD` | This many rounds of tool calls in a row that all come back empty trigger a reminder. Calls made together in one reply count as one round. | `4`     |
 | `CIRCLE_LOOP_SOFT_BUDGET`     | Tool calls in one turn before a soft note that says to carry on.                                                                          | `25`    |
 | `CIRCLE_LOOP_WINDOW`          | Minimum model replies between reminders, and how many recent calls are compared.                                                          | `8`     |
+| `CIRCLE_SLEEP_GUARD`          | `0`, `false`, `no` or `off` lets a foreground command start by sleeping 25 seconds or more; otherwise it is refused. See [Background jobs](background-jobs.md#when-a-job-ends). | on      |
 | `CIRCLE_PRUNE_TOOL_OUTPUTS`   | `0`, `false`, `no` or `off` turns off pruning of old tool output.                                                                         | on      |
 | `CIRCLE_PRUNE_PROTECT_TOKENS` | How much recent output stays untouched by pruning, in tokens. Older output is shortened in a batch once it adds up to half of this, at least 20,000 tokens, and the endpoint does not hold the conversation in its cache: see [Compaction](sessions.md#compaction). | a quarter of the model's context window, or of its input limit when that is smaller; at least `40000` |
 
