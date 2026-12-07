@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { CheckpointStore, emptyContextState } from '../src/checkpoint_store.js';
 import { ContextManager } from '../src/context_middleware.js';
+import { summaryTranscript } from '../src/compaction_engine.js';
 import {
   nextPruneState,
   pruneBatchTokens,
@@ -957,3 +958,57 @@ test('old tool output is cut only when that throws away no cache the endpoint wo
       BudgetExceeded,
     );
   }));
+test('a response stopped for repeating itself in an older session is read without its repeats, by a request and by a summary, and stays whole in history', async (t) => {
+  const root = scratch(t);
+  const store = new CheckpointStore(root);
+  cleanup(t, () => store.close());
+  const session = store.create(root, 'test');
+  const round =
+    'The login takes a client certificate. Import the client CA before the next try.\n\n';
+  const looping = `Reading the manual first.\n\n${round.repeat(11)}`;
+  const stopped: Message = {
+    id: 'stopped',
+    role: 'assistant',
+    content: looping,
+    completion: { reason: 'missing', client_stop: 'repetition' },
+    truncated: true,
+  };
+  // As a session stored before this was: the stopped response, and no note after it
+  store.append(session.id, [
+    { id: 'user', role: 'user', content: 'go' },
+    stopped,
+    { id: 'again', role: 'user', content: 'continue' },
+  ]);
+  const before = digest(store.messages(session.id));
+  const manager = new ContextManager(store, join(root, 'data'), {
+    autoCompact: false,
+  });
+  const projected = await manager.prepare(
+    session.id,
+    new ScriptedModel(),
+    '',
+    [],
+    new AbortController().signal,
+  );
+  const sent = projected.find((message) => message.id === 'stopped')!;
+  assert.ok(sent.content.startsWith('Reading the manual first.'));
+  assert.equal(sent.content.split('Import the client CA').length - 1, 1);
+  assert.deepEqual(sent.completion, stopped.completion);
+  // Every request reads it the same way, and history is not touched
+  const again = await manager.prepare(
+    session.id,
+    new ScriptedModel(),
+    '',
+    [],
+    new AbortController().signal,
+  );
+  assert.equal(
+    again.find((message) => message.id === 'stopped')!.content,
+    sent.content,
+  );
+  assert.equal(digest(store.messages(session.id)), before);
+
+  const transcript = summaryTranscript(stopped);
+  assert.equal(transcript.split('Import the client CA').length - 1, 1);
+  assert.match(transcript, /\[incomplete response: stopped after repeating\]/);
+});

@@ -169,6 +169,8 @@ function isInternalReminder(message: Message): boolean {
   );
 }
 
+const RESULT_NOTICES = new Set(['job_notice', 'repetition-guard']);
+
 /**
  * The notice of a background job that ended. With nothing of the model's or the person's between
  * a tool result and the notice, as when the job ended while a turn ran, the notice is sent as
@@ -176,9 +178,16 @@ function isInternalReminder(message: Message): boolean {
  * tools' output. Any other, as the one that wakes an idle conversation, stays a message of its
  * own: the request ends with it, and many endpoints take a request that ends with the user's
  * turn and no other.
+ *
+ * The note after a response stopped for repeating itself is sent the same way: with the results
+ * of the calls that response made and that were not run, or, when it made none, as the message
+ * the request ends with.
  */
-function isJobNotice(message: Message): boolean {
-  return message.role === 'user' && message.internal === 'job_notice';
+function isResultNotice(message: Message): boolean {
+  return (
+    message.role === 'user' &&
+    Boolean(message.internal && RESULT_NOTICES.has(message.internal))
+  );
 }
 
 function appendTextToChatContent(
@@ -792,7 +801,7 @@ export class GatewayModel implements ChatModel {
         if (!attachNote(content, !toolMedia.length)) pendingNotes.push(content);
         continue;
       }
-      if (isJobNotice(message) && messages.at(-1)?.role === 'tool') {
+      if (isResultNotice(message) && messages.at(-1)?.role === 'tool') {
         const content = commandExecutionModelContent(message);
         if (content.trim()) attachNote(content, false);
         continue;
@@ -1222,7 +1231,7 @@ export class GatewayModel implements ChatModel {
       } else if (isInternalReminder(message)) {
         const content = commandExecutionModelContent(message);
         if (content.trim()) text('developer', content);
-      } else if (lastResult && isJobNotice(message)) {
+      } else if (lastResult && isResultNotice(message)) {
         const note = commandExecutionModelContent(message);
         if (note.trim())
           lastResult.output =
@@ -1717,7 +1726,7 @@ export class GatewayModel implements ChatModel {
         // Completions, and so does the notice of a background job. Messages has no role for
         // them, and text beside a result in the user's turn reads as the person's words, to
         // a relay that splits the turn most of all.
-        if (isInternalReminder(message) || isJobNotice(message)) {
+        if (isInternalReminder(message) || isResultNotice(message)) {
           const note = commandExecutionModelContent(message);
           const before = messages.at(-1);
           const result =

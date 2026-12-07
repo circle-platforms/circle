@@ -116,7 +116,7 @@ The wait between tries doubles each time up to a cap (2 minutes for rate limits,
 
 Additional checks protect a turn:
 
-- A model that repeats itself while thinking is sent again with a reminder, twice at most. One that repeats itself in its answer is stopped.
+- A model that repeats itself while thinking is sent again with a reminder, twice at most. One that repeats itself in its answer is stopped: its tool calls are not run, and the turn goes on with one more request, which ends with a note that the repeats were not kept. A second response stopped that way in the same turn ends the turn as a failure. History keeps the response as it was written; later requests and summaries read what came before the repeats and one round of them.
 - A response that ends without a complete finish signal, reaches its output limit, is filtered, pauses, or ends with an unknown reason is kept as incomplete and reported as a failure. Partial text stays in history. Tool calls in that response are not run, even if their arguments parse; matching error results keep the history balanced.
 - A normally ended response with neither text nor tool calls is reported as empty. Circle does not automatically continue or resend it. You can continue with another message.
 - Provider finish reasons, the actual output limit where one was sent, and client repetition stops are stored with new responses. Older records stay unchanged; a missing field is not inferred from token counts.

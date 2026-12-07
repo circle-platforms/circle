@@ -122,6 +122,52 @@ test('completion failures leave one specific terminal error without duplicate gu
   }
 });
 
+test('a response stopped for repeating itself shows one notice, and the turn goes on to its answer', async (t) => {
+  const round =
+    'Import the client CA before the next try. Then log in again.\n\n';
+  const { app, model, ui, log } = await session(t, [
+    {
+      message: {
+        id: 'stopped-reply',
+        role: 'assistant',
+        content: `Reading the manual.\n\n${round.repeat(10)}`,
+        completion: { reason: 'missing', client_stop: 'repetition' },
+        truncated: true,
+      },
+    },
+    answer('done'),
+  ]);
+  // Two words: too short to ask for a session title.
+  await app.submit('keep going');
+  assert.deepEqual(app.state.notices, [
+    '✖ model response stopped after repeating; response incomplete',
+  ]);
+  assert.equal(model.requests.length, 2);
+  // The answer is on screen. The note the model reads is not: it is kept in the
+  // conversation and left out of what is drawn
+  ui.repaint();
+  const drawn = log
+    .filter(([kind]) => kind === 'screen')
+    .map(([, text]) => String(text))
+    .join('\n');
+  assert.match(drawn, /done/);
+  assert.doesNotMatch(drawn, /Your previous response was stopped/);
+  assert.equal(
+    app.state.messages.filter((row) => row.internal === 'repetition-guard')
+      .length,
+    1,
+  );
+  // The model was sent the note, and the stopped response without its repeats
+  const sent = model.requests[1]!.messages;
+  assert.equal(sent.at(-1)?.internal, 'repetition-guard');
+  assert.equal(
+    sent
+      .find((message) => message.id === 'stopped-reply')!
+      .content.split('Import the client CA').length - 1,
+    1,
+  );
+});
+
 test('a terminal session restores an incomplete response marker from history without making a model request', async (t) => {
   const failure = {
     message: {

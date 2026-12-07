@@ -2,6 +2,7 @@ import { safeKnowledgeCall } from './knowledge/tools.js';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { orderModeToolResults } from './tool_history.js';
+import { leaveOutRepetition } from './text_repetition.js';
 import type {
   ChatModel,
   Message,
@@ -378,6 +379,11 @@ function namedSecrets(
   );
 }
 
+/** What the model reads after a response of its own was stopped for repeating itself. */
+export const REPETITION_CONTINUE =
+  '<system-reminder data-source="repetition-guard">\n' +
+  'Your previous response was stopped because it began repeating the same text. The repeated part was not kept and is not part of this conversation. Do not restate it. Continue from the conversation above with the next concrete step, or say what blocks you.\n' +
+  '</system-reminder>';
 function turnsLeftToRemind(maxTurns: number): number {
   return maxTurns < 10 ? 0 : Math.min(20, Math.floor(maxTurns / 5));
 }
@@ -1336,6 +1342,9 @@ export class Harness {
     // each try is smaller than the one refused before it: with automatic compaction on,
     // a person never meets a full context that compaction could have made room in
     let refused: { input: number; times: number } | undefined;
+    // A response stopped for repeating itself is followed by one more request in the turn;
+    // a second one stopped the same way ends the turn
+    let continuedAfterRepetition = false;
     try {
       // Every step of this turn names it, for an endpoint that routes a turn's requests together.
       const turn = randomUUID();
@@ -1347,13 +1356,12 @@ export class Harness {
           this.turnsTaken >= this.options.maxTurns
         ) {
           this.turnLimitHit = true;
-          answer = String(
-            this.messages.findLast(
-              (message) =>
-                message.role === 'assistant' &&
-                String(message.content ?? '').trim(),
-            )?.content ?? '',
+          const said = this.messages.findLast(
+            (message) =>
+              message.role === 'assistant' &&
+              String(message.content ?? '').trim(),
           );
+          answer = String((said && leaveOutRepetition(said).content) ?? '');
           this.bus.emit('run_end', {
             payload: { answer },
             usage: { ...usage },
@@ -1424,7 +1432,9 @@ export class Harness {
           const messages = orderModeToolResults(
             this.options.prepareMessages
               ? await this.options.prepareMessages(signal)
-              : this.options.store.projectedMessages(this.sessionId),
+              : this.options.store
+                  .projectedMessages(this.sessionId)
+                  .map(leaveOutRepetition),
           );
           const frame = this.requestFrame();
           const request: ModelRequest = {
@@ -1434,8 +1444,17 @@ export class Harness {
             ...frame,
             messages,
             signal: stepSignal,
-            notice: (event) =>
-              this.bus.emit('info', { payload: { model_notice: event } }),
+            notice: (event) => {
+              // The guard sends the request again and what the attempt before it wrote
+              // is given up: it is not part of what this step has streamed
+              if (event.event === 'repeat_retry' || event.event === 'retry') {
+                this.streamed = '';
+                this.streamedThinking = '';
+                this.thinkingAt = undefined;
+                this.thinkingSeconds = undefined;
+              }
+              this.bus.emit('info', { payload: { model_notice: event } });
+            },
             token: (text, thinking) => {
               // Stop forwards nothing that arrives after the person stops the turn.
               if (stepSignal.aborted) return;
@@ -1543,6 +1562,19 @@ export class Harness {
                 status: 'error',
                 content: `not run: ${incomplete.message}`,
               });
+            if (
+              incomplete.code === 'repetition_stopped' &&
+              !continuedAfterRepetition
+            ) {
+              continuedAfterRepetition = true;
+              this.save({
+                id: randomUUID(),
+                role: 'user',
+                internal: 'repetition-guard',
+                content: REPETITION_CONTINUE,
+              });
+              continue;
+            }
             throw incomplete;
           }
           if (!calls.length) {

@@ -4,6 +4,12 @@ All notable changes to Circle are listed here, newest first. Circle generally fo
 
 ## Unreleased
 
+### Changed
+- **A response stopped for repeating itself is continued once, and its repeats are not sent again.** When the model's answer falls into a loop, Circle stops the response, as before. The turn now goes on with one more request, which ends with a note that the repeats were not kept; a second response stopped that way in the same turn ends the turn as a failure. Later requests and summaries read the stopped response as what came before the repeats and one round of them, in conversations saved earlier too, while history keeps it as it was written. Until now the turn ended at the first stop, and the whole response, repeats included, went back to the model with every later request. See [When a request fails](docs/models.md#when-a-request-fails).
+
+### Fixed
+- **The text of an attempt the model guard gave up is no longer saved with the response that failed after it.** When a response was sent again and the later attempt then failed, what the first attempt had streamed was kept as part of the saved response.
+
 ## 1.21.0 - 2026-12-04
 
 ### Added

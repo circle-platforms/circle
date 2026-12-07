@@ -2,10 +2,11 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { Harness } from '../src/harness.js';
+import { Harness, REPETITION_CONTINUE } from '../src/harness.js';
 import { CheckpointStore } from '../src/checkpoint_store.js';
 import { ApprovalPolicy, ApprovalStore } from '../src/approvals.js';
 import { ScriptedModel } from '../src/testing.js';
+import { withoutRepeatedTail } from '../src/text_repetition.js';
 import type { Message, ModelCompletion, Tool } from '../src/types.js';
 import type { CircleEvent } from '../src/events.js';
 import { scratch, cleanup } from './helpers.js';
@@ -169,14 +170,57 @@ test('old models without completion metadata remain compatible and completed too
     firstResult?.id,
   );
 });
-test('client repetition stop is incomplete even with visible text', async (t) => {
+const LOOP = `Reading the manual first.\n\n${'The login takes a client certificate. Import the client CA before the next try.\n\n'.repeat(9)}`;
+const repeating = (tools = false) => ({
+  message: assistant(
+    { reason: 'missing', client_stop: 'repetition' },
+    LOOP,
+    tools,
+  ),
+});
+const reminders = (messages: Message[]) =>
+  messages.filter((m) => m.internal === 'repetition-guard');
+
+test('a response stopped for repeating itself is followed by one more request, without its repeats or its tools', async (t) => {
   const state = setup(t, [
-    {
-      message: assistant(
-        { reason: 'missing', client_stop: 'repetition' },
-        'repeated',
-      ),
-    },
+    repeating(true),
+    { message: assistant(undefined, 'finished') },
+  ]);
+  const result = await state.harness.run('go');
+  assert.equal(result.answer, 'finished');
+  assert.equal(existsSync(state.sideEffect), false);
+  assert.equal(
+    state.events.some((e) => e.kind === 'run_error'),
+    false,
+  );
+
+  // History keeps the response as it was written, the call it did not run, and the note
+  const stored = state.store.messages(state.session.id);
+  assert.equal(stored.find((m) => m.role === 'assistant')?.content, LOOP);
+  assert.equal(
+    stored.find((m) => m.role === 'tool')?.content,
+    'not run: model response stopped after repeating; response incomplete',
+  );
+  assert.deepEqual(
+    reminders(stored).map((m) => m.content),
+    [REPETITION_CONTINUE],
+  );
+
+  // The next request reads the response without its repeats, and ends with the note
+  const next = state.model.requests[1]!.messages;
+  const sent = next.find((m) => m.role === 'assistant')!;
+  assert.equal(sent.content, withoutRepeatedTail(LOOP));
+  assert.equal(sent.content.split('Import the client CA').length - 1, 1);
+  assert.deepEqual(sent.tool_calls, [{ id: 'call', name: 'effect', args: {} }]);
+  assert.equal(next.at(-1)?.internal, 'repetition-guard');
+  assert.equal(next.at(-2)?.role, 'tool');
+});
+test('a second response stopped for repeating itself ends the turn, and the next turn has its own', async (t) => {
+  const state = setup(t, [
+    repeating(),
+    repeating(),
+    repeating(),
+    { message: assistant(undefined, 'finished') },
   ]);
   await assert.rejects(state.harness.run('go'));
   assert.equal(
@@ -184,6 +228,32 @@ test('client repetition stop is incomplete even with visible text', async (t) =>
       .completion_failure,
     'repetition_stopped',
   );
+  assert.equal(state.model.requests.length, 2);
+  assert.equal(reminders(state.store.messages(state.session.id)).length, 1);
+
+  const result = await state.harness.run('again');
+  assert.equal(result.answer, 'finished');
+  assert.equal(state.model.requests.length, 4);
+  assert.equal(reminders(state.store.messages(state.session.id)).length, 2);
+  // No request carries a repeat of any of the three stopped responses
+  for (const message of state.model.requests[3]!.messages)
+    if (message.role === 'assistant')
+      assert.equal(message.content.split('Import the client CA').length - 1, 1);
+});
+test('what an attempt wrote before the guard sent the request again is not saved with a later failure', async (t) => {
+  const state = setup(t, [
+    async (request) => {
+      request.token('looping thought ', true);
+      request.notice?.({ event: 'repeat_retry', attempt: 1, period: 8 });
+      request.token('fresh thought', true);
+      throw new Error('endpoint failed');
+    },
+  ]);
+  await assert.rejects(state.harness.run('go'), /endpoint failed/);
+  const partial = state.store
+    .messages(state.session.id)
+    .find((m) => m.interrupted);
+  assert.equal(partial?.thinking, 'fresh thought');
 });
 
 test('failed completion survives a database reopen without replay or dangling tool calls', async (t) => {
