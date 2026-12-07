@@ -866,15 +866,18 @@ export interface FakeHubBot {
   channel?: FakeHubChannel;
 }
 
-/** What the administrator saves for the channel: the bot of the messaging service and the application that scans the code. */
+/** What the administrator saves for the channel: the bot of the messaging service and, where there is one, the application that scans the code. */
 export interface FakeHubChannelOptions {
   /** The bot's id on the messaging service, and the secret its long connection is made with. */
   bot: string;
   botSecret: string;
-  /** The enterprise's id, the application that scans the code, and its secret: the identity the Hub keeps for binding. */
-  tenant: string;
-  application: string;
-  applicationSecret: string;
+  /**
+   * The enterprise's id, the application that scans the code, and its secret: the identity the Hub keeps for binding. Left out all
+   * three where the Hub has no such application: its word to the adapter has no identity then, and an account is bound by a code.
+   */
+  tenant?: string;
+  application?: string;
+  applicationSecret?: string;
 }
 
 /** One request of the adapter to the channel door, and how the Hub answered it. */
@@ -897,6 +900,8 @@ export interface FakeHubChannel {
   disable(): void;
   /** The member scans the code on the Hub's web page: this account of the messaging service is his from now on. */
   bind(subject: string, member: string): void;
+  /** The member asks the console for a binding code: six digits that make the account which sends them to the bot his, once. */
+  issueCode(member: string): string;
   /** The administrator unbinds the account. */
   unbind(subject: string): void;
   /** Every request of the adapter, in order. */
@@ -2051,7 +2056,7 @@ function createBotSurface(
   }
 
   // ---- the channel door -----------------------------------------------------------------------------------------------------
-  // POST /api/bot-channel/v1 (authorize, inbound, decide, next, receipt) and GET or PUT /api/bot-channel/v1/files/<sha256>: what the
+  // POST /api/bot-channel/v1 (authorize, inbound, decide, next, receipt, bind) and GET or PUT /api/bot-channel/v1/files/<sha256>: what the
   // adapter of the messaging service (WeChat Work) reaches of the Hub. Written from the Hub's own sources, never from the adapter's
   // reading of them:
   //  - hub/server/personal-bot.ts: handleBotChannel (a POST of JSON with no Origin, the channel token, the channel saved and
@@ -2068,6 +2073,8 @@ function createBotSurface(
   const stagingDirOfId = (id: string) =>
     join(hostDir, 'channel-staging', ownerHash(id));
   const bindings = new Map<string, string>();
+  // The binding codes the console gave out, and the name of the member each was given to
+  const bindCodes = new Map<string, string>();
   const intents = new Map<
     string,
     { member: string; subject: string; fileSha256: string | null }
@@ -2136,6 +2143,17 @@ function createBotSurface(
       case 'authorize':
         return shape(['action', 'subject'], ['action', 'subject']) &&
           channelWord(input.subject)
+          ? input
+          : undefined;
+      // Written from the brief of the change that adds it: the Hub's own channelInput does not have the operation yet
+      case 'bind':
+        return shape(
+          ['action', 'subject', 'code'],
+          ['action', 'subject', 'code'],
+        ) &&
+          channelWord(input.subject) &&
+          typeof input.code === 'string' &&
+          /^[0-9]{6}$/.test(input.code)
           ? input
           : undefined;
       case 'inbound': {
@@ -2770,6 +2788,47 @@ function createBotSurface(
     }
 
     const subject = String(op.subject);
+    if (action === 'bind') {
+      // The code the console gave a member, sent by the account that is to be his: 200 { bound, member } when it is taken, 403 for a code
+      // that is wrong or has expired, 409 for an account or a member that is bound to another
+      const name = bindCodes.get(String(op.code));
+      if (name === undefined)
+        return channelReply(
+          response,
+          action,
+          subject,
+          403,
+          botError(
+            'BOT_CLIENT_FORBIDDEN',
+            '绑定码不对或已过期',
+            '请成员在控制台重新获取绑定码后重试',
+          ),
+        );
+      const id = idOf(name);
+      const holder = bindings.get(subject);
+      const account = [...bindings].find(([, bound]) => bound === id)?.[0];
+      if (
+        (holder !== undefined && holder !== id) ||
+        (account !== undefined && account !== subject)
+      )
+        return channelReply(
+          response,
+          action,
+          subject,
+          409,
+          botError(
+            'BOT_CONFLICT',
+            '这个外部身份或这个成员已绑定另一方',
+            '请先在控制台解除原有绑定后重试',
+          ),
+        );
+      bindings.set(subject, id);
+      bindCodes.delete(String(op.code));
+      return channelReply(response, action, subject, 200, {
+        bound: true,
+        member: name,
+      });
+    }
     const member = bindings.get(subject);
     if (!member)
       return channelReply(
@@ -2984,8 +3043,9 @@ function createBotSurface(
     });
 
   function enableChannel(options: FakeHubChannelOptions): FakeHubChannel {
+    // Without an application the bot itself stands for the enterprise
     const issuer = sha256Of(
-      JSON.stringify(['bot-identity-v1', options.tenant]),
+      JSON.stringify(['bot-identity-v1', options.tenant ?? options.bot]),
     );
     const state = {
       options,
@@ -2997,11 +3057,15 @@ function createBotSurface(
     channelState = state;
     const configureFrame = () => ({
       action: 'configure',
-      identity: {
-        tenant: options.tenant,
-        application: options.application,
-        secret: options.applicationSecret,
-      },
+      ...(options.tenant !== undefined
+        ? {
+            identity: {
+              tenant: options.tenant,
+              application: options.application,
+              secret: options.applicationSecret,
+            },
+          }
+        : {}),
       channel: {
         bot: options.bot,
         secret: options.botSecret,
@@ -3025,6 +3089,13 @@ function createBotSurface(
       },
       bind(subject, member) {
         bindings.set(subject, idOf(member));
+      },
+      issueCode(member) {
+        let code: string;
+        do code = String(100000 + (randomBytes(4).readUInt32BE() % 900000));
+        while (bindCodes.has(code));
+        bindCodes.set(code, member);
+        return code;
       },
       unbind(subject) {
         bindings.delete(subject);

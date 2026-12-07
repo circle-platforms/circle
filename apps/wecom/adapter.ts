@@ -31,10 +31,12 @@ import {
   loginUrl,
 } from './identity.ts';
 import {
+  identityOf,
   inspectPrivateInput,
   privateInput,
   safeAttachmentName,
   type Channel,
+  type ConfigureFrame,
   type DeliveryItem,
   type FileRef,
   type Frame,
@@ -60,6 +62,9 @@ const DEFAULT_MAX_STAGING_AGE_MS = 2 * 60 * 60_000;
 const REJECTION_NOTICE_WINDOW_MS = 5 * 60_000;
 const MAX_HUB_INBOUND_TEXT_CHARS = 16000;
 const MAX_HUB_INBOUND_FILES = 8;
+// What the Hub registers for a refusal because the sender is bound to no member, and what the console gives a member to bind: six digits
+const UNBOUND_CODE = 'CHANNEL_IDENTITY_UNBOUND';
+const BIND_CODE_RE = /^[0-9]{6}$/;
 const TRANSIENT_WECOM_ERRCODES = new Set([
   -1, 40014, 42001, 42007, 45009, 45011, 45033,
 ]);
@@ -344,12 +349,20 @@ class TransientInboundError extends Error {
 class PermanentInboundError extends Error {
   readonly status: number;
   readonly reason?: RejectionReason;
+  // The registered code the Hub's refusal carried, when it carried one
+  readonly code?: string;
 
-  constructor(status: number, message: string, reason?: RejectionReason) {
+  constructor(
+    status: number,
+    message: string,
+    reason?: RejectionReason,
+    code?: string,
+  ) {
     super(message);
     this.name = 'PermanentInboundError';
     this.status = status;
     this.reason = reason;
+    this.code = code;
   }
 }
 
@@ -511,6 +524,12 @@ function splitInboundChunks(
   return chunks.length > 0 ? chunks : [{ text, files }];
 }
 
+// The six digits of a message that is nothing else (what the console shows a member to bind his account), or undefined
+function bindCodeOf(text: string): string | undefined {
+  const trimmed = text.trim();
+  return BIND_CODE_RE.test(trimmed) ? trimmed : undefined;
+}
+
 function splitChunkPlatformId(
   request: string,
   idx: number,
@@ -530,7 +549,9 @@ type RejectionReason =
   | 'staging_limit'
   | 'staging_expired'
   | 'channel_disabled'
-  | 'approval_stale';
+  | 'approval_stale'
+  | 'bind_rejected'
+  | 'bind_conflict';
 
 export interface ServeChannelOptions {
   mediaHosts?: Iterable<string>;
@@ -561,7 +582,8 @@ export class ChannelSession {
     id: string;
     scope: string;
     channel: Channel;
-    app: WeComApplication;
+    // Absent when the Hub has no self-built application: the sender is then the bot's own id of him, as it came
+    app?: WeComApplication;
     client: WSClient;
     ready: boolean;
   };
@@ -716,7 +738,7 @@ export class ChannelSession {
 
   configure(
     channel: Channel,
-    identity: Identity,
+    identity?: Identity,
     mediaHosts?: Iterable<string>,
   ) {
     this.allowedMediaHosts =
@@ -729,9 +751,11 @@ export class ChannelSession {
     const client = this.create(channel);
     const runtime = (this.current = {
       id,
-      scope: digest([identity.tenant, channel.bot]),
+      // Rows of an application are kept under [tenant, bot], rows of raw sender ids under [bot]: arrays of two lengths never serialize
+      // alike, so one kind of row is never read as the other's
+      scope: digest(identity ? [identity.tenant, channel.bot] : [channel.bot]),
       channel,
-      app: this.application(identity),
+      app: identity ? this.application(identity) : undefined,
       client,
       ready: false,
     } as NonNullable<typeof this.current>);
@@ -1101,7 +1125,7 @@ export class ChannelSession {
       }
       let authorizedSubject: string | undefined;
       try {
-        const subject = await runtime.app.fromBot(input.sender);
+        const subject = await this.subjectOf(runtime, input.sender);
         const allowed = await this.post(runtime, {
           action: 'authorize',
           subject,
@@ -1325,9 +1349,18 @@ export class ChannelSession {
     });
   }
 
+  // The enterprise's userid of the person a sender id stands for when the Hub has an application to ask; without one the id is the subject
+  private async subjectOf(
+    run: NonNullable<typeof this.current>,
+    sender: string,
+  ): Promise<string> {
+    return run.app ? run.app.fromBot(sender) : sender;
+  }
+
   private runtimeSecrets(run: NonNullable<typeof this.current>): string[] {
-    return [run.channel.token, run.channel.secret, run.app.app.secret].filter(
-      (s) => typeof s === 'string' && (s.length >= 4 || /[\r\n\s]/.test(s)),
+    return [run.channel.token, run.channel.secret, run.app?.app.secret].filter(
+      (s): s is string =>
+        typeof s === 'string' && (s.length >= 4 || /[\r\n\s]/.test(s)),
     );
   }
 
@@ -1415,6 +1448,7 @@ export class ChannelSession {
     prefix: string,
   ): Promise<PermanentInboundError> {
     let reason: RejectionReason = response.status;
+    let code: string | undefined;
     if (response.status === 403) {
       try {
         const raw = await response.text();
@@ -1423,6 +1457,7 @@ export class ChannelSession {
             code?: unknown;
             error?: unknown;
           };
+          if (typeof data?.code === 'string') code = data.code;
           if (
             data?.code === 'CHANNEL_DISABLED' ||
             data?.error === 'channel_disabled'
@@ -1440,12 +1475,15 @@ export class ChannelSession {
       response.status,
       prefix + response.status,
       reason,
+      code,
     );
   }
 
   private rejectionContent(reason: RejectionReason): {
     key: string;
     content: string;
+    // Sent each time it comes, not once in a while: the answer to a code the member typed
+    everyTime?: true;
   } {
     if (reason === 'text_too_long') {
       return {
@@ -1490,11 +1528,27 @@ export class ChannelSession {
         content: '该审批请求已失效或已完成处理，请直接发送新消息。',
       };
     }
+    if (reason === 'bind_rejected') {
+      return {
+        key: 'bind_rejected',
+        everyTime: true,
+        content:
+          '绑定未完成：绑定码不对或已过期。请在控制台重新获取；10 分钟内错满 5 次的，要过 10 分钟再发。',
+      };
+    }
+    if (reason === 'bind_conflict') {
+      return {
+        key: 'bind_conflict',
+        everyTime: true,
+        content:
+          '绑定未完成：这个企业微信账号已绑定别的控制台账户，或这个控制台账户已绑定别的企业微信账号。',
+      };
+    }
     if (reason === 403) {
       return {
         key: '403',
         content:
-          '消息未送达：当前企业账号尚未绑定机器人或访问权限已停用。请打开控制台设置页的机器人管理，扫描企业微信绑定二维码完成一次绑定，或联系管理员确认访问权限。',
+          '消息未送达：这个企业微信账号还没有绑定控制台账户，或绑定的账户已停用。请在控制台「设置 › 个人设置 › 企业微信」获取 6 位绑定码，发到这里。',
       };
     }
     if (reason === 413) {
@@ -1560,35 +1614,49 @@ export class ChannelSession {
     sender: string,
     reason: RejectionReason,
   ): Promise<void> {
-    const { key, content } = this.rejectionContent(reason);
+    const { key, content, everyTime } = this.rejectionContent(reason);
+    await this.sendNotice(run, sender, key, content, { limited: !everyTime });
+  }
+
+  // A notice to a member's account. A limited one goes once in REJECTION_NOTICE_WINDOW_MS for each (sender, key); the answers to a
+  // code the member typed are not repeats of one another, and each is sent.
+  private async sendNotice(
+    run: NonNullable<typeof this.current>,
+    sender: string,
+    key: string,
+    content: string,
+    { limited = true, label = 'rejection notice' } = {},
+  ): Promise<void> {
     const now = this.now();
     const limitKey = `${run.scope}\0${sender}\0${key}`;
-    const lastSentAt = this.rejectionNoticeAt.get(limitKey);
-    if (
-      lastSentAt !== undefined &&
-      now - lastSentAt < REJECTION_NOTICE_WINDOW_MS
-    ) {
-      return;
+    if (limited) {
+      const lastSentAt = this.rejectionNoticeAt.get(limitKey);
+      if (
+        lastSentAt !== undefined &&
+        now - lastSentAt < REJECTION_NOTICE_WINDOW_MS
+      ) {
+        return;
+      }
     }
     if (!run.ready || typeof run.client.sendMessage !== 'function') {
-      console.warn('[wecom] rejection notice failed:', {
+      console.warn(`[wecom] ${label} failed:`, {
         sender,
         reason: key,
         error: 'channel not ready',
       });
       return;
     }
-    this.recordRejectionNotice(limitKey, now);
+    if (limited) this.recordRejectionNotice(limitKey, now);
     try {
       const result = await run.client.sendMessage(sender, {
         msgtype: 'markdown',
         markdown: { content },
       });
       if (typeof result?.errcode === 'number' && result.errcode !== 0) {
-        if (this.rejectionNoticeAt.get(limitKey) === now) {
+        if (limited && this.rejectionNoticeAt.get(limitKey) === now) {
           this.rejectionNoticeAt.delete(limitKey);
         }
-        console.warn('[wecom] rejection notice failed:', {
+        console.warn(`[wecom] ${label} failed:`, {
           sender,
           reason: key,
           errcode: result.errcode,
@@ -1600,10 +1668,10 @@ export class ChannelSession {
         return;
       }
     } catch (error) {
-      if (this.rejectionNoticeAt.get(limitKey) === now) {
+      if (limited && this.rejectionNoticeAt.get(limitKey) === now) {
         this.rejectionNoticeAt.delete(limitKey);
       }
-      console.warn('[wecom] rejection notice failed:', {
+      console.warn(`[wecom] ${label} failed:`, {
         sender,
         reason: key,
         error: sanitizeLogError(error, this.runtimeSecrets(run)),
@@ -1714,8 +1782,10 @@ export class ChannelSession {
           .filter(Boolean)
           .join('\n');
         const chunks = splitInboundChunks(text, files);
+        // The name of the console account the Hub bound this sender to by the code he typed, when it did
+        let boundMember: string | undefined;
         try {
-          const subject = await run.app.fromBot(sender);
+          const subject = await this.subjectOf(run, sender);
           const pendingApproval =
             !files.length && chunks.length === 1
               ? (this.db
@@ -1813,10 +1883,27 @@ export class ChannelSession {
                   'hub inbound status ' + accepted.status,
                 );
               }
-              throw await this.rejectionErrorForResponse(
+              const refused = await this.rejectionErrorForResponse(
                 accepted,
                 'hub inbound status ',
               );
+              // The Hub knows no member of this account and the message is nothing but six digits: it may be the code the console gave him
+              const code =
+                refused.code === UNBOUND_CODE &&
+                chunks.length === 1 &&
+                !files.length
+                  ? bindCodeOf(chunk.text)
+                  : undefined;
+              if (code === undefined) throw refused;
+              boundMember = await this.bindWithCode(
+                run,
+                subject,
+                code,
+                refused,
+              );
+              this.db
+                .prepare('UPDATE batch SET sent_chunks=? WHERE seq=?')
+                .run(idx + 1, seq);
             }
           }
           if (run !== this.current) {
@@ -1842,6 +1929,15 @@ export class ChannelSession {
           });
           this.clearRetryWarnings(seq);
           await this.sweepStaging();
+          if (boundMember !== undefined) {
+            await this.sendNotice(
+              run,
+              sender,
+              'bind_done',
+              `已绑定控制台账户 ${boundMember}。`,
+              { limited: false, label: 'bind notice' },
+            );
+          }
           progressed = true;
         } catch (error) {
           if (run !== this.current) {
@@ -1921,6 +2017,52 @@ export class ChannelSession {
       }
       if (!progressed) break;
     }
+  }
+
+  // The Hub refused an inbound message because it knows no member of this account, and the message is six digits and nothing else: this
+  // sends them as a binding code. Returns the name of the console account the Hub bound the sender to. Otherwise it throws what the batch
+  // ends with: a retry when the Hub cannot be reached, the member's notice when the Hub takes the code as wrong or in conflict, and the
+  // refusal itself (the unbound notice) for any other answer, the one an older Hub that has no such operation gives included.
+  private async bindWithCode(
+    run: NonNullable<typeof this.current>,
+    subject: string,
+    code: string,
+    unbound: PermanentInboundError,
+  ): Promise<string> {
+    const answer = await this.post(run, { action: 'bind', subject, code });
+    if (answer.status === 200) {
+      // An answer that is no JSON bound nobody
+      const body = (await answer.json().catch(() => null)) as {
+        bound?: unknown;
+        member?: unknown;
+      } | null;
+      if (
+        body?.bound === true &&
+        typeof body.member === 'string' &&
+        body.member.trim()
+      )
+        return body.member.trim();
+      throw unbound;
+    }
+    await answer.body?.cancel();
+    if (this.isTransientStatus(answer.status)) {
+      throw new TransientInboundError('hub bind status ' + answer.status);
+    }
+    if (answer.status === 403) {
+      throw new PermanentInboundError(
+        403,
+        'hub bind status 403',
+        'bind_rejected',
+      );
+    }
+    if (answer.status === 409) {
+      throw new PermanentInboundError(
+        409,
+        'hub bind status 409',
+        'bind_conflict',
+      );
+    }
+    throw unbound;
   }
 
   private async flushOutbound(run: NonNullable<typeof this.current>) {
@@ -2153,6 +2295,7 @@ export async function serveChannel(
       const frame = JSON.parse(Buffer.concat(parts).toString());
       switch (frame.action) {
         case 'configure': {
+          const configure: ConfigureFrame = frame;
           let mediaHosts: string[] | undefined;
           if (frame.mediaHosts !== undefined) {
             if (
@@ -2163,7 +2306,11 @@ export async function serveChannel(
             }
             mediaHosts = frame.mediaHosts as string[];
           }
-          adapter.configure(frame.channel, frame.identity, mediaHosts);
+          adapter.configure(
+            configure.channel,
+            identityOf(configure.identity),
+            mediaHosts,
+          );
           return reply(200, { configured: true });
         }
         case 'disconnect':

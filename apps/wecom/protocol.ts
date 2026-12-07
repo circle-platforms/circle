@@ -36,6 +36,34 @@ export interface Identity {
   secret: string;
 }
 
+/**
+ * What the Hub tells the adapter over its private socket. `identity` (the self-built application that turns the bot's sender id into
+ * the enterprise's userid) is there only when the Hub has such an application; without it the sender id goes to the Hub as it is.
+ */
+export interface ConfigureFrame {
+  action: 'configure';
+  channel: Channel;
+  identity?: Identity;
+  mediaHosts?: string[];
+}
+
+/**
+ * The identity of a `configure` frame: none when the frame leaves it out (or says null), the identity when it is whole. One that is
+ * there but is not whole is refused, never read as none: that would switch the adapter to raw sender ids by a mistake in the frame.
+ */
+export function identityOf(value: unknown): Identity | undefined {
+  if (value === undefined || value === null) return undefined;
+  const fields = value as Partial<Record<keyof Identity, unknown>>;
+  if (
+    typeof value !== 'object' ||
+    typeof fields.tenant !== 'string' ||
+    typeof fields.application !== 'string' ||
+    typeof fields.secret !== 'string'
+  )
+    throw new Error('invalid identity');
+  return value as Identity;
+}
+
 export interface Channel {
   bot: string;
   secret: string;

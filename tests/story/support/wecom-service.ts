@@ -65,6 +65,8 @@ export interface WecomService {
   applicationSecret: string;
   /** The fetch the adapter is given: the service's own interface answers here, anything else goes where it was sent. */
   fetcher: typeof fetch;
+  /** The path of every request the adapter made to the enterprise's own interface (who a sender is), in order. */
+  enterpriseRequests: string[];
   /** An account of a person, made on first use. */
   account(name: string): WecomAccount;
   /** Whether the bot's long connection is up and was accepted. */
@@ -118,6 +120,7 @@ export async function startWecomService(t: TestContext): Promise<WecomService> {
   const media = new Map<string, { name: string; bytes: Buffer }>();
   const downloads = new Map<string, { name: string; data: Buffer }>();
   const tokens = new Set<string>();
+  const enterpriseRequests: string[] = [];
   let counter = 0;
   let connection: WebSocket | undefined;
 
@@ -304,6 +307,7 @@ export async function startWecomService(t: TestContext): Promise<WecomService> {
     const url = new URL(
       typeof input === 'string' || input instanceof URL ? input : input.url,
     );
+    if (url.hostname === API_HOST) enterpriseRequests.push(url.pathname);
     return url.hostname === API_HOST || url.hostname === FILE_HOST
       ? answerHttp(url, init)
       : fetch(input, init);
@@ -336,6 +340,7 @@ export async function startWecomService(t: TestContext): Promise<WecomService> {
     application,
     applicationSecret,
     fetcher,
+    enterpriseRequests,
     account(name) {
       let account = accounts.get(name);
       if (!account) {
@@ -455,20 +460,26 @@ export interface Wecom {
 /**
  * The messaging service, the adapter in front of the Hub's channel door and the Hub's own word to the adapter, as a deployment
  * has them: the administrator saved the channel, the adapter runs over the Hub's bot-runtime directory next to the bot host, the Hub
- * told it the channel, and its long connection to the service is up.
+ * told it the channel, and its long connection to the service is up. With `selfBuiltApp: false` the enterprise has no application that
+ * scans the code: the administrator saved none, and the Hub's word to the adapter has no identity.
  */
 export async function startWecom(
   t: TestContext,
   scene: BotScene,
+  options: { selfBuiltApp?: boolean } = {},
 ): Promise<Wecom> {
   const { adapter, sdk } = await loadAdapter();
   const service = await startWecomService(t);
   const channel = scene.bot.enableChannel({
     bot: service.bot,
     botSecret: service.botSecret,
-    tenant: service.tenant,
-    application: service.application,
-    applicationSecret: service.applicationSecret,
+    ...(options.selfBuiltApp === false
+      ? {}
+      : {
+          tenant: service.tenant,
+          application: service.application,
+          applicationSecret: service.applicationSecret,
+        }),
   });
   const close = await adapter.serveChannel(scene.hostDir, {
     create: (made) =>
@@ -491,5 +502,5 @@ export async function startWecom(
   return { service, channel };
 }
 
-/** Words that tell a person how to bind his account: scan the code. */
-export const TELLS_TO_SCAN = /扫码|扫描|扫一扫|二维码/;
+/** Words that tell a person how to bind his account: get the code of six digits in the console and send it to the bot. */
+export const TELLS_TO_SEND_THE_CODE = /绑定码/;
