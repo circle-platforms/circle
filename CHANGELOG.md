@@ -4,6 +4,14 @@ All notable changes to Circle are listed here, newest first. Circle generally fo
 
 ## Unreleased
 
+### Changed
+- **A response stopped for repeating itself is continued once, and its repeats are not sent again.** When the model's answer falls into a loop, Circle stops the response, as before. The turn now goes on with one more request, which ends with a note that the repeats were not kept; a second response stopped that way in the same turn ends the turn as a failure. Later requests and summaries read the stopped response as what came before the repeats and one round of them, in conversations saved earlier too, while history keeps it as it was written. Until now the turn ended at the first stop, and the whole response, repeats included, went back to the model with every later request. See [When a request fails](docs/models.md#when-a-request-fails).
+- **A foreground command that starts by sleeping 25 seconds or more is refused.** `sleep 60`, or `cd build && sleep 120 && tail log`, is refused before it runs or asks for approval, and the model is told what to do instead: end its turn to wait for a background job, whose notice will come, or run a command that exits when a condition is true as a background job. The time counts when it is a plain number of seconds; a shorter bare `sleep` still ends as soon as one of the model's jobs ends. `CIRCLE_SLEEP_GUARD=0` turns the refusal off. The reminder a model gets when it keeps polling a running job now names the job and tells it to end its turn, and it no longer names a subagent's jobs, which send the conversation no notice. See [When a job ends](docs/background-jobs.md#when-a-job-ends).
+- **Moonshot's endpoints and the Kimi coding plans are sent the model's reasoning back.** On the OpenAI protocol a response's reasoning now goes back with it as `reasoning_content` to the endpoints that ask for the whole response back, as Moonshot does for its Kimi K3 models. It goes back only to the same API URL, key and model that wrote it. An endpoint that answers HTTP 400 or 422 naming `reasoning_content` gets the request once more without it, and that connection leaves it out from then on. `replay_reasoning` in a model's settings turns this on for another endpoint, or off for these. Until now no request on this protocol carried it. See [Connect an endpoint](docs/models.md#connect-an-endpoint).
+
+### Fixed
+- **The text of an attempt the model guard gave up is no longer saved with the response that failed after it.** When a response was sent again and the later attempt then failed, what the first attempt had streamed was kept as part of the saved response.
+
 ## 1.21.0 - 2026-12-04
 
 ### Added

@@ -18,7 +18,15 @@ import { Sandbox, identityEnvironment } from './sandbox.js';
 import { loadToolPrompt } from './system_prompt.js';
 import { applyPatch, patchFilePaths, patchSummary } from './apply_patch.js';
 import { QUESTION_SCHEMA } from './questions.js';
-import { JobRegistry, commandAnswer, jobLine, jobNotice } from './jobs.js';
+import {
+  JobRegistry,
+  LONG_SLEEP_SECONDS,
+  commandAnswer,
+  jobLine,
+  jobNotice,
+  leadingSleep,
+} from './jobs.js';
+import { envFlag } from './model_guard.js';
 import {
   MAX_LINE_CHARS,
   readTextWindow,
@@ -77,7 +85,9 @@ export interface ToolHooks {
     jobId: string,
     message: string,
   ) => string | Promise<string>;
-  jobOwner?: (context: ToolContext) => import('./jobs.js').JobOwner;
+  jobOwner?: (
+    context: Pick<ToolContext, 'sessionId'>,
+  ) => import('./jobs.js').JobOwner;
   displayCommand?: (rawCommand: string, context: ToolContext) => string;
   todos?: (todos: Todo[]) => void;
   question?: (
@@ -567,7 +577,7 @@ export function buildTools(sandbox: Sandbox, hooks: ToolHooks = {}): Tool[] {
     );
     return grepSearch(sandbox, args, context.signal);
   });
-  add(
+  const execute = add(
     'execute',
     'execute',
     schema(
@@ -655,6 +665,35 @@ export function buildTools(sandbox: Sandbox, hooks: ToolHooks = {}): Tool[] {
       );
     },
   );
+  if (hooks.jobs) {
+    // A call that waits where a notice would come is refused, with what to do instead. A
+    // subagent gets no turn when a job ends: it is told of `wait_jobs`, where the
+    // conversation is told to end its turn.
+    execute.refuse = (args, context) => {
+      if (
+        typeof args.command !== 'string' ||
+        args.background === true ||
+        !envFlag('CIRCLE_SLEEP_GUARD')
+      )
+        return undefined;
+      const subagent = hooks.jobOwner?.(context)?.parent !== undefined;
+      const sleep = leadingSleep(args.command);
+      if (!sleep || sleep.seconds < LONG_SLEEP_SECONDS) return undefined;
+      const rest = Array.from(sleep.rest.replace(/\s+/g, ' '));
+      const what = rest.length
+        ? `\`${sleep.sleep}\` followed by \`${rest.slice(0, 200).join('')}${rest.length > 200 ? '…' : ''}\``
+        : `standalone \`${sleep.sleep}\``;
+      const condition =
+        'run a command that exits once it is true with background: true, such as `until grep -q READY server.log; do sleep 2; done`';
+      return (
+        `Blocked: ${what}. Nothing was run: a foreground command that starts by sleeping ${LONG_SLEEP_SECONDS} seconds or more is refused. ` +
+        (subagent
+          ? `To wait for a background job you started, call wait_jobs with its id. To wait for something else, ${condition}, then call wait_jobs with its id. `
+          : `To wait for a background job you started, end your turn: you will be notified when it ends. To wait for something else, ${condition}: its notice arrives when it exits. `) +
+        'Do not chain shorter sleeps to work around this block.'
+      );
+    };
+  }
   if (hooks.localSkills) {
     const localSkills = hooks.localSkills;
     const root = localSkills.root ?? SKILLS_ROOT;

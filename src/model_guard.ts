@@ -365,12 +365,18 @@ export function isExtraContentError(error: unknown): boolean {
   if (![400, 422].includes(statusOf(error) ?? 0)) return false;
   return /\bextra_content\b/i.test(String(record(error).message || error));
 }
+/** An endpoint that will not take a response's `reasoning_content` back. */
+export function isReasoningContentError(error: unknown): boolean {
+  if (![400, 422].includes(statusOf(error) ?? 0)) return false;
+  return /\breasoning_content\b/i.test(String(record(error).message || error));
+}
 export function rejectedParameters(error: unknown): string[] {
   if (
     isThinkingSignatureError(error) ||
     isEncryptedReasoningError(error) ||
     isMissingThoughtSignatureError(error) ||
-    isExtraContentError(error)
+    isExtraContentError(error) ||
+    isReasoningContentError(error)
   )
     return [];
   if (![400, 422].includes(statusOf(error) ?? 0)) return [];
