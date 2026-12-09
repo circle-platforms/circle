@@ -35,7 +35,7 @@ export function NetworkStatus() {
           'Circle checks a server against these before it sends anything: its model, the model list, updates, a page it opens, and a server it reaches by URL. Certificates are never accepted without this check, and Circle never changes the trust of the operating system itself.',
         )}
       </p>
-      <dl className="facts">
+      <dl className="ch-kv">
         <div>
           <dt>{t('trusted in total')}</dt>
           <dd>

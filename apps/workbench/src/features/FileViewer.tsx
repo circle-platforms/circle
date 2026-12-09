@@ -7,7 +7,7 @@ import { Tooltip } from 'radix-ui';
 import type { IRange } from 'monaco-editor';
 import { useRuntime } from '../app/context';
 import { currentSession } from '../model/state';
-import { Button, IconButton, Status } from '../components/common';
+import { Button, IconButton, Status, EMPTY_STATE } from '../components/common';
 import { t, tn } from '../i18n';
 import {
   workspaceCall,
@@ -707,7 +707,7 @@ export function FileViewer({
             </IconButton>
           </span>
         </header>
-        <div className="empty-state" role="status">
+        <div className={`${EMPTY_STATE} empty-state`} role="status">
           {t('loading file')}
         </div>
       </section>
@@ -716,14 +716,16 @@ export function FileViewer({
   // is named as such, with the folder it is in, never as missing
   if (!document && /binary files cannot be edited as text/.test(error))
     return (
-      <div className="empty-state" role="alert">
-        <h3>{t('{file} is not a text file', { file: fileName })}</h3>
+      <div className={`${EMPTY_STATE} empty-state`} role="alert">
+        <h3 className="ch-empty-title">
+          {t('{file} is not a text file', { file: fileName })}
+        </h3>
         <p>
           {t(
             'Circle opens text files and pictures here, and pages and PDFs in the browser.',
           )}
         </p>
-        <span className="empty-state-actions">
+        <span className="ch-empty-actions empty-state-actions">
           {/\.pdf$/i.test(path) && sources && (
             <Button onClick={() => sources.openFile(path)}>
               {t('open in browser')}
@@ -744,8 +746,8 @@ export function FileViewer({
     );
   if (!document)
     return (
-      <div className="empty-state">
-        <h3>{t('file not found')}</h3>
+      <div className={`${EMPTY_STATE} empty-state`}>
+        <h3 className="ch-empty-title">{t('file not found')}</h3>
         {error && <p role="alert">{error}</p>}
         <Button onClick={onClose}>{t('back to conversation')}</Button>
       </div>

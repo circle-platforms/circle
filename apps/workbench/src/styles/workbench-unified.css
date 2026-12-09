@@ -11,18 +11,6 @@
   --workbench-section-background: var(--surface);
   --workbench-secondary: var(--muted);
 }
-.page-heading {
-  align-items: flex-start;
-  gap: var(--workbench-space-4);
-}
-.page-heading h1 {
-  font-weight: 550;
-  letter-spacing: -0.015em;
-}
-.page-heading p {
-  line-height: 1.6;
-  max-width: 68ch;
-}
 .ch-btn[aria-pressed='true'] {
   background: var(--active);
   color: var(--fg);
@@ -46,10 +34,6 @@
 .page :is(.empty-state, .data-block) {
   min-width: 0;
 }
-.facts dd,
 .file-chip {
   min-width: 0;
-}
-.facts dd {
-  overflow-wrap: anywhere;
 }

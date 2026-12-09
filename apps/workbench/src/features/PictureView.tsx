@@ -1,7 +1,7 @@
 import { Image as ImageIcon, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useRuntime } from '../app/context';
-import { IconButton } from '../components/common';
+import { IconButton, EMPTY_STATE } from '../components/common';
 import { t } from '../i18n';
 import { formatBytes } from '../model/format';
 import { currentSession } from '../model/state';
@@ -122,7 +122,10 @@ export function PictureView({
           />
         </div>
       ) : (
-        <div className="empty-state" role={shown.error ? 'alert' : 'status'}>
+        <div
+          className={`${EMPTY_STATE} empty-state`}
+          role={shown.error ? 'alert' : 'status'}
+        >
           {shown.error ? (
             <>
               <p>{t('{file} could not be opened', { file: name })}</p>

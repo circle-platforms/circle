@@ -438,30 +438,11 @@
 /* A mode with nothing to show yet: its icon and one line in the middle of the pane, the
    way the browser looks before a page is opened. */
 .pane-empty {
-  /* Centred in the whole pane, whatever else the mode lays out around it. */
+  /* Centred in the whole pane, whatever else the mode lays out around it; the look is ch-empty's. */
   position: absolute;
   inset: 0;
   pointer-events: none;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
   justify-content: center;
-  gap: 6px;
-  padding: 24px;
-  text-align: center;
-  color: var(--muted);
-}
-.pane-empty > svg {
-  margin-bottom: 8px;
-  color: var(--muted);
-}
-.pane-empty > h3,
-.inspector .pane-empty > h3 {
-  margin: 0;
-  padding: 0;
-  color: var(--fg);
-  font-size: var(--ui-size);
-  font-weight: 500;
 }
 .pane-empty > p {
   margin: 0;

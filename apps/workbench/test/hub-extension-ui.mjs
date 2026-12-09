@@ -260,7 +260,7 @@ try {
         await filesRow.locator('.record-main').click();
         await page
           .getByRole('dialog')
-          .locator('.facts dd')
+          .locator('.ch-kv dd')
           .getByText('connected', { exact: true })
           .waitFor();
         await open('/page/extensions?plugin=hub');

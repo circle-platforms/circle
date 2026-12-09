@@ -1444,30 +1444,6 @@ button.project-chip > span:first-of-type {
   margin-bottom: 12px;
 }
 
-.facts {
-  margin: 10px 0;
-  font-size: var(--ui-small);
-}
-.facts > div {
-  display: flex;
-  gap: 16px;
-  line-height: 1.8;
-  padding: 7px 0;
-  border-bottom: 1px solid var(--border);
-}
-.facts dt {
-  color: var(--muted);
-  min-width: 90px;
-  flex-shrink: 0;
-}
-.facts dd {
-  margin: 0;
-  min-width: 0;
-  overflow-wrap: anywhere;
-  flex: 1;
-  color: var(--secondary);
-}
-
 .facts-note dd {
   flex: none;
 }
@@ -1874,24 +1850,6 @@ button.project-chip > span:first-of-type {
   min-height: 0;
   overflow: auto;
   padding: 32px 36px 60px;
-}
-.page-heading {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 20px;
-  margin-bottom: 27px;
-}
-.page-heading h1 {
-  font-size: calc(var(--ui-size) + 10px);
-  letter-spacing: -0.6px;
-  font-weight: 600;
-}
-.page-heading p {
-  font-size: var(--ui-small);
-  color: var(--muted);
-  margin-top: 10px;
-  line-height: 1.7;
 }
 .list-toolbar {
   display: flex;
@@ -2715,7 +2673,11 @@ button.project-chip > span:first-of-type {
   outline-offset: 4px;
   border-radius: 5px;
 }
-.empty-state,
+/* An empty state fills a good part of its pane, centred; its look is the design library's (ch-empty). */
+.empty-state {
+  justify-content: center;
+  min-height: 220px;
+}
 .permission-state {
   display: flex;
   flex-direction: column;
@@ -2727,7 +2689,6 @@ button.project-chip > span:first-of-type {
   padding: 24px;
   color: var(--muted);
 }
-.empty-state h3,
 .permission-state h2 {
   font-size: var(--ui-large);
   color: var(--secondary);
@@ -2887,12 +2848,12 @@ button.project-chip > span:first-of-type {
   .page {
     padding: 23px 17px;
   }
-  .page-heading {
+  .ch-page-head {
     align-items: flex-start;
     gap: 12px;
     flex-wrap: wrap;
   }
-  .page-heading h1 {
+  .ch-page-head-title {
     font-size: calc(var(--ui-size) + 8px);
   }
   .list-toolbar {
@@ -3042,7 +3003,7 @@ button.project-chip > span:first-of-type {
   padding-bottom: 7px;
 }
 @media (max-width: 760px) {
-  .page-heading > .inline-actions {
+  .ch-page-head-top > .inline-actions {
     flex-wrap: wrap;
     width: 100%;
   }

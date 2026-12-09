@@ -12,12 +12,13 @@ import {
 import { segClass } from 'circle-design/components/segmented';
 import { switchClass, switchCtlClass } from 'circle-design/components/switch';
 import { ChevronDown, ChevronRight, FileText, Search, X } from 'lucide-react';
-import { Button, IconButton, ICON_BUTTON } from './ui';
+import { Button, IconButton, ICON_BUTTON, EMPTY_STATE } from './ui';
 import { t } from '../i18n';
 export {
   Button,
   IconButton,
   ICON_BUTTON,
+  EMPTY_STATE,
   Modal,
   Badge,
   DataBlock,
@@ -46,12 +47,14 @@ export function Page({
 }) {
   return (
     <section className={`page ${className}`.trim()}>
-      <header className="page-heading">
-        <div>
-          <h1>{title}</h1>
-          {description && <p>{description}</p>}
+      <header className="ch-page-head">
+        <div className="ch-page-head-top">
+          <div className="ch-page-head-main">
+            <h1 className="ch-page-head-title">{title}</h1>
+            {description && <p className="ch-page-head-facts">{description}</p>}
+          </div>
+          {action}
         </div>
-        {action}
       </header>
       {children}
     </section>
@@ -107,7 +110,7 @@ export function Facts({
   notes?: readonly string[];
 }) {
   return (
-    <dl className="facts">
+    <dl className="ch-kv">
       {Object.entries(values).map(([key, value]) => (
         <div key={key}>
           <dt>{key}</dt>

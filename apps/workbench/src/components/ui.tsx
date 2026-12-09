@@ -1,6 +1,7 @@
 import { badgeClass, dotClass } from 'circle-design/components/badge';
 import { btnClass, type ButtonVariant } from 'circle-design/components/button';
 import { iconBtnClass } from 'circle-design/components/icon-button';
+import { emptyClass } from 'circle-design/components/empty-state';
 import {
   Check,
   Copy,
@@ -75,6 +76,9 @@ export function Button({
 }
 // The shared design library's buttons at the compact sizes of the workbench's bars and rows.
 export const ICON_BUTTON = iconBtnClass({ size: 'sm' });
+// Empty states: a whole page's centred; a pane's centred and compact. The old names stay as hooks for placement.
+export const EMPTY_STATE = emptyClass({ center: true });
+export const PANE_EMPTY = emptyClass({ center: true, compact: true });
 // A button's look is in its class names: primary or danger; anything else is a plain (secondary) button.
 // Other names (a place's own, such as github-try) stay on the element.
 function buttonClasses(className: string): string {
@@ -392,11 +396,13 @@ export function PaneEmpty({
 }) {
   return (
     <div
-      className={`pane-empty${className ? ` ${className}` : ''}`}
+      className={`${PANE_EMPTY} pane-empty${className ? ` ${className}` : ''}`}
       role="status"
     >
-      <Icon size={22} strokeWidth={1.5} />
-      {title && <h3>{title}</h3>}
+      <span className="ch-empty-art">
+        <Icon size={22} strokeWidth={1.5} />
+      </span>
+      {title && <h3 className="ch-empty-title">{title}</h3>}
       {children}
     </div>
   );
@@ -411,10 +417,10 @@ export function EmptyState({
   icon?: ReactNode;
 }) {
   return (
-    <div className="empty-state">
-      {icon ?? <Search size={25} />}
-      <h3>{title}</h3>
-      {children && <p>{children}</p>}
+    <div className={`${EMPTY_STATE} empty-state`}>
+      <span className="ch-empty-art">{icon ?? <Search size={25} />}</span>
+      <h3 className="ch-empty-title">{title}</h3>
+      {children && <p className="ch-empty-text">{children}</p>}
     </div>
   );
 }

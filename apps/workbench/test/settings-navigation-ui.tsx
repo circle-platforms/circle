@@ -77,9 +77,11 @@ function Fixture() {
         >
           {/* A long page, to see that a new group starts at its top. */}
           <section className="page" key={active} data-group={active}>
-            <header className="page-heading">
-              <div>
-                <h1>{active}</h1>
+            <header className="ch-page-head">
+              <div className="ch-page-head-top">
+                <div className="ch-page-head-main">
+                  <h1 className="ch-page-head-title">{active}</h1>
+                </div>
               </div>
             </header>
             <input

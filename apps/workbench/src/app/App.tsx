@@ -82,6 +82,7 @@ import {
   SearchInput,
   DataBlock,
   EmptyState,
+  EMPTY_STATE,
 } from '../components/common';
 import { Conversation } from '../features/Conversation';
 import { Home } from '../features/Home';
@@ -1536,8 +1537,8 @@ export function App() {
       <pluginPage.page.component sessionId={session.id} />
     </PluginBoundary>
   ) : page && installedPage ? (
-    <div className="empty-state">
-      <h3>{t('plugin disabled')}</h3>
+    <div className={`${EMPTY_STATE} empty-state`}>
+      <h3 className="ch-empty-title">{t('plugin disabled')}</h3>
       <p>{t('Records and execution state have been preserved.')}</p>
       <Button onClick={() => navigate('/page/extensions')}>
         {t('manage interface components')}

@@ -2,7 +2,7 @@ import { ClipboardList, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useRuntime } from '../app/context';
 import { currentSession } from '../model/state';
-import { IconButton } from '../components/common';
+import { IconButton, EMPTY_STATE } from '../components/common';
 import { Markdown } from '../components/Markdown';
 import { fullTime, shownTime } from '../model/time';
 import { t } from '../i18n';
@@ -75,7 +75,10 @@ export function PlanView({
           )}
         </div>
       ) : file ? (
-        <div className="empty-state" role={other.error ? 'alert' : 'status'}>
+        <div
+          className={`${EMPTY_STATE} empty-state`}
+          role={other.error ? 'alert' : 'status'}
+        >
           {other.error ? (
             <>
               <p>{t('{file} could not be opened', { file: name })}</p>
@@ -86,7 +89,7 @@ export function PlanView({
           )}
         </div>
       ) : (
-        <div className="empty-state" role="status">
+        <div className={`${EMPTY_STATE} empty-state`} role="status">
           {t('Circle has not written a plan in this conversation yet.')}
         </div>
       )}

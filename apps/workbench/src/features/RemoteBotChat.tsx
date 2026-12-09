@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useRuntime } from '../app/context';
 import { useStableCallback } from '../app/stable-callback';
 import { MessageView } from '../components/MessageView';
-import { Button, FileChip } from '../components/common';
+import { Button, FileChip, EMPTY_STATE } from '../components/common';
 import {
   CertificateTrustPrompt,
   HubReloginForm,
@@ -80,8 +80,11 @@ function DisconnectedPanel({
 }) {
   const [openError, setOpenError] = useState('');
   return (
-    <div className="empty-state" data-bot-error-kind="disconnected">
-      <h2>{t('remote bot disconnected')}</h2>
+    <div
+      className={`${EMPTY_STATE} empty-state`}
+      data-bot-error-kind="disconnected"
+    >
+      <h2 className="ch-empty-title">{t('remote bot disconnected')}</h2>
       {signIn ? (
         <HubSignInGuidance
           signIn={signIn}
@@ -121,7 +124,7 @@ function DisconnectedPanel({
           {openError}
         </p>
       )}
-      <span className="empty-state-actions">
+      <span className="ch-empty-actions empty-state-actions">
         {signIn && (
           <HubSignInButtons signIn={signIn} onOpenError={setOpenError} />
         )}
@@ -493,8 +496,11 @@ function Chat({
         settingsPath,
       });
     return (
-      <div className="empty-state" data-bot-error-kind={view.kind}>
-        <h2>{view.title}</h2>
+      <div
+        className={`${EMPTY_STATE} empty-state`}
+        data-bot-error-kind={view.kind}
+      >
+        <h2 className="ch-empty-title">{view.title}</h2>
         <p role="status">{view.cause}</p>
         <p className="muted small">{view.action}</p>
         {view.detail && <p className="muted small">{view.detail}</p>}
@@ -505,7 +511,7 @@ function Chat({
             onSuccess={() => setEpoch((n) => n + 1)}
           />
         )}
-        <span className="empty-state-actions">
+        <span className="ch-empty-actions empty-state-actions">
           {view.canReauthorize && (
             <Button
               className="primary"
