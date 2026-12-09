@@ -56,36 +56,40 @@ function Fixture() {
   const [active, setActive] = useState('appearance');
   return (
     <div
-      className="dialog-content settings-dialog"
+      className="ch-dialog dialog-content settings-dialog"
       onKeyDown={(event) => {
         if (event.key === 'Escape') effects.escaped++;
       }}
     >
-      <div className="dialog-heading">
-        <h2>{t('settings')}</h2>
+      <div className="ch-dialog-head">
+        <div className="ch-dialog-titles">
+          <h2 className="ch-dialog-title">{t('settings')}</h2>
+        </div>
       </div>
-      <SettingsLayout
-        groups={groups()}
-        active={active}
-        onSelect={(id) => {
-          effects.selected.push(id);
-          setActive(id);
-        }}
-      >
-        {/* A long page, to see that a new group starts at its top. */}
-        <section className="page" key={active} data-group={active}>
-          <header className="page-heading">
-            <div>
-              <h1>{active}</h1>
-            </div>
-          </header>
-          <input
-            aria-label="synthetic credential"
-            defaultValue="secret-token"
-          />
-          <div style={{ height: 1600 }} />
-        </section>
-      </SettingsLayout>
+      <div className="ch-dialog-body">
+        <SettingsLayout
+          groups={groups()}
+          active={active}
+          onSelect={(id) => {
+            effects.selected.push(id);
+            setActive(id);
+          }}
+        >
+          {/* A long page, to see that a new group starts at its top. */}
+          <section className="page" key={active} data-group={active}>
+            <header className="page-heading">
+              <div>
+                <h1>{active}</h1>
+              </div>
+            </header>
+            <input
+              aria-label="synthetic credential"
+              defaultValue="secret-token"
+            />
+            <div style={{ height: 1600 }} />
+          </section>
+        </SettingsLayout>
+      </div>
     </div>
   );
 }

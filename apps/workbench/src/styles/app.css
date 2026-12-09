@@ -2375,36 +2375,7 @@ button.project-chip > span:first-of-type {
   top: 50%;
   left: 50%;
   transform: translate(-50%, -50%);
-  width: min(560px, calc(100vw - 32px));
-  max-height: 85dvh;
-  overflow: auto;
-  background: var(--bg);
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  padding: 24px;
-  box-shadow: 0 20px 80px color-mix(in srgb, var(--fg) 15%, transparent);
   outline: none;
-}
-.dialog-content.wide {
-  width: min(840px, calc(100vw - 32px));
-}
-.dialog-heading {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  gap: 16px;
-  margin-bottom: 22px;
-}
-.dialog-heading h2 {
-  font-size: calc(var(--ui-size) + 4px);
-  font-weight: 600;
-  margin: 0;
-}
-.dialog-heading p {
-  color: var(--muted);
-  font-size: var(--ui-small);
-  line-height: 1.8;
-  margin-top: 8px;
 }
 .dialog-actions {
   display: flex;

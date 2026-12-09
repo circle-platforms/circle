@@ -156,13 +156,9 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.dialog-content:has(> .native-service-form) {
-  display: flex;
-  flex-direction: column;
+/* The service form scrolls its own fields; the dialog's body around it does not. */
+.ch-dialog-body:has(> .native-service-form) {
   overflow: hidden;
-}
-.dialog-content:has(> .native-service-form) > .dialog-heading {
-  flex-shrink: 0;
 }
 .native-service-form {
   display: flex;

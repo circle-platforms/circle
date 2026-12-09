@@ -263,7 +263,7 @@ export function Modal({
           onPointerDownOutside={(event) => {
             if (!dismissOutside) event.preventDefault();
           }}
-          className={`dialog-content ${wide ? 'wide' : ''} ${className}`}
+          className={`ch-dialog dialog-content${wide ? ' ch-dialog--lg' : ''}${className ? ` ${className}` : ''}`}
           onCloseAutoFocus={(event) => {
             onCloseAutoFocus?.(event);
             if (event.defaultPrevented) {
@@ -329,11 +329,14 @@ export function Modal({
             if (event.key !== 'Escape') event.stopPropagation();
           }}
         >
-          <div className="dialog-heading">
-            <div>
-              <Dialog.Title>{title}</Dialog.Title>
+          <div className="ch-dialog-head">
+            <div className="ch-dialog-titles">
+              <Dialog.Title className="ch-dialog-title">{title}</Dialog.Title>
               {description && (
-                <Dialog.Description id="dialog-description">
+                <Dialog.Description
+                  id="dialog-description"
+                  className="ch-dialog-sub"
+                >
                   {description}
                 </Dialog.Description>
               )}
@@ -344,7 +347,7 @@ export function Modal({
               </button>
             </Dialog.Close>
           </div>
-          {children}
+          <div className="ch-dialog-body">{children}</div>
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>
