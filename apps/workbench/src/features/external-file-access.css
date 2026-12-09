@@ -33,7 +33,7 @@
   flex-wrap: wrap;
   gap: 6px;
 }
-.external-file-actions .button {
+.external-file-actions .ch-btn {
   min-height: 32px;
   white-space: normal;
 }
@@ -64,7 +64,7 @@
   font-size: var(--ui-tiny);
   margin-top: 5px;
 }
-.external-file-grant .button {
+.external-file-grant .ch-btn {
   flex: 0 0 auto;
 }
 .external-file-notice {

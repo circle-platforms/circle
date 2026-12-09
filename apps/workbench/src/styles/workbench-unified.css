@@ -23,12 +23,7 @@
   line-height: 1.6;
   max-width: 68ch;
 }
-.button {
-  min-height: var(--workbench-control-height);
-  border-radius: var(--radius);
-  gap: 6px;
-}
-.button[aria-pressed='true'] {
+.ch-btn[aria-pressed='true'] {
   background: var(--active);
   color: var(--fg);
 }

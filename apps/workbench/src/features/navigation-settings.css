@@ -77,7 +77,7 @@
   font-size: var(--ui-tiny);
   color: var(--muted);
 }
-.settings-index button:not(.icon-button) {
+.settings-index button:not(.ch-icon-btn) {
   text-align: start;
   min-height: 30px;
   padding: 5px 10px;
@@ -86,7 +86,7 @@
   color: var(--secondary);
   overflow-wrap: anywhere;
 }
-.settings-index button:not(.icon-button):hover {
+.settings-index button:not(.ch-icon-btn):hover {
   background: var(--hover);
   color: var(--fg);
 }

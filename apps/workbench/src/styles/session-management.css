@@ -16,7 +16,7 @@
   flex: 1;
   min-width: 0;
 }
-.session-row > .icon-button {
+.session-row > .ch-icon-btn {
   width: 24px;
   height: 24px;
   opacity: 0;
@@ -44,27 +44,27 @@
 }
 /* The ⋯ has no focus ring that the row's edge would cut; it shows hover, keyboard focus
    and an open menu with a background one step darker than the row's. */
-.session-row > .icon-button:focus-visible {
+.session-row > .ch-icon-btn:focus-visible {
   outline: none;
 }
-.session-row > .icon-button:hover,
-.session-row > .icon-button:focus-visible,
-.session-row > .icon-button[data-state='open'] {
+.session-row > .ch-icon-btn:hover,
+.session-row > .ch-icon-btn:focus-visible,
+.session-row > .ch-icon-btn[data-state='open'] {
   background: var(--active);
   color: var(--fg);
 }
-.session-row:has(> .session-link.active) > .icon-button:hover,
-.session-row:has(> .session-link.active) > .icon-button:focus-visible,
-.session-row:has(> .session-link.active) > .icon-button[data-state='open'] {
+.session-row:has(> .session-link.active) > .ch-icon-btn:hover,
+.session-row:has(> .session-link.active) > .ch-icon-btn:focus-visible,
+.session-row:has(> .session-link.active) > .ch-icon-btn[data-state='open'] {
   background: var(--border);
 }
-.session-row:hover > .icon-button,
-.session-row:focus-within > .icon-button,
-.session-row > .icon-button[data-state='open'] {
+.session-row:hover > .ch-icon-btn,
+.session-row:focus-within > .ch-icon-btn,
+.session-row > .ch-icon-btn[data-state='open'] {
   opacity: 1;
 }
-.project-header:focus-within .icon-button,
-.project-header .icon-button[data-state='open'] {
+.project-header:focus-within .ch-icon-btn,
+.project-header .ch-icon-btn[data-state='open'] {
   opacity: 1;
 }
 .session-menu [data-disabled] {

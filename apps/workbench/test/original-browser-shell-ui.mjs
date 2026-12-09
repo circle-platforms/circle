@@ -244,7 +244,7 @@ try {
             sawClosedTools = true;
           }
           const iconSizes = await page
-            .locator('.native-browser .icon-button')
+            .locator('.native-browser .ch-icon-btn')
             .evaluateAll((buttons) =>
               buttons
                 .filter((button) => button.getClientRects().length)

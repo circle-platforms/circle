@@ -5,11 +5,12 @@ import {
 } from 'circle-design/components/badge';
 import { useId, type InputHTMLAttributes, type ReactNode } from 'react';
 import { ChevronDown, ChevronRight, FileText, Search, X } from 'lucide-react';
-import { Button, IconButton } from './ui';
+import { Button, IconButton, ICON_BUTTON } from './ui';
 import { t } from '../i18n';
 export {
   Button,
   IconButton,
+  ICON_BUTTON,
   Modal,
   Badge,
   DataBlock,

@@ -55,7 +55,7 @@ try {
         });
         const primaries = () =>
           card
-            .locator('.github-summary button.primary')
+            .locator('.github-summary button.ch-btn--primary')
             .evaluateAll((nodes) => nodes.map((node) => node.textContent));
         const overflow = () =>
           page.evaluate(() => {
@@ -241,7 +241,7 @@ try {
         assert.deepEqual(await primaries(), []);
         assert.equal(
           await button('disconnect', '断开连接').evaluate((node) =>
-            node.classList.contains('danger'),
+            node.classList.contains('ch-btn--danger'),
           ),
           true,
         );

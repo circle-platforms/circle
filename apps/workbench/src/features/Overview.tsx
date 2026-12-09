@@ -17,6 +17,7 @@ import {
 import { useState, type ReactNode } from 'react';
 import { useRuntime } from '../app/context';
 import { FileIcon } from '../components/FileIcon';
+import { ICON_BUTTON } from '../components/ui';
 import { PendingOperations } from './PendingOperations';
 import { useSources } from '../components/SourceNavigation';
 import { copyText, desktopHost } from '../host';
@@ -834,7 +835,7 @@ export function Overview({
                   <DropdownMenu.Trigger asChild>
                     <button
                       type="button"
-                      className="icon-button"
+                      className={ICON_BUTTON}
                       aria-label={t('pull request #{number} actions', {
                         number: pull.number,
                       })}

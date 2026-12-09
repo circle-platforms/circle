@@ -64,7 +64,7 @@ try {
           });
         const primaries = () =>
           detail
-            .locator('button.primary')
+            .locator('button.ch-btn--primary')
             .evaluateAll((nodes) => nodes.map((node) => node.textContent));
         // The dialog the details are shown in takes the keyboard when it opens, into its
         // search box; the switch is used after that, not under it.
@@ -263,13 +263,15 @@ try {
         assert.equal(await tryButton.isEnabled(), true);
         assert.equal(
           await tryButton.evaluate((button) =>
-            button.classList.contains('primary'),
+            button.classList.contains('ch-btn--primary'),
           ),
           false,
           'the example is a secondary action',
         );
         assert.equal(
-          await detail.locator('.github-summary button.primary').count(),
+          await detail
+            .locator('.github-summary button.ch-btn--primary')
+            .count(),
           0,
           'connected: nothing in the summary competes as a primary action',
         );
@@ -279,7 +281,7 @@ try {
               name: label('disconnect', '断开连接'),
               exact: true,
             })
-            .evaluate((button) => button.classList.contains('danger')),
+            .evaluate((button) => button.classList.contains('ch-btn--danger')),
           true,
         );
         // What Circle can do is listed in plain words, not folded.

@@ -65,7 +65,12 @@ import {
   browserShortcut,
   type BrowserKeyAction,
 } from '../../../desktop/src/browser-controls';
-import { Button, IconButton, PaneEmpty } from '../components/common';
+import {
+  Button,
+  IconButton,
+  ICON_BUTTON,
+  PaneEmpty,
+} from '../components/common';
 import { BrowserDialogPanel, CertificateChoicePanel } from './BrowserDialog';
 import { t } from '../i18n';
 import { ModeButtons, useModeChrome } from './mode-chrome';
@@ -1141,7 +1146,7 @@ export function NativeBrowser({
             >
               <DropdownMenu.Trigger asChild>
                 <button
-                  className="icon-button browser-zoom-indicator"
+                  className={`${ICON_BUTTON} browser-zoom-indicator`}
                   aria-label={t('zoom {percent}%', { percent: zoomLevel })}
                   title={t('zoom {percent}%', { percent: zoomLevel })}
                 >
@@ -1236,7 +1241,7 @@ export function NativeBrowser({
           onOpenChange={(open) => openMenu('main', open)}
         >
           <DropdownMenu.Trigger asChild>
-            <button className="icon-button" aria-label={t('browser menu')}>
+            <button className={ICON_BUTTON} aria-label={t('browser menu')}>
               <EllipsisVertical size={14} />
             </button>
           </DropdownMenu.Trigger>

@@ -317,7 +317,7 @@
   max-height: 360px;
   overflow: auto;
 }
-.knowledge-source > .button {
+.knowledge-source > .ch-btn {
   margin-top: 8px;
 }
 .knowledge-inspector-footer {
@@ -347,7 +347,7 @@
   flex-wrap: nowrap;
 }
 
-.knowledge-inspector-actions .button {
+.knowledge-inspector-actions .ch-btn {
   font-size: 11px;
   padding-inline: 8px;
   white-space: nowrap;

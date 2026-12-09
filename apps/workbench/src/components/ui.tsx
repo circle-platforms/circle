@@ -1,4 +1,6 @@
 import { badgeClass, dotClass } from 'circle-design/components/badge';
+import { btnClass, type ButtonVariant } from 'circle-design/components/button';
+import { iconBtnClass } from 'circle-design/components/icon-button';
 import {
   Check,
   Copy,
@@ -66,16 +68,31 @@ export function Button({
   ...props
 }: ButtonHTMLAttributes<HTMLButtonElement> & { ref?: Ref<HTMLButtonElement> }) {
   return (
-    <button className={`button ${className}`} {...props}>
+    <button className={buttonClasses(className)} {...props}>
       {children}
     </button>
   );
+}
+// The shared design library's buttons at the compact sizes of the workbench's bars and rows.
+export const ICON_BUTTON = iconBtnClass({ size: 'sm' });
+// A button's look is in its class names: primary or danger; anything else is a plain (secondary) button.
+// Other names (a place's own, such as github-try) stay on the element.
+function buttonClasses(className: string): string {
+  const names = className.split(/\s+/).filter(Boolean);
+  const variant: ButtonVariant = names.includes('primary')
+    ? 'primary'
+    : names.includes('danger')
+      ? 'danger'
+      : 'secondary';
+  const own = names.filter((name) => name !== 'primary' && name !== 'danger');
+  return [btnClass({ variant, size: 'sm' }), ...own].join(' ');
 }
 export function IconButton({
   label,
   tipOpen,
   children,
   ref,
+  className = '',
   ...props
 }: ButtonHTMLAttributes<HTMLButtonElement> & {
   label: string;
@@ -101,7 +118,10 @@ export function IconButton({
       <Tooltip.Trigger asChild>
         <button
           ref={ref}
-          className="icon-button"
+          className={[
+            ICON_BUTTON,
+            ...className.split(/\s+/).filter(Boolean),
+          ].join(' ')}
           aria-label={label}
           {...props}
           onPointerDown={(event) => {
@@ -319,7 +339,7 @@ export function Modal({
               )}
             </div>
             <Dialog.Close asChild>
-              <button className="icon-button" aria-label={t('close dialog')}>
+              <button className={ICON_BUTTON} aria-label={t('close dialog')}>
                 <X size={17} />
               </button>
             </Dialog.Close>
@@ -424,7 +444,7 @@ export function CopyButton({
   useEffect(() => () => clearTimeout(timer.current), []);
   return (
     <IconButton
-      className="icon-button copy-button"
+      className="copy-button"
       label={label}
       onClick={() =>
         copyText(typeof text === 'function' ? text() : text).then(

@@ -101,7 +101,7 @@
   background: transparent;
   box-shadow: inset 0 0 0 1px var(--muted);
 }
-.term-tabbar > .icon-button {
+.term-tabbar > .ch-icon-btn {
   flex: none;
 }
 .term-tabs-more {
@@ -150,7 +150,7 @@
   margin-left: auto;
   padding-left: 6px;
 }
-.term-tabbar-end .button {
+.term-tabbar-end .ch-btn {
   height: 26px;
   white-space: nowrap;
 }

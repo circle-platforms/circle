@@ -28,7 +28,7 @@ test('the rename field keeps the menu slot beside the row highlight', () => {
   assert.match(field, /min-width:\s*0/);
   assert.doesNotMatch(field, /width:\s*100%/);
   const button =
-    sessionCss.match(/\.session-row > \.icon-button\s*\{[^}]*\}/)?.[0] ?? '';
+    sessionCss.match(/\.session-row > \.ch-icon-btn\s*\{[^}]*\}/)?.[0] ?? '';
   const gap = sessionCss.match(/\.session-menu-gap\s*\{[^}]*\}/)?.[0] ?? '';
   assert.match(button, /width:\s*24px/);
   assert.match(gap, /flex:\s*0 0 24px/);

@@ -1,6 +1,9 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react';
 import { Tooltip } from 'radix-ui';
 import { CopyButton, RowActions } from './common';
+import { btnClass } from 'circle-design/components/button';
+
+const BUTTON = btnClass({ size: 'sm' });
 import { t } from '../i18n';
 interface Props {
   name: string;
@@ -56,7 +59,7 @@ export class NativeResourceBoundary extends Component<Props, State> {
           <p>{t('your other views and running work are preserved')}</p>
           <div className="tasks-actions">
             <button
-              className="button"
+              className={BUTTON}
               onClick={() => this.setState({ error: null })}
             >
               {t('retry this view')}

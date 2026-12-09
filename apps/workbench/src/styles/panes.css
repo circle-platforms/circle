@@ -17,7 +17,7 @@
   --header-end: 64px;
 }
 
-.inspector .browser-tabs > .icon-button {
+.inspector .browser-tabs > .ch-icon-btn {
   width: 26px;
   height: 26px;
   border-radius: 6px;
@@ -70,7 +70,7 @@
   outline: none;
   box-shadow: none;
 }
-.inspector .native-terminal-bar .native-terminal-search .icon-button {
+.inspector .native-terminal-bar .native-terminal-search .ch-icon-btn {
   width: 26px;
   height: 26px;
   border-radius: 6px;
@@ -133,7 +133,7 @@
   .browser-tab-title {
   color: var(--fg);
 }
-.inspector .native-browser > .browser-tabs .browser-tab .icon-button {
+.inspector .native-browser > .browser-tabs .browser-tab .ch-icon-btn {
   flex: none;
   width: 26px;
   height: 26px;
@@ -141,10 +141,10 @@
   color: var(--muted);
   margin-right: 1px;
 }
-.inspector .native-browser > .browser-tabs .browser-tab .icon-button:hover {
+.inspector .native-browser > .browser-tabs .browser-tab .ch-icon-btn:hover {
   color: var(--fg);
 }
-.inspector .native-browser > .browser-tabs > .icon-button {
+.inspector .native-browser > .browser-tabs > .ch-icon-btn {
   flex: none;
 }
 .inspector .native-browser .browser-address {
@@ -158,18 +158,18 @@
   border-radius: 0;
   background: none;
 }
-.inspector .native-browser .browser-address > .icon-button {
+.inspector .native-browser .browser-address > .ch-icon-btn {
   width: 26px;
   height: 26px;
   border-radius: 6px;
   color: var(--muted);
 }
-.inspector .native-browser .browser-address > .icon-button:disabled {
+.inspector .native-browser .browser-address > .ch-icon-btn:disabled {
   opacity: 0.4;
 }
 /* "take over" stands in the row as tall as the address field, so the page does not move
    when Circle starts or stops driving. */
-.inspector .native-browser .browser-address > .button {
+.inspector .native-browser .browser-address > .ch-btn {
   flex: none;
   height: 28px;
   min-height: 0;
@@ -249,14 +249,14 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.inspector .browser-url .icon-button {
+.inspector .browser-url .ch-icon-btn {
   flex: none;
   width: 26px;
   height: 26px;
   border-radius: 6px;
   color: var(--muted);
 }
-.inspector .browser-url .icon-button:hover {
+.inspector .browser-url .ch-icon-btn:hover {
   color: var(--fg);
 }
 /* Chrome's find bar hangs over the end of the address bar, so the page keeps its
@@ -304,17 +304,17 @@
   font-size: var(--ui-tiny);
   font-variant-numeric: tabular-nums;
 }
-.inspector .browser-find .icon-button {
+.inspector .browser-find .ch-icon-btn {
   flex: none;
   width: 26px;
   height: 26px;
   border-radius: 6px;
   color: var(--muted);
 }
-.inspector .browser-find .icon-button:hover:not(:disabled) {
+.inspector .browser-find .ch-icon-btn:hover:not(:disabled) {
   color: var(--fg);
 }
-.inspector .browser-find .icon-button:disabled {
+.inspector .browser-find .ch-icon-btn:disabled {
   opacity: 0.4;
 }
 /* The page's picture while a menu is open over it */
@@ -469,7 +469,7 @@
   font-size: var(--ui-small);
   line-height: 1.5;
 }
-.pane-empty > .button {
+.pane-empty > .ch-btn {
   margin-top: 10px;
   pointer-events: auto;
 }

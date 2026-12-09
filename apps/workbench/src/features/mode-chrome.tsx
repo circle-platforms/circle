@@ -5,7 +5,7 @@ import {
   PictureInPicture2,
 } from 'lucide-react';
 import { createContext, useContext, type ReactNode } from 'react';
-import { IconButton } from '../components/common';
+import { IconButton, ICON_BUTTON } from '../components/common';
 import { t } from '../i18n';
 import '../styles/modes.css';
 
@@ -64,7 +64,7 @@ export function ModeButtons({ popOut = false }: { popOut?: boolean }) {
         <IconButton
           label={chrome.whole ? t('exit full view') : t('full view')}
           aria-pressed={chrome.whole}
-          className={`icon-button ${chrome.whole ? 'active' : ''}`}
+          className={`${ICON_BUTTON} ${chrome.whole ? 'active' : ''}`}
           onClick={chrome.onWhole}
         >
           {chrome.whole ? <Minimize2 size={14} /> : <Maximize2 size={14} />}

@@ -88,7 +88,7 @@
   flex-wrap: wrap;
   gap: 8px;
 }
-.hub-actions > .button {
+.hub-actions > .ch-btn {
   min-height: 32px;
 }
 .hub-actions > .hub-disconnect {

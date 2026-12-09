@@ -86,7 +86,7 @@
 .github-actions.end {
   justify-content: flex-end;
 }
-.github-actions > .button {
+.github-actions > .ch-btn {
   min-height: 32px;
 }
 .github-actions > .github-disconnect {

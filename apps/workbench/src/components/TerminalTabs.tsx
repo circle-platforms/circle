@@ -8,6 +8,7 @@ import {
 import { ContextMenu, DropdownMenu } from 'radix-ui';
 import { Check, ChevronDown, X } from 'lucide-react';
 import { t } from '../i18n';
+import { ICON_BUTTON } from './ui';
 import { terminalKeyboardClaimed } from '../model/terminal-keyboard';
 import '../styles/terminal-tabs.css';
 
@@ -303,7 +304,7 @@ export function TerminalTabs({
             <button
               ref={more}
               type="button"
-              className="icon-button term-tabs-more"
+              className={`${ICON_BUTTON} term-tabs-more`}
               aria-label={t('all terminals')}
               title={t('all terminals')}
             >
