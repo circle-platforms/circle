@@ -1,3 +1,8 @@
+import {
+  dotClass,
+  statusClass,
+  type BadgeTone,
+} from 'circle-design/components/badge';
 import { useId, type InputHTMLAttributes, type ReactNode } from 'react';
 import { ChevronDown, ChevronRight, FileText, Search, X } from 'lucide-react';
 import { Button, IconButton } from './ui';
@@ -237,13 +242,24 @@ const STATES: Record<string, () => string> = {
   'signed in': () => t('signed in'),
   'signed out': () => t('signed out'),
 };
+// The colour each state has always had, in the shared design library's tones; the rest take the plain grey dot.
+const STATUS_TONE: Record<string, BadgeTone> = {
+  running: 'info',
+  active: 'info',
+  waiting: 'info',
+  'waiting for sign-in': 'info',
+  failed: 'fail',
+  error: 'fail',
+  'not trusted': 'fail',
+  trusted: 'pass',
+};
 export function Status({ value }: { value: string }) {
   return (
     <span
-      className={`status status-${value.replaceAll(' ', '-')}`}
+      className={statusClass({ tone: STATUS_TONE[value] })}
       data-status={value}
     >
-      <i />
+      <span className={dotClass()} aria-hidden="true" />
       {STATES[value]?.() ?? value}
     </span>
   );

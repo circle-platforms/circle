@@ -1,3 +1,4 @@
+import { badgeClass, dotClass } from 'circle-design/components/badge';
 import {
   Check,
   Copy,
@@ -329,6 +330,13 @@ export function Modal({
     </Dialog.Root>
   );
 }
+// The shared design library's tones for the badge colours used here.
+const BADGE_TONE = {
+  neutral: undefined,
+  green: 'pass',
+  amber: 'warn',
+  blue: 'info',
+} as const;
 export function Badge({
   children,
   tone = 'neutral',
@@ -336,9 +344,10 @@ export function Badge({
   children: ReactNode;
   tone?: 'neutral' | 'green' | 'amber' | 'blue';
 }) {
+  const shared = BADGE_TONE[tone];
   return (
-    <span className={`badge ${tone}`}>
-      <span />
+    <span className={badgeClass({ tone: shared })}>
+      <span className={dotClass({ tone: shared })} aria-hidden="true" />
       {children}
     </span>
   );

@@ -50,7 +50,7 @@
   font-size: calc(var(--ui-size) + 1px);
   font-weight: 600;
 }
-.github-summary-title .badge {
+.github-summary-title .ch-badge {
   max-width: 100%;
   overflow-wrap: anywhere;
 }

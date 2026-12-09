@@ -352,11 +352,7 @@ test('status words use text slots while dots retain their own slots', () => {
     new URL('../src/styles/app.css', import.meta.url),
     'utf8',
   );
-  assert.match(app, /\.status-trusted\s*\{[^}]*color: var\(--positive-text\)/);
-  assert.match(
-    app,
-    /\.status-trusted i\s*\{[^}]*background: var\(--positive\)/,
-  );
+  // How a state's dot and words are coloured is the shared design library's (circle-design, badge styles).
   assert.match(app, /:hover,[^{}]*\{\s*--muted: var\(--text-secondary\)/);
   assert.match(app, /:active,[^{}]*\{\s*--control-border: var\(--focus-ring\)/);
 });

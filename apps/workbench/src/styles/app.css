@@ -452,7 +452,7 @@ pre {
   padding: 8px 0;
   border-top: 1px solid var(--border);
 }
-.extension-status .status {
+.extension-status .ch-status {
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -1338,44 +1338,6 @@ button.project-chip > span:first-of-type {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.status {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  font-size: var(--ui-tiny);
-  color: var(--muted);
-  white-space: nowrap;
-}
-.status i {
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: var(--status-muted);
-}
-.status-running i,
-.status-active i,
-.status-waiting i,
-.status-waiting-for-sign-in i {
-  background: var(--status-info);
-}
-.status-failed i,
-.status-error i {
-  background: var(--negative);
-}
-/* Trust is a yes/no the person must read at a glance: green for yes, red for no. */
-.status-trusted {
-  color: var(--positive-text);
-}
-.status-trusted i {
-  background: var(--positive);
-}
-.status-not-trusted {
-  color: var(--negative-text);
-}
-.status-not-trusted i {
-  background: var(--negative);
-}
-.badge,
 .label {
   display: inline-flex;
   align-items: center;
@@ -1385,21 +1347,6 @@ button.project-chip > span:first-of-type {
   border-radius: 4px;
   background: var(--hover);
   color: var(--secondary);
-}
-.badge.green {
-  background: var(--write-bg);
-}
-.badge.blue {
-  background: var(--read-bg);
-}
-.badge.amber {
-  background: var(--think-bg);
-}
-.badge > span {
-  width: 3px;
-  height: 3px;
-  border-radius: 50%;
-  background: currentColor;
 }
 .inspector {
   display: flex;
@@ -2017,7 +1964,7 @@ button.project-chip > span:first-of-type {
   text-align: left;
   padding: 0;
 }
-.record-main > span:not(.status) {
+.record-main > span:not(.ch-status) {
   flex: 1;
   min-width: 0;
 }
@@ -2774,7 +2721,7 @@ button.project-chip > span:first-of-type {
 .tree-node.selected {
   background: var(--active);
 }
-.tree-node > span:not(.status) {
+.tree-node > span:not(.ch-status) {
   flex: 1;
   min-width: 0;
 }
@@ -3084,7 +3031,7 @@ button.project-chip > span:first-of-type {
   .model-row > button > span:nth-child(3) {
     display: none;
   }
-  .model-row .badge {
+  .model-row .ch-badge {
     display: none;
   }
   .catalog-layout {
@@ -3108,7 +3055,7 @@ button.project-chip > span:first-of-type {
     flex-wrap: wrap;
     gap: 8px;
   }
-  .tool-definition summary > span:not(.badge) {
+  .tool-definition summary > span:not(.ch-badge) {
     flex-basis: 100%;
     order: 4;
   }
@@ -4756,8 +4703,8 @@ button.project-chip > span:first-of-type {
   color: var(--fg);
 }
 /* A badge keeps its own width in rows whose spans grow. */
-.record-main > span.badge,
-.tool-definition summary > span.badge {
+.record-main > span.ch-badge,
+.tool-definition summary > span.ch-badge {
   flex: 0 0 auto;
 }
 .tool-prompt {
