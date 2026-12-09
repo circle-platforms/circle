@@ -140,14 +140,16 @@ h4,
 p {
   margin: 0;
 }
-input,
-select,
-textarea {
-  border: 1px solid var(--control-border);
-  background: var(--input);
-  border-radius: var(--radius);
-  padding: 8px 10px;
-  min-width: 0;
+@layer reset {
+  input,
+  select,
+  textarea {
+    border: 1px solid var(--control-border);
+    background: var(--input);
+    border-radius: var(--radius);
+    padding: 8px 10px;
+    min-width: 0;
+  }
 }
 textarea {
   resize: vertical;
@@ -2106,7 +2108,7 @@ button.project-chip > span:first-of-type {
   line-height: 1.8;
   margin-bottom: 15px;
 }
-.settings-block > .toggle {
+.settings-block > .ch-switch {
   display: flex;
   width: 100%;
   justify-content: space-between;
@@ -2157,54 +2159,6 @@ button.project-chip > span:first-of-type {
   padding: 0;
   accent-color: var(--accent);
   max-width: 170px;
-}
-.toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 12px;
-  font-size: var(--ui-small);
-  color: var(--secondary);
-  cursor: pointer;
-  position: relative;
-  padding: 8px 0;
-}
-.toggle > input {
-  position: absolute;
-  opacity: 0;
-  width: 31px;
-  height: 20px;
-  right: 0;
-  cursor: pointer;
-}
-.toggle > i {
-  width: 30px;
-  height: 17px;
-  background: var(--border);
-  border-radius: 12px;
-  position: relative;
-  pointer-events: none;
-  flex-shrink: 0;
-}
-.toggle > i:after {
-  content: '';
-  position: absolute;
-  left: 3px;
-  top: 3px;
-  width: 11px;
-  height: 11px;
-  background: var(--bg);
-  border-radius: 50%;
-  transition: transform 0.1s;
-}
-.toggle > input:checked + i {
-  background: var(--accent);
-}
-.toggle > input:checked + i:after {
-  transform: translateX(13px);
-}
-.toggle > input:focus-visible + i {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 2px;
 }
 .catalog-layout {
   display: grid;
@@ -2980,7 +2934,7 @@ button.project-chip > span:first-of-type {
     padding: 11px;
     gap: 5px;
   }
-  .record-row > .toggle > span {
+  .record-row > .ch-switch > span {
     display: none;
   }
   .model-row {
@@ -5191,7 +5145,7 @@ button.project-chip > span:first-of-type {
 
 /* A setting's switch fills its row: the words at the start, the knob at the end,
    both on the row's own centre line like every other row's control. */
-.setting-row > .toggle {
+.setting-row > .ch-switch {
   flex: 1;
   gap: 18px;
   padding: 0;

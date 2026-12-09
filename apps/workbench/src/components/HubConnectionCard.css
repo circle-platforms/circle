@@ -34,7 +34,7 @@
   font-size: calc(var(--ui-size) + 1px);
   font-weight: 600;
 }
-.hub-summary-head > .toggle {
+.hub-summary-head > .ch-switch {
   margin-left: auto;
   padding: 0;
 }

@@ -46,7 +46,7 @@ try {
           row = page.locator('.extension-card').filter({
             has: page.getByRole('heading', { name: 'github', exact: true }),
           }),
-          toggle = row.getByRole('checkbox');
+          toggle = row.getByRole('switch');
         const count = async (number) =>
           page.waitForFunction(
             (n) =>
@@ -124,7 +124,7 @@ try {
         const observer = page.locator('.extension-card').filter({
           has: page.getByRole('heading', { name: 'observer', exact: true }),
         });
-        await observer.getByRole('checkbox').click();
+        await observer.getByRole('switch').click();
         await count(8);
         await reply(6);
         await status('disabled');
@@ -134,7 +134,7 @@ try {
         await reply(7);
         // Generic extensions retain the explicit reload contract; save success alone
         // is deliberately not reported as module activation.
-        await observer.getByRole('checkbox').click();
+        await observer.getByRole('switch').click();
         await count(9);
         await reply(8);
         await observer.getByText(labels.reload, { exact: true }).waitFor();
@@ -149,7 +149,7 @@ try {
         const paired = page.locator('.extension-card').filter({
           has: page.getByRole('heading', { name: /GitHub/, exact: false }),
         });
-        await paired.getByRole('checkbox').click();
+        await paired.getByRole('switch').click();
         await count(10);
         await reply(10);
         await paired.getByText(labels.loading, { exact: true }).waitFor();
@@ -160,13 +160,13 @@ try {
         });
         // A new off intention also remains responsive while the earlier local
         // settings reply itself is deferred; its late failure stays superseded.
-        await paired.getByRole('checkbox').click();
+        await paired.getByRole('switch').click();
         await count(11);
         await reply(11);
         await paired.getByText(labels.disabled, { exact: true }).waitFor();
-        await paired.getByRole('checkbox').click();
+        await paired.getByRole('switch').click();
         await count(12);
-        await paired.getByRole('checkbox').click();
+        await paired.getByRole('switch').click();
         await count(13);
         await reply(13);
         await paired.getByText(labels.disabled, { exact: true }).waitFor();

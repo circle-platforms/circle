@@ -343,7 +343,7 @@ try {
       await page.goto(server.resolvedUrls.local[0] + '#/page/settings');
       // Change the mounted owner's settings. A second PreviewRuntime followed
       // by reload races the original conversation's pagehide persistence.
-      await page.getByRole('button', { name: theme, exact: true }).click();
+      await page.getByRole('radio', { name: theme, exact: true }).click();
       await actualTheme(page, theme);
       await page.goto(server.resolvedUrls.local[0] + '#/session/session1');
       await page

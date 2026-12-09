@@ -115,14 +115,14 @@ try {
         // MCP servers: the Hub is the extension's, not listed here
         await open('/page/mcp');
         await page
-          .getByRole('checkbox', {
+          .getByRole('switch', {
             name: label('enable files-server', '启用 files-server'),
             exact: true,
           })
           .waitFor();
         assert.equal(
           await page
-            .getByRole('checkbox', {
+            .getByRole('switch', {
               name: label('enable Hub', '启用 Hub'),
               exact: true,
             })

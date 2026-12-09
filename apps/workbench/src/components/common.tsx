@@ -3,7 +3,14 @@ import {
   statusClass,
   type BadgeTone,
 } from 'circle-design/components/badge';
-import { useId, type InputHTMLAttributes, type ReactNode } from 'react';
+import {
+  useId,
+  type InputHTMLAttributes,
+  type KeyboardEvent,
+  type ReactNode,
+} from 'react';
+import { segClass } from 'circle-design/components/segmented';
+import { switchClass, switchCtlClass } from 'circle-design/components/switch';
 import { ChevronDown, ChevronRight, FileText, Search, X } from 'lucide-react';
 import { Button, IconButton, ICON_BUTTON } from './ui';
 import { t } from '../i18n';
@@ -127,20 +134,21 @@ export function Switch({
   disabled?: boolean;
 }) {
   return (
-    <label className="toggle">
+    <label className={switchClass()}>
       <span>{label}</span>
       <input
+        className={switchCtlClass()}
         aria-label={label}
         type="checkbox"
+        role="switch"
         checked={checked}
         disabled={disabled}
         onChange={(event) => onChange(event.target.checked)}
       />
-      <i />
     </label>
   );
 }
-/** A setting with a few named values, one of them chosen: a row with its buttons. */
+/** A setting with a few named values, one of them chosen: a row with a radio group (one Tab stop, arrow keys move the choice). */
 export function Choice<T extends string>({
   label,
   value,
@@ -152,15 +160,44 @@ export function Choice<T extends string>({
   options: readonly (readonly [T, string, string?])[];
   onChange: (value: T) => void;
 }) {
+  const choose = (event: KeyboardEvent<HTMLDivElement>) => {
+    const step =
+      event.key === 'ArrowRight' || event.key === 'ArrowDown'
+        ? 1
+        : event.key === 'ArrowLeft' || event.key === 'ArrowUp'
+          ? -1
+          : 0;
+    const at = options.findIndex(([option]) => option === value);
+    const next =
+      event.key === 'Home'
+        ? 0
+        : event.key === 'End'
+          ? options.length - 1
+          : step
+            ? (at + step + options.length) % options.length
+            : -1;
+    if (next < 0) return;
+    event.preventDefault();
+    onChange(options[next][0]);
+    const buttons = event.currentTarget.querySelectorAll('button');
+    buttons[next]?.focus();
+  };
   return (
     <div className="setting-row">
       <span>{label}</span>
-      <div className="segmented" role="group" aria-label={label}>
+      <div
+        className={segClass()}
+        role="radiogroup"
+        aria-label={label}
+        onKeyDown={choose}
+      >
         {options.map(([option, text, size]) => (
           <button
             key={option}
-            aria-pressed={value === option}
-            className={value === option ? 'active' : ''}
+            type="button"
+            role="radio"
+            aria-checked={value === option}
+            tabIndex={value === option ? 0 : -1}
             style={size ? { fontSize: size } : undefined}
             onClick={() => onChange(option)}
           >

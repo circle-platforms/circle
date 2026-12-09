@@ -625,8 +625,8 @@ try {
     await settingsSearch.fill('appearance');
     await page.locator('.settings-index-list button').first().click();
     await page
-      .getByRole('group', { name: 'theme', exact: true })
-      .getByRole('button', { name: theme, exact: true })
+      .getByRole('radiogroup', { name: 'theme', exact: true })
+      .getByRole('radio', { name: theme, exact: true })
       .click();
     await page.waitForFunction(
       (theme) => document.documentElement.dataset.theme === theme,

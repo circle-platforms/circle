@@ -54,7 +54,7 @@
   max-width: 100%;
   overflow-wrap: anywhere;
 }
-.github-summary-head > .toggle {
+.github-summary-head > .ch-switch {
   margin-left: auto;
   padding: 0;
 }

@@ -1177,7 +1177,7 @@ try {
   await route('settings');
   await page
     .locator('.settings-dialog')
-    .getByRole('button', { name: '简体中文', exact: true })
+    .getByRole('radio', { name: '简体中文', exact: true })
     .click();
   await page
     .locator('.settings-dialog')
@@ -1237,7 +1237,7 @@ try {
   await route('settings');
   await page
     .locator('.settings-dialog')
-    .getByRole('button', { name: 'English', exact: true })
+    .getByRole('radio', { name: 'English', exact: true })
     .click();
   await page
     .locator('.settings-dialog')

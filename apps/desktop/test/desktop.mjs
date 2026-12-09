@@ -1119,7 +1119,7 @@ try {
   );
   await page.screenshot({ path: join(output, 'desktop-light.png') });
   await route('/page/settings');
-  await page.getByRole('button', { name: 'dark', exact: true }).click();
+  await page.getByRole('radio', { name: 'dark', exact: true }).click();
   await page.waitForFunction(
     () => document.documentElement.dataset.theme === 'dark',
   );

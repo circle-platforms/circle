@@ -73,12 +73,12 @@ try {
         );
         // The switch sits in the summary itself, not behind a fold.
         await detail.getByText(turnOn, { exact: true }).waitFor();
-        const toggle = detail.getByRole('checkbox', { name: 'enable GitHub' });
+        const toggle = detail.getByRole('switch', { name: 'enable GitHub' });
         // Switch accessibility label is translated while the plugin id remains literal.
         const control =
           language === 'en'
             ? toggle
-            : detail.getByRole('checkbox', { name: /GitHub/ });
+            : detail.getByRole('switch', { name: /GitHub/ });
         assert.equal(await control.isChecked(), false);
         await control.focus();
         await page.keyboard.press('Space');
@@ -391,7 +391,7 @@ try {
         await link.waitFor();
         await link.click();
         await detail.waitFor();
-        const off = detail.getByRole('checkbox', { name: /GitHub/ });
+        const off = detail.getByRole('switch', { name: /GitHub/ });
         await off.uncheck();
         const offIndex = await page.evaluate(
           () => window.githubPluginFixture.commands.length - 1,
