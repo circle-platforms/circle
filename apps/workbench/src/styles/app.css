@@ -1,3 +1,8 @@
+/* Cascade layers: `reset` holds the element resets, `design` the shared Circle design library
+   (circle-design/workbench.css, its classes all start with ch-). Unlayered workbench rules win over both. */
+@layer reset, design;
+@import 'circle-design/workbench.css';
+
 /* Chinese characters fill their whole square, Latin lowercase about half of it, so at
    one size Chinese reads larger. These faces draw only the Chinese characters, from the
    system's own Chinese font, a little smaller; Latin text, code and numbers keep their
@@ -54,6 +59,8 @@
   --ui-tiny: calc(var(--ui-size, 13px) - 3px);
   --ui-large: calc(var(--ui-size, 13px) + 5px);
   --radius: 7px;
+  /* The design library's type follows the text-size setting. */
+  --type-base: var(--ui-size, 13px);
   --mono: ui-monospace, SFMono-Regular, Consolas, monospace;
   color: var(--fg);
   background: var(--bg);
@@ -71,21 +78,23 @@ body {
   height: 100%;
   overflow: hidden;
 }
-button,
-input,
-textarea,
-select {
-  font: inherit;
-  color: inherit;
-}
-button {
-  border: 0;
-  background: none;
-  cursor: pointer;
-}
-button:disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
+@layer reset {
+  button,
+  input,
+  textarea,
+  select {
+    font: inherit;
+    color: inherit;
+  }
+  button {
+    border: 0;
+    background: none;
+    cursor: pointer;
+  }
+  button:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+  }
 }
 /* Overlays raise dark surfaces and lower light ones. Keep small words and selected
    control edges readable without changing the shared base tokens. */
