@@ -296,7 +296,7 @@ test(
       .click();
     const changes = await grid({
       bar: '.changes-mode > .mode-toolbar',
-      control: '.changes-mode > .mode-toolbar .segmented',
+      control: '.changes-mode > .mode-toolbar [role="group"]',
       row: '.changes-row',
       content: '.overview-letter',
     });

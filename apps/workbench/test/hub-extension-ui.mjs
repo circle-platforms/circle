@@ -254,7 +254,7 @@ try {
           .locator('.record-row')
           .filter({ hasText: 'files-server' });
         await filesRow
-          .locator('.status')
+          .locator('[data-status]')
           .getByText(label('connected', '已连接'), { exact: true })
           .waitFor();
         await filesRow.locator('.record-main').click();

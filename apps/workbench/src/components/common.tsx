@@ -239,7 +239,10 @@ const STATES: Record<string, () => string> = {
 };
 export function Status({ value }: { value: string }) {
   return (
-    <span className={`status status-${value.replaceAll(' ', '-')}`}>
+    <span
+      className={`status status-${value.replaceAll(' ', '-')}`}
+      data-status={value}
+    >
       <i />
       {STATES[value]?.() ?? value}
     </span>

@@ -150,7 +150,7 @@ try {
   await page.keyboard.press('ControlOrMeta+k');
   await page.evaluate(() => new Promise(requestAnimationFrame));
   assert.equal(
-    await page.locator('.dialog-content[data-state="open"]').count(),
+    await page.locator('[role="dialog"][data-state="open"]').count(),
     0,
   );
   await page.evaluate(() =>
@@ -215,7 +215,7 @@ try {
   const searchSession = async (title, id) => {
     await page.keyboard.press('ControlOrMeta+k');
     // A new search is usable while the previous quick-open is still exiting.
-    const dialog = page.locator('.dialog-content[data-state="open"]');
+    const dialog = page.locator('[role="dialog"][data-state="open"]');
     await dialog.waitFor();
     await dialog.evaluate((node) => {
       node.style.animationPlayState = '';
