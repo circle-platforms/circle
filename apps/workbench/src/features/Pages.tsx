@@ -1,6 +1,7 @@
 import { codeClass } from 'circle-design/components/code-block';
 import { linkClass } from 'circle-design/components/link';
 import { CARD_PARTS, cardClass } from 'circle-design/components/card';
+import { WB_PARTS } from 'circle-design/components/workbench-shell';
 import {
   ACCORDION_PARTS,
   accordionClass,
@@ -712,7 +713,7 @@ export function SkillsPage() {
       )}
       {snapshot.skills.length ? (
         <div className="catalog-layout">
-          <div>
+          <div className={WB_PARTS.catalog}>
             <SearchInput
               value={query}
               onChange={setQuery}
@@ -741,7 +742,7 @@ export function SkillsPage() {
                 </button>
               ))}
           </div>
-          <div className="catalog-detail">
+          <div className={`${WB_PARTS.catalogDetail} catalog-detail`}>
             {selected && (
               <>
                 <div className={`${SECTION_PARTS.head} detail-title`}>
@@ -833,7 +834,7 @@ export function CommandsPage() {
     >
       {snapshot.commands.length ? (
         <div className="catalog-layout">
-          <div>
+          <div className={WB_PARTS.catalog}>
             <SearchInput
               value={query}
               onChange={setQuery}
@@ -865,7 +866,7 @@ export function CommandsPage() {
                 </button>
               ))}
           </div>
-          <div className="catalog-detail">
+          <div className={`${WB_PARTS.catalogDetail} catalog-detail`}>
             {selected && (
               <>
                 <div className={`${SECTION_PARTS.head} detail-title`}>

@@ -562,7 +562,9 @@ function Chat({
   const pendingApprovals = approvals.filter((a) => a.status === 'pending');
   return (
     <section className="conversation" aria-label={t('my bot')}>
-      <header className={`${pageHeadClass()} conversation-heading`}>
+      <header
+        className={`${pageHeadClass()} ${WB_PARTS.pageTop} conversation-heading`}
+      >
         <div className={PAGE_HEAD_PARTS.top}>
           <div className={PAGE_HEAD_PARTS.main}>
             <h1 className={PAGE_HEAD_PARTS.title}>

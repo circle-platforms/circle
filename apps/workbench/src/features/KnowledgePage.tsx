@@ -668,7 +668,7 @@ export function KnowledgePage({ section }: { section: KnowledgeSection }) {
       data-knowledge-section={section}
     >
       <main className="knowledge-list-pane" aria-label={sectionTitle(section)}>
-        <header className="knowledge-page-header">
+        <header className={`${WB_PARTS.pageTop} knowledge-page-header`}>
           <div className={`${pageHeadClass()} knowledge-heading`}>
             {folder && (
               <button
@@ -1159,7 +1159,7 @@ export function KnowledgePage({ section }: { section: KnowledgeSection }) {
             </Button>
           )}
         </div>
-        <footer className="knowledge-page-footer">
+        <footer className={`${WB_PARTS.pageFoot} knowledge-page-footer`}>
           <KnowledgeSyncStatus
             status={pageStatus}
             onClick={() => navigate('/page/sync')}
@@ -1167,10 +1167,10 @@ export function KnowledgePage({ section }: { section: KnowledgeSection }) {
         </footer>
       </main>
       <aside
-        className="knowledge-inspector"
+        className={`${WB_PARTS.detail} knowledge-inspector`}
         aria-label={t('knowledge details')}
       >
-        <header className="knowledge-inspector-header">
+        <header className={`${WB_PARTS.detailBar} knowledge-inspector-header`}>
           <button
             type="button"
             className={`${PAGE_HEAD_PARTS.back} knowledge-back`}

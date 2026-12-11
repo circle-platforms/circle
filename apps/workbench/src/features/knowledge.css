@@ -1,13 +1,13 @@
-/* The knowledge, memory and workflows pages and the sync settings: only their layout. The regions (the list, its
-   header and foot, the detail column with its bar) keep their grounds and the rules between them, their sizes, scrolling
-   and spacing; every component in them is drawn by the Circle design library. */
+/* The knowledge, memory and workflows pages and the sync settings: only their layout. The regions (the top over the
+   list, its foot, the detail column with its bar) are the Circle design library's frame regions (ch-wb-page-top,
+   ch-wb-page-foot, ch-wb-detail, ch-wb-detail-bar), and every component in them is the library's; here only their
+   sizes, scrolling and spacing. */
 .knowledge-shell {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 380px;
   height: 100%;
   min-height: 0;
   overflow: hidden;
-  background: var(--bg);
 }
 .knowledge-list-pane {
   min-width: 0;
@@ -20,7 +20,6 @@
   flex-direction: column;
   gap: 16px;
   padding: 24px 28px 16px;
-  border-bottom: 1px solid var(--border);
   flex: none;
 }
 .knowledge-actions {
@@ -55,11 +54,8 @@
 }
 .knowledge-page-footer {
   padding: 10px 24px;
-  border-top: 1px solid var(--border);
 }
 .knowledge-inspector {
-  background: var(--drawer);
-  border-left: 1px solid var(--border);
   min-width: 0;
   min-height: 0;
   display: flex;
@@ -73,7 +69,6 @@
   height: 46px;
   flex: none;
   padding: 8px 16px;
-  border-bottom: 1px solid var(--border);
 }
 .knowledge-inspector-content {
   flex: 1;
@@ -186,7 +181,6 @@
   }
   .knowledge-inspector {
     display: none;
-    border-left: 0;
   }
   .knowledge-shell.has-selection .knowledge-list-pane {
     display: none;

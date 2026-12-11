@@ -97,21 +97,27 @@ test('sync settings has its own section and plugin pages cannot replace the new 
       /reserved/,
     );
 });
-test("knowledge CSS keeps the pane boundary and the detail column's ground, and no state colours of its own", () => {
+test("knowledge CSS keeps the pane boundary, the detail column is the library's, and no state colours of its own", () => {
   const css = readFileSync(
     new URL('../src/features/knowledge.css', import.meta.url),
     'utf8',
   );
   assert.match(css, /380px/);
   assert.match(css, /max-width:\s*1179px/);
-  assert.match(css, /var\(--drawer\)/);
+  // The regions' grounds and the lines between them are the design library's frame regions.
+  const page = readFileSync(
+    new URL('../src/features/KnowledgePage.tsx', import.meta.url),
+    'utf8',
+  );
+  assert.match(page, /\$\{WB_PARTS\.detail\} knowledge-inspector`/);
+  assert.match(page, /\$\{WB_PARTS\.pageTop\} knowledge-page-header`/);
   // An item's state is the library's entry, memory or status (see the tone test), never a rule here.
   assert.doesNotMatch(css, /knowledge-state/);
-  // What is left is the page's layout: its regions' grounds and rules, sizes and scrolling; every component's colours,
-  // type, corners and shadows are the library's.
+  // What is left is the page's layout: sizes, scrolling and spacing; every region's ground and line and every
+  // component's colours, type, corners and shadows are the library's.
   assert.doesNotMatch(
     css,
-    /(?:^|[{;\s])(?:color|font(?:-[a-z]+)?|border-radius|box-shadow|text-decoration)\s*:/m,
+    /(?:^|[{;\s])(?:color|background(?:-color)?|border(?:-[a-z]+)?|font(?:-[a-z]+)?|box-shadow|text-decoration)\s*:/m,
   );
   assert.doesNotMatch(css, /#[0-9a-f]{3,8}\b/i);
 });
