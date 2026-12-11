@@ -1,5 +1,5 @@
 import { DIFF_PARTS, diffClass } from 'circle-design/components/diff';
-import { Fragment } from 'react';
+import { Fragment, type ReactNode } from 'react';
 import type { DiffView } from '../model/types';
 import { tn } from '../i18n';
 
@@ -38,11 +38,14 @@ export function diffRowParts(
 export function DiffBlock({
   diff,
   path,
+  lead,
   compact = false,
   header = true,
 }: {
   diff: DiffView;
   path?: string;
+  /** What the head says first, in place of a plain path: the changes mode's letter and path. */
+  lead?: ReactNode;
   compact?: boolean;
   /** Off where the row above already says the path and the summary, as a tool call's does. */
   header?: boolean;
@@ -55,7 +58,8 @@ export function DiffBlock({
       className={`${diffClass({ compact, copy: true })} diff-block${compact ? ' compact' : ''}`}
     >
       {header && (
-        <figcaption className={DIFF_PARTS.head}>
+        <figcaption className={`${DIFF_PARTS.head} diff-head`}>
+          {lead}
           {path && <code className={DIFF_PARTS.path}>{path}</code>}
           <DiffSummary text={diff.summary} />
         </figcaption>

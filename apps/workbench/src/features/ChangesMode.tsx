@@ -6,7 +6,7 @@ import { segClass } from 'circle-design/components/segmented';
 import { FileDiff } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { useRuntime } from '../app/context';
-import { PaneEmpty, PathLink } from '../components/common';
+import { PaneEmpty } from '../components/common';
 import { DiffBlock } from '../components/DiffBlock';
 import { t } from '../i18n';
 import {
@@ -40,6 +40,54 @@ function Counts({ row }: { row: ChangeRow }) {
       {!!row.added && <span className={DIFF_PARTS.add}>+{row.added}</span>}
       {!!row.removed && <span className={DIFF_PARTS.del}>−{row.removed}</span>}
     </span>
+  );
+}
+
+/**
+ * The chosen file's letter and path at the start of its difference's head: its folder in the
+ * quiet colour, cut first, then its name. A file still there opens by its path; a deleted
+ * one is only named.
+ */
+function ChangeHead({
+  row,
+  onFile,
+}: {
+  row: ChangeRow;
+  onFile: (path: string) => void;
+}) {
+  const cut = row.path.lastIndexOf('/') + 1;
+  const path = (
+    <>
+      {cut > 0 && (
+        <span className={DIFF_PARTS.dir}>{row.path.slice(0, cut)}</span>
+      )}
+      {row.path.slice(cut)}
+    </>
+  );
+  return (
+    <>
+      <span
+        className={`${OVERVIEW_PARTS.letter} overview-letter`}
+        data-letter={row.letter}
+        title={LETTER_TITLE[row.letter]()}
+      >
+        {row.letter}
+      </span>
+      {row.letter === 'D' ? (
+        <span className={`${DIFF_PARTS.path} changes-path`} title={row.path}>
+          {path}
+        </span>
+      ) : (
+        <button
+          type="button"
+          className={`${DIFF_PARTS.path} path-link changes-path`}
+          title={row.path}
+          onClick={() => onFile(row.path)}
+        >
+          {path}
+        </button>
+      )}
+    </>
   );
 }
 
@@ -221,37 +269,21 @@ export function ChangesMode({
           </ul>
           {current && (
             <div className="changes-file">
-              <header>
-                <span
-                  className={`${OVERVIEW_PARTS.letter} overview-letter`}
-                  data-letter={current.letter}
-                  title={LETTER_TITLE[current.letter]()}
-                >
-                  {current.letter}
-                </span>
-                {/* A file still there opens by its name; a deleted one is only named */}
-                {current.letter === 'D' ? (
-                  <span className="changes-path" title={current.path}>
-                    {current.path}
-                  </span>
-                ) : (
-                  <PathLink
-                    className="changes-path"
-                    path={current.path}
-                    onOpen={() => onFile(current.path)}
-                  />
-                )}
-              </header>
               <div className="changes-diff">
-                {diff ? (
-                  <DiffBlock diff={diff} compact />
-                ) : live && !sessionDiff ? (
+                {/* The file's letter and path lead the difference's own head, as the design
+                    library's diff draws it, also while the difference is being read. */}
+                <DiffBlock
+                  diff={diff ?? { rows: [], summary: '' }}
+                  compact
+                  lead={<ChangeHead row={current} onFile={onFile} />}
+                />
+                {!diff && live && !sessionDiff && (
                   <p className="ch-meta panel-note" role="status">
                     {patch.key === key && patch.error
                       ? t('could not read the difference')
                       : t('reading the difference…')}
                   </p>
-                ) : null}
+                )}
               </div>
             </div>
           )}

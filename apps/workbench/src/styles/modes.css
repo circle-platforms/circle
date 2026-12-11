@@ -47,22 +47,8 @@
   flex-direction: column;
   min-height: 0;
   overflow: hidden;
-  padding: 0 16px;
-}
-.changes-file > header {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: 8px;
-  padding: 10px 0 6px;
-  font-size: var(--ui-size);
-}
-.changes-path {
-  flex: 0 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  /* The file's letter and path head its difference, the design library's diff head. */
+  padding: 10px 16px 0;
 }
 .changes-diff {
   display: flex;
