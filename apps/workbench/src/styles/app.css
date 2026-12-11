@@ -670,9 +670,6 @@ button.project-chip > span:first-of-type {
 .form-stack > .pending-message {
   margin: 0;
 }
-.check-label input {
-  accent-color: var(--accent);
-}
 .settings-block {
   /* The space between a page's sections. */
   margin-top: 28px;
@@ -1712,14 +1709,6 @@ button.sidebar-brand {
 }
 .variable-table td.variable-empty {
   padding: 22px 10px;
-}
-.form-stack label.variable-secret {
-  display: flex;
-  gap: 7px;
-  font-size: var(--ui-small);
-  flex-direction: row;
-  align-items: center;
-  color: var(--fg);
 }
 .variable-table-actions {
   display: flex;

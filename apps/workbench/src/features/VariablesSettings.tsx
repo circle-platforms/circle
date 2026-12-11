@@ -8,7 +8,7 @@ import { SECTION_PARTS } from 'circle-design/components/section';
 import { FIELD_PARTS } from 'circle-design/components/text-field';
 import { useState } from 'react';
 import { useRuntime } from '../app/context';
-import { Button, Modal, FIELD, SECTION } from '../components/common';
+import { Button, Modal, FIELD, OptionRow, SECTION } from '../components/common';
 import { t } from '../i18n';
 
 const NAME = /^[A-Z][A-Z0-9_]{0,63}$/;
@@ -216,22 +216,20 @@ export function VariablesSettings() {
                   }
                 />
               </label>
-              <label className="check-label variable-secret">
-                <input
-                  type="checkbox"
-                  checked={editing.secret}
-                  // A secret's value is not known here, so it cannot become plain again
-                  disabled={editing.kind === 'secret'}
-                  onChange={(event) =>
-                    setEditing({
-                      ...editing,
-                      secret: event.target.checked,
-                      chosen: true,
-                    })
-                  }
-                />
-                {t('secret: the model never sees the value')}
-              </label>
+              <OptionRow
+                type="checkbox"
+                label={t('secret: the model never sees the value')}
+                checked={editing.secret}
+                // A secret's value is not known here, so it cannot become plain again
+                disabled={editing.kind === 'secret'}
+                onChange={(event) =>
+                  setEditing({
+                    ...editing,
+                    secret: event.target.checked,
+                    chosen: true,
+                  })
+                }
+              />
             </div>
             <div className={DIALOG_PARTS.foot}>
               <Button type="button" onClick={() => setEditing(null)}>
