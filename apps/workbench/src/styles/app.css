@@ -4096,27 +4096,9 @@ textarea.short {
   width: 160px;
 }
 .update-chip {
-  display: flex;
-  align-items: center;
-  gap: 8px;
+  /* At the foot of the sidebar, its words at the start like the rows above it. */
+  justify-content: flex-start;
   margin: 0 2px 6px;
-  padding: 7px 10px;
-  border: 1px solid var(--control-border);
-  border-radius: 8px;
-  background: var(--surface);
-  color: var(--fg);
-  font-size: var(--ui-small);
-  text-align: left;
-}
-.update-chip:hover:not(:disabled) {
-  background: var(--hover);
-}
-.update-chip:disabled {
-  color: var(--secondary);
-}
-.update-chip svg {
-  flex-shrink: 0;
-  color: var(--accent);
 }
 .linux-update-steps {
   flex-basis: 100%;
