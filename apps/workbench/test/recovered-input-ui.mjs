@@ -94,6 +94,28 @@ try {
           ':scope > article > details > summary',
         );
         await summary.click();
+        // The details open with the library's height transition, which the page's
+        // animations do not list. Until it ends the action below still moves down:
+        // scrolled to too early, it ends up under the area's lower edge. Wait until the
+        // opened details have stopped growing for a few frames.
+        await recovery
+          .locator(':scope > article > details')
+          .first()
+          .evaluate(
+            (node) =>
+              new Promise((resolve) => {
+                let last = -1;
+                let still = 0;
+                const tick = () => {
+                  const height = node.getBoundingClientRect().height;
+                  still = height === last ? still + 1 : 0;
+                  last = height;
+                  if (still >= 3) resolve(undefined);
+                  else requestAnimationFrame(tick);
+                };
+                requestAnimationFrame(tick);
+              }),
+          );
         assert.match(
           await recovery
             .locator(':scope > article > details pre')
