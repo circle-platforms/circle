@@ -1,3 +1,4 @@
+import { FIELD_PARTS } from 'circle-design/components/text-field';
 import {
   REQUEST_PARTS,
   requestClass,
@@ -175,7 +176,7 @@ export function InlineRequest({
     });
   };
   const failure = error ? (
-    <p className="request-failure" role="alert">
+    <p className={`${FIELD_PARTS.error} request-failure`} role="alert">
       {t('action failed')}: {error}
     </p>
   ) : null;

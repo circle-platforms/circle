@@ -7,7 +7,7 @@ import { linkClass } from 'circle-design/components/link';
 import { ClipboardCheck } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import type { TaskRecord } from '../../../desktop/src/workspace/task-store';
-import { Button, FIELD } from '../components/common';
+import { Button, FIELD, OptionRow } from '../components/common';
 import { TaskEvidence } from './TaskEvidence';
 import { t, tn } from '../i18n';
 import { taskEvidence } from '../model/task-evidence';
@@ -208,20 +208,18 @@ function ReviewForm({
       {criteria.map((criterion) => {
         const value = checks[criterion] ?? { checked: false, evidence: '' };
         return (
-          <label key={criterion} className="task-review-criterion">
-            <span className="task-check">
-              <input
-                type="checkbox"
-                checked={value.checked}
-                onChange={(event) =>
-                  setChecks((previous) => ({
-                    ...previous,
-                    [criterion]: { ...value, checked: event.target.checked },
-                  }))
-                }
-              />
-              {criterion}
-            </span>
+          <div key={criterion} className="task-review-criterion">
+            <OptionRow
+              type="checkbox"
+              label={criterion}
+              checked={value.checked}
+              onChange={(event) =>
+                setChecks((previous) => ({
+                  ...previous,
+                  [criterion]: { ...value, checked: event.target.checked },
+                }))
+              }
+            />
             <textarea
               className={FIELD}
               aria-label={t('review evidence for {criterion}', { criterion })}
@@ -234,11 +232,11 @@ function ReviewForm({
                 }))
               }
             />
-          </label>
+          </div>
         );
       })}
       {error && (
-        <p role="alert" className="request-failure">
+        <p role="alert" className={`${FIELD_PARTS.error} request-failure`}>
           {error}
         </p>
       )}

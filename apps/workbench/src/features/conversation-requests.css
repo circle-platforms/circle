@@ -34,28 +34,10 @@
   display: flex;
   flex-direction: column;
 }
-.task-review-card .task-review-files {
-  margin: 0;
-  font-size: var(--ui-small);
-}
 .task-review-card .task-review-criterion {
   display: flex;
   flex-direction: column;
   gap: 6px;
-}
-.task-review-card .task-check {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  font-size: var(--ui-size);
-  line-height: 1.5;
-}
-.task-review-card input[type='checkbox'] {
-  flex: none;
-  width: auto;
-  margin: 3px 0 0;
-  padding: 0;
-  accent-color: var(--accent);
 }
 .task-review-card textarea {
   width: 100%;
@@ -66,5 +48,5 @@
   flex-direction: column;
   gap: 10px;
   padding-top: 10px;
-  border-top: 1px solid var(--border);
+  border-top: 1px solid var(--line-hairline);
 }
