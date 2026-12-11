@@ -15,12 +15,6 @@
   background: var(--active);
   color: var(--fg);
 }
-.fold-title {
-  min-height: var(--workbench-control-height);
-  width: 100%;
-  text-align: left;
-  gap: var(--workbench-space-2);
-}
 .page :is(.empty-state, .data-block) {
   border-radius: var(--workbench-radius);
 }

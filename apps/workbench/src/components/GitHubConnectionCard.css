@@ -140,11 +140,6 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.github-field-error {
-  margin: 0;
-  font-size: var(--ui-tiny);
-  color: var(--negative-text);
-}
 .github-capabilities {
   display: flex;
   flex-direction: column;

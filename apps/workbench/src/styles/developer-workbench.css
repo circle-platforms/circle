@@ -21,19 +21,6 @@
   width: 100%;
 }
 
-.status-needs_review i,
-.status-blocked i,
-.status-preparing i,
-.status-cancelling i,
-.status-stopping i {
-  background: var(--status-warn);
-}
-.status-cancelled,
-.status-interrupted,
-.status-rejected {
-  color: var(--secondary);
-}
-
 .native-resource-error {
   /* It takes the place of the view that failed: the whole of it, scrolling when the stack is long. */
   height: 100%;
