@@ -1,3 +1,4 @@
+import { toastClass, TOAST_PARTS } from 'circle-design/components/toast';
 import { menuClass } from 'circle-design/components/dropdown-menu';
 import { RemoteBotChat } from '../features/RemoteBotChat';
 import { HubReloginForm } from '../components/HubSignIn';
@@ -2176,19 +2177,22 @@ export function App() {
             }}
           />
           {notice && (
-            <div className="toast" role="status">
-              {notice}
+            <div
+              className={`${toastClass()} toast`}
+              data-tone="neutral"
+              role="status"
+            >
+              <div className={TOAST_PARTS.body}>
+                <p className={TOAST_PARTS.text}>{notice}</p>
+              </div>
               {noticeAction && (
-                <>
-                  {' · '}
-                  <button
-                    type="button"
-                    className="toast-action"
-                    onClick={noticeAction.run}
-                  >
-                    {noticeAction.label}
-                  </button>
-                </>
+                <button
+                  type="button"
+                  className={TOAST_PARTS.action}
+                  onClick={noticeAction.run}
+                >
+                  {noticeAction.label}
+                </button>
               )}
             </div>
           )}

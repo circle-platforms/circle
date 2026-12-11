@@ -2374,35 +2374,11 @@ button.project-chip > span:first-of-type {
   z-index: 120;
   width: max-content;
   max-width: min(440px, calc(100vw - 32px));
-  background: var(--surface);
-  border: 1px solid var(--border);
-  box-shadow: 0 4px 16px color-mix(in srgb, var(--fg) 10%, transparent);
-  padding: 6px 14px;
-  border-radius: 8px;
-  font-size: var(--ui-small);
-  line-height: 1.5;
-  color: var(--fg);
-  text-align: center;
-  overflow-wrap: anywhere;
   pointer-events: none;
 }
-/* The one link a notice may offer stays clickable while the notice lets clicks through. */
-.toast-action {
+/* The one action a notice may offer stays clickable while the notice lets clicks through. */
+.toast .ch-toast-action {
   pointer-events: auto;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: var(--accent);
-  font: inherit;
-  cursor: pointer;
-  border-radius: 4px;
-}
-.toast-action:hover {
-  text-decoration: underline;
-}
-.toast-action:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 2px;
 }
 .search-results {
   max-height: 50vh;

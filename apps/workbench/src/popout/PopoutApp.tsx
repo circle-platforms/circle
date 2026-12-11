@@ -1,3 +1,4 @@
+import { toastClass, TOAST_PARTS } from 'circle-design/components/toast';
 import { Tooltip } from 'radix-ui';
 import { useEffect, useState } from 'react';
 import { useRuntime } from '../app/context';
@@ -158,8 +159,14 @@ export function PopoutApp({
       </DraftProvider>
       {/* Notices, as the main window shows them */}
       {notice && (
-        <div className="toast" role="status">
-          {notice}
+        <div
+          className={`${toastClass()} toast`}
+          data-tone="neutral"
+          role="status"
+        >
+          <div className={TOAST_PARTS.body}>
+            <p className={TOAST_PARTS.text}>{notice}</p>
+          </div>
         </div>
       )}
     </Tooltip.Provider>
