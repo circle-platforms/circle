@@ -1,3 +1,4 @@
+import { TOOLBAR_PARTS, toolbarClass } from 'circle-design/components/toolbar';
 import { dotClass } from 'circle-design/components/badge';
 import {
   TABLE_PARTS,
@@ -1021,19 +1022,22 @@ export function DialogHost({
       )}
       {(dialog === 'tree' || dialog === 'fork') && (
         <>
-          <div className="list-toolbar">
-            <SearchInput
-              value={query}
-              onChange={setQuery}
-              label={t('search session tree')}
-            />
-            {dialog === 'tree' && (
-              <Switch
-                label={t('user messages only')}
-                checked={userOnly}
-                onChange={setUserOnly}
+          <div className={`${toolbarClass()} list-toolbar`}>
+            <div className={TOOLBAR_PARTS.row}>
+              <SearchInput
+                className={TOOLBAR_PARTS.grow}
+                value={query}
+                onChange={setQuery}
+                label={t('search session tree')}
               />
-            )}
+              {dialog === 'tree' && (
+                <Switch
+                  label={t('user messages only')}
+                  checked={userOnly}
+                  onChange={setUserOnly}
+                />
+              )}
+            </div>
           </div>
           <p className="ch-meta panel-note">
             {dialog === 'fork'
@@ -1218,55 +1222,57 @@ export function DialogHost({
       )}
       {dialog === 'export' && runtime.mode === 'preview' && (
         <>
-          <div className="list-toolbar">
-            <label className={FIELD_PARTS.field}>
-              <span className={FIELD_PARTS.label}>format</span>
-              <select
-                className={CHOICE}
-                aria-label="export format"
-                value={format}
-                onChange={(event) => setFormat(event.target.value)}
-              >
-                <option value="markdown">markdown</option>
-                <option value="html">html</option>
-                <option value="json">preview bundle</option>
-              </select>
-            </label>
-            <Button
-              onClick={async () => {
-                const plain = sessionText(current);
-                const escaped = plain
-                  .replaceAll('&', '&amp;')
-                  .replaceAll('<', '&lt;')
-                  .replaceAll('>', '&gt;');
-                const content =
-                  format === 'json'
-                    ? JSON.stringify(
-                        {
-                          schema: 'circle-workbench-preview/v1',
-                          session: current,
-                        },
-                        null,
-                        2,
-                      )
-                    : format === 'html'
-                      ? `<!doctype html><meta charset="utf-8"><title>Circle preview</title><pre>${escaped}</pre>`
-                      : plain;
-                const saved = await downloadFile(
-                  'circle-preview.' +
-                    (format === 'json'
-                      ? 'json'
+          <div className={`${toolbarClass()} list-toolbar`}>
+            <div className={TOOLBAR_PARTS.row}>
+              <label className={FIELD_PARTS.field}>
+                <span className={FIELD_PARTS.label}>format</span>
+                <select
+                  className={CHOICE}
+                  aria-label="export format"
+                  value={format}
+                  onChange={(event) => setFormat(event.target.value)}
+                >
+                  <option value="markdown">markdown</option>
+                  <option value="html">html</option>
+                  <option value="json">preview bundle</option>
+                </select>
+              </label>
+              <Button
+                onClick={async () => {
+                  const plain = sessionText(current);
+                  const escaped = plain
+                    .replaceAll('&', '&amp;')
+                    .replaceAll('<', '&lt;')
+                    .replaceAll('>', '&gt;');
+                  const content =
+                    format === 'json'
+                      ? JSON.stringify(
+                          {
+                            schema: 'circle-workbench-preview/v1',
+                            session: current,
+                          },
+                          null,
+                          2,
+                        )
                       : format === 'html'
-                        ? 'html'
-                        : 'md'),
-                  content,
-                );
-                notify(saved ? 'preview exported' : 'export cancelled');
-              }}
-            >
-              <Download size={14} />
-              download preview
-            </Button>
+                        ? `<!doctype html><meta charset="utf-8"><title>Circle preview</title><pre>${escaped}</pre>`
+                        : plain;
+                  const saved = await downloadFile(
+                    'circle-preview.' +
+                      (format === 'json'
+                        ? 'json'
+                        : format === 'html'
+                          ? 'html'
+                          : 'md'),
+                    content,
+                  );
+                  notify(saved ? 'preview exported' : 'export cancelled');
+                }}
+              >
+                <Download size={14} />
+                download preview
+              </Button>
+            </div>
           </div>
           <DataBlock title="preview content" value={sessionText(current)} />
           <p className="ch-meta panel-note">

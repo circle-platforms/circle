@@ -1,3 +1,4 @@
+import { TOOLBAR_PARTS, toolbarClass } from 'circle-design/components/toolbar';
 import { dotClass } from 'circle-design/components/badge';
 import { SECTION_PARTS, SETTING_PARTS } from 'circle-design/components/section';
 import { FIELD_PARTS } from 'circle-design/components/text-field';
@@ -152,18 +153,21 @@ function SessionsPage({ onSession, onDialog }: Props) {
         </Button>
       }
     >
-      <div className="list-toolbar">
-        <SearchInput
-          value={search}
-          onChange={setSearch}
-          label={t('search sessions')}
-        />
-        <Switch label={t('all workspaces')} checked={all} onChange={setAll} />
-        <Switch
-          label={t('archived sessions')}
-          checked={archived}
-          onChange={setArchived}
-        />
+      <div className={`${toolbarClass()} list-toolbar`}>
+        <div className={TOOLBAR_PARTS.row}>
+          <SearchInput
+            className={TOOLBAR_PARTS.grow}
+            value={search}
+            onChange={setSearch}
+            label={t('search sessions')}
+          />
+          <Switch label={t('all workspaces')} checked={all} onChange={setAll} />
+          <Switch
+            label={t('archived sessions')}
+            checked={archived}
+            onChange={setArchived}
+          />
+        </div>
       </div>
       <div className="records">
         {sessions.map((session) => (
@@ -360,17 +364,20 @@ export function ModelsPage({ onDialog }: { onDialog: Props['onDialog'] }) {
       </section>
       <section className={`${SECTION} settings-block`}>
         <h2 className={SECTION_PARTS.title}>{t('this session')}</h2>
-        <div className="list-toolbar">
-          <SearchInput
-            value={query}
-            onChange={setQuery}
-            label={t('search models')}
-          />
-          <Switch
-            label={t('save as default')}
-            checked={saveDefault}
-            onChange={setSaveDefault}
-          />
+        <div className={`${toolbarClass()} list-toolbar`}>
+          <div className={TOOLBAR_PARTS.row}>
+            <SearchInput
+              className={TOOLBAR_PARTS.grow}
+              value={query}
+              onChange={setQuery}
+              label={t('search models')}
+            />
+            <Switch
+              label={t('save as default')}
+              checked={saveDefault}
+              onChange={setSaveDefault}
+            />
+          </div>
         </div>
         <div className="model-list">
           {models.map((model) => (

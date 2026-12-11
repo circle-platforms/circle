@@ -1645,14 +1645,7 @@ button.project-chip > span:first-of-type {
   padding: 32px 36px 60px;
 }
 .list-toolbar {
-  display: flex;
-  align-items: center;
-  gap: 13px;
-  justify-content: space-between;
   margin: 15px 0;
-}
-.list-toolbar > .search-field {
-  width: min(400px, 65%);
 }
 .records {
   border: 1px solid var(--border);
@@ -2493,12 +2486,6 @@ textarea.short {
   }
   .ch-page-head-title {
     font-size: calc(var(--ui-size) + 8px);
-  }
-  .list-toolbar {
-    flex-wrap: wrap;
-  }
-  .list-toolbar > .search-field {
-    width: 100%;
   }
   .record-row {
     padding: 11px;
