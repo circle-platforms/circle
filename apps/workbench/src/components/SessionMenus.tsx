@@ -1,4 +1,4 @@
-import { menuClass } from 'circle-design/components/dropdown-menu';
+import { menuClass, MENU_PARTS } from 'circle-design/components/dropdown-menu';
 import {
   useEffect,
   useRef,
@@ -106,7 +106,11 @@ export function Item({
       <Icon size={14} />
       <span>{label}</span>
       {/* A visible hint. The item is still named by its words. */}
-      {hint && <kbd aria-hidden="true">{hint}</kbd>}
+      {hint && (
+        <kbd className={MENU_PARTS.kbd} aria-hidden="true">
+          {hint}
+        </kbd>
+      )}
     </DropdownMenu.Item>
   );
 }

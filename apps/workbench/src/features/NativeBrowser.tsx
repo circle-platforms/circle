@@ -1,4 +1,4 @@
-import { menuClass } from 'circle-design/components/dropdown-menu';
+import { menuClass, MENU_PARTS } from 'circle-design/components/dropdown-menu';
 import {
   useEffect,
   useRef,
@@ -1258,14 +1258,18 @@ export function NativeBrowser({
                 onSelect={() => void tabs('new').then(focusAddress)}
               >
                 <span>{t('new tab')}</span>
-                <kbd aria-hidden="true">{formatChord('mod+t')}</kbd>
+                <kbd className={MENU_PARTS.kbd} aria-hidden="true">
+                  {formatChord('mod+t')}
+                </kbd>
               </DropdownMenu.Item>
               <DropdownMenu.Separator />
               {zoomRow}
               <DropdownMenu.Separator />
               <DropdownMenu.Item disabled={!pageReady} onSelect={openFind}>
                 <span>{t('find…')}</span>
-                <kbd aria-hidden="true">{formatChord('mod+f')}</kbd>
+                <kbd className={MENU_PARTS.kbd} aria-hidden="true">
+                  {formatChord('mod+f')}
+                </kbd>
               </DropdownMenu.Item>
               <DropdownMenu.Item
                 disabled={!pageReady}
@@ -1285,7 +1289,7 @@ export function NativeBrowser({
                     ? t('close developer tools')
                     : t('developer tools')}
                 </span>
-                <kbd aria-hidden="true">
+                <kbd className={MENU_PARTS.kbd} aria-hidden="true">
                   {platform() === 'darwin'
                     ? formatChord('alt+mod+i')
                     : formatChord('ctrl+shift+i')}
@@ -1297,7 +1301,9 @@ export function NativeBrowser({
                 onSelect={() => run('close-tab')}
               >
                 <span>{t('close tab')}</span>
-                <kbd aria-hidden="true">{formatChord('mod+w')}</kbd>
+                <kbd className={MENU_PARTS.kbd} aria-hidden="true">
+                  {formatChord('mod+w')}
+                </kbd>
               </DropdownMenu.Item>
             </DropdownMenu.Content>
           </DropdownMenu.Portal>

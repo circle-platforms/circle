@@ -2341,12 +2341,6 @@ button.project-chip > span:first-of-type {
   align-items: center;
   gap: 16px;
 }
-.app-menu kbd {
-  margin-left: auto;
-  color: var(--muted);
-  font-family: var(--mono);
-  font-size: var(--ui-tiny);
-}
 /* Read-only tips must not block the control beneath Radix's positioning box. */
 [data-radix-popper-content-wrapper]:has(.ch-tooltip),
 [data-radix-popper-content-wrapper]:has(.session-hover) {
@@ -3496,17 +3490,6 @@ button.project-chip > span:first-of-type {
 .session-menu [role='menuitem'].danger svg {
   color: var(--negative-text);
 }
-.session-menu kbd {
-  margin-left: auto;
-  color: var(--muted);
-  font-family: var(--mono);
-  font-size: var(--ui-tiny);
-}
-.keybinding-list kbd {
-  font-family: var(--mono);
-  font-size: var(--ui-tiny);
-  color: var(--muted);
-}
 .skill-draft {
   margin-bottom: 18px;
 }
@@ -4450,15 +4433,6 @@ button.project-chip > span:first-of-type {
 .shortcut-table td:first-child {
   width: 34%;
   white-space: nowrap;
-}
-.shortcut-table kbd {
-  font-family: var(--mono);
-  font-size: var(--ui-tiny);
-  padding: 2px 6px;
-  border: 1px solid var(--border);
-  border-radius: 5px;
-  background: var(--subtle);
-  color: var(--fg);
 }
 /* A badge keeps its own width in rows whose spans grow. */
 .record-main > span.ch-badge,

@@ -1,3 +1,4 @@
+import { kbdClass } from 'circle-design/components/kbd';
 import { useEffect, useState } from 'react';
 import { useRuntime } from '../app/context';
 import { t } from '../i18n';
@@ -121,7 +122,7 @@ export function KeybindingsEditor() {
       {fixed.map(([label, chord]) => (
         <div className="setting-row" key={chord}>
           <span>{label}</span>
-          <kbd>{formatChord(chord)}</kbd>
+          <kbd className={kbdClass({ plain: true })}>{formatChord(chord)}</kbd>
         </div>
       ))}
       {(Object.keys(KEY_ACTIONS) as KeyAction[]).map((action) => {
@@ -132,7 +133,7 @@ export function KeybindingsEditor() {
         return (
           <div className="setting-row" key={action}>
             <span>{LABELS[action]()}</span>
-            <kbd>
+            <kbd className={kbdClass({ plain: true })}>
               {capturing === action
                 ? t('press the new key')
                 : formatChord(chord)}

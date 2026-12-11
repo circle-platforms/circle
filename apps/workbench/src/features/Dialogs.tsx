@@ -1,3 +1,4 @@
+import { kbdClass } from 'circle-design/components/kbd';
 import { ExternalFileAccessPanel } from './ExternalFileAccess';
 import { desktopHost, saveExport } from '../host';
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
@@ -1458,7 +1459,7 @@ export function DialogHost({
             {desktopShortcuts().map(([keys, what]) => (
               <tr key={keys}>
                 <td>
-                  <kbd>{keys}</kbd>
+                  <kbd className={kbdClass()}>{keys}</kbd>
                 </td>
                 <td>{what}</td>
               </tr>
