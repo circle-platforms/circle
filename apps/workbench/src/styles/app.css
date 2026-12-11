@@ -2494,25 +2494,15 @@ button.sidebar-brand {
   margin-right: -4px;
 }
 /* A path that opens its file: the path itself, marked only when pointed at */
+/* A path link keeps to one line and ends in an ellipsis where its room ends. */
 .path-link {
+  display: inline-block;
   min-width: 0;
   max-width: 100%;
-  padding: 0;
-  border: 0;
-  background: none;
-  color: inherit;
-  font: inherit;
   text-align: left;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
-  cursor: pointer;
-}
-.path-link:hover,
-.path-link:focus-visible {
-  color: var(--fg);
-  text-decoration: underline;
-  text-underline-offset: 2px;
 }
 .path-link > code {
   color: inherit;

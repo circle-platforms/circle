@@ -1,3 +1,4 @@
+import { linkClass } from 'circle-design/components/link';
 import { COPY_PARTS, copyClass } from 'circle-design/components/copy-button';
 import {
   CONFIRM_PARTS,
@@ -843,6 +844,8 @@ export function RowActions({ children }: { children: ReactNode }) {
  * target, a change, a plan. Nothing beside it opens it. Its name is what it shows, the
  * whole path its title.
  */
+// A path that opens its file: the design library's quiet link, cut at the end of its room.
+const PATH_LINK = linkClass({ quiet: true });
 export function PathLink({
   path,
   onOpen,
@@ -857,7 +860,7 @@ export function PathLink({
   return (
     <button
       type="button"
-      className={className ? `path-link ${className}` : 'path-link'}
+      className={`${PATH_LINK} path-link${className ? ` ${className}` : ''}`}
       title={path}
       onClick={(event) => {
         // A row that opens or folds on a click leaves this one to the link
