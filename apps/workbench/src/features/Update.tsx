@@ -1,5 +1,7 @@
 import { BANNER_PARTS, bannerClass } from 'circle-design/components/banner';
 import { DIALOG_PARTS } from 'circle-design/components/dialog';
+import { SECTION_PARTS } from 'circle-design/components/section';
+import { FIELD_PARTS } from 'circle-design/components/text-field';
 import { WB_PARTS } from 'circle-design/components/workbench-shell';
 import {
   PROGRESS_PARTS,
@@ -203,7 +205,7 @@ function LinuxGuide({
   const commands = sandboxCommands(folder);
   if (after)
     return (
-      <div className="linux-update-steps">
+      <div className={`${SECTION_PARTS.text} linux-update-steps`}>
         <p>
           {t(
             'Circle was updated. Give chrome-sandbox to root again, or it will not start:',
@@ -214,7 +216,7 @@ function LinuxGuide({
     );
   if (!manual)
     return sandbox ? (
-      <div className="linux-update-steps">
+      <div className={`${SECTION_PARTS.text} linux-update-steps`}>
         <p>
           {t(
             'This copy will quit and replace {folder}. It will not start again until chrome-sandbox belongs to root.',
@@ -225,7 +227,7 @@ function LinuxGuide({
       </div>
     ) : null;
   return (
-    <ol className="linux-update-steps">
+    <ol className={`${SECTION_PARTS.text} linux-update-steps`}>
       <li>{t('Quit Circle before replacing it.')}</li>
       <li>
         {t(
@@ -321,7 +323,10 @@ export function UpdateControl() {
   return (
     <div className="update-control" data-phase={state.phase}>
       {line && (
-        <span className="update-line" role="status">
+        <span
+          className={`${state.phase === 'failed' ? FIELD_PARTS.error : 'ch-meta'} update-line`}
+          role="status"
+        >
           {line}
         </span>
       )}

@@ -1680,7 +1680,9 @@ button.sidebar-brand {
   min-height: 0;
 }
 
-/* The application's own update: a line and its next step in settings, a chip in the sidebar. */
+/* The application's own update: a line and its next step in settings, a chip in the sidebar.
+   The line is the design library's quiet text, or its field error when the update failed;
+   the steps for Linux are its section text. Here only their places. */
 .update-control {
   display: flex;
   flex-wrap: wrap;
@@ -1688,23 +1690,14 @@ button.sidebar-brand {
   gap: 8px;
   margin-top: 10px;
 }
-.update-line {
-  color: var(--secondary);
-  font-size: var(--ui-small);
-}
-.update-control[data-phase='failed'] .update-line {
-  color: var(--negative-text);
-}
 .update-control .ch-progress {
   width: 160px;
 }
 .linux-update-steps {
   flex-basis: 100%;
+  max-width: none;
   margin: 4px 0 0;
   padding-left: 18px;
-  color: var(--secondary);
-  font-size: var(--ui-small);
-  line-height: 1.45;
 }
 .linux-update-steps p {
   margin: 0 0 6px;
