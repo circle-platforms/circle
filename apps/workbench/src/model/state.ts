@@ -58,7 +58,12 @@ export const nextMode = (mode: SessionMode): SessionMode =>
 export function promptAttachments(
   text: string,
   attachments: readonly Attachment[],
-): { text: string; display: string; attachments: Attachment[] } {
+): {
+  text: string;
+  display: string;
+  attachments: Attachment[];
+  attachmentOffset?: number;
+} {
   const copied = attachments.filter(
     (item) => !['image', 'document'].includes(item.kind),
   );
@@ -77,6 +82,7 @@ export function promptAttachments(
     text: prompt || (attachments.length ? 'See the attached files.' : ''),
     display: text,
     attachments: media,
+    ...(copied.length ? { attachmentOffset: text.length } : {}),
   };
 }
 export function parseMode(args: string, current: SessionMode) {
@@ -106,6 +112,9 @@ export const COMMAND_UI: Record<string, string> = {
   extensions: 'extensions',
   approvals: 'approvals',
   jobs: 'jobs',
+  queue: 'queue',
+  goal: 'request',
+  loop: 'request',
   workflows: 'jobs',
   terminals: 'terminal',
   new: 'sessions',
@@ -313,7 +322,11 @@ export class PreviewRuntime implements RuntimePort {
     return true;
   };
   /** A command's one-line answer stays where it was asked, as in the live window. */
-  appendNotice = (sessionId: string, text: string): void => {
+  appendNotice = (
+    sessionId: string,
+    text: string,
+    automationNotice?: Message['automationNotice'],
+  ): void => {
     if (!text) return;
     this.change((state) => {
       const session = state.sessions.find((item) => item.id === sessionId);
@@ -321,6 +334,7 @@ export class PreviewRuntime implements RuntimePort {
       const head = session.messages.at(-1);
       session.messages.push({
         id: `command-${crypto.randomUUID()}`,
+        ...(automationNotice ? { automationNotice } : {}),
         parentId: head?.id ?? null,
         role: 'notice',
         text,
@@ -514,7 +528,9 @@ export class PreviewRuntime implements RuntimePort {
     this.request('load-skill', { name: input.name });
     this.request('prompt', { text: input.text, display: input.display });
   };
-  send = (kind: 'steering' | 'follow-up' = 'steering'): CommandResult => {
+  send = (
+    kind: 'steering' | 'follow-up' | 'now' = 'steering',
+  ): CommandResult => {
     const session = currentSession(this.snapshot);
     const text = session.draft;
     if (!text.trim()) return {};
@@ -553,7 +569,13 @@ export class PreviewRuntime implements RuntimePort {
     this.change((state) => {
       const target = currentSession(state);
       if (target.state === 'waiting') {
-        target.queue.push({ id: crypto.randomUUID(), text, kind });
+        if (target.queue.length >= 10)
+          throw Error(t('up to 10 messages can be queued'));
+        target.queue.push({
+          id: crypto.randomUUID(),
+          text,
+          kind: kind === 'now' ? 'steering' : kind,
+        });
       } else {
         const message: Message = {
           id: crypto.randomUUID(),
@@ -916,6 +938,11 @@ export class PreviewRuntime implements RuntimePort {
         dialog: 'connect',
         notice: 'connection draft cleared; real credentials were not accessed',
       };
+    }
+    if (name === 'queue') return { openQueue: true };
+    if (name === 'goal' || name === 'loop') {
+      this.request('session-automation', { name, args });
+      return { notice: t('recorded in preview') };
     }
     if (name === 'jobs') return { panel: 'jobs', selection: args };
     // A workflow run is a background job: its progress is its job's

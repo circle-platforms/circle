@@ -19,6 +19,8 @@ An [MCP tool call](mcp.md#long-calls-and-large-results) of the conversation that
 
 ## While a job runs
 
+If a turn ends with “waiting for the build”, you can immediately ask something else with Enter. A steering message queued as the turn finished is also delivered. The build keeps running and its completion notice returns to its owning conversation. See [managing queued input](usage.md#manage-the-queue).
+
 - **Below the input box**, one row per running job, under the strip's header (`Jobs · 2`): its id and command, the last line it printed (or a subagent's current step, or `waiting for you`), and how long it has run.
 - **Its output** goes to `/background_jobs/<run>/run-<n>.log`, which the model reads with `read_file`. It is kept in the [data folder](configuration.md#where-circle-keeps-things) (`projects/<folder>-<id>/background_jobs/`), not in your project, and the model cannot change it. Standard output and standard error are kept together, in the order they were written. The file keeps the bytes the command wrote; Circle reads them as UTF-8, and on Windows, output that is not UTF-8 in the console's code page (see [Known issues](known-issues.md#install-and-release)). Each run of Circle has its own folder; it is removed when Circle next starts in that project, once that run has ended and a day has passed.
 - **`/jobs`** (`/tasks`) lists the jobs, running ones first. `enter` opens a job's page: a band with its lamp, id and command, state and time, and the file its output goes to, then its output, refreshed while it runs; `esc` goes back. `ctrl+k` stops a running job after asking, or removes one that has ended from the list. A job that ends while the list or a page is open still starts its turn, as [below](#when-a-job-ends) says.

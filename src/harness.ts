@@ -194,6 +194,10 @@ export interface HarnessOptions {
   /** Called for each turn, including queued follow-ups, before consuming its message. */
   beforeTurn?: (prompt: string | undefined) => void;
   beforeStep?: () => void;
+  backgroundCommand?: () => boolean;
+  userInput?: () => void;
+  sessionCrons?: () => unknown[];
+  stopAutomatic?: (source: 'goal' | 'loop') => boolean;
   priceUsage?: (
     model: string,
     usage: Usage,
@@ -410,10 +414,10 @@ export class Harness {
   private controller?: AbortController;
   // The step under way: `steerNow` stops it without ending the turn.
   private step?: AbortController;
-  private steering: string[] = [];
-  private followUps: string[] = [];
-  private steeringIds: string[] = [];
-  private followUpIds: string[] = [];
+  private inputs: StoredInput[] = [];
+  // The selected prefix is released once its model request starts.
+  private forcedThrough?: number;
+  private promotedStep?: AbortController;
   private readonly inputEpoch = randomUUID();
   private queueVersion = 0;
   /** How the input box showed a prompt the model reads in full: long pastes stay folded on screen. */
@@ -478,7 +482,7 @@ export class Harness {
     );
   }
   get pendingMessageCount(): number {
-    return this.steering.length + this.followUps.length;
+    return this.inputs.length;
   }
   /** Native queue editors freeze this with the row to reject same-text ABA races. */
   get queuedVersion(): number {
@@ -522,32 +526,46 @@ export class Harness {
       this.options.policy.mode(this.options.approvalSessionId ?? this.sessionId)
     );
   }
-  private inputIds(mode: 'steer' | 'followUp'): string[] {
-    return mode === 'steer' ? this.steeringIds : this.followUpIds;
+  private inArrivalOrder(): StoredInput[] {
+    return this.inputs.toSorted((a, b) => a.order - b.order);
   }
-  private input(id: string): StoredInput {
-    const input = this.options.store.inputs.get(this.sessionId, id);
-    if (!input || input.state !== 'queued' || input.epoch !== this.inputEpoch)
-      throw new Error('queued input changed');
-    return input;
+  get queuedRows() {
+    return this.inArrivalOrder().map(({ id, kind, payload }) => ({
+      id,
+      kind: kind === 'steer' ? ('steering' as const) : ('follow-up' as const),
+      text: payload.text,
+      display: payload.display || payload.text,
+      ...(payload.display !== payload.text &&
+      payload.attachmentOffset === undefined &&
+      !payload.pastes
+        ? { editText: payload.text }
+        : {}),
+    }));
+  }
+  private hasText(text: string): boolean {
+    return this.inputs.some((i) => i.payload.text === text);
+  }
+  private replacePayload(input: StoredInput, payload: InputPayload): void {
+    this.inputs[this.inputs.indexOf(input)] = { ...input, payload };
   }
   private savePresentation(
     text: string,
     presentation: InputPresentation,
   ): void {
-    const changes = [...this.steeringIds, ...this.followUpIds]
-      .map((id) => this.input(id))
-      .filter((input) => input.payload.text === text)
-      .map((input) => ({
-        id: input.id,
-        payload: { ...input.payload, ...presentation },
-      }));
+    const rows = this.inputs.filter((input) => input.payload.text === text);
+    const changes = rows.map((input) => ({
+      id: input.id,
+      payload: { ...input.payload, ...presentation },
+    }));
     if (changes.length)
       this.options.store.inputs.update(
         this.sessionId,
         this.inputEpoch,
         changes,
       );
+    rows.forEach((input, index) =>
+      this.replacePayload(input, changes[index]!.payload),
+    );
     if (changes.length) this.queueVersion++;
   }
   get recoverableInputs() {
@@ -561,16 +579,14 @@ export class Harness {
     );
     if (result.applied && request.action === 'resume') {
       for (const input of result.items) {
-        (input.kind === 'steer' ? this.steering : this.followUps).push(
-          input.payload.text,
-        );
-        this.inputIds(input.kind).push(input.id);
+        this.inputs.push(input);
         Map.prototype.set.call(
           this.shown,
           input.payload.text,
           inputPresentation(input.payload),
         );
       }
+      this.inputs.sort((a, b) => a.order - b.order);
       this.queueVersion++;
     }
     return result;
@@ -581,13 +597,14 @@ export class Harness {
     attachments?: MediaAttachment[],
     options: {
       inputId?: string;
+      attachmentOffset?: number;
       display?: string;
       pastes?: Record<string, string>;
     } = {},
-  ): void {
+  ): string {
     if (attachments?.length) validateAttachments(attachments);
     const previous = this.shown.get(message);
-    const duplicate = [...this.steering, ...this.followUps].includes(message);
+    const duplicate = this.hasText(message);
     const input = this.options.store.inputs.enqueue(
       this.sessionId,
       this.inputEpoch,
@@ -595,6 +612,9 @@ export class Harness {
       {
         text: message,
         display: options.display ?? previous?.display ?? message,
+        ...(options.attachmentOffset === undefined
+          ? {}
+          : { attachmentOffset: options.attachmentOffset }),
         ...((options.pastes ?? previous?.pastes)
           ? { pastes: options.pastes ?? previous!.pastes }
           : {}),
@@ -611,39 +631,44 @@ export class Harness {
     if (
       input.state !== 'queued' ||
       input.epoch !== this.inputEpoch ||
-      [...this.steeringIds, ...this.followUpIds].includes(input.id)
+      this.inputs.some((i) => i.id === input.id)
     )
-      return;
-    this.inputIds(mode).push(input.id);
+      return input.id;
+    this.inputs.push(input);
+    this.options.userInput?.();
     Map.prototype.set.call(
       this.shown,
       message,
       inputPresentation(input.payload),
     );
-    (mode === 'steer' ? this.steering : this.followUps).push(message);
     this.queueVersion++;
+    return input.id;
   }
   get queuedMessages(): { steering: string[]; followUp: string[] } {
-    return { steering: [...this.steering], followUp: [...this.followUps] };
+    return this.groupInputs('text');
   }
   removeQueued(
     mode: 'steer' | 'followUp',
     index: number,
     expected: string,
   ): string {
-    const queue = mode === 'steer' ? this.steering : this.followUps;
-    if (!Number.isSafeInteger(index) || index < 0 || queue[index] !== expected)
+    const input = this.inputs.filter((i) => i.kind === mode)[index];
+    if (!input || input.payload.text !== expected)
       throw Error('queued message changed');
-    const ids = this.inputIds(mode);
+    return this.removeInput(input.id);
+  }
+  removeInput(id: string): string {
+    const input = this.requireInput(id);
     this.options.store.inputs.update(this.sessionId, this.inputEpoch, [
-      { id: ids[index]!, state: 'discarded' },
+      { id, state: 'discarded' },
     ]);
-    ids.splice(index, 1);
-    const [message] = queue.splice(index, 1);
-    this.queueVersion++;
-    if (![...this.steering, ...this.followUps].includes(message!))
-      this.shown.delete(message!);
-    return message!;
+    this.takeInput(input);
+    return input.payload.text;
+  }
+  private requireInput(id: string): StoredInput {
+    const input = this.inputs.find((i) => i.id === id);
+    if (!input) throw Error('queued message changed');
+    return input;
   }
   /** Save an unsent edit in place; a consumed or changed row must never edit its neighbour. */
   editQueued(
@@ -662,22 +687,32 @@ export class Harness {
         expectedVersion !== this.queueVersion)
     )
       throw Error('queued messages changed; reopen the message to edit');
-    const queue = mode === 'steer' ? this.steering : this.followUps;
-    if (
-      !Number.isSafeInteger(index) ||
-      index < 0 ||
-      queue[index] !== expectedText
-    )
+    const input = this.inputs.filter((i) => i.kind === mode)[index];
+    if (!input || input.payload.text !== expectedText)
+      throw Error('queued message changed');
+    return this.editInput(input.id, expectedText, updatedText, true);
+  }
+  editInput(
+    id: string,
+    expectedText: string,
+    updatedText: string,
+    legacy = false,
+  ): string {
+    const input = this.requireInput(id);
+    if (input.payload.text !== expectedText)
       throw Error('queued message changed');
     if (typeof updatedText !== 'string' || !updatedText.trim())
       throw Error('queued message cannot be empty');
-    const ids = this.inputIds(mode);
-    const previous = this.input(ids[index]!).payload;
+    const previous = input.payload;
     const reference = /\[(?:Pasted text|Image|PDF) #(\d+)(?: \+\d+ lines)?\]/g;
-    const message = updatedText.replace(
+    const edited = updatedText.replace(
       reference,
       (match, id: string) => previous?.pastes?.[id] ?? match,
     );
+    const message =
+      previous.attachmentOffset === undefined
+        ? edited
+        : edited + previous.text.slice(previous.attachmentOffset);
     let display = updatedText;
     for (const match of (previous?.display ?? '').matchAll(reference)) {
       const content = previous?.pastes?.[match[1]!];
@@ -691,6 +726,9 @@ export class Harness {
     );
     const shown = {
       display,
+      ...(previous.attachmentOffset === undefined
+        ? {}
+        : { attachmentOffset: edited.length }),
       ...(Object.keys(pastes).length ? { pastes } : {}),
       ...(previous?.attachments
         ? { attachments: structuredClone(previous.attachments) }
@@ -698,110 +736,83 @@ export class Harness {
     };
     const existing = this.shown.get(message);
     if (
+      legacy &&
       message !== expectedText &&
       existing &&
-      [...this.steering, ...this.followUps].includes(message) &&
+      this.hasText(message) &&
       JSON.stringify(existing) !== JSON.stringify(shown)
     )
       throw Error(
         'queued message already has different attachments or folded text',
       );
     this.options.store.inputs.update(this.sessionId, this.inputEpoch, [
-      { id: ids[index]!, payload: { text: message, ...shown } },
+      { id, payload: { text: message, ...shown } },
     ]);
-    queue[index] = message;
+    this.replacePayload(input, { text: message, ...shown });
     this.queueVersion++;
     Map.prototype.set.call(this.shown, message, shown);
-    if (![...this.steering, ...this.followUps].includes(expectedText))
-      this.shown.delete(expectedText);
+    if (!this.hasText(expectedText)) this.shown.delete(expectedText);
     return message;
   }
   /** The waiting messages as the input box showed them (long pastes and images folded). */
   get queuedShown(): { steering: string[]; followUp: string[] } {
-    try {
-      return {
-        steering: this.steeringIds.map((id) => this.input(id).payload.display),
-        followUp: this.followUpIds.map((id) => this.input(id).payload.display),
-      };
-    } catch {
-      // Drawn on every repaint: a busy or failing store shows what memory holds.
-      const shown = (text: string) => this.shown.get(text)?.display ?? text;
-      return {
-        steering: this.steering.map(shown),
-        followUp: this.followUps.map(shown),
-      };
-    }
+    return this.groupInputs('display');
   }
-  /**
-   * Take back messages the model has not read, as the box showed them: the last one listed
-   * (the last follow-up, else the last steering message), or `all` of them in list order.
-   */
+  private groupInputs(field: 'text' | 'display') {
+    const result = { steering: [] as string[], followUp: [] as string[] };
+    for (const input of this.inputs)
+      result[input.kind === 'steer' ? 'steering' : 'followUp'].push(
+        input.payload[field],
+      );
+    return result;
+  }
   takeBack(all = false): QueuedMessage[] {
-    const ids = all
-      ? [...this.steeringIds, ...this.followUpIds]
-      : this.followUps.length
-        ? this.followUpIds.slice(-1)
-        : this.steeringIds.slice(-1);
-    const inputs = ids.map((id) => this.input(id));
+    const ordered = this.inArrivalOrder();
+    const inputs = all ? ordered : ordered.slice(-1);
     this.options.store.inputs.update(
       this.sessionId,
       this.inputEpoch,
-      // The input box has it now; a copy left here would come back as a stale draft.
-      ids.map((id) => ({ id, state: 'discarded' as const })),
+      inputs.map(({ id }) => ({ id, state: 'discarded' })),
     );
-    if (all) {
-      this.steeringIds = [];
-      this.followUpIds = [];
-    } else if (this.followUps.length) this.followUpIds.splice(-1);
-    else this.steeringIds.splice(-1);
-    const taken = all
-      ? [...this.steering.splice(0), ...this.followUps.splice(0)]
-      : this.followUps.length
-        ? this.followUps.splice(-1)
-        : this.steering.splice(-1);
-    this.queueVersion++;
-    for (const message of taken)
-      if (![...this.steering, ...this.followUps].includes(message))
-        this.shown.delete(message);
-    return taken.map((message, index) => {
-      const shown = inputs[index]!.payload;
-      return {
-        message,
-        display: shown?.display ?? message,
-        ...(shown?.pastes ? { pastes: shown.pastes } : {}),
-        ...(shown?.attachments ? { attachments: shown.attachments } : {}),
-      };
-    });
+    for (const input of inputs) this.takeInput(input);
+    return inputs.map(({ payload }) => ({
+      message: payload.text,
+      ...inputPresentation(payload),
+    }));
   }
-  /**
-   * Have the model read the waiting steering messages now: the step under way stops (the
-   * model's reply in progress is dropped, running tools are stopped, finished tool results
-   * stay) and the turn goes on with the messages. False when none waits or no turn runs.
-   */
+  /** Empty Enter sends through the last waiting steering input. */
   steerNow(): boolean {
-    if (!this.active || !this.steering.length) return false;
-    // Said plainly: the message may still be taken back before it is read
-    this.step?.abort(new Error('Interrupted by the user'));
+    const last = this.inArrivalOrder().findLast(
+      (input) => input.kind === 'steer',
+    );
+    if (!this.active || !last) return false;
+    this.sendThrough(last.id);
     return true;
   }
-  clearQueue(): { steering: string[]; followUp: string[] } {
-    this.options.store.inputs.update(
-      this.sessionId,
-      this.inputEpoch,
-      [...this.steeringIds, ...this.followUpIds].map((id) => ({
-        id,
-        state: 'discarded',
-      })),
+  sendThrough(id: string): void {
+    const order = this.requireInput(id).order;
+    if (this.forcedThrough === order) return;
+    this.forcedThrough = order;
+    if (this.step && this.options.backgroundCommand?.())
+      this.promotedStep = this.step;
+    else this.step?.abort(new Error('Interrupted by the user'));
+  }
+  private nextSteering(): StoredInput | undefined {
+    if (this.forcedThrough === undefined) return this.nextQueued('steer');
+    return this.inArrivalOrder().find((i) => i.order <= this.forcedThrough!);
+  }
+  private firstQueued(): StoredInput | undefined {
+    return (
+      this.nextSteering() ??
+      (this.forcedThrough === undefined
+        ? this.nextQueued('followUp')
+        : undefined)
     );
-    this.steeringIds = [];
-    this.followUpIds = [];
-    this.queueVersion++;
-    const result = {
-      steering: this.steering.splice(0),
-      followUp: this.followUps.splice(0),
-    };
-    for (const message of [...result.steering, ...result.followUp])
-      this.shown.delete(message);
+  }
+  clearQueue(): { steering: string[]; followUp: string[] } {
+    const result = this.queuedMessages;
+    this.takeBack(true);
+    this.forcedThrough = undefined;
     return result;
   }
   // Stop the turn. With `keepQueue`, as esc stops it: the messages it had not read yet stay,
@@ -818,28 +829,26 @@ export class Harness {
     this.queueVersion++;
     let persistenceError: unknown;
     try {
+      this.forcedThrough = undefined;
       if (options.keepQueue) {
+        const steer = this.inputs.filter((i) => i.kind === 'steer');
         this.options.store.inputs.update(
           this.sessionId,
           this.inputEpoch,
-          this.steeringIds.map((id) => ({ id, kind: 'followUp' })),
+          steer.map(({ id }) => ({ id, kind: 'followUp' })),
         );
-        this.followUps.unshift(...this.steering.splice(0));
-        this.followUpIds.unshift(...this.steeringIds.splice(0));
+        this.inputs = [
+          ...steer.map((i) => ({ ...i, kind: 'followUp' as const })),
+          ...this.inputs.filter((i) => i.kind === 'followUp'),
+        ];
       } else {
         if (!options.preserveInputs)
           this.options.store.inputs.update(
             this.sessionId,
             this.inputEpoch,
-            [...this.steeringIds, ...this.followUpIds].map((id) => ({
-              id,
-              state: 'discarded',
-            })),
+            this.inputs.map(({ id }) => ({ id, state: 'discarded' })),
           );
-        this.followUps = [];
-        this.steering = [];
-        this.followUpIds = [];
-        this.steeringIds = [];
+        this.inputs = [];
         this.shown.clear();
       }
     } catch (error) {
@@ -915,8 +924,7 @@ export class Harness {
   }
   private shownAs(prompt: string): Pick<Message, 'display' | 'pastes'> {
     const shown = this.shown.get(prompt);
-    if (![...this.steering, ...this.followUps].includes(prompt))
-      this.shown.delete(prompt);
+    if (!this.hasText(prompt)) this.shown.delete(prompt);
     if (!shown) return { display: prompt };
     return {
       display: shown.display,
@@ -924,8 +932,7 @@ export class Harness {
     };
   }
   private nextQueued(mode: 'steer' | 'followUp'): StoredInput | undefined {
-    const id = this.inputIds(mode)[0];
-    return id ? this.input(id) : undefined;
+    return this.inputs.find((item) => item.kind === mode);
   }
   private consumeInput(
     input: StoredInput,
@@ -949,13 +956,11 @@ export class Harness {
     this.takeInput(input);
   }
   private takeInput(input: StoredInput): void {
-    const ids = this.inputIds(input.kind),
-      index = ids.indexOf(input.id);
+    const index = this.inputs.indexOf(input);
     if (index < 0) throw new Error('queued input changed before consumption');
-    ids.splice(index, 1);
-    (input.kind === 'steer' ? this.steering : this.followUps).splice(index, 1);
+    this.inputs.splice(index, 1);
     this.queueVersion++;
-    if (![...this.steering, ...this.followUps].includes(input.payload.text))
+    if (!this.hasText(input.payload.text))
       this.shown.delete(input.payload.text);
   }
   // `display` is what the conversation shows for the prompt when it differs from the text
@@ -964,6 +969,7 @@ export class Harness {
     prompt?: string,
     display?: string,
     attachments?: MediaAttachment[],
+    source?: 'goal' | 'loop',
   ): Promise<{ answer: string; usage: Usage }> {
     if (this.options.inspect)
       throw new Error(occupiedSessionMessage(this.sessionId));
@@ -981,9 +987,18 @@ export class Harness {
     }
     this.preserveTurnOnCancel = false;
     this.controller = new AbortController();
-    this.active = this.runQueued(prompt, this.controller.signal);
+    if (!source) this.options.userInput?.();
+    this.active = this.runQueued(prompt, this.controller.signal, source);
     try {
-      return await this.active;
+      const result = await this.active;
+      // An input may arrive after run_end but before this continuation clears active.
+      while (this.inputs.length && !this.controller.signal.aborted) {
+        this.active = this.runQueued(undefined, this.controller.signal);
+        const next = await this.active;
+        addUsage(result.usage, next.usage);
+        result.answer = next.answer;
+      }
+      return result;
     } finally {
       const keepOpenTurn = this.preserveTurnOnCancel;
       this.preserveTurnOnCancel = false;
@@ -998,6 +1013,7 @@ export class Harness {
   private async runQueued(
     prompt: string | undefined,
     signal: AbortSignal,
+    source?: 'goal' | 'loop',
   ): Promise<{ answer: string; usage: Usage }> {
     await this.options.beforeRun?.(signal);
     signal.throwIfAborted();
@@ -1008,26 +1024,22 @@ export class Harness {
       signal.throwIfAborted();
       // Peek, then check the connection, then take the message. Shifting first
       // drops a queued follow-up when logout throws before the next turn.
-      const upcoming = first
-        ? prompt !== undefined
-          ? prompt
-          : (this.steering[0] ?? this.followUps[0])
-        : this.followUps[0];
-      this.options.beforeTurn?.(upcoming);
-      signal.throwIfAborted();
       const queued =
-        first && prompt !== undefined
-          ? undefined
-          : first
-            ? (this.nextQueued('steer') ?? this.nextQueued('followUp'))
-            : this.nextQueued('followUp');
+        first && prompt !== undefined ? undefined : this.firstQueued();
       const next =
         first && prompt !== undefined ? prompt : queued?.payload.text;
-      const result = await this.runTurn(next, signal, queued);
+      this.options.beforeTurn?.(next);
+      signal.throwIfAborted();
+      const result = await this.runTurn(
+        next,
+        signal,
+        queued,
+        first ? source : undefined,
+      );
       answer = result.answer;
       addUsage(total, result.usage);
       first = false;
-    } while (this.followUps.length);
+    } while (this.inputs.length);
     return { answer, usage: total };
   }
   /**
@@ -1261,6 +1273,7 @@ export class Harness {
     prompt: string | undefined,
     signal: AbortSignal,
     queued?: StoredInput,
+    source?: 'goal' | 'loop',
   ): Promise<{ answer: string; usage: Usage }> {
     const start = Date.now();
     const usage = emptyUsage();
@@ -1286,13 +1299,9 @@ export class Harness {
         signal,
         given,
       );
-      const changed = () =>
-        !!queued &&
-        (this.inputIds(queued.kind)[0] !== queued.id ||
-          JSON.stringify(this.input(queued.id).payload) !==
-            JSON.stringify(queued.payload));
+      const changed = () => !!queued && this.firstQueued() !== queued;
       const again = () => {
-        const next = this.nextQueued(queued!.kind);
+        const next = this.firstQueued();
         return next
           ? this.runTurn(next.payload.text, signal, next)
           : Promise.resolve({ answer: '', usage: emptyUsage() });
@@ -1308,10 +1317,18 @@ export class Harness {
         if (queued) this.dropInput(queued, note);
         else this.save(note);
         this.flushHookNotes();
+        if (source) throw Error('automatic prompt blocked by a hook');
         return { answer: '', usage };
       }
       if (queued) this.consumeInput(queued, content);
-      else this.save({ id: randomUUID(), role: 'user', ...content, ...shown });
+      else
+        this.save({
+          id: randomUUID(),
+          role: 'user',
+          ...(source ? { internal: source } : {}),
+          ...content,
+          ...shown,
+        });
       this.options.skills?.message(this.sessionId);
       if (verdict) this.hookContext(verdict, 'UserPromptSubmit');
     }
@@ -1383,29 +1400,26 @@ export class Harness {
         const stepSignal = AbortSignal.any([signal, stepControl.signal]);
         // One at a time, each left waiting until it is stored: one that fails, or is taken
         // back while its files are read, does not take the others with it
-        while (this.steering.length) {
-          const version = this.queueVersion;
-          const message = this.steering[0]!;
-          const input = this.input(this.steeringIds[0]!);
+        for (let input; (input = this.nextSteering());) {
+          const message = input.payload.text;
           const content = await this.attach(
             message,
             session.workspace,
             signal,
             input.payload.attachments,
           );
-          if (version !== this.queueVersion || this.steering[0] !== message)
-            continue;
+          if (this.nextSteering() !== input) continue;
           const verdict = await this.promptHooks(message, signal);
           signal.throwIfAborted();
           // Taken back or replaced while the hooks ran: the next message is read; others queued meanwhile wait
-          if (this.steeringIds[0] !== input.id || this.steering[0] !== message)
-            continue;
+          if (this.nextSteering() !== input) continue;
           if (verdict && (verdict.blocked || verdict.stop)) {
             this.dropInput(input, this.blockedPrompt(message, verdict));
             this.flushHookNotes();
             continue;
           }
           this.consumeInput(input, content);
+          source = undefined;
           this.options.skills?.message(this.sessionId);
           this.bus.emit('steer', { payload: { message } });
           if (verdict) this.hookContext(verdict, 'UserPromptSubmit');
@@ -1463,6 +1477,8 @@ export class Harness {
           };
           let response: ModelResponse;
           try {
+            stepSignal.throwIfAborted();
+            this.forcedThrough = undefined;
             response = await this.model.complete(request);
             this.turnsTaken++;
           } catch (error) {
@@ -1531,7 +1547,8 @@ export class Harness {
           });
           const calls = response.message.tool_calls ?? [];
           const incomplete = completionFailure(message);
-          if (incomplete) {
+          const stopped = source && this.options.stopAutomatic?.(source);
+          if (incomplete || stopped) {
             // No tool in an incomplete response is safe to execute, including
             // earlier calls whose arguments happened to parse before the cutoff.
             for (const call of calls)
@@ -1541,18 +1558,22 @@ export class Harness {
                 tool_call_id: call.id,
                 name: call.name,
                 status: 'error',
-                content: `not run: ${incomplete.message}`,
+                content: incomplete
+                  ? `not run: ${incomplete.message}`
+                  : 'not run: goal token budget reached',
               });
-            throw incomplete;
+            if (incomplete) throw incomplete;
           }
-          if (!calls.length) {
+          if (!calls.length || stopped) {
             answer = response.message.content;
-            if (this.steering.length) continue;
+            if (this.nextSteering()) continue;
             if (
+              !stopped &&
               this.hookStop === undefined &&
-              (await this.blockStop(answer, signal))
+              (await this.blockStop(answer, stepSignal))
             )
               continue;
+            stepSignal.throwIfAborted();
             this.hookStop = undefined;
             this.bus.emit('run_end', {
               payload: { answer },
@@ -1597,11 +1618,16 @@ export class Harness {
             for (const outcome of settled)
               if (outcome.status === 'rejected') throw outcome.reason;
             this.flushHookNotes();
+            if (this.promotedStep === stepControl)
+              stepControl.abort(new Error('Interrupted by the user'));
             index = end;
           }
           stepSignal.throwIfAborted();
           // A hook said `continue: false`: the turn ends with the calls it has made
-          if (this.hookStop !== undefined) {
+          if (
+            this.hookStop !== undefined ||
+            (source && this.options.stopAutomatic?.(source))
+          ) {
             this.hookStop = undefined;
             this.bus.emit('run_end', {
               payload: { answer },
@@ -1616,6 +1642,7 @@ export class Harness {
           if (signal.aborted || !stepControl.signal.aborted) throw error;
         } finally {
           if (this.step === stepControl) this.step = undefined;
+          if (this.promotedStep === stepControl) this.promotedStep = undefined;
         }
       }
       throw new Error('maximum model steps reached');
@@ -1972,7 +1999,7 @@ export class Harness {
         stop_hook_active: this.stopHookActive,
         last_assistant_message: answer,
         background_tasks: this.options.backgroundTasks?.() ?? [],
-        session_crons: [],
+        session_crons: this.options.sessionCrons?.() ?? [],
       },
       signal,
     });

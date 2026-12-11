@@ -278,6 +278,8 @@ import {
   UsageCostTotals,
   type CostSummary,
 } from './pricing.js';
+import type { AutomationNotice } from './session_automation_text.js';
+import { SessionAutomation } from './session_automation.js';
 import { addUsage, emptyUsage, sortTools, type Usage } from './types.js';
 import {
   canAutoResumePausedTurn,
@@ -882,6 +884,8 @@ export class AgentRuntime {
     string,
     { harness: Harness; waiting: number; sent: string[] }
   >();
+  private automation?: SessionAutomation;
+  private goalTurnUsedTool = false;
   private closing = false;
   private ownershipError?: Error;
   private ownershipCleanup?: Promise<void>;
@@ -1180,7 +1184,11 @@ export class AgentRuntime {
       modelBusy: () => this.harness.busy,
       planMode: () => this.harness.planMode,
       changed: () => {
+        void this.runPendingInputs()?.catch(() => {
+          /* The harness reports a turn failure. */
+        });
         this.bus.emit('info', { payload: { user_shell: true } });
+        this.automation?.wake();
         this.releaseIfAway();
       },
     });
@@ -1388,6 +1396,23 @@ export class AgentRuntime {
         this.bus.emit('info', { payload: { model_catalog_refreshed: true } }),
       );
     this.bus.subscribe((event) => {
+      if (this.automation && !event.tags.subagent) {
+        if (event.kind === 'run_start') {
+          this.goalTurnUsedTool = false;
+          this.automation.turnStarted();
+        }
+        if (event.kind === 'tool_result') {
+          if (event.payload.status === 'success') this.goalTurnUsedTool = true;
+          if (event.usage)
+            this.automation.account(event.usage as unknown as Usage);
+        }
+        if (event.kind === 'llm_end')
+          this.automation.account((event.payload.message as Message).usage!);
+        if (event.kind === 'run_end')
+          this.automation.turnEnded(this.goalTurnUsedTool);
+        if (event.kind === 'run_error')
+          this.automation.pause('the work turn stopped');
+      }
       if (event.kind === 'run_start')
         this.extensions.emit('turn_start', {
           ...event.payload,
@@ -1725,6 +1750,12 @@ export class AgentRuntime {
       skills: this.skillScopes,
       hookScreenshot: this.options.hookScreenshot,
       backgroundTasks: () => this.backgroundTasks(),
+      backgroundCommand: () =>
+        this.jobs.backgroundForeground(this.session.id) > 0,
+      userInput: () => this.automation?.userInput(),
+      sessionCrons: () => this.automation?.scheduled ?? [],
+      stopAutomatic: (source) =>
+        source === 'goal' && this.automation?.budgetReached === true,
       ...(this.nextSessionSource
         ? { sessionSource: this.nextSessionSource }
         : {}),
@@ -1818,6 +1849,7 @@ export class AgentRuntime {
         );
       },
       settled: () => {
+        this.automation?.wake();
         this.releaseIfAway();
         this.waitForInput();
       },
@@ -5911,17 +5943,27 @@ export class AgentRuntime {
       ? pause
       : undefined;
   }
+  private get interruptedAutomation(): boolean {
+    const input = this.harness.messages.findLast(
+      (m) =>
+        m.role === 'user' &&
+        (!m.internal || m.internal === 'goal' || m.internal === 'loop'),
+    );
+    return input?.internal === 'goal' || input?.internal === 'loop';
+  }
   canResumePausedTurn(): boolean {
     if (this.usesGatewayModel && !isReady(this.options.settings)) return false;
-    return canAutoResumePausedTurn(
-      this.store,
-      this.resolvePausedTurn(),
-      this.session.id,
-      {
-        viewOnly: this.viewOnly,
-        busy: this.busy,
-        closing: this.closing,
-      },
+    return (
+      canAutoResumePausedTurn(
+        this.store,
+        this.resolvePausedTurn(),
+        this.session.id,
+        {
+          viewOnly: this.viewOnly,
+          busy: this.busy,
+          closing: this.closing,
+        },
+      ) && !this.interruptedAutomation
     );
   }
   clearPausedTurn(sessionId = this.session.id): void {
@@ -5943,7 +5985,8 @@ export class AgentRuntime {
       !this.busy &&
       !this.viewOnly &&
       (!this.usesGatewayModel || isReady(this.options.settings)) &&
-      this.store.canContinueInterrupted(this.session.id)
+      this.store.canContinueInterrupted(this.session.id) &&
+      !this.interruptedAutomation
     );
   }
   async continueInterruptedTurn(): Promise<{ answer: string; usage: Usage }> {
@@ -5964,7 +6007,8 @@ export class AgentRuntime {
       !this.busy &&
       !this.viewOnly &&
       (!this.usesGatewayModel || isReady(this.options.settings)) &&
-      this.store.canContinueNetworkInterrupted(this.session.id)
+      this.store.canContinueNetworkInterrupted(this.session.id) &&
+      !this.interruptedAutomation
     );
   }
   async continueNetworkInterruptedTurn(): Promise<{
@@ -6304,14 +6348,10 @@ export class AgentRuntime {
     } finally {
       this.activeCompaction = undefined;
       this.compactionController = undefined;
+      this.automation?.wake();
       this.releaseIfAway();
-      if (
-        completed &&
-        !this.closing &&
-        !this.viewOnly &&
-        this.harness.pendingMessageCount
-      )
-        void this.harness.run('').catch(() => {
+      if (completed)
+        void this.runPendingInputs()?.catch(() => {
           /* Harness emits the turn outcome. */
         });
     }
@@ -6391,7 +6431,7 @@ export class AgentRuntime {
   }
   /** A turn, a job or a queued message still belongs to this terminal. */
   private retainsLease(): boolean {
-    if (this.busy || this.closing) return true;
+    if (this.busy || this.closing || this.automation?.live) return true;
     if (this.jobs.list().some((job) => job.status === 'running')) return true;
     const queued = this.harness.queuedMessages;
     return queued.steering.length > 0 || queued.followUp.length > 0;
@@ -6408,6 +6448,9 @@ export class AgentRuntime {
   private releaseIfAway(): void {
     if (!this.away || this.viewOnly || this.retainsLease()) return;
     this.store.releaseSession(this.session.id);
+    // The next owner can replace the saved goal while this session is off screen.
+    this.automation?.close(false);
+    this.automation = undefined;
   }
   /**
    * Take the lease back after a switch. False when another Circle holds it:
@@ -6432,6 +6475,60 @@ export class AgentRuntime {
     if (wasInspect) this.store.repairInterrupted(this.session.id);
     return true;
   }
+  sessionAutomation(name: 'goal' | 'loop', args: string): AutomationNotice {
+    if (this.closing || this.viewOnly || this.ownershipError)
+      throw Error('session is not writable');
+    const sessionId = this.session.id;
+    this.automation ??= new SessionAutomation({
+      sessionId,
+      store: this.store,
+      model: () => {
+        this.requireTurnConnection();
+        return this.harness.model;
+      },
+      idle: () => this.releaseIfAway(),
+      evidence: () => this.context.project(sessionId),
+      available: () =>
+        !this.closing &&
+        !this.viewOnly &&
+        !this.ownershipError &&
+        !this.busy &&
+        !this.harness.pendingMessageCount,
+      run: (source, prompt) =>
+        this.harness.run(prompt, undefined, undefined, source),
+      notice: (message) =>
+        this.bus.emit('info', { payload: { automation_notice: message } }),
+    });
+    return name === 'goal'
+      ? this.automation.goalCommand(args)
+      : this.automation.loopCommand(args);
+  }
+  get hasSessionAutomation(): boolean {
+    return this.automation?.live ?? false;
+  }
+  /** The host has accepted a quit. Disarm wakeups before it releases foreground
+   * work; closeResources persists the paused goal while the lease is still held. */
+  beginClose(): void {
+    if (this.closing) return;
+    this.closing = true;
+    this.automation?.close(false);
+  }
+  runPendingInputs(): Promise<{ answer: string; usage: Usage }> | undefined {
+    if (
+      !this.closing &&
+      !this.viewOnly &&
+      this.harness?.pendingMessageCount &&
+      !this.busy
+    )
+      return this.harness.run();
+    return undefined;
+  }
+  sendQueuedThrough(id: string): Promise<unknown> {
+    if (this.viewOnly || this.closing) throw Error('session is not writable');
+    this.harness.sendThrough(id);
+    if (this.userShells.busy) this.jobs.backgroundForeground(this.session.id);
+    return this.runPendingInputs() ?? Promise.resolve();
+  }
   get busy(): boolean {
     return (
       this.harness.busy ||
@@ -6443,6 +6540,7 @@ export class AgentRuntime {
     options: { keepQueue?: boolean; compactionOperationId?: string } = {},
   ): Promise<void> {
     if (!options.compactionOperationId) {
+      if (!this.closing) this.automation?.pause('stopped by the user');
       this.clearPausedTurn(this.session.id);
       this.store.clearNetworkInterrupted(this.session.id);
     }
@@ -6466,6 +6564,8 @@ export class AgentRuntime {
     ]);
   }
   private resetSessionHarness(): void {
+    this.automation?.close();
+    this.automation = undefined;
     this.armedSkills.clear();
     this.sessionSkills.clear();
     this.skillScopes.clear();
@@ -6719,6 +6819,8 @@ It is input, not a decision: it answers no approval card, changes no mode and ad
   }
 
   private ownershipLost(error: Error): void {
+    this.automation?.close(false);
+    this.automation = undefined;
     this.ownershipError = error;
     this.bus.emit('error', {
       payload: { message: error.message, session_ownership_lost: true },
@@ -6772,6 +6874,13 @@ It is input, not a decision: it answers no approval card, changes no mode and ad
     saveJobNotes: boolean,
     deleteSession = false,
   ): Promise<void> {
+    let goalSaveError: unknown;
+    try {
+      this.automation?.close(!deleteSession);
+    } catch (error) {
+      goalSaveError = error;
+    }
+    this.automation = undefined;
     await this.ownershipCleanup;
     if (this.toolsCheck) clearTimeout(this.toolsCheck);
     if (this.idleTimer) clearTimeout(this.idleTimer);
@@ -6823,6 +6932,7 @@ It is input, not a decision: it answers no approval card, changes no mode and ad
         }
       });
     this.store.close();
+    if (goalSaveError) throw goalSaveError;
   }
   async runJobNotices(owed = false): Promise<string | undefined> {
     if (

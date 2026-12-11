@@ -14,6 +14,7 @@ Choose the pages that address the question:
 | Getting started, commands    | quickstart.md, cli.md, slash-commands.md                           |
 | Settings, model connections  | configuration.md, settings.md, models.md, environment-variables.md |
 | Permissions and file access  | security.md                                                        |
+| Queue, steering and goals    | usage.md, keybindings.md, desktop.md                               |
 | Sessions and background work | sessions.md, background-jobs.md, scheduled-tasks.md                |
 | Skills and integrations      | skills.md, mcp.md, extensions.md, hooks.md, agents.md              |
 | Terminal and desktop         | interface.md, keybindings.md, desktop.md, tools.md                 |

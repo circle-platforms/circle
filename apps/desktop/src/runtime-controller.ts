@@ -12,6 +12,10 @@ import {
   signInWithChatGPT,
   signOutOfChatGPT,
 } from '../../../src/chatgpt_plan.js';
+import {
+  automationText,
+  type AutomationNotice,
+} from '../../../src/session_automation_text.js';
 import { DesktopKnowledge } from './knowledge-service';
 import { FileRewindJournal } from '../../../src/file_rewind.js';
 import { ExternalFileGrants } from './workspace/external-file-grants';
@@ -522,6 +526,7 @@ export interface ControllerOptions {
 type RowMemo = Map<string, { parts: readonly unknown[]; row: Message }>;
 /** A notice placed after a stored row rather than stored in the history itself. */
 interface AnchoredNotice {
+  automationNotice?: AutomationNotice;
   id: string;
   after: string | null;
   text: string;
@@ -3452,6 +3457,9 @@ export class RuntimeController {
         role: 'notice',
         text: failure.text,
         at: failure.at,
+        ...(failure.automationNotice
+          ? { automationNotice: failure.automationNotice }
+          : {}),
         ...(failure.compaction ? { compaction: failure.compaction } : {}),
         ...(failure.completionFailure
           ? { completionFailure: failure.completionFailure }
@@ -3638,8 +3646,10 @@ export class RuntimeController {
       const selected = owner?.session.id === row.id;
       const plan = selected ? owner.plan() : undefined;
       const queue = selected
-        ? owner.harness.queuedMessages
-        : { steering: [], followUp: [] };
+        ? owner.harness.queuedRows.map(({ display, ...row }) =>
+            display === row.text ? row : { ...row, display },
+          )
+        : [];
       const history = this.sessionHistory(row.id, row.head, historyInputs, row);
       const executionRootValid = this.validWorkspaceRoot(row.workspace);
       return {
@@ -3677,18 +3687,7 @@ export class RuntimeController {
         hiddenIds: [],
         undoStack: [],
         queueVersion: owner?.harness.queuedVersion,
-        queue: [
-          ...queue.steering.map((value, i) => ({
-            id: `steer-${i}`,
-            text: value,
-            kind: 'steering' as const,
-          })),
-          ...queue.followUp.map((value, i) => ({
-            id: `follow-${i}`,
-            text: value,
-            kind: 'follow-up' as const,
-          })),
-        ],
+        queue,
         state: selected && owner.busy ? 'waiting' : 'idle',
         controlWaiting: this.terminalTabs
           .rows(row.id)
@@ -4372,14 +4371,23 @@ export class RuntimeController {
     if (
       event.kind === 'info' &&
       !event.tags?.subagent &&
-      typeof event.payload.local_tools_notice === 'string'
+      (typeof event.payload.local_tools_notice === 'string' ||
+        event.payload.automation_notice)
     ) {
       // What a Hub's local tools could not be installed for: said once by the runtime, kept in the conversation
       const rows = this.notices.get(id) ?? [];
       rows.push({
         id: `local-tools-${randomUUID()}`,
         after: runtime.store.get(id)?.head ?? null,
-        text: event.payload.local_tools_notice,
+        ...(event.payload.automation_notice
+          ? {
+              automationNotice: event.payload
+                .automation_notice as AutomationNotice,
+            }
+          : {}),
+        text: event.payload.automation_notice
+          ? automationText(event.payload.automation_notice as AutomationNotice)
+          : String(event.payload.local_tools_notice),
         at: event.ts,
       });
       this.notices.set(id, rows);
@@ -5201,7 +5209,9 @@ export class RuntimeController {
     if (
       (!owner && sessionOccupied(this.home, id)) ||
       (owner?.session.id === id &&
-        (owner.busy || this.runtimes.lifecycle(id) !== 'open')) ||
+        (owner.busy ||
+          owner.hasSessionAutomation ||
+          this.runtimes.lifecycle(id) !== 'open')) ||
       owner?.jobs.list(id).some((job) => job.status === 'running') ||
       [...this.pending.values()].some((pending) => pending.row.sessionId === id)
     )
@@ -5332,7 +5342,13 @@ export class RuntimeController {
     )
       return false;
     const owner = this.runtimes.get(id);
-    if (!owner || owner.busy) return false;
+    if (
+      !owner ||
+      owner.busy ||
+      owner.hasSessionAutomation ||
+      this.store.goal(id)
+    )
+      return false;
     // An agent-only parent and recoverable drafts are real work even without a
     // chat head. Leaving the view must not delete their provenance or payload.
     if (
@@ -5506,7 +5522,7 @@ export class RuntimeController {
     if (!prompt.trim()) throw Error('prompt is empty');
     this.jobWakes.get(runtime)?.personSent();
     const kind = p.kind ?? 'steering';
-    if (!['steering', 'follow-up'].includes(String(kind)))
+    if (!['steering', 'follow-up', 'now'].includes(String(kind)))
       throw Error('invalid queue kind');
     if (
       p.attachments !== undefined &&
@@ -5537,16 +5553,28 @@ export class RuntimeController {
     // through the queue under the same input id instead of starting a turn twice.
     if (
       runtime.busy ||
+      runtime.harness.pendingMessageCount > 0 ||
       (inputId !== undefined &&
         this.store.inputs.get(runtime.session.id, inputId))
     ) {
       if (untilStored) throw Error('a turn is running');
-      runtime.harness.queue(
+      const id = runtime.harness.queue(
         prompt,
         kind === 'follow-up' ? 'followUp' : 'steer',
         attachments,
-        { inputId, display },
+        {
+          inputId,
+          display,
+          attachmentOffset: p.attachmentOffset as number | undefined,
+        },
       );
+      if (runtime.harness.queuedRows.some((row) => row.id === id)) {
+        const work =
+          kind === 'now'
+            ? runtime.sendQueuedThrough(id)
+            : runtime.runPendingInputs();
+        if (work) this.track(work, runtime);
+      }
       return {};
     }
     const run = runtime.harness.run(prompt, display, attachments);
@@ -5789,6 +5817,8 @@ export class RuntimeController {
       this.metadata.archivedAt(this.selectedSessionId) &&
       [
         'prompt',
+        'send-queued',
+        'session-automation',
         'shell',
         'write-file',
         'custom-command',
@@ -6045,9 +6075,33 @@ export class RuntimeController {
         }
         return {};
       }
+      case 'session-automation': {
+        if (p.name !== 'goal' && p.name !== 'loop')
+          throw Error('unknown session command');
+        await this.reloadTrustedRuntime(runtime);
+        if (
+          !isFolderTrusted(runtime.options.settings, runtime.options.workspace)
+        )
+          throw Error('trust the workspace before running Circle');
+        return {
+          notice: runtime.sessionAutomation(
+            p.name,
+            text(p.args ?? '', 'arguments'),
+          ),
+        };
+      }
+      case 'send-queued': {
+        this.track(
+          runtime.sendQueuedThrough(text(p.id, 'queued input id')),
+          runtime,
+        );
+        return {};
+      }
       case 'clear-queue':
         return runtime.harness.clearQueue();
       case 'remove-queued': {
+        if (p.id !== undefined)
+          return runtime.harness.removeInput(text(p.id, 'queued input id'));
         if (!['steering', 'follow-up'].includes(String(p.kind)))
           throw Error('invalid queue kind');
         return runtime.harness.removeQueued(
@@ -6057,6 +6111,12 @@ export class RuntimeController {
         );
       }
       case 'edit-queued': {
+        if (p.id !== undefined)
+          return runtime.harness.editInput(
+            text(p.id, 'queued input id'),
+            text(p.text, 'queued message'),
+            text(p.updatedText, 'updated message'),
+          );
         if (
           !Number.isSafeInteger(p.expectedQueueVersion) ||
           Number(p.expectedQueueVersion) < 0
@@ -7109,7 +7169,14 @@ export class RuntimeController {
         const workspace = this.trustedWorkspace(runtime.options.workspace);
         const shellCommand = text(p.command, 'shell command', 32000);
         const quiet = p.quiet === true;
-        return (await this.ledger()).run(
+        let onStarted: (() => void) | undefined;
+        const started =
+          p.returnOnStart === true
+            ? new Promise<void>((resolve) => {
+                onStarted = resolve;
+              })
+            : undefined;
+        const completion = (await this.ledger()).run(
           {
             id: command.id,
             sessionId: runtime.session.id,
@@ -7126,8 +7193,14 @@ export class RuntimeController {
               )
               .digest('hex'),
           },
-          () => runtime.userShells.run(shellCommand, quiet),
+          () => runtime.userShells.run(shellCommand, quiet, onStarted),
         );
+        if (!started) return completion;
+        // The composer can deliver more input once the foreground shell owns its
+        // turn. The ledger still records the outcome, including a late failure.
+        await Promise.race([started, completion]);
+        this.track(completion, runtime, true);
+        return {};
       }
       case 'custom-command': {
         if (
@@ -7654,6 +7727,8 @@ export class RuntimeController {
   private async closeAll(): Promise<void> {
     this.persistLocation();
     this.closing = true;
+    for (const runtime of this.runtimes.values()) runtime.beginClose();
+    for (const runtime of this.taskRuntimes.values()) runtime.beginClose();
     this.publishPending?.();
     this.publishPending = undefined;
     await this.externalFiles?.close();

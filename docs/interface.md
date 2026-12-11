@@ -35,6 +35,9 @@ Circle's screen has a few parts, and each kind of information always goes to the
 
 ## The parts
 
+The top line of the transcript follows the user message for the part you are reading. Click it to bring the original to the top and put the preceding message on the line. For A, B and C, clicking C and then B takes you back through those two turns. A streaming reply can continue while you read earlier messages.
+
+
 | Part | What it holds |
 |---|---|
 | **Header** | Version, model (with the thinking depth when it has one, such as `step-3.7-flash • high`), folder, and the git branch in brackets when the folder is in a repository, once the welcome has scrolled off the screen. While the welcome is on screen, and while setup or the trust question is asking, it is empty. |

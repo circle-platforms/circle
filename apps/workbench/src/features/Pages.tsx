@@ -790,7 +790,7 @@ export function CommandsPage() {
                   <Command size={15} />
                   <span>
                     <strong>/{command.name}</strong>
-                    <small>{command.scope}</small>
+                    <small>{t(command.scope)}</small>
                   </span>
                 </button>
               ))}
@@ -1767,9 +1767,11 @@ export function HelpPage({
           (
             command.name +
             ' ' +
+            slashText(command.name, command.description) +
+            ' ' +
             command.description +
             ' ' +
-            command.aliases?.join(' ')
+            (command.aliases?.join(' ') ?? '')
           )
             .toLowerCase()
             .includes(query.toLowerCase()),

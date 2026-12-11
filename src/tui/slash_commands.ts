@@ -93,6 +93,18 @@ export const BUILTIN_SLASH: SlashCommand[] = [
       'Approval rules: /approvals [allow P|deny P|project deny P|forget N|revoke N]',
   },
   {
+    name: 'queue',
+    description: 'Manage queued messages',
+  },
+  {
+    name: 'goal',
+    description: 'Work toward a completion condition',
+  },
+  {
+    name: 'loop',
+    description: 'Repeat a prompt in this session',
+  },
+  {
     name: 'jobs',
     description: 'Background jobs: open one, or stop it',
     aliases: ['tasks'],
@@ -336,6 +348,10 @@ export const HOTKEY_ROWS: { key: string; text: string }[] = [
     text: 'send; while busy, the model reads it after its current step',
   },
   { key: '', text: 'enter on an empty prompt: the model reads it now' },
+  {
+    key: 'ctrl+enter',
+    text: 'send queued messages and the draft now; /queue sends through a selected row',
+  },
   {
     key: 'up',
     text: 'on an empty prompt, take back the last message not read yet',

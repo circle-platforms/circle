@@ -11,6 +11,8 @@ export interface PickerItem {
   current?: boolean;
 }
 export interface PickerOptions {
+  /** Supply updated source rows on repaint when the list changed underneath it. */
+  refreshItems?: () => PickerItem[] | undefined;
   keys?: Record<string, (item: PickerItem | undefined) => void | Promise<void>>;
   hint?: string;
   /** Shown when the filter matches nothing. A function can tell a search miss from an empty list. */
@@ -247,6 +249,8 @@ export class Picker {
     }
   }
   rows(width: number, maximum = 10): string[] {
+    const replacement = this.options.refreshItems?.();
+    if (replacement) this.setItems(replacement);
     const p = palette();
     this.window = Math.max(1, maximum);
     const shown = this.matches();

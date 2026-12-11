@@ -15,6 +15,8 @@ Compaction state is projected per session from the shared runtime, including man
 
 `npm --prefix apps/desktop run test:compaction` exercises the native main process, preload, worker and renderer against a scripted model. It uses an isolated profile and a hidden window; `CIRCLE_WORKBENCH_BACKGROUND_TEST=1` is honored only with an explicit test profile. The test covers both development and packaged executables, cancellation and the normal worker-restart lease delay.
 
+The renderer loads the selected language before it constructs the runtime view. Queue actions, goal states and session-loop errors use the window's language. Command receipts retain the structured automation notice so changing languages also updates earlier status rows. Reviewer explanations, user prompts and tool output keep their original text. In Chinese, a loop's next run is shown in local time with its interval in Chinese. The session-controls native journey checks both languages in hidden windows, including the first composer, a language change with existing goal notices, and command errors.
+
 ## How a text is translated
 
 English is the key. In the renderer (`apps/workbench/src`):
