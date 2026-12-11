@@ -116,7 +116,7 @@ export function WorkspaceTrustSettings({
                   )}
                 </p>
               )}
-              <p className="muted">
+              <p className="ch-meta">
                 {tn(sessions, '{n} conversation', '{n} conversations')}
               </p>
             </ConfirmMain>

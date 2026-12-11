@@ -1127,7 +1127,7 @@ export function McpPage() {
               ))}
             </div>
             {!server.tools.length && (
-              <p className="muted">{t('no tools discovered')}</p>
+              <p className="ch-meta">{t('no tools discovered')}</p>
             )}
           </>
         )}
@@ -1864,7 +1864,7 @@ export function ApprovalsPage() {
         <h2 className={SECTION_PARTS.title}>{t('recent decisions')}</h2>
         {!snapshot.interactions.some(
           (item) => item.sessionId === session.id && item.status === 'recorded',
-        ) && <p className="muted">{t('no decisions in this session yet')}</p>}
+        ) && <p className="ch-meta">{t('no decisions in this session yet')}</p>}
         {snapshot.interactions
           .filter(
             (item) =>

@@ -122,7 +122,7 @@ export function SettingsLayout({
             </div>
           ))}
           {!shown.length && (
-            <p className="muted" role="status">
+            <p className="ch-meta" role="status">
               {t('no matching settings')}
             </p>
           )}

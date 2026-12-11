@@ -209,7 +209,7 @@ export function HubSignInGuidance({
       <p className={statusClassName} role={statusRole}>
         {t('sign in on the Hub’s page with your Hub user name and password')}
       </p>
-      {hint && <p className="muted small">{hint}</p>}
+      {hint && <p className="ch-meta">{hint}</p>}
       {signIn.code && (
         <DeviceCode
           prompt={t('then enter this code there')}

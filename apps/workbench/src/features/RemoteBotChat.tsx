@@ -1,3 +1,4 @@
+import { FIELD_PARTS } from 'circle-design/components/text-field';
 import { WB_PARTS } from 'circle-design/components/workbench-shell';
 import {
   COMPOSER_PARTS,
@@ -118,7 +119,7 @@ function DisconnectedPanel({
       ) : (
         <>
           <p role="status">{t('Hub is not connected right now.')}</p>
-          <p className="muted small">
+          <p className="ch-meta">
             {t(
               'Check your Hub connection in Settings -> Extensions, or retry reconnecting.',
             )}
@@ -126,10 +127,10 @@ function DisconnectedPanel({
         </>
       )}
       {detail && !signIn && !certificate && !loginRequired && (
-        <p className="muted small">{detail}</p>
+        <p className="ch-meta">{detail}</p>
       )}
       {openError && (
-        <p className="muted small" role="alert">
+        <p className={FIELD_PARTS.error} role="alert">
           {openError}
         </p>
       )}
@@ -511,8 +512,8 @@ function Chat({
       >
         <h2 className="ch-empty-title">{view.title}</h2>
         <p role="status">{view.cause}</p>
-        <p className="muted small">{view.action}</p>
-        {view.detail && <p className="muted small">{view.detail}</p>}
+        <p className="ch-meta">{view.action}</p>
+        {view.detail && <p className="ch-meta">{view.detail}</p>}
         {view.kind === 'auth' && loginRequired && (
           <HubReloginForm
             username={loginRequired.username}
@@ -631,7 +632,7 @@ function Chat({
             </Button>
           </form>
           {conversations.length === 0 ? (
-            <p className="muted small">{t('no matching bot conversations')}</p>
+            <p className="ch-meta">{t('no matching bot conversations')}</p>
           ) : (
             <ul className="bot-conversations-list">
               {conversations.map((item) => (
@@ -643,10 +644,10 @@ function Chat({
                   >
                     <span>{item.title}</span>
                     {item.id === bot?.current && (
-                      <span className="muted small"> · {t('current')}</span>
+                      <span className="ch-meta"> · {t('current')}</span>
                     )}
                     {item.mindmapNames && item.mindmapNames.length > 0 && (
-                      <span className="muted small">
+                      <span className="ch-meta">
                         {' '}
                         · {item.mindmapNames.join(', ')}
                       </span>
@@ -925,7 +926,7 @@ function Chat({
           </div>
         </form>
         {error && (
-          <p className="muted small" role="status">
+          <p className={FIELD_PARTS.error} role="status">
             {error}
           </p>
         )}

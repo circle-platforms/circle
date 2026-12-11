@@ -449,12 +449,14 @@ export function FileChip({
 }
 export function PreviewNotice() {
   return (
-    <div className="preview-note">local preview · runtime not connected</div>
+    <div className="ch-meta preview-note">
+      local preview · runtime not connected
+    </div>
   );
 }
 export function RequestNotice() {
   return (
-    <p className="muted small">
+    <p className="ch-meta">
       Requests stay in this browser until a runtime is connected.
     </p>
   );

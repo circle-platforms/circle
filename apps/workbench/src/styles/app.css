@@ -297,9 +297,6 @@ pre:not(.ch-code-body) {
   gap: 6px;
   flex-shrink: 0;
 }
-.danger {
-  color: var(--negative-text);
-}
 .inline-actions {
   display: flex;
   align-items: center;
@@ -997,15 +994,8 @@ textarea.short {
   color: var(--secondary);
   font-weight: 500;
 }
-.muted {
-  color: var(--muted);
-}
-.small {
-  font-size: var(--ui-small);
-}
+/* The preview's note is the design library's quiet text; here only its room. */
 .preview-note {
-  font-size: var(--ui-tiny);
-  color: var(--muted);
   padding: 10px 0;
 }
 .plugin-error {
