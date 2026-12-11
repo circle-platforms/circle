@@ -16,9 +16,3 @@ html[data-popout] .toast {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.popout-empty {
-  margin: 0;
-  padding: 24px;
-  color: var(--muted);
-  font-size: var(--ui-size);
-}

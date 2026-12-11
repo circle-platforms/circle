@@ -1,7 +1,9 @@
+import { EMPTY_PARTS } from 'circle-design/components/empty-state';
 import { toastClass, TOAST_PARTS } from 'circle-design/components/toast';
 import { Tooltip } from 'radix-ui';
 import { useEffect, useState } from 'react';
 import { useRuntime } from '../app/context';
+import { EMPTY_STATE } from '../components/common';
 import { ModeChromeProvider } from '../features/mode-chrome';
 import { NativeBrowser } from '../features/NativeBrowser';
 import { TerminalMode } from '../features/TerminalMode';
@@ -113,9 +115,11 @@ export function PopoutApp({
   }, [gone]);
   if (!session)
     return (
-      <p className="popout-empty" role="status">
-        {t('this conversation is gone')}
-      </p>
+      <div className={`${EMPTY_STATE} empty-state popout-empty`}>
+        <p className={EMPTY_PARTS.text} role="status">
+          {t('this conversation is gone')}
+        </p>
+      </div>
     );
   return (
     <Tooltip.Provider delayDuration={300}>
