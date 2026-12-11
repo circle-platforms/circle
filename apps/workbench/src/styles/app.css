@@ -562,56 +562,6 @@ button.project-chip > span:first-of-type {
   display: flex;
   gap: 7px;
 }
-
-.file-view {
-  display: flex;
-  flex-direction: column;
-  flex: 1;
-  min-height: 0;
-}
-.file-view-heading {
-  height: 59px;
-  flex-shrink: 0;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  justify-content: space-between;
-  padding: 0 22px;
-  border-bottom: 1px solid var(--border);
-  font-size: var(--ui-small);
-}
-.file-view-heading > div {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-}
-.file-view-heading > .mode-toolbar-end {
-  margin-left: 0;
-}
-.file-view-heading strong {
-  font-weight: 500;
-}
-.file-view-toolbar {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 11px 20px;
-  border-bottom: 1px solid var(--border);
-}
-.file-view-toolbar > span {
-  font-size: var(--ui-tiny);
-  color: var(--muted);
-  flex: 1;
-}
-.file-view-footer {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 10px 20px;
-  border-top: 1px solid var(--border);
-  font-size: var(--ui-tiny);
-  color: var(--muted);
-}
 /* The draft editors: the library's code text box, as tall as a draft needs. */
 .code-editor {
   flex: 1;
@@ -1272,26 +1222,6 @@ textarea.short {
   }
   .connection-banner code {
     flex-basis: 100%;
-  }
-  .file-view-toolbar {
-    flex-wrap: wrap;
-    padding: 9px 12px;
-  }
-  .file-view-toolbar > span {
-    display: none;
-  }
-  .file-view-heading {
-    padding: 0 13px;
-  }
-  .file-view-heading strong {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    max-width: 230px;
-  }
-  .file-view-footer {
-    gap: 10px;
-    padding: 9px 12px;
   }
   .ch-setting input[type='range'] {
     max-width: 120px;

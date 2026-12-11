@@ -3,74 +3,6 @@
   min-height: 150px;
   overflow: hidden;
 }
-.file-view .editor-notice {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-  padding: 10px 14px;
-  border-bottom: 1px solid var(--border);
-  background: var(--surface);
-  color: var(--fg);
-}
-.file-view .editor-notice[role='alert'] {
-  border-left: 3px solid var(--negative);
-}
-.file-view .editor-notice span {
-  flex: 1;
-  min-width: 180px;
-}
-
-/* The status line lines up with the toolbar. */
-.file-view .file-view-footer {
-  gap: 12px;
-  min-height: 36px;
-  padding: 6px 22px;
-}
-
-/* One save action, beside the unsaved state it settles. */
-.file-view .file-view-toolbar {
-  gap: 10px;
-  padding: 8px 22px;
-}
-.file-view .file-view-toolbar > .file-view-state {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  flex: 1;
-  min-width: 0;
-  color: var(--muted);
-  font-size: var(--ui-tiny);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.file-view .file-view-toolbar > .file-view-state.dirty {
-  color: var(--fg);
-}
-.file-view .file-view-toolbar > .file-view-state.dirty::before {
-  content: '';
-  flex-shrink: 0;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--attention);
-}
-.file-view .file-view-toolbar > .ch-btn {
-  flex-shrink: 0;
-}
-@media (max-width: 760px) {
-  .file-view .file-view-toolbar {
-    flex-wrap: nowrap;
-    padding: 8px 12px;
-  }
-  .file-view .file-view-toolbar > .file-view-state {
-    display: inline-flex;
-  }
-  .file-view .file-view-footer {
-    padding: 6px 12px;
-  }
-}
 
 /* Monaco's menus take the library's floating look where Monaco lets them. The context
    menu is drawn in Monaco's own shadow root, which page rules cannot reach, and it and
@@ -85,71 +17,9 @@
   --vscode-shadow-lg: var(--shadow-popover);
   font-family: var(--font-sans);
 }
-
-.file-view-heading > .file-view-title {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 3px;
-}
-.file-view-filename,
-.file-source-summary {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  min-width: 0;
-}
-.file-view-filename strong,
-.file-source-origin {
-  font-weight: 500;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  min-width: 0;
-}
-.file-view-filename > svg,
-.file-source-readonly,
-.file-view-heading > button {
-  flex-shrink: 0;
-}
-.file-source-summary {
-  color: var(--muted);
-  font-size: var(--ui-tiny);
-  gap: 6px;
-}
-.file-source-folder {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  min-width: 0;
-  flex: 0 1 auto;
-}
-.file-source-folder + .file-source-origin::before {
-  content: '·';
-  margin-right: 6px;
-}
-.file-source-origin {
-  flex: 0 1 auto;
-}
-.file-source-readonly {
-  padding: 1px 6px;
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  color: var(--secondary);
-}
-.file-source-origin:focus-visible {
-  outline: 1px solid var(--fg);
-  outline-offset: 2px;
-}
 .file-source-directory {
   max-width: min(600px, calc(100vw - 24px));
   overflow-wrap: anywhere;
-}
-
-.file-view {
-  min-width: 0;
 }
 
 /* Keep Monaco and its model mounted while reading the same dirty buffer. */
@@ -164,24 +34,20 @@
 .file-markdown-reading[hidden] {
   display: none;
 }
-.file-markdown-reading {
-  flex: 1;
+/* A file is the Circle design library's file in the drawer (ch-drawer-file): its head,
+   tools, reading view, picture and foot are the library's. Here only the least height of
+   what it shows, and in a narrow window the inset of its rows. */
+.file-markdown-reading,
+.picture-view-body {
   min-height: 150px;
-  min-width: 0;
-  overflow: auto;
-  padding: 20px 24px;
-  background: var(--bg);
-  color: var(--fg);
-  scrollbar-gutter: stable;
 }
-.file-markdown-reading:focus-visible {
-  outline: 1px solid var(--focus-ring);
-  outline-offset: -2px;
-}
-.file-markdown-reading .markdown {
-  max-width: 76ch;
-  margin-inline: auto;
-  overflow-wrap: anywhere;
+@media (max-width: 760px) {
+  .file-view {
+    --pane-padding: 12px;
+  }
+  .file-view-heading strong {
+    max-width: 230px;
+  }
 }
 
 /* Where the file differs from the last commit, beside the line numbers: orange for a
@@ -215,27 +81,4 @@
 .monaco-editor .change-mark-deleted-below::before {
   top: auto;
   bottom: -4px;
-}
-/* A picture where a file opens: drawn whole in the room it has, on the page's background */
-.picture-view-body {
-  display: grid;
-  flex: 1;
-  min-height: 150px;
-  min-width: 0;
-  place-items: center;
-  overflow: auto;
-  padding: 20px 24px;
-  background: var(--subtle);
-}
-.picture-view-body img {
-  max-width: 100%;
-  max-height: 100%;
-  object-fit: contain;
-  border: 1px solid var(--border);
-  background: var(--bg);
-}
-/* A file that is not text: its two ways on, side by side */
-.empty-state-actions {
-  display: inline-flex;
-  gap: 8px;
 }

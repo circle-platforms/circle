@@ -491,23 +491,31 @@ const NOTICE_ICONS = {
 } as const;
 
 /** A message that stays where it was raised, drawn as the Circle design
- * library's banner: the tone colours the band and its icon. */
+ * library's banner: the tone colours the band and its icon. page: the band
+ * across the whole width of a view, square, a hairline under it. */
 export function Notice({
   tone = 'neutral',
   title,
   actions,
   role,
+  page,
+  className,
   children,
 }: {
   tone?: BannerTone;
   title?: ReactNode;
   actions?: ReactNode;
   role?: 'alert' | 'status';
+  page?: boolean;
+  className?: string;
   children: ReactNode;
 }) {
   const Icon = NOTICE_ICONS[tone];
   return (
-    <div className={bannerClass({ tone })} role={role}>
+    <div
+      className={`${bannerClass({ tone, page })}${className ? ` ${className}` : ''}`}
+      role={role}
+    >
       <div className={BANNER_PARTS.in}>
         <Icon className={BANNER_PARTS.icon} size={16} aria-hidden="true" />
         <p className={BANNER_PARTS.body}>
