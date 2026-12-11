@@ -1648,49 +1648,7 @@ button.project-chip > span:first-of-type {
   margin: 15px 0;
 }
 .records {
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  overflow: hidden;
   margin-top: 18px;
-}
-.record-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 15px;
-  border-bottom: 1px solid var(--border);
-}
-.record-row:last-child {
-  border-bottom: 0;
-}
-.record-main {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  flex: 1;
-  min-width: 0;
-  text-align: left;
-  padding: 0;
-}
-.record-main > span:not(.ch-status) {
-  flex: 1;
-  min-width: 0;
-}
-.record-main strong {
-  font-size: var(--ui-small);
-  font-weight: 600;
-  display: block;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.record-main small {
-  font-size: var(--ui-tiny);
-  color: var(--muted);
-  display: block;
-  line-height: 1.6;
-  margin-top: 6px;
-  overflow-wrap: anywhere;
 }
 .connection-banner {
   /* A connection's state on one line in the library's block: its dot or badge, its words, its address. */

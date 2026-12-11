@@ -1,3 +1,8 @@
+import {
+  listClass,
+  rowClass,
+  ROW_PARTS,
+} from 'circle-design/components/list-row';
 import { TOOLBAR_PARTS, toolbarClass } from 'circle-design/components/toolbar';
 import { dotClass } from 'circle-design/components/badge';
 import { SECTION_PARTS, SETTING_PARTS } from 'circle-design/components/section';
@@ -169,73 +174,83 @@ function SessionsPage({ onSession, onDialog }: Props) {
           />
         </div>
       </div>
-      <div className="records">
+      <ul className={`${listClass({ lined: true })} records`}>
         {sessions.map((session) => (
-          <div className="record-row" key={session.id}>
-            <button
-              className="record-main"
-              onClick={() =>
-                perform(async () => {
-                  await runtime.selectSession(session.id);
-                  onSession();
-                })
-              }
-            >
+          <li className={`${rowClass()} record-row`} key={session.id}>
+            <span className={ROW_PARTS.lead}>
               <MessageSquare size={17} />
-              <span>
-                <strong>{sessionTitle(session.title)}</strong>
-                <small>
+            </span>
+            <div className={ROW_PARTS.body}>
+              <button
+                type="button"
+                className={`${ROW_PARTS.title} record-main`}
+                onClick={() =>
+                  perform(async () => {
+                    await runtime.selectSession(session.id);
+                    onSession();
+                  })
+                }
+              >
+                {sessionTitle(session.title)}
+              </button>
+              <div className={ROW_PARTS.meta}>
+                <span>
                   {workspaceLabel(
                     snapshot.workspaces.find(
                       (workspace) => workspace.id === session.workspaceId,
                     ) ?? { name: '' },
                   )}{' '}
                   · {shownTime(sessionActivityAt(session))}
-                </small>
-              </span>
-              {session.id === current.id && (
-                <span className="viewing-tag">{t('viewing')}</span>
-              )}
+                </span>
+              </div>
+            </div>
+            <div className={ROW_PARTS.side}>
+              {session.id === current.id && <Badge>{t('viewing')}</Badge>}
               {session.archivedAt && <Badge>{t('archived')}</Badge>}
-            </button>
-            <IconButton
-              label={t('pin {title}', { title: session.title })}
-              onClick={() =>
-                perform(() =>
-                  runtime.change((state) => {
-                    const target = state.sessions.find(
-                      (item) => item.id === session.id,
-                    )!;
-                    target.pinned = !target.pinned;
-                  }),
-                )
-              }
-            >
-              <Pin size={14} fill={session.pinned ? 'currentColor' : 'none'} />
-            </IconButton>
-            <SessionMenu session={session} onDialog={onDialog} />
-            <IconButton
-              label={t('rename {title}', { title: session.title })}
-              onClick={() => onDialog('rename', session.id)}
-            >
-              <FileText size={14} />
-            </IconButton>
-            <IconButton
-              label={t('delete {title}', { title: session.title })}
-              disabled={
-                session.lifecycle === 'deleting' ||
-                session.occupied ||
-                (runtime.mode !== 'live' &&
-                  (session.id === current.id ||
-                    !canArchiveSession(snapshot, session)))
-              }
-              onClick={() => onDialog('delete-session', session.id)}
-            >
-              <Trash2 size={14} />
-            </IconButton>
-          </div>
+              <span className={`${ROW_PARTS.actions} ${ROW_PARTS.shown}`}>
+                <IconButton
+                  label={t('pin {title}', { title: session.title })}
+                  onClick={() =>
+                    perform(() =>
+                      runtime.change((state) => {
+                        const target = state.sessions.find(
+                          (item) => item.id === session.id,
+                        )!;
+                        target.pinned = !target.pinned;
+                      }),
+                    )
+                  }
+                >
+                  <Pin
+                    size={14}
+                    fill={session.pinned ? 'currentColor' : 'none'}
+                  />
+                </IconButton>
+                <SessionMenu session={session} onDialog={onDialog} />
+                <IconButton
+                  label={t('rename {title}', { title: session.title })}
+                  onClick={() => onDialog('rename', session.id)}
+                >
+                  <FileText size={14} />
+                </IconButton>
+                <IconButton
+                  label={t('delete {title}', { title: session.title })}
+                  disabled={
+                    session.lifecycle === 'deleting' ||
+                    session.occupied ||
+                    (runtime.mode !== 'live' &&
+                      (session.id === current.id ||
+                        !canArchiveSession(snapshot, session)))
+                  }
+                  onClick={() => onDialog('delete-session', session.id)}
+                >
+                  <Trash2 size={14} />
+                </IconButton>
+              </span>
+            </div>
+          </li>
         ))}
-      </div>
+      </ul>
     </Page>
   );
 }
@@ -960,43 +975,52 @@ export function McpPage() {
         </EmptyState>
       )}
       {servers.length > 0 && (
-        <div className="records">
+        <ul className={`${listClass({ lined: true })} records`}>
           {servers.map((item) => (
-            <div key={item.id} className="record-row">
-              <button
-                className="record-main"
-                onClick={() => setSelected(item.id)}
-              >
+            <li key={item.id} className={`${rowClass()} record-row`}>
+              <span className={ROW_PARTS.lead}>
                 <Plug size={18} />
-                <span>
-                  <strong>{item.name}</strong>
-                  <small>
+              </span>
+              <div className={ROW_PARTS.body}>
+                <button
+                  type="button"
+                  className={`${ROW_PARTS.title} record-main`}
+                  onClick={() => setSelected(item.id)}
+                >
+                  {item.name}
+                </button>
+                <div className={ROW_PARTS.meta}>
+                  <span>
                     {item.transport} ·{' '}
                     {tn(item.tools.length, '{n} tool', '{n} tools')}
                     {item.error ? ' · ' + item.error : ''}
-                  </small>
-                </span>
+                  </span>
+                </div>
+              </div>
+              <div className={ROW_PARTS.side}>
                 <Status value={mcpDisplayStatus(item)} />
-              </button>
-              <Button onClick={() => setEditing(structuredClone(item))}>
-                {t('configure')}
-              </Button>
-              <Switch
-                label={t('enable {name}', { name: item.name })}
-                checked={item.enabled}
-                onChange={(enabled) =>
-                  perform(() =>
-                    runtime.change((state) => {
-                      state.mcp.find(
-                        (server) => server.id === item.id,
-                      )!.enabled = enabled;
-                    }),
-                  )
-                }
-              />
-            </div>
+                <span className={`${ROW_PARTS.actions} ${ROW_PARTS.shown}`}>
+                  <Button onClick={() => setEditing(structuredClone(item))}>
+                    {t('configure')}
+                  </Button>
+                  <Switch
+                    label={t('enable {name}', { name: item.name })}
+                    checked={item.enabled}
+                    onChange={(enabled) =>
+                      perform(() =>
+                        runtime.change((state) => {
+                          state.mcp.find(
+                            (server) => server.id === item.id,
+                          )!.enabled = enabled;
+                        }),
+                      )
+                    }
+                  />
+                </span>
+              </div>
+            </li>
           ))}
-        </div>
+        </ul>
       )}
       <Modal
         open={!!server}
@@ -1709,35 +1733,41 @@ export function ApprovalsPage() {
         {MODE_TEXT[sessionMode(session)].detail()}
       </p>
       {rules.length ? (
-        <div className="records">
+        <ul className={`${listClass({ lined: true })} records`}>
           {rules.map((rule) => (
-            <div className="record-row" key={rule.id}>
-              <div className="record-main">
+            <li className={`${rowClass()} record-row`} key={rule.id}>
+              <span className={ROW_PARTS.lead}>
                 <ShieldCheck size={16} />
-                <span>
-                  <strong>{rule.description}</strong>
-                  <small>
+              </span>
+              <div className={`${ROW_PARTS.body} record-main`}>
+                <span className={ROW_PARTS.title}>{rule.description}</span>
+                <div className={ROW_PARTS.meta}>
+                  <span>
                     {rule.kind} · {t('this session')}
-                  </small>
+                  </span>
+                </div>
+              </div>
+              <div className={ROW_PARTS.side}>
+                <span className={`${ROW_PARTS.actions} ${ROW_PARTS.shown}`}>
+                  <Button
+                    onClick={() =>
+                      perform(() => {
+                        runtime.change((state) => {
+                          state.approvalRules = state.approvalRules.filter(
+                            (item) => item.id !== rule.id,
+                          );
+                        });
+                        runtime.request('revoke-approval', { ruleId: rule.id });
+                      })
+                    }
+                  >
+                    {t('revoke')}
+                  </Button>
                 </span>
               </div>
-              <Button
-                onClick={() =>
-                  perform(() => {
-                    runtime.change((state) => {
-                      state.approvalRules = state.approvalRules.filter(
-                        (item) => item.id !== rule.id,
-                      );
-                    });
-                    runtime.request('revoke-approval', { ruleId: rule.id });
-                  })
-                }
-              >
-                {t('revoke')}
-              </Button>
-            </div>
+            </li>
           ))}
-        </div>
+        </ul>
       ) : (
         <EmptyState
           title={t('no session rules')}
