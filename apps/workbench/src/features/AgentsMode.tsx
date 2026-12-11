@@ -1,7 +1,7 @@
 import { Bot, Square, X } from 'lucide-react';
 import { useMemo } from 'react';
 import { useRuntime } from '../app/context';
-import { IconButton, PaneEmpty } from '../components/common';
+import { IconButton, PaneEmpty, StateDot } from '../components/common';
 import { MessageView } from '../components/MessageView';
 import { SourceNavigation } from '../components/SourceNavigation';
 import { ToolGroup } from '../components/ToolGroup';
@@ -47,9 +47,9 @@ function Row({
       title={tooltip}
       onClick={onSelect}
     >
-      <i
+      <StateDot
         className="overview-dot"
-        data-state={agentDot(agent, waiting)}
+        state={agentDot(agent, waiting)}
         aria-hidden
       />
       <span className="agent-row-text">

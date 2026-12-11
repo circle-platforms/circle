@@ -43,7 +43,13 @@ import { composerActivity } from '../model/composer-activity';
 import { workspaceLabel } from '../model/workspace-label';
 import { fullTime, shownTime } from '../model/time';
 import type { Attachment, DialogId, Message, PanelId } from '../model/types';
-import { Button, IconButton, FileChip, Status } from '../components/common';
+import {
+  Button,
+  IconButton,
+  FileChip,
+  Status,
+  AttentionDot,
+} from '../components/common';
 import { Markdown } from '../components/Markdown';
 import { ToolGroup, TurnRow } from '../components/ToolGroup';
 import { RecoveredInputs } from './RecoveredInputs';
@@ -1078,7 +1084,7 @@ export function Conversation({
           {pending.length > 0 && (
             <button className="interaction-summary" onClick={showRequest}>
               {/* The line already says it waits; a second "waiting" word repeated it. */}
-              <i className="attention-dot" />
+              <AttentionDot />
               <span>
                 {tn(
                   pending.length,

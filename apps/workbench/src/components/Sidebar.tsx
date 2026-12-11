@@ -60,7 +60,13 @@ import {
   sessionCardVisible,
   shouldOpenSession,
 } from '../model/session-row';
-import { IconButton, usePressAction } from './common';
+import {
+  IconButton,
+  usePressAction,
+  StateDot,
+  AttentionDot,
+  LampStatus,
+} from './common';
 import { t, tn } from '../i18n';
 import { UpdateChip } from '../features/Update';
 import { SessionMenu, WorkspaceMenu } from './SessionMenus';
@@ -619,7 +625,7 @@ export function Sidebar({
             {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
             <span>{tn(owned.length, '{n} task', '{n} tasks')}</span>
             {asking ? (
-              <i className="attention-dot" />
+              <AttentionDot />
             ) : working ? (
               <i className="running-dot" />
             ) : null}
@@ -880,14 +886,13 @@ export function Sidebar({
         <div className="extension-status" aria-label={t('extension status')}>
           {snapshot.extensions.map((item) =>
             item.status ? (
-              <span
+              <LampStatus
                 key={item.id}
-                className={`status extension-lamp-${item.status.lamp}`}
+                lamp={item.status.lamp}
                 title={item.name}
               >
-                <i />
                 {item.status.text}
-              </span>
+              </LampStatus>
             ) : null,
           )}
         </div>
@@ -1133,9 +1138,9 @@ function SessionRow({
           >
             <span>{label}</span>
             {attention ? (
-              <i className="attention-dot" />
+              <AttentionDot />
             ) : task ? (
-              <i className="task-dot" data-state={task} />
+              <StateDot className="task-dot" state={task} />
             ) : running ? (
               <i className="running-dot" />
             ) : null}

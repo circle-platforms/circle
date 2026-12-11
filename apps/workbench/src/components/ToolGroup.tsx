@@ -1,3 +1,4 @@
+import { AttentionDot } from './common';
 import {
   cleanThinking,
   thinkingHasBody,
@@ -144,7 +145,7 @@ function ToolGroupRow({
         onClick={() => setOpen(!open)}
       >
         {waiting ? (
-          <i className="attention-dot" aria-label={t('waiting for you')} />
+          <AttentionDot aria-label={t('waiting for you')} />
         ) : runningTool || turn ? (
           <LoaderCircle size={13} className="spin" />
         ) : null}

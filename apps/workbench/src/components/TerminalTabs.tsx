@@ -1,3 +1,4 @@
+import { StateDot } from './common';
 import {
   useCallback,
   useLayoutEffect,
@@ -245,7 +246,11 @@ export function TerminalTabs({
                 }}
               >
                 {tab.state && (
-                  <i className="term-dot" data-state={tab.state} aria-hidden />
+                  <StateDot
+                    className="term-dot"
+                    state={tab.state}
+                    aria-hidden
+                  />
                 )}
                 <span className="term-tab-label">{tab.label}</span>
               </button>
@@ -343,7 +348,7 @@ export function TerminalTabs({
                   >
                     <span className="term-tabs-menu-mark" aria-hidden>
                       {tab.state && (
-                        <i className="term-dot" data-state={tab.state} />
+                        <StateDot className="term-dot" state={tab.state} />
                       )}
                     </span>
                     <span

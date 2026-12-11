@@ -1,3 +1,4 @@
+import { StateDot } from '../components/common';
 import { DropdownMenu } from 'radix-ui';
 import {
   Bot,
@@ -157,14 +158,17 @@ function PlanMark({ step, current }: { step: Todo; current: boolean }) {
       {step.status === 'completed' ? (
         <Check size={12} />
       ) : (
-        <i className="overview-dot" data-state={current ? 'run' : 'pending'} />
+        <StateDot
+          className="overview-dot"
+          state={current ? 'run' : 'pending'}
+        />
       )}
     </span>
   );
 }
 
 function Dot({ state }: { state: 'run' | 'wait' | 'fail' | 'done' | 'idle' }) {
-  return <i className="overview-dot" data-state={state} aria-hidden />;
+  return <StateDot className="overview-dot" state={state} aria-hidden />;
 }
 
 /** The words a background job's row ends with: its time while it runs, then how it ended. */

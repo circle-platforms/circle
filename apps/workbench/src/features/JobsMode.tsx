@@ -7,6 +7,7 @@ import {
   OpenInTerminalButton,
   PaneEmpty,
   RowActions,
+  StateDot,
 } from '../components/common';
 import { useCommandTerminal } from '../components/CommandTerminalNavigation';
 import { t } from '../i18n';
@@ -72,7 +73,11 @@ export function JobsMode({
             onClick={() => toggle(job.id)}
           >
             {expanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-            <i className="overview-dot" data-state={jobDot(job)} aria-hidden />
+            <StateDot
+              className="overview-dot"
+              state={jobDot(job)}
+              aria-hidden
+            />
             <span className="jobs-title">{job.title}</span>
             <span className="jobs-time">{job.elapsed}</span>
           </button>

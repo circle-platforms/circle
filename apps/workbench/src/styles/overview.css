@@ -195,26 +195,6 @@ button.overview-row:hover .overview-name {
     flex-shrink: 0;
   }
 }
-.overview-dot {
-  flex: none;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--status-muted);
-}
-.overview-dot[data-state='run'] {
-  background: var(--status-info);
-}
-.overview-dot[data-state='wait'] {
-  background: var(--status-warn);
-}
-.overview-dot[data-state='fail'] {
-  background: var(--negative);
-}
-.overview-dot[data-state='done'] {
-  background: transparent;
-  box-shadow: inset 0 0 0 1px var(--muted);
-}
 .overview-letter {
   font-family: var(--mono);
   font-size: var(--ui-small);
@@ -396,10 +376,6 @@ button.overview-row:hover .overview-name {
   place-items: center;
   width: 12px;
   color: var(--muted);
-}
-.overview-dot[data-state='pending'] {
-  background: transparent;
-  box-shadow: inset 0 0 0 1px var(--muted);
 }
 .overview-plan .overview-name[data-step='completed'] {
   color: var(--muted);

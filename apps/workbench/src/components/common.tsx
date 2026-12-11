@@ -5,6 +5,7 @@ import {
 } from 'circle-design/components/badge';
 import {
   useId,
+  type HTMLAttributes,
   type InputHTMLAttributes,
   type KeyboardEvent,
   type ReactNode,
@@ -294,6 +295,73 @@ const STATUS_TONE: Record<string, BadgeTone> = {
   'not trusted': 'fail',
   trusted: 'pass',
 };
+/** A run's, task's or terminal's state as a dot in the design library's tones: under way blue, waiting amber, failed
+ * red, finished or not started a ring, anything else grey. data-state stays for the interface tests. */
+const DOT_TONE: Record<string, BadgeTone> = {
+  run: 'info',
+  running: 'info',
+  preparing: 'info',
+  queued: 'info',
+  cancelling: 'info',
+  wait: 'warn',
+  waiting: 'warn',
+  needs_review: 'warn',
+  blocked: 'warn',
+  fail: 'fail',
+  failed: 'fail',
+  done: 'pending',
+  completed: 'pending',
+  pending: 'pending',
+};
+export function StateDot({
+  state,
+  className,
+  ...props
+}: { state?: string } & HTMLAttributes<HTMLElement>) {
+  return (
+    <i
+      className={[
+        dotClass({ tone: state ? DOT_TONE[state] : undefined }),
+        className,
+      ]
+        .filter(Boolean)
+        .join(' ')}
+      data-state={state}
+      {...props}
+    />
+  );
+}
+/** An extension's lamp in the sidebar's footer: the design library's compact status, its dot in the lamp's tone. */
+const LAMP_TONE: Record<string, BadgeTone | undefined> = {
+  running: 'info',
+  wait: 'info',
+  error: 'fail',
+};
+export function LampStatus({
+  lamp,
+  title,
+  children,
+}: {
+  lamp: string;
+  title?: string;
+  children: ReactNode;
+}) {
+  return (
+    <span
+      className={`${statusClass({ tone: LAMP_TONE[lamp] })} extension-lamp-${lamp}`}
+      title={title}
+    >
+      <span className={dotClass()} aria-hidden="true" />
+      {children}
+    </span>
+  );
+}
+/** Something is waiting for the person: the design library's amber dot. */
+export function AttentionDot(props: HTMLAttributes<HTMLElement>) {
+  return (
+    <i className={`${dotClass({ tone: 'warn' })} attention-dot`} {...props} />
+  );
+}
 export function Status({ value }: { value: string }) {
   return (
     <span

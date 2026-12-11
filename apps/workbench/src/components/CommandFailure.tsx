@@ -2,7 +2,7 @@ import { useRuntime } from '../app/context';
 import { t } from '../i18n';
 // The row shares the conversation's words for a wait: both say what is held.
 import type { ActionFailure } from '../model/types';
-import { Button } from './common';
+import { Button, AttentionDot } from './common';
 import { FailureRow } from './FailureRow';
 
 /** What the runtime is holding right now, said where the person asked for it. */
@@ -14,7 +14,7 @@ export function RuntimeWaitRow({ sessionId }: { sessionId: string }) {
     return null;
   return (
     <div className="runtime-wait" role="status" data-testid="runtime-wait">
-      <i className="attention-dot" />
+      <AttentionDot />
       <span>
         {t('Circle is still working on {command} · {seconds}s', {
           command: waiting.command,

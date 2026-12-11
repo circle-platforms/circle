@@ -415,16 +415,6 @@ pre {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.extension-lamp-running i,
-.extension-lamp-wait i {
-  background: var(--status-info);
-}
-.extension-lamp-ok i {
-  background: var(--secondary);
-}
-.extension-lamp-error i {
-  background: var(--negative);
-}
 .sidebar-footer span {
   display: flex;
   gap: 6px;
@@ -3911,13 +3901,6 @@ button.project-chip > span:first-of-type {
   background: var(--active);
   color: var(--fg);
   font-weight: 450;
-}
-.attention-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--status-warn);
-  flex-shrink: 0;
 }
 .show-more {
   padding: 4px 10px 4px 22px;
