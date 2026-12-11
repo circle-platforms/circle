@@ -16,6 +16,8 @@ import {
 import { WAIT_PARTS, waitClass } from 'circle-design/components/waiting';
 import { btnClass } from 'circle-design/components/button';
 import { REPLY_PARTS } from 'circle-design/components/response';
+import { linkClass } from 'circle-design/components/link';
+import { WB_PARTS } from 'circle-design/components/workbench-shell';
 import { RemoteBotLink } from './RemoteBotChat';
 import { SafeFileUndo } from './SafeFileUndo';
 import { CompactionRow } from './CompactionStatus';
@@ -146,6 +148,8 @@ function revealIn(scroller: HTMLElement, target: Element): void {
 }
 const mediaFiles = (files: FileList): File[] =>
   Array.from(files).filter((file) => MEDIA_TYPES.has(file.type));
+// An instruction file under the welcome: the library's quiet small link, its name opening it.
+const WELCOME_FILE = linkClass({ quiet: true, size: 'sm' });
 // A transcript item: a message, or the tool calls of one model step, folded together.
 export type TranscriptItem =
   | { kind: 'message'; message: Message }
@@ -887,26 +891,29 @@ export function Conversation({
           {messages.length === 0 ? (
             <div className="welcome">
               <span className="ch-logo" data-size="40" aria-hidden="true" />
-              <h2>{t('what are we working on?')}</h2>
+              <h2 className={WB_PARTS.greet}>{t('what are we working on?')}</h2>
               <RemoteBotLink />
               <button
                 onClick={() => onDialog('trust')}
-                className="workspace-trust"
+                className={`${WB_PARTS.where} workspace-trust`}
                 title={workspace.path}
               >
                 <Status value={workspace.trusted ? 'trusted' : 'not trusted'} />
-                <strong>{workspaceLabel(workspace)}</strong>
-                <span>{workspace.path}</span>
+                <span>{workspaceLabel(workspace)}</span>
+                <span className="ch-meta workspace-trust-path">
+                  <bdi dir="ltr">{workspace.path}</bdi>
+                </span>
               </button>
-              <div className="welcome-context">
+              <div className="ch-meta welcome-context">
                 {workspace.instructions.map((item) => (
                   <button
                     key={item.name}
+                    className={WELCOME_FILE}
                     disabled={!item.path}
                     title={item.path}
                     onClick={() => item.path && onFile(item.path)}
                   >
-                    <FileText size={13} />
+                    <FileText size={12} className="ch-i" aria-hidden />
                     {item.name}
                   </button>
                 ))}

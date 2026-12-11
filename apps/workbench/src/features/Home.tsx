@@ -1,4 +1,5 @@
 import { CARD_PARTS, cardClass } from 'circle-design/components/card';
+import { WB_PARTS } from 'circle-design/components/workbench-shell';
 import {
   COMPOSER_PARTS,
   composerClass,
@@ -374,11 +375,13 @@ export function Home({
     <section className="home">
       <div className="welcome">
         <span className="ch-logo" data-size="40" aria-hidden="true" />
-        <h2>
+        <h2 className={WB_PARTS.greet}>
           {project && nameAt >= 0 ? (
             <>
               {sentence.slice(0, nameAt)}
-              <span className="home-project-name">{project.name}</span>
+              <span className={`${WB_PARTS.greetName} home-project-name`}>
+                {project.name}
+              </span>
               {sentence.slice(nameAt + project.name.length)}
             </>
           ) : (
