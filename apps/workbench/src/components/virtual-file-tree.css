@@ -21,15 +21,7 @@
   min-height: 120px;
 }
 
+/* The line under the tree is the Circle design library's tree status line. */
 .file-listing-status {
-  display: flex;
   flex: none;
-  flex-wrap: wrap;
-  gap: 4px 10px;
-  padding: 6px;
-  font-size: var(--ui-small);
-  color: var(--muted);
-}
-.file-listing-status[role='alert'] {
-  color: var(--negative-text);
 }

@@ -506,7 +506,7 @@ export function FilesPanel({
       {listing &&
         (!listing.complete || listing.truncated || !!listing.error) && (
           <div
-            className="file-listing-status"
+            className={`${TREE_PARTS.status} file-listing-status`}
             role={listing.error ? 'alert' : 'status'}
           >
             {!listing.complete && !listing.error && (
