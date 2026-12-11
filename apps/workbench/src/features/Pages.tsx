@@ -1,3 +1,4 @@
+import { codeClass } from 'circle-design/components/code-block';
 import { CARD_PARTS, cardClass } from 'circle-design/components/card';
 import {
   ACCORDION_PARTS,
@@ -98,6 +99,7 @@ import {
   OptionRow,
   TechDetails,
   TECH_PRE,
+  CodeLines,
 } from '../components/common';
 import { connectionChip } from '../components/HubConnectionCard';
 import { Markdown } from '../components/Markdown';
@@ -910,7 +912,9 @@ export function CommandsPage() {
                     </Button>
                   </>
                 ) : (
-                  <pre className="source-preview">{selected.template}</pre>
+                  <figure className={codeClass({ plain: true, wrap: true })}>
+                    <CodeLines text={selected.template} />
+                  </figure>
                 )}
                 <p className="ch-meta panel-note">
                   {t(
