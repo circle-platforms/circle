@@ -1,29 +1,8 @@
-/* The work drawer's modes. Each has its own toolbar and no title; Escape or the mode's
-   own button closes the drawer. */
-.mode-toolbar {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  height: 44px;
-  padding: 0 10px 0 16px;
-  font-size: var(--ui-small);
-  font-weight: 600;
-}
+/* The work drawer's modes. Each mode's first row is the Circle design library's drawer
+   bar (its name or tabs, its buttons at the end); Escape or the mode's own button closes
+   the drawer. */
 .mode-toolbar > svg {
   flex: none;
-  color: var(--secondary);
-}
-.mode-toolbar-end {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: 2px;
-  margin-left: auto;
-}
-.mode-toolbar .segmented {
-  font-weight: 400;
 }
 
 /* Changes: the file list beside the difference when the drawer is wide enough.
@@ -178,7 +157,6 @@
   height: auto;
   min-height: 44px;
   padding-block: 6px;
-  border-bottom: 1px solid var(--border);
 }
 /* The opened one's name over what it was sent to do, in the drawer's header. */
 .agent-title {
@@ -192,11 +170,6 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-.agent-title > small {
-  color: var(--muted);
-  font-size: var(--ui-tiny, 11px);
-  font-weight: 400;
 }
 .agent-transcript {
   flex: 1;

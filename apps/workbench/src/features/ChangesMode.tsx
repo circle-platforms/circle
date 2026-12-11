@@ -1,3 +1,4 @@
+import { DRAWER_PARTS, drawerBarClass } from 'circle-design/components/drawer';
 import { DIFF_PARTS } from 'circle-design/components/diff';
 import { TREE_PARTS, treeClass } from 'circle-design/components/tree-view';
 import { OVERVIEW_PARTS } from 'circle-design/components/overview-panel';
@@ -150,7 +151,7 @@ export function ChangesMode({
 
   return (
     <section className="changes-mode">
-      <header className="mode-toolbar">
+      <header className={`${drawerBarClass()} mode-toolbar`}>
         <div
           className={`${segClass()} segmented`}
           role="group"
@@ -173,7 +174,7 @@ export function ChangesMode({
             </button>
           ))}
         </div>
-        <span className="mode-toolbar-end">
+        <span className={`${DRAWER_PARTS.barEnd} mode-toolbar-end`}>
           <ModeButtons />
         </span>
       </header>

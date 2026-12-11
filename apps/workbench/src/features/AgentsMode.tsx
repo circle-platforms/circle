@@ -1,3 +1,4 @@
+import { DRAWER_PARTS, drawerBarClass } from 'circle-design/components/drawer';
 import { AGENTS_PARTS, agentsClass } from 'circle-design/components/agent-tree';
 import { Bot, Square, X } from 'lucide-react';
 import { useMemo } from 'react';
@@ -140,10 +141,10 @@ export function AgentsMode({
   if (!selected)
     return (
       <section className={`${agentsClass()} agents-mode`}>
-        <header className="mode-toolbar">
+        <header className={`${drawerBarClass()} mode-toolbar`}>
           <Bot size={14} aria-hidden />
-          <span>{t('subagents')}</span>
-          <span className="mode-toolbar-end">
+          <span className={DRAWER_PARTS.barTitle}>{t('subagents')}</span>
+          <span className={`${DRAWER_PARTS.barEnd} mode-toolbar-end`}>
             <ModeButtons />
           </span>
         </header>
@@ -159,13 +160,15 @@ export function AgentsMode({
     <section className={`${agentsClass({ detail: true })} agents-mode open`}>
       <SourceNavigation onFile={onFile}>
         <div className="agent-detail">
-          <header className="mode-toolbar">
+          <header className={`${drawerBarClass()} mode-toolbar`}>
             <Bot size={14} aria-hidden />
             <span className="agent-title">
-              <span>{label.name}</span>
-              {label.detail && <small>{label.detail}</small>}
+              <span className={DRAWER_PARTS.barTitle}>{label.name}</span>
+              {label.detail && (
+                <small className="ch-meta">{label.detail}</small>
+              )}
             </span>
-            <span className="mode-toolbar-end">
+            <span className={`${DRAWER_PARTS.barEnd} mode-toolbar-end`}>
               {stoppable && (
                 <IconButton
                   label={t('stop subagent')}
