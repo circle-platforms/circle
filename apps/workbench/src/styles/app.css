@@ -945,10 +945,6 @@ button.project-chip > span:first-of-type {
   color: var(--muted);
 }
 .dialog-overlay {
-  position: fixed;
-  inset: 0;
-  background: color-mix(in srgb, var(--fg) 20%, transparent);
-  backdrop-filter: blur(3px);
   z-index: 80;
 }
 .dialog-content {

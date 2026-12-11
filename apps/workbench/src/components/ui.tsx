@@ -343,7 +343,7 @@ export function Modal({
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
-        <Dialog.Overlay className="dialog-overlay" />
+        <Dialog.Overlay className={`${DIALOG_PARTS.scrim} dialog-overlay`} />
         <Dialog.Content
           ref={content}
           onPointerDownOutside={(event) => {
