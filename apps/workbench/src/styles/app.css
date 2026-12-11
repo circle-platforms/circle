@@ -2718,31 +2718,6 @@ textarea.short {
 .line-row {
   margin: -8px 0 18px;
 }
-.line-summary {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  max-width: 100%;
-  padding: 3px 0;
-  color: var(--muted);
-  font-size: var(--ui-size);
-  text-align: left;
-}
-.line-summary:hover {
-  color: var(--fg);
-}
-.line-summary > span:first-of-type {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.line-summary > span:not(:first-of-type) {
-  flex-shrink: 0;
-  white-space: nowrap;
-}
-.line-row[data-busy] .line-summary {
-  color: var(--secondary);
-}
 /* In a call's summary line the counts follow its words instead of going to the end. */
 .tool-diff-summary .ch-diff-stat {
   margin-left: 0;
@@ -3571,34 +3546,8 @@ button.sidebar-brand {
   flex: none;
   width: 96px;
 }
-.compaction-row[data-state='failed'] .line-summary {
-  color: var(--negative-text);
-}
-/* A failure's line: the cause in red, its copy at the end; opened, what was said */
-.failure-row-head {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-.failure-row .failure-summary,
-.failure-row .failure-summary:hover {
-  min-width: 0;
-  color: var(--negative-text);
-  text-align: left;
-}
-.failure-row-body {
-  padding: 2px 0 8px 2px;
-}
+/* What the endpoint said keeps its height and scrolls. */
 .failure-row-detail {
   max-height: 180px;
-  margin: 0 0 6px;
   overflow: auto;
-  color: var(--secondary);
-  font: var(--ui-small) / 1.5 var(--mono);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-.failure-row-body .panel-note {
-  margin: 0 0 6px;
 }

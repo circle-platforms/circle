@@ -36,36 +36,34 @@ export function CompactionRow({ state }: { state?: CompactionSnapshot }) {
   const percent = Math.floor((state.progress ?? 0) * 100);
   return (
     <div
-      className="line-row compaction-row"
+      className={`${STREAM_PARTS.bar} line-row compaction-row`}
       data-busy
       data-testid="compaction-progress"
       data-operation-id={state.operationId}
     >
-      <div className="line-summary">
-        <span className={`${STREAM_PARTS.ring} turn-ring`} aria-hidden />
-        <span role="status" aria-live="polite">
-          {compactionStageText(state)}
+      <span className={`${STREAM_PARTS.ring} turn-ring`} aria-hidden />
+      <span className={STREAM_PARTS.status} role="status" aria-live="polite">
+        {compactionStageText(state)}
+      </span>
+      <span
+        className={`${progressClass()} compaction-bar`}
+        data-state="running"
+        role="progressbar"
+        aria-label={t('compaction progress')}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={percent}
+      >
+        <span className={PROGRESS_PARTS.track}>
+          <span
+            className={PROGRESS_PARTS.fill}
+            style={{ '--v': `${percent}%` } as CSSProperties}
+          />
         </span>
-        <span
-          className={`${progressClass()} compaction-bar`}
-          data-state="running"
-          role="progressbar"
-          aria-label={t('compaction progress')}
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={percent}
-        >
-          <span className={PROGRESS_PARTS.track}>
-            <span
-              className={PROGRESS_PARTS.fill}
-              style={{ '--v': `${percent}%` } as CSSProperties}
-            />
-          </span>
-        </span>
-        <span className="compaction-clock" aria-live="off">
-          {`${percent}% · ${formatBusyElapsed(floor.current.seconds)}`}
-        </span>
-      </div>
+      </span>
+      <span className="compaction-clock" aria-live="off">
+        {`${percent}% · ${formatBusyElapsed(floor.current.seconds)}`}
+      </span>
     </div>
   );
 }
@@ -82,14 +80,16 @@ export function CompactionOutcome({
   const done = state.status === 'succeeded';
   return (
     <div
-      className="line-row compaction-row"
+      className={`${STREAM_PARTS.bar} line-row compaction-row`}
       data-state={state.status}
       data-testid="compaction-outcome"
     >
-      <div className="line-summary">
-        {done && <Check size={13} aria-hidden />}
-        <span>{text}</span>
-      </div>
+      {done && <Check size={13} aria-hidden />}
+      <span
+        className={state.status === 'failed' ? STREAM_PARTS.cause : undefined}
+      >
+        {text}
+      </span>
     </div>
   );
 }

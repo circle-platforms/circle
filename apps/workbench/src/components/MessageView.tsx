@@ -13,7 +13,6 @@ import type { Message } from '../model/types';
 import { formatBusyElapsed } from '../model/format';
 import { fullTime, shownTime } from '../model/time';
 import { Button, CopyButton, FileChip } from './common';
-import './runtime-notice.css';
 import {
   cleanThinking,
   thinkingHasBody,

@@ -1,8 +1,8 @@
-import { ChevronDown, ChevronRight } from 'lucide-react';
+import { STREAM_PARTS, streamClass } from 'circle-design/components/streaming';
+import { ChevronRight } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { t } from '../i18n';
-import { CopyButton, RowActions } from './common';
-import './runtime-notice.css';
+import { CopyButton } from './common';
 
 /**
  * A failure in the conversation as a line of its own, as tool lines are: the cause in red,
@@ -40,27 +40,44 @@ export function FailureRow({
       data-testid={testId}
       data-open={open || undefined}
     >
-      <div className="failure-row-head">
-        <button
-          type="button"
-          className="line-summary failure-summary"
-          aria-expanded={open}
-          onClick={() => setOpen(!open)}
-        >
-          <span className="runtime-failure-cause">{cause}</span>
-          {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-        </button>
-        <RowActions>
-          <CopyButton text={copy} label={t('copy error details')} />
-        </RowActions>
-      </div>
-      {open && (
-        <div className="failure-row-body">
-          {detail && <pre className="failure-row-detail">{detail}</pre>}
-          {note && <p className="ch-meta panel-note">{note}</p>}
-          {actions && <div className="runtime-failure-actions">{actions}</div>}
+      {/* The design library's failed line: the cause, opened by its head; its copy beside it */}
+      <div className={`${streamClass()} failure-row-head`} data-state="error">
+        <div className={STREAM_PARTS.fail}>
+          <button
+            type="button"
+            className={`${STREAM_PARTS.failHead} failure-summary`}
+            aria-expanded={open}
+            onClick={() => setOpen(!open)}
+          >
+            <span className={`${STREAM_PARTS.cause} runtime-failure-cause`}>
+              {cause}
+            </span>
+            <ChevronRight
+              size={13}
+              className={STREAM_PARTS.chev}
+              aria-hidden="true"
+            />
+          </button>
+          {open && (
+            <div className={`${STREAM_PARTS.failBody} failure-row-body`}>
+              {detail && (
+                <pre className={`${STREAM_PARTS.detail} failure-row-detail`}>
+                  {detail}
+                </pre>
+              )}
+              {note && <p className={STREAM_PARTS.hint}>{note}</p>}
+              {actions && (
+                <div className={`${STREAM_PARTS.acts} runtime-failure-actions`}>
+                  {actions}
+                </div>
+              )}
+            </div>
+          )}
         </div>
-      )}
+        <span className={STREAM_PARTS.copy}>
+          <CopyButton text={copy} label={t('copy error details')} />
+        </span>
+      </div>
     </section>
   );
 }
