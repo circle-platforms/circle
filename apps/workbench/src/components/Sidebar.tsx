@@ -1,4 +1,4 @@
-import { WB_PARTS } from 'circle-design/components/workbench-shell';
+import { WB_PARTS, wbNavClass } from 'circle-design/components/workbench-shell';
 import {
   SESSION_PARTS,
   sessionClass,
@@ -178,6 +178,7 @@ export function Sidebar({
   onNavigate,
   onDialog,
   renaming = false,
+  dialog = false,
 }: {
   onSearch: () => void;
   /** Folds the whole sidebar away, as the top bar's sidebar button does. */
@@ -186,6 +187,8 @@ export function Sidebar({
   onDialog?: (dialog: DialogId, selection?: string) => void;
   /** The rename dialog is open, so a recent hover must not stay up over it. */
   renaming?: boolean;
+  /** Shown in a narrow window's navigation dialog, which frames it. */
+  dialog?: boolean;
 }) {
   const { snapshot, runtime, perform } = useRuntime();
   // The pages of the interface components that are on
@@ -672,7 +675,7 @@ export function Sidebar({
   return (
     <aside
       ref={asideRef}
-      className={`${WB_PARTS.nav} sidebar`}
+      className={`${wbNavClass({ dialog })} sidebar`}
       onPointerMove={(event) => {
         // Moving onto 新会话 while a session card is open used to spend the
         // first click closing that card. Fold the card before the press.
@@ -849,7 +852,7 @@ export function Sidebar({
               )}
               <section className="project">
                 <div
-                  className={`${WB_PARTS.group} project-header${isAimed ? ' aimed' : ''}`}
+                  className={`${WB_PARTS.group} project-header${isAimed ? ' is-target aimed' : ''}`}
                   title={workspace.path}
                   onPointerMove={(event) =>
                     pointRow('header', { x: event.clientX, y: event.clientY })
@@ -911,7 +914,10 @@ export function Sidebar({
         })}
       </div>
       {snapshot.extensions.some((item) => item.status) && (
-        <div className="extension-status" aria-label={t('extension status')}>
+        <div
+          className={`${WB_PARTS.sideStatus} extension-status`}
+          aria-label={t('extension status')}
+        >
           {snapshot.extensions.map((item) =>
             item.status ? (
               <LampStatus

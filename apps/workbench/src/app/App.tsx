@@ -2096,6 +2096,7 @@ export function App() {
             title={t('navigation')}
           >
             <Sidebar
+              dialog
               onSearch={() => {
                 setSidebarOpen(false);
                 setSearchOpen(true);

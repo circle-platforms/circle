@@ -245,16 +245,13 @@ pre:not(.ch-code-body) {
   padding: 0 8px;
 }
 
+/* The extensions' status lines are the design library's (ch-wb-side-status); here only
+   their room in the sidebar. */
 .extension-status {
   display: flex;
   flex-direction: column;
   gap: 5px;
   padding: 8px 0;
-  border-top: 1px solid var(--border);
-}
-.extension-status .ch-status {
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 /* The top bar is the design library's frame head (ch-wb-head): no rule under it, as the
    conversation and the drawer share its ground. Here only its size and spacing. */
@@ -906,7 +903,6 @@ textarea.short {
   .dialog-content .sidebar {
     height: 70vh;
     padding: 0;
-    box-shadow: none;
   }
   .dialog-content .inspector {
     height: 70vh;
@@ -1209,10 +1205,6 @@ textarea.short {
 }
 .project {
   margin-top: 12px;
-}
-.project-header.aimed {
-  background: var(--active);
-  color: var(--fg);
 }
 /* A session under its project lines up with the project's name. */
 .session-row > .session-link {
