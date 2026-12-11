@@ -1,3 +1,4 @@
+import { CARD_PARTS, cardClass } from 'circle-design/components/card';
 import {
   COMPOSER_PARTS,
   composerClass,
@@ -694,12 +695,16 @@ function WhatsNew({
   const openNotes = () => window.open(notice.link, '_blank', 'noopener');
   return (
     <div className="whats-new">
-      <div className="whats-new-card">
-        <h3>{notice.title[locale]}</h3>
-        {notice.items.map((item) => (
-          <p key={item.en}>{item[locale]}</p>
-        ))}
-        <div className="whats-new-actions">
+      <div className={`${cardClass()} whats-new-card`}>
+        <div className={CARD_PARTS.head}>
+          <h3 className={CARD_PARTS.title}>{notice.title[locale]}</h3>
+        </div>
+        <div className={`${CARD_PARTS.body} ${CARD_PARTS.stack}`}>
+          {notice.items.map((item) => (
+            <p key={item.en}>{item[locale]}</p>
+          ))}
+        </div>
+        <div className={`${CARD_PARTS.foot} whats-new-actions`}>
           <Button onClick={openNotes}>{notice.linkLabel[locale]}</Button>
           <Button className="primary" onClick={onDismiss}>
             {notice.dismiss[locale]}

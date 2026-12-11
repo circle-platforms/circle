@@ -778,28 +778,10 @@ button.project-chip > span:first-of-type {
   margin: 0 auto;
   padding: 0 28px 28px;
 }
-.whats-new-card {
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--surface);
-  padding: 12px 14px 14px;
-}
-.whats-new-card h3 {
-  margin: 0 0 8px;
-  font-size: var(--ui);
-  font-weight: 600;
-}
-.whats-new-card p {
-  margin: 0 0 8px;
-  color: var(--secondary);
-  font-size: var(--ui-small);
-  line-height: 1.45;
-}
 .whats-new-actions {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  margin-top: 4px;
 }
 .version-requirement-banner {
   display: flex;
