@@ -10,19 +10,17 @@
 .request-source .path-link {
   white-space: normal;
 }
-/* A knowledge change in words: what it does, where, and how long. */
+/* A knowledge change in words: what it does, where, and how long; what it replaces is the
+   design library's request impact. A failure is the library's field error. Here only their
+   room. */
 .knowledge-change-preview p {
   margin: 0;
-  color: var(--fg);
   overflow-wrap: anywhere;
 }
 .knowledge-change-preview p + p {
   margin-top: 4px;
-  color: var(--secondary);
 }
 .request-failure {
-  margin: 0;
-  color: var(--negative-text);
   overflow-wrap: anywhere;
 }
 .inline-request[aria-busy='true'] {

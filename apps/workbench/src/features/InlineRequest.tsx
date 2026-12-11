@@ -365,7 +365,9 @@ export function InlineRequest({
           <div className="knowledge-change-preview">
             <p>{knowledgeChangeText(change)}</p>
             {change.replaces && (
-              <p>{t('this replaces the matching team memory')}</p>
+              <p className={REQUEST_PARTS.impact}>
+                {t('this replaces the matching team memory')}
+              </p>
             )}
           </div>
         )
