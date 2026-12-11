@@ -1119,11 +1119,14 @@ textarea.short {
   font-size: var(--ui-tiny);
   color: var(--muted);
 }
-.find-bar input {
+.find-bar > input {
   padding: 5px 8px;
   flex: 1;
   background: var(--bg);
   font-size: var(--ui-small);
+}
+.find-bar > .find-field {
+  flex: 1;
 }
 .find-match {
   outline: 2px solid var(--accent);

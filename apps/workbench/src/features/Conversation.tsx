@@ -39,7 +39,6 @@ import {
   Square,
   Play,
   MoreHorizontal,
-  Search,
   Brain,
   Code,
   FileText,
@@ -68,6 +67,7 @@ import {
   FileChip,
   Status,
   FIELD,
+  SearchInput,
 } from '../components/common';
 import { Markdown } from '../components/Markdown';
 import { ToolGroup, TurnRow } from '../components/ToolGroup';
@@ -838,24 +838,28 @@ export function Conversation({
     <section className="conversation">
       {finding && (
         <div className="find-bar">
-          <Search size={14} />
-          <input
+          <SearchInput
+            size="sm"
+            className="find-field"
             autoFocus
-            aria-label={t('find text')}
+            label={t('find text')}
             placeholder={t('find in conversation')}
             value={find}
-            onChange={(event) => {
-              setFind(event.target.value);
+            onChange={(value) => {
+              setFind(value);
               setFindIndex(0);
             }}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter') {
-                event.preventDefault();
-                setFindIndex(
-                  (value) => value + (event.shiftKey ? -1 : 1) + matches.length,
-                );
-              }
-              if (event.key === 'Escape') setFinding(false);
+            inputProps={{
+              onKeyDown: (event) => {
+                if (event.key === 'Enter') {
+                  event.preventDefault();
+                  setFindIndex(
+                    (value) =>
+                      value + (event.shiftKey ? -1 : 1) + matches.length,
+                  );
+                }
+                if (event.key === 'Escape') setFinding(false);
+              },
             }}
           />
           <span>

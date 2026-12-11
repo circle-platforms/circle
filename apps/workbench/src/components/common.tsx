@@ -87,6 +87,7 @@ export function SearchInput({
   autoFocus = false,
   inputProps,
   className,
+  size,
 }: {
   value: string;
   onChange: (value: string) => void;
@@ -98,11 +99,13 @@ export function SearchInput({
   inputProps?: InputHTMLAttributes<HTMLInputElement>;
   // where it sits, such as a toolbar's part that takes the room left
   className?: string;
+  // the small box of a bar, such as a find bar
+  size?: 'sm';
 }) {
   const focus = autoFocus || Boolean(inputProps?.autoFocus);
   return (
     <div
-      className={`${searchClass()} search-field${className ? ` ${className}` : ''}`}
+      className={`${searchClass({ size })} search-field${className ? ` ${className}` : ''}`}
     >
       <Search size={14} className="ch-i" aria-hidden="true" />
       <input
