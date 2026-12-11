@@ -1,3 +1,9 @@
+import {
+  listClass,
+  rowClass,
+  ROW_PARTS,
+} from 'circle-design/components/list-row';
+import { btnClass } from 'circle-design/components/button';
 import { menuClass } from 'circle-design/components/dropdown-menu';
 import { useEffect, useRef, useState } from 'react';
 import {
@@ -281,31 +287,43 @@ export function MoveCheckoutDialog({
             onChange={setSearch}
             autoFocus
           />
-          <ul className="checkout-choices">
+          <ul className={`${listClass({ dense: true })} checkout-choices`}>
             {visible?.map((row) => {
               const ambiguous = rows.some(
                 (other) => other.id !== row.id && other.branch === row.branch,
               );
               return (
-                <li key={row.id}>
-                  <button
-                    type="button"
-                    title={row.path}
-                    aria-current={row.current ? 'true' : undefined}
-                    disabled={row.current}
-                    onClick={() => setTarget(row)}
-                  >
+                <li
+                  key={row.id}
+                  className={rowClass({ selected: row.current })}
+                >
+                  <span className={ROW_PARTS.lead}>
                     <GitBranch size={14} />
-                    <span>
+                  </span>
+                  <div className={ROW_PARTS.body}>
+                    <button
+                      type="button"
+                      className={ROW_PARTS.title}
+                      title={row.path}
+                      aria-current={row.current ? 'true' : undefined}
+                      disabled={row.current}
+                      onClick={() => setTarget(row)}
+                    >
                       <bdi>{row.branch}</bdi>
-                      {ambiguous && (
-                        <small>
+                    </button>
+                    {ambiguous && (
+                      <div className={ROW_PARTS.meta}>
+                        <span>
                           <bdi>{row.path}</bdi>
-                        </small>
-                      )}
-                    </span>
-                    {row.current && <Check size={14} />}
-                  </button>
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                  {row.current && (
+                    <div className={ROW_PARTS.side}>
+                      <Check size={14} aria-hidden="true" />
+                    </div>
+                  )}
                 </li>
               );
             })}
@@ -317,7 +335,7 @@ export function MoveCheckoutDialog({
           </ul>
           {!query && (
             <button
-              className="checkout-create"
+              className={`${btnClass({ variant: 'ghost', size: 'sm', block: true })} checkout-create`}
               type="button"
               onClick={() => setTarget('new')}
             >

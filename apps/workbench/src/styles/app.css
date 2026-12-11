@@ -799,9 +799,7 @@ button.project-chip > span:first-of-type {
   flex-shrink: 0;
   max-width: 90px;
 }
-.checkout-menu [role='menuitem'],
-.checkout-choices button,
-.checkout-create {
+.checkout-menu [role='menuitem'] {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -821,41 +819,15 @@ button.project-chip > span:first-of-type {
   width: min(460px, calc(100vw - 32px));
 }
 .checkout-choices {
-  list-style: none;
-  padding: 0;
   margin: 8px 0;
   max-height: min(248px, 36dvh);
   overflow: auto;
 }
-.checkout-choices button,
-.checkout-create {
-  width: 100%;
-  min-height: 34px;
-  padding: 6px 8px;
-  text-align: start;
-  border-radius: 4px;
-  font-size: var(--ui-small);
-  color: var(--secondary);
-}
-.checkout-choices button:not(:disabled):hover,
-.checkout-create:hover {
-  background: var(--active);
-  color: var(--fg);
-}
+/* The worktree in use is chosen already: its row is not faded like a disabled button. */
 .checkout-choices button[aria-current] {
   opacity: 1;
+  cursor: default;
 }
-.checkout-choices button > span {
-  flex: 1;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-.checkout-choices svg,
-.checkout-create svg {
-  flex-shrink: 0;
-  color: var(--muted);
-}
-.checkout-choices small,
 .checkout-locations small {
   display: block;
   margin-top: 2px;
@@ -863,8 +835,7 @@ button.project-chip > span:first-of-type {
   overflow-wrap: anywhere;
 }
 .checkout-create {
-  border-top: 1px solid var(--border);
-  border-radius: 0 0 4px 4px;
+  justify-content: flex-start;
 }
 .checkout-locations {
   display: grid;
