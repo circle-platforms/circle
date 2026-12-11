@@ -11,10 +11,6 @@
   --workbench-section-background: var(--surface);
   --workbench-secondary: var(--muted);
 }
-.ch-btn[aria-pressed='true'] {
-  background: var(--active);
-  color: var(--fg);
-}
 .page :is(.empty-state, .data-block) {
   border-radius: var(--workbench-radius);
 }
