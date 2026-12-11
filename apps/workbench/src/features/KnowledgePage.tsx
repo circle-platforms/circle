@@ -11,6 +11,11 @@ import { chipClass, chipRowClass } from 'circle-design/components/filter-chip';
 import { segClass } from 'circle-design/components/segmented';
 import { menuClass } from 'circle-design/components/dropdown-menu';
 import { tooltipClass } from 'circle-design/components/tooltip';
+import {
+  PAGE_HEAD_PARTS,
+  pageHeadClass,
+} from 'circle-design/components/page-header';
+import { TOOLBAR_PARTS, toolbarClass } from 'circle-design/components/toolbar';
 import { Tooltip, DropdownMenu } from 'radix-ui';
 import {
   useCallback,
@@ -550,90 +555,109 @@ export function KnowledgePage({ section }: { section: KnowledgeSection }) {
     >
       <main className="knowledge-list-pane" aria-label={sectionTitle(section)}>
         <header className="knowledge-page-header">
-          {folder && (
-            <button
-              className="knowledge-crumb"
-              onClick={() => change({ folder: undefined, item: undefined })}
-            >
-              <ArrowLeft size={14} />
-              {t('all folders')}
-              <span>{list?.folder}</span>
-            </button>
-          )}
-          <div className="knowledge-heading">
-            <h1>{sectionTitle(section)}</h1>
-            <div className="knowledge-actions">
-              <Button onClick={() => navigate('/page/sync')}>
-                {t('sync settings')}
-              </Button>
-              <IconButton label={t('refresh')} disabled={busy} onClick={reload}>
-                <RefreshCw size={15} />
-              </IconButton>
-              {section === 'memory' && (
-                <Button
-                  onClick={() =>
-                    void run(() => call({ op: 'refresh-memory' })).then(reload)
-                  }
-                >
-                  {t('refresh session memory')}
+          <div className={`${pageHeadClass()} knowledge-heading`}>
+            {folder && (
+              <button
+                type="button"
+                className={`${PAGE_HEAD_PARTS.back} knowledge-crumb`}
+                onClick={() => change({ folder: undefined, item: undefined })}
+              >
+                <ArrowLeft size={14} className="ch-i" aria-hidden="true" />
+                {t('all folders')}
+                <span>{list?.folder}</span>
+              </button>
+            )}
+            <div className={PAGE_HEAD_PARTS.top}>
+              <div className={PAGE_HEAD_PARTS.main}>
+                <h1 className={PAGE_HEAD_PARTS.title}>
+                  {sectionTitle(section)}
+                </h1>
+                <p className={`${PAGE_HEAD_PARTS.facts} knowledge-facts`}>
+                  <span>
+                    {list
+                      ? tn(list.total, '{n} item', '{n} items')
+                      : t('loading…')}
+                  </span>
+                  {list?.incomplete && <span>{t('partial results')}</span>}
+                </p>
+              </div>
+              <div className={`${PAGE_HEAD_PARTS.actions} knowledge-actions`}>
+                <Button onClick={() => navigate('/page/sync')}>
+                  {t('sync settings')}
                 </Button>
-              )}
-              {scope === 'personal' && section === 'knowledge' && (
-                <>
-                  <Button onClick={() => void openDraft('create-folder')}>
-                    {t('new folder…')}
-                  </Button>
+                <IconButton
+                  label={t('refresh')}
+                  disabled={busy}
+                  onClick={reload}
+                >
+                  <RefreshCw size={15} />
+                </IconButton>
+                {section === 'memory' && (
                   <Button
                     onClick={() =>
-                      void run(() =>
-                        call({
-                          op: 'import-pick',
-                          ...(folder ? { destination: folder } : {}),
-                        }),
-                      ).then((value) => {
-                        if ((value as any)?.ticket) {
-                          setDraft({ ...emptyDraft, action: 'import' });
-                          setPreview(value as KnowledgePreview);
-                        }
-                      })
+                      void run(() => call({ op: 'refresh-memory' })).then(
+                        reload,
+                      )
                     }
                   >
-                    {t('import file…')}
+                    {t('refresh session memory')}
                   </Button>
-                </>
-              )}
-              {scope === 'personal' && (
-                <Button
-                  className="primary"
-                  onClick={() => {
-                    if (section === 'workflows')
-                      void run(() => call({ op: 'pack-pick' })).then(
-                        (value) => {
+                )}
+                {scope === 'personal' && section === 'knowledge' && (
+                  <>
+                    <Button onClick={() => void openDraft('create-folder')}>
+                      {t('new folder…')}
+                    </Button>
+                    <Button
+                      onClick={() =>
+                        void run(() =>
+                          call({
+                            op: 'import-pick',
+                            ...(folder ? { destination: folder } : {}),
+                          }),
+                        ).then((value) => {
                           if ((value as any)?.ticket) {
-                            setDraft({
-                              ...emptyDraft,
-                              action: 'register-pack',
-                            });
+                            setDraft({ ...emptyDraft, action: 'import' });
                             setPreview(value as KnowledgePreview);
                           }
-                        },
-                      );
-                    else
-                      void openDraft(
-                        section === 'memory' ? 'create-memory' : 'create-entry',
-                      );
-                  }}
-                >
-                  {section === 'workflows'
-                    ? t('import workflow or skill…')
-                    : t('new…')}
-                </Button>
-              )}
+                        })
+                      }
+                    >
+                      {t('import file…')}
+                    </Button>
+                  </>
+                )}
+                {scope === 'personal' && (
+                  <Button
+                    className="primary"
+                    onClick={() => {
+                      if (section === 'workflows')
+                        void run(() => call({ op: 'pack-pick' })).then(
+                          (value) => {
+                            if ((value as any)?.ticket) {
+                              setDraft({
+                                ...emptyDraft,
+                                action: 'register-pack',
+                              });
+                              setPreview(value as KnowledgePreview);
+                            }
+                          },
+                        );
+                      else
+                        void openDraft(
+                          section === 'memory'
+                            ? 'create-memory'
+                            : 'create-entry',
+                        );
+                    }}
+                  >
+                    {section === 'workflows'
+                      ? t('import workflow or skill…')
+                      : t('new…')}
+                  </Button>
+                )}
+              </div>
             </div>
-          </div>
-          <div className="knowledge-facts">
-            {list ? tn(list.total, '{n} item', '{n} items') : t('loading…')}
-            {list?.incomplete && <span> · {t('partial results')}</span>}
           </div>
           {section !== 'workflows' && (
             <div
@@ -665,60 +689,63 @@ export function KnowledgePage({ section }: { section: KnowledgeSection }) {
               ))}
             </div>
           )}
-          <div className="knowledge-toolbar">
-            <SearchInput
-              value={query}
-              onChange={(q) => change({ q, item: undefined })}
-              label={
-                section === 'memory'
-                  ? t('search memory')
-                  : section === 'workflows'
-                    ? t('search workflows')
-                    : t('search knowledge')
-              }
-              placeholder={
-                section === 'memory'
-                  ? t('search memory…')
-                  : section === 'workflows'
-                    ? t('search workflows…')
-                    : t('search knowledge…')
-              }
-            />
-            <div
-              className={`${chipRowClass()} knowledge-chips`}
-              role="group"
-              aria-label={t('filter')}
-            >
-              {(section === 'workflows'
-                ? ['all', 'workflow', 'skill']
-                : section === 'memory'
-                  ? ['all', 'enabled', 'disabled', 'conflicted']
-                  : ['all', 'verified', 'unverified', 'conflicted']
-              ).map((f) => (
-                <button
-                  type="button"
-                  key={f}
-                  className={chipClass()}
-                  aria-pressed={filter === f}
-                  onClick={() => change({ filter: f, item: undefined })}
-                >
-                  {f === 'all'
-                    ? t('all')
-                    : f === 'verified'
-                      ? t('verified')
-                      : f === 'unverified'
-                        ? t('pending verification')
-                        : f === 'conflicted'
-                          ? t('conflicts')
-                          : f === 'enabled'
-                            ? t('enabled')
-                            : f === 'disabled'
-                              ? t('disabled')
-                              : f === 'workflow'
-                                ? t('workflows')
-                                : t('generic skills')}
-                </button>
-              ))}
+          <div className={`${toolbarClass()} knowledge-toolbar`}>
+            <div className={TOOLBAR_PARTS.row}>
+              <SearchInput
+                className={TOOLBAR_PARTS.grow}
+                value={query}
+                onChange={(q) => change({ q, item: undefined })}
+                label={
+                  section === 'memory'
+                    ? t('search memory')
+                    : section === 'workflows'
+                      ? t('search workflows')
+                      : t('search knowledge')
+                }
+                placeholder={
+                  section === 'memory'
+                    ? t('search memory…')
+                    : section === 'workflows'
+                      ? t('search workflows…')
+                      : t('search knowledge…')
+                }
+              />
+              <div
+                className={`${chipRowClass()} knowledge-chips`}
+                role="group"
+                aria-label={t('filter')}
+              >
+                {(section === 'workflows'
+                  ? ['all', 'workflow', 'skill']
+                  : section === 'memory'
+                    ? ['all', 'enabled', 'disabled', 'conflicted']
+                    : ['all', 'verified', 'unverified', 'conflicted']
+                ).map((f) => (
+                  <button
+                    type="button"
+                    key={f}
+                    className={chipClass()}
+                    aria-pressed={filter === f}
+                    onClick={() => change({ filter: f, item: undefined })}
+                  >
+                    {f === 'all'
+                      ? t('all')
+                      : f === 'verified'
+                        ? t('verified')
+                        : f === 'unverified'
+                          ? t('pending verification')
+                          : f === 'conflicted'
+                            ? t('conflicts')
+                            : f === 'enabled'
+                              ? t('enabled')
+                              : f === 'disabled'
+                                ? t('disabled')
+                                : f === 'workflow'
+                                  ? t('workflows')
+                                  : t('generic skills')}
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
         </header>

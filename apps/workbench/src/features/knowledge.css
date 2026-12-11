@@ -14,18 +14,13 @@
   flex-direction: column;
 }
 .knowledge-page-header {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
   padding: 24px 28px 16px;
   border-bottom: 1px solid var(--border);
   flex: none;
 }
-.knowledge-heading {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-.knowledge-heading h1,
 .knowledge-sync-settings h1 {
   margin: 0;
   font-size: 22px;
@@ -38,28 +33,15 @@
   gap: 8px;
   flex-wrap: wrap;
 }
-.knowledge-facts {
-  font-size: 12px;
-  color: var(--secondary);
-  margin: 8px 0 16px;
+/* Five actions beside a short title: the title block takes the room its words need, so the actions stay on its line
+   while they fit, and go under it when they do not. */
+.knowledge-heading .ch-page-head-main {
+  flex-basis: auto;
 }
 .knowledge-scopes {
   width: fit-content;
-  margin-bottom: 16px;
   max-width: 100%;
   flex-wrap: wrap;
-}
-.knowledge-toolbar {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-.knowledge-toolbar .search-field {
-  flex: 1;
-  min-width: 180px;
-  background: var(--input);
-  border-color: var(--control-border);
 }
 .knowledge-results {
   flex: 1;
@@ -327,16 +309,6 @@
   color: var(--fg);
   padding: 4px 0;
 }
-.knowledge-crumb {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  background: transparent;
-  border: 0;
-  color: var(--secondary);
-  font-size: 12px;
-  padding: 0 0 14px;
-}
 .knowledge-crumb span {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -488,12 +460,6 @@
 @media (max-width: 759px) {
   .knowledge-page-header {
     padding: 18px 16px 12px;
-  }
-  .knowledge-toolbar {
-    gap: 10px;
-  }
-  .knowledge-chips {
-    width: 100%;
   }
 }
 @media (prefers-reduced-motion: reduce) {
