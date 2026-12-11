@@ -1,19 +1,5 @@
-/* Shared workbench rhythm. Colour stays derived from applyTheme()/palette().
+/* Shared workbench rhythm; corners, grounds and type are the design library's.
    These selectors deliberately exclude Monaco, terminal and syntax tokens. */
-:root {
-  --workbench-space-1: 4px;
-  --workbench-space-2: 8px;
-  --workbench-space-3: 12px;
-  --workbench-space-4: 16px;
-  --workbench-radius: 10px;
-  --workbench-control-height: 30px;
-  --workbench-section-border: var(--border);
-  --workbench-section-background: var(--surface);
-  --workbench-secondary: var(--muted);
-}
-.page :is(.empty-state, .data-block) {
-  border-radius: var(--workbench-radius);
-}
 .page :is(.empty-state, .data-block) {
   min-width: 0;
 }
