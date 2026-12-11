@@ -1,3 +1,5 @@
+/* Access to one file outside the workspace, in the dialog's body: whose access it is, the
+   way to grant it, and what is granted, as the design library's lined list. */
 .external-file-access {
   min-width: 0;
   display: grid;
@@ -11,8 +13,6 @@
   display: flex;
   align-items: start;
   gap: 8px;
-  color: var(--secondary);
-  font-size: var(--ui-small);
 }
 .external-file-scope > svg {
   margin-top: 2px;
@@ -23,9 +23,9 @@
 }
 .external-file-scope strong {
   display: block;
-  color: var(--fg);
-  font-weight: 500;
   margin-top: 3px;
+  color: var(--text-primary);
+  font-weight: 500;
   overflow-wrap: anywhere;
 }
 .external-file-actions {
@@ -34,48 +34,12 @@
   gap: 6px;
 }
 .external-file-actions .ch-btn {
-  min-height: 32px;
   white-space: normal;
 }
-.external-file-grants {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
-.external-file-grant {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  justify-content: space-between;
-  padding: 12px 0;
-  border-top: 1px solid var(--border);
-}
-.external-file-grant > div {
-  min-width: 0;
-}
 .external-file-grant code {
-  font-size: var(--ui-small);
   overflow-wrap: anywhere;
   white-space: normal;
 }
-.external-file-grant small {
-  display: block;
-  color: var(--muted);
-  font-size: var(--ui-tiny);
-  margin-top: 5px;
-}
-.external-file-grant .ch-btn {
-  flex: 0 0 auto;
-}
 .external-file-notice {
   margin: 0;
-  color: var(--secondary);
-  font-size: var(--ui-small);
-}
-@media (max-width: 700px) {
-  .external-file-grant {
-    align-items: start;
-    flex-wrap: wrap;
-    gap: 8px;
-  }
 }

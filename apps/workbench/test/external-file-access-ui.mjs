@@ -188,7 +188,9 @@ try {
           true,
         );
         assert.equal(
-          await visual.locator('.external-file-grant small').textContent(),
+          await visual
+            .locator('.external-file-grant .ch-row-meta')
+            .textContent(),
           language === 'en'
             ? 'read and write · current session only'
             : '可读写 · 仅当前会话',

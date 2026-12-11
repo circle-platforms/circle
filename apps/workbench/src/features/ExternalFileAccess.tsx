@@ -1,3 +1,8 @@
+import {
+  ROW_PARTS,
+  listClass,
+  rowClass,
+} from 'circle-design/components/list-row';
 import { useEffect, useRef, useState } from 'react';
 import { FileKey2, RefreshCw, ShieldCheck, Trash2 } from 'lucide-react';
 import { useRuntime } from '../app/context';
@@ -203,7 +208,7 @@ function SessionFileAccess({ sessionId }: { sessionId: string }) {
       aria-busy={busy}
     >
       <div className="external-file-scope">
-        <ShieldCheck size={16} />
+        <ShieldCheck size={16} className="ch-i" aria-hidden />
         <span>
           {t('current session only')}
           <strong>{session?.title || sessionId}</strong>
@@ -275,29 +280,35 @@ function SessionFileAccess({ sessionId }: { sessionId: string }) {
         </p>
       )}
       {loaded && grants.length > 0 && (
-        <ul className="external-file-grants">
+        <ul className={`${listClass({ lined: true })} external-file-grants`}>
           {grants.map((item) => (
             <li
               key={item.id}
-              className="external-file-grant"
+              className={`${rowClass()} external-file-grant`}
               data-grant-id={item.id}
             >
-              <div>
-                <code title={item.path}>{item.path}</code>
-                <small>
-                  {item.access === 'read'
-                    ? t('read-only')
-                    : t('read and write')}{' '}
-                  · {t('current session only')}
-                </small>
+              <div className={ROW_PARTS.body}>
+                <code className={ROW_PARTS.title} title={item.path}>
+                  {item.path}
+                </code>
+                <span className={ROW_PARTS.meta}>
+                  <span>
+                    {item.access === 'read'
+                      ? t('read-only')
+                      : t('read and write')}{' '}
+                    · {t('current session only')}
+                  </span>
+                </span>
               </div>
-              <Button
-                disabled={busy || !live}
-                onClick={() => void revoke(item.id)}
-              >
-                <Trash2 size={13} />
-                {t('revoke access')}
-              </Button>
+              <span className={ROW_PARTS.side}>
+                <Button
+                  disabled={busy || !live}
+                  onClick={() => void revoke(item.id)}
+                >
+                  <Trash2 size={13} />
+                  {t('revoke access')}
+                </Button>
+              </span>
             </li>
           ))}
         </ul>
