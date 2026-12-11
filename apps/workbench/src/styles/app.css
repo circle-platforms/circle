@@ -109,7 +109,9 @@ p {
     min-width: 0;
   }
 }
-textarea {
+/* The design library's text boxes keep their own line height; the composer's and the
+   editors' own text areas read in taller lines. */
+textarea:not(.ch-control) {
   resize: vertical;
   line-height: 1.7;
 }
