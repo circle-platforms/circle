@@ -26,11 +26,6 @@
 .native-terminal-bar > .native-terminal-search {
   flex: 1;
 }
-/* The bar rings while its field has the keyboard; the workbench's own focus outline on
-   every input would draw a second ring inside it. */
-.native-terminal-bar .native-terminal-search > input:focus-visible {
-  outline: none;
-}
 
 /* The button that makes a terminal or reaches a device, and its form. */
 .term-plus {

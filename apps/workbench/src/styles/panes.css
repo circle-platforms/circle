@@ -50,17 +50,12 @@
   max-width: 200px;
 }
 /* The address, the library's small input box, takes the row's room; find lies over its
-   end. The box rings while its field has the keyboard, and so does find: the
-   workbench's own outline on every input would draw a second ring inside them. */
+   end. The box rings while its field has the keyboard, and so does find. */
 .inspector .browser-url {
   position: relative;
   flex: 1;
   min-width: 0;
   margin-left: 4px;
-}
-.browser-address .browser-url input:focus-visible,
-.browser-address .browser-find > input:focus-visible {
-  outline: none;
 }
 /* Chrome's find bar, the library's, hangs over the end of the address bar, so the page
    keeps its size; it covers the address, never the buttons, and only where it has to. */
