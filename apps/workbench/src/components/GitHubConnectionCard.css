@@ -49,10 +49,11 @@
   align-items: flex-start;
   gap: 8px;
 }
+/* What Circle can do is the design library's list of checks (ch-card-checks); here only
+   the check's place. */
 .github-capabilities svg {
   flex-shrink: 0;
   margin-top: 2px;
-  color: var(--accent);
 }
 .github-section .context-source {
   margin: 0;

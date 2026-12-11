@@ -444,7 +444,7 @@ export function GitHubConnectionCard({
                 <p className={`${CARD_PARTS.note} github-section-note`}>
                   {t('what Circle can do')}
                 </p>
-                <ul className="github-capabilities">
+                <ul className={`${CARD_PARTS.checks} github-capabilities`}>
                   {usable.map(([tool, label]) => (
                     <li key={tool}>
                       <Check size={14} aria-hidden="true" />
