@@ -224,7 +224,7 @@ function ToolGroupRow({
       {open && (
         <>
           {shots.length > 0 && (
-            <div className="tool-shots">
+            <div className={`${TOOLGROUP_PARTS.shots} tool-shots`}>
               {shots.map((shot) => (
                 <ImageThumb key={shot.id} attachment={shot} />
               ))}
