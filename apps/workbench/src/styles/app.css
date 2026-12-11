@@ -75,10 +75,10 @@ body {
   --control-border: var(--focus-ring);
 }
 button:focus-visible,
-/* The design library's text controls draw their own focus ring. */
+/* The design library's text controls and input boxes draw their own focus ring, and its menu's search row needs none. */
 a:focus-visible,
-input:not(.ch-control):focus-visible,
-textarea:not(.ch-control):focus-visible,
+input:not(.ch-control, .ch-input > input, .ch-menu-search > input):focus-visible,
+textarea:not(.ch-control, .ch-input > textarea):focus-visible,
 select:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
