@@ -43,6 +43,7 @@ export {
   CHOICE,
   SECTION,
   SETTING,
+  BLOCK,
   usePressAction,
 } from './ui';
 export function Page({

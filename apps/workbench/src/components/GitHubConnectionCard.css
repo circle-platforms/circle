@@ -92,26 +92,6 @@
 .github-actions > .github-disconnect {
   margin-left: auto;
 }
-.github-alert {
-  padding: 12px 14px;
-  border: 1px solid var(--border);
-  border-left: 3px solid var(--negative);
-  border-radius: 6px;
-  background: var(--bg);
-  font-size: var(--ui-small);
-}
-.github-alert > p {
-  margin: 0 0 4px;
-}
-.github-alert > .panel-note {
-  margin: 0;
-  line-height: 1.6;
-}
-.github-alert pre:not(.ch-code-body) {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  margin: 8px 0;
-}
 .github-section {
   display: flex;
   flex-direction: column;

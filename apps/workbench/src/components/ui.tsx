@@ -96,6 +96,8 @@ export const FIELD_BLOCK = controlClass({ block: true });
 export const CHOICE = selectClass();
 // A settings page's parts are the design library's sections, and a setting its settings row.
 export const SECTION = sectionClass();
+// A part that stands apart on its own ground, such as a connection's state.
+export const BLOCK = sectionClass({ block: true });
 export const SETTING = settingClass();
 // The shared design library's buttons at the compact sizes of the workbench's bars and rows.
 export const ICON_BUTTON = iconBtnClass({ size: 'sm' });

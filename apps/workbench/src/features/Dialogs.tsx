@@ -1,3 +1,4 @@
+import { dotClass } from 'circle-design/components/badge';
 import {
   TABLE_PARTS,
   tableClass,
@@ -64,6 +65,7 @@ import {
   CHOICE,
   FIELD,
   FIELD_BLOCK,
+  BLOCK,
 } from '../components/common';
 export const downloadFile = saveExport;
 // Dialog titles. Functions, so a title follows the language when it changes.
@@ -153,7 +155,7 @@ function RuntimeStopped() {
   const restarting = !!snapshot.runtime?.stopped?.restarting;
   return (
     <div className="form-stack">
-      <div className="connection-banner">
+      <div className={`${BLOCK} connection-banner`}>
         <Status
           value={snapshot.runtime?.configured ? 'configured' : 'not configured'}
         />
@@ -482,7 +484,7 @@ function ConnectionWizard({ onClose }: { onClose: () => void }) {
   if (!probe)
     return (
       <form className="form-stack" onSubmit={submit}>
-        <div className="connection-banner">
+        <div className={`${BLOCK} connection-banner`}>
           <Status
             value={
               snapshot.runtime?.configured ? 'configured' : 'not configured'
@@ -592,9 +594,9 @@ function ConnectionWizard({ onClose }: { onClose: () => void }) {
   };
   return (
     <form className="form-stack" onSubmit={submit}>
-      <div className="connection-banner">
+      <div className={`${BLOCK} connection-banner`}>
         <span>
-          <i />
+          <span className={dotClass()} aria-hidden="true" />
           {probe.status === 'preset'
             ? provider.catalogId
               ? t('provider models · access unverified')
@@ -616,7 +618,9 @@ function ConnectionWizard({ onClose }: { onClose: () => void }) {
                   )
                 : t('the endpoint listed no models')}
         </span>
-        <code>{manual ? endpoint.trim() : probe.baseUrl}</code>
+        <code className="ch-meta">
+          {manual ? endpoint.trim() : probe.baseUrl}
+        </code>
       </div>
       {manual &&
         probe.detail &&
@@ -1345,7 +1349,7 @@ export function DialogHost({
             });
           }}
         >
-          <div className="connection-banner">
+          <div className={`${BLOCK} connection-banner`}>
             <Status value="not configured" />
             <span>{t('API URL, key and model')}</span>
           </div>

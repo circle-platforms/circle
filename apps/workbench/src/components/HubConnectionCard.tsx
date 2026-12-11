@@ -1,5 +1,7 @@
+import { ERROR_PARTS, errorClass } from 'circle-design/components/error-state';
 import { FIELD_PARTS } from 'circle-design/components/text-field';
 import './HubConnectionCard.css';
+import { CircleAlert } from 'lucide-react';
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { useRuntime } from '../app/context';
 import { t, tn } from '../i18n';
@@ -363,11 +365,25 @@ export function HubConnectionCard({
           !row.certificate &&
           !row.loginRequired &&
           row.error && (
-            <div className="hub-alert" role="alert">
-              {!row.mcpConnected && (
-                <p>{t('The Hub could not be connected.')}</p>
-              )}
-              <pre tabIndex={0}>{row.error}</pre>
+            <div
+              className={`${errorClass({ inline: true, framed: true })} hub-alert`}
+              role="alert"
+            >
+              <CircleAlert
+                size={16}
+                className={ERROR_PARTS.icon}
+                aria-hidden="true"
+              />
+              <div className={ERROR_PARTS.body}>
+                {!row.mcpConnected && (
+                  <p className={ERROR_PARTS.title}>
+                    {t('The Hub could not be connected.')}
+                  </p>
+                )}
+                <div className={ERROR_PARTS.server}>
+                  <p>{row.error}</p>
+                </div>
+              </div>
             </div>
           )}
         {error && (

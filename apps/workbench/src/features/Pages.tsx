@@ -1,3 +1,4 @@
+import { dotClass } from 'circle-design/components/badge';
 import { SECTION_PARTS, SETTING_PARTS } from 'circle-design/components/section';
 import { FIELD_PARTS } from 'circle-design/components/text-field';
 import { segClass } from 'circle-design/components/segmented';
@@ -83,6 +84,7 @@ import {
   FIELD_BLOCK,
   SECTION,
   SETTING,
+  BLOCK,
 } from '../components/common';
 import { connectionChip } from '../components/HubConnectionCard';
 import { Markdown } from '../components/Markdown';
@@ -306,14 +308,16 @@ export function ModelsPage({ onDialog }: { onDialog: Props['onDialog'] }) {
         </div>
       }
     >
-      <div className="connection-banner">
+      <div className={`${BLOCK} connection-banner`}>
         <span>
-          <i />
+          <span className={dotClass()} aria-hidden="true" />
           {runtime.mode === 'live' && snapshot.runtime?.configured
             ? t('configured')
             : t('not connected')}
         </span>
-        <code>{snapshot.settings.endpoint || t('no endpoint configured')}</code>
+        <code className="ch-meta">
+          {snapshot.settings.endpoint || t('no endpoint configured')}
+        </code>
       </div>
       {unlisted && (
         <p className="ch-meta panel-note" role="status">

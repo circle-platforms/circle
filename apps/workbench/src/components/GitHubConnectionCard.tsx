@@ -1,7 +1,8 @@
+import { ERROR_PARTS, errorClass } from 'circle-design/components/error-state';
 import './GitHubConnectionCard.css';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { NavLink } from 'react-router-dom';
-import { Check } from 'lucide-react';
+import { Check, ChevronRight, CircleAlert } from 'lucide-react';
 import type { GitHubConnectionState } from '../../../../src/github_connection';
 import { useRuntime } from '../app/context';
 import { desktopHost } from '../host';
@@ -194,57 +195,70 @@ export function GitHubConnectionCard({
           />
         )}
         {failure && (
-          <div className="github-alert" role="alert">
-            <p>
-              {loadFailed
-                ? t('GitHub integration could not be loaded.')
-                : reentry
-                  ? t('The saved GitHub sign-in needs to be entered again.')
+          <div
+            className={`${errorClass({ inline: true, framed: true })} github-alert`}
+            role="alert"
+          >
+            <CircleAlert
+              size={16}
+              className={ERROR_PARTS.icon}
+              aria-hidden="true"
+            />
+            <div className={ERROR_PARTS.body}>
+              <p className={ERROR_PARTS.title}>
+                {loadFailed
+                  ? t('GitHub integration could not be loaded.')
+                  : reentry
+                    ? t('The saved GitHub sign-in needs to be entered again.')
+                    : storageUnavailable
+                      ? t('Secure credential storage is unavailable.')
+                      : expired
+                        ? t('GitHub authorization has expired.')
+                        : denied
+                          ? t('GitHub denied access to this repository.')
+                          : requestFailed
+                            ? t(
+                                'GitHub could not be reached or the request failed.',
+                              )
+                            : t('GitHub action could not be completed.')}
+              </p>
+              <p className={ERROR_PARTS.text}>
+                {reentry
+                  ? t(
+                      'Circle now keeps sign-ins in a file only this account can read, and the earlier one could not be moved there. Sign in again below. Edits are kept.',
+                    )
                   : storageUnavailable
-                    ? t('Secure credential storage is unavailable.')
+                    ? t(
+                        'To continue without saving your sign-in, choose sign out when Circle closes, then start again.',
+                      )
                     : expired
-                      ? t('GitHub authorization has expired.')
+                      ? t(
+                          'Reconnect this GitHub account here. Your edits are kept.',
+                        )
                       : denied
-                        ? t('GitHub denied access to this repository.')
+                        ? t(
+                            'Review this account’s repository permissions on GitHub before retrying. Your edits are kept.',
+                          )
                         : requestFailed
                           ? t(
-                              'GitHub could not be reached or the request failed.',
+                              'Check your network and retry the read when ready. Your edits are kept.',
                             )
-                          : t('GitHub action could not be completed.')}
-            </p>
-            <p className="ch-meta panel-note">
-              {reentry
-                ? t(
-                    'Circle now keeps sign-ins in a file only this account can read, and the earlier one could not be moved there. Sign in again below. Edits are kept.',
-                  )
-                : storageUnavailable
-                  ? t(
-                      'To continue without saving your sign-in, choose sign out when Circle closes, then start again.',
-                    )
-                  : expired
-                    ? t(
-                        'Reconnect this GitHub account here. Your edits are kept.',
-                      )
-                    : denied
-                      ? t(
-                          'Review this account’s repository permissions on GitHub before retrying. Your edits are kept.',
-                        )
-                      : requestFailed
-                        ? t(
-                            'Check your network and retry the read when ready. Your edits are kept.',
-                          )
-                        : t(
-                            'Review the connection and try the action again. Your edits are kept.',
-                          )}
-            </p>
-            <details className="context-source">
-              <summary>{t('technical details')}</summary>
-              <CopyableText
-                text={failure}
-                tabIndex={0}
-                label={t('copy error details')}
-              />
-            </details>
+                          : t(
+                              'Review the connection and try the action again. Your edits are kept.',
+                            )}
+              </p>
+              <details className={ERROR_PARTS.more}>
+                <summary>
+                  <ChevronRight size={12} className="ch-i" aria-hidden="true" />
+                  {t('technical details')}
+                </summary>
+                <CopyableText
+                  text={failure}
+                  tabIndex={0}
+                  label={t('copy error details')}
+                />
+              </details>
+            </div>
           </div>
         )}
         {available && (

@@ -84,22 +84,6 @@
 .hub-actions > .hub-disconnect {
   margin-left: auto;
 }
-.hub-alert {
-  padding: 12px 14px;
-  border: 1px solid var(--border);
-  border-left: 3px solid var(--negative);
-  border-radius: 6px;
-  background: var(--bg);
-  font-size: var(--ui-small);
-}
-.hub-alert > p {
-  margin: 0 0 4px;
-}
-.hub-alert pre:not(.ch-code-body) {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  margin: 8px 0 0;
-}
 .hub-cert {
   display: flex;
   flex-direction: column;

@@ -1700,15 +1700,11 @@ button.project-chip > span:first-of-type {
   overflow-wrap: anywhere;
 }
 .connection-banner {
-  display: flex;
+  /* A connection's state on one line in the library's block: its dot or badge, its words, its address. */
+  flex-direction: row;
   flex-wrap: wrap;
   align-items: center;
   gap: 12px;
-  padding: 14px 16px;
-  border: 1px solid var(--border);
-  border-radius: 7px;
-  background: var(--subtle);
-  font-size: var(--ui-small);
   margin: 15px 0 22px;
   overflow-wrap: anywhere;
 }
@@ -1717,21 +1713,8 @@ button.project-chip > span:first-of-type {
   align-items: center;
   gap: 7px;
 }
-.connection-banner i {
-  width: 5px;
-  height: 5px;
-  background: var(--status-muted);
-  border-radius: 50%;
-}
 .connection-banner code {
-  font-size: var(--ui-tiny);
-  color: var(--muted);
   flex: 1 1 18em;
-}
-.connection-banner small {
-  margin-left: auto;
-  color: var(--muted);
-  font-size: var(--ui-tiny);
 }
 .model-list {
   border: 1px solid var(--border);
