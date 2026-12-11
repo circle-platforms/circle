@@ -6,7 +6,7 @@ import {
   tableClass,
   tableWrapClass,
 } from 'circle-design/components/data-table';
-import { FIELD_PARTS } from 'circle-design/components/text-field';
+import { FIELD_PARTS, controlClass } from 'circle-design/components/text-field';
 import { chipClass, chipRowClass } from 'circle-design/components/filter-chip';
 import { segClass } from 'circle-design/components/segmented';
 import { menuClass } from 'circle-design/components/dropdown-menu';
@@ -99,6 +99,9 @@ import type {
   KnowledgeShareRefusal,
 } from '../../../../src/knowledge/desktop-contract';
 import './knowledge.css';
+
+// An entry's body is written as source: the design library's text box in its code face.
+const SOURCE_FIELD = controlClass({ code: true });
 
 const sourceLocationText = (location: string) => {
   const match = /^l\/(\d+)(?:-(\d+))?$/.exec(location);
@@ -1588,7 +1591,7 @@ export function KnowledgePage({ section }: { section: KnowledgeSection }) {
                     <label className={`${FIELD_PARTS.field} knowledge-field`}>
                       <span className={FIELD_PARTS.label}>{t('content')}</span>
                       <textarea
-                        className={FIELD}
+                        className={SOURCE_FIELD}
                         aria-label={t('content')}
                         disabled={busy}
                         rows={8}
