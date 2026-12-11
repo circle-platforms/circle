@@ -23,8 +23,8 @@
 }
 
 /* The overview's own layout: its context meter's width in the summary line, a subagent's
-   row that keeps its name whole and a share of its task, the context's file links and a
-   finished plan step read muted. */
+   row that keeps its name whole and a share of its task, and the context's file links,
+   the library's quiet links, with their icons. */
 .overview-meter {
   width: 44px;
 }
@@ -61,19 +61,9 @@
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--text-primary);
-  font: inherit;
-  cursor: pointer;
 }
 .overview-link:disabled {
   cursor: default;
-}
-.overview-link:not(:disabled):hover {
-  text-decoration: underline;
-  text-underline-offset: 3px;
 }
 .overview-action {
   flex: none;
@@ -85,7 +75,4 @@
   width: 100%;
   min-width: 0;
   border-left: 0;
-}
-.overview-plan .overview-name[data-step='completed'] {
-  color: var(--text-tertiary);
 }

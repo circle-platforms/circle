@@ -1,3 +1,4 @@
+import { linkClass } from 'circle-design/components/link';
 import { btnClass } from 'circle-design/components/button';
 import { menuClass } from 'circle-design/components/dropdown-menu';
 import {
@@ -123,6 +124,8 @@ function Card({
   );
 }
 
+// A file or memory named in the overview's facts opens from its name: the library's quiet link.
+const OVERVIEW_LINK = linkClass({ quiet: true });
 function Row({
   icon: Icon,
   onClick,
@@ -131,6 +134,7 @@ function Row({
   end,
   kind,
   current,
+  done,
 }: {
   icon?: LucideIcon;
   onClick?: () => void;
@@ -142,8 +146,10 @@ function Row({
   kind?: 'agent' | 'plan';
   /** The plan step under way, or the next one. */
   current?: boolean;
+  /** A finished plan step: the library's done row, its name in the quiet colour. */
+  done?: boolean;
 }) {
-  const className = `${OVERVIEW_PARTS.row} overview-row${kind ? ` overview-${kind}` : ''}`;
+  const className = `${OVERVIEW_PARTS.row}${done ? ' is-done' : ''} overview-row${kind ? ` overview-${kind}` : ''}`;
   const step = current ? ('step' as const) : undefined;
   const body = (
     <>
@@ -313,7 +319,7 @@ function SessionMemory({
           <li key={index}>
             <button
               type="button"
-              className="overview-link"
+              className={`${OVERVIEW_LINK} overview-link`}
               disabled={!onMemory}
               onClick={() => onMemory?.(item.scope)}
             >
@@ -567,7 +573,7 @@ export function Overview({
                   <button
                     type="button"
                     key={item.path ?? item.name}
-                    className="overview-link"
+                    className={`${OVERVIEW_LINK} overview-link`}
                     disabled={!item.path}
                     title={item.path}
                     onClick={() => item.path && sources?.openFile(item.path)}
@@ -617,6 +623,7 @@ export function Overview({
                         key={step.id}
                         kind="plan"
                         current={current}
+                        done={step.status === 'completed'}
                         title={step.text}
                         end={
                           index === 0 ? (
