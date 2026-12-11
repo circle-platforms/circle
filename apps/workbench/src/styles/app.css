@@ -742,16 +742,14 @@ button.project-chip > span:first-of-type {
 .tool-catalog {
   margin-top: 20px;
 }
+/* A tool's name is the design library's accordion title and what it does the library's
+   quiet text; here only their room in the row. */
 .tool-definition summary > span:not(.ch-accordion-meta) {
   flex: 1;
   min-width: 0;
-  color: var(--muted);
-  font-size: var(--ui-small);
-  font-weight: 400;
 }
 .tool-definition summary > code {
   min-width: 135px;
-  font-size: var(--ui-small);
 }
 /* The built-in commands sit under their search field. */
 .command-table {

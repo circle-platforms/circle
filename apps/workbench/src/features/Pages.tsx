@@ -1105,7 +1105,7 @@ export function McpPage() {
                 {t('reconnect')}
               </Button>
             </div>
-            <div className={`${accordionClass()} tool-catalog`}>
+            <div className={`${accordionClass({ sm: true })} tool-catalog`}>
               {server.tools.map((tool) => (
                 <details
                   key={tool.name}
@@ -1117,8 +1117,8 @@ export function McpPage() {
                       className={ACCORDION_PARTS.chev}
                       aria-hidden="true"
                     />
-                    <code>{tool.name}</code>
-                    <span>{tool.description}</span>
+                    <code className={ACCORDION_PARTS.title}>{tool.name}</code>
+                    <span className="ch-meta">{tool.description}</span>
                   </summary>
                   <div className={ACCORDION_PARTS.body}>
                     <DataBlock title={t('input schema')} value={tool.schema} />
@@ -1732,7 +1732,7 @@ export function ToolsPage() {
         onChange={setQuery}
         label={t('search tools')}
       />
-      <div className={`${accordionClass()} tool-catalog`}>
+      <div className={`${accordionClass({ sm: true })} tool-catalog`}>
         {(runtime.mode === 'live' ? (snapshot.tools ?? []) : BUILTIN_TOOL_INFO)
           .filter((tool) =>
             (tool.name + ' ' + tool.description).includes(query),
@@ -1759,8 +1759,8 @@ export function ToolsPage() {
                     className={ACCORDION_PARTS.chev}
                     aria-hidden="true"
                   />
-                  <code>{tool.name}</code>
-                  <span>{line}</span>
+                  <code className={ACCORDION_PARTS.title}>{tool.name}</code>
+                  <span className="ch-meta">{line}</span>
                   <span className={ACCORDION_PARTS.meta}>
                     <Badge>{TOOL_KIND[tool.kind]?.() ?? tool.kind}</Badge>
                   </span>
