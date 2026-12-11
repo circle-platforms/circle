@@ -1,3 +1,4 @@
+import { tagClass, tagsClass } from 'circle-design/components/tag';
 import { useState } from 'react';
 import {
   DEFAULT_CREDENTIAL_FILES,
@@ -149,9 +150,14 @@ export function ProtectedFilesSettings() {
             "Circle's own list. An extra pattern adds to it and can never take a name away from it.",
           )}
         </p>
-        <div className="pattern-chips">
+        <div className={`${tagsClass()} pattern-chips`}>
           {DEFAULT_CREDENTIAL_FILES.map((pattern) => (
-            <code key={pattern}>{pattern}</code>
+            <code
+              key={pattern}
+              className={tagClass({ mono: true, size: 'sm' })}
+            >
+              {pattern}
+            </code>
           ))}
         </div>
       </Fold>

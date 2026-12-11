@@ -61,24 +61,6 @@
   background: var(--input);
   border-color: var(--control-border);
 }
-.knowledge-chips {
-  display: flex;
-  gap: 4px;
-  flex-wrap: wrap;
-}
-.knowledge-chips button {
-  color: var(--secondary);
-  border: 1px solid var(--control-border);
-  border-radius: 20px;
-  padding: 5px 9px;
-  background: transparent;
-  font-size: 12px;
-}
-.knowledge-chips button[aria-pressed='true'] {
-  background: var(--active);
-  border-color: transparent;
-  color: var(--fg);
-}
 .knowledge-results {
   flex: 1;
   min-height: 0;

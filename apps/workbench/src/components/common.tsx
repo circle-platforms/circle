@@ -16,6 +16,7 @@ import {
 } from 'react';
 import { segClass } from 'circle-design/components/segmented';
 import { switchClass, switchCtlClass } from 'circle-design/components/switch';
+import { FILE_PARTS, fileClass } from 'circle-design/components/file-chip';
 import { ChevronDown, ChevronRight, FileText, Search, X } from 'lucide-react';
 import { Button, IconButton, ICON_BUTTON, EMPTY_STATE } from './ui';
 import { t } from '../i18n';
@@ -379,28 +380,47 @@ export function Status({ value }: { value: string }) {
     </span>
   );
 }
+/** A file as the Circle design library's file chip: its name, the extension always
+ * showing, opened from the name and removed from the cross. In a message box it has
+ * the library's size for attachments; under a message, the small one. */
 export function FileChip({
   name,
+  size,
   onClick,
   onRemove,
 }: {
   name: string;
+  size?: 'sm';
   onClick?: () => void;
   onRemove?: () => void;
 }) {
+  const dot = name.lastIndexOf('.');
+  const parts = (
+    <>
+      <span className={FILE_PARTS.base}>
+        {dot > 0 ? name.slice(0, dot) : name}
+      </span>
+      {dot > 0 && <span className={FILE_PARTS.ext}>{name.slice(dot)}</span>}
+    </>
+  );
   return (
-    <span className="file-chip">
-      <button type="button" onClick={onClick}>
-        <FileText size={12} />
-        {name}
-      </button>
+    <span className={`${fileClass({ size })} file-chip`}>
+      <FileText size={size ? 13 : 16} className="ch-i" aria-hidden="true" />
+      {onClick ? (
+        <button type="button" className={FILE_PARTS.name} onClick={onClick}>
+          {parts}
+        </button>
+      ) : (
+        <span className={FILE_PARTS.name}>{parts}</span>
+      )}
       {onRemove && (
         <button
           type="button"
+          className={FILE_PARTS.remove}
           aria-label={t('remove {name}', { name })}
           onClick={onRemove}
         >
-          <X size={11} />
+          <X size={size ? 12 : 13} className="ch-i" aria-hidden="true" />
         </button>
       )}
     </span>

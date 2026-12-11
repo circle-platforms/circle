@@ -1,3 +1,4 @@
+import { chipClass, chipRowClass } from 'circle-design/components/filter-chip';
 import { segClass } from 'circle-design/components/segmented';
 import { menuClass } from 'circle-design/components/dropdown-menu';
 import { tooltipClass } from 'circle-design/components/tooltip';
@@ -656,7 +657,7 @@ export function KnowledgePage({ section }: { section: KnowledgeSection }) {
               }
             />
             <div
-              className="knowledge-chips"
+              className={`${chipRowClass()} knowledge-chips`}
               role="group"
               aria-label={t('filter')}
             >
@@ -667,7 +668,9 @@ export function KnowledgePage({ section }: { section: KnowledgeSection }) {
                   : ['all', 'verified', 'unverified', 'conflicted']
               ).map((f) => (
                 <button
+                  type="button"
                   key={f}
+                  className={chipClass()}
                   aria-pressed={filter === f}
                   onClick={() => change({ filter: f, item: undefined })}
                 >

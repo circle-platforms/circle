@@ -1194,38 +1194,8 @@ button.project-chip > span:first-of-type {
   padding: 0 12px 6px;
 }
 .file-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  border: 1px solid var(--control-border);
-  border-radius: 5px;
-  background: var(--subtle);
-  font-size: var(--ui-tiny);
-  padding: 4px 6px;
-  color: var(--secondary);
-}
-.file-chip button {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  padding: 0;
-  font-size: inherit;
-}
-.file-chip > button:first-child {
-  max-width: 220px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.label {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-size: var(--ui-tiny);
-  padding: 3px 6px;
-  border-radius: 4px;
-  background: var(--hover);
-  color: var(--secondary);
+  /* A long name stops here, its extension still showing. */
+  max-width: 240px;
 }
 .inspector {
   display: flex;
@@ -4890,18 +4860,7 @@ button.project-chip > span:first-of-type {
   overflow-wrap: anywhere;
 }
 .pattern-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 7px;
   margin-top: 10px;
-}
-.pattern-chips code {
-  padding: 3px 7px;
-  border: 1px solid var(--border);
-  border-radius: 5px;
-  background: var(--subtle);
-  color: var(--secondary);
-  font-size: var(--ui-tiny);
 }
 
 /* keyboard */

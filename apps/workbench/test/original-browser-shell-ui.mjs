@@ -537,8 +537,8 @@ try {
   // What the message box shows
   const chips = () =>
     page
-      .locator('.composer .attachment-strip .file-chip > button:first-child')
-      .allInnerTexts();
+      .locator('.composer .attachment-strip .file-chip .ch-file-name')
+      .allTextContents();
   const address = page.getByRole('textbox', {
     name: 'browser address',
     exact: true,

@@ -577,7 +577,7 @@ fs.writeFileSync('human-pid', String(process.pid));
           'actual child output is the quote',
         );
         const quote = await page
-          .locator('.attachment-strip .file-chip > button')
+          .locator('.attachment-strip .file-chip .ch-file-name')
           .first()
           .textContent();
         await page

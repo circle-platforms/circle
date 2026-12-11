@@ -1,3 +1,4 @@
+import { tagClass } from 'circle-design/components/tag';
 import {
   describeModelConnectionFailure,
   formatRuntimeNotice,
@@ -155,6 +156,7 @@ export const MessageView = memo(function MessageView({
                 <FileChip
                   key={file.id}
                   name={file.name}
+                  size="sm"
                   onClick={() =>
                     sources ? sources.openAttachment(file) : onAttachment?.()
                   }
@@ -165,7 +167,9 @@ export const MessageView = memo(function MessageView({
         </div>
       )}
       <div className="message-meta">
-        {message.label && <span className="label">{message.label}</span>}
+        {message.label && (
+          <span className={tagClass({ size: 'sm' })}>{message.label}</span>
+        )}
         {shownTime(message.at) ? (
           <time
             dateTime={fullTime(message.at) && message.at}
