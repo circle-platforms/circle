@@ -1468,9 +1468,10 @@ button.sidebar-brand {
   flex: 0 0 auto;
 }
 /* The folder on the welcome page, the library's where chip: its trust, its name, then
-   the path, cut at the start. */
+   the path, cut at the start; never wider than the welcome, so a long path is cut rather
+   than pushed off a narrow window. */
 .workspace-trust {
-  max-width: 560px;
+  max-width: min(560px, 100%);
 }
 .workspace-trust-path {
   min-width: 0;
