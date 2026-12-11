@@ -785,7 +785,9 @@ export function CopyableText({
 
 /** Text in the design library's code block body: one span a line, a newline between
  * them so a copy keeps the lines. */
-function CodeLines({
+/** Text as it was written, in the design library's code body: a line a span, a newline between them, so it reads and
+ *  copies exactly as it came. */
+export function CodeLines({
   text,
   className,
   tabIndex,

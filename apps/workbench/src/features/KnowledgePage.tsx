@@ -43,10 +43,9 @@ import {
   CONFLICT_PARTS,
   conflictClass,
 } from 'circle-design/components/sync-conflict';
-import { CODE_PARTS, codeClass } from 'circle-design/components/code-block';
+import { codeClass } from 'circle-design/components/code-block';
 import { Tooltip, DropdownMenu } from 'radix-ui';
 import {
-  Fragment,
   useCallback,
   useEffect,
   useRef,
@@ -74,6 +73,7 @@ import {
   Notice,
   CHOICE,
   FIELD,
+  CodeLines,
 } from '../components/common';
 import { Markdown } from '../components/Markdown';
 import { t, tn } from '../i18n';
@@ -324,26 +324,11 @@ export function KnowledgeShareRefusalNotice({
     </section>
   );
 }
-/** An original as it was written, in the library's plain code block: a line a span, a newline between them, so the
- *  text reads and copies exactly as it came. */
+/** An original as it was written, in the library's plain code block, reading and copying exactly as it came. */
 function OriginalText({ text }: { text: string }) {
-  const lines = text.split('\n');
-  // A last newline stays in the text without a line of its own.
-  const trailing = lines.length > 1 && lines[lines.length - 1] === '';
-  if (trailing) lines.pop();
   return (
     <figure className={codeClass({ plain: true, wrap: true })}>
-      <pre className={`${CODE_PARTS.body} knowledge-original`}>
-        <code>
-          {lines.map((line, index) => (
-            <Fragment key={index}>
-              {index ? '\n' : null}
-              <span className={CODE_PARTS.line}>{line}</span>
-            </Fragment>
-          ))}
-          {trailing ? '\n' : null}
-        </code>
-      </pre>
+      <CodeLines text={text} className="knowledge-original" />
     </figure>
   );
 }

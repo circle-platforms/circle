@@ -32,6 +32,7 @@ export {
   DataBlock,
   CopyButton,
   CopyableText,
+  CodeLines,
   DeviceCode,
   RowActions,
   PathLink,
