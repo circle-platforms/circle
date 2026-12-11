@@ -278,25 +278,6 @@ pre:not(.ch-code-body) {
   align-items: center;
   gap: 8px;
 }
-.resize-handle {
-  /* Drawn as the same 1px rule as the overview's edge; the grip is wider than the line. */
-  position: relative;
-  z-index: 1;
-  width: 1px;
-  flex-shrink: 0;
-  background: var(--border);
-  cursor: col-resize;
-  transition: background 0.1s;
-}
-.resize-handle::before {
-  content: '';
-  position: absolute;
-  inset: 0 -3px;
-}
-.resize-handle:hover,
-.resize-handle[data-separator='active'] {
-  background: var(--active);
-}
 .conversation {
   display: flex;
   flex-direction: column;
@@ -1655,14 +1636,11 @@ button.sidebar-brand {
 .drawer-document-content[hidden] {
   display: none;
 }
-/* With no file open the tree is the whole drawer. */
+/* With no file open the tree is the whole drawer, on the drawer's ground. */
 .drawer-document.list-only .drawer-context-index.resizable-context-index {
   position: static;
   flex: 1 1 auto !important;
   width: auto !important;
-  border-left: 0;
-  box-shadow: none;
-  background: transparent;
 }
 .drawer-document.list-only .context-index-resizer {
   display: none;

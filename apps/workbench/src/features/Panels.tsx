@@ -365,6 +365,7 @@ function DrawerFiles({
           ownerKey={ownerKey}
           resourceKey="files"
           open={!filePath || beside}
+          side={!!filePath}
         >
           {index}
         </ResizableContextIndex>

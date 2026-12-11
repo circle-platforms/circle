@@ -1,11 +1,11 @@
+/* Beside what it indexes, the index is the design library's side pane (ch-split-side) and
+   its separator the library's handle on its edge; here only their room. */
 .resizable-context-index {
   position: relative;
   flex-grow: 0;
   flex-shrink: 0;
   min-width: 0;
   min-height: 0;
-  border-left: 1px solid var(--border);
-  background: var(--surface);
 }
 .resizable-context-index[hidden] {
   display: none;
@@ -16,21 +16,8 @@
   overflow: auto;
 }
 .resizable-context-index > .context-index-resizer {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: -4px;
-  width: 8px;
   z-index: 3;
-  cursor: col-resize;
-  touch-action: none;
   user-select: none;
-}
-.context-index-resizer:hover,
-.context-index-resizer:focus-visible {
-  background: var(--active);
-  outline: 2px solid var(--focus-ring);
-  outline-offset: -2px;
 }
 .resizable-context-index[data-index-overlay] {
   position: absolute;
@@ -38,5 +25,4 @@
   right: 0;
   bottom: 0;
   z-index: 4;
-  box-shadow: -6px 0 18px color-mix(in srgb, var(--fg) 8%, transparent);
 }

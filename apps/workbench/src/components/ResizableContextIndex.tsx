@@ -5,6 +5,10 @@ import {
   useState,
   type ReactNode,
 } from 'react';
+import {
+  SPLIT_PARTS,
+  splitHandleClass,
+} from 'circle-design/components/split-pane';
 import { t } from '../i18n';
 import './resizable-context-index.css';
 
@@ -58,11 +62,16 @@ function rememberWidth(key: string, width: number) {
 const clamp = (width: number, min: number, max: number) =>
   Math.min(max, Math.max(min, width));
 
-/** Right-side resource index. Its separator never resizes the containing work drawer. */
+/**
+ * Right-side resource index. Its separator never resizes the containing work drawer. Beside
+ * what it indexes (side), it is the design library's side pane, its separator the library's
+ * handle on its edge; laid over that where there is no room, the pane lifts off it.
+ */
 export function ResizableContextIndex({
   ownerKey,
   resourceKey,
   open,
+  side = true,
   children,
   className = '',
   defaultWidth = 240,
@@ -73,6 +82,8 @@ export function ResizableContextIndex({
   ownerKey: string;
   resourceKey: string;
   open: boolean;
+  /** Beside what it indexes, rather than the whole of its room. */
+  side?: boolean;
   children: ReactNode;
   className?: string;
   defaultWidth?: number;
@@ -154,7 +165,7 @@ export function ResizableContextIndex({
     <aside
       ref={box}
       hidden={!open}
-      className={`resizable-context-index ${className}`}
+      className={`${side ? `${SPLIT_PARTS.side}${narrow ? ' is-over' : ''} ` : ''}resizable-context-index ${className}`}
       data-context-index-resource={resourceKey}
       data-context-index-owner={ownerKey}
       data-index-overlay={narrow ? '' : undefined}
@@ -168,7 +179,7 @@ export function ResizableContextIndex({
         aria-valuemax={Math.round(max)}
         aria-valuenow={Math.round(width)}
         tabIndex={open ? 0 : -1}
-        className="context-index-resizer"
+        className={`${splitHandleClass({ edge: true })} context-index-resizer`}
         onKeyDown={(event) => {
           if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key))
             return;
@@ -193,6 +204,8 @@ export function ResizableContextIndex({
             previousCursor = document.body.style.cursor;
           document.body.style.userSelect = 'none';
           document.body.style.cursor = 'col-resize';
+          // The library's handle shows its line and grip while it is dragged.
+          handle.classList.add('is-dragging');
           drag.current = {
             pointer: event.pointerId,
             x: event.clientX,
@@ -202,6 +215,7 @@ export function ResizableContextIndex({
             restore: () => {
               document.body.style.userSelect = previousSelect;
               document.body.style.cursor = previousCursor;
+              handle.classList.remove('is-dragging');
             },
           };
           handle.setPointerCapture(event.pointerId);
