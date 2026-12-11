@@ -552,24 +552,6 @@ pre:not(.ch-code-body) {
   color: var(--accent);
   text-decoration: underline;
 }
-.thinking {
-  margin-bottom: 14px;
-  color: var(--secondary);
-  font-size: var(--ui-small);
-}
-.thinking summary {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  cursor: pointer;
-  color: var(--muted);
-  padding-bottom: 7px;
-}
-.thinking p {
-  line-height: 1.8;
-  border-left: 1px solid var(--border);
-  padding: 0 14px;
-}
 .tool-call {
   border: 1px solid var(--border);
   border-radius: 7px;
@@ -2963,31 +2945,6 @@ textarea.short {
 .thinking {
   margin-bottom: 10px;
 }
-.thinking summary {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  min-width: 0;
-  padding-bottom: 0;
-  list-style: none;
-}
-.thinking summary::-webkit-details-marker {
-  display: none;
-}
-.thinking-preview {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  opacity: 0.75;
-}
-.thinking[open] .thinking-preview {
-  display: none;
-}
-.thinking p {
-  margin-top: 8px;
-}
 /* A line of the conversation that is not a message: tool calls, a compaction, a failure */
 .tool-group,
 .line-row {
@@ -3814,16 +3771,6 @@ button.sidebar-brand {
 .sidebar-brand strong {
   font-size: calc(var(--ui-size) + 3px);
   letter-spacing: -0.5px;
-}
-.thinking[data-heading-only] > summary {
-  cursor: default;
-}
-.thinking[data-heading-only] .thinking-chevron {
-  visibility: hidden;
-}
-.thinking-body {
-  color: var(--secondary);
-  font-size: var(--ui-small);
 }
 /* A row's actions are icons at the right end of its head. */
 .row-actions {

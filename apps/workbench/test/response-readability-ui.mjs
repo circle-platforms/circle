@@ -153,7 +153,7 @@ try {
         assert.equal(await summary.locator('.thinking-chevron').count(), 1);
         const before = await summary
           .locator('.thinking-chevron')
-          .evaluate((el) => getComputedStyle(el).transform);
+          .evaluate((el) => getComputedStyle(el).rotate);
         await summary.focus();
         await page.keyboard.press('Enter');
         assert.equal(
@@ -166,7 +166,7 @@ try {
         );
         const after = await summary
           .locator('.thinking-chevron')
-          .evaluate((el) => getComputedStyle(el).transform);
+          .evaluate((el) => getComputedStyle(el).rotate);
         assert.notEqual(after, before);
         await page.keyboard.press('Enter');
         assert.equal(

@@ -9,9 +9,3 @@
   overflow-wrap: normal;
   word-break: normal;
 }
-.thinking-chevron {
-  flex: 0 0 auto;
-}
-.thinking[open] .thinking-chevron {
-  transform: rotate(90deg);
-}

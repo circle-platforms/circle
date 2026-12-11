@@ -1,3 +1,4 @@
+import { THINK_PARTS, thinkClass } from 'circle-design/components/thinking';
 import { tagClass } from 'circle-design/components/tag';
 import {
   describeModelConnectionFailure,
@@ -79,7 +80,7 @@ export const MessageView = memo(function MessageView({
     >
       {message.thinking && showThinking && (
         <details
-          className="thinking"
+          className={`${thinkClass()} thinking`}
           open={opens && thinkingOpen}
           data-heading-only={opens ? undefined : true}
         >
@@ -92,21 +93,23 @@ export const MessageView = memo(function MessageView({
           >
             <ChevronRight
               size={12}
-              className="thinking-chevron"
+              className={`${THINK_PARTS.chev} thinking-chevron`}
               aria-hidden="true"
             />
-            <Brain size={13} />
-            <span>
+            <Brain size={13} className={THINK_PARTS.icon} aria-hidden="true" />
+            <span className={THINK_PARTS.label}>
               {message.thinkingSeconds === undefined
                 ? t('thinking')
                 : t('thinking {time}', {
                     time: formatBusyElapsed(message.thinkingSeconds),
                   })}
             </span>
-            <span className="thinking-preview">{preview}</span>
+            <span className={`${THINK_PARTS.line} thinking-preview`}>
+              {preview}
+            </span>
           </summary>
           {opens && (
-            <div className="thinking-body">
+            <div className={`${THINK_PARTS.body} thinking-body`}>
               <Markdown text={cleanThinking(message.thinking)} />
             </div>
           )}

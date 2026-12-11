@@ -13,6 +13,7 @@ import {
   type ReactNode,
 } from 'react';
 import { useSessionDisclosure } from '../model/presentation';
+import { THINK_PARTS, thinkClass } from 'circle-design/components/thinking';
 import { Brain, ChevronDown, ChevronRight, LoaderCircle } from 'lucide-react';
 import type { Message, Session } from '../model/types';
 import { toolSummary } from '../model/tool-summary';
@@ -281,7 +282,7 @@ function GroupThinking({ row }: { row: Message }) {
   return (
     <details
       data-message-id={row.id}
-      className="thinking group-thinking"
+      className={`${thinkClass()} thinking group-thinking`}
       open={opens && open}
       data-heading-only={opens ? undefined : true}
     >
@@ -291,14 +292,19 @@ function GroupThinking({ row }: { row: Message }) {
           if (opens) setOpen(!open);
         }}
       >
-        <Brain size={13} />
-        <span>{t('thinking')}</span>
-        <span className="thinking-preview">
+        <ChevronRight
+          size={12}
+          className={`${THINK_PARTS.chev} thinking-chevron`}
+          aria-hidden="true"
+        />
+        <Brain size={13} className={THINK_PARTS.icon} aria-hidden="true" />
+        <span className={THINK_PARTS.label}>{t('thinking')}</span>
+        <span className={`${THINK_PARTS.line} thinking-preview`}>
           {thinkingHeadline(row.thinking)}
         </span>
       </summary>
       {opens && (
-        <div className="thinking-body">
+        <div className={`${THINK_PARTS.body} thinking-body`}>
           <Markdown text={cleanThinking(row.thinking)} />
         </div>
       )}
