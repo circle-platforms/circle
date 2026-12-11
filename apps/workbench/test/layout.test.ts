@@ -36,9 +36,11 @@ test('the rename field keeps the menu slot beside the row highlight', () => {
 });
 
 test('an empty variable or secret row does not highlight on hover', () => {
-  const hover = css.indexOf('.variable-table tbody tr:hover');
-  const empty = css.indexOf('.variable-table tbody tr.variable-empty-row');
-  assert.ok(hover > 0 && empty > hover);
+  // The design library's table lights a row's cells on hover; the empty row's cells stay as they are.
+  const empty = css.indexOf(
+    '.variable-table tbody tr.variable-empty-row:hover td',
+  );
+  assert.ok(empty > 0);
   const block = css.slice(empty).match(/\{[^}]*\}/)?.[0] ?? '';
   assert.match(block, /background:\s*transparent/);
   assert.match(block, /cursor:\s*default/);

@@ -1,3 +1,8 @@
+import {
+  TABLE_PARTS,
+  tableClass,
+  tableWrapClass,
+} from 'circle-design/components/data-table';
 import { useRuntime } from '../app/context';
 import { Notice } from '../components/common';
 import { t, tn } from '../i18n';
@@ -68,30 +73,38 @@ export function NetworkStatus() {
           </div>
         )}
       </dl>
-      <table className="source-table">
-        <thead>
-          <tr>
-            <th>{t('source')}</th>
-            <th>{t('certificates')}</th>
-          </tr>
-        </thead>
-        <tbody>
-          {network.sources.map((source, index) => (
-            <tr key={`${source.name}-${index}`}>
-              <th scope="row">
-                <code>{source.name}</code>
-                <small>
-                  {SOURCE_TEXT[source.name]?.() ?? t('named by a setting')}
-                  {source.path ? ` · ${source.path}` : ''}
-                </small>
-              </th>
-              <td>
-                {tn(source.certificates, '{n} certificate', '{n} certificates')}
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+      <div className={`${tableWrapClass()} source-table`}>
+        <div className={TABLE_PARTS.scroll}>
+          <table className={tableClass()}>
+            <thead>
+              <tr>
+                <th>{t('source')}</th>
+                <th className={TABLE_PARTS.num}>{t('certificates')}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {network.sources.map((source, index) => (
+                <tr key={`${source.name}-${index}`}>
+                  <th scope="row">
+                    <code className={TABLE_PARTS.code}>{source.name}</code>
+                    <small className={TABLE_PARTS.sub}>
+                      {SOURCE_TEXT[source.name]?.() ?? t('named by a setting')}
+                      {source.path ? ` · ${source.path}` : ''}
+                    </small>
+                  </th>
+                  <td className={TABLE_PARTS.num}>
+                    {tn(
+                      source.certificates,
+                      '{n} certificate',
+                      '{n} certificates',
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
       {network.problems.map((problem, index) => (
         <Notice key={index} tone="fail">
           {problem}

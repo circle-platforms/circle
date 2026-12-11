@@ -1,3 +1,8 @@
+import {
+  TABLE_PARTS,
+  tableClass,
+  tableWrapClass,
+} from 'circle-design/components/data-table';
 import { FIELD_PARTS } from 'circle-design/components/text-field';
 import { segClass } from 'circle-design/components/segmented';
 import { kbdClass } from 'circle-design/components/kbd';
@@ -1477,18 +1482,22 @@ export function DialogHost({
         </>
       )}
       {dialog === 'hotkeys' && (
-        <table className="shortcut-table">
-          <tbody>
-            {desktopShortcuts().map(([keys, what]) => (
-              <tr key={keys}>
-                <td>
-                  <kbd className={kbdClass()}>{keys}</kbd>
-                </td>
-                <td>{what}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <div className={`${tableWrapClass()} shortcut-table`}>
+          <div className={TABLE_PARTS.scroll}>
+            <table className={tableClass()}>
+              <tbody>
+                {desktopShortcuts().map(([keys, what]) => (
+                  <tr key={keys}>
+                    <td>
+                      <kbd className={kbdClass()}>{keys}</kbd>
+                    </td>
+                    <td>{what}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
       )}
       {dialog === 'exit' && (
         <>

@@ -657,17 +657,6 @@ pre:not(.ch-code-body) {
   color: var(--accent);
   text-decoration: underline;
 }
-.markdown table {
-  border-collapse: collapse;
-  width: 100%;
-  font-size: var(--ui-small);
-}
-.markdown th,
-.markdown td {
-  border: 1px solid var(--border);
-  padding: 7px;
-  text-align: left;
-}
 .thinking {
   margin-bottom: 14px;
   color: var(--secondary);
@@ -4166,16 +4155,6 @@ textarea.short {
   overflow: hidden;
 }
 
-.shortcut-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: var(--ui-small);
-}
-.shortcut-table td {
-  padding: 6px 4px;
-  border-bottom: 1px solid var(--border);
-  color: var(--secondary);
-}
 .shortcut-table td:first-child {
   width: 34%;
   white-space: nowrap;
@@ -4368,60 +4347,35 @@ textarea.short {
   margin-top: 8px;
 }
 .variable-table-frame {
+  --table-max: 220px;
+}
+.variable-table-frame .ch-table-scroll {
   min-height: 92px;
-  max-height: 220px;
-  overflow: auto;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--bg);
 }
-.variable-table table {
-  width: 100%;
-  border-collapse: collapse;
+.variable-table .ch-table {
   table-layout: fixed;
-  font-size: var(--ui-small);
-}
-.variable-table th {
-  position: sticky;
-  top: 0;
-  padding: 6px 10px;
-  border-bottom: 1px solid var(--border);
-  background: var(--surface);
-  color: var(--secondary);
-  font-weight: 500;
-  text-align: left;
 }
 .variable-table th:first-child,
 .variable-table td:first-child {
   width: 34%;
 }
+/* Names and values are written as they are typed, in one line each. */
 .variable-table td {
-  padding: 6px 10px;
   overflow: hidden;
-  color: var(--fg);
   font-family: var(--mono);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .variable-table td.variable-empty {
   font-family: inherit;
-  color: var(--muted);
   text-align: center;
   padding: 22px 10px;
 }
-.variable-table tbody tr {
-  cursor: default;
-}
-.variable-table tbody tr:hover {
-  background: var(--hover);
-}
-.variable-table tbody tr.variable-empty-row,
-.variable-table tbody tr.variable-empty-row:hover {
+/* The empty row is a message, not a row to choose. */
+.variable-table tbody tr.variable-empty-row td,
+.variable-table tbody tr.variable-empty-row:hover td {
   background: transparent;
   cursor: default;
-}
-.variable-table tbody tr[aria-selected='true'] {
-  background: color-mix(in srgb, var(--accent) 24%, transparent);
 }
 .variable-table tbody tr:focus-visible {
   outline: 2px solid var(--focus-ring);
@@ -4799,39 +4753,8 @@ textarea.short {
 .network-status > p {
   max-width: 850px;
 }
-.source-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: var(--ui-small);
-}
-.source-table thead th {
-  color: var(--muted);
-  font-size: var(--ui-tiny);
-  font-weight: 500;
-}
-.source-table th,
-.source-table td {
-  text-align: left;
-  vertical-align: top;
-  padding: 8px 0;
-  border-bottom: 1px solid var(--border);
-}
-.source-table tbody th {
-  font-weight: 400;
-}
-.source-table th code {
-  font-size: var(--ui-small);
-}
-.source-table th small {
-  display: block;
-  margin-top: 3px;
-  color: var(--muted);
+.source-table .ch-table-sub {
   overflow-wrap: anywhere;
-}
-.source-table td {
-  text-align: right;
-  white-space: nowrap;
-  color: var(--secondary);
 }
 
 @media (max-width: 760px) {

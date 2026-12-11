@@ -1,3 +1,8 @@
+import {
+  TABLE_PARTS,
+  tableClass,
+  tableWrapClass,
+} from 'circle-design/components/data-table';
 import { FIELD_PARTS } from 'circle-design/components/text-field';
 import { chipClass, chipRowClass } from 'circle-design/components/filter-chip';
 import { segClass } from 'circle-design/components/segmented';
@@ -753,78 +758,85 @@ export function KnowledgePage({ section }: { section: KnowledgeSection }) {
               </Button>
             </EmptyState>
           ) : section === 'workflows' ? (
-            <div className="knowledge-table-wrap">
-              <table className="knowledge-table">
-                <thead>
-                  <tr>
-                    {(['title', 'kind', 'status'] as const).map((column) => (
-                      <th
-                        key={column}
-                        aria-sort={
-                          sort === column
-                            ? direction === 'asc'
-                              ? 'ascending'
-                              : 'descending'
-                            : 'none'
-                        }
-                      >
-                        <button
-                          onClick={() =>
-                            change({
-                              sort: column,
-                              direction:
-                                sort === column && direction === 'asc'
-                                  ? 'desc'
-                                  : 'asc',
-                            })
+            <div className={`${tableWrapClass()} knowledge-table-wrap`}>
+              <div className={TABLE_PARTS.scroll}>
+                <table className={`${tableClass()} knowledge-table`}>
+                  <thead>
+                    <tr>
+                      {(['title', 'kind', 'status'] as const).map((column) => (
+                        <th
+                          key={column}
+                          aria-sort={
+                            sort === column
+                              ? direction === 'asc'
+                                ? 'ascending'
+                                : 'descending'
+                              : undefined
                           }
                         >
-                          {column === 'title'
-                            ? t('name')
-                            : column === 'kind'
-                              ? t('type')
-                              : t('status')}
-                          {sort === column
-                            ? direction === 'asc'
-                              ? ' ↑'
-                              : ' ↓'
-                            : ''}
-                        </button>
-                      </th>
-                    ))}
-                    <th>{t('location')}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {list.rows.map((row) => (
-                    <tr
-                      key={row.id}
-                      tabIndex={0}
-                      data-item={row.id}
-                      aria-selected={selected === row.id}
-                      onClick={() => choose(row)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') {
-                          e.preventDefault();
-                          choose(row);
-                        }
-                      }}
-                    >
-                      <td>{row.title}</td>
-                      <td>{rowKind(row)}</td>
-                      <td>
-                        <span
-                          className={'knowledge-state ' + rowStateClass(row)}
-                        >
-                          <i />
-                          {rowStatus(row)}
-                        </span>
-                      </td>
-                      <td>{knowledgeLocation(row.path, scope)}</td>
+                          <button
+                            type="button"
+                            className={TABLE_PARTS.sort}
+                            onClick={() =>
+                              change({
+                                sort: column,
+                                direction:
+                                  sort === column && direction === 'asc'
+                                    ? 'desc'
+                                    : 'asc',
+                              })
+                            }
+                          >
+                            {column === 'title'
+                              ? t('name')
+                              : column === 'kind'
+                                ? t('type')
+                                : t('status')}
+                            {sort === column
+                              ? direction === 'asc'
+                                ? ' ↑'
+                                : ' ↓'
+                              : ''}
+                          </button>
+                        </th>
+                      ))}
+                      <th>{t('location')}</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody>
+                    {list.rows.map((row) => (
+                      <tr
+                        key={row.id}
+                        className={
+                          selected === row.id ? TABLE_PARTS.selected : undefined
+                        }
+                        tabIndex={0}
+                        data-item={row.id}
+                        aria-selected={selected === row.id}
+                        onClick={() => choose(row)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            choose(row);
+                          }
+                        }}
+                      >
+                        <td>{row.title}</td>
+                        <td>{rowKind(row)}</td>
+                        <td>
+                          <span
+                            className={'knowledge-state ' + rowStateClass(row)}
+                          >
+                            <i />
+                            {rowStatus(row)}
+                          </span>
+                        </td>
+                        <td>{knowledgeLocation(row.path, scope)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             </div>
           ) : (
             list.rows.map((row, index) => (
@@ -994,19 +1006,23 @@ export function KnowledgePage({ section }: { section: KnowledgeSection }) {
               {detail.files && (
                 <section>
                   <h3>{t('files')}</h3>
-                  <div className="knowledge-table-wrap">
-                    <table className="knowledge-table">
-                      <tbody>
-                        {detail.files.map((f) => (
-                          <tr key={f.name}>
-                            <td>{f.name}</td>
-                            <td className="num">
-                              {t('{n} bytes', { n: f.bytes.toLocaleString() })}
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
+                  <div className={`${tableWrapClass()} knowledge-table-wrap`}>
+                    <div className={TABLE_PARTS.scroll}>
+                      <table className={`${tableClass()} knowledge-table`}>
+                        <tbody>
+                          {detail.files.map((f) => (
+                            <tr key={f.name}>
+                              <td>{f.name}</td>
+                              <td className={TABLE_PARTS.num}>
+                                {t('{n} bytes', {
+                                  n: f.bytes.toLocaleString(),
+                                })}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
                   </div>
                 </section>
               )}

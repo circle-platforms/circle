@@ -1,3 +1,8 @@
+import {
+  TABLE_PARTS,
+  tableClass,
+  tableWrapClass,
+} from 'circle-design/components/data-table';
 import { SECTION_PARTS } from 'circle-design/components/section';
 import { FIELD_PARTS } from 'circle-design/components/text-field';
 import { useState } from 'react';
@@ -264,39 +269,49 @@ function VariableTable({
   const current = rows.some(([name]) => name === selected) ? selected : null;
   return (
     <div className="variable-table">
-      <div className="variable-table-frame">
-        <table aria-label={label}>
-          <thead>
-            <tr>
-              <th>{nameHeading ?? t('variable')}</th>
-              <th>{t('value')}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.length === 0 && (
-              <tr className="variable-empty-row">
-                <td className="variable-empty" colSpan={2}>
-                  {empty}
-                </td>
+      <div
+        className={`${tableWrapClass({ fixed: true })} variable-table-frame`}
+      >
+        <div className={TABLE_PARTS.scroll}>
+          <table className={tableClass()} aria-label={label}>
+            <thead>
+              <tr>
+                <th>{nameHeading ?? t('variable')}</th>
+                <th>{t('value')}</th>
               </tr>
-            )}
-            {rows.map(([name, value]) => (
-              <tr
-                key={name}
-                tabIndex={0}
-                aria-selected={name === current}
-                onClick={() => onSelect(name)}
-                onDoubleClick={() => onEdit(name)}
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter') onEdit(name);
-                }}
-              >
-                <td>{name}</td>
-                <td>{value}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {rows.length === 0 && (
+                <tr className="variable-empty-row">
+                  <td
+                    className={`${TABLE_PARTS.muted} variable-empty`}
+                    colSpan={2}
+                  >
+                    {empty}
+                  </td>
+                </tr>
+              )}
+              {rows.map(([name, value]) => (
+                <tr
+                  key={name}
+                  className={
+                    name === current ? TABLE_PARTS.selected : undefined
+                  }
+                  tabIndex={0}
+                  aria-selected={name === current}
+                  onClick={() => onSelect(name)}
+                  onDoubleClick={() => onEdit(name)}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter') onEdit(name);
+                  }}
+                >
+                  <td>{name}</td>
+                  <td>{value}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       </div>
       <div className="variable-table-actions">
         <Button type="button" onClick={onNew}>

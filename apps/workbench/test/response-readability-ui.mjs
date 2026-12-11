@@ -89,14 +89,21 @@ try {
           name: '结果',
           exact: true,
         });
-        const heading = await resultHeading.evaluate((el) => ({
-          whiteSpace: getComputedStyle(el).whiteSpace,
-          height: el.getBoundingClientRect().height,
-          lineHeight: parseFloat(getComputedStyle(el).lineHeight),
-        }));
+        // One line of words inside the cell's own padding.
+        const heading = await resultHeading.evaluate((el) => {
+          const style = getComputedStyle(el);
+          return {
+            whiteSpace: style.whiteSpace,
+            height:
+              el.getBoundingClientRect().height -
+              parseFloat(style.paddingTop) -
+              parseFloat(style.paddingBottom),
+            lineHeight: parseFloat(style.lineHeight),
+          };
+        });
         assert.equal(heading.whiteSpace, 'nowrap');
         assert.ok(
-          heading.height <= heading.lineHeight + 16,
+          heading.height <= heading.lineHeight + 2,
           'short result header stays on one line',
         );
         assert.equal(

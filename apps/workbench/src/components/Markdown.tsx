@@ -1,3 +1,8 @@
+import {
+  TABLE_PARTS,
+  tableClass,
+  tableWrapClass,
+} from 'circle-design/components/data-table';
 import { Fragment, memo } from 'react';
 import { Code } from 'lucide-react';
 import { splitAutolink } from '../../../../src/autolink.ts';
@@ -163,13 +168,15 @@ export const Markdown = memo(function Markdown({ text }: { text: string }) {
         }
         components={{
           table: ({ children }) => (
-            <div
-              className="markdown-table-scroll"
-              role="region"
-              aria-label={t('response table')}
-              tabIndex={0}
-            >
-              <table>{children}</table>
+            <div className={tableWrapClass()}>
+              <div
+                className={`${TABLE_PARTS.scroll} markdown-table-scroll`}
+                role="region"
+                aria-label={t('response table')}
+                tabIndex={0}
+              >
+                <table className={tableClass()}>{children}</table>
+              </div>
             </div>
           ),
           a: ({ children, href }) => (
