@@ -1,3 +1,4 @@
+import { CHECK_MARKS, CHECK_PARTS } from 'circle-design/components/checkbox';
 import { MENU_PARTS, menuClass } from 'circle-design/components/dropdown-menu';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { Check, ChevronRight, GitBranch, Search } from 'lucide-react';
@@ -66,16 +67,22 @@ export function WorktreeCheckbox({
       className="footbar-button home-worktree"
       title={checkout?.path ?? chosen ?? base}
     >
-      <input
-        type="checkbox"
-        aria-label={t('worktree')}
-        aria-describedby={chosen ? chosenId : undefined}
-        checked={!!worktree}
-        disabled={disabled || (!worktree && !base)}
-        onChange={(event) =>
-          onChoose(event.target.checked && base ? { base } : undefined)
-        }
-      />
+      <span className={CHECK_PARTS.box}>
+        <input
+          type="checkbox"
+          aria-label={t('worktree')}
+          aria-describedby={chosen ? chosenId : undefined}
+          checked={!!worktree}
+          disabled={disabled || (!worktree && !base)}
+          onChange={(event) =>
+            onChoose(event.target.checked && base ? { base } : undefined)
+          }
+        />
+        <svg viewBox={CHECK_MARKS.viewBox} aria-hidden="true">
+          <path className={CHECK_PARTS.tick} d={CHECK_MARKS.tick} />
+          <path className={CHECK_PARTS.dash} d={CHECK_MARKS.dash} />
+        </svg>
+      </span>
       <span>{t('worktree')}</span>
       {chosen && <small id={chosenId}>{chosen}</small>}
     </label>

@@ -9,21 +9,17 @@
 }
 .home-worktree:has(:disabled) {
   cursor: default;
-  color: var(--muted);
+  color: var(--text-tertiary);
 }
-.home-worktree input {
-  accent-color: var(--accent);
-  width: 13px;
-  height: 13px;
-  margin: 0;
-  cursor: inherit;
+.home-worktree .ch-check-box {
+  margin-top: 0;
 }
 .home-worktree small,
 .project-location-trigger small {
   min-width: 0;
   max-width: 110px;
   overflow: hidden;
-  color: var(--muted);
+  color: var(--text-tertiary);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
