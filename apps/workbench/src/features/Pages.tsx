@@ -11,7 +11,7 @@ import {
 import { TOOLBAR_PARTS, toolbarClass } from 'circle-design/components/toolbar';
 import { dotClass } from 'circle-design/components/badge';
 import { SECTION_PARTS, SETTING_PARTS } from 'circle-design/components/section';
-import { FIELD_PARTS } from 'circle-design/components/text-field';
+import { FIELD_PARTS, controlClass } from 'circle-design/components/text-field';
 import { segClass } from 'circle-design/components/segmented';
 import { recordedDecision, recordedTitle } from '../model/decisions';
 import { usePlugins } from '../plugins/context';
@@ -112,6 +112,9 @@ import { openHome } from './home-selection';
 import { BUILTIN_TOOL_INFO } from '../model/tool-info';
 import { mcpDisplayStatus } from '../model/remote-bot';
 import { t, tn } from '../i18n';
+
+// A draft typed as it is: the design library's text box in its code face.
+const CODE_EDITOR = controlClass({ block: true, code: true });
 interface Props {
   page: PageId;
   onSession: () => void;
@@ -882,7 +885,7 @@ export function CommandsPage() {
                   <>
                     <textarea
                       aria-label={t('command template')}
-                      className="code-editor short"
+                      className={`${CODE_EDITOR} code-editor short`}
                       value={selectedTemplate}
                       onChange={(event) => setTemplate(event.target.value)}
                     />

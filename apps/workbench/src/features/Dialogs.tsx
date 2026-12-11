@@ -16,7 +16,7 @@ import {
   tableClass,
   tableWrapClass,
 } from 'circle-design/components/data-table';
-import { FIELD_PARTS } from 'circle-design/components/text-field';
+import { FIELD_PARTS, controlClass } from 'circle-design/components/text-field';
 import { segClass } from 'circle-design/components/segmented';
 import { kbdClass } from 'circle-design/components/kbd';
 import { ExternalFileAccessPanel } from './ExternalFileAccess';
@@ -88,6 +88,9 @@ import {
   TechDetails,
   TECH_PRE,
 } from '../components/common';
+
+// A draft typed as it is: the design library's text box in its code face.
+const CODE_EDITOR = controlClass({ block: true, code: true });
 export const downloadFile = saveExport;
 // Dialog titles. Functions, so a title follows the language when it changes.
 // The dialogs that confirm an action that cannot be undone, or that stops work: the library's
@@ -1251,7 +1254,7 @@ export function DialogHost({
           <div className={DIALOG_PARTS.body}>
             <textarea
               autoFocus
-              className="code-editor editor-draft"
+              className={`${CODE_EDITOR} code-editor editor-draft`}
               aria-label={t('expanded message draft')}
               value={editor}
               onChange={(event) => setEditor(event.target.value)}
