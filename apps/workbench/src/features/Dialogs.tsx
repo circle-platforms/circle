@@ -36,6 +36,10 @@ import {
   Terminal,
   X,
   Clock,
+  Trash2,
+  Archive,
+  Power,
+  CircleStop,
 } from 'lucide-react';
 import {
   PROVIDER_PRESETS,
@@ -68,6 +72,7 @@ import { branchMessages, currentSession, sessionText } from '../model/state';
 import type { DialogId, Interaction, Session } from '../model/types';
 import {
   Button,
+  ConfirmMain,
   Modal,
   SearchInput,
   DataBlock,
@@ -85,6 +90,15 @@ import {
 } from '../components/common';
 export const downloadFile = saveExport;
 // Dialog titles. Functions, so a title follows the language when it changes.
+// The dialogs that confirm an action that cannot be undone, or that stops work: the library's
+// confirmation, danger where the action cannot be undone.
+const CONFIRMS: Partial<Record<string, { tone?: 'danger' }>> = {
+  'delete-session': { tone: 'danger' },
+  'archive-session': { tone: 'danger' },
+  'archive-workspace': { tone: 'danger' },
+  exit: {},
+  'job-stop': {},
+};
 const NAMES: Record<DialogId, () => string> = {
   rename: () => t('rename session'),
   'delete-session': () => t('delete session'),
@@ -910,6 +924,7 @@ export function DialogHost({
       wide={['tree', 'fork', 'editor', 'hotkeys', 'session', 'export'].includes(
         dialog ?? '',
       )}
+      confirm={dialog ? CONFIRMS[dialog] : undefined}
       parts
     >
       {dialog === 'external-files' && (
@@ -955,7 +970,7 @@ export function DialogHost({
       )}
       {dialog === 'delete-session' && (
         <>
-          <div className={DIALOG_PARTS.body}>
+          <ConfirmMain icon={<Trash2 size={18} />}>
             <p>
               {runtime.mode === 'live'
                 ? !canArchiveSession(snapshot, target) ||
@@ -971,7 +986,7 @@ export function DialogHost({
                     })
                 : `Delete “${target.title}” from this browser preview?`}
             </p>
-          </div>
+          </ConfirmMain>
           <div className={DIALOG_PARTS.foot}>
             <Button onClick={onClose}>{t('keep session')}</Button>
             <Button
@@ -1024,14 +1039,14 @@ export function DialogHost({
       )}
       {dialog === 'archive-session' && (
         <>
-          <div className={DIALOG_PARTS.body}>
+          <ConfirmMain icon={<Archive size={18} />}>
             <p>
               {t(
                 'Close the terminal tabs and stop the tasks of “{title}”, then archive it?',
                 { title: target.title },
               )}
             </p>
-          </div>
+          </ConfirmMain>
           <div className={DIALOG_PARTS.foot}>
             <Button onClick={onClose}>{t('keep session')}</Button>
             <Button
@@ -1054,14 +1069,14 @@ export function DialogHost({
       )}
       {dialog === 'archive-workspace' && workspace && (
         <>
-          <div className={DIALOG_PARTS.body}>
+          <ConfirmMain icon={<Archive size={18} />}>
             <p>
               {t(
                 'Close the terminal tabs and stop the tasks in “{name}”, then archive all its sessions?',
                 { name: workspaceLabel(workspace) },
               )}
             </p>
-          </div>
+          </ConfirmMain>
           <div className={DIALOG_PARTS.foot}>
             <Button onClick={onClose}>{t('cancel')}</Button>
             <Button
@@ -1594,13 +1609,13 @@ export function DialogHost({
       )}
       {dialog === 'exit' && (
         <>
-          <div className={DIALOG_PARTS.body}>
+          <ConfirmMain icon={<Power size={18} />}>
             <p>
               {desktopHost()
                 ? t('Quitting stops Circle and the background jobs it started.')
                 : 'Closing a real Circle process stops its owned background jobs. This preview can only record the request.'}
             </p>
-          </div>
+          </ConfirmMain>
           <div className={DIALOG_PARTS.foot}>
             <Button onClick={onClose}>{t('keep working')}</Button>
             <Button
@@ -1618,16 +1633,18 @@ export function DialogHost({
       )}
       {dialog === 'job-stop' && selectedJob && (
         <>
-          <div className={DIALOG_PARTS.body}>
-            <h3>
-              {selectedJob.id} · {selectedJob.title}
-            </h3>
+          <ConfirmMain icon={<CircleStop size={18} />}>
+            <p>
+              <strong>
+                {selectedJob.id} · {selectedJob.title}
+              </strong>
+            </p>
             <p>
               {t(
                 'The runtime must confirm that the process and its children stopped. A request alone does not establish that.',
               )}
             </p>
-          </div>
+          </ConfirmMain>
           <div className={DIALOG_PARTS.foot}>
             <Button onClick={onClose}>{t('keep running')}</Button>
             <Button

@@ -1,8 +1,16 @@
+import { FolderX } from 'lucide-react';
 import { DIALOG_PARTS } from 'circle-design/components/dialog';
 import { SECTION_PARTS, SETTING_PARTS } from 'circle-design/components/section';
 import { useState } from 'react';
 import { useRuntime } from '../app/context';
-import { Button, Modal, Status, SECTION, SETTING } from '../components/common';
+import {
+  Button,
+  ConfirmMain,
+  Modal,
+  Status,
+  SECTION,
+  SETTING,
+} from '../components/common';
 import {
   archiveStopsWork,
   removeWorkspace,
@@ -90,11 +98,11 @@ export function WorkspaceTrustSettings({
         title={t('remove {name}?', {
           name: removing ? workspaceLabel(removing) : '',
         })}
-        parts
+        confirm={{ tone: 'danger' }}
       >
         {removing && (
           <>
-            <div className={DIALOG_PARTS.body}>
+            <ConfirmMain icon={<FolderX size={18} />}>
               <p>{removing.path}</p>
               <p>
                 {t(
@@ -111,7 +119,7 @@ export function WorkspaceTrustSettings({
               <p className="muted">
                 {tn(sessions, '{n} conversation', '{n} conversations')}
               </p>
-            </div>
+            </ConfirmMain>
             <div className={DIALOG_PARTS.foot}>
               <Button onClick={() => setRemoving(null)}>{t('cancel')}</Button>
               <Button

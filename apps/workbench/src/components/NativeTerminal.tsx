@@ -23,6 +23,7 @@ import {
   Square,
   SquareTerminal,
   X,
+  Unplug,
 } from 'lucide-react';
 import stripAnsi from 'strip-ansi';
 import type {
@@ -54,6 +55,7 @@ import type { TerminalSelectionCapture } from '../model/terminal-context';
 import {
   Button,
   IconButton,
+  ConfirmMain,
   Modal,
   PaneEmpty,
   FIELD,
@@ -1848,15 +1850,15 @@ export function NativeTerminal({
           if (!open) setClosingDevice(null);
         }}
         title={t('disconnect {name}?', { name: closingDevice?.name ?? '' })}
-        parts
+        confirm={{ tone: 'danger' }}
       >
-        <div className={DIALOG_PARTS.body}>
+        <ConfirmMain icon={<Unplug size={18} />}>
           <p>
             {t(
               'Circle closes this console and stops reading the device. What runs in its foreground usually ends when the wire is cut.',
             )}
           </p>
-        </div>
+        </ConfirmMain>
         <div className={DIALOG_PARTS.foot}>
           <Button onClick={() => setClosingDevice(null)}>{t('cancel')}</Button>
           <Button

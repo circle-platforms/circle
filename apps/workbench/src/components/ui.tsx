@@ -1,3 +1,7 @@
+import {
+  CONFIRM_PARTS,
+  confirmClass,
+} from 'circle-design/components/confirm-dialog';
 import { DIALOG_PARTS, dialogClass } from 'circle-design/components/dialog';
 import { tooltipClass } from 'circle-design/components/tooltip';
 import { badgeClass, dotClass } from 'circle-design/components/badge';
@@ -47,6 +51,8 @@ import {
   type ReactNode,
   type Ref,
   type InputHTMLAttributes,
+  createContext,
+  useContext,
 } from 'react';
 import { runControlAction } from '../model/session-row';
 import { focusDialogField, focusMarkedField } from '../model/dialog-focus';
@@ -208,6 +214,28 @@ export function IconButton({
     </Tooltip.Root>
   );
 }
+const DialogTitleContext = createContext('');
+/** A confirmation's main row: its icon, then the dialog's title and what happens. */
+export function ConfirmMain({
+  icon,
+  children,
+}: {
+  icon: ReactNode;
+  children: ReactNode;
+}) {
+  const title = useContext(DialogTitleContext);
+  return (
+    <div className={CONFIRM_PARTS.main}>
+      <span className={CONFIRM_PARTS.icon} aria-hidden="true">
+        {icon}
+      </span>
+      <div className={CONFIRM_PARTS.text}>
+        <Dialog.Title className={DIALOG_PARTS.title}>{title}</Dialog.Title>
+        {children}
+      </div>
+    </div>
+  );
+}
 export function Modal({
   open,
   onOpenChange,
@@ -221,6 +249,7 @@ export function Modal({
   onCloseAutoFocus,
   onEscapeKeyDown,
   parts = false,
+  confirm,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -234,6 +263,12 @@ export function Modal({
    * A form may wrap the two. Otherwise the children are the body.
    */
   parts?: boolean;
+  /**
+   * A confirmation before an action that cannot be undone or that affects others: the
+   * library's small card with no head. The children are ConfirmMain, which carries the
+   * title, and the foot. danger for an action that cannot be undone.
+   */
+  confirm?: { tone?: 'danger' };
   className?: string;
   /** Restore the focused control when this dialog closes, even outside another dialog. */
   restoreFocus?: boolean;
@@ -309,7 +344,14 @@ export function Modal({
           onPointerDownOutside={(event) => {
             if (!dismissOutside) event.preventDefault();
           }}
-          className={`${dialogClass({ size: wide ? 'lg' : undefined })} dialog-content${className ? ` ${className}` : ''}`}
+          className={[
+            dialogClass({ size: wide ? 'lg' : confirm ? 'sm' : undefined }),
+            confirm && confirmClass(confirm),
+            'dialog-content',
+            className,
+          ]
+            .filter(Boolean)
+            .join(' ')}
           onCloseAutoFocus={(event) => {
             onCloseAutoFocus?.(event);
             if (event.defaultPrevented) {
@@ -375,31 +417,35 @@ export function Modal({
             if (event.key !== 'Escape') event.stopPropagation();
           }}
         >
-          <div className={DIALOG_PARTS.head}>
-            <div className={DIALOG_PARTS.titles}>
-              <Dialog.Title className={DIALOG_PARTS.title}>
-                {title}
-              </Dialog.Title>
-              {description && (
-                <Dialog.Description
-                  id="dialog-description"
-                  className={DIALOG_PARTS.sub}
-                >
-                  {description}
-                </Dialog.Description>
-              )}
+          {!confirm && (
+            <div className={DIALOG_PARTS.head}>
+              <div className={DIALOG_PARTS.titles}>
+                <Dialog.Title className={DIALOG_PARTS.title}>
+                  {title}
+                </Dialog.Title>
+                {description && (
+                  <Dialog.Description
+                    id="dialog-description"
+                    className={DIALOG_PARTS.sub}
+                  >
+                    {description}
+                  </Dialog.Description>
+                )}
+              </div>
+              <Dialog.Close asChild>
+                <button className={ICON_BUTTON} aria-label={t('close dialog')}>
+                  <X size={17} />
+                </button>
+              </Dialog.Close>
             </div>
-            <Dialog.Close asChild>
-              <button className={ICON_BUTTON} aria-label={t('close dialog')}>
-                <X size={17} />
-              </button>
-            </Dialog.Close>
-          </div>
-          {parts ? (
-            children
-          ) : (
-            <div className={DIALOG_PARTS.body}>{children}</div>
           )}
+          <DialogTitleContext.Provider value={title}>
+            {parts || confirm ? (
+              children
+            ) : (
+              <div className={DIALOG_PARTS.body}>{children}</div>
+            )}
+          </DialogTitleContext.Provider>
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>

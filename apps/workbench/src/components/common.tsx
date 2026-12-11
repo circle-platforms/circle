@@ -27,6 +27,7 @@ export {
   ICON_BUTTON,
   EMPTY_STATE,
   Modal,
+  ConfirmMain,
   Badge,
   DataBlock,
   CopyButton,
