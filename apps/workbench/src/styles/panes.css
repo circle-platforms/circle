@@ -451,10 +451,6 @@
 .inspector .files-panel > .virtual-file-tree {
   margin: 0 8px;
 }
-.inspector .file-icon {
-  flex: none;
-  color: var(--muted);
-}
 .inspector .files-panel > .file-listing-status {
   padding-inline: 16px;
 }

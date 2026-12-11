@@ -1,27 +1,39 @@
-import { FileCode, FileImage, FileJson, FileText } from 'lucide-react';
+import {
+  FILE_KIND_ICON,
+  fileKind,
+  fileTypeClass,
+} from 'circle-design/components/file-icon';
+import {
+  File,
+  FileArchive,
+  FileBraces,
+  FileCode,
+  FileImage,
+  FileSpreadsheet,
+  FileText,
+  Folder,
+} from 'lucide-react';
 
-export type FileKind = 'image' | 'data' | 'text' | 'code' | 'plain';
+// The design library names each kind's glyph; these are the same Lucide icons.
+const GLYPHS = {
+  'file-spreadsheet': FileSpreadsheet,
+  'file-text': FileText,
+  'file-braces': FileBraces,
+  'file-code': FileCode,
+  'file-image': FileImage,
+  'file-archive': FileArchive,
+  folder: Folder,
+  file: File,
+} as const;
 
-/** A file's kind by its extension, for the shape of its icon. */
-export function fileKind(name: string): FileKind {
-  const extension = name.includes('.') ? name.split('.').at(-1)! : '';
-  if (/^(png|jpe?g|gif|webp|svg|ico|bmp)$/i.test(extension)) return 'image';
-  if (/^(json|jsonc|ya?ml|toml|lock|ini|env)$/i.test(extension)) return 'data';
-  if (/^(md|mdx|txt|rst)$/i.test(extension)) return 'text';
-  if (extension) return 'code';
-  return 'plain';
-}
-
-/** One icon per kind of file. Colour belongs to a file's change, not to its type. */
-export function FileIcon({ name, size = 14 }: { name: string; size?: number }) {
-  const kind = fileKind(name);
-  const Icon =
-    kind === 'image'
-      ? FileImage
-      : kind === 'data'
-        ? FileJson
-        : kind === 'code'
-          ? FileCode
-          : FileText;
-  return <Icon size={size} className={`file-icon ${kind}`} aria-hidden />;
+/** A file's type as the design library marks it: one monochrome glyph per kind of file.
+ * Colour belongs to a file's change, not to its type. */
+export function FileIcon({ name }: { name: string }) {
+  const Glyph =
+    GLYPHS[FILE_KIND_ICON[fileKind(name).kind] as keyof typeof GLYPHS];
+  return (
+    <span className={`${fileTypeClass()} file-icon`} aria-hidden="true">
+      <Glyph size={16} className="ch-i" />
+    </span>
+  );
 }

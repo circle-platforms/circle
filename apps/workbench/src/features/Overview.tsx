@@ -785,7 +785,7 @@ export function Overview({
                   </span>
                 }
               >
-                <FileIcon name={row.name} size={16} />
+                <FileIcon name={row.name} />
                 <span className={`${OVERVIEW_PARTS.name} overview-name`}>
                   {row.name}
                 </span>
@@ -873,7 +873,7 @@ export function Overview({
                 </>
               }
             >
-              <FileIcon name={row.name} size={16} />
+              <FileIcon name={row.name} />
               <span className={`${OVERVIEW_PARTS.name} overview-name`}>
                 {row.name}
               </span>
