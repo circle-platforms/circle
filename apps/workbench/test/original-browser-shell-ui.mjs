@@ -563,7 +563,7 @@ try {
   await capture.click();
   await waitCaptureCount(2);
   await page
-    .getByRole('button', { name: 'other fixture', exact: true })
+    .getByRole('tab', { name: 'other fixture', exact: true })
     .click();
   await page.evaluate(() => window.__browserCaptureFixture.resolve(1, 12, 1));
   await settle();

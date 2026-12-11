@@ -2507,39 +2507,12 @@ textarea.short {
 }
 /* Tabs of the conversation's browser, above its address bar. */
 .browser-tabs {
-  display: flex;
-  align-items: center;
-  gap: 4px;
   margin: 12px -5px 0;
-  overflow-x: auto;
 }
 .browser-tab {
-  display: flex;
-  align-items: center;
+  flex: 0 1 auto;
   min-width: 0;
   max-width: 180px;
-  flex: 0 1 auto;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--surface);
-}
-.browser-tab.active {
-  background: var(--bg);
-  border-color: var(--secondary);
-}
-.browser-tab-title {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  min-width: 0;
-  padding: 4px 4px 4px 8px;
-  font-size: var(--ui-tiny);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  background: none;
-  border: 0;
-  color: var(--fg);
 }
 .browser-tab-icon {
   display: inline-flex;
@@ -2557,12 +2530,6 @@ textarea.short {
 }
 .browser-tab-spinner {
   animation: ch-spin 1s linear infinite;
-}
-.browser-tab-text {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .browser-secure,
 .browser-not-secure {
@@ -2608,9 +2575,6 @@ textarea.short {
   height: 6px;
   border-radius: 50%;
   background: var(--attention);
-}
-.browser-tab .ch-icon-btn {
-  flex: none;
 }
 /* A page's dialog over its tab: the page as it stopped, dimmed, under the box. */
 .browser-dialog-layer {
@@ -3345,7 +3309,7 @@ textarea.short {
   .topbar-actions {
     gap: 0;
   }
-  .topbar-actions .ch-icon-btn {
+  .topbar-actions .ch-icon-btn:not(.drawer-mode-button) {
     width: 26px;
     height: 26px;
   }
@@ -4099,25 +4063,10 @@ textarea.short {
   scrollbar-width: none;
 }
 .drawer-mode-button {
-  display: inline-flex;
-  align-items: center;
+  position: relative;
   flex: 0 0 auto;
-  gap: 5px;
-  min-height: 30px;
-  padding: 4px 8px;
-  border-radius: var(--radius);
-  color: var(--secondary);
-  font-size: var(--ui-small);
 }
-.drawer-mode-button:hover {
-  background: var(--hover);
-  color: var(--fg);
-}
-.drawer-mode-button.active {
-  background: var(--active);
-  color: var(--fg);
-}
-/* The overview stands apart from the modes; a mode's count is a small pill on its icon. */
+/* The overview stands apart from the modes; a mode's count sits on its icon's corner. */
 .drawer-mode-divider {
   flex-shrink: 0;
   align-self: center;
@@ -4126,43 +4075,16 @@ textarea.short {
   margin: 0 5px;
   background: var(--border);
 }
-.drawer-mode-button {
-  position: relative;
-}
-.drawer-mode-badge {
-  position: absolute;
-  top: 1px;
-  right: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  box-sizing: border-box;
-  min-width: 13px;
-  height: 13px;
-  padding: 0 3px;
-  border-radius: 7px;
-  background: var(--accent);
-  color: var(--bg);
-  font-size: 9px;
-  font-style: normal;
-  font-weight: 600;
-  line-height: 1;
-  pointer-events: none;
-}
 .topbar-title {
   min-width: 100px;
 }
-/* The conversation title keeps its room: when the top bar is too narrow for the
-   modes' words beside it, the modes show their icons only. */
+/* The conversation title keeps its room: the mode buttons narrow as the top bar does. */
 .topbar {
   container: topbar / inline-size;
 }
 @container topbar (max-width: 1119px) {
-  .drawer-mode-button > span {
-    display: none;
-  }
   .drawer-mode-button {
-    padding-inline: 7px;
+    width: 29px;
   }
 }
 .topbar-actions {
@@ -4235,7 +4157,7 @@ textarea.short {
     display: none;
   }
   .drawer-mode-button {
-    padding-inline: 6px;
+    width: 27px;
   }
 }
 
@@ -4265,7 +4187,7 @@ textarea.short {
     gap: 1px;
   }
   .drawer-mode-button {
-    padding-inline: 4px;
+    width: 23px;
   }
   .drawer-mode-divider {
     margin-inline: 2px;

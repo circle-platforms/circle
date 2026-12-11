@@ -1,3 +1,4 @@
+import { DRAWER_PARTS } from 'circle-design/components/drawer';
 import { menuClass } from 'circle-design/components/dropdown-menu';
 import { StateDot } from './common';
 import {
@@ -146,7 +147,7 @@ export function TerminalTabs({
     <div className="term-tabbar" ref={bar}>
       {leading}
       <div
-        className="term-tabs"
+        className={`${DRAWER_PARTS.tabs} term-tabs`}
         ref={strip}
         role="tablist"
         aria-label={t('terminal tabs')}
@@ -169,7 +170,7 @@ export function TerminalTabs({
           const body = (
             <div
               key={tab.key}
-              className={`term-tab${on ? ' on' : ''}${tab.onClose ? ' closable' : ''}`}
+              className={`${DRAWER_PARTS.tab} term-tab${on ? ' on' : ''}${tab.onClose ? ' closable' : ''}`}
               draggable={!!tab.onMove}
               onPointerDown={() => {
                 pressed.current = tab.key;
@@ -253,12 +254,14 @@ export function TerminalTabs({
                     aria-hidden
                   />
                 )}
-                <span className="term-tab-label">{tab.label}</span>
+                <span className={`${DRAWER_PARTS.tabName} term-tab-label`}>
+                  {tab.label}
+                </span>
               </button>
               {tab.onClose && (
                 <button
                   type="button"
-                  className="term-tab-x"
+                  className={`${DRAWER_PARTS.tabClose} term-tab-x`}
                   aria-label={tab.closeLabel}
                   title={tab.closeLabel}
                   onClick={() => tab.onClose?.()}

@@ -373,8 +373,8 @@ try {
           badges: [...node.querySelectorAll('.drawer-mode-badge')].map(
             (item) => item.textContent,
           ),
-          // What they look like: a thin line in the border colour, and a filled pill in
-          // the accent colour on the corner of its icon.
+          // What they look like: a thin line in the border colour, and the design library's
+          // count on the corner of its icon, filled in the information colour.
           divider: (() => {
             const item = node.querySelector('.drawer-mode-divider');
             const style = getComputedStyle(item);
@@ -387,6 +387,9 @@ try {
           })(),
           pill: (() => {
             const item = node.querySelector('.drawer-mode-badge');
+            // The count fades between colours; a theme set after the first paint may still be
+            // fading it, so read it settled.
+            for (const animation of item.getAnimations()) animation.finish();
             const style = getComputedStyle(item);
             const box = item.getBoundingClientRect();
             const owner = item.parentElement.getBoundingClientRect();
@@ -403,10 +406,10 @@ try {
             document.body.append(probe);
             probe.style.color = 'var(--border)';
             const border = getComputedStyle(probe).color;
-            probe.style.color = 'var(--accent)';
-            const accent = getComputedStyle(probe).color;
+            probe.style.color = 'var(--status-info)';
+            const info = getComputedStyle(probe).color;
             probe.remove();
-            return { border, accent };
+            return { border, info };
           })(),
         }));
       assert.deepEqual(bar.names, [
@@ -446,7 +449,7 @@ try {
       );
       assert.equal(bar.divider.painted, bar.tokens.border);
       assert.deepEqual(bar.pill, {
-        painted: bar.tokens.accent,
+        painted: bar.tokens.info,
         italic: false,
         onCorner: true,
       });

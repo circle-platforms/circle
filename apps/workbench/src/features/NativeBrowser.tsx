@@ -1,3 +1,4 @@
+import { DRAWER_PARTS } from 'circle-design/components/drawer';
 import { menuClass, MENU_PARTS } from 'circle-design/components/dropdown-menu';
 import {
   useEffect,
@@ -954,14 +955,12 @@ export function NativeBrowser({
     // One column the height of the panel: the page takes what the bars leave
     <div ref={root} className="native-browser" onKeyDown={onKeys}>
       {(state?.tabs?.length ?? 0) > 1 && (
-        <div className="browser-tabs" role="tablist">
+        <div className={`${DRAWER_PARTS.tabs} browser-tabs`} role="tablist">
           {state?.tabs?.length ? (
             state.tabs.map((tab) => (
               <div
                 key={tab.id}
-                className={`browser-tab${tab.active ? ' active' : ''}`}
-                role="tab"
-                aria-selected={tab.active}
+                className={`${DRAWER_PARTS.tab} browser-tab${tab.active ? ' active' : ''}`}
                 title={tabTitle(tab)}
                 // The middle button closes a tab, as in Chrome
                 onMouseDown={(event) => {
@@ -974,6 +973,9 @@ export function NativeBrowser({
                 }}
               >
                 <button
+                  type="button"
+                  role="tab"
+                  aria-selected={tab.active}
                   className="browser-tab-title"
                   onClick={() => void tabs('select', tab.id)}
                 >
@@ -989,24 +991,31 @@ export function NativeBrowser({
                       <Globe size={13} />
                     )}
                   </span>
-                  <span className="browser-tab-text">{tabTitle(tab)}</span>
+                  <span className={`${DRAWER_PARTS.tabName} browser-tab-text`}>
+                    {tabTitle(tab)}
+                  </span>
                 </button>
-                <IconButton
-                  label={t('close tab')}
+                <button
+                  type="button"
+                  className={DRAWER_PARTS.tabClose}
+                  aria-label={t('close tab')}
+                  title={t('close tab')}
                   onClick={() => void tabs('close', tab.id)}
                 >
-                  <X size={12} />
-                </IconButton>
+                  <X size={12} aria-hidden />
+                </button>
               </div>
             ))
           ) : (
             // Before the page is made, the one tab it will open in
-            <div className="browser-tab active" role="tab" aria-selected>
-              <span className="browser-tab-title">
+            <div className={`${DRAWER_PARTS.tab} browser-tab active`}>
+              <span className="browser-tab-title" role="tab" aria-selected>
                 <span className="browser-tab-icon" aria-hidden="true">
                   <Globe size={13} />
                 </span>
-                <span className="browser-tab-text">{t('new tab')}</span>
+                <span className={`${DRAWER_PARTS.tabName} browser-tab-text`}>
+                  {t('new tab')}
+                </span>
               </span>
             </div>
           )}

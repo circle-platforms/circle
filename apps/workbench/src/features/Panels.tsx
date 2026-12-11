@@ -1,3 +1,5 @@
+import { countClass } from 'circle-design/components/count';
+import { iconBtnClass } from 'circle-design/components/icon-button';
 import { TREE_PARTS } from 'circle-design/components/tree-view';
 import { ResizableContextIndex } from '../components/ResizableContextIndex';
 import { VirtualFileTree } from '../components/VirtualFileTree';
@@ -148,7 +150,8 @@ export function PanelButtons({
   return (
     <nav className="drawer-mode-toolbar" aria-label={t('work drawer')}>
       <button
-        className={`drawer-mode-button ${overviewShown ? 'active' : ''}`}
+        type="button"
+        className={`${iconBtnClass()} drawer-mode-button`}
         aria-label={t('{title} panel', { title: t('overview') })}
         title={t('overview')}
         aria-pressed={overviewShown}
@@ -167,8 +170,9 @@ export function PanelButtons({
         const inDrawer = open && panel === item.id && !away;
         return (
           <button
+            type="button"
             key={item.id}
-            className={`drawer-mode-button${inDrawer ? ' active' : ''}${away ? ' popped' : ''}`}
+            className={`${iconBtnClass()} drawer-mode-button${away ? ' popped' : ''}`}
             aria-label={t('{title} panel', { title: item.title })}
             title={
               away
@@ -181,7 +185,10 @@ export function PanelButtons({
           >
             <item.icon size={15} aria-hidden />
             {item.badge > 0 && (
-              <i className="drawer-mode-badge" aria-label={String(item.badge)}>
+              <i
+                className={`${countClass()} drawer-mode-badge`}
+                aria-label={String(item.badge)}
+              >
                 {item.badge}
               </i>
             )}
