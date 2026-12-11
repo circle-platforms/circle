@@ -171,18 +171,19 @@
   }
 }
 
-/* Subagents: working and finished, then the one that was opened beside the list. */
+/* Subagents: working and finished, then the one that was opened beside the list. The list
+   and the opened one take the drawer's height and scroll on their own. */
 .agents-mode {
   display: flex;
   flex: 1;
   min-height: 0;
+  container-type: inline-size;
 }
 .agent-list {
-  display: flex;
   flex: 1;
-  flex-direction: column;
   width: 100%;
   min-height: 0;
+  /* Rows start where the other modes' rows do. */
   padding: 4px 8px;
   overflow-y: auto;
 }
@@ -195,9 +196,6 @@
 }
 /* A drawer too narrow for both gives the open subagent the room; the list comes back
    when it is closed. */
-.agents-mode {
-  container-type: inline-size;
-}
 @container (max-width: 619px) {
   .agents-mode.open > .agent-list {
     display: none;
@@ -208,59 +206,6 @@
   width: 100%;
   min-height: 0;
   margin: 0;
-}
-.agent-list > .empty-state h3 {
-  padding: 0;
-  color: var(--secondary);
-  font-size: var(--ui-large);
-  font-weight: 500;
-}
-.agent-list h3 {
-  margin: 0;
-  padding: 10px 8px 4px;
-  color: var(--muted);
-  font-size: var(--ui-tiny, 11px);
-  font-weight: 400;
-}
-.agent-row {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  width: 100%;
-  padding: 6px 8px;
-  border-radius: 6px;
-  font-size: var(--ui-size);
-  text-align: left;
-}
-.agent-row:hover {
-  background: var(--hover);
-}
-.agent-row[aria-current] {
-  background: var(--active);
-}
-.agent-row > .overview-dot {
-  margin-top: 7px;
-}
-.agent-row-text {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  gap: 1px;
-  min-width: 0;
-}
-.agent-row-text > small {
-  overflow: hidden;
-  color: var(--muted);
-  font-size: var(--ui-tiny, 11px);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.agent-row-time {
-  flex: none;
-  margin-top: 2px;
-  color: var(--muted);
-  font-size: var(--ui-tiny, 11px);
-  white-space: nowrap;
 }
 .agent-detail {
   display: flex;
@@ -275,6 +220,7 @@
   padding-block: 6px;
   border-bottom: 1px solid var(--border);
 }
+/* The opened one's name over what it was sent to do, in the drawer's header. */
 .agent-title {
   display: flex;
   flex: 1;
@@ -293,23 +239,9 @@
   font-weight: 400;
 }
 .agent-transcript {
-  display: flex;
   flex: 1;
-  flex-direction: column;
-  gap: 10px;
   min-height: 0;
-  padding: 12px 16px;
   overflow-y: auto;
-}
-.agent-asking {
-  margin: 0;
-  padding: 6px 10px;
-  border: 1px solid var(--attention);
-  border-radius: 8px;
-  color: var(--status-warn-text);
-  font-family: var(--mono);
-  font-size: var(--ui-small);
-  overflow-wrap: anywhere;
 }
 
 /* A mode in a window of its own: a dot, not the underline of the open drawer. */

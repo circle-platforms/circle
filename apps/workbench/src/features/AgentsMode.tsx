@@ -1,7 +1,8 @@
+import { AGENTS_PARTS, agentsClass } from 'circle-design/components/agent-tree';
 import { Bot, Square, X } from 'lucide-react';
 import { useMemo } from 'react';
 import { useRuntime } from '../app/context';
-import { IconButton, PaneEmpty, StateDot } from '../components/common';
+import { IconButton, PaneEmpty } from '../components/common';
 import { MessageView } from '../components/MessageView';
 import { SourceNavigation } from '../components/SourceNavigation';
 import { ToolGroup } from '../components/ToolGroup';
@@ -42,21 +43,27 @@ function Row({
   return (
     <button
       type="button"
-      className="agent-row"
+      className={`${AGENTS_PARTS.row} agent-row`}
       aria-current={selected || undefined}
       title={tooltip}
       onClick={onSelect}
     >
-      <StateDot
-        className="overview-dot"
-        state={agentDot(agent, waiting)}
+      <i
+        className={`${AGENTS_PARTS.dot} overview-dot`}
+        data-state={agentDot(agent, waiting)}
         aria-hidden
       />
-      <span className="agent-row-text">
-        <span className="agent-row-name">{label.name}</span>
-        {detail && <small>{detail}</small>}
+      <span className={`${AGENTS_PARTS.text} agent-row-text`}>
+        <span className={`${AGENTS_PARTS.name} agent-row-name`}>
+          {label.name}
+        </span>
+        {detail && <small className={AGENTS_PARTS.detail}>{detail}</small>}
       </span>
-      {elapsed && <small className="agent-row-time">{elapsed}</small>}
+      {elapsed && (
+        <small className={`${AGENTS_PARTS.time} agent-row-time`}>
+          {elapsed}
+        </small>
+      )}
     </button>
   );
 }
@@ -95,7 +102,11 @@ export function AgentsMode({
     [selected?.messages, session.showThinking],
   );
   const list = (
-    <div className="agent-list" role="list" aria-label={t('subagents')}>
+    <div
+      className={`${AGENTS_PARTS.list} agent-list`}
+      role="list"
+      aria-label={t('subagents')}
+    >
       {!agents.length && (
         <PaneEmpty icon={Bot} title={t('subagents')}>
           <p>{t('watch and control the running subagents')}</p>
@@ -107,8 +118,8 @@ export function AgentsMode({
       ]
         .filter((group) => group.rows.length)
         .map((group) => (
-          <section key={group.title}>
-            <h3>{group.title}</h3>
+          <section className={AGENTS_PARTS.group} key={group.title}>
+            <h3 className={AGENTS_PARTS.label}>{group.title}</h3>
             {group.rows.map((agent) => (
               <Row
                 key={agent.id}
@@ -126,7 +137,7 @@ export function AgentsMode({
   // The list has the same header row as every other mode.
   if (!selected)
     return (
-      <section className="agents-mode">
+      <section className={`${agentsClass()} agents-mode`}>
         <header className="mode-toolbar">
           <Bot size={14} aria-hidden />
           <span>{t('subagents')}</span>
@@ -143,7 +154,7 @@ export function AgentsMode({
     !!job && ['running', 'waiting'].includes(job.state) && !job.stopRequested;
   const asked = pendingFor(selected.id, snapshot.interactions);
   return (
-    <section className="agents-mode open">
+    <section className={`${agentsClass({ detail: true })} agents-mode open`}>
       <SourceNavigation onFile={onFile}>
         <div className="agent-detail">
           <header className="mode-toolbar">
@@ -170,7 +181,7 @@ export function AgentsMode({
               </IconButton>
             </span>
           </header>
-          <div className="agent-transcript">
+          <div className={`${AGENTS_PARTS.transcript} agent-transcript`}>
             {items.map((item) =>
               item.kind === 'tools' ? (
                 <ToolGroup
@@ -191,7 +202,7 @@ export function AgentsMode({
               ),
             )}
             {asked && (
-              <p className="agent-asking">
+              <p className={`${AGENTS_PARTS.asking} agent-asking`}>
                 {asked.command ?? asked.tool ?? asked.title}
               </p>
             )}
