@@ -45,6 +45,8 @@ export {
   SETTING,
   BLOCK,
   OptionRow,
+  TechDetails,
+  TECH_PRE,
   usePressAction,
 } from './ui';
 export function Page({

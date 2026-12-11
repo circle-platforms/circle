@@ -8,7 +8,14 @@ import type { GitHubConnectionState } from '../../../../src/github_connection';
 import { useRuntime } from '../app/context';
 import { desktopHost } from '../host';
 import { t } from '../i18n';
-import { Badge, Button, CopyableText, DeviceCode, Switch } from './common';
+import {
+  Badge,
+  Button,
+  CopyableText,
+  DeviceCode,
+  Switch,
+  TechDetails,
+} from './common';
 import { GitHubMark } from './marks';
 import { githubPermissions } from '../model/github-permissions';
 
@@ -430,8 +437,10 @@ export function GitHubConnectionCard({
               )}
             </p>
           )}
-          <details className="context-source github-permissions">
-            <summary>{t('permission details')}</summary>
+          <TechDetails
+            className="context-source github-permissions"
+            summary={t('permission details')}
+          >
             <p>
               {t('additional requested permissions')}:{' '}
               {permissions?.requested === undefined
@@ -455,7 +464,7 @@ export function GitHubConnectionCard({
                   ? permissions.granted.join(', ')
                   : t('GitHub reported no permissions.')}
             </p>
-          </details>
+          </TechDetails>
         </section>
       )}
     </section>

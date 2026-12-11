@@ -27,6 +27,7 @@ import {
   PathLink,
   RowActions,
   Status,
+  TechDetails,
 } from './common';
 import { DiffBlock, DiffSummary } from './DiffBlock';
 import { t } from '../i18n';
@@ -217,8 +218,10 @@ function KnowledgeToolMessage({
               {live ? t('no output yet') : t('no output')}
             </p>
           )}
-          <details className="context-source">
-            <summary>{t('technical details')}</summary>
+          <TechDetails
+            className="context-source"
+            summary={t('technical details')}
+          >
             {hasToolInput(tool.input) && (
               <DataBlock title={t('arguments')} value={tool.input} />
             )}
@@ -229,7 +232,7 @@ function KnowledgeToolMessage({
                 copyLabel={t('copy tool output')}
               />
             )}
-          </details>
+          </TechDetails>
         </div>
       )}
     </div>
@@ -430,14 +433,16 @@ function GenericToolMessage({
                 />
               </div>
               {/* The response as the tool returned it, folded: the text above is what it says. */}
-              <details className="context-source">
-                <summary>{t('full response')}</summary>
+              <TechDetails
+                className="context-source"
+                summary={t('full response')}
+              >
                 <DataBlock
                   title={t('full response')}
                   value={shownOutput}
                   copyLabel={t('copy tool output')}
                 />
-              </details>
+              </TechDetails>
             </>
           ) : shownOutput.trim() ? (
             <DataBlock
@@ -451,17 +456,17 @@ function GenericToolMessage({
             </p>
           )}
           {!commandLine && hasToolInput(tool.input) && (
-            <details className="context-source tool-input" open={inputOpen}>
-              <summary
-                onClick={(event) => {
-                  event.preventDefault();
-                  setInputOpen(!inputOpen);
-                }}
-              >
-                {t('arguments')}
-              </summary>
+            <TechDetails
+              className="context-source tool-input"
+              open={inputOpen}
+              onSummaryClick={(event) => {
+                event.preventDefault();
+                setInputOpen(!inputOpen);
+              }}
+              summary={t('arguments')}
+            >
               <DataBlock title={t('arguments')} value={tool.input} />
-            </details>
+            </TechDetails>
           )}
           {attachments.length > 0 && (
             <div className="message-attachments">

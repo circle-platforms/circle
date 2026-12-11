@@ -1,9 +1,3 @@
-/* Preserve the native disclosure marker used by the existing details controls. */
-.github-plugin .context-source > summary,
-#github-connection .context-source > summary {
-  display: list-item;
-}
-
 /* The GitHub connection, laid out as a connector page. */
 .github-connector {
   display: flex;
@@ -164,13 +158,13 @@
 .github-section > .context-source {
   margin: 0;
 }
-.github-section > .context-source > summary {
-  color: var(--secondary);
-}
-.github-section > .context-source > p {
-  margin: 8px 0 0;
+.github-section > .context-source p {
+  margin: 0;
   line-height: 1.6;
   overflow-wrap: anywhere;
+}
+.github-section > .context-source p + p {
+  margin-top: 8px;
 }
 @media (max-width: 520px) {
   .github-summary,

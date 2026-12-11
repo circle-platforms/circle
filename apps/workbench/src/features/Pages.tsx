@@ -92,6 +92,8 @@ import {
   SETTING,
   BLOCK,
   OptionRow,
+  TechDetails,
+  TECH_PRE,
 } from '../components/common';
 import { connectionChip } from '../components/HubConnectionCard';
 import { Markdown } from '../components/Markdown';
@@ -1346,10 +1348,12 @@ export function ExtensionsPage() {
                         : t('extension disabled')}
         </p>
         {failed && action.error && (
-          <details className="context-source">
-            <summary>{t('technical details')}</summary>
-            <pre>{action.error}</pre>
-          </details>
+          <TechDetails
+            className="context-source"
+            summary={t('technical details')}
+          >
+            <pre className={TECH_PRE}>{action.error}</pre>
+          </TechDetails>
         )}
       </div>
     );
@@ -1440,10 +1444,12 @@ export function ExtensionsPage() {
       {reloadError && (
         <div role="alert">
           <p>{t('extension could not be loaded')}</p>
-          <details className="context-source">
-            <summary>{t('technical details')}</summary>
-            <pre>{reloadError}</pre>
-          </details>
+          <TechDetails
+            className="context-source"
+            summary={t('technical details')}
+          >
+            <pre className={TECH_PRE}>{reloadError}</pre>
+          </TechDetails>
         </div>
       )}
       <div className="segmented page-tabs">
@@ -1541,10 +1547,12 @@ export function ExtensionsPage() {
                 {extension.error && !actions[extension.name] && (
                   <div role="alert">
                     <p>{extensionErrorText(extension.error)}</p>
-                    <details className="context-source">
-                      <summary>{t('technical details')}</summary>
-                      <pre>{extension.error}</pre>
-                    </details>
+                    <TechDetails
+                      className="context-source"
+                      summary={t('technical details')}
+                    >
+                      <pre className={TECH_PRE}>{extension.error}</pre>
+                    </TechDetails>
                   </div>
                 )}
                 <div className="extension-contributions">

@@ -75,6 +75,8 @@ import {
   FIELD_BLOCK,
   BLOCK,
   OptionRow,
+  TechDetails,
+  TECH_PRE,
 } from '../components/common';
 export const downloadFile = saveExport;
 // Dialog titles. Functions, so a title follows the language when it changes.
@@ -1466,10 +1468,13 @@ export function DialogHost({
             )}
           </p>
           {workspace.instructions.map((item) => (
-            <details className="context-source" key={item.name}>
-              <summary>{item.name}</summary>
-              <pre>{item.content}</pre>
-            </details>
+            <TechDetails
+              key={item.name}
+              className="context-source"
+              summary={item.name}
+            >
+              <pre className={TECH_PRE}>{item.content}</pre>
+            </TechDetails>
           ))}
           <p className="ch-meta panel-note">
             {workspace.origin === 'native'

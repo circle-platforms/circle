@@ -1,6 +1,6 @@
 import type { Attachment } from '../model/types';
 import { t } from '../i18n';
-import { CopyableText } from './common';
+import { CopyableText, TechDetails } from './common';
 
 /** Display recognition only. Attachment metadata never grants resource access. */
 export function terminalSelectionDisplay(
@@ -50,14 +50,16 @@ export function TerminalSelectionPreview({ file }: { file: Attachment }) {
         text={display.text}
         label={t('copy selected text')}
       />
-      <details className="context-source terminal-selection-original">
-        <summary>{t('original attachment and source details')}</summary>
+      <TechDetails
+        className="context-source terminal-selection-original"
+        summary={t('original attachment and source details')}
+      >
         <CopyableText
           tabIndex={0}
           text={file.content}
           label={t('copy original attachment')}
         />
-      </details>
+      </TechDetails>
     </>
   );
 }

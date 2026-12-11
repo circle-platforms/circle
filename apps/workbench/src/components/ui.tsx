@@ -8,6 +8,7 @@ import { selectClass } from 'circle-design/components/select';
 import { sectionClass, settingClass } from 'circle-design/components/section';
 import { CODE_PARTS, codeClass } from 'circle-design/components/code-block';
 import { RADIO_PARTS, radioClass } from 'circle-design/components/radio';
+import { TECH_PARTS, techClass } from 'circle-design/components/tech-details';
 import {
   CHECK_MARKS,
   CHECK_PARTS,
@@ -20,6 +21,7 @@ import {
 } from 'circle-design/components/banner';
 import {
   Check,
+  ChevronRight,
   CircleAlert,
   CircleCheck,
   Copy,
@@ -510,6 +512,43 @@ export function OptionRow({
     </label>
   );
 }
+
+/** Things folded away for troubleshooting (a call's arguments and output, an error's
+ * text), as the design library's technical details: a quiet summary with its chevron,
+ * the content on a sunken ground under it. */
+export function TechDetails({
+  summary,
+  className,
+  open,
+  onSummaryClick,
+  children,
+}: {
+  summary: ReactNode;
+  className?: string;
+  open?: boolean;
+  onSummaryClick?: (event: MouseEvent<HTMLElement>) => void;
+  children: ReactNode;
+}) {
+  return (
+    <details
+      className={className ? `${techClass()} ${className}` : techClass()}
+      open={open}
+    >
+      <summary onClick={onSummaryClick}>
+        <ChevronRight
+          size={12}
+          className={`ch-i ${TECH_PARTS.chev}`}
+          aria-hidden="true"
+        />
+        {summary}
+      </summary>
+      <div className={TECH_PARTS.body}>{children}</div>
+    </details>
+  );
+}
+
+/** Raw text in technical details: kept to a few lines' height, as written. */
+export const TECH_PRE = TECH_PARTS.pre;
 
 export function PaneEmpty({
   icon: Icon,

@@ -1020,35 +1020,7 @@ button.project-chip > span:first-of-type {
 }
 .context-source {
   min-width: 0;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--bg);
   margin: 8px 0;
-  padding: 10px;
-  font-size: var(--ui-small);
-}
-.context-source summary {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  cursor: pointer;
-  overflow-wrap: anywhere;
-}
-.context-source summary svg {
-  flex-shrink: 0;
-}
-.context-source summary span,
-.context-source summary small {
-  margin-left: auto;
-  color: var(--muted);
-  font-size: var(--ui-tiny);
-}
-.context-source pre:not(.ch-code-body) {
-  font-size: var(--code-size);
-  line-height: 1.8;
-  max-height: 300px;
-  overflow: auto;
-  color: var(--secondary);
 }
 .context-source .ch-code-body {
   max-height: 300px;
