@@ -145,45 +145,6 @@
   font-size: var(--ui-tiny);
   color: var(--negative-text);
 }
-.github-choices {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-  gap: 8px;
-}
-.github-choice {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  padding: 10px 12px;
-  border: 1px solid var(--control-border);
-  border-radius: 6px;
-  background: var(--bg);
-  cursor: pointer;
-}
-.github-choice.active {
-  border-color: var(--accent);
-}
-.github-choice input {
-  margin: 2px 0 0;
-  accent-color: var(--accent);
-  flex-shrink: 0;
-}
-.github-choice span {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  min-width: 0;
-}
-.github-choice strong {
-  font-size: var(--ui-small);
-  font-weight: 500;
-  color: var(--fg);
-}
-.github-choice small {
-  font-size: var(--ui-tiny);
-  color: var(--muted);
-  line-height: 1.5;
-}
 .github-capabilities {
   display: flex;
   flex-direction: column;

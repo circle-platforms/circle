@@ -1,3 +1,4 @@
+import { RADIO_PARTS, radioClass } from 'circle-design/components/radio';
 import { ERROR_PARTS, errorClass } from 'circle-design/components/error-state';
 import './GitHubConnectionCard.css';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
@@ -360,7 +361,7 @@ export function GitHubConnectionCard({
           >
             <h3 id="github-sign-in-title">{t('sign-in')}</h3>
             <div
-              className="github-choices"
+              className={`${RADIO_PARTS.cards} github-choices`}
               role="radiogroup"
               aria-labelledby="github-sign-in-title"
             >
@@ -380,12 +381,7 @@ export function GitHubConnectionCard({
                   ],
                 ] as const
               ).map(([value, title, note]) => (
-                <label
-                  key={value}
-                  className={
-                    'github-choice' + (storage === value ? ' active' : '')
-                  }
-                >
+                <label key={value} className={radioClass({ card: true })}>
                   <input
                     type="radio"
                     aria-label={title}
@@ -394,9 +390,9 @@ export function GitHubConnectionCard({
                     checked={storage === value}
                     onChange={() => setStorage(value)}
                   />
-                  <span>
-                    <strong>{title}</strong>
-                    <small>{note}</small>
+                  <span className={RADIO_PARTS.text}>
+                    <span className={RADIO_PARTS.title}>{title}</span>
+                    <span className={RADIO_PARTS.hint}>{note}</span>
                   </span>
                 </label>
               ))}
