@@ -1,3 +1,4 @@
+import { BANNER_PARTS, bannerClass } from 'circle-design/components/banner';
 import { DIALOG_PARTS } from 'circle-design/components/dialog';
 import { WB_PARTS } from 'circle-design/components/workbench-shell';
 import {
@@ -120,46 +121,61 @@ export function VersionRequirementBanner() {
             : '';
   return (
     <div
-      className="version-requirement-banner"
+      className={`${bannerClass({ tone: 'info', page: true })} version-requirement-banner`}
       role="region"
       aria-label={t('Circle update')}
     >
-      <div className="version-requirement-banner-text">
-        <span role="status">{text}</span>
-        {meta && (
-          <span className="version-requirement-banner-meta">{meta}</span>
-        )}
-      </div>
-      <div className="version-requirement-banner-actions">
-        {requirement.status === 'pending' && requirement.mode !== 'auto' && (
-          <>
-            <Button
-              className="primary"
-              onClick={() =>
-                void runtime.request('confirm-version-upgrade', {})
-              }
+      <div className={BANNER_PARTS.in}>
+        <ArrowDownToLine
+          className={BANNER_PARTS.icon}
+          size={16}
+          aria-hidden="true"
+        />
+        <p className={`${BANNER_PARTS.body} version-requirement-banner-text`}>
+          <span className={BANNER_PARTS.title} role="status">
+            {text}
+          </span>
+          {meta && (
+            <span
+              className={`${BANNER_PARTS.text} version-requirement-banner-meta`}
             >
-              {t('update now')}
+              {meta}
+            </span>
+          )}
+        </p>
+        <div
+          className={`${BANNER_PARTS.actions} version-requirement-banner-actions`}
+        >
+          {requirement.status === 'pending' && requirement.mode !== 'auto' && (
+            <>
+              <Button
+                className="primary"
+                onClick={() =>
+                  void runtime.request('confirm-version-upgrade', {})
+                }
+              >
+                {t('update now')}
+              </Button>
+              <Button
+                onClick={() =>
+                  void runtime.request('dismiss-version-requirement', {})
+                }
+              >
+                {t('later')}
+              </Button>
+            </>
+          )}
+          {state?.phase === 'available' && state.page && (
+            <Button onClick={() => window.open(state.page!, '_blank')}>
+              {t('open release page')}
             </Button>
-            <Button
-              onClick={() =>
-                void runtime.request('dismiss-version-requirement', {})
-              }
-            >
-              {t('later')}
+          )}
+          {state?.phase === 'ready' && (
+            <Button className="primary" onClick={() => act('install')}>
+              {t('restart to update')}
             </Button>
-          </>
-        )}
-        {state?.phase === 'available' && state.page && (
-          <Button onClick={() => window.open(state.page!, '_blank')}>
-            {t('open release page')}
-          </Button>
-        )}
-        {state?.phase === 'ready' && (
-          <Button className="primary" onClick={() => act('install')}>
-            {t('restart to update')}
-          </Button>
-        )}
+          )}
+        </div>
       </div>
     </div>
   );
