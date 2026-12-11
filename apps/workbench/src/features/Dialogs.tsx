@@ -1869,7 +1869,9 @@ export function InteractionDialog({
             ) : item.diff ? (
               <DiffBlock diff={item.diff} path={item.target || undefined} />
             ) : (
-              item.target && <p className="file-path">{item.target}</p>
+              item.target && (
+                <code className="ch-meta file-path">{item.target}</code>
+              )
             )}
             {!item.tool?.startsWith('browser_') &&
               hasToolInput(item.input) &&

@@ -714,22 +714,16 @@ button.project-chip > span:first-of-type {
   flex: 1;
   min-width: 0;
 }
+/* A catalog item's head is the design library's section head, title and text, and its
+   path the library's quiet text in the code face; here only their places. */
 .detail-title h2 {
-  font-size: calc(var(--ui-size) + 2px);
-  font-weight: 600;
   overflow-wrap: anywhere;
 }
 .detail-title p {
-  font-size: var(--ui-small);
-  color: var(--muted);
-  line-height: 1.8;
   margin-top: 7px;
 }
 .file-path {
   display: block;
-  font-family: var(--mono);
-  font-size: var(--ui-tiny);
-  color: var(--muted);
   overflow-wrap: anywhere;
   margin: 12px 0 20px;
 }

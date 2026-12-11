@@ -743,10 +743,10 @@ export function SkillsPage() {
           <div className="catalog-detail">
             {selected && (
               <>
-                <div className="detail-title">
+                <div className={`${SECTION_PARTS.head} detail-title`}>
                   <div>
-                    <h2>{selected.name}</h2>
-                    <p>{selected.description}</p>
+                    <h2 className={SECTION_PARTS.title}>{selected.name}</h2>
+                    <p className={SECTION_PARTS.text}>{selected.description}</p>
                   </div>
                   <Button
                     disabled={currentSession(snapshot).state === 'waiting'}
@@ -758,7 +758,7 @@ export function SkillsPage() {
                     {t('add to session')}
                   </Button>
                 </div>
-                <code className="file-path">{selected.path}</code>
+                <code className="ch-meta file-path">{selected.path}</code>
                 {selected.allowedTools?.length ? (
                   <p className="ch-meta panel-note">
                     {t('allowed-tools: {tools}', {
@@ -867,12 +867,12 @@ export function CommandsPage() {
           <div className="catalog-detail">
             {selected && (
               <>
-                <div className="detail-title">
+                <div className={`${SECTION_PARTS.head} detail-title`}>
                   <div>
-                    <h2>
+                    <h2 className={SECTION_PARTS.title}>
                       /{selected.name} {selected.arguments}
                     </h2>
-                    <p>{selected.description}</p>
+                    <p className={SECTION_PARTS.text}>{selected.description}</p>
                   </div>
                   <Button
                     onClick={() => {
