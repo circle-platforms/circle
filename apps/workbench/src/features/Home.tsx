@@ -551,13 +551,13 @@ export function Home({
                   onCloseAutoFocus={closeMenu(focusComposer)}
                 >
                   <div
-                    className="project-picker-search"
+                    className={`${MENU_PARTS.search} project-picker-search`}
                     onKeyDown={(event) => {
                       if (event.key === 'Escape') return;
                       event.stopPropagation();
                     }}
                   >
-                    <Search size={14} />
+                    <Search size={14} className="ch-i" aria-hidden />
                     <input
                       ref={search}
                       aria-label={t('search projects')}
@@ -568,7 +568,10 @@ export function Home({
                   </div>
                   <div className="project-picker-projects">
                     {query.trim() && projects.length === 0 && (
-                      <p className="project-picker-empty" role="status">
+                      <p
+                        className={`${MENU_PARTS.empty} project-picker-empty`}
+                        role="status"
+                      >
                         {t('no matching projects')}
                       </p>
                     )}

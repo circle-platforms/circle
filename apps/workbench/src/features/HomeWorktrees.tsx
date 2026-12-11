@@ -1,4 +1,4 @@
-import { menuClass } from 'circle-design/components/dropdown-menu';
+import { MENU_PARTS, menuClass } from 'circle-design/components/dropdown-menu';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { Check, ChevronRight, GitBranch, Search } from 'lucide-react';
 import { DropdownMenu } from 'radix-ui';
@@ -155,8 +155,8 @@ function ProjectLocationMenu({
           sideOffset={4}
           collisionPadding={8}
         >
-          <div className="project-picker-search">
-            <Search size={14} />
+          <div className={`${MENU_PARTS.search} project-picker-search`}>
+            <Search size={14} className="ch-i" aria-hidden />
             <input
               ref={search}
               aria-label={searchLabel}
@@ -208,7 +208,10 @@ function ProjectLocationMenu({
               </DropdownMenu.Item>
             ))}
             {!matches.length && (
-              <p className="project-picker-empty" role="status">
+              <p
+                className={`${MENU_PARTS.empty} project-picker-empty`}
+                role="status"
+              >
                 {options.length ? noMatch : empty}
               </p>
             )}

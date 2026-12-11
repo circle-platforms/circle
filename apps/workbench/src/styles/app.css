@@ -866,29 +866,6 @@ button.project-chip > span:first-of-type {
   margin-inline-start: 6px;
   color: var(--muted);
 }
-.project-picker-search {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 10px;
-  border-bottom: 1px solid var(--border);
-  color: var(--muted);
-}
-.project-picker-search input {
-  flex: 1;
-  min-width: 0;
-  border: 0;
-  outline: 0;
-  background: none;
-  color: var(--fg);
-  font: inherit;
-}
-.project-picker-empty {
-  margin: 0;
-  padding: 10px 12px;
-  color: var(--muted);
-  font-size: var(--ui-small);
-}
 .page {
   flex: 1;
   min-height: 0;
