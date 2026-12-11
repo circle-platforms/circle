@@ -1467,15 +1467,23 @@ export function ExtensionsPage() {
           </TechDetails>
         </div>
       )}
-      <div className="segmented page-tabs">
+      <div
+        className={`${segClass()} segmented page-tabs`}
+        role="group"
+        aria-label={t('extensions')}
+      >
         <button
+          type="button"
           className={tab === 'runtime' ? 'active' : ''}
+          aria-pressed={tab === 'runtime'}
           onClick={() => setTab('runtime')}
         >
           {t('runtime extensions')}
         </button>
         <button
+          type="button"
           className={tab === 'interface' ? 'active' : ''}
+          aria-pressed={tab === 'interface'}
           onClick={() => setTab('interface')}
         >
           {t('interface components')}
