@@ -845,7 +845,7 @@ export function Conversation({
   return (
     <section className="conversation">
       {finding && (
-        <div className="find-bar">
+        <div className={`${SEARCH_PARTS.band} find-bar`}>
           <SearchInput
             size="sm"
             className="find-field"
@@ -981,7 +981,7 @@ export function Conversation({
                       find &&
                       matches[findIndex % matches.length]?.id ===
                         item.message.id
-                        ? 'find-match'
+                        ? `${SEARCH_PARTS.match} find-match`
                         : ''
                     }
                   >

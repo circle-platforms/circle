@@ -796,23 +796,16 @@ textarea.short {
   grid-template-columns: 1fr 1fr;
   gap: 12px;
 }
-/* Find in the conversation: a band over it, the design library's search box and find
-   count in a row. */
+/* Find in the conversation is the design library's find band (ch-search-band) and the
+   message it is on the library's match (ch-search-match); here only the band's row. */
 .find-bar {
   display: flex;
   align-items: center;
   gap: 9px;
   padding: 8px 22px;
-  background: var(--surface);
-  border-bottom: 1px solid var(--border);
 }
 .find-bar > .find-field {
   flex: 1;
-}
-.find-match {
-  outline: 2px solid var(--accent);
-  outline-offset: 4px;
-  border-radius: 5px;
 }
 /* An empty state fills a good part of its pane, centred; its look is the design library's (ch-empty). */
 .empty-state {
