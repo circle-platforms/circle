@@ -17,26 +17,18 @@
 .safe-file-undo[data-quiet] > .ch-link:focus-visible {
   opacity: 1;
 }
+/* What it opens is the design library's block: its words the section's text, the paths
+   listed, quiet lines and its two buttons in a row; here only their places. */
 .safe-file-undo > p {
   flex: 0 0 100%;
   margin: 0;
-  color: var(--secondary);
 }
 .safe-file-undo section {
   flex: 0 0 100%;
   margin-block: var(--space-2, 8px);
-  color: var(--secondary);
-  font-size: var(--text-sm, 12px);
-  padding: var(--space-3, 12px);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md, 8px);
-  background: var(--surface);
 }
 .safe-file-undo ul {
-  margin-block: var(--space-2, 8px);
+  margin: 0;
   padding-inline-start: 20px;
   overflow-wrap: anywhere;
-}
-.safe-file-undo section button + button {
-  margin-inline-start: var(--space-2, 8px);
 }
