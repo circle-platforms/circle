@@ -2,10 +2,6 @@
 .sidebar .sidebar-primary {
   gap: 3px;
 }
-.settings-index button:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: -2px;
-}
 /* Settings: a dialog with the groups at the left under their headings, and the
    chosen one at the right. Every page it shows is drawn inside the right side. */
 .dialog-content.settings-dialog {
@@ -50,29 +46,6 @@
 .settings-group {
   display: grid;
   gap: 2px;
-}
-.settings-group-label {
-  margin: 0;
-  padding: 0 10px 4px;
-  font-size: var(--ui-tiny);
-  color: var(--muted);
-}
-.settings-index button:not(.ch-icon-btn) {
-  text-align: start;
-  min-height: 30px;
-  padding: 5px 10px;
-  border-radius: var(--radius-row, 8px);
-  font-size: var(--ui-small);
-  color: var(--secondary);
-  overflow-wrap: anywhere;
-}
-.settings-index button:not(.ch-icon-btn):hover {
-  background: var(--hover);
-  color: var(--fg);
-}
-.settings-index button[aria-current='page'] {
-  background: var(--active);
-  color: var(--fg);
 }
 .settings-index-list > p {
   font-size: var(--ui-small);
@@ -149,6 +122,7 @@
   }
   .settings-index-list button {
     flex: 0 0 auto;
+    width: auto;
     white-space: nowrap;
   }
   .settings-sections {

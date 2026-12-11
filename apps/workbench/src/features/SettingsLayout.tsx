@@ -1,3 +1,4 @@
+import { WB_PARTS } from 'circle-design/components/workbench-shell';
 import {
   useEffect,
   useId,
@@ -101,13 +102,17 @@ export function SettingsLayout({
               role="group"
               aria-labelledby={`${prefix}-${group.id}`}
             >
-              <p className="settings-group-label" id={`${prefix}-${group.id}`}>
+              <p
+                className={`${WB_PARTS.sideLabel} settings-group-label`}
+                id={`${prefix}-${group.id}`}
+              >
                 {group.label}
               </p>
               {group.sections.map((section) => (
                 <button
                   key={section.id}
                   type="button"
+                  className={WB_PARTS.sitem}
                   aria-current={active === section.id ? 'page' : undefined}
                   onClick={() => onSelect(section.id)}
                 >
