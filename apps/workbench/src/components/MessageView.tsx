@@ -1,3 +1,5 @@
+import { PLAN_PARTS } from 'circle-design/components/plan';
+import { STREAM_PARTS } from 'circle-design/components/streaming';
 import { THINK_PARTS, thinkClass } from 'circle-design/components/thinking';
 import { tagClass } from 'circle-design/components/tag';
 import { MSG_PARTS, msgClass } from 'circle-design/components/user-message';
@@ -244,7 +246,9 @@ export function RuntimeNotice({
   // A failed turn, as it happened or as restored from the history, is one failure line
   if (!message.id.startsWith('failure-') && !message.completionFailure)
     return (
-      <div className="transcript-notice">
+      <div
+        className={`${message.planCompleted === undefined ? STREAM_PARTS.note : PLAN_PARTS.done} transcript-notice`}
+      >
         {message.planCompleted === undefined
           ? formatRuntimeNotice(message)
           : t('plan completed · {n} steps', { n: message.planCompleted })}

@@ -364,10 +364,9 @@ pre:not(.ch-code-body) {
   display: flex;
   margin: 16px 0;
 }
+/* A line of the conversation that is not a message (a notice, a stop, a finished plan)
+   is the design library's; here only its room. */
 .transcript-notice {
-  font-size: var(--ui-small);
-  color: var(--muted);
-  line-height: 1.7;
   margin: 12px 0;
 }
 .composer-area {
@@ -445,16 +444,6 @@ button.project-chip > span:first-of-type {
   align-items: center;
   gap: 8px;
   min-width: 0;
-}
-.archive-banner {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 10px 16px;
-  color: var(--secondary);
-  border-top: 1px solid var(--border);
-  font-size: var(--ui-small);
 }
 .queue-list > li > .ch-icon-btn {
   opacity: 0;
@@ -1513,12 +1502,6 @@ button.sidebar-brand {
 }
 .message[data-interim] {
   margin-bottom: 16px;
-}
-.turn-summary {
-  margin: 4px 0 0;
-  font-size: var(--ui-tiny);
-  font-variant-numeric: tabular-nums;
-  color: var(--muted);
 }
 .message-meta .ch-icon-btn {
   width: 24px;

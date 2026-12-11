@@ -60,7 +60,7 @@ test('a failed turn restored from the history is the same failure line as when i
     at: '2026-11-09T00:00:00Z',
   });
   assert.doesNotMatch(quoted, /role="alert"/);
-  assert.match(quoted, /class="transcript-notice"/);
+  assert.match(quoted, /class="ch-stream-note transcript-notice"/);
 });
 
 test("a compaction's outcome marks only success; a failure keeps its one cross", () => {

@@ -1,3 +1,4 @@
+import { BANNER_PARTS, bannerClass } from 'circle-design/components/banner';
 import { modelClass } from 'circle-design/components/model-picker';
 import {
   MENU_PARTS,
@@ -51,6 +52,8 @@ import {
   Trash2,
   Clock,
   Pause,
+  CircleAlert,
+  Info,
 } from 'lucide-react';
 import { Item, Menu } from '../components/SessionMenus';
 import { DropdownMenu } from 'radix-ui';
@@ -1107,31 +1110,73 @@ export function Conversation({
         </div>
       </div>
       {(session.lifecycle === 'deleting' || session.occupied) && (
-        <div className="archive-banner" role="status">
-          {session.lifecycle === 'deleting'
-            ? session.deletionFailed
-              ? t('could not delete the session: {reason}', {
-                  reason: session.deletionFailed,
-                })
-              : t('stopping work before deletion…')
-            : t('open in another terminal; view only')}
+        <div
+          className={`${bannerClass({
+            tone:
+              session.lifecycle !== 'deleting'
+                ? 'neutral'
+                : session.deletionFailed
+                  ? 'fail'
+                  : 'info',
+            page: true,
+          })} archive-banner`}
+          role="status"
+        >
+          <div className={BANNER_PARTS.in}>
+            {session.lifecycle === 'deleting' && session.deletionFailed ? (
+              <CircleAlert
+                className={BANNER_PARTS.icon}
+                size={16}
+                aria-hidden="true"
+              />
+            ) : (
+              <Info
+                className={BANNER_PARTS.icon}
+                size={16}
+                aria-hidden="true"
+              />
+            )}
+            <p className={BANNER_PARTS.body}>
+              <span className={BANNER_PARTS.text}>
+                {session.lifecycle === 'deleting'
+                  ? session.deletionFailed
+                    ? t('could not delete the session: {reason}', {
+                        reason: session.deletionFailed,
+                      })
+                    : t('stopping work before deletion…')
+                  : t('open in another terminal; view only')}
+              </span>
+            </p>
+          </div>
         </div>
       )}
       {session.archivedAt && (
-        <div className="archive-banner" data-testid="archive-banner">
-          <span>{t('archived conversation · read only')}</span>
-          <Button
-            onClick={() =>
-              perform(async () => {
-                await runtime.request('archive-session', {
-                  id: session.id,
-                  archived: false,
-                });
-              })
-            }
-          >
-            {t('restore conversation')}
-          </Button>
+        <div
+          className={`${bannerClass({ page: true })} archive-banner`}
+          data-testid="archive-banner"
+        >
+          <div className={BANNER_PARTS.in}>
+            <Info className={BANNER_PARTS.icon} size={16} aria-hidden="true" />
+            <p className={BANNER_PARTS.body}>
+              <span className={BANNER_PARTS.text}>
+                {t('archived conversation · read only')}
+              </span>
+            </p>
+            <div className={BANNER_PARTS.actions}>
+              <Button
+                onClick={() =>
+                  perform(async () => {
+                    await runtime.request('archive-session', {
+                      id: session.id,
+                      archived: false,
+                    });
+                  })
+                }
+              >
+                {t('restore conversation')}
+              </Button>
+            </div>
+          </div>
         </div>
       )}
       {composerWritable && (
