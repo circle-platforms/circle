@@ -824,10 +824,10 @@ function CodeLines({
  */
 export function DeviceCode({ prompt, code }: { prompt: string; code: string }) {
   return (
-    <div className="device-code">
+    <div className={`${COPY_PARTS.code} device-code`}>
       <p>{prompt}</p>
-      <span className="device-code-row">
-        <code>{code}</code>
+      <span className={`${COPY_PARTS.codeRow} device-code-row`}>
+        <code className={COPY_PARTS.codeValue}>{code}</code>
         <CopyButton text={code} label={t('copy code')} />
       </span>
     </div>
