@@ -931,11 +931,6 @@ textarea.short {
 .preview-note {
   padding: 10px 0;
 }
-.plugin-error {
-  padding: 25px;
-  color: var(--muted);
-  font-size: var(--ui-small);
-}
 @media (max-width: 1200px) {
   .workbench {
     grid-template-columns: 205px minmax(0, 1fr);
