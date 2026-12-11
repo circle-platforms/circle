@@ -174,19 +174,6 @@
   overflow-y: auto;
 }
 
-/* A mode in a window of its own: a dot, not the underline of the open drawer. */
-.drawer-mode-button.popped::after {
-  content: '';
-  position: absolute;
-  left: 50%;
-  bottom: 3px;
-  width: 4px;
-  height: 4px;
-  border-radius: 50%;
-  background: var(--accent);
-  transform: translateX(-50%);
-}
-
 /* The terminal mode is as tall as the drawer, so the terminal fills it. */
 .terminal-mode {
   display: flex;

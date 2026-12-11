@@ -176,7 +176,7 @@ export function PanelButtons({
           <button
             type="button"
             key={item.id}
-            className={`${iconBtnClass()} drawer-mode-button${away ? ' popped' : ''}`}
+            className={`${iconBtnClass({ away })} drawer-mode-button${away ? ' popped' : ''}`}
             aria-label={t('{title} panel', { title: item.title })}
             title={
               away
