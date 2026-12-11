@@ -447,13 +447,13 @@ try {
       editor.append(probe);
       probe.style.backgroundColor = 'var(--vscode-menu-background)';
       const actual = getComputedStyle(probe).backgroundColor;
-      probe.style.backgroundColor = 'var(--surface)';
+      probe.style.backgroundColor = 'var(--surface-3)';
       const expected = getComputedStyle(probe).backgroundColor;
       probe.remove();
       return actual === expected;
     }),
     true,
-    'Monaco popup surface follows the original Circle palette',
+    "Monaco's menus are the design library's floating surface",
   );
   await page.evaluate(() =>
     document.documentElement.style.setProperty('--code-size', '13px'),

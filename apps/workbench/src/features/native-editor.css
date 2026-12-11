@@ -72,14 +72,18 @@
   }
 }
 
-/* Monaco's popup surfaces use the same Circle controls and typography. */
-.monaco-menu-container .monaco-action-bar,
-.monaco-editor .suggest-widget {
-  font-size: var(--ui-size);
-  font-family: inherit;
-}
-.monaco-menu-container .monaco-action-bar {
-  border-radius: var(--radius);
+/* Monaco's menus take the library's floating look where Monaco lets them. The context
+   menu is drawn in Monaco's own shadow root, which page rules cannot reach, and it and
+   the suggest list read VS Code's corner and shadow variables, which the standalone
+   editor leaves undefined: they get the library's floating corners and shadow through
+   those, and the library's type by inheritance. Their colours come from the editor's
+   theme (NativeCodeEditor); the rest of the menu is Monaco's. */
+.native-code-editor .shadow-root-host,
+.native-code-editor .suggest-widget {
+  --vscode-cornerRadius-large: var(--radius-lg);
+  --vscode-cornerRadius-medium: var(--radius-sm);
+  --vscode-shadow-lg: var(--shadow-popover);
+  font-family: var(--font-sans);
 }
 
 .file-view-heading > .file-view-title {
