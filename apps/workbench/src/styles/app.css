@@ -1166,46 +1166,6 @@ button.project-chip > span:first-of-type {
   flex: 1;
   min-height: 0;
 }
-.file-tree {
-  margin-top: 18px;
-}
-.tree-folder {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: var(--ui-small);
-  color: var(--secondary);
-  padding: 8px 0;
-}
-.file-tree button {
-  display: flex;
-  align-items: center;
-  width: 100%;
-  gap: 8px;
-  padding: 9px 8px 9px 27px;
-  border-radius: 5px;
-  font-size: var(--ui-small);
-  color: var(--secondary);
-  text-align: left;
-}
-.file-tree button:hover,
-.file-tree button.active {
-  background: var(--hover);
-}
-.file-tree button > span {
-  flex: 1;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.file-tree small {
-  font-family: var(--mono);
-  font-size: var(--ui-tiny);
-}
-.file-tree .added {
-  background: var(--write-bg);
-  padding: 1px 4px;
-}
 /* A panel's note is the design library's quiet text (ch-meta); the panel gives it room. */
 .panel-note {
   margin: 15px 0;

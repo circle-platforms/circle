@@ -1,3 +1,4 @@
+import { TREE_PARTS } from 'circle-design/components/tree-view';
 import { ResizableContextIndex } from '../components/ResizableContextIndex';
 import { VirtualFileTree } from '../components/VirtualFileTree';
 import { buildFileTreeRows } from '../model/virtual-file-tree';
@@ -456,6 +457,10 @@ export function FilesPanel({
         renderIcon={(row) =>
           !row.folder ? <FileIcon name={row.name} /> : null
         }
+        rowChange={(row) => {
+          const letter = changed.letters.get(row.path);
+          return !row.folder && letter && letter !== 'D' ? letter : undefined;
+        }}
         rowClassName={(row) => {
           const letter = changed.letters.get(row.path);
           return row.folder
@@ -470,7 +475,7 @@ export function FilesPanel({
           if (row.folder)
             return changed.folders.has(row.path) ? (
               <i
-                className="file-dot"
+                className={`${TREE_PARTS.dirty} file-dot`}
                 title={t('has changes')}
                 aria-label={t('has changes')}
               />
@@ -478,7 +483,7 @@ export function FilesPanel({
           const letter = changed.letters.get(row.path);
           return letter && letter !== 'D' ? (
             <small
-              className="file-letter"
+              className={`${TREE_PARTS.change} file-letter`}
               data-letter={letter}
               title={letter === 'A' ? t('added') : t('modified')}
             >
