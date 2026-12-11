@@ -344,11 +344,6 @@ button.project-chip > span:first-of-type {
   max-height: min(248px, 36dvh);
   overflow: auto;
 }
-/* The worktree in use is chosen already: its row is not faded like a disabled button. */
-.checkout-choices button[aria-current] {
-  opacity: 1;
-  cursor: default;
-}
 .checkout-locations small {
   display: block;
   margin-top: 2px;

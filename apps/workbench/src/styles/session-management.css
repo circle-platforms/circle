@@ -5,11 +5,6 @@
   width: var(--control-height-xs);
   height: var(--control-height-xs);
 }
-/* The ⋯ has no focus ring that the row's edge would cut; it shows hover, keyboard focus
-   and an open menu with a background one step darker than the row's. */
-.session-row > .ch-icon-btn:focus-visible {
-  outline: none;
-}
 /* The opening click's pointerup must not land on an item and rename the row. */
 .session-menu[data-state='open'] {
   animation: session-menu-ready 160ms step-end;
