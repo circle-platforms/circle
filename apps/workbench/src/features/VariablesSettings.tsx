@@ -285,11 +285,8 @@ function VariableTable({
             </thead>
             <tbody>
               {rows.length === 0 && (
-                <tr className="variable-empty-row">
-                  <td
-                    className={`${TABLE_PARTS.muted} variable-empty`}
-                    colSpan={2}
-                  >
+                <tr className={`${TABLE_PARTS.empty} variable-empty-row`}>
+                  <td className="variable-empty" colSpan={2}>
                     {empty}
                   </td>
                 </tr>
@@ -308,8 +305,8 @@ function VariableTable({
                     if (event.key === 'Enter') onEdit(name);
                   }}
                 >
-                  <td>{name}</td>
-                  <td>{value}</td>
+                  <td className="ch-mono">{name}</td>
+                  <td className="ch-mono">{value}</td>
                 </tr>
               ))}
             </tbody>

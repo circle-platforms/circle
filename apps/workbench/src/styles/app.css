@@ -1703,27 +1703,15 @@ button.sidebar-brand {
 .variable-table td:first-child {
   width: 34%;
 }
-/* Names and values are written as they are typed, in one line each. */
+/* Names and values are written as they are typed, in one line each, in the design
+   library's code face. With none, the library's empty row says so. */
 .variable-table td {
   overflow: hidden;
-  font-family: var(--mono);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .variable-table td.variable-empty {
-  font-family: inherit;
-  text-align: center;
   padding: 22px 10px;
-}
-/* The empty row is a message, not a row to choose. */
-.variable-table tbody tr.variable-empty-row td,
-.variable-table tbody tr.variable-empty-row:hover td {
-  background: transparent;
-  cursor: default;
-}
-.variable-table tbody tr:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: -2px;
 }
 .form-stack label.variable-secret {
   display: flex;

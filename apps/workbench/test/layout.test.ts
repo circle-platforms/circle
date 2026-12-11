@@ -32,21 +32,29 @@ test('the rename field keeps the menu slot beside the row highlight', () => {
 });
 
 test('an empty variable or secret row does not highlight on hover', () => {
-  // The design library's table lights a row's cells on hover; the empty row's cells stay as they are.
-  const empty = css.indexOf(
-    '.variable-table tbody tr.variable-empty-row:hover td',
-  );
-  assert.ok(empty > 0);
-  const block = css.slice(empty).match(/\{[^}]*\}/)?.[0] ?? '';
-  assert.match(block, /background:\s*transparent/);
-  assert.match(block, /cursor:\s*default/);
+  // The design library's table lights a row's cells on hover; its empty row, which the
+  // variables and secrets use, keeps its cells as they are.
   const table = readFileSync(
     fileURLToPath(
       new URL('../src/features/VariablesSettings.tsx', import.meta.url),
     ),
     'utf8',
   );
-  assert.match(table, /<tr className="variable-empty-row">/);
+  assert.match(
+    table,
+    /<tr className=\{`\$\{TABLE_PARTS\.empty\} variable-empty-row`\}>/,
+  );
+  const library = readFileSync(
+    fileURLToPath(import.meta.resolve('circle-design/workbench.css')),
+    'utf8',
+  );
+  const rule = library.indexOf('.ch-table tbody tr.ch-table-empty:hover td');
+  assert.ok(rule > 0);
+  assert.match(
+    library.slice(rule).match(/\{[^}]*\}/)?.[0] ?? '',
+    /background:\s*transparent/,
+  );
+  assert.doesNotMatch(css, /variable-empty-row/);
 });
 
 test('a session column keeps the composer inside the window', () => {
