@@ -557,13 +557,15 @@ function BrowserPlaceholder() {
   const [url, setUrl] = useState('https://app.example.test');
   return (
     <>
-      <div className="browser-address">
-        <Globe size={13} />
-        <input
-          aria-label={t('browser address')}
-          value={url}
-          onChange={(event) => setUrl(event.target.value)}
-        />
+      <div className={`${drawerBarClass({ tight: true })} browser-address`}>
+        <label className={`${inputClass({ size: 'sm' })} browser-url`}>
+          <Globe size={13} className="ch-i" aria-hidden />
+          <input
+            aria-label={t('browser address')}
+            value={url}
+            onChange={(event) => setUrl(event.target.value)}
+          />
+        </label>
         <IconButton
           label={t('request navigation')}
           onClick={() => {
@@ -581,11 +583,13 @@ function BrowserPlaceholder() {
         </IconButton>
         <ModeButtons popOut />
       </div>
-      <div className="browser-empty">
-        <Globe size={32} />
-        <h3>{t('no browser attached')}</h3>
+      <PaneEmpty
+        icon={Globe}
+        className="browser-empty"
+        title={t('no browser attached')}
+      >
         <p>{t('browser preview only')}</p>
-      </div>
+      </PaneEmpty>
     </>
   );
 }

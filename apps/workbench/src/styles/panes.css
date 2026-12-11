@@ -15,13 +15,6 @@
 .inspector[data-inspector-whole-button] {
   --header-end: 64px;
 }
-
-.inspector .browser-tabs > .ch-icon-btn {
-  width: 26px;
-  height: 26px;
-  border-radius: 6px;
-  color: var(--muted);
-}
 .inspector .inspector-body.flush .native-browser > .browser-tabs {
   position: absolute;
   z-index: 1;
@@ -43,7 +36,6 @@
 .inspector .native-browser {
   height: 100%;
   min-height: 0;
-  background: var(--bg);
 }
 .inspector .inspector-body.flush .native-browser > .browser-tabs {
   right: calc(var(--header-end) + 6px);
@@ -57,189 +49,28 @@
   min-width: 64px;
   max-width: 200px;
 }
-.inspector .native-browser > .browser-tabs .browser-tab .ch-icon-btn {
-  flex: none;
-  width: 26px;
-  height: 26px;
-  border-radius: 6px;
-  color: var(--muted);
-  margin-right: 1px;
-}
-.inspector .native-browser > .browser-tabs .browser-tab .ch-icon-btn:hover {
-  color: var(--fg);
-}
-.inspector .native-browser > .browser-tabs > .ch-icon-btn {
-  flex: none;
-}
-.inspector .native-browser .browser-address {
-  position: relative;
-  gap: 2px;
-  margin: 0;
-  padding: 0 8px 7px;
-  flex: none;
-  border: 0;
-  border-bottom: 1px solid var(--border);
-  border-radius: 0;
-  background: none;
-}
-.inspector .native-browser .browser-address > .ch-icon-btn {
-  width: 26px;
-  height: 26px;
-  border-radius: 6px;
-  color: var(--muted);
-}
-.inspector .native-browser .browser-address > .ch-icon-btn:disabled {
-  opacity: 0.4;
-}
-/* "take over" stands in the row as tall as the address field, so the page does not move
-   when Circle starts or stops driving. */
-.inspector .native-browser .browser-address > .ch-btn {
-  flex: none;
-  height: 28px;
-  min-height: 0;
-  margin-block: 0;
-  padding-block: 0;
-}
+/* The address, the library's small input box, takes the row's room; find lies over its
+   end. The box rings while its field has the keyboard, and so does find: the
+   workbench's own outline on every input would draw a second ring inside them. */
 .inspector .browser-url {
   position: relative;
-  display: flex;
-  align-items: center;
   flex: 1;
   min-width: 0;
-  height: 28px;
-  gap: 6px;
   margin-left: 4px;
-  padding: 0 3px 0 10px;
-  border: 1px solid var(--control-border);
-  border-radius: 8px;
-  background: var(--bg);
 }
-.inspector .browser-url:focus-within {
-  border-color: color-mix(
-    in srgb,
-    var(--focus-ring) 60%,
-    var(--control-border)
-  );
-}
-.inspector .browser-url-field {
-  position: relative;
-  display: flex;
-  align-items: center;
-  flex: 1;
-  min-width: 0;
-  height: 100%;
-}
-.inspector .browser-url input {
-  flex: 1;
-  min-width: 0;
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--fg);
-  font-size: var(--ui-small);
+.browser-address .browser-url input:focus-visible,
+.browser-address .browser-find > input:focus-visible {
   outline: none;
 }
-.inspector .browser-url input::placeholder {
-  color: var(--muted);
-}
-/* While you are not typing, the address as Chrome shows it: the host in the text
-   colour, the rest quieter, drawn over the field's own (hidden) text. */
-.inspector .browser-url-field.display input {
-  color: transparent;
-}
-.inspector .browser-url-display {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  align-items: center;
-  overflow: hidden;
-  white-space: pre;
-  pointer-events: none;
-  color: var(--muted);
-  font-size: var(--ui-small);
-  text-overflow: ellipsis;
-}
-.inspector .browser-url-display > b {
-  flex: 0 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  color: var(--fg);
-  font-weight: 400;
-  text-overflow: ellipsis;
-}
-.inspector .browser-url-display > span {
-  flex: 0 1000 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.inspector .browser-url .ch-icon-btn {
-  flex: none;
-  width: 26px;
-  height: 26px;
-  border-radius: 6px;
-  color: var(--muted);
-}
-.inspector .browser-url .ch-icon-btn:hover {
-  color: var(--fg);
-}
-/* Chrome's find bar hangs over the end of the address bar, so the page keeps its
-   size; it covers the address, never the buttons, and only where it has to. */
+/* Chrome's find bar, the library's, hangs over the end of the address bar, so the page
+   keeps its size; it covers the address, never the buttons, and only where it has to. */
 .inspector .browser-find {
   position: absolute;
   z-index: 2;
-  top: -1px;
-  right: -1px;
-  bottom: -1px;
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  width: min(330px, calc(100% + 2px));
-  padding: 0 1px 0 10px;
-  border: 1px solid var(--control-border);
-  border-radius: 8px;
-  background: var(--bg);
-  box-shadow: 0 4px 14px color-mix(in srgb, var(--fg) 10%, transparent);
-}
-.inspector .browser-find:focus-within {
-  border-color: color-mix(
-    in srgb,
-    var(--focus-ring) 60%,
-    var(--control-border)
-  );
-}
-.inspector .browser-find input {
-  flex: 1;
-  min-width: 0;
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--fg);
-  font-size: var(--ui-small);
-  outline: none;
-}
-.inspector .browser-find input::placeholder {
-  color: var(--muted);
-}
-.inspector .browser-find-count {
-  flex: none;
-  padding: 0 6px;
-  color: var(--muted);
-  font-size: var(--ui-tiny);
-  font-variant-numeric: tabular-nums;
-}
-.inspector .browser-find .ch-icon-btn {
-  flex: none;
-  width: 26px;
-  height: 26px;
-  border-radius: 6px;
-  color: var(--muted);
-}
-.inspector .browser-find .ch-icon-btn:hover:not(:disabled) {
-  color: var(--fg);
-}
-.inspector .browser-find .ch-icon-btn:disabled {
-  opacity: 0.4;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: min(330px, 100%);
 }
 /* The page's picture while a menu is open over it */
 .inspector .browser-frozen {
@@ -250,14 +81,6 @@
   object-fit: cover;
   object-position: left top;
   pointer-events: none;
-}
-/* Pointing at an element: the page's picture, with what is under the cursor ringed. */
-.inspector .browser-pick {
-  position: absolute;
-  inset: 0;
-  overflow: hidden;
-  background: var(--bg);
-  outline: none;
 }
 .inspector .browser-pick-picture {
   position: absolute;
@@ -271,93 +94,29 @@
   user-select: none;
   -webkit-user-drag: none;
 }
-/* Sized in the picture's own percentages, so a resized panel keeps the ring on it. */
-.inspector .browser-pick-box {
-  position: absolute;
-  border: 1px solid var(--accent);
-  background: color-mix(in srgb, var(--accent) 16%, transparent);
-  pointer-events: none;
-}
-.inspector .browser-pick-hint {
-  position: absolute;
-  left: 50%;
-  bottom: 10px;
-  transform: translateX(-50%);
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  max-width: calc(100% - 24px);
-  padding: 3px 6px 3px 8px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--bg);
-  color: var(--muted);
-  font-size: var(--ui-small);
-  box-shadow: 0 2px 10px color-mix(in srgb, var(--fg) 14%, transparent);
-}
-.inspector .browser-pick-hint > svg {
-  flex: none;
-  color: var(--accent);
-}
-.inspector .browser-pick-hint > span {
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
 .inspector .native-browser-frame {
   /* Shrink with the panel so the page stays inside it, including full view,
      where the column can be shorter than the bars plus the page. The ring is
-     this frame: the native view is the child, so the ring stays outside it. */
+     the library's page frame: the native view is the child, so the ring stays
+     outside it. */
   display: flex;
   flex: 1 1 180px;
   min-width: 0;
   min-height: 80px;
   margin: 0;
   box-sizing: border-box;
-  border: 1px solid var(--border);
-  /* Reserved for the ring. Driving paints into it; the width never changes,
-     so the page keeps its size and a screenshot stays valid. */
-  padding: 3px;
-  border-radius: 6px;
-  background: var(--bg);
-}
-/* Circle is working in the page: ringed in blue. It waits for you: ringed in orange. */
-.inspector .native-browser-frame.driving {
-  border-color: var(--accent);
-  box-shadow: inset 0 0 0 3px var(--accent);
-}
-.inspector .native-browser-frame.awaiting {
-  border-color: var(--attention);
-  box-shadow: inset 0 0 0 3px var(--attention);
 }
 .inspector .native-browser-viewport {
   flex: 1 1 auto;
   min-width: 0;
   min-height: 0;
   margin: 0;
-  border: 0;
-  border-radius: 0;
-  background: var(--bg);
 }
 .inspector .native-browser-viewport > .browser-empty {
   position: absolute;
   inset: 0;
   gap: 6px;
   padding: 24px;
-}
-.inspector .browser-empty > svg {
-  margin-bottom: 8px;
-  color: var(--muted);
-}
-.inspector .browser-empty h3 {
-  color: var(--fg);
-  font-size: var(--ui-size);
-  font-weight: 500;
-}
-.inspector .browser-empty p {
-  color: var(--muted);
-  font-size: var(--ui-small);
-  line-height: 1.5;
 }
 /* A mode with nothing to show yet: its icon and one line in the middle of the pane, the
    way the browser looks before a page is opened. */
@@ -404,27 +163,17 @@
 
 /* Files, changes, browser, subagents and terminal share one frame: the same surface,
    and a first row of the same height with the same 1px rule under it, the library's
-   drawer bar; a first row not drawn with it yet keeps its own rule. The overview
-   belongs with the conversation and keeps its own. */
-.inspector .mode-toolbar,
-.inspector .browser-address,
-.inspector .term-tabbar {
+   drawer bar; a mode's first row not drawn with it yet (changes, subagents) keeps
+   its own rule. The overview belongs with the conversation and keeps its own. */
+.inspector .mode-toolbar {
   box-sizing: border-box;
   flex: none;
+  width: 100%;
   height: 44px;
   min-height: 44px;
 }
-.inspector
-  :is(.mode-toolbar, .browser-address, .term-tabbar):not(.ch-drawer-bar) {
+.inspector .mode-toolbar:not(.ch-drawer-bar) {
   border-bottom: 1px solid var(--border);
-}
-.inspector .browser-address,
-.inspector .term-tabbar {
-  display: flex;
-  align-items: center;
-}
-.inspector .mode-toolbar {
-  width: 100%;
 }
 .inspector .mode-toolbar .search-field {
   box-sizing: border-box;

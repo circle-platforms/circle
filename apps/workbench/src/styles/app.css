@@ -538,43 +538,6 @@ button.project-chip > span:first-of-type {
   max-height: 300px;
   overflow: auto;
 }
-
-.browser-address {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  margin: 15px -5px 0;
-  border: 1px solid var(--control-border);
-  padding: 3px 6px;
-  border-radius: 6px;
-  background: var(--bg);
-}
-.browser-address input {
-  border: 0;
-  background: none;
-  font-size: var(--ui-tiny);
-  width: 100%;
-  padding: 6px 0;
-  outline: none;
-}
-.browser-empty {
-  display: flex;
-  align-items: center;
-  flex-direction: column;
-  justify-content: center;
-  padding: 60px 15px 45px;
-  text-align: center;
-  color: var(--muted);
-  gap: 15px;
-}
-.browser-empty h3 {
-  font-size: calc(var(--ui-size) + 1px);
-  color: var(--secondary);
-}
-.browser-empty p {
-  font-size: var(--ui-small);
-  line-height: 1.8;
-}
 .terminal-ask,
 .terminal-handoff {
   display: flex;
@@ -1390,29 +1353,14 @@ textarea.short {
   flex-direction: column;
   min-height: 100%;
 }
+/* The page in the library's page frame, whose ring keeps its room whether or not it
+   shows, so the page keeps its size and a screenshot stays valid. */
 .native-browser-frame {
   display: flex;
   flex: 1 1 auto;
   min-width: 0;
   min-height: 0;
   box-sizing: border-box;
-  border: 1px solid var(--border);
-  /* Reserved for the ring. Driving paints into it; the width never changes,
-     so the page keeps its size and a screenshot stays valid. */
-  padding: 3px;
-  border-radius: 6px;
-  background: var(--bg);
-}
-.native-browser-frame.driving {
-  border-color: color-mix(in srgb, var(--accent) 72%, var(--border));
-  box-shadow: inset 0 0 0 3px
-    color-mix(in srgb, var(--accent) 72%, var(--border));
-}
-/* Quieter while a browser action waits for approval. Same width as driving. */
-.native-browser-frame.awaiting {
-  border-color: color-mix(in srgb, var(--accent) 40%, var(--border));
-  box-shadow: inset 0 0 0 3px
-    color-mix(in srgb, var(--accent) 40%, var(--border));
 }
 .native-browser-viewport {
   position: relative;
@@ -1422,45 +1370,13 @@ textarea.short {
   min-width: 0;
   min-height: 0;
   margin: 0;
-  border: 0;
-  border-radius: 0;
-  background: var(--bg);
   overflow: hidden;
 }
-.browser-insecure {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  white-space: nowrap;
-  color: var(--status-warn-text);
-  font-size: var(--ui-tiny);
-}
+/* A page that could not be reached: the library's error state over the page's box. */
 .browser-error-page {
   position: absolute;
   inset: 0;
   overflow: auto;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 14px;
-  padding: 30px 24px;
-  background: var(--bg);
-  color: var(--fg);
-}
-.browser-error-page h3 {
-  font-size: calc(var(--ui-size) + 3px);
-  line-height: 1.5;
-}
-.browser-error-page p {
-  color: var(--secondary);
-  font-size: var(--ui-small);
-  line-height: 1.7;
-  overflow-wrap: anywhere;
-}
-.browser-error-page > code {
-  color: var(--muted);
-  font-size: var(--ui-tiny);
-  overflow-wrap: anywhere;
 }
 .browser-approval-input {
   display: grid;
@@ -1485,76 +1401,15 @@ textarea.short {
 .browser-approval-input code {
   font-size: var(--code-size);
 }
-/* Tabs of the conversation's browser, above its address bar. */
-.browser-tabs {
-  margin: 12px -5px 0;
-}
+/* Tabs of the conversation's browser, above its address bar: the library's drawer tabs. */
 .browser-tab {
   flex: 0 1 auto;
   min-width: 0;
   max-width: 180px;
 }
-.browser-tab-icon {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  justify-content: center;
-  width: 14px;
-  height: 14px;
-  color: var(--muted);
-}
-.browser-tab-icon > img {
-  width: 14px;
-  height: 14px;
-  object-fit: contain;
-}
-.browser-tab-spinner {
-  animation: ch-spin 1s linear infinite;
-}
-.browser-secure,
-.browser-not-secure {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  gap: 5px;
-  color: var(--muted);
-  font-size: var(--ui-tiny);
-  white-space: nowrap;
-}
-/* The browser panel's menu, as Chrome's: items with their keys, and the zoom row */
+/* The browser panel's menu, as Chrome's, keeps its width for the zoom row. */
 .ch-menu.browser-menu {
   min-width: 230px;
-}
-.browser-zoom-row {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  padding: 2px 2px 2px 10px;
-  color: var(--secondary);
-  font-size: var(--ui-small);
-}
-.browser-zoom-label {
-  flex: 1;
-  margin-right: 12px;
-}
-.ch-menu .browser-zoom-row [role='menuitem'] {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 30px;
-  height: 28px;
-  padding: 0 6px;
-}
-.ch-menu .browser-zoom-row .browser-zoom-value {
-  min-width: 52px;
-  font-variant-numeric: tabular-nums;
-}
-.browser-tab-alert {
-  flex: none;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--attention);
 }
 /* A page's dialog over its tab: the page as it stopped, dimmed, under the box. */
 .browser-dialog-layer {
@@ -2072,43 +1927,13 @@ button.sidebar-brand {
 .settings-block h3 {
   margin: 18px 0 4px;
 }
-/* A file chooser a click of Circle's opened, and the conversation's downloads, under the page. */
+/* A file chooser a click of Circle's opened, the page's permission asks and the
+   conversation's downloads, under the page: the library's browser parts. */
 .browser-chooser {
-  display: flex;
-  align-items: center;
-  gap: 8px;
   margin-top: 8px;
-  padding: 6px 10px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--surface);
-  font-size: var(--ui-small);
-  color: var(--fg);
-}
-.browser-chooser span {
-  flex: 1;
 }
 .browser-downloads {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
   margin: 0 0 10px;
-  padding: 0;
-  list-style: none;
-  font-size: var(--ui-tiny);
-  color: var(--muted);
-}
-.browser-downloads li {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-}
-.browser-download-name {
-  flex: 1;
-  overflow: hidden;
-  color: var(--fg);
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 /* The work drawer has resource modes, then an optional index belonging to that mode. */
 .drawer-mode-toolbar {

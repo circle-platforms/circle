@@ -329,8 +329,10 @@ try {
   assert.equal(
     await page
       .locator('.native-browser')
-      .evaluate((node) => node.firstElementChild.className),
-    'browser-address',
+      .evaluate((node) =>
+        node.firstElementChild.classList.contains('browser-address'),
+      ),
+    true,
   );
   await setState({ tabs: twoTabs });
   await tabs.nth(1).waitFor();
