@@ -853,17 +853,15 @@ textarea.short {
 .raw-session {
   margin-top: 15px;
 }
+/* A request's state, number and origin: the design library's quiet text, in one row. */
 .interaction-meta {
   display: flex;
   align-items: center;
   gap: 12px;
-  font-size: var(--ui-tiny);
-  color: var(--muted);
   margin-bottom: 17px;
 }
 .interaction-meta code {
   flex: 1;
-  font-size: var(--ui-tiny);
 }
 .dialog-content .approval-command {
   margin-bottom: 18px;
@@ -910,22 +908,6 @@ textarea.short {
 .empty-state {
   justify-content: center;
   min-height: 220px;
-}
-.permission-state {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 13px;
-  text-align: center;
-  min-height: 220px;
-  padding: 24px;
-  color: var(--muted);
-}
-.permission-state h2 {
-  font-size: var(--ui-large);
-  color: var(--secondary);
-  font-weight: 500;
 }
 /* The preview's note is the design library's quiet text; here only its room. */
 .preview-note {

@@ -703,10 +703,14 @@ export function EmptyState({
 }
 export function PermissionState() {
   return (
-    <div className="permission-state">
-      <ShieldAlert size={28} />
-      <h2>{t('permission required')}</h2>
-      <p>{t('This view requires access from a connected runtime.')}</p>
+    <div className={`${EMPTY_STATE} empty-state permission-state`}>
+      <span className={EMPTY_PARTS.art}>
+        <ShieldAlert size={28} />
+      </span>
+      <h2 className={EMPTY_PARTS.title}>{t('permission required')}</h2>
+      <p className={EMPTY_PARTS.text}>
+        {t('This view requires access from a connected runtime.')}
+      </p>
     </div>
   );
 }

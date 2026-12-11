@@ -1840,7 +1840,7 @@ export function InteractionDialog({
       {item && (
         <>
           <div className={DIALOG_PARTS.body}>
-            <div className="interaction-meta">
+            <div className="ch-meta interaction-meta">
               <Status
                 value={item.status === 'pending' ? 'waiting' : 'recorded'}
               />
