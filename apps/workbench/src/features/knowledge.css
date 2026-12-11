@@ -457,7 +457,7 @@
   min-height: 0;
   max-height: 60vh;
 }
-.knowledge-dialog pre,
+.knowledge-dialog pre:not(.ch-code-body),
 .knowledge-original {
   white-space: pre-wrap;
   overflow-wrap: anywhere;

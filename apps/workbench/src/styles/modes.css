@@ -426,19 +426,13 @@
 }
 .jobs-command,
 .jobs-output {
-  margin: 0;
   overflow: auto;
-  font: 400 var(--ui-tiny) / 1.5 var(--mono);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
 }
 .jobs-command {
   max-height: 72px;
-  color: var(--muted);
 }
 .jobs-output {
   max-height: 280px;
-  color: var(--secondary);
 }
 .jobs-empty {
   margin: 0;

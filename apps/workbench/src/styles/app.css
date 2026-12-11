@@ -118,7 +118,7 @@ code,
 kbd {
   font-family: var(--mono);
 }
-pre {
+pre:not(.ch-code-body) {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -635,7 +635,7 @@ pre {
   padding-left: 22px;
   margin: 10px 0;
 }
-.markdown pre {
+.markdown pre:not(.ch-code-body) {
   background: var(--surface);
   border: 1px solid var(--border);
   padding: 14px;
@@ -644,60 +644,14 @@ pre {
   line-height: 1.7;
   overflow: auto;
 }
-.markdown code {
+.markdown :not(pre) > code {
   font-size: var(--code-size);
   background: var(--surface);
   padding: 1px 4px;
   border-radius: 3px;
 }
-.markdown pre code {
-  padding: 0;
-  background: none;
-}
-.code-block {
+.markdown .ch-code {
   margin: 8px 0;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  overflow: hidden;
-  background: var(--surface);
-}
-.code-block-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 4px 8px 4px 12px;
-  color: var(--muted);
-  font-size: var(--ui-tiny);
-  border-bottom: 1px solid var(--border);
-}
-.code-block-bar button {
-  color: var(--muted);
-  font-size: var(--ui-tiny);
-}
-.code-block-bar button:hover {
-  color: var(--fg);
-}
-.code-block pre {
-  margin: 0;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-}
-.token-comment {
-  color: var(--muted);
-}
-.token-string {
-  color: var(--accent);
-}
-.token-keyword {
-  color: var(--violet);
-}
-.token-call {
-  color: var(--call);
-}
-.token-number {
-  color: var(--attention);
 }
 .markdown a {
   color: var(--accent);
@@ -789,22 +743,12 @@ pre {
   font-size: var(--ui-small);
   margin: 4px 0 2px;
 }
-.data-block h4 {
-  font-size: var(--ui-tiny);
-  font-weight: 500;
-  color: var(--muted);
-  margin: 12px 0 6px;
+.data-block {
+  margin-top: 12px;
 }
-.data-block pre {
-  font-size: var(--code-size);
-  line-height: 1.65;
-  border: 1px solid var(--border);
-  padding: 12px;
-  background: var(--surface);
-  border-radius: 6px;
+.data-block .ch-code-body {
   max-height: 380px;
   overflow: auto;
-  margin: 0;
 }
 .pending-message {
   display: flex;
@@ -1334,12 +1278,16 @@ button.project-chip > span:first-of-type {
   color: var(--muted);
   font-size: var(--ui-tiny);
 }
-.context-source pre {
+.context-source pre:not(.ch-code-body) {
   font-size: var(--code-size);
   line-height: 1.8;
   max-height: 300px;
   overflow: auto;
   color: var(--secondary);
+}
+.context-source .ch-code-body {
+  max-height: 300px;
+  overflow: auto;
 }
 
 .browser-address {
@@ -4392,7 +4340,7 @@ textarea.short {
   font-size: var(--ui-small);
   line-height: 1.45;
 }
-.linux-replace-dialog pre {
+.linux-replace-dialog pre:not(.ch-code-body) {
   margin: 0 0 12px;
   white-space: pre-wrap;
   font-family: inherit;
@@ -4402,7 +4350,7 @@ textarea.short {
   justify-content: flex-end;
   gap: 8px;
 }
-.linux-update-steps pre {
+.linux-update-steps pre:not(.ch-code-body) {
   margin: 6px 0;
   padding: 8px 10px;
   border-radius: 6px;
@@ -4966,19 +4914,7 @@ button.sidebar-brand {
   color: var(--secondary);
   font-size: var(--ui-small);
 }
-/* Text copies itself: the one copy button sits in its top right corner, and the text keeps
-   clear of it. A row's actions are icons at the right end of its head. */
-.copyable {
-  position: relative;
-}
-.copyable > pre {
-  padding-right: 40px;
-}
-.copyable > .copy-button {
-  position: absolute;
-  top: 6px;
-  right: 6px;
-}
+/* A row's actions are icons at the right end of its head. */
 .row-actions {
   display: inline-flex;
   flex: none;

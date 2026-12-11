@@ -95,7 +95,7 @@
 .hub-alert > p {
   margin: 0 0 4px;
 }
-.hub-alert pre {
+.hub-alert pre:not(.ch-code-body) {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   margin: 8px 0 0;

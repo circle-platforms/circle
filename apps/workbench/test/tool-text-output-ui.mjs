@@ -46,10 +46,13 @@ try {
         assert(value.includes('第600行'));
         assert(!value.includes('\x1b'));
         assert.equal(await pre.locator('img,a,script').count(), 0);
+        // A log's lines keep their own breaks and scroll sideways: each line of the design
+        // library's code block keeps its white space.
         const geometry = await pre.evaluate((n) => ({
           width: n.clientWidth,
           full: n.scrollWidth,
-          whiteSpace: getComputedStyle(n).whiteSpace,
+          whiteSpace: getComputedStyle(n.querySelector('.ch-code-line') ?? n)
+            .whiteSpace,
           scrolling: getComputedStyle(n).overflowX,
         }));
         assert.equal(geometry.whiteSpace, 'pre');

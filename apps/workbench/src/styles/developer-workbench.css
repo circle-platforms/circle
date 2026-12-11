@@ -70,7 +70,7 @@
   padding: 8px 0;
   border-top: 1px solid var(--border);
 }
-.recovered-inputs pre {
+.recovered-inputs pre:not(.ch-code-body) {
   max-height: 180px;
   overflow: auto;
   white-space: pre-wrap;

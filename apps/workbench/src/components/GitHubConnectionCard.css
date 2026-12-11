@@ -107,7 +107,7 @@
   margin: 0;
   line-height: 1.6;
 }
-.github-alert pre {
+.github-alert pre:not(.ch-code-body) {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   margin: 8px 0;

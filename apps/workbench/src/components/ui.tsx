@@ -6,6 +6,7 @@ import { emptyClass } from 'circle-design/components/empty-state';
 import { controlClass } from 'circle-design/components/text-field';
 import { selectClass } from 'circle-design/components/select';
 import { sectionClass, settingClass } from 'circle-design/components/section';
+import { CODE_PARTS, codeClass } from 'circle-design/components/code-block';
 import {
   BANNER_PARTS,
   bannerClass,
@@ -25,6 +26,7 @@ import {
 } from 'lucide-react';
 import { Dialog, Tooltip } from 'radix-ui';
 import {
+  Fragment,
   useEffect,
   useRef,
   useState,
@@ -554,16 +556,47 @@ export function CopyableText({
   wrap?: boolean;
 }) {
   return (
-    <div className="copyable">
-      <pre
-        className={className}
-        tabIndex={tabIndex}
-        style={wrap === false ? { whiteSpace: 'pre' } : undefined}
-      >
-        {text}
-      </pre>
-      <CopyButton text={copy ?? text} label={label} />
-    </div>
+    <figure className={codeClass({ plain: true, wrap: wrap !== false })}>
+      <span className={CODE_PARTS.tools}>
+        <CopyButton text={copy ?? text} label={label} />
+      </span>
+      <CodeLines className={className} tabIndex={tabIndex} text={text} />
+    </figure>
+  );
+}
+
+/** Text in the design library's code block body: one span a line, a newline between
+ * them so a copy keeps the lines. */
+function CodeLines({
+  text,
+  className,
+  tabIndex,
+}: {
+  text: string;
+  className?: string;
+  tabIndex?: number;
+}) {
+  const lines = text.split('\n');
+  // A last newline stays in the text (a copy or a reader gets it) without a line of its own.
+  const trailing = lines.length > 1 && lines[lines.length - 1] === '';
+  if (trailing) lines.pop();
+  return (
+    <pre
+      className={
+        className ? `${CODE_PARTS.body} ${className}` : CODE_PARTS.body
+      }
+      tabIndex={tabIndex}
+    >
+      <code>
+        {lines.map((line, index) => (
+          <Fragment key={index}>
+            {index ? '\n' : null}
+            <span className={CODE_PARTS.line}>{line}</span>
+          </Fragment>
+        ))}
+        {trailing ? '\n' : null}
+      </code>
+    </pre>
   );
 }
 
@@ -677,18 +710,19 @@ export function DataBlock({
   /** The button's name; `copy` when not given. */
   copyLabel?: string;
 }) {
+  const text =
+    typeof value === 'string' ? value : JSON.stringify(value, null, 2);
   return (
-    <div className="data-block">
-      <h4>{title}</h4>
-      <CopyableText
-        text={
-          typeof value === 'string' ? value : JSON.stringify(value, null, 2)
-        }
-        copy={copy}
-        label={copyLabel}
-        tabIndex={tabIndex}
-        wrap={wrap}
-      />
-    </div>
+    <figure
+      className={`${codeClass({ plain: true, wrap: wrap !== false })} data-block`}
+    >
+      <figcaption className={CODE_PARTS.head}>
+        <span className={CODE_PARTS.lang}>{title}</span>
+        <span className={CODE_PARTS.tools}>
+          <CopyButton text={copy ?? text} label={copyLabel} />
+        </span>
+      </figcaption>
+      <CodeLines text={text} tabIndex={tabIndex} />
+    </figure>
   );
 }

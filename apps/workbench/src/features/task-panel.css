@@ -91,7 +91,7 @@
   padding: 10px 0;
   border-top: 1px solid var(--border);
 }
-.task-recovery pre {
+.task-recovery pre:not(.ch-code-body) {
   max-height: 180px;
   overflow: auto;
   white-space: pre-wrap;
@@ -175,11 +175,11 @@
   font-size: var(--ui-tiny);
 }
 .task-evidence-text,
-.task-evidence pre {
+.task-evidence pre:not(.ch-code-body) {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-.task-evidence pre {
+.task-evidence pre:not(.ch-code-body) {
   font-family: var(--mono);
   padding: 8px;
   background: var(--surface);
