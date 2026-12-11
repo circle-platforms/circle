@@ -1,7 +1,9 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react';
 import { Tooltip } from 'radix-ui';
-import { CopyButton, RowActions } from './common';
+import { ChevronRight } from 'lucide-react';
+import { CopyButton } from './common';
 import { btnClass } from 'circle-design/components/button';
+import { ERROR_PARTS, errorClass } from 'circle-design/components/error-state';
 
 const BUTTON = btnClass({ size: 'sm' });
 import { t } from '../i18n';
@@ -41,32 +43,33 @@ export class NativeResourceBoundary extends Component<Props, State> {
     return (
       <Tooltip.Provider delayDuration={300}>
         <section
-          className="native-resource-error"
+          className={`${errorClass({ framed: true })} native-resource-error`}
           role="alert"
           aria-label={t('{name} unavailable', { name: this.props.name })}
         >
-          <header className="head-row">
-            <h3>
-              {t('{name} could not be displayed', { name: this.props.name })}
-            </h3>
-            <RowActions>
-              <CopyButton
-                text={error.stack ?? error.message}
-                label={t('copy diagnostic')}
-              />
-            </RowActions>
-          </header>
-          <p>{t('your other views and running work are preserved')}</p>
-          <div className="tasks-actions">
+          <h3 className={ERROR_PARTS.title}>
+            {t('{name} could not be displayed', { name: this.props.name })}
+          </h3>
+          <p className={ERROR_PARTS.text}>
+            {t('your other views and running work are preserved')}
+          </p>
+          <div className={ERROR_PARTS.actions}>
             <button
               className={BUTTON}
               onClick={() => this.setState({ error: null })}
             >
               {t('retry this view')}
             </button>
+            <CopyButton
+              text={error.stack ?? error.message}
+              label={t('copy diagnostic')}
+            />
           </div>
-          <details>
-            <summary>{t('diagnostic details')}</summary>
+          <details className={ERROR_PARTS.more}>
+            <summary>
+              <ChevronRight size={12} className="ch-i" aria-hidden="true" />
+              {t('diagnostic details')}
+            </summary>
             <pre>{error.stack ?? error.message}</pre>
           </details>
         </section>

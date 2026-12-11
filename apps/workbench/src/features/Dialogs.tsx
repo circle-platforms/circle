@@ -54,6 +54,7 @@ import {
   Facts,
   Switch,
   Status,
+  Notice,
 } from '../components/common';
 export const downloadFile = saveExport;
 // Dialog titles. Functions, so a title follows the language when it changes.
@@ -384,9 +385,9 @@ function ConnectionWizard({ onClose }: { onClose: () => void }) {
     : undefined;
   const problem = error && (
     <>
-      <p className="inline-error" role="alert">
+      <Notice tone="fail" role="alert">
         {errorGuidance ? `${errorGuidance.headline} (${error})` : error}
-      </p>
+      </Notice>
       {errorGuidance && (
         <p className="ch-meta panel-note">{errorGuidance.note}</p>
       )}
@@ -1766,11 +1767,11 @@ export function InteractionDialog({
                 onChange={(event) => setComment(event.target.value)}
               />
               {cancelConfirm && (
-                <p className="inline-error">
+                <Notice tone="warn">
                   {t(
                     'Cancel this answer? Press escape again or choose cancel.',
                   )}
-                </p>
+                </Notice>
               )}
               <div className="dialog-actions">
                 <Button onClick={() => finish('cancelled')}>
@@ -1803,11 +1804,11 @@ export function InteractionDialog({
                 onWords={setComment}
               />
               {cancelConfirm && (
-                <p className="inline-error">
+                <Notice tone="warn">
                   {t(
                     'Cancel this answer? Press escape again or choose cancel.',
                   )}
-                </p>
+                </Notice>
               )}
               <div className="dialog-actions">
                 <Button onClick={() => finish('cancelled')}>

@@ -2130,15 +2130,6 @@ button.project-chip > span:first-of-type {
   font-size: var(--ui-small);
   color: var(--secondary);
 }
-.inline-error {
-  background: var(--think-bg);
-  border: 1px solid var(--border);
-  border-radius: 5px;
-  padding: 9px 12px;
-  font-size: var(--ui-small);
-  color: var(--negative-text);
-  margin: 10px 0;
-}
 .tool-catalog {
   margin-top: 20px;
 }
@@ -4889,12 +4880,6 @@ button.project-chip > span:first-of-type {
 
 /* A line that tells the person a change was refused, or what must happen next. */
 .field-problem,
-.error-text {
-  margin: 9px 0 0;
-  font-size: var(--ui-small);
-  line-height: 1.7;
-  color: var(--negative-text);
-}
 
 /* protected files */
 .pattern-add {

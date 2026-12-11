@@ -4,11 +4,20 @@ import { btnClass, type ButtonVariant } from 'circle-design/components/button';
 import { iconBtnClass } from 'circle-design/components/icon-button';
 import { emptyClass } from 'circle-design/components/empty-state';
 import {
+  BANNER_PARTS,
+  bannerClass,
+  type BannerTone,
+} from 'circle-design/components/banner';
+import {
   Check,
+  CircleAlert,
+  CircleCheck,
   Copy,
+  Info,
   Search,
   ShieldAlert,
   SquareTerminal,
+  TriangleAlert,
   X,
 } from 'lucide-react';
 import { Dialog, Tooltip } from 'radix-ui';
@@ -383,6 +392,50 @@ export function Badge({
  * What a drawer mode shows while it has nothing yet: its icon and one line in the middle,
  * as the browser shows before a page is opened, so every mode starts the same way.
  */
+const NOTICE_ICONS = {
+  neutral: Info,
+  info: Info,
+  warn: TriangleAlert,
+  fail: CircleAlert,
+  pass: CircleCheck,
+} as const;
+
+/** A message that stays where it was raised, drawn as the Circle design
+ * library's banner: the tone colours the band and its icon. */
+export function Notice({
+  tone = 'neutral',
+  title,
+  actions,
+  role,
+  children,
+}: {
+  tone?: BannerTone;
+  title?: ReactNode;
+  actions?: ReactNode;
+  role?: 'alert' | 'status';
+  children: ReactNode;
+}) {
+  const Icon = NOTICE_ICONS[tone];
+  return (
+    <div className={bannerClass({ tone })} role={role}>
+      <div className={BANNER_PARTS.in}>
+        <Icon className={BANNER_PARTS.icon} size={16} aria-hidden="true" />
+        <p className={BANNER_PARTS.body}>
+          {title != null && (
+            <>
+              <strong className={BANNER_PARTS.title}>{title}</strong>{' '}
+            </>
+          )}
+          <span className={BANNER_PARTS.text}>{children}</span>
+        </p>
+        {actions != null && (
+          <div className={BANNER_PARTS.actions}>{actions}</div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export function PaneEmpty({
   icon: Icon,
   title,

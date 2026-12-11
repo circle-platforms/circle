@@ -35,6 +35,7 @@ export {
   OpenInTerminalButton,
   EmptyState,
   PaneEmpty,
+  Notice,
   usePressAction,
 } from './ui';
 export function Page({

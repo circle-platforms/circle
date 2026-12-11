@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { FileKey2, RefreshCw, ShieldCheck, Trash2 } from 'lucide-react';
 import { useRuntime } from '../app/context';
-import { Button } from '../components/common';
+import { Button, Notice } from '../components/common';
 import { desktopHost } from '../host';
 import { t } from '../i18n';
 import type { NativeExternalFileGrant } from '../../../desktop/src/contracts';
@@ -255,9 +255,9 @@ function SessionFileAccess({ sessionId }: { sessionId: string }) {
         </p>
       ) : null}
       {error && (
-        <p className="error-text" role="alert">
+        <Notice tone="fail" role="alert">
           {error}
-        </p>
+        </Notice>
       )}
       {notice && (
         <p className="external-file-notice" role="status">

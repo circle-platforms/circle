@@ -1,4 +1,5 @@
 import { useRuntime } from '../app/context';
+import { Notice } from '../components/common';
 import { t, tn } from '../i18n';
 
 // Where the authorities come from, in words: the names themselves are settings
@@ -92,9 +93,9 @@ export function NetworkStatus() {
         </tbody>
       </table>
       {network.problems.map((problem, index) => (
-        <p key={index} className="error-text">
+        <Notice key={index} tone="fail">
           {problem}
-        </p>
+        </Notice>
       ))}
       <p className="ch-meta panel-note">
         {extra.length
