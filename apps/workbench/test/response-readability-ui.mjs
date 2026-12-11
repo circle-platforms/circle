@@ -52,6 +52,8 @@ try {
           exact: true,
         });
         await table.waitFor();
+        // The table's columns are measured with the fonts they are drawn in.
+        await page.evaluate(() => document.fonts.ready);
         const words = await table.evaluate((element) => {
           const walker = document.createTreeWalker(
             element,
@@ -125,9 +127,10 @@ try {
           await table.focus();
           for (let step = 0; step < 4; step++)
             await page.keyboard.press('ArrowRight');
+          // The keys scroll smoothly: measure once the scroll has come to its end.
           await page.waitForFunction(() => {
             const el = document.querySelector('.markdown-table-scroll');
-            return el.scrollLeft >= el.scrollWidth - el.clientWidth - 1;
+            return el.scrollLeft >= el.scrollWidth - el.clientWidth - 0.5;
           });
           const visibleResult = await resultHeading.evaluate((el) => {
             const bounds = el.getBoundingClientRect();

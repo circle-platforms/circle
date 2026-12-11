@@ -1,3 +1,4 @@
+import { REPLY_PARTS } from 'circle-design/components/response';
 import { RemoteBotLink } from './RemoteBotChat';
 import { SafeFileUndo } from './SafeFileUndo';
 import { CompactionRow } from './CompactionStatus';
@@ -926,7 +927,9 @@ export function Conversation({
                       {requestsOf(item.rows)}
                     </ToolGroup>
                     {fileUndo(index) && (
-                      <div className="message-meta turn-foot">
+                      <div
+                        className={`${REPLY_PARTS.foot} message-meta turn-foot`}
+                      >
                         {fileUndo(index)}
                       </div>
                     )}
@@ -954,7 +957,9 @@ export function Conversation({
                           onMessage={() => input.current?.focus()}
                         />
                         {fileUndo(index) && (
-                          <div className="message-meta turn-foot">
+                          <div
+                            className={`${REPLY_PARTS.foot} message-meta turn-foot`}
+                          >
                             {fileUndo(index)}
                           </div>
                         )}

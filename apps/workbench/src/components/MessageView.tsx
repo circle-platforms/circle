@@ -1,5 +1,7 @@
 import { THINK_PARTS, thinkClass } from 'circle-design/components/thinking';
 import { tagClass } from 'circle-design/components/tag';
+import { MSG_PARTS, msgClass } from 'circle-design/components/user-message';
+import { REPLY_PARTS, replyClass } from 'circle-design/components/response';
 import {
   describeModelConnectionFailure,
   formatRuntimeNotice,
@@ -73,9 +75,13 @@ export const MessageView = memo(function MessageView({
   );
   const preview = thinkingHeadline(message.thinking);
   const opens = thinkingHasBody(message.thinking);
+  // The person's words are the design library's message; Circle's are its reply.
+  const mine = message.role === 'user';
   return (
     <article
-      className={`message ${message.role}`}
+      className={`${
+        mine ? msgClass({ shell: !!message.shell }) : replyClass({ interim })
+      } message ${message.role}`}
       data-interim={interim || undefined}
     >
       {message.thinking && showThinking && (
@@ -118,7 +124,13 @@ export const MessageView = memo(function MessageView({
       {(message.shell ||
         message.text.trim() ||
         message.attachments?.length) && (
-        <div className={message.role === 'user' ? 'bubble' : 'message-body'}>
+        <div
+          className={
+            mine
+              ? `${MSG_PARTS.bubble} bubble`
+              : `${REPLY_PARTS.body} message-body`
+          }
+        >
           {message.shell ? (
             <>
               <ToolMessage
@@ -145,7 +157,7 @@ export const MessageView = memo(function MessageView({
                 onAgent={() => {}}
               />
               {message.shell.exitCode !== undefined && (
-                <div className="message-meta">
+                <div className={MSG_PARTS.exit}>
                   {t('exit {code}', { code: message.shell.exitCode })}
                 </div>
               )}
@@ -154,7 +166,7 @@ export const MessageView = memo(function MessageView({
             <Markdown text={shownMessageText(message)} />
           )}
           {message.attachments?.length ? (
-            <div className="message-attachments">
+            <div className={`${MSG_PARTS.atts} message-attachments`}>
               {message.attachments.map((file) => (
                 <FileChip
                   key={file.id}
@@ -169,12 +181,15 @@ export const MessageView = memo(function MessageView({
           ) : null}
         </div>
       )}
-      <div className="message-meta">
+      <div
+        className={`${mine ? MSG_PARTS.foot : REPLY_PARTS.foot} message-meta`}
+      >
         {message.label && (
           <span className={tagClass({ size: 'sm' })}>{message.label}</span>
         )}
         {shownTime(message.at) ? (
           <time
+            className="ch-time"
             dateTime={fullTime(message.at) && message.at}
             title={fullTime(message.at)}
           >
@@ -182,7 +197,9 @@ export const MessageView = memo(function MessageView({
           </time>
         ) : null}
         {message.usage && (
-          <footer data-testid="turn-summary">{usageText(message.usage)}</footer>
+          <footer className={REPLY_PARTS.usage} data-testid="turn-summary">
+            {usageText(message.usage)}
+          </footer>
         )}
         {message.text && (
           <CopyButton text={message.text} label={t('copy message')} size={12} />
@@ -190,7 +207,9 @@ export const MessageView = memo(function MessageView({
         {footer}
       </div>
       {message.interrupted && (
-        <div className="transcript-notice">{interruptedLabel()}</div>
+        <p className={`${REPLY_PARTS.stopped} transcript-notice`}>
+          {interruptedLabel()}
+        </p>
       )}
     </article>
   );

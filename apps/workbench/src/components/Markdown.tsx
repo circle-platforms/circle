@@ -1,3 +1,4 @@
+import { PROSE } from 'circle-design/components/response';
 import {
   TABLE_PARTS,
   tableClass,
@@ -156,7 +157,7 @@ export const Markdown = memo(function Markdown({ text }: { text: string }) {
   useLocale();
   const sources = useSources();
   return (
-    <div className="markdown">
+    <div className={`${PROSE} markdown`}>
       <ReactMarkdown
         remarkPlugins={
           sources

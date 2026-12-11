@@ -474,84 +474,6 @@ pre:not(.ch-code-body) {
   padding: 28px 28px 32px;
   overflow-wrap: anywhere;
 }
-.message {
-  padding: 15px 0;
-  margin-bottom: 12px;
-}
-.message header {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: var(--ui-tiny);
-  color: var(--muted);
-  margin-bottom: 12px;
-}
-.message header strong {
-  font-weight: 500;
-}
-.message time {
-  font-size: var(--ui-tiny);
-  opacity: 0.8;
-}
-.message.user {
-  background: var(--subtle);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 15px 17px;
-  margin-left: 36px;
-  margin-bottom: 22px;
-}
-.message footer {
-  font-family: var(--mono);
-  font-size: var(--ui-tiny);
-  color: var(--muted);
-  margin-top: 14px;
-}
-.markdown {
-  line-height: 1.85;
-  color: var(--fg);
-  overflow-wrap: anywhere;
-  font-size: var(--ui-size);
-}
-.markdown p {
-  margin-bottom: 13px;
-}
-.markdown p:last-child {
-  margin-bottom: 0;
-}
-.markdown h1,
-.markdown h2,
-.markdown h3 {
-  font-size: calc(var(--ui-size) + 2px);
-  margin: 15px 0 8px;
-}
-.markdown ul,
-.markdown ol {
-  padding-left: 22px;
-  margin: 10px 0;
-}
-.markdown pre:not(.ch-code-body) {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  padding: 14px;
-  border-radius: 7px;
-  font-size: var(--code-size);
-  line-height: 1.7;
-  overflow: auto;
-}
-.markdown :not(pre) > code {
-  font-size: var(--code-size);
-  background: var(--surface);
-  padding: 1px 4px;
-  border-radius: 3px;
-}
-.markdown .ch-code {
-  margin: 8px 0;
-}
-.markdown a {
-  color: var(--accent);
-  text-decoration: underline;
-}
 /* A call standing alone (a command run in the shell, in its message) keeps its room. */
 .tool-call {
   margin: 8px 0 12px;
@@ -881,8 +803,7 @@ button.project-chip > span:first-of-type {
   color: var(--muted);
   font-size: var(--ui-tiny);
 }
-.attachment-strip,
-.message-attachments {
+.attachment-strip {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
@@ -2771,69 +2692,13 @@ textarea.short {
   max-width: 1280px;
   padding: 18px 28px 36px;
 }
+/* Messages and replies down the transcript; words on the way to more work sit closer to
+   what follows, their row under them showing on hover. */
 .message {
-  padding: 0;
   margin: 0 0 22px;
 }
-.message.user {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  background: none;
-  border: 0;
-  border-radius: 0;
-  padding: 0;
-  margin: 0 0 22px 48px;
-}
-.message.user .bubble {
-  max-width: 100%;
-  background: var(--hover);
-  border-radius: 16px;
-  padding: 10px 15px;
-}
-.message.user .bubble .markdown {
-  line-height: 1.7;
-}
-.message-meta {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-  min-height: 24px;
-  margin-top: 4px;
-  color: var(--muted);
-  font-size: var(--ui-tiny);
-  opacity: 0;
-  transition: opacity 0.15s ease;
-}
-.message .message-meta,
-.message:hover .message-meta,
-.message-meta:focus-within,
-.turn-foot {
-  opacity: 1;
-}
-/* Words on the way to more work read with the line under them, so the row takes no place. */
 .message[data-interim] {
-  position: relative;
   margin-bottom: 16px;
-}
-.message[data-interim] .message-meta {
-  position: absolute;
-  top: 100%;
-  right: 0;
-  margin-top: 0;
-  padding-left: 8px;
-  background: var(--bg);
-  opacity: 0;
-  pointer-events: none;
-}
-.message[data-interim]:hover .message-meta,
-.message[data-interim] .message-meta:focus-within {
-  opacity: 1;
-  pointer-events: auto;
-}
-.message-meta footer {
-  margin: 0;
 }
 .turn-summary {
   margin: 4px 0 0;

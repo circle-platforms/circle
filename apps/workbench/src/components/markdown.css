@@ -1,6 +1,3 @@
-.markdown .ch-table-wrap {
-  margin: 10px 0;
-}
 /* A reply's table keeps a readable width and scrolls inside its frame. */
 .markdown-table-scroll > table {
   min-width: 32em;
