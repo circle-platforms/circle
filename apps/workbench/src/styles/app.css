@@ -1122,30 +1122,16 @@ button.project-chip > span:first-of-type {
 .tool-catalog {
   margin-top: 20px;
 }
-.tool-definition {
-  border-bottom: 1px solid var(--border);
-  padding: 15px 0;
-  font-size: var(--ui-small);
-}
-.tool-definition summary {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  cursor: pointer;
-}
-.tool-definition summary > span {
+.tool-definition summary > span:not(.ch-accordion-meta) {
   flex: 1;
+  min-width: 0;
   color: var(--muted);
   font-size: var(--ui-small);
+  font-weight: 400;
 }
 .tool-definition summary > code {
   min-width: 135px;
   font-size: var(--ui-small);
-}
-.tool-definition > p {
-  margin-top: 12px;
-  line-height: 1.8;
-  color: var(--secondary);
 }
 .decision-row {
   display: flex;
@@ -1553,7 +1539,7 @@ textarea.short {
     flex-wrap: wrap;
     gap: 8px;
   }
-  .tool-definition summary > span:not(.ch-badge) {
+  .tool-definition summary > span:not(.ch-accordion-meta) {
     flex-basis: 100%;
     order: 4;
   }
@@ -2360,21 +2346,8 @@ textarea.short {
   white-space: nowrap;
 }
 /* A badge keeps its own width in rows whose spans grow. */
-.record-main > span.ch-badge,
-.tool-definition summary > span.ch-badge {
+.record-main > span.ch-badge {
   flex: 0 0 auto;
-}
-.tool-prompt {
-  margin-top: 10px;
-  max-height: 260px;
-  overflow: auto;
-  padding: 10px 12px;
-  border-radius: 7px;
-  background: var(--subtle);
-  font-size: var(--ui-tiny);
-  line-height: 1.6;
-  white-space: pre-wrap;
-  color: var(--muted);
 }
 /* The folder on the welcome page: its name, then the path, cut at the start. */
 .workspace-trust {

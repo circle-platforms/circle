@@ -1,4 +1,8 @@
 import {
+  ACCORDION_PARTS,
+  accordionClass,
+} from 'circle-design/components/accordion';
+import {
   listClass,
   rowClass,
   ROW_PARTS,
@@ -41,7 +45,6 @@ import {
   BookOpen,
   Folder,
   Monitor,
-  Code,
   Plug,
   MessageSquare,
 } from 'lucide-react';
@@ -1088,15 +1091,27 @@ export function McpPage() {
                 {t('reconnect')}
               </Button>
             </div>
-            {server.tools.map((tool) => (
-              <details key={tool.name} className="tool-definition">
-                <summary>
-                  {tool.name}
-                  <span>{tool.description}</span>
-                </summary>
-                <DataBlock title={t('input schema')} value={tool.schema} />
-              </details>
-            ))}
+            <div className={`${accordionClass()} tool-catalog`}>
+              {server.tools.map((tool) => (
+                <details
+                  key={tool.name}
+                  className={`${ACCORDION_PARTS.item} tool-definition`}
+                >
+                  <summary>
+                    <ChevronRight
+                      size={14}
+                      className={ACCORDION_PARTS.chev}
+                      aria-hidden="true"
+                    />
+                    <code>{tool.name}</code>
+                    <span>{tool.description}</span>
+                  </summary>
+                  <div className={ACCORDION_PARTS.body}>
+                    <DataBlock title={t('input schema')} value={tool.schema} />
+                  </div>
+                </details>
+              ))}
+            </div>
             {!server.tools.length && (
               <p className="muted">{t('no tools discovered')}</p>
             )}
@@ -1682,7 +1697,7 @@ export function ToolsPage() {
         onChange={setQuery}
         label={t('search tools')}
       />
-      <div className="tool-catalog">
+      <div className={`${accordionClass()} tool-catalog`}>
         {(runtime.mode === 'live' ? (snapshot.tools ?? []) : BUILTIN_TOOL_INFO)
           .filter((tool) =>
             (tool.name + ' ' + tool.description).includes(query),
@@ -1699,17 +1714,30 @@ export function ToolsPage() {
               tool.description.split(/(?<=\.)\s|\n/)[0]!.slice(0, 160)
             ).replaceAll('**', '');
             return (
-              <details className="tool-definition" key={tool.name}>
+              <details
+                className={`${ACCORDION_PARTS.item} tool-definition`}
+                key={tool.name}
+              >
                 <summary>
-                  <Code size={15} />
+                  <ChevronRight
+                    size={14}
+                    className={ACCORDION_PARTS.chev}
+                    aria-hidden="true"
+                  />
                   <code>{tool.name}</code>
                   <span>{line}</span>
-                  <Badge>{TOOL_KIND[tool.kind]?.() ?? tool.kind}</Badge>
+                  <span className={ACCORDION_PARTS.meta}>
+                    <Badge>{TOOL_KIND[tool.kind]?.() ?? tool.kind}</Badge>
+                  </span>
                 </summary>
-                <p>{(known?.detail ?? tool.detail).replaceAll('**', '')}</p>
-                {runtime.mode === 'live' && (
-                  <pre className="tool-prompt">{tool.description}</pre>
-                )}
+                <div className={ACCORDION_PARTS.body}>
+                  <p>{(known?.detail ?? tool.detail).replaceAll('**', '')}</p>
+                  {runtime.mode === 'live' && (
+                    <pre className={`${TECH_PRE} tool-prompt`}>
+                      {tool.description}
+                    </pre>
+                  )}
+                </div>
               </details>
             );
           })}
