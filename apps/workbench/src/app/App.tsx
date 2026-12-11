@@ -1793,7 +1793,7 @@ export function App() {
             />
           </div>
           <main className="workspace">
-            <header className="topbar">
+            <header className={`${WB_PARTS.head} topbar`}>
               <div className="topbar-title">
                 <IconButton
                   label={t('show or hide the sidebar')}
@@ -1802,7 +1802,7 @@ export function App() {
                   <PanelLeft size={16} />
                 </IconButton>
                 {page || home ? (
-                  <span className="page-title">
+                  <span className={`${WB_PARTS.pageTitle} page-title`}>
                     {home ? t('new session') : shellPageTitle(page!)}
                   </span>
                 ) : (
@@ -1878,7 +1878,7 @@ export function App() {
                     </span>
                   ))}
               </div>
-              <div className="topbar-actions">
+              <div className={`${WB_PARTS.headEnd} topbar-actions`}>
                 {!page && !home && (
                   <PanelButtons
                     panel={panel}

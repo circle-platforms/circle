@@ -256,6 +256,8 @@ pre:not(.ch-code-body) {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* The top bar is the design library's frame head (ch-wb-head): no rule under it, as the
+   conversation and the drawer share its ground. Here only its size and spacing. */
 .topbar {
   height: 51px;
   flex-shrink: 0;
@@ -263,7 +265,6 @@ pre:not(.ch-code-body) {
   align-items: center;
   justify-content: space-between;
   padding: 0 20px;
-  border-bottom: 1px solid var(--border);
   gap: 15px;
 }
 .topbar-actions {
@@ -1265,7 +1266,6 @@ button.sidebar-brand {
 .topbar {
   height: 52px;
   padding: 0 14px 0 22px;
-  border-bottom: 1px solid var(--border);
 }
 .topbar-title {
   display: flex;
@@ -1286,14 +1286,10 @@ button.sidebar-brand {
   max-width: min(46vw, calc(100% + 6px));
   margin-left: -6px;
 }
+/* A page's name is the design library's (ch-wb-page-title); it hangs into the bar's padding
+   as the title button does, so its words line up with a session title's. */
 .page-title {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.page-title {
-  color: var(--text-primary);
-  font: var(--t-section-title);
+  margin-left: -6px;
 }
 @media (max-width: 360px) {
   .topbar {
