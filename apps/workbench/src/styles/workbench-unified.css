@@ -15,13 +15,6 @@
   background: var(--active);
   color: var(--fg);
 }
-.search-field {
-  min-height: var(--workbench-control-height);
-  border-radius: var(--radius);
-}
-.search-field > svg {
-  flex: 0 0 auto;
-}
 .fold-title {
   min-height: var(--workbench-control-height);
   width: 100%;

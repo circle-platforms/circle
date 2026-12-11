@@ -1,4 +1,8 @@
 import {
+  searchClass,
+  searchClearClass,
+} from 'circle-design/components/search-field';
+import {
   dotClass,
   statusClass,
   type BadgeTone,
@@ -80,8 +84,8 @@ export function SearchInput({
 }) {
   const focus = autoFocus || Boolean(inputProps?.autoFocus);
   return (
-    <div className="search-field">
-      <Search size={15} />
+    <div className={`${searchClass()} search-field`}>
+      <Search size={14} className="ch-i" aria-hidden="true" />
       <input
         {...inputProps}
         aria-label={label}
@@ -91,15 +95,16 @@ export function SearchInput({
         data-initial-focus={focus ? '' : undefined}
         onChange={(event) => onChange(event.target.value)}
       />
-      {value && (
-        <IconButton
-          type="button"
-          label={t('clear search')}
-          onClick={() => onChange('')}
-        >
-          <X size={13} />
-        </IconButton>
-      )}
+      {/* Shown by the library's style once there is text; the placeholder tells it there is none. */}
+      <button
+        type="button"
+        className={searchClearClass()}
+        aria-label={t('clear search')}
+        title={t('clear search')}
+        onClick={() => onChange('')}
+      >
+        <X size={14} className="ch-i" aria-hidden="true" />
+      </button>
     </div>
   );
 }
