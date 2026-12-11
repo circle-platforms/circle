@@ -1,3 +1,18 @@
+import { modelClass } from 'circle-design/components/model-picker';
+import {
+  MENU_PARTS,
+  menuClass,
+  menuItemClass,
+} from 'circle-design/components/dropdown-menu';
+import {
+  COMPOSER_PARTS,
+  composerClass,
+} from 'circle-design/components/composer';
+import { SLASH_PARTS, slashClass } from 'circle-design/components/slash-menu';
+import {
+  MENTION_PARTS,
+  mentionClass,
+} from 'circle-design/components/mention-picker';
 import { WAIT_PARTS, waitClass } from 'circle-design/components/waiting';
 import { btnClass } from 'circle-design/components/button';
 import { REPLY_PARTS } from 'circle-design/components/response';
@@ -31,7 +46,6 @@ import {
   X,
   ArrowRight,
   ChevronDown,
-  ChevronUp,
   Pencil,
   Trash2,
   Clock,
@@ -53,7 +67,6 @@ import {
   IconButton,
   FileChip,
   Status,
-  AttentionDot,
   FIELD,
 } from '../components/common';
 import { Markdown } from '../components/Markdown';
@@ -714,6 +727,13 @@ export function Conversation({
   );
   // A page's dialog while Circle works also waits here, to be answered from the conversation.
   const browser = useBrowserState(session.id);
+  // What the box's ring shows: a turn at work, or one that waits on the person.
+  const activity = composerActivity(
+    session,
+    pending,
+    browser?.waiting === true || browser?.control === 'user',
+    session.controlWaiting,
+  );
   // Approvals sit under the call they wait for; the rest after the last message.
   const toolIds = new Set(
     messages.flatMap((message) => (message.tool ? [message.tool.id] : [])),
@@ -1109,9 +1129,12 @@ export function Conversation({
             <RecoveredInputs key={session.id} sessionId={session.id} />
           )}
           {pending.length > 0 && (
-            <button className="interaction-summary" onClick={showRequest}>
-              {/* The line already says it waits; a second "waiting" word repeated it. */}
-              <AttentionDot />
+            <button
+              type="button"
+              className={`${COMPOSER_PARTS.pending} interaction-summary`}
+              onClick={showRequest}
+            >
+              {/* The line already says it waits (its dot); a second "waiting" word repeated it. */}
               <span>
                 {tn(
                   pending.length,
@@ -1119,7 +1142,7 @@ export function Conversation({
                   '{n} requests waiting for you',
                 )}
               </span>
-              <ArrowRight size={13} />
+              <ArrowRight size={13} className="ch-i" aria-hidden />
             </button>
           )}
           {editingQueue &&
@@ -1159,13 +1182,13 @@ export function Conversation({
             )}
           {session.queue.length > 0 && (
             <section
-              className="queue"
+              className={`${COMPOSER_PARTS.queue} queue`}
               aria-label={t('queued messages')}
               data-open={queueOpen || undefined}
             >
               <button
                 type="button"
-                className="queue-heading"
+                className={`${COMPOSER_PARTS.queueHead} queue-heading`}
                 aria-expanded={queueOpen}
                 onClick={() => setQueueOpen((open) => !open)}
               >
@@ -1176,15 +1199,11 @@ export function Conversation({
                     '{n} messages queued',
                   )}
                 </span>
-                {queueOpen ? (
-                  <ChevronUp size={15} />
-                ) : (
-                  <ChevronDown size={15} />
-                )}
+                <ChevronDown size={15} className="ch-i" aria-hidden />
               </button>
               {queueOpen && (
                 <>
-                  <ul className="queue-list">
+                  <ul className={`${COMPOSER_PARTS.queueList} queue-list`}>
                     {session.queue.map((item) => (
                       <li key={item.id}>
                         {editingQueue?.id === item.id ? (
@@ -1296,7 +1315,7 @@ export function Conversation({
                       </li>
                     ))}
                   </ul>
-                  <footer>
+                  <footer className={COMPOSER_PARTS.queueFoot}>
                     <Button
                       type="button"
                       className="danger"
@@ -1316,15 +1335,16 @@ export function Conversation({
             </section>
           )}
           <div
-            className="composer"
+            className={`${composerClass()} composer`}
             data-mode={sessionMode(session)}
-            data-state={session.state}
-            data-activity={composerActivity(
-              session,
-              pending,
-              browser?.waiting === true || browser?.control === 'user',
-              session.controlWaiting,
-            )}
+            data-state={
+              session.state === 'paused'
+                ? 'paused'
+                : activity === 'idle'
+                  ? undefined
+                  : activity
+            }
+            data-activity={activity}
             onDragOver={(event) => {
               if (Array.from(event.dataTransfer.types).includes('Files'))
                 event.preventDefault();
@@ -1338,27 +1358,50 @@ export function Conversation({
           >
             {!dismissed && completions.length > 0 && (
               <div
-                className="completion-list"
+                className={`${menuClass()} ${mention !== undefined && !slash ? mentionClass() : slashClass()} completion-list`}
                 role="listbox"
                 aria-label={t('input completions')}
               >
                 {completions.map((item, index) => (
                   <button
+                    type="button"
                     key={item.name}
                     role="option"
                     aria-selected={index === completionIndex}
-                    className={index === completionIndex ? 'selected' : ''}
+                    className={`${menuItemClass()}${index === completionIndex ? ' selected' : ''}`}
                     onMouseDown={(event) => event.preventDefault()}
                     onClick={() => chooseCompletion(index)}
                   >
-                    <span>{item.name}</span>
-                    <small>{item.description}</small>
+                    {mention !== undefined && !slash ? (
+                      <>
+                        <span
+                          className={`${MENU_PARTS.label} ${MENTION_PARTS.path}`}
+                        >
+                          {item.name}
+                        </span>
+                        <span className={MENTION_PARTS.lang}>
+                          {item.description}
+                        </span>
+                      </>
+                    ) : (
+                      <>
+                        <span
+                          className={`${MENU_PARTS.label} ${SLASH_PARTS.cmd}`}
+                        >
+                          {item.name}
+                        </span>
+                        <span className={SLASH_PARTS.desc}>
+                          {item.description}
+                        </span>
+                      </>
+                    )}
                   </button>
                 ))}
               </div>
             )}
             <textarea
               ref={input}
+              className={COMPOSER_PARTS.input}
               style={{ fieldSizing: 'content' }}
               rows={1}
               aria-label={t('message')}
@@ -1521,7 +1564,7 @@ export function Conversation({
               }}
             />
             {session.attachments.length > 0 && (
-              <div className="attachment-strip">
+              <div className={`${COMPOSER_PARTS.atts} attachment-strip`}>
                 {session.attachments.map((file) => (
                   <FileChip
                     key={file.id}
@@ -1544,10 +1587,13 @@ export function Conversation({
                 ))}
               </div>
             )}
-            <div className="composer-send">
+            <div className={`${COMPOSER_PARTS.keys} composer-send`}>
               {session.state === 'waiting' ? (
-                <IconButton
-                  label={t('pause conversation')}
+                <button
+                  type="button"
+                  className={COMPOSER_PARTS.pause}
+                  aria-label={t('pause conversation')}
+                  title={t('pause conversation')}
                   onClick={() => {
                     perform(() =>
                       runtime.change((state) => {
@@ -1557,11 +1603,18 @@ export function Conversation({
                     runtime.request('abort');
                   }}
                 >
-                  <Square size={13} />
-                </IconButton>
+                  <Square
+                    size={12}
+                    className={`ch-i ${COMPOSER_PARTS.stop}`}
+                    aria-hidden
+                  />
+                </button>
               ) : session.state === 'paused' ? (
-                <IconButton
-                  label={t('resume conversation')}
+                <button
+                  type="button"
+                  className={COMPOSER_PARTS.pause}
+                  aria-label={t('resume conversation')}
+                  title={t('resume conversation')}
                   onClick={() => {
                     perform(() =>
                       runtime.change((state) => {
@@ -1571,22 +1624,27 @@ export function Conversation({
                     runtime.request('resume');
                   }}
                 >
-                  <Play size={14} />
-                </IconButton>
+                  <Play
+                    size={14}
+                    className={`ch-i ${COMPOSER_PARTS.play}`}
+                    aria-hidden
+                  />
+                </button>
               ) : null}
               <button
-                className="send"
+                type="button"
+                className={`${COMPOSER_PARTS.send} send`}
                 aria-label={t('send message')}
                 disabled={!session.draft.trim()}
                 onClick={() => act(() => runtime.send())}
               >
-                <ArrowUp size={16} />
+                <ArrowUp size={16} className="ch-i" aria-hidden />
               </button>
             </div>
           </div>
           {/* Under the box, as Claude has it: attach and mode on the left, model and
             thinking depth on the right. Nothing else sits above or below the box. */}
-          <div className="composer-footbar">
+          <div className={`${COMPOSER_PARTS.bar} composer-footbar`}>
             <div>
               <IconButton label={t('attach files')} onClick={onAttach}>
                 <Plus size={16} />
@@ -1601,7 +1659,7 @@ export function Conversation({
             <div>
               {runtime.mode === 'live' && !snapshot.runtime?.configured ? (
                 <button
-                  className="footbar-button attention"
+                  className={`${modelClass({ attention: true })} footbar-button attention`}
                   onClick={() => onDialog('connect')}
                 >
                   {t('connect a model')}

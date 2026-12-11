@@ -1,3 +1,7 @@
+import {
+  COMPOSER_PARTS,
+  composerClass,
+} from 'circle-design/components/composer';
 import { desktopHost } from '../host';
 import type { ChatFile } from '../../../../src/remote_bot_protocol';
 import type { CertificateChallenge } from '../model/types';
@@ -823,7 +827,7 @@ function Chat({
       </div>
       <div className="composer-area">
         <form
-          className="composer"
+          className={`${composerClass()} composer remote-composer`}
           onSubmit={(event) => {
             event.preventDefault();
             void act('send');
@@ -831,6 +835,7 @@ function Chat({
         >
           <textarea
             id="remote-bot-input"
+            className={COMPOSER_PARTS.input}
             rows={1}
             aria-label={inputLabel}
             placeholder={inputLabel}
@@ -848,7 +853,7 @@ function Chat({
             }}
           />
           {files.length > 0 && (
-            <div className="attachment-strip">
+            <div className={`${COMPOSER_PARTS.atts} attachment-strip`}>
               {files.map((file, index) => (
                 <FileChip
                   key={`${index}:${file.sha256}:${file.name}`}

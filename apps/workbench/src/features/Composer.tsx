@@ -1,3 +1,9 @@
+import { COMPOSER_PARTS } from 'circle-design/components/composer';
+import {
+  MODEL_PARTS,
+  modelClass,
+  modelMenuClass,
+} from 'circle-design/components/model-picker';
 import { menuClass } from 'circle-design/components/dropdown-menu';
 import { useRuntime } from '../app/context';
 import { connectionState } from '../model/connection-state';
@@ -86,15 +92,15 @@ export function ModeMenu({
     <DropdownMenu.Root modal={false}>
       <DropdownMenu.Trigger asChild>
         <button
-          className="footbar-button mode-button"
+          className={`${COMPOSER_PARTS.chip} ${COMPOSER_PARTS.mode} footbar-button mode-button`}
           data-mode={mode}
           aria-label={t('approval mode')}
           title={MODE_TEXT[mode].detail()}
           onMouseDown={(event) => event.preventDefault()}
         >
-          <Icon size={13} />
+          <Icon size={13} className="ch-i" aria-hidden />
           {MODE_TEXT[mode].label()}
-          <ChevronDown size={11} />
+          <ChevronDown size={11} className="ch-i" aria-hidden />
         </button>
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
@@ -196,12 +202,12 @@ export function ModelMenu({
   if (connection === 'stopped' || connection === 'restarting')
     return (
       <button
-        className="footbar-button attention"
+        className={`${modelClass({ attention: true })} footbar-button attention`}
         disabled={connection === 'restarting' || !runtime.restartRuntime}
         onClick={() => void perform(() => runtime.restartRuntime!())}
       >
         <i
-          className="model-status"
+          className={`${MODEL_PARTS.dot} model-status`}
           data-state={connection}
           aria-hidden="true"
         />
@@ -218,24 +224,27 @@ export function ModelMenu({
     <DropdownMenu.Root modal={false}>
       <DropdownMenu.Trigger asChild>
         <button
-          className="footbar-button"
+          className={`${modelClass()} footbar-button`}
           aria-label={t('model')}
           onMouseDown={(event) => event.preventDefault()}
         >
           <i
-            className="model-status"
+            className={`${MODEL_PARTS.dot} model-status`}
             data-state={connection}
             aria-hidden="true"
           />
-          <span className="footbar-model" title={session.model}>
+          <span
+            className={`${MODEL_PARTS.name} footbar-model`}
+            title={session.model}
+          >
             {session.model}
           </span>
-          <ChevronDown size={11} />
+          <ChevronDown size={11} className="ch-i" aria-hidden />
         </button>
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
         <DropdownMenu.Content
-          className={`${menuClass()} composer-menu footbar-menu model-menu${side === 'bottom' ? ' home-menu' : ''}`}
+          className={`${menuClass()} ${modelMenuClass()} composer-menu footbar-menu model-menu${side === 'bottom' ? ' home-menu' : ''}`}
           side={side}
           // Home menus always open downward and scroll within the room below;
           // flipping would cover the composer they belong to.
@@ -280,17 +289,17 @@ export function EffortMenu({
     <DropdownMenu.Root modal={false}>
       <DropdownMenu.Trigger asChild>
         <button
-          className="footbar-button"
+          className={`${modelClass()} footbar-button`}
           aria-label={t('thinking depth')}
           onMouseDown={(event) => event.preventDefault()}
         >
           {EFFORT_TEXT[session.effort]?.label() ?? session.effort}
-          <ChevronDown size={11} />
+          <ChevronDown size={11} className="ch-i" aria-hidden />
         </button>
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
         <DropdownMenu.Content
-          className={`${menuClass()} composer-menu footbar-menu effort-menu${side === 'bottom' ? ' home-menu' : ''}`}
+          className={`${menuClass()} ${modelMenuClass({ effort: true })} composer-menu footbar-menu effort-menu${side === 'bottom' ? ' home-menu' : ''}`}
           side={side}
           // Home menus always open downward and scroll within the room below;
           // flipping would cover the composer they belong to.

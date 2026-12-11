@@ -14,15 +14,14 @@
 .home-composer .composer {
   min-height: 108px;
 }
+/* The remote bot's box has its own row of buttons and no round keys. */
+.remote-composer {
+  --keys: 18px;
+}
 .home-composer .completion-list {
   max-height: min(320px, 35vh);
   overflow-y: auto;
   overscroll-behavior: contain;
-}
-.composer-footbar button:focus-visible,
-.composer .completion-list button:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 2px;
 }
 .composer .attachment-strip {
   overflow-x: auto;

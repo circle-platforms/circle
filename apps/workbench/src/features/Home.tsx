@@ -1,4 +1,13 @@
-import { menuClass } from 'circle-design/components/dropdown-menu';
+import {
+  COMPOSER_PARTS,
+  composerClass,
+} from 'circle-design/components/composer';
+import { SLASH_PARTS, slashClass } from 'circle-design/components/slash-menu';
+import {
+  menuClass,
+  menuItemClass,
+  MENU_PARTS,
+} from 'circle-design/components/dropdown-menu';
 import { RemoteBotLink } from './RemoteBotChat';
 import { taskWorkspaceIds } from '../model/session-management';
 import { workspaceHint } from '../model/workspace-label';
@@ -379,33 +388,37 @@ export function Home({
       </div>
       <div className="home-composer">
         <div
-          className="composer"
+          className={`${composerClass()} composer`}
           data-mode={mode}
-          data-state={submitting ? 'waiting' : 'idle'}
+          data-sending={submitting || undefined}
         >
           {!dismissed && completions.length > 0 && (
             <div
-              className="completion-list"
+              className={`${menuClass()} ${slashClass()} completion-list`}
               role="listbox"
               aria-label={t('input completions')}
             >
               {completions.map((item, index) => (
                 <button
+                  type="button"
                   key={item.name}
                   role="option"
                   aria-selected={index === completionIndex}
-                  className={index === completionIndex ? 'selected' : ''}
+                  className={`${menuItemClass()}${index === completionIndex ? ' selected' : ''}`}
                   onMouseDown={(event) => event.preventDefault()}
                   onClick={() => chooseCompletion(index)}
                 >
-                  <span>{item.name}</span>
-                  <small>{item.description}</small>
+                  <span className={`${MENU_PARTS.label} ${SLASH_PARTS.cmd}`}>
+                    {item.name}
+                  </span>
+                  <span className={SLASH_PARTS.desc}>{item.description}</span>
                 </button>
               ))}
             </div>
           )}
           <textarea
             ref={message}
+            className={COMPOSER_PARTS.input}
             autoFocus
             rows={3}
             aria-label={t('message')}
@@ -462,7 +475,7 @@ export function Home({
             }}
           />
           {attachments.length > 0 && (
-            <div className="attachment-strip">
+            <div className={`${COMPOSER_PARTS.atts} attachment-strip`}>
               {attachments.map((file) => (
                 <FileChip
                   key={file.id}
@@ -476,18 +489,19 @@ export function Home({
               ))}
             </div>
           )}
-          <div className="composer-send">
+          <div className={`${COMPOSER_PARTS.keys} composer-send`}>
             <button
-              className="send"
+              type="button"
+              className={`${COMPOSER_PARTS.send} send`}
               aria-label={t('send message')}
               disabled={!draft.trim() || submitting}
               onClick={send}
             >
-              <ArrowUp size={16} />
+              <ArrowUp size={16} className="ch-i" aria-hidden />
             </button>
           </div>
         </div>
-        <div className="composer-footbar">
+        <div className={`${COMPOSER_PARTS.bar} composer-footbar`}>
           <div>
             <IconButton
               label={t('attach files')}
@@ -517,7 +531,7 @@ export function Home({
             >
               <DropdownMenu.Trigger asChild>
                 <button
-                  className="footbar-button"
+                  className={`${COMPOSER_PARTS.chip} footbar-button`}
                   aria-label={t('choose a project')}
                   title={project?.path}
                 >

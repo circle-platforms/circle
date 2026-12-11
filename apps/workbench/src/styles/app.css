@@ -390,11 +390,6 @@ pre:not(.ch-code-body) {
   gap: 6px;
   flex-shrink: 0;
 }
-.send {
-  background: var(--inverse-surface);
-  border-color: var(--inverse-surface);
-  color: var(--text-inverse);
-}
 .danger {
   color: var(--negative-text);
 }
@@ -585,36 +580,6 @@ button.project-chip > span:first-of-type {
 .checkout-move-note[role='alert'] {
   color: var(--negative-text);
 }
-.composer {
-  position: relative;
-  border: 1px solid var(--control-border);
-  border-radius: 9px;
-  background: var(--input);
-  box-shadow: 0 2px 8px color-mix(in srgb, var(--fg) 2%, transparent);
-}
-.composer:focus-within {
-  border-color: var(--focus-ring);
-}
-.composer textarea {
-  display: block;
-  width: 100%;
-  min-height: 66px;
-  max-height: 180px;
-  resize: none;
-  border: 0;
-  background: none;
-  border-radius: 9px;
-  outline: none;
-  padding: 14px 14px 8px;
-  line-height: 1.75;
-  font-size: var(--ui-size);
-}
-.composer textarea:focus-visible {
-  outline: none;
-}
-.composer textarea::placeholder {
-  color: var(--muted);
-}
 .composer-toolbar {
   display: flex;
   justify-content: space-between;
@@ -628,24 +593,6 @@ button.project-chip > span:first-of-type {
   gap: 8px;
   min-width: 0;
 }
-.send {
-  width: 29px;
-  height: 29px;
-  border-radius: 6px;
-  display: grid;
-  place-items: center;
-  flex-shrink: 0;
-}
-.mode-button {
-  padding: 5px 7px;
-  border-radius: 5px;
-  color: var(--muted);
-  font-size: var(--ui-tiny);
-}
-.mode-button.active {
-  background: var(--read-bg);
-  color: var(--fg);
-}
 .archive-banner {
   display: flex;
   align-items: center;
@@ -656,76 +603,6 @@ button.project-chip > span:first-of-type {
   border-top: 1px solid var(--border);
   font-size: var(--ui-small);
 }
-.interaction-summary {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: var(--ui-tiny);
-  border: 1px solid var(--border);
-  background: var(--subtle);
-  padding: 7px 10px;
-  margin-bottom: 9px;
-  border-radius: 6px;
-  text-align: left;
-}
-.interaction-summary > span:nth-child(2) {
-  flex: 1;
-  color: var(--secondary);
-}
-.queue {
-  /* Queued messages, as Claude lists them: a folding heading, one row per message
-     with its menu, and clear all at the foot. */
-  margin-bottom: 10px;
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  background: var(--subtle);
-  font-size: var(--ui-size);
-  overflow: hidden;
-}
-.queue-heading {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  width: 100%;
-  padding: 10px 14px;
-  border: 0;
-  background: none;
-  color: var(--fg);
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-.queue[data-open] > .queue-heading {
-  border-bottom: 1px solid var(--border);
-}
-.queue-heading > svg {
-  color: var(--muted);
-}
-.queue-list {
-  max-height: 180px;
-  margin: 0;
-  padding: 0 6px;
-  overflow: auto;
-  list-style: none;
-}
-.queue-list > li {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 36px;
-  padding: 4px 8px;
-}
-.queue-list > li + li {
-  border-top: 1px solid var(--border);
-}
-.queue-list p {
-  flex: 1;
-  min-width: 0;
-  margin: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 .queue-list > li > .ch-icon-btn {
   opacity: 0;
 }
@@ -734,52 +611,15 @@ button.project-chip > span:first-of-type {
 .queue-list > li > .ch-icon-btn[data-state='open'] {
   opacity: 1;
 }
-.queue > footer {
-  display: flex;
-  justify-content: flex-end;
-  padding: 6px 14px 8px;
-  border-top: 1px solid var(--border);
-}
+/* The completions open right above the box, as wide as it. */
 .completion-list {
   position: absolute;
   bottom: calc(100% + 7px);
   left: 0;
   right: 0;
+  width: auto;
+  max-width: none;
   z-index: 15;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 5px;
-  box-shadow: 0 10px 30px color-mix(in srgb, var(--fg) 10%, transparent);
-}
-.completion-list button {
-  display: flex;
-  gap: 14px;
-  width: 100%;
-  padding: 9px;
-  text-align: left;
-  border-radius: 4px;
-}
-.completion-list button.selected {
-  background: var(--active);
-}
-.completion-list span {
-  font-family: var(--mono);
-  min-width: 140px;
-  font-size: var(--ui-small);
-}
-.completion-list small {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  color: var(--muted);
-  font-size: var(--ui-tiny);
-}
-.attachment-strip {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  padding: 0 12px 6px;
 }
 .file-chip {
   /* A long name stops here, its extension still showing. */
@@ -1673,9 +1513,9 @@ textarea.short {
     padding: 0 12px 8px;
     max-height: 60%;
   }
+  /* A phone does not zoom into a box whose words are 16 pixels. */
   .composer textarea {
     font-size: 16px;
-    min-height: 50px;
   }
   .composer-toolbar {
     gap: 5px;
@@ -2155,102 +1995,6 @@ textarea.short {
   padding: 10px 0 4px;
 }
 
-/* The composer frame takes the approval mode's colour, as the mode word in the terminal's
-   frame does: blue to accept edits, violet to plan, orange for auto; manual keeps the border. */
-.composer::before {
-  content: '';
-  position: absolute;
-  inset: -1px;
-  border-radius: 10px;
-  padding: 1.5px;
-  pointer-events: none;
-  opacity: 0;
-  transition: opacity 0.25s ease;
-  -webkit-mask:
-    linear-gradient(var(--fg) 0 0) content-box,
-    linear-gradient(var(--fg) 0 0);
-  -webkit-mask-composite: xor;
-  mask-composite: exclude;
-}
-.composer[data-mode='accept-edits']::before {
-  opacity: 1;
-  background: var(--accent);
-}
-.composer[data-mode='plan']::before {
-  opacity: 1;
-  background: var(--violet);
-}
-.composer[data-mode='auto']::before {
-  opacity: 1;
-  background: var(--attention);
-}
-@property --composer-phase {
-  syntax: '<angle>';
-  initial-value: 0deg;
-  inherits: false;
-}
-/* While a turn works, a rainbow ring runs just inside the frame, so the mode's colour
-   stays around it. It stands still while the turn waits on the person and goes when the
-   turn ends. */
-.composer::after {
-  content: '';
-  position: absolute;
-  inset: 1px;
-  border-radius: 8px;
-  padding: 1.5px;
-  pointer-events: none;
-  transition: opacity 0.25s ease;
-  background: conic-gradient(from var(--composer-phase), var(--composer-stops));
-  -webkit-mask:
-    linear-gradient(var(--fg) 0 0) content-box,
-    linear-gradient(var(--fg) 0 0);
-  -webkit-mask-composite: xor;
-  mask-composite: exclude;
-  animation: composer-flow 4s linear infinite;
-  animation-play-state: paused;
-  opacity: 0;
-}
-.composer[data-activity='working']::after,
-.composer[data-activity='waiting']::after {
-  opacity: 1;
-}
-.composer[data-activity='working']::after {
-  animation-play-state: running;
-}
-@keyframes composer-flow {
-  to {
-    --composer-phase: 360deg;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .composer::after {
-    animation: none;
-  }
-}
-
-/* The approval mode in the composer and its menu. */
-.mode-button {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  white-space: nowrap;
-}
-.mode-button:hover {
-  background: var(--hover);
-  color: var(--fg);
-}
-.mode-button[data-mode='accept-edits'] {
-  background: var(--read-bg);
-  color: var(--fg);
-}
-.mode-button[data-mode='plan'] {
-  background: var(--write-bg);
-  color: var(--fg);
-}
-.mode-button[data-mode='auto'] {
-  background: color-mix(in srgb, var(--attention) 18%, var(--bg));
-  color: var(--fg);
-}
 .mode-menu {
   min-width: 290px;
 }
@@ -2652,81 +2396,6 @@ textarea.short {
   margin-left: auto;
   margin-right: auto;
 }
-.composer {
-  border-radius: 16px;
-  box-shadow: 0 1px 6px color-mix(in srgb, var(--fg) 5%, transparent);
-}
-.composer::before {
-  border-radius: 17px;
-}
-/* One pixel inside the frame: the ring's corners follow the frame's. */
-.composer::after {
-  border-radius: 15px;
-}
-/* One line, with the buttons beside it; it grows as lines are typed. */
-.composer textarea {
-  min-height: 46px;
-  padding: 11px 96px 11px 18px;
-  border-radius: 16px;
-}
-.composer .attachment-strip {
-  padding: 10px 14px 0;
-}
-.composer-send {
-  position: absolute;
-  right: 8px;
-  bottom: 7px;
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-.composer-send .send {
-  width: 32px;
-  height: 32px;
-  border-radius: 50%;
-}
-.composer-send .send:disabled {
-  background: var(--active);
-  border-color: var(--active);
-  color: var(--muted);
-}
-.composer-footbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 7px 2px 0;
-}
-.composer-footbar > div {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  min-width: 0;
-}
-.footbar-button,
-.composer-footbar .mode-button {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 28px;
-  padding: 0 8px;
-  border-radius: 7px;
-  background: none;
-  color: var(--secondary);
-  font-size: var(--ui-small);
-  white-space: nowrap;
-}
-.footbar-button:hover,
-.footbar-button[data-state='open'] {
-  background: var(--hover);
-  color: var(--fg);
-}
-.footbar-button svg {
-  color: var(--muted);
-}
-.footbar-button.attention {
-  color: var(--status-warn-text);
-}
 /* The ChatGPT sign-in address: long, wrapped anywhere, selectable as a whole. */
 .sign-in-address {
   display: block;
@@ -2735,23 +2404,6 @@ textarea.short {
   overflow-wrap: anywhere;
   white-space: normal;
   user-select: all;
-}
-.footbar-model {
-  max-width: 190px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.composer-footbar .mode-button[data-mode='accept-edits'] {
-  color: var(--accent);
-}
-.composer-footbar .mode-button[data-mode='auto'] {
-  color: var(--attention);
-}
-.composer-footbar .mode-button[data-mode='plan'] {
-  color: var(--violet);
-}
-.composer-footbar .mode-button[data-mode] svg {
-  color: inherit;
 }
 .footbar-menu {
   min-width: 220px;
@@ -2804,9 +2456,6 @@ textarea.short {
   background: var(--surface);
   box-shadow: 0 10px 30px color-mix(in srgb, var(--fg) 14%, transparent);
   font-size: var(--ui-small);
-}
-.interaction-summary {
-  border-radius: 12px;
 }
 @media (max-width: 1200px) {
   .workbench {
@@ -3334,24 +2983,6 @@ textarea.short {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-/* The connection light beside the model under the message box. */
-.model-status {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  flex-shrink: 0;
-  background: var(--status-muted);
-}
-.model-status[data-state='ready'] {
-  background: var(--status-pass);
-}
-.model-status[data-state='not-configured'],
-.model-status[data-state='restarting'] {
-  background: var(--status-warn);
-}
-.model-status[data-state='stopped'] {
-  background: var(--negative);
 }
 /* Circle's name at the foot of the sidebar, left of search and settings. */
 .brand:empty {
