@@ -1,3 +1,4 @@
+import { tooltipClass } from 'circle-design/components/tooltip';
 import { knowledgeServerBound } from '../model/knowledge';
 import { isHubConnected } from '../model/remote-bot';
 import { KnowledgeSyncStatus } from '../features/KnowledgePage';
@@ -1237,7 +1238,7 @@ function RecentHover({
       <Tooltip.Trigger asChild>{children}</Tooltip.Trigger>
       <Tooltip.Portal>
         <Tooltip.Content
-          className="tooltip session-hover"
+          className={`${tooltipClass()} session-hover`}
           side="right"
           align="start"
           sideOffset={8}

@@ -1,3 +1,4 @@
+import { tooltipClass } from 'circle-design/components/tooltip';
 import { useSources } from '../components/SourceNavigation';
 import { desktopHost } from '../host';
 import { macKeyboard } from '../model/shortcuts';
@@ -191,13 +192,12 @@ export function FileViewer({
           </Tooltip.Trigger>
           <Tooltip.Portal>
             <Tooltip.Content
-              className="tooltip file-source-directory"
+              className={`${tooltipClass()} file-source-directory`}
               sideOffset={7}
             >
               {sourceLabel}
               <br />
               {sourceDirectory ?? t('source directory is not available')}
-              <Tooltip.Arrow />
             </Tooltip.Content>
           </Tooltip.Portal>
         </Tooltip.Root>

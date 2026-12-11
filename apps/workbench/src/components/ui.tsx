@@ -1,3 +1,4 @@
+import { tooltipClass } from 'circle-design/components/tooltip';
 import { badgeClass, dotClass } from 'circle-design/components/badge';
 import { btnClass, type ButtonVariant } from 'circle-design/components/button';
 import { iconBtnClass } from 'circle-design/components/icon-button';
@@ -165,9 +166,8 @@ export function IconButton({
         </button>
       </Tooltip.Trigger>
       <Tooltip.Portal>
-        <Tooltip.Content className="tooltip" sideOffset={7}>
+        <Tooltip.Content className={tooltipClass()} sideOffset={7}>
           {label}
-          <Tooltip.Arrow />
         </Tooltip.Content>
       </Tooltip.Portal>
     </Tooltip.Root>

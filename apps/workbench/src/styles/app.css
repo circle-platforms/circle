@@ -2365,23 +2365,15 @@ button.project-chip > span:first-of-type {
   color: var(--fg);
 }
 /* Read-only tips must not block the control beneath Radix's positioning box. */
-[data-radix-popper-content-wrapper]:has(.tooltip),
+[data-radix-popper-content-wrapper]:has(.ch-tooltip),
 [data-radix-popper-content-wrapper]:has(.session-hover) {
   pointer-events: none !important;
 }
-.tooltip {
+/* Tooltips are the design library's; here they only stay above dialogs and overlays. */
+.ch-tooltip {
   z-index: 110;
-  background: var(--fg);
-  color: var(--bg);
-  border-radius: 5px;
-  font-size: var(--ui-tiny);
-  padding: 5px 8px;
-  max-width: 260px;
 }
-.tooltip svg {
-  fill: var(--fg);
-}
-.tooltip.session-hover {
+.ch-tooltip.session-hover {
   pointer-events: none !important;
   display: flex;
   flex-direction: column;

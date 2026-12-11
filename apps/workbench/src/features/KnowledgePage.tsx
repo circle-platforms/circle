@@ -1,3 +1,4 @@
+import { tooltipClass } from 'circle-design/components/tooltip';
 import { Tooltip, DropdownMenu } from 'radix-ui';
 import {
   useCallback,
@@ -1074,7 +1075,7 @@ export function KnowledgePage({ section }: { section: KnowledgeSection }) {
                               </Tooltip.Trigger>
                               <Tooltip.Portal>
                                 <Tooltip.Content
-                                  className="tooltip"
+                                  className={tooltipClass()}
                                   sideOffset={7}
                                 >
                                   {detail.share === 'local'
@@ -1084,7 +1085,6 @@ export function KnowledgePage({ section }: { section: KnowledgeSection }) {
                                     : t(
                                         'sync this version before sharing to the team',
                                       )}
-                                  <Tooltip.Arrow />
                                 </Tooltip.Content>
                               </Tooltip.Portal>
                             </Tooltip.Root>
