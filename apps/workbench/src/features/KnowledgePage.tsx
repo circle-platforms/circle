@@ -1,4 +1,4 @@
-import { dotClass } from 'circle-design/components/badge';
+import { dotClass, statusClass } from 'circle-design/components/badge';
 import { WB_PARTS } from 'circle-design/components/workbench-shell';
 import { DIALOG_PARTS } from 'circle-design/components/dialog';
 import {
@@ -16,6 +16,18 @@ import {
   pageHeadClass,
 } from 'circle-design/components/page-header';
 import { TOOLBAR_PARTS, toolbarClass } from 'circle-design/components/toolbar';
+import {
+  ENTRY_PARTS,
+  entriesClass,
+  entryClass,
+  entryStateClass,
+} from 'circle-design/components/knowledge-row';
+import {
+  MEMORY_PARTS,
+  memoriesClass,
+  memoryClass,
+} from 'circle-design/components/memory-item';
+import { emptyClass } from 'circle-design/components/empty-state';
 import { Tooltip, DropdownMenu } from 'radix-ui';
 import {
   useCallback,
@@ -40,7 +52,6 @@ import {
   IconButton,
   Modal,
   SearchInput,
-  EmptyState,
   CHOICE,
   FIELD,
 } from '../components/common';
@@ -121,6 +132,21 @@ const rowStateClass = (row: KnowledgeRow) =>
           ? 'unavailable'
           : 'disabled'
       : row.status;
+/**
+ * The tone of an item's state, for its dot and words: verified, enabled or available pass; waiting for verification is
+ * the hollow ring, never a warning; a conflict or files that cannot be read warn; disabled, deleted, a manifest only and
+ * a folder take the plain grey dot.
+ */
+export const knowledgeStateTone = (row: KnowledgeRow) => {
+  const state = rowStateClass(row);
+  return state === 'verified' || state === 'enabled'
+    ? ('pass' as const)
+    : state === 'unverified'
+      ? ('pending' as const)
+      : state === 'conflicted' || state === 'unavailable'
+        ? ('warn' as const)
+        : undefined;
+};
 const loadText = (row: KnowledgeRow) =>
   row.loadState === 'partial'
     ? t('partially loaded in this session')
@@ -756,16 +782,24 @@ export function KnowledgePage({ section }: { section: KnowledgeSection }) {
           </div>
         )}
         <div
-          className="knowledge-results"
+          className={`knowledge-results area-knowledge${
+            section === 'memory'
+              ? ` ${memoriesClass()}`
+              : section === 'knowledge'
+                ? ` ${entriesClass()}`
+                : ''
+          }`}
           ref={listRef}
           role={section === 'workflows' ? undefined : 'listbox'}
           aria-label={sectionTitle(section)}
           onKeyDown={moveSelection}
         >
           {!list?.rows.length ? (
-            <EmptyState
-              title={
-                !list && !error
+            <div
+              className={`${emptyClass({ center: true, compact: true, framed: true })} knowledge-empty`}
+            >
+              <h3 className="ch-empty-title">
+                {!list && !error
                   ? t('loading…')
                   : error
                     ? t('knowledge list could not load')
@@ -779,31 +813,32 @@ export function KnowledgePage({ section }: { section: KnowledgeSection }) {
                         ? t('no memory in this scope')
                         : section === 'workflows'
                           ? t('no personal workflows yet')
-                          : t('this folder has no knowledge')
-              }
-            >
-              {scope === 'shared' && !query
-                ? t('search to find knowledge shared with this account')
-                : section === 'workflows'
-                  ? t(
-                      'import a workflow or skill folder, then choose whether to install it',
-                    )
-                  : scope === 'personal'
-                    ? t('create an item or change the filters')
-                    : t('change filters or choose another scope')}{' '}
-              <Button
-                onClick={() =>
-                  change({
-                    q: undefined,
-                    filter: undefined,
-                    folder: undefined,
-                    item: undefined,
-                  })
-                }
-              >
-                {t('clear filters')}
-              </Button>
-            </EmptyState>
+                          : t('this folder has no knowledge')}
+              </h3>
+              <p className="ch-empty-text">
+                {scope === 'shared' && !query
+                  ? t('search to find knowledge shared with this account')
+                  : section === 'workflows'
+                    ? t(
+                        'import a workflow or skill folder, then choose whether to install it',
+                      )
+                    : scope === 'personal'
+                      ? t('create an item or change the filters')
+                      : t('change filters or choose another scope')}{' '}
+                <Button
+                  onClick={() =>
+                    change({
+                      q: undefined,
+                      filter: undefined,
+                      folder: undefined,
+                      item: undefined,
+                    })
+                  }
+                >
+                  {t('clear filters')}
+                </Button>
+              </p>
+            </div>
           ) : section === 'workflows' ? (
             <div className={`${tableWrapClass()} knowledge-table-wrap`}>
               <div className={TABLE_PARTS.scroll}>
@@ -872,9 +907,9 @@ export function KnowledgePage({ section }: { section: KnowledgeSection }) {
                         <td>{rowKind(row)}</td>
                         <td>
                           <span
-                            className={'knowledge-state ' + rowStateClass(row)}
+                            className={`${statusClass({ tone: knowledgeStateTone(row) })}`}
                           >
-                            <i />
+                            <span className={dotClass()} aria-hidden="true" />
                             {rowStatus(row)}
                           </span>
                         </td>
@@ -886,56 +921,126 @@ export function KnowledgePage({ section }: { section: KnowledgeSection }) {
               </div>
             </div>
           ) : (
-            list.rows.map((row, index) => (
-              <button
-                role="option"
-                tabIndex={
-                  selected === row.id || (!selected && index === 0) ? 0 : -1
-                }
-                className={
-                  'knowledge-row' + (selected === row.id ? ' is-selected' : '')
-                }
-                key={row.id}
-                data-item={row.id}
-                aria-selected={selected === row.id}
-                onClick={() => choose(row)}
-              >
-                <span className="knowledge-row-mark">
-                  {row.kind === 'folder' ? (
-                    <Folder size={15} />
-                  ) : row.kind === 'source' ? (
-                    <FileText size={15} />
-                  ) : (
-                    <i />
-                  )}
-                </span>
-                <span className="knowledge-row-content">
-                  <span className="knowledge-row-title">{row.title}</span>
-                  <span className="knowledge-row-meta">
-                    <span>{rowKind(row)}</span>
-                    {!['folder', 'source'].includes(row.kind) && (
-                      <span className={'knowledge-state ' + rowStateClass(row)}>
-                        <i />
-                        {rowStatus(row)}
-                      </span>
-                    )}
-                    {row.sources > 0 && (
-                      <span>{t('sources {n}', { n: row.sources })}</span>
-                    )}
-                    {row.kind === 'memory' && <span>{loadText(row)}</span>}
+            list.rows.map((row, index) => {
+              const location = knowledgeLocation(row.path, scope);
+              const state = (
+                <>
+                  <span className={dotClass()} aria-hidden="true" />
+                  {rowStatus(row)}
+                </>
+              );
+              return section === 'memory' ? (
+                <button
+                  type="button"
+                  role="option"
+                  tabIndex={
+                    selected === row.id || (!selected && index === 0) ? 0 : -1
+                  }
+                  className={`${memoryClass()} knowledge-row`}
+                  key={row.id}
+                  data-item={row.id}
+                  aria-selected={selected === row.id}
+                  onClick={() => choose(row)}
+                >
+                  <span
+                    className={`${MEMORY_PARTS.mark} knowledge-row-mark`}
+                    aria-hidden="true"
+                  />
+                  <span
+                    className={`${MEMORY_PARTS.main} knowledge-row-content`}
+                  >
                     <span
-                      className="knowledge-row-path"
-                      title={knowledgeLocation(row.path, scope)}
+                      className={`${MEMORY_PARTS.title} knowledge-row-title`}
                     >
-                      {knowledgeLocation(row.path, scope)}
+                      {row.title}
+                    </span>
+                    <span className={`${MEMORY_PARTS.meta} knowledge-row-meta`}>
+                      <span>{rowKind(row)}</span>
+                      <span
+                        className={`${MEMORY_PARTS.state}`}
+                        data-state={row.status}
+                      >
+                        {state}
+                      </span>
+                      {row.sources > 0 && (
+                        <span>{t('sources {n}', { n: row.sources })}</span>
+                      )}
+                      <span>{loadText(row)}</span>
+                      {location && (
+                        <span
+                          className={`${MEMORY_PARTS.path} knowledge-row-path`}
+                          title={location}
+                        >
+                          {location}
+                        </span>
+                      )}
                     </span>
                   </span>
-                </span>
-              </button>
-            ))
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  role="option"
+                  tabIndex={
+                    selected === row.id || (!selected && index === 0) ? 0 : -1
+                  }
+                  className={`${entryClass()} knowledge-row`}
+                  key={row.id}
+                  data-item={row.id}
+                  data-state={row.status}
+                  aria-selected={selected === row.id}
+                  onClick={() => choose(row)}
+                >
+                  <span
+                    className={`${ENTRY_PARTS.mark} knowledge-row-mark`}
+                    aria-hidden="true"
+                  >
+                    {row.kind === 'folder' ? (
+                      <Folder size={15} className="ch-i" />
+                    ) : row.kind === 'source' ? (
+                      <FileText size={15} className="ch-i" />
+                    ) : (
+                      <span
+                        className={dotClass({ tone: knowledgeStateTone(row) })}
+                      />
+                    )}
+                  </span>
+                  <span className={`${ENTRY_PARTS.main} knowledge-row-content`}>
+                    <span
+                      className={`${ENTRY_PARTS.title} knowledge-row-title`}
+                    >
+                      {row.title}
+                    </span>
+                    <span className={`${ENTRY_PARTS.meta} knowledge-row-meta`}>
+                      <span>{rowKind(row)}</span>
+                      {!['folder', 'source'].includes(row.kind) && (
+                        <span
+                          className={`${entryStateClass(knowledgeStateTone(row))}`}
+                        >
+                          {state}
+                        </span>
+                      )}
+                      {row.sources > 0 && (
+                        <span>{t('sources {n}', { n: row.sources })}</span>
+                      )}
+                      {row.kind === 'memory' && <span>{loadText(row)}</span>}
+                      {location && (
+                        <span
+                          className={`${ENTRY_PARTS.path} knowledge-row-path`}
+                          title={location}
+                        >
+                          {location}
+                        </span>
+                      )}
+                    </span>
+                  </span>
+                </button>
+              );
+            })
           )}
           {list?.more && (
             <Button
+              className="knowledge-more"
               onClick={() =>
                 void run(() =>
                   call({

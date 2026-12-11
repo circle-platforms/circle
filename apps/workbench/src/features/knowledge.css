@@ -49,79 +49,13 @@
   overflow: auto;
   padding: 12px 16px;
 }
-.knowledge-row {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  width: 100%;
-  padding: 14px 12px;
-  text-align: left;
-  border: 1px solid transparent;
-  border-radius: 10px;
-  background: transparent;
-  color: var(--fg);
-  margin: 2px 0;
+/* The empty list stands a little apart from the header; "load more" sits at the start under the rows. */
+.knowledge-empty {
+  margin: 16px 0;
 }
-.knowledge-row:hover {
-  background: var(--hover);
-}
-.knowledge-row.is-selected {
-  background: var(--active);
-  border-color: var(--focus-ring);
-}
-.knowledge-row-mark {
-  width: 16px;
-  flex: none;
-  display: grid;
-  place-items: center;
-  margin-top: 4px;
-  color: var(--accent);
-}
-.knowledge-row-mark > i {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: transparent;
-}
-.knowledge-row.is-selected .knowledge-row-mark > i {
-  background: var(--accent);
-}
-.knowledge-row-content {
-  display: flex;
-  flex-direction: column;
-  gap: 7px;
-  flex: 1;
-  min-width: 0;
-}
-.knowledge-row-title {
-  font-size: 14px;
-  line-height: 1.55;
-  font-weight: 500;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-  overflow-wrap: anywhere;
-}
-.knowledge-row-meta {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-  color: var(--muted);
-  font-size: 12px;
-}
-.knowledge-row:is(:hover, .is-selected) .knowledge-row-meta {
-  color: var(--secondary);
-}
-.knowledge-row-path {
-  margin-left: auto;
-  max-width: 45%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-family: var(--mono);
-  font-size: 11px;
+.knowledge-more {
+  align-self: flex-start;
+  margin-top: 8px;
 }
 .knowledge-state {
   display: inline-flex;
@@ -325,13 +259,6 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.knowledge-table tr[tabindex] {
-  cursor: pointer;
-}
-.knowledge-table tr[tabindex]:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: -2px;
-}
 .knowledge-error {
   padding: 12px 16px;
   color: var(--negative-text);
@@ -340,17 +267,6 @@
   display: flex;
   align-items: center;
   gap: 8px;
-}
-.knowledge-results .empty-state {
-  text-align: left;
-  align-items: flex-start;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  padding: 24px;
-  margin: 16px 0;
-}
-.knowledge-results .empty-state > svg {
-  display: none;
 }
 .knowledge-field {
   margin: 12px 0;

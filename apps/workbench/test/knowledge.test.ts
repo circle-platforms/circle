@@ -21,6 +21,7 @@ import {
   KnowledgePage,
   KnowledgeShareRefusalNotice,
   KnowledgeSyncStatus,
+  knowledgeStateTone,
 } from '../src/features/KnowledgePage.tsx';
 import { PreviewRuntime } from '../src/model/state.ts';
 import { RuntimeProvider } from '../src/app/context.tsx';
@@ -117,6 +118,36 @@ test('knowledge CSS follows the pane boundary, token surfaces and independent st
   );
   assert.doesNotMatch(css, /#[0-9a-f]{3,8}\b/i);
 });
+test('an item waiting for verification takes the hollow ring, never a warning; a conflict or unreadable files warn', () => {
+  const row = (patch: Record<string, unknown>) =>
+    ({
+      id: 'synthetic',
+      token: 'synthetic',
+      kind: 'entry',
+      title: 'synthetic',
+      path: '/',
+      status: 'verified',
+      sources: 0,
+      ...patch,
+    }) as Parameters<typeof knowledgeStateTone>[0];
+  assert.equal(knowledgeStateTone(row({ status: 'unverified' })), 'pending');
+  assert.equal(knowledgeStateTone(row({ status: 'conflicted' })), 'warn');
+  assert.equal(knowledgeStateTone(row({ status: 'verified' })), 'pass');
+  assert.equal(
+    knowledgeStateTone(row({ kind: 'memory', status: 'enabled' })),
+    'pass',
+  );
+  assert.equal(
+    knowledgeStateTone(row({ kind: 'workflow', availability: 'unavailable' })),
+    'warn',
+  );
+  assert.equal(
+    knowledgeStateTone(row({ kind: 'skill', availability: 'manifest-only' })),
+    undefined,
+  );
+  assert.equal(knowledgeStateTone(row({ status: 'deleted' })), undefined);
+});
+
 test('boundary errors are localized without echoing raw host errors or paths', () => {
   setLanguage('zh-CN', storage);
   const message = knowledgeError(
