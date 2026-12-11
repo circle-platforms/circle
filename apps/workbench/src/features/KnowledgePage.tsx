@@ -207,7 +207,13 @@ const SYNC_TONE = {
   conflicted: 'warn',
   'login-required': 'warn',
   offline: 'fail',
+  invalid: 'fail',
+  capacity: 'fail',
 } as const;
+/** The tone of the sync condition's dot: synced pass, waiting the info blue, a conflict or a sign-in warn, a server
+ *  that cannot be reached, refused the binding or is full fails; only on this device the plain grey dot. */
+export const knowledgeSyncTone = (condition?: string) =>
+  SYNC_TONE[condition as keyof typeof SYNC_TONE];
 // The sync line at the foot of the sidebar, and of the knowledge page in a narrow window
 // where the sidebar is hidden: the frame's sync line, its dot toned by the condition.
 export function KnowledgeSyncStatus({
@@ -226,9 +232,7 @@ export function KnowledgeSyncStatus({
       onClick={onClick}
     >
       <span
-        className={dotClass({
-          tone: SYNC_TONE[condition as keyof typeof SYNC_TONE],
-        })}
+        className={dotClass({ tone: knowledgeSyncTone(condition) })}
         aria-hidden="true"
       />
       <span>{knowledgeSyncLine(status)}</span>

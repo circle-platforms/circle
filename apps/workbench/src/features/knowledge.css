@@ -21,12 +21,6 @@
   border-bottom: 1px solid var(--border);
   flex: none;
 }
-.knowledge-sync-settings h1 {
-  margin: 0;
-  font-size: 22px;
-  font-weight: 600;
-  letter-spacing: -0.02em;
-}
 .knowledge-actions {
   display: flex;
   align-items: center;
@@ -306,44 +300,22 @@
   color: var(--secondary);
   font-size: 12px;
 }
-.knowledge-sync-settings {
-  padding: 8px 0;
-}
 .knowledge-sync-settings .knowledge-actions {
   margin: 14px 0;
 }
 /* What the sync server last said: its words as they came, and a page to confirm on */
 .knowledge-server-answer {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
   margin: 0 0 16px;
-  font-size: 13px;
   overflow-wrap: anywhere;
 }
-.knowledge-server-answer p {
-  margin: 0 0 8px;
-}
-.knowledge-note {
-  margin: 0 0 16px;
-  font-size: 13px;
-  color: var(--muted);
+.knowledge-server-answer > .knowledge-actions {
+  margin: 0;
 }
 .knowledge-sync-facts {
   margin: 24px 0;
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-.knowledge-sync-facts > div {
-  display: flex;
-  justify-content: space-between;
-  gap: 20px;
-  font-size: 13px;
-}
-.knowledge-sync-facts dt {
-  color: var(--secondary);
-}
-.knowledge-sync-facts dd {
-  margin: 0;
-  text-align: right;
 }
 .knowledge-sync-modes {
   display: flex;
