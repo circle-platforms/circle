@@ -706,16 +706,19 @@ export function SkillsPage() {
               )
               .map((skill) => (
                 <button
-                  className={
-                    skill.id === id ? 'catalog-row active' : 'catalog-row'
-                  }
+                  type="button"
+                  className={`${rowClass({ selected: skill.id === id })} catalog-row`}
                   key={skill.id}
                   onClick={() => setId(skill.id)}
                 >
-                  <BookOpen size={16} />
-                  <span>
-                    <strong>{skill.name}</strong>
-                    <small>{scopeLabel(skill.scope)}</small>
+                  <span className={ROW_PARTS.lead}>
+                    <BookOpen size={16} />
+                  </span>
+                  <span className={ROW_PARTS.body}>
+                    <span className={ROW_PARTS.title}>{skill.name}</span>
+                    <span className={ROW_PARTS.meta}>
+                      <span>{scopeLabel(skill.scope)}</span>
+                    </span>
                   </span>
                 </button>
               ))}
@@ -824,19 +827,22 @@ export function CommandsPage() {
               )
               .map((command) => (
                 <button
+                  type="button"
                   key={command.name}
-                  className={
-                    command.name === id ? 'catalog-row active' : 'catalog-row'
-                  }
+                  className={`${rowClass({ selected: command.name === id })} catalog-row`}
                   onClick={() => {
                     setId(command.name);
                     setEditing(false);
                   }}
                 >
-                  <Command size={15} />
-                  <span>
-                    <strong>/{command.name}</strong>
-                    <small>{command.scope}</small>
+                  <span className={ROW_PARTS.lead}>
+                    <Command size={15} />
+                  </span>
+                  <span className={ROW_PARTS.body}>
+                    <span className={ROW_PARTS.title}>/{command.name}</span>
+                    <span className={ROW_PARTS.meta}>
+                      <span>{command.scope}</span>
+                    </span>
                   </span>
                 </button>
               ))}

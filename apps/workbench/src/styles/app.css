@@ -1667,30 +1667,9 @@ button.project-chip > span:first-of-type {
   padding-right: 20px;
 }
 .catalog-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  text-align: left;
   width: 100%;
-  padding: 13px 10px;
-  margin: 6px 0;
-  border-radius: 6px;
-  color: var(--secondary);
-}
-.catalog-row.active {
-  background: var(--active);
-  color: var(--fg);
-}
-.catalog-row strong {
-  display: block;
-  font-size: var(--ui-small);
-  font-weight: 500;
-}
-.catalog-row small {
-  display: block;
-  font-size: var(--ui-tiny);
-  color: var(--muted);
-  margin-top: 5px;
+  margin: 2px 0;
+  text-align: start;
 }
 .catalog-detail {
   min-width: 0;
