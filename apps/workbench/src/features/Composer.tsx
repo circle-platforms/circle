@@ -320,21 +320,28 @@ export function EffortMenu({
           sideOffset={7}
           onCloseAutoFocus={closeMenu(onCloseFocus)}
         >
-          {(['default', ...levels] as Effort[]).map((effort) => (
-            <DropdownMenu.Item
-              key={effort}
-              // Named by the depth; the line under it describes it.
-              aria-label={EFFORT_TEXT[effort].label()}
-              aria-description={EFFORT_TEXT[effort].detail()}
-              onSelect={() => onEffort(effort)}
-            >
-              <span>
-                <strong>{EFFORT_TEXT[effort].label()}</strong>
-                <small>{EFFORT_TEXT[effort].detail()}</small>
-              </span>
-              {effort === session.effort && <Check size={13} />}
-            </DropdownMenu.Item>
-          ))}
+          <DropdownMenu.RadioGroup value={session.effort}>
+            {(['default', ...levels] as Effort[]).map((effort) => (
+              <DropdownMenu.RadioItem
+                key={effort}
+                value={effort}
+                className={menuItemClass({ tall: true })}
+                // Named by the depth; the line under it describes it.
+                aria-label={EFFORT_TEXT[effort].label()}
+                aria-description={EFFORT_TEXT[effort].detail()}
+                onSelect={() => onEffort(effort)}
+              >
+                <span className={MENU_PARTS.text}>
+                  <span className={`${MENU_PARTS.label} ${MODEL_PARTS.level}`}>
+                    {EFFORT_TEXT[effort].label()}
+                  </span>
+                  <span className={MENU_PARTS.desc}>
+                    {EFFORT_TEXT[effort].detail()}
+                  </span>
+                </span>
+              </DropdownMenu.RadioItem>
+            ))}
+          </DropdownMenu.RadioGroup>
         </DropdownMenu.Content>
       </DropdownMenu.Portal>
     </DropdownMenu.Root>

@@ -1684,23 +1684,6 @@ textarea.short {
 .effort-menu {
   min-width: 260px;
 }
-.effort-menu [role='menuitem'] {
-  display: grid;
-  grid-template-columns: 1fr 14px;
-  align-items: start;
-  gap: 9px;
-}
-.effort-menu strong {
-  display: block;
-  font-weight: 550;
-}
-.effort-menu small {
-  display: block;
-  color: var(--muted);
-  font-size: var(--ui-tiny);
-  line-height: 1.5;
-  margin-top: 2px;
-}
 .session-menu [role='menuitem'] {
   display: flex;
   align-items: center;
