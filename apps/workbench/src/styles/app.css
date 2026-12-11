@@ -330,37 +330,11 @@ pre:not(.ch-code-body) {
   min-width: 0;
   overflow: hidden;
 }
+/* The bot's page header: the design library's, set off from the conversation under it. */
 .conversation-heading {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
   padding: 19px 26px 17px;
   border-bottom: 1px solid var(--border);
-  gap: 15px;
   flex-shrink: 0;
-}
-.conversation-heading h1 {
-  font-size: calc(var(--ui-size) + 1px);
-  font-weight: 600;
-  line-height: 1.6;
-}
-.conversation-heading > div > span {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  color: var(--muted);
-  font-size: var(--ui-tiny);
-  margin-top: 5px;
-}
-.conversation-heading i {
-  width: 3px;
-  height: 3px;
-  border-radius: 50%;
-  background: var(--muted);
-}
-.heading-actions {
-  display: flex;
-  gap: 2px;
 }
 .transcript {
   flex: 1;

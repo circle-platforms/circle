@@ -12,6 +12,10 @@ import { useStableCallback } from '../app/stable-callback';
 import { MessageView } from '../components/MessageView';
 import { Button, FileChip, EMPTY_STATE, FIELD } from '../components/common';
 import {
+  PAGE_HEAD_PARTS,
+  pageHeadClass,
+} from 'circle-design/components/page-header';
+import {
   CertificateTrustPrompt,
   HubReloginForm,
   HubSignInButtons,
@@ -556,32 +560,38 @@ function Chat({
   const pendingApprovals = approvals.filter((a) => a.status === 'pending');
   return (
     <section className="conversation" aria-label={t('my bot')}>
-      <header className="conversation-heading">
-        <h1>{bot?.name || t('my bot')}</h1>
-        <div className="heading-actions">
-          <Button
-            type="button"
-            disabled={!bot || sending}
-            onClick={() =>
-              void toggleApprovalMode(mode === 'auto' ? 'manual' : 'auto')
-            }
-          >
-            {mode === 'auto' ? t('approval: auto') : t('approval: manual')}
-          </Button>
-          <Button
-            type="button"
-            disabled={!bot}
-            onClick={() => {
-              const next = !showList;
-              setShowList(next);
-              if (next) void loadConversationList();
-            }}
-          >
-            {showList ? t('hide conversations') : t('conversations')}
-          </Button>
-          <Button disabled={!bot || sending} onClick={() => void act('new')}>
-            {t('new bot conversation')}
-          </Button>
+      <header className={`${pageHeadClass()} conversation-heading`}>
+        <div className={PAGE_HEAD_PARTS.top}>
+          <div className={PAGE_HEAD_PARTS.main}>
+            <h1 className={PAGE_HEAD_PARTS.title}>
+              {bot?.name || t('my bot')}
+            </h1>
+          </div>
+          <div className={`${PAGE_HEAD_PARTS.actions} heading-actions`}>
+            <Button
+              type="button"
+              disabled={!bot || sending}
+              onClick={() =>
+                void toggleApprovalMode(mode === 'auto' ? 'manual' : 'auto')
+              }
+            >
+              {mode === 'auto' ? t('approval: auto') : t('approval: manual')}
+            </Button>
+            <Button
+              type="button"
+              disabled={!bot}
+              onClick={() => {
+                const next = !showList;
+                setShowList(next);
+                if (next) void loadConversationList();
+              }}
+            >
+              {showList ? t('hide conversations') : t('conversations')}
+            </Button>
+            <Button disabled={!bot || sending} onClick={() => void act('new')}>
+              {t('new bot conversation')}
+            </Button>
+          </div>
         </div>
       </header>
       {showList && (
