@@ -552,62 +552,9 @@ pre:not(.ch-code-body) {
   color: var(--accent);
   text-decoration: underline;
 }
+/* A call standing alone (a command run in the shell, in its message) keeps its room. */
 .tool-call {
-  border: 1px solid var(--border);
-  border-radius: 7px;
   margin: 8px 0 12px;
-  overflow: hidden;
-}
-.tool-head {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  width: 100%;
-  padding: 11px 12px;
-  text-align: left;
-  color: var(--secondary);
-  font-size: var(--ui-small);
-}
-.tool-head code {
-  font-size: var(--ui-small);
-}
-/* A knowledge call's title and item are words, not identifiers. */
-.tool-head .tool-readable {
-  font-family: inherit;
-}
-.tool-target {
-  min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  color: var(--muted);
-  flex: 1;
-}
-.tool-icon {
-  display: grid;
-  place-items: center;
-  color: var(--secondary);
-}
-.tool-time {
-  color: var(--muted);
-  font-family: var(--mono);
-  font-size: var(--ui-tiny);
-}
-.tool-content {
-  padding: 0 12px 12px;
-  border-top: 1px solid var(--border);
-  background: var(--subtle);
-}
-.tool-meta {
-  color: var(--muted);
-  font-size: var(--ui-tiny);
-  margin-top: 9px;
-}
-/* A call with nothing to show says so in one muted line, not an empty box. */
-.tool-empty {
-  color: var(--muted);
-  font-size: var(--ui-small);
-  margin: 4px 0 2px;
 }
 .data-block {
   margin-top: 12px;
@@ -933,12 +880,6 @@ button.project-chip > span:first-of-type {
   text-overflow: ellipsis;
   color: var(--muted);
   font-size: var(--ui-tiny);
-}
-/* An agent's link carries its icon and state on one line with the name. */
-.tool-agent-links > .ch-link {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
 }
 .attachment-strip,
 .message-attachments {
@@ -2399,27 +2340,6 @@ textarea.short {
     animation: none;
   }
 }
-/* The turn's clock on its tools' row. */
-.turn-clock {
-  font-variant-numeric: tabular-nums;
-  color: var(--muted);
-}
-/* Before the turn's first tool: Circle's ring turns beside the clock. */
-.turn-ring {
-  flex-shrink: 0;
-  width: 13px;
-  height: 13px;
-  border-radius: 50%;
-  background: var(--logo-gradient);
-  -webkit-mask: radial-gradient(circle, transparent 3.5px, var(--fg) 4px);
-  mask: radial-gradient(circle, transparent 3.5px, var(--fg) 4px);
-  animation: ch-spin 1.2s linear infinite;
-}
-@media (prefers-reduced-motion: reduce) {
-  .turn-ring {
-    animation: none;
-  }
-}
 
 /* The approval mode in the composer and its menu. */
 .mode-button {
@@ -2590,28 +2510,11 @@ textarea.short {
 
 /* A diff as the core draws it. */
 
-/* A closed call's difference sits under its row with the row's own 12-pixel margins on
-   both sides: its left edge under the row's icon, as far from the right edge. */
-.tool-diff {
-  padding: 0 12px 12px;
-}
-.tool-diff-summary {
-  font-family: var(--mono);
-  font-size: var(--ui-tiny);
-  color: var(--muted);
-  white-space: nowrap;
-}
+/* What a running call says it is doing gives way before the rest of its row. */
 .tool-progress {
   max-width: 28ch;
   overflow: hidden;
-  font-family: var(--mono);
-  font-size: var(--ui-tiny);
-  color: var(--muted);
   text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.tool-content > .diff-block {
-  margin-bottom: 8px;
 }
 
 /* ── The Claude-style layout ─────────────────────────────────────────────────────
@@ -2950,7 +2853,6 @@ textarea.short {
 .line-row {
   margin: -8px 0 18px;
 }
-.tool-summary,
 .line-summary {
   display: inline-flex;
   align-items: center;
@@ -2961,35 +2863,18 @@ textarea.short {
   font-size: var(--ui-size);
   text-align: left;
 }
-.tool-summary:hover,
 .line-summary:hover {
   color: var(--fg);
 }
-.tool-summary > span:first-of-type,
 .line-summary > span:first-of-type {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* The summary and the running command give way first: a weight this large leaves the rest
-   of the row its whole width, not a fraction of a pixel less. The counts keep their words;
-   the turn's clock is cut short, not wrapped, once nothing else can give way. */
-.tool-summary-text,
-.tool-summary .tool-running {
-  flex-shrink: 1000000;
-}
-.tool-summary > span:not(:first-of-type),
 .line-summary > span:not(:first-of-type) {
   flex-shrink: 0;
   white-space: nowrap;
 }
-.tool-summary > span.turn-clock {
-  flex-shrink: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.tool-group[data-busy] .tool-summary,
 .line-row[data-busy] .line-summary {
   color: var(--secondary);
 }
@@ -2998,41 +2883,9 @@ textarea.short {
   margin-left: 0;
   padding-left: 0;
 }
-.tool-summary .failed {
-  color: var(--negative-text);
-  font-size: var(--ui-small);
-}
-.tool-summary-text .failed {
-  font-size: inherit;
-}
-/* Only the folded line's command. A running card is .tool-call.tool-running and keeps its width. */
-.tool-summary .tool-running {
-  max-width: 320px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: var(--ui-small);
-  color: var(--muted);
-}
-/* An opened line's thinking and frames sit under the line itself: no rule or indent of
-   their own, which said nothing and took width */
-.tool-group-calls {
-  margin: 6px 0 4px;
-}
-/* A step's calls, stacked in one frame with a rule between them and no room around each */
-.tool-stack {
-  margin: 6px 0 10px;
-  border: 1px solid var(--border);
-  border-radius: 7px;
-  overflow: hidden;
-}
+/* A step's calls, stacked in one block, take no room around each. */
 .tool-stack .tool-call {
   margin: 0;
-  border: 0;
-  border-radius: 0;
-}
-.tool-stack > * + * {
-  border-top: 1px solid var(--border);
 }
 .tool-group .inline-request {
   margin-top: 10px;
@@ -3779,33 +3632,7 @@ button.sidebar-brand {
   align-items: center;
   gap: 2px;
 }
-/* A call's head: a click anywhere on the row opens or folds it, its file opens by its
-   own name, and its terminal from the right end */
-.tool-row {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  padding: 11px 12px;
-  color: var(--secondary);
-  font-size: var(--ui-small);
-  cursor: pointer;
-}
-.tool-row > .tool-head {
-  flex: none;
-  width: auto;
-  padding: 0;
-  gap: 9px;
-}
-.tool-row > .tool-target {
-  flex: 0 1 auto;
-}
-.tool-row-end {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  gap: 9px;
-  margin-left: auto;
-}
+/* A call's terminal opens from the right end of its row. */
 .tool-row > .row-actions {
   margin-right: -4px;
 }

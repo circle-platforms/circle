@@ -66,18 +66,6 @@
 .inline-request[aria-busy='true'] {
   cursor: progress;
 }
-.tool-summary {
-  min-width: 0;
-  text-align: start;
-  gap: 8px;
-}
-.tool-group[data-waiting] .tool-summary {
-  color: var(--fg);
-}
-.tool-summary > .attention-dot {
-  flex: 0 0 auto;
-  align-self: center;
-}
 
 /* A finished task waits for your review, at the end of the task's own conversation. */
 .task-review-card {

@@ -1,3 +1,4 @@
+import { STREAM_PARTS } from 'circle-design/components/streaming';
 import {
   PROGRESS_PARTS,
   progressClass,
@@ -41,7 +42,7 @@ export function CompactionRow({ state }: { state?: CompactionSnapshot }) {
       data-operation-id={state.operationId}
     >
       <div className="line-summary">
-        <span className="turn-ring" aria-hidden />
+        <span className={`${STREAM_PARTS.ring} turn-ring`} aria-hidden />
         <span role="status" aria-live="polite">
           {compactionStageText(state)}
         </span>

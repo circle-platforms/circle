@@ -1,4 +1,8 @@
 import { linkClass } from 'circle-design/components/link';
+import {
+  TOOLCALL_PARTS,
+  toolCallClass,
+} from 'circle-design/components/tool-call';
 import { useMemo, useState } from 'react';
 import { structuredTextOutput } from '../model/tool-output';
 import {
@@ -8,7 +12,6 @@ import {
 import { useSessionDisclosure } from '../model/presentation';
 import {
   Check,
-  ChevronDown,
   ChevronRight,
   FileDiff,
   Terminal,
@@ -113,21 +116,30 @@ export function AgentToolLinks({
   onAgent: (id: string) => void;
 }) {
   return (
-    <div className="tool-agent-links">
+    <div className={`${TOOLCALL_PARTS.agents} tool-agent-links`}>
       {agents.map((agent) => (
         <button
           type="button"
-          className={linkClass({ quiet: true, size: 'sm' })}
+          className={TOOLCALL_PARTS.agent}
           key={agent.id}
           onClick={() => onAgent(agent.id)}
         >
-          <Users size={12} />
+          <Users size={12} aria-hidden />
           <span>{agent.name}</span>
           <Status value={agentState(agent)} />
         </button>
       ))}
     </div>
   );
+}
+
+/** The state the design library draws a call in; a call that finished has none. */
+function toolCallState(status: ToolCall['status']) {
+  return status === 'success'
+    ? undefined
+    : status === 'error'
+      ? 'failed'
+      : status;
 }
 
 const SEARCH_QUOTA = 'Native search unavailable: search quota exceeded';
@@ -187,34 +199,50 @@ function KnowledgeToolMessage({
   const result = knowledgeToolResult(tool.name, tool.output, tool.status);
   const live = ['running', 'waiting'].includes(tool.status);
   return (
-    <div className={`tool-call tool-${tool.status}`} data-knowledge-tool>
-      <button
-        className="tool-head"
-        onClick={() => setOpen(!open)}
-        aria-expanded={open}
+    <div
+      className={`${toolCallClass()} tool-call tool-${tool.status}`}
+      data-state={toolCallState(tool.status)}
+      data-knowledge-tool
+    >
+      <div
+        className={`${TOOLCALL_PARTS.row} tool-row`}
+        onClick={(event) => {
+          if (!(event.target as HTMLElement).closest('button')) setOpen(!open);
+        }}
       >
-        <span className="tool-icon">
-          <FileText size={14} />
+        <button
+          type="button"
+          className={`${TOOLCALL_PARTS.head} tool-head`}
+          onClick={() => setOpen(!open)}
+          aria-expanded={open}
+        >
+          <FileText size={14} className={TOOLCALL_PARTS.icon} aria-hidden />
+          <span className={TOOLCALL_PARTS.verb} title={tool.name}>
+            {knowledgeToolTitle(tool.name)}
+          </span>
+        </button>
+        <span className={`${TOOLCALL_PARTS.obj} tool-target`}>{target}</span>
+        <span className={`${TOOLCALL_PARTS.end} tool-row-end`}>
+          {result && (
+            <span className={`${TOOLCALL_PARTS.meta} tool-diff-summary`}>
+              {result}
+            </span>
+          )}
+          <span className={`${TOOLCALL_PARTS.time} tool-time`}>
+            {tool.elapsed}
+          </span>
+          {tool.status === 'success' ? (
+            <Check size={13} className={TOOLCALL_PARTS.done} />
+          ) : (
+            <Status value={tool.status} />
+          )}
+          <ChevronRight size={14} className={TOOLCALL_PARTS.chev} aria-hidden />
         </span>
-        <code className="tool-readable" title={tool.name}>
-          {knowledgeToolTitle(tool.name)}
-        </code>
-        <span className="tool-target tool-readable">{target}</span>
-        {result && <span className="tool-diff-summary">{result}</span>}
-        <span className="tool-time">{tool.elapsed}</span>
-        {tool.status === 'success' ? (
-          <Check size={13} />
-        ) : (
-          <Status value={tool.status} />
-        )}
-        <span>
-          {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-        </span>
-      </button>
+      </div>
       {open && (
-        <div className="tool-content">
+        <div className={`${TOOLCALL_PARTS.body} tool-content`}>
           {!shownOutput.trim() && (
-            <p className="tool-empty">
+            <p className={`${TOOLCALL_PARTS.meta} tool-empty`}>
               {live ? t('no output yet') : t('no output')}
             </p>
           )}
@@ -337,53 +365,62 @@ function GenericToolMessage({
     onFile(path);
   };
   return (
-    <div className={`tool-call tool-${tool.status}`}>
+    <div
+      className={`${toolCallClass()} tool-call tool-${tool.status}`}
+      data-state={toolCallState(tool.status)}
+    >
       {/* The row opens and folds the call; its file opens by its own name */}
       <div
-        className="tool-row"
+        className={`${TOOLCALL_PARTS.row} tool-row`}
         onClick={(event) => {
           if (!(event.target as HTMLElement).closest('button')) setOpen(!open);
         }}
       >
         <button
-          className="tool-head"
+          type="button"
+          className={`${TOOLCALL_PARTS.head} tool-head`}
           onClick={() => setOpen(!open)}
           aria-expanded={open}
         >
-          <span className="tool-icon">
-            <Icon size={14} />
-          </span>
-          <code title={tool.name}>{agentToolTitle(tool.name)}</code>
+          <Icon size={14} className={TOOLCALL_PARTS.icon} aria-hidden />
+          <code className={TOOLCALL_PARTS.verb} title={tool.name}>
+            {agentToolTitle(tool.name)}
+          </code>
         </button>
         {tool.filePath ? (
           <PathLink
-            className="tool-target"
+            className={`${TOOLCALL_PARTS.obj} tool-target`}
             path={tool.filePath}
             onOpen={openPath}
           >
             {target}
           </PathLink>
         ) : (
-          <span className="tool-target">{target}</span>
+          <span className={`${TOOLCALL_PARTS.obj} tool-target`}>{target}</span>
         )}
-        <span className="tool-row-end">
+        <span className={`${TOOLCALL_PARTS.end} tool-row-end`}>
           {live && tool.progress && (
-            <span className="tool-progress" title={tool.progress}>
+            <span
+              className={`${TOOLCALL_PARTS.meta} tool-progress`}
+              title={tool.progress}
+            >
               {tool.progress}
             </span>
           )}
           {diff && (
-            <span className="tool-diff-summary">
+            <span className={`${TOOLCALL_PARTS.diff} tool-diff-summary`}>
               <DiffSummary text={diff.summary} />
             </span>
           )}
-          <span className="tool-time">{tool.elapsed}</span>
+          <span className={`${TOOLCALL_PARTS.time} tool-time`}>
+            {tool.elapsed}
+          </span>
           {tool.status === 'success' ? (
-            <Check size={13} />
+            <Check size={13} className={TOOLCALL_PARTS.done} />
           ) : (
             <Status value={tool.status} />
           )}
-          {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+          <ChevronRight size={14} className={TOOLCALL_PARTS.chev} aria-hidden />
         </span>
         {open && canOpenTerminal && (
           <RowActions>
@@ -401,7 +438,7 @@ function GenericToolMessage({
         )}
       </div>
       {diff && !open && (
-        <div className="tool-diff">
+        <div className={`${TOOLCALL_PARTS.peek} tool-diff`}>
           <DiffBlock diff={diff} compact header={false} />
         </div>
       )}
@@ -409,7 +446,7 @@ function GenericToolMessage({
         <AgentToolLinks agents={childAgents} onAgent={onAgent} />
       )}
       {open && (
-        <div className="tool-content">
+        <div className={`${TOOLCALL_PARTS.body} tool-content`}>
           {diff && <DiffBlock diff={diff} header={false} />}
           {terminalError && <p role="alert">{terminalError}</p>}
           {commandLine && (
@@ -451,7 +488,7 @@ function GenericToolMessage({
               copyLabel={t('copy tool output')}
             />
           ) : (
-            <p className="tool-empty">
+            <p className={`${TOOLCALL_PARTS.meta} tool-empty`}>
               {live ? t('no output yet') : t('no output')}
             </p>
           )}
@@ -483,7 +520,7 @@ function GenericToolMessage({
             </div>
           )}
           {runtime.mode !== 'live' && (
-            <div className="tool-meta">
+            <div className={`${TOOLCALL_PARTS.meta} tool-meta`}>
               {tool.id} · {t('sample record')}
             </div>
           )}
