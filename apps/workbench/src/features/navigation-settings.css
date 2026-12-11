@@ -2,15 +2,16 @@
 .sidebar .sidebar-primary {
   gap: 3px;
 }
-/* Settings: a dialog with the groups at the left under their headings, and the
-   chosen one at the right. Every page it shows is drawn inside the right side. */
+/* Settings: the design library's long dialog (a hairline under its title) with its own
+   index (ch-dialog-index) at the left, the groups under their headings, and the chosen
+   page at the right. Here only their sizes and spacing; every page it shows is drawn
+   inside the right side, its head the library's page head. */
 .dialog-content.settings-dialog {
   width: min(1080px, calc(100vw - 48px));
   height: min(740px, calc(100dvh - 64px));
 }
 .settings-dialog > .ch-dialog-head {
   padding: 18px 16px 14px 24px;
-  border-bottom: 1px solid var(--border);
 }
 .settings-dialog > .ch-dialog-body {
   padding: 0;
@@ -29,7 +30,6 @@
   flex-direction: column;
   gap: 10px;
   padding: 14px 10px 10px;
-  border-inline-end: 1px solid var(--border);
 }
 .settings-index .search-field {
   min-width: 0;
@@ -64,10 +64,6 @@
 .settings-sections .ch-page-head {
   margin-bottom: 20px;
 }
-.settings-sections .ch-page-head-title {
-  font-size: calc(var(--ui-size) + 5px);
-  letter-spacing: -0.3px;
-}
 .settings-sections .ch-page-head-facts {
   margin-top: 6px;
 }
@@ -100,10 +96,6 @@
   .settings-dialog .settings-layout {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto minmax(0, 1fr);
-  }
-  .settings-index {
-    border-inline-end: 0;
-    border-bottom: 1px solid var(--border);
   }
   .settings-index-list {
     flex-direction: row;

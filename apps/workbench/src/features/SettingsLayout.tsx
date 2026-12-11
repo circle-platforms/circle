@@ -1,3 +1,4 @@
+import { DIALOG_PARTS } from 'circle-design/components/dialog';
 import { WB_PARTS } from 'circle-design/components/workbench-shell';
 import {
   useEffect,
@@ -72,7 +73,10 @@ export function SettingsLayout({
   };
   return (
     <div className="settings-layout">
-      <nav className="settings-index" aria-label={t('settings sections')}>
+      <nav
+        className={`${DIALOG_PARTS.index} settings-index`}
+        aria-label={t('settings sections')}
+      >
         <SearchInput
           autoFocus
           label={t('search settings')}

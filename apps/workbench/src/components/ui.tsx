@@ -248,6 +248,7 @@ export function Modal({
   description,
   children,
   wide = false,
+  long = false,
   className = '',
   restoreFocus = false,
   dismissOutside = true,
@@ -262,6 +263,8 @@ export function Modal({
   description?: string;
   children: ReactNode;
   wide?: boolean;
+  /** A body that scrolls under a hairline below the title: the library's long dialog. */
+  long?: boolean;
   /**
    * The children are the dialog's parts: its body (DIALOG_PARTS.body) and, for its
    * actions, its foot (DIALOG_PARTS.foot), which stays in view while the body scrolls.
@@ -350,7 +353,10 @@ export function Modal({
             if (!dismissOutside) event.preventDefault();
           }}
           className={[
-            dialogClass({ size: wide ? 'lg' : confirm ? 'sm' : undefined }),
+            dialogClass({
+              size: wide ? 'lg' : confirm ? 'sm' : undefined,
+              long,
+            }),
             confirm && confirmClass(confirm),
             'dialog-content',
             className,

@@ -920,9 +920,6 @@ textarea.short {
     gap: 12px;
     flex-wrap: wrap;
   }
-  .ch-page-head-title {
-    font-size: calc(var(--ui-size) + 8px);
-  }
   .record-row .ch-switch-text {
     display: none;
   }
