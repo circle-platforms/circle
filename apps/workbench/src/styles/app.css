@@ -244,22 +244,6 @@ pre:not(.ch-code-body) {
   height: 60px;
   padding: 0 8px;
 }
-.brand strong {
-  font-size: calc(var(--ui-size) + 8px);
-  letter-spacing: -1px;
-}
-.brand > span:last-child {
-  font-size: var(--ui-tiny);
-  letter-spacing: 1.4px;
-  text-transform: uppercase;
-  color: var(--muted);
-  margin-left: auto;
-}
-.new-session {
-  flex: 1;
-  justify-content: flex-start !important;
-  background: var(--bg) !important;
-}
 
 .extension-status {
   display: flex;
@@ -272,12 +256,6 @@ pre:not(.ch-code-body) {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.preview-status i {
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: var(--status-muted);
-}
 .topbar {
   height: 51px;
   flex-shrink: 0;
@@ -287,17 +265,6 @@ pre:not(.ch-code-body) {
   padding: 0 20px;
   border-bottom: 1px solid var(--border);
   gap: 15px;
-}
-.branch {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  color: var(--muted);
-  font-family: var(--mono);
-  font-size: var(--ui-tiny);
-  margin-left: 5px;
-  border-left: 1px solid var(--border);
-  padding-left: 14px;
 }
 .topbar-actions {
   display: flex;
@@ -497,22 +464,7 @@ button.project-chip > span:first-of-type {
   padding-top: 0;
   border-top: 0;
 }
-.panel-section h3 {
-  font-size: var(--ui-small);
-  font-weight: 600;
-  margin-bottom: 12px;
-  color: var(--secondary);
-  display: flex;
-  justify-content: space-between;
-}
-.panel-section h3 span {
-  font-size: var(--ui-tiny);
-  color: var(--muted);
-}
 .panel-section > p {
-  font-size: var(--ui-small);
-  color: var(--muted);
-  line-height: 1.8;
   margin-bottom: 12px;
 }
 
@@ -898,12 +850,6 @@ textarea.short {
   font-size: var(--ui-tiny);
   color: var(--muted);
 }
-.find-bar > input {
-  padding: 5px 8px;
-  flex: 1;
-  background: var(--bg);
-  font-size: var(--ui-small);
-}
 .find-bar > .find-field {
   flex: 1;
 }
@@ -924,9 +870,6 @@ textarea.short {
 @media (max-width: 1200px) {
   .workbench {
     grid-template-columns: 205px minmax(0, 1fr);
-  }
-  .brand > span:last-child {
-    display: none;
   }
   .page {
     padding: 28px 24px;
@@ -959,9 +902,6 @@ textarea.short {
   .topbar {
     padding: 0 12px;
     height: 47px;
-  }
-  .topbar .branch {
-    display: none;
   }
   .topbar-actions {
     gap: 2px;
@@ -1731,22 +1671,6 @@ button.sidebar-brand {
   flex-direction: column;
   height: 100%;
   min-height: 0;
-}
-.drawer-document-header {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 4px 8px 4px 12px;
-  border-bottom: 1px solid var(--border);
-}
-.drawer-document-header > span {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--secondary);
-  font-size: var(--ui-small);
 }
 .drawer-document-layout {
   display: flex;
