@@ -308,7 +308,7 @@ export function ModelsPage({ onDialog }: { onDialog: Props['onDialog'] }) {
         <code>{snapshot.settings.endpoint || t('no endpoint configured')}</code>
       </div>
       {unlisted && (
-        <p className="panel-note" role="status">
+        <p className="ch-meta panel-note" role="status">
           {t(
             'The endpoint did not list its models ({detail}). Search for the model id below and use it.',
             { detail: unlisted },
@@ -593,7 +593,7 @@ export function SkillsPage() {
       }
     >
       {snapshot.legacySkillPacks?.length ? (
-        <p className="panel-note" role="status">
+        <p className="ch-meta panel-note" role="status">
           {t(
             'Found Hub packs from earlier installs in ~/.agents/skills ({packs}). Desktop now installs packs under the app data folder, so reinstall or move them into Desktop if needed.',
             { packs: snapshot.legacySkillPacks.join(', ') },
@@ -694,21 +694,21 @@ export function SkillsPage() {
                 </div>
                 <code className="file-path">{selected.path}</code>
                 {selected.allowedTools?.length ? (
-                  <p className="panel-note">
+                  <p className="ch-meta panel-note">
                     {t('allowed-tools: {tools}', {
                       tools: selected.allowedTools.join(', '),
                     })}
                   </p>
                 ) : null}
                 {selected.disallowedTools?.length ? (
-                  <p className="panel-note">
+                  <p className="ch-meta panel-note">
                     {t('disallowed-tools: {tools}', {
                       tools: selected.disallowedTools.join(', '),
                     })}
                   </p>
                 ) : null}
                 {selected.toolProblems?.map((line) => (
-                  <p className="panel-note" key={line}>
+                  <p className="ch-meta panel-note" key={line}>
                     {formatSkillToolProblem(line)}
                   </p>
                 ))}
@@ -845,7 +845,7 @@ export function CommandsPage() {
                 ) : (
                   <pre className="source-preview">{selected.template}</pre>
                 )}
-                <p className="panel-note">
+                <p className="ch-meta panel-note">
                   {t(
                     'Shell snippets remain plain text in this frontend. A connected runtime must expand and execute a custom command.',
                   )}
@@ -1141,7 +1141,7 @@ export function McpPage() {
               </label>
             )}
             {runtime.mode !== 'live' && (
-              <p className="panel-note">
+              <p className="ch-meta panel-note">
                 Environment secrets will be supplied by the runtime. This
                 preview does not collect them.
               </p>
@@ -1258,7 +1258,7 @@ export function ExtensionsPage() {
       action.phase === 'save-error' || action.phase === 'load-error';
     return (
       <div role={failed ? 'alert' : 'status'}>
-        <p className="panel-note">
+        <p className="ch-meta panel-note">
           {action.phase === 'saving'
             ? action.target
               ? t('saving extension enable request')
@@ -1565,7 +1565,7 @@ export function ExtensionsPage() {
                   </NavLink>
                 )}
                 {plugin.runtimeExtension && feedback(plugin.runtimeExtension)}
-                <p className="panel-note">
+                <p className="ch-meta panel-note">
                   {plugin.runtimeExtension
                     ? t('paired with runtime extension {name} · {version}', {
                         name: plugin.runtimeExtension,
@@ -1673,7 +1673,9 @@ export function ApprovalsPage() {
           </button>
         ))}
       </div>
-      <p className="panel-note">{MODE_TEXT[sessionMode(session)].detail()}</p>
+      <p className="ch-meta panel-note">
+        {MODE_TEXT[sessionMode(session)].detail()}
+      </p>
       {rules.length ? (
         <div className="records">
           {rules.map((rule) => (
@@ -1729,7 +1731,7 @@ export function ApprovalsPage() {
             </div>
           ))}
         {runtime.mode !== 'live' && (
-          <p className="panel-note">
+          <p className="ch-meta panel-note">
             Preview decisions do not grant permissions to a running agent.
           </p>
         )}

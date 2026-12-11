@@ -29,7 +29,9 @@ export function ExternalFileAccessPanel() {
   const sessionId = snapshot.activeSessionId;
   if (!sessionId)
     return (
-      <p className="panel-note">{t('open a session to manage file access')}</p>
+      <p className="ch-meta panel-note">
+        {t('open a session to manage file access')}
+      </p>
     );
   return (
     <SessionFileAccess
@@ -207,12 +209,12 @@ function SessionFileAccess({ sessionId }: { sessionId: string }) {
           <strong>{session?.title || sessionId}</strong>
         </span>
       </div>
-      <p className="panel-note">
+      <p className="ch-meta panel-note">
         {t(
           'Choose one exact file outside the workspace. Access expires when the app closes or the session is deleted or archived. Forks do not inherit it.',
         )}
       </p>
-      <p className="panel-note">
+      <p className="ch-meta panel-note">
         {t(
           'To work with a project folder, open it as a workspace from home and start a session there. This access does not cover folders or shell commands.',
         )}
@@ -240,15 +242,15 @@ function SessionFileAccess({ sessionId }: { sessionId: string }) {
         </Button>
       </div>
       {!live ? (
-        <p className="panel-note">
+        <p className="ch-meta panel-note">
           {t('file access requires the connected desktop runtime')}
         </p>
       ) : !host?.requestExternalFileGrant ? (
-        <p className="panel-note">
+        <p className="ch-meta panel-note">
           {t('native file selection is unavailable')}
         </p>
       ) : !canGrant ? (
-        <p className="panel-note">
+        <p className="ch-meta panel-note">
           {t('this session cannot grant new file access')}
         </p>
       ) : null}
@@ -263,12 +265,14 @@ function SessionFileAccess({ sessionId }: { sessionId: string }) {
         </p>
       )}
       {!error && live && !loaded && (
-        <p className="panel-note" role="status">
+        <p className="ch-meta panel-note" role="status">
           {t('loading file access…')}
         </p>
       )}
       {loaded && !grants.length && (
-        <p className="panel-note">{t('no external files authorized')}</p>
+        <p className="ch-meta panel-note">
+          {t('no external files authorized')}
+        </p>
       )}
       {loaded && grants.length > 0 && (
         <ul className="external-file-grants">

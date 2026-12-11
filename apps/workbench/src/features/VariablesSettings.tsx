@@ -103,7 +103,7 @@ export function VariablesSettings() {
   return (
     <section className="settings-block">
       <h2>{t('variables')}</h2>
-      <p className="panel-note">
+      <p className="ch-meta panel-note">
         {document.documentElement.dataset.desktop === 'win32'
           ? t(
               "Written as Windows writes environment variables: %NAME% in a tool's arguments takes the value when the tool runs. The model also reads the values.",
@@ -123,7 +123,7 @@ export function VariablesSettings() {
         onDelete={(name) => remove('variable', name)}
       />
       <h3>{t('secrets')}</h3>
-      <p className="panel-note">
+      <p className="ch-meta panel-note">
         {document.documentElement.dataset.desktop === 'win32'
           ? t(
               'Variables whose values the model never sees: it knows the name, and reads %NAME% wherever a value shows in output. A saved value is not shown again.',

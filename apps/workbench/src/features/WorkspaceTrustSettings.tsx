@@ -45,7 +45,7 @@ export function WorkspaceTrustSettings({
   return (
     <section className="settings-block">
       <h2>{t('workspace trust')}</h2>
-      <p className="panel-note">
+      <p className="ch-meta panel-note">
         {t(
           'Circle reads a folder and runs in it only after you trust it. Trusting a folder lets Circle load the instructions, skills, commands and extensions that live in it.',
         )}

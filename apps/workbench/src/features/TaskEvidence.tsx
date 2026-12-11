@@ -9,7 +9,7 @@ export function TaskEvidence({ task }: { task: TaskRecord }) {
   return (
     <details className="task-evidence task-technical">
       <summary>{t('verification evidence')}</summary>
-      <p className="panel-note">
+      <p className="ch-meta panel-note">
         {t('recorded checks are separate from the worker completion claim')}
       </p>
       {evidence.checks.length === 0 && (

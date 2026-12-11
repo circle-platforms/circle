@@ -257,7 +257,7 @@ function InspectorResources(
           ) : id === 'jobs' ? (
             <JobsMode selection={own} onDialog={props.onDialog} />
           ) : id === 'terminal' ? null : (
-            <p className="panel-note">{t('plugin disabled')}</p>
+            <p className="ch-meta panel-note">{t('plugin disabled')}</p>
           );
         const canPopOut = id === 'browser' || id === 'terminal';
         return (
@@ -524,7 +524,7 @@ export function FilesPanel({
           </PaneEmpty>
         )}
       {!!query && !tree.matchedCount && (!listing || listing.complete) && (
-        <p className="panel-note">{t('no matching files')}</p>
+        <p className="ch-meta panel-note">{t('no matching files')}</p>
       )}
     </div>
   );

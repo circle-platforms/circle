@@ -129,7 +129,7 @@ export function PictureView({
           {shown.error ? (
             <>
               <p>{t('{file} could not be opened', { file: name })}</p>
-              <p className="panel-note">{shown.error}</p>
+              <p className="ch-meta panel-note">{shown.error}</p>
             </>
           ) : (
             t('opening file…')

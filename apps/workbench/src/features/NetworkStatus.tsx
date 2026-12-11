@@ -30,7 +30,7 @@ export function NetworkStatus() {
         {tn(network.authorities, '{n} authority', '{n} authorities')} ·{' '}
         {network.proxy ? t('proxy enabled') : t('direct connection')}
       </summary>
-      <p className="panel-note">
+      <p className="ch-meta panel-note">
         {t(
           'Circle checks a server against these before it sends anything: its model, the model list, updates, a page it opens, and a server it reaches by URL. Certificates are never accepted without this check, and Circle never changes the trust of the operating system itself.',
         )}
@@ -96,7 +96,7 @@ export function NetworkStatus() {
           {problem}
         </p>
       ))}
-      <p className="panel-note">
+      <p className="ch-meta panel-note">
         {extra.length
           ? t(
               'Circle adds these to the roots it already trusts, and hands the whole set to every command and tool it starts.',

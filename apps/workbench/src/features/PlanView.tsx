@@ -82,7 +82,7 @@ export function PlanView({
           {other.error ? (
             <>
               <p>{t('{file} could not be opened', { file: name })}</p>
-              <p className="panel-note">{other.error}</p>
+              <p className="ch-meta panel-note">{other.error}</p>
             </>
           ) : (
             t('opening file…')

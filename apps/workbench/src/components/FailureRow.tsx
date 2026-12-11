@@ -57,7 +57,7 @@ export function FailureRow({
       {open && (
         <div className="failure-row-body">
           {detail && <pre className="failure-row-detail">{detail}</pre>}
-          {note && <p className="panel-note">{note}</p>}
+          {note && <p className="ch-meta panel-note">{note}</p>}
           {actions && <div className="runtime-failure-actions">{actions}</div>}
         </div>
       )}

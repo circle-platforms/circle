@@ -1356,10 +1356,8 @@ button.project-chip > span:first-of-type {
   background: var(--write-bg);
   padding: 1px 4px;
 }
+/* A panel's note is the design library's quiet text (ch-meta); the panel gives it room. */
 .panel-note {
-  font-size: var(--ui-tiny);
-  line-height: 1.8;
-  color: var(--muted);
   margin: 15px 0;
 }
 .panel-section {

@@ -386,7 +386,9 @@ function ConnectionWizard({ onClose }: { onClose: () => void }) {
       <p className="inline-error" role="alert">
         {errorGuidance ? `${errorGuidance.headline} (${error})` : error}
       </p>
-      {errorGuidance && <p className="panel-note">{errorGuidance.note}</p>}
+      {errorGuidance && (
+        <p className="ch-meta panel-note">{errorGuidance.note}</p>
+      )}
     </>
   );
   if (!probe && signsIn)
@@ -504,7 +506,7 @@ function ConnectionWizard({ onClose }: { onClose: () => void }) {
             ))}
           </select>
         </label>
-        <p className="panel-note">
+        <p className="ch-meta panel-note">
           {provider.source === 'preset'
             ? t(
                 'Choose from provider presets next, or type a model id. The key and model are not checked.',
@@ -514,12 +516,12 @@ function ConnectionWizard({ onClose }: { onClose: () => void }) {
               )}
         </p>
         {provider.id === 'bedrock-anthropic' && (
-          <p className="panel-note">
+          <p className="ch-meta panel-note">
             {t('Use a Bedrock API key and choose your region in the base URL.')}
           </p>
         )}
         {(provider.id === 'azure' || provider.id === 'foundry-anthropic') && (
-          <p className="panel-note">
+          <p className="ch-meta panel-note">
             {t(
               'Enter your resource base URL and deployment name. Public model names are not deployment names.',
             )}
@@ -551,7 +553,7 @@ function ConnectionWizard({ onClose }: { onClose: () => void }) {
             }
           />
         </label>
-        <p className="panel-note">
+        <p className="ch-meta panel-note">
           {t(
             'The key is saved privately by Circle. It is excluded from conversations and frontend storage.',
           )}
@@ -603,13 +605,13 @@ function ConnectionWizard({ onClose }: { onClose: () => void }) {
         (() => {
           const probeGuidance = describeModelConnectionFailure(probe.detail);
           return probeGuidance ? (
-            <p className="panel-note">
+            <p className="ch-meta panel-note">
               {probeGuidance.headline} — {probeGuidance.note}
             </p>
           ) : null;
         })()}
       {probe.status === 'preset' && (
-        <p className="panel-note">
+        <p className="ch-meta panel-note">
           {t(
             'These ids ship with Circle. Availability depends on your provider and account; you can enter another id.',
           )}
@@ -720,7 +722,7 @@ function ConnectionWizard({ onClose }: { onClose: () => void }) {
               onChange={(event) => setTypedModel(event.target.value)}
             />
           </label>
-          <p className="panel-note">
+          <p className="ch-meta panel-note">
             {probe.status === 'preset'
               ? t('Enter the deployment name from your provider console.')
               : t(
@@ -1009,7 +1011,7 @@ export function DialogHost({
               />
             )}
           </div>
-          <p className="panel-note">
+          <p className="ch-meta panel-note">
             {dialog === 'fork'
               ? t('Create a new session from before a user message.')
               : t('Choose what the next message continues from.')}{' '}
@@ -1241,7 +1243,7 @@ export function DialogHost({
             </Button>
           </div>
           <DataBlock title="preview content" value={sessionText(current)} />
-          <p className="panel-note">
+          <p className="ch-meta panel-note">
             Native Circle JSONL export and checksums need the connected runtime.
             A preview bundle is only for this frontend.
           </p>
@@ -1379,7 +1381,7 @@ export function DialogHost({
                 ))}
             </datalist>
           </label>
-          <p className="panel-note">
+          <p className="ch-meta panel-note">
             Credentials stay in this form and are discarded when it closes. The
             desktop host will own the actual connection.
           </p>
@@ -1413,7 +1415,7 @@ export function DialogHost({
               <pre>{item.content}</pre>
             </details>
           ))}
-          <p className="panel-note">
+          <p className="ch-meta panel-note">
             {workspace.origin === 'native'
               ? t(
                   'This choice is kept locally. The connected Circle runtime must enforce workspace trust before loading project code.',
@@ -1557,7 +1559,7 @@ export function DialogHost({
               onChange={(event) => setSecret(event.target.value)}
             />
           </label>
-          <p className="panel-note">
+          <p className="ch-meta panel-note">
             {runtime.mode === 'live'
               ? t(
                   'The value goes directly to the pending secret request. It is excluded from the conversation.',
@@ -1699,7 +1701,7 @@ export function InteractionDialog({
             </span>
           </div>
           {item.hookReason && (
-            <p className="panel-note">
+            <p className="ch-meta panel-note">
               {t('hook')} · {item.hookReason}
             </p>
           )}

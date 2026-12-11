@@ -41,7 +41,7 @@ export function TerminalSelectionPreview({ file }: { file: Attachment }) {
   if (!display) return <pre>{file.content}</pre>;
   return (
     <>
-      <p className="panel-note">
+      <p className="ch-meta panel-note">
         {display.label} · {display.cwd}
       </p>
       <CopyableText

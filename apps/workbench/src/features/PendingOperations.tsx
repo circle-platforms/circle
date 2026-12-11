@@ -121,7 +121,7 @@ export function PendingOperations({
         </strong>
       </header>
       {rows.length > 0 && (
-        <p className="panel-note">
+        <p className="ch-meta panel-note">
           {t(
             'these actions stopped before their result was confirmed. check what actually happened, then note it here; nothing runs again.',
           )}

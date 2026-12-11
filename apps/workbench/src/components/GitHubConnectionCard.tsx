@@ -212,7 +212,7 @@ export function GitHubConnectionCard({
                             )
                           : t('GitHub action could not be completed.')}
             </p>
-            <p className="panel-note">
+            <p className="ch-meta panel-note">
               {reentry
                 ? t(
                     'Circle now keeps sign-ins in a file only this account can read, and the earlier one could not be moved there. Sign in again below. Edits are kept.',
@@ -431,7 +431,7 @@ export function GitHubConnectionCard({
                   : t('none')}
             </p>
             {permissions?.requested?.includes('workflow') && (
-              <p className="panel-note">
+              <p className="ch-meta panel-note">
                 {t(
                   'workflow allows creating or updating GitHub Actions workflow files.',
                 )}

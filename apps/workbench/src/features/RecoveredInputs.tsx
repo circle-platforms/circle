@@ -141,7 +141,7 @@ export function RecoveredInputs({ sessionId }: { sessionId: string }) {
       <header className="task-section-heading">
         <strong>{t('unsent messages')}</strong>
       </header>
-      <p className="panel-note">
+      <p className="ch-meta panel-note">
         {t(
           'these were waiting when Circle closed. nothing is sent until you choose.',
         )}

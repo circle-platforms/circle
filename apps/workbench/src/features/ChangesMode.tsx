@@ -232,7 +232,7 @@ export function ChangesMode({
                 {diff ? (
                   <DiffBlock diff={diff} compact />
                 ) : live && !sessionDiff ? (
-                  <p className="panel-note" role="status">
+                  <p className="ch-meta panel-note" role="status">
                     {patch.key === key && patch.error
                       ? t('could not read the difference')
                       : t('reading the difference…')}

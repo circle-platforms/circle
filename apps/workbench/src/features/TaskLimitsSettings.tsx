@@ -110,7 +110,7 @@ export function TaskLimitsSettings({ sessionId }: { sessionId: string }) {
         </Button>
       </div>
       {saved && !problem && !error && (
-        <p role="status" className="panel-note">
+        <p role="status" className="ch-meta panel-note">
           {t('saved')}
         </p>
       )}
