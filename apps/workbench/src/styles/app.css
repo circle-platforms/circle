@@ -717,13 +717,9 @@ textarea.short {
 .ch-tooltip {
   z-index: 110;
 }
+/* A recent session's lines are the design library's tooltip of lines; it reads only. */
 .ch-tooltip.session-hover {
   pointer-events: none !important;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 2px;
-  line-height: 1.35;
 }
 .toast.whole {
   position: fixed;

@@ -1285,7 +1285,7 @@ function RecentHover({
       <Tooltip.Trigger asChild>{children}</Tooltip.Trigger>
       <Tooltip.Portal>
         <Tooltip.Content
-          className={`${tooltipClass()} session-hover`}
+          className={`${tooltipClass({ lines: true })} session-hover`}
           side="right"
           align="start"
           sideOffset={8}
