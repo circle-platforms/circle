@@ -789,14 +789,6 @@ button.project-chip > span:first-of-type {
   overflow-wrap: anywhere;
   margin: 12px 0 20px;
 }
-.source-preview {
-  border: 1px solid var(--border);
-  padding: 18px;
-  border-radius: 7px;
-  background: var(--subtle);
-  font-size: var(--code-size);
-  line-height: 1.8;
-}
 .page-tabs {
   margin-bottom: 20px;
 }

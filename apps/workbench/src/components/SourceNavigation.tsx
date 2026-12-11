@@ -8,6 +8,7 @@ import {
 import { useStableCallback } from '../app/stable-callback';
 import type { Attachment } from '../model/types';
 import { attachmentImage, sourceLocation } from '../model/source-navigation';
+import { DIALOG_PARTS } from 'circle-design/components/dialog';
 import { Modal, DataBlock } from './common';
 import {
   TerminalSelectionPreview,
@@ -70,17 +71,25 @@ export function SourceNavigation({
             <div className="source-preview">
               {image ? (
                 <a href={image} target="_blank" rel="noreferrer">
-                  <img src={image} alt={attachment.name} />
+                  <img
+                    className={DIALOG_PARTS.image}
+                    src={image}
+                    alt={attachment.name}
+                  />
                 </a>
               ) : attachment.kind === 'image' ? (
-                <p role="status">{t('image data unavailable')}</p>
+                <p className="ch-meta" role="status">
+                  {t('image data unavailable')}
+                </p>
               ) : terminalSelectionDisplay(attachment) ? (
                 <TerminalSelectionPreview file={attachment} />
               ) : (
                 <DataBlock title={attachment.name} value={attachment.content} />
               )}
               {attachment.truncated && (
-                <p role="status">{t('attachment preview is truncated')}</p>
+                <p className="ch-meta" role="status">
+                  {t('attachment preview is truncated')}
+                </p>
               )}
             </div>
           )}
