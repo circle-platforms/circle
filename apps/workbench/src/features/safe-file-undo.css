@@ -5,10 +5,6 @@
 .safe-file-undo > .ch-link {
   transition: opacity 0.15s ease;
 }
-.safe-file-undo > .ch-link:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
 .safe-file-undo[data-quiet] > .ch-link {
   opacity: 0;
 }

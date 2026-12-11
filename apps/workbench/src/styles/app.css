@@ -421,14 +421,12 @@ button.project-chip > span:first-of-type {
   margin: 15px 0;
 }
 .panel-section {
-  border-top: 1px solid var(--border);
   padding-top: 18px;
   margin-top: 24px;
 }
 .panel-section.first {
   margin-top: 0;
   padding-top: 0;
-  border-top: 0;
 }
 .panel-section > p {
   margin-bottom: 12px;
@@ -667,7 +665,6 @@ button.project-chip > span:first-of-type {
   top: 50%;
   left: 50%;
   transform: translate(-50%, -50%);
-  outline: none;
 }
 .form-stack {
   display: flex;
@@ -1003,7 +1000,6 @@ textarea.short {
   height: 28px;
   -webkit-app-region: drag;
   z-index: 20;
-  background: var(--sidebar);
 }
 :root:not([data-desktop='darwin']) .desktop-drag-region {
   display: none;
@@ -1039,7 +1035,7 @@ textarea.short {
   overflow: auto;
 }
 /* What a browser action is given: the design library's description list, its names in a
-   100px column; a value keeps its lines, and code the reader's chosen code size. */
+   100px column; a value keeps its lines. */
 .browser-approval-input {
   --kv-label: 100px;
   width: 100%;
@@ -1047,9 +1043,6 @@ textarea.short {
 .browser-approval-input dd {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-}
-.browser-approval-input code {
-  font-size: var(--code-size);
 }
 /* Tabs of the conversation's browser, above its address bar: the library's drawer tabs. */
 .browser-tab {
@@ -1184,10 +1177,6 @@ textarea.short {
 }
 button.sidebar-brand {
   padding: 0;
-  border: 0;
-  background: none;
-  color: inherit;
-  font: inherit;
   text-align: left;
   cursor: pointer;
 }
@@ -1732,9 +1721,6 @@ button.sidebar-brand {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
-}
-.path-link > code {
-  color: inherit;
 }
 /* A card's head: what it is, and its actions (copy, open) at the right end */
 .head-row {
