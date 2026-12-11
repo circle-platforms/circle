@@ -1952,35 +1952,9 @@ textarea.short {
   overflow: auto;
   margin-top: 13px;
 }
-.search-results button {
-  display: flex;
-  align-items: center;
-  gap: 10px;
+.search-results > .ch-row {
   width: 100%;
-  text-align: left;
-  padding: 11px 7px;
-  border-bottom: 1px solid var(--border);
-}
-.search-results button > span {
-  flex: 1;
-  min-width: 0;
-}
-.search-results strong {
-  display: block;
-  font-size: var(--ui-small);
-  font-weight: 500;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.search-results small {
-  display: block;
-  font-size: var(--ui-tiny);
-  color: var(--muted);
-  margin-top: 5px;
-}
-.search-results button:hover {
-  background: var(--hover);
+  text-align: start;
 }
 .workspace-choice {
   display: flex;

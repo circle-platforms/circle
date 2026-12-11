@@ -20,10 +20,6 @@
   min-height: 60px;
   width: 100%;
 }
-.search-results button.selected {
-  background: var(--hover);
-  outline: 1px solid var(--border);
-}
 
 .status-needs_review i,
 .status-blocked i,

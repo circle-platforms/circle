@@ -225,7 +225,9 @@ try {
       .fill(title);
     await page
       .locator('.search-results button')
-      .filter({ has: page.locator('strong').getByText(title, { exact: true }) })
+      .filter({
+        has: page.locator('.ch-row-title').getByText(title, { exact: true }),
+      })
       .click();
     await page.waitForURL((url) => url.hash === `#/session/${id}`);
     await page.getByRole('textbox', { name: 'message', exact: true }).waitFor();

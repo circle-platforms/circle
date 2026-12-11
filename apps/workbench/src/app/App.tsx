@@ -1,3 +1,8 @@
+import {
+  listClass,
+  rowClass,
+  ROW_PARTS,
+} from 'circle-design/components/list-row';
 import { toastClass, TOAST_PARTS } from 'circle-design/components/toast';
 import { menuClass } from 'circle-design/components/dropdown-menu';
 import { RemoteBotChat } from '../features/RemoteBotChat';
@@ -2130,14 +2135,15 @@ export function App() {
                   : t('sessions, files, pages or past messages')
               }
             />
-            <div className="search-results">
+            <div className={`${listClass()} search-results`}>
               {search.trim() && searchItems.length === 0 ? (
                 <EmptyState title={t('no results')} />
               ) : (
                 searchItems.map((item, index) => (
                   <button
+                    type="button"
                     key={item.id}
-                    className={index === searchCursor ? 'selected' : undefined}
+                    className={rowClass({ selected: index === searchCursor })}
                     onMouseEnter={() => setSearchCursor(index)}
                     onClick={() => {
                       restoreSearchFocus.current = false;
@@ -2146,12 +2152,18 @@ export function App() {
                       setSearch('');
                     }}
                   >
-                    <Search size={14} />
-                    <span>
-                      <strong>{item.label}</strong>
-                      <small>{item.detail}</small>
+                    <span className={ROW_PARTS.lead}>
+                      <Search size={14} />
                     </span>
-                    <ArrowUpRight size={12} />
+                    <span className={ROW_PARTS.body}>
+                      <span className={ROW_PARTS.title}>{item.label}</span>
+                      <span className={ROW_PARTS.meta}>
+                        <span>{item.detail}</span>
+                      </span>
+                    </span>
+                    <span className={ROW_PARTS.side}>
+                      <ArrowUpRight size={12} />
+                    </span>
                   </button>
                 ))
               )}
