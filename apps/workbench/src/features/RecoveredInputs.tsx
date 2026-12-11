@@ -1,5 +1,6 @@
 import { SECTION_PARTS } from 'circle-design/components/section';
 import { FIELD_PARTS } from 'circle-design/components/text-field';
+import { WB_PARTS } from 'circle-design/components/workbench-shell';
 import { useEffect, useRef, useState } from 'react';
 import type { WorkspaceService } from '../../../desktop/src/workspace-protocol';
 import { workspaceCall } from '../model/workspace-client';
@@ -137,7 +138,7 @@ export function RecoveredInputs({ sessionId }: { sessionId: string }) {
   if (recovery?.items.length === 0 && !error && !notice) return null;
   return (
     <section
-      className="recovered-inputs task-recovery"
+      className={`${WB_PARTS.pageFoot} recovered-inputs task-recovery`}
       aria-label={t('unsent messages')}
     >
       <header className={`${SECTION_PARTS.head} task-section-heading`}>

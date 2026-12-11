@@ -31,7 +31,6 @@
   scrollbar-gutter: stable;
   scroll-padding-block: 10px;
   padding: 10px 0 14px;
-  border-top: 1px solid var(--border);
   overflow-wrap: anywhere;
   margin-bottom: 10px;
 }

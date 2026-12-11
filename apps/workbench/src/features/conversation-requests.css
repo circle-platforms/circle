@@ -41,10 +41,11 @@
   width: 100%;
   min-height: 52px;
 }
+/* Sending it back stands under the criteria in the card's own rhythm, as the library's
+   request card lays out its parts, with no line of its own; here its column. */
 .task-review-card .task-review-reject {
   display: flex;
   flex-direction: column;
   gap: 10px;
   padding-top: 10px;
-  border-top: 1px solid var(--line-hairline);
 }
