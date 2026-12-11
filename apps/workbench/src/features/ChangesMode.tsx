@@ -1,3 +1,5 @@
+import { DIFF_PARTS } from 'circle-design/components/diff';
+import { TREE_PARTS, treeClass } from 'circle-design/components/tree-view';
 import { OVERVIEW_PARTS } from 'circle-design/components/overview-panel';
 import { segClass } from 'circle-design/components/segmented';
 import { FileDiff } from 'lucide-react';
@@ -33,9 +35,9 @@ const LETTER_TITLE = {
 function Counts({ row }: { row: ChangeRow }) {
   if (row.added === null && row.removed === null) return null;
   return (
-    <span className="changes-counts">
-      {!!row.added && <span className="add">+{row.added}</span>}
-      {!!row.removed && <span className="del">−{row.removed}</span>}
+    <span className={`${DIFF_PARTS.stat} changes-counts`}>
+      {!!row.added && <span className={DIFF_PARTS.add}>+{row.added}</span>}
+      {!!row.removed && <span className={DIFF_PARTS.del}>−{row.removed}</span>}
     </span>
   );
 }
@@ -185,18 +187,22 @@ export function ChangesMode({
         </PaneEmpty>
       ) : (
         <>
-          <ul className="changes-list" aria-label={t('changed files')}>
+          <ul
+            className={`${treeClass()} changes-list`}
+            aria-label={t('changed files')}
+          >
             {rows.map((row) => (
               <li key={row.path}>
                 <button
                   type="button"
-                  className="changes-row"
+                  className={`${TREE_PARTS.row} ${TREE_PARTS.item} changes-row`}
+                  data-change={row.letter}
                   aria-current={row.path === current?.path || undefined}
                   title={row.path}
                   onClick={() => setChosen(row.path)}
                 >
                   <span
-                    className={`${OVERVIEW_PARTS.letter} overview-letter`}
+                    className={`${TREE_PARTS.change} overview-letter`}
                     data-letter={row.letter}
                     title={LETTER_TITLE[row.letter]()}
                   >
@@ -204,7 +210,9 @@ export function ChangesMode({
                   </span>
                   <span className="changes-name">{row.name}</span>
                   {row.folder && (
-                    <small className="changes-folder">{row.folder}</small>
+                    <small className={`${OVERVIEW_PARTS.path} changes-folder`}>
+                      {row.folder}
+                    </small>
                   )}
                   <Counts row={row} />
                 </button>

@@ -54,54 +54,14 @@
   list-style: none;
 }
 .changes-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
   width: 100%;
-  height: 30px;
-  padding: 0 8px;
-  border-radius: 6px;
-  font-size: var(--ui-size);
   text-align: left;
-  white-space: nowrap;
-}
-.changes-row:hover {
-  background: var(--hover);
-}
-.changes-row[aria-current] {
-  background: var(--active);
-}
-.changes-row .overview-letter,
-.changes-file .overview-letter {
-  flex: none;
 }
 .changes-name {
   flex: none;
   max-width: 60%;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-.changes-folder {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  color: var(--muted);
-  font-size: var(--ui-tiny, 11px);
-  text-overflow: ellipsis;
-}
-.changes-counts {
-  display: flex;
-  flex: none;
-  gap: 6px;
-  margin-left: auto;
-  font-family: var(--mono);
-  font-size: var(--ui-small);
-}
-.changes-counts .add {
-  color: var(--status-pass-text);
-}
-.changes-counts .del {
-  color: var(--negative-text);
 }
 .changes-file {
   display: flex;
