@@ -1,4 +1,6 @@
+import { ERROR_PARTS, errorClass } from 'circle-design/components/error-state';
 import { SECTION_PARTS } from 'circle-design/components/section';
+import { CircleAlert } from 'lucide-react';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { workspaceCall } from '../model/workspace-client';
 import { Button, FIELD, SECTION, SETTING } from '../components/common';
@@ -133,15 +135,29 @@ export function TaskLimitsSettings({ sessionId }: { sessionId: string }) {
         </p>
       )}
       {problem && (
-        <p role="alert" className="task-limits-problem">
-          {t('the saved limit could not be read; save a value to fix it')}
-          <small>{problem}</small>
-        </p>
+        <div
+          role="alert"
+          className={`${errorClass({ inline: true })} task-limits-problem`}
+        >
+          <CircleAlert size={16} className={ERROR_PARTS.icon} aria-hidden />
+          <div className={ERROR_PARTS.body}>
+            <p className={ERROR_PARTS.title}>
+              {t('the saved limit could not be read; save a value to fix it')}
+            </p>
+            <p className={ERROR_PARTS.text}>{problem}</p>
+          </div>
+        </div>
       )}
       {error && (
-        <p role="alert" className="task-limits-problem">
-          {error}
-        </p>
+        <div
+          role="alert"
+          className={`${errorClass({ inline: true })} task-limits-problem`}
+        >
+          <CircleAlert size={16} className={ERROR_PARTS.icon} aria-hidden />
+          <div className={ERROR_PARTS.body}>
+            <p className={ERROR_PARTS.title}>{error}</p>
+          </div>
+        </div>
       )}
     </section>
   );

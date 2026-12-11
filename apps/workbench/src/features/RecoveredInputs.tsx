@@ -1,3 +1,5 @@
+import { SECTION_PARTS } from 'circle-design/components/section';
+import { FIELD_PARTS } from 'circle-design/components/text-field';
 import { useEffect, useRef, useState } from 'react';
 import type { WorkspaceService } from '../../../desktop/src/workspace-protocol';
 import { workspaceCall } from '../model/workspace-client';
@@ -138,8 +140,8 @@ export function RecoveredInputs({ sessionId }: { sessionId: string }) {
       className="recovered-inputs task-recovery"
       aria-label={t('unsent messages')}
     >
-      <header className="task-section-heading">
-        <strong>{t('unsent messages')}</strong>
+      <header className={`${SECTION_PARTS.head} task-section-heading`}>
+        <strong className={SECTION_PARTS.label}>{t('unsent messages')}</strong>
       </header>
       <p className="ch-meta panel-note">
         {t(
@@ -148,7 +150,7 @@ export function RecoveredInputs({ sessionId }: { sessionId: string }) {
       </p>
       {error && (
         <div role="alert">
-          <p>
+          <p className={FIELD_PARTS.error}>
             {error.includes(
               t('added to the message box, but it could not be saved'),
             )
@@ -160,7 +162,11 @@ export function RecoveredInputs({ sessionId }: { sessionId: string }) {
           </TechDetails>
         </div>
       )}
-      {notice && <p role="status">{notice}</p>}
+      {notice && (
+        <p className="ch-meta" role="status">
+          {notice}
+        </p>
+      )}
       {memoryOnly.length > 0 && (
         <Button onClick={retrySaving}>{t('try saving again')}</Button>
       )}
@@ -170,11 +176,14 @@ export function RecoveredInputs({ sessionId }: { sessionId: string }) {
         const attachments = input.payload.attachments?.length ?? 0;
         return (
           <article key={input.id}>
-            <div className="task-recovery-title">
-              <strong className="recovered-input-text" title={shown}>
+            <div className={`${SECTION_PARTS.itemHead} task-recovery-title`}>
+              <strong
+                className={`${SECTION_PARTS.itemTitle} recovered-input-text`}
+                title={shown}
+              >
                 {shown.split('\n')[0]}
               </strong>
-              <small>
+              <small className={SECTION_PARTS.itemMeta}>
                 {new Date(input.createdAt).toLocaleString(dateLocale())}
                 {attachments > 0 &&
                   ' · ' + tn(attachments, '{n} attachment', '{n} attachments')}

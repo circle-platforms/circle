@@ -1,20 +1,8 @@
-.task-section-heading,
-.task-recovery-title {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.task-section-heading {
-  justify-content: space-between;
-}
-.task-section-heading strong,
-.task-recovery-title strong {
-  font-size: var(--ui-small);
-  font-weight: 500;
-}
-
+/* The task panel's pieces are the design library's sections, items, fields and errors:
+   the unsent messages over the message box (whose rules between items are still
+   developer-workbench.css's), the actions waiting to be checked in the overview, the
+   parallel tasks setting and a task's recorded checks. Only their places are the
+   workbench's. */
 .task-technical {
   margin: 8px 0;
   min-width: 0;
@@ -23,28 +11,8 @@
 .task-technical dd {
   overflow-wrap: anywhere;
 }
-
-.task-operations > p,
-.task-recovery p {
-  font-size: var(--ui-small);
-  color: var(--muted);
-  line-height: 1.7;
-}
 .task-field {
   margin: 12px 0;
-}
-.task-recovery .task-check {
-  display: flex;
-  align-items: flex-start;
-  gap: 7px;
-  line-height: 1.6;
-}
-.task-recovery input[type='checkbox'] {
-  flex: 0 0 auto;
-  width: auto;
-  margin: 3px 0 0;
-  padding: 0;
-  accent-color: var(--accent);
 }
 .task-field textarea {
   width: 100%;
@@ -58,31 +26,18 @@
   margin: 8px 0;
 }
 
-.task-operation {
-  padding: 12px 0;
-  border-bottom: 1px solid var(--border);
-}
-.task-operation > p,
-.task-recovery-title small {
-  color: var(--muted);
-  font-size: var(--ui-tiny);
-}
+/* The unsent messages take at most part of the window and scroll there. */
 .recovered-inputs.task-recovery {
   flex: 0 0 auto;
   max-height: 40vh;
   overflow: auto;
   padding: 10px 0;
-  border-top: 1px solid var(--border);
-  font-size: var(--ui-small);
-  color: var(--fg);
-  background: transparent;
 }
 .task-recovery .panel-note {
   margin: 6px 0 10px;
 }
-.task-recovery article {
-  padding: 10px 0;
-  border-top: 1px solid var(--border);
+.task-operations .panel-note {
+  margin: 0;
 }
 .task-recovery pre:not(.ch-code-body) {
   max-height: 180px;
@@ -90,42 +45,13 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-.task-recovery .task-check {
-  margin: 8px 0;
-}
-.task-recovery-title {
-  justify-content: space-between;
-}
-.task-recovery [role='alert'],
-.task-operations [role='alert'] {
-  color: var(--negative-text);
-}
 
-.task-limits-problem small {
-  display: block;
-  color: var(--muted);
-  font-size: var(--ui-tiny);
-  overflow-wrap: anywhere;
-}
-
-.task-section-heading .count {
-  margin-left: 6px;
-  padding: 0 6px;
-  border-radius: 999px;
-  border: 1px solid var(--border);
-  background: var(--bg);
-  color: var(--secondary);
-  font-size: var(--ui-tiny);
-}
 .task-limits-settings .task-limits-input {
   flex: 0 0 76px;
   width: 76px;
 }
-.settings-block > p.task-limits-problem {
+.settings-block > .task-limits-problem {
   margin-top: 12px;
-  color: var(--negative-text);
-  font-size: var(--ui-small);
-  line-height: 1.6;
 }
 .settings-block > p.task-limits-start {
   display: flex;
@@ -133,39 +59,10 @@
   align-items: center;
   gap: 8px 12px;
   margin-top: 12px;
-  color: var(--secondary);
-  font-size: var(--ui-small);
-}
-
-.task-operations .panel-note {
-  margin: 6px 0 0;
-}
-.task-operations .task-operation:last-of-type {
-  border-bottom: 0;
 }
 
 .task-evidence-checks {
-  list-style: none;
-  padding: 0;
   margin: 8px 0;
-}
-.task-evidence-checks > li {
-  padding: 10px 0;
-  border-top: 1px solid var(--border);
-}
-.task-evidence-heading {
-  display: flex;
-  gap: 8px;
-  align-items: baseline;
-  justify-content: space-between;
-}
-.task-evidence-heading strong {
-  font-weight: 500;
-  overflow-wrap: anywhere;
-}
-.task-evidence-source {
-  color: var(--muted);
-  font-size: var(--ui-tiny);
 }
 .task-evidence-text {
   white-space: pre-wrap;

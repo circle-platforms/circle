@@ -1,4 +1,5 @@
 import type { TaskRecord } from '../../../desktop/src/workspace/task-store';
+import { SECTION_PARTS } from 'circle-design/components/section';
 import { TECH_PARTS } from 'circle-design/components/tech-details';
 import { Status, TECH_PRE, TechDetails } from '../components/common';
 import { taskEvidence } from '../model/task-evidence';
@@ -18,16 +19,18 @@ export function TaskEvidence({ task }: { task: TaskRecord }) {
       {evidence.checks.length === 0 && (
         <p>{t('no recorded verification checks')}</p>
       )}
-      <ul className="task-evidence-checks">
+      <ul className={`${SECTION_PARTS.items} task-evidence-checks`}>
         {evidence.checks.map((check, index) => (
-          <li key={index}>
-            <div className="task-evidence-heading">
-              <strong>{check.criterion}</strong>
+          <li key={index} className={SECTION_PARTS.item}>
+            <div className={`${SECTION_PARTS.itemHead} task-evidence-heading`}>
+              <strong className={SECTION_PARTS.itemTitle}>
+                {check.criterion}
+              </strong>
               <Status
                 value={check.status === 'passed' ? 'success' : check.status}
               />
             </div>
-            <span className="task-evidence-source">
+            <span className={`${SECTION_PARTS.itemMeta} task-evidence-source`}>
               {check.source === 'command'
                 ? t('command')
                 : check.source === 'independent-review'

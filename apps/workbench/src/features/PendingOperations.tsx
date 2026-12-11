@@ -1,3 +1,5 @@
+import { OVERVIEW_PARTS } from 'circle-design/components/overview-panel';
+import { SECTION_PARTS, sectionClass } from 'circle-design/components/section';
 import { FIELD_PARTS } from 'circle-design/components/text-field';
 import { useEffect, useRef, useState } from 'react';
 import type { WorkspaceService } from '../../../desktop/src/workspace-protocol';
@@ -6,7 +8,6 @@ import { Button, CopyButton, RowActions, FIELD } from '../components/common';
 import { operationLabel } from '../model/operation-label';
 import { dateLocale, t } from '../i18n';
 import './task-panel.css';
-import './conversation-requests.css';
 
 /** Safe metadata only: request parameters and fingerprints never enter this view. */
 interface PendingOperation {
@@ -109,18 +110,11 @@ export function PendingOperations({
       null,
       2,
     );
-  return (
-    <section
-      className={`task-operations panel-section${card ? ' overview-card' : ''}`}
-      aria-label={t('needs your review')}
-      aria-busy={busy}
-    >
-      <header className="task-section-heading">
-        <strong>
-          {t('needs your review')}
-          {rows.length > 0 && <span className="count">{rows.length}</span>}
-        </strong>
-      </header>
+  const count = rows.length > 0 ? rows.length : null;
+  // Drawn as a card of the overview, the library's card with a head that does not fold;
+  // elsewhere a section of the panel.
+  const items = (
+    <>
       {rows.length > 0 && (
         <p className="ch-meta panel-note">
           {t(
@@ -129,50 +123,59 @@ export function PendingOperations({
         </p>
       )}
       {error && (
-        <p role="alert">
+        <p className={FIELD_PARTS.error} role="alert">
           {t('could not load actions to review')}: {error}
         </p>
       )}
       {reviewError && (
-        <p className="request-failure" role="alert">
+        <p className={FIELD_PARTS.error} role="alert">
           {t('action failed')}: {reviewError}
         </p>
       )}
-      {rows.map((row) => (
-        <article key={row.id} className="task-operation">
-          <header className="head-row">
-            <strong>{operationLabel(row.service, row.method)}</strong>
-            <RowActions>
-              <CopyButton
-                text={() => diagnostic(row)}
-                label={t('copy diagnostic')}
+      <div className={SECTION_PARTS.items}>
+        {rows.map((row) => (
+          <article
+            key={row.id}
+            className={`${SECTION_PARTS.item} task-operation`}
+          >
+            <header className={`${SECTION_PARTS.itemHead} head-row`}>
+              <strong className={SECTION_PARTS.itemTitle}>
+                {operationLabel(row.service, row.method)}
+              </strong>
+              <RowActions>
+                <CopyButton
+                  text={() => diagnostic(row)}
+                  label={t('copy diagnostic')}
+                />
+              </RowActions>
+            </header>
+            <p className={SECTION_PARTS.itemMeta}>
+              {new Date(row.createdAt).toLocaleString(dateLocale())}
+            </p>
+            <label className={`${FIELD_PARTS.field} task-field`}>
+              <span className={FIELD_PARTS.label}>{t('what you found')}</span>
+              <textarea
+                className={FIELD}
+                value={notes[row.id] ?? ''}
+                onChange={(event) =>
+                  setNotes((current) => ({
+                    ...current,
+                    [row.id]: event.target.value,
+                  }))
+                }
               />
-            </RowActions>
-          </header>
-          <p>{new Date(row.createdAt).toLocaleString(dateLocale())}</p>
-          <label className={`${FIELD_PARTS.field} task-field`}>
-            <span className={FIELD_PARTS.label}>{t('what you found')}</span>
-            <textarea
-              className={FIELD}
-              value={notes[row.id] ?? ''}
-              onChange={(event) =>
-                setNotes((current) => ({
-                  ...current,
-                  [row.id]: event.target.value,
-                }))
-              }
-            />
-          </label>
-          <div className="tasks-actions">
-            <Button
-              disabled={busy || !notes[row.id]?.trim()}
-              onClick={() => void review(row)}
-            >
-              {t('mark as checked')}
-            </Button>
-          </div>
-        </article>
-      ))}
+            </label>
+            <div className="tasks-actions">
+              <Button
+                disabled={busy || !notes[row.id]?.trim()}
+                onClick={() => void review(row)}
+              >
+                {t('mark as checked')}
+              </Button>
+            </div>
+          </article>
+        ))}
+      </div>
       {hasMore && (
         <Button
           disabled={busy}
@@ -181,6 +184,37 @@ export function PendingOperations({
           {t('show more')}
         </Button>
       )}
+    </>
+  );
+  return card ? (
+    <section
+      className={`${OVERVIEW_PARTS.card} task-operations overview-card`}
+      aria-label={t('needs your review')}
+      aria-busy={busy}
+    >
+      <h3 className={`${OVERVIEW_PARTS.head} task-section-heading`}>
+        {t('needs your review')}
+        {count && (
+          <span className={`${OVERVIEW_PARTS.summary} count`}>{count}</span>
+        )}
+      </h3>
+      <div className={OVERVIEW_PARTS.body}>{items}</div>
+    </section>
+  ) : (
+    <section
+      className={`${sectionClass()} task-operations panel-section`}
+      aria-label={t('needs your review')}
+      aria-busy={busy}
+    >
+      <header className={`${SECTION_PARTS.head} task-section-heading`}>
+        <strong className={SECTION_PARTS.label}>
+          {t('needs your review')}
+          {count && (
+            <span className={`${SECTION_PARTS.count} count`}>{count}</span>
+          )}
+        </strong>
+      </header>
+      {items}
     </section>
   );
 }
