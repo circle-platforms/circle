@@ -1,4 +1,5 @@
 import { CHECK_MARKS, CHECK_PARTS } from 'circle-design/components/checkbox';
+import { COMPOSER_PARTS } from 'circle-design/components/composer';
 import { MENU_PARTS, menuClass } from 'circle-design/components/dropdown-menu';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { Check, ChevronRight, GitBranch, Search } from 'lucide-react';
@@ -64,7 +65,7 @@ export function WorktreeCheckbox({
     worktree && 'base' in worktree ? worktree.base : checkout?.branch;
   return (
     <label
-      className="footbar-button home-worktree"
+      className={`${COMPOSER_PARTS.chip} footbar-button home-worktree`}
       title={checkout?.path ?? chosen ?? base}
     >
       <span className={CHECK_PARTS.box}>
@@ -150,7 +151,7 @@ function ProjectLocationMenu({
         {icon}
         <span>{label}</span>
         {value && (
-          <small id={valueId} title={value}>
+          <small className={MENU_PARTS.meta} id={valueId} title={value}>
             {value}
           </small>
         )}

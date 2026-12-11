@@ -381,14 +381,6 @@ button.project-chip > span:first-of-type {
   gap: 8px;
   min-width: 0;
 }
-.queue-list > li > .ch-icon-btn {
-  opacity: 0;
-}
-.queue-list > li:hover > .ch-icon-btn,
-.queue-list > li:focus-within > .ch-icon-btn,
-.queue-list > li > .ch-icon-btn[data-state='open'] {
-  opacity: 1;
-}
 /* The completions open right above the box, as wide as it. */
 .completion-list {
   position: absolute;

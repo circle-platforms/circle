@@ -1,4 +1,5 @@
 import { CARD_PARTS, cardClass } from 'circle-design/components/card';
+import { modelClass } from 'circle-design/components/model-picker';
 import { WB_PARTS } from 'circle-design/components/workbench-shell';
 import {
   COMPOSER_PARTS,
@@ -644,7 +645,8 @@ export function Home({
           <div>
             {runtime.mode === 'live' && !snapshot.runtime?.configured ? (
               <button
-                className="footbar-button attention"
+                type="button"
+                className={`${modelClass({ attention: true })} footbar-button attention`}
                 onClick={() => onDialog('connect')}
               >
                 {t('connect a model')}

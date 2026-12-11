@@ -4,13 +4,8 @@
 .home-composer .composer-footbar > div:first-child:has(.home-worktree) {
   flex-wrap: wrap;
 }
-.home-worktree {
-  cursor: pointer;
-}
-.home-worktree:has(:disabled) {
-  cursor: default;
-  color: var(--text-tertiary);
-}
+/* The worktree choice is the design library's chip with a checkbox, and a location's value
+   the library's menu meta; here only their room. */
 .home-worktree .ch-check-box {
   margin-top: 0;
 }
@@ -19,7 +14,6 @@
   min-width: 0;
   max-width: 110px;
   overflow: hidden;
-  color: var(--text-tertiary);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
