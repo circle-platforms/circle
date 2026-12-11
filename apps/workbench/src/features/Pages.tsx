@@ -1572,8 +1572,7 @@ export function ExtensionsPage() {
                     )}
                   </span>
                 </div>
-                <details>
-                  <summary>{t('contributions')}</summary>
+                <TechDetails summary={t('contributions')}>
                   <DataBlock
                     title={t('registered items')}
                     value={{
@@ -1582,7 +1581,7 @@ export function ExtensionsPage() {
                       events: extension.events,
                     }}
                   />
-                </details>
+                </TechDetails>
               </article>
             );
           })}

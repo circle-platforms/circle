@@ -3,7 +3,7 @@ import type { WorkspaceService } from '../../../desktop/src/workspace-protocol';
 import { workspaceCall } from '../model/workspace-client';
 import { recoveredDraft, type RecoveredInput } from '../model/recovered-input';
 import { useRuntime } from '../app/context';
-import { Button } from '../components/common';
+import { Button, TechDetails, TECH_PRE } from '../components/common';
 import { t, tn, dateLocale } from '../i18n';
 import './task-panel.css';
 import './recovered-inputs.css';
@@ -155,10 +155,9 @@ export function RecoveredInputs({ sessionId }: { sessionId: string }) {
               ? error
               : t('could not restore unsent messages')}
           </p>
-          <details className="task-technical">
-            <summary>{t('details')}</summary>
-            <pre>{error}</pre>
-          </details>
+          <TechDetails className="task-technical" summary={t('details')}>
+            <pre className={TECH_PRE}>{error}</pre>
+          </TechDetails>
         </div>
       )}
       {notice && <p role="status">{notice}</p>}
@@ -181,19 +180,20 @@ export function RecoveredInputs({ sessionId }: { sessionId: string }) {
                   ' · ' + tn(attachments, '{n} attachment', '{n} attachments')}
               </small>
             </div>
-            <details className="task-technical">
-              <summary>{t('show full message')}</summary>
-              <pre>{input.payload.text}</pre>
+            <TechDetails
+              className="task-technical"
+              summary={t('show full message')}
+            >
+              <pre className={TECH_PRE}>{input.payload.text}</pre>
               {Object.entries(input.payload.pastes ?? {}).map(([id, text]) => (
-                <details key={id}>
-                  <summary>{t('pasted text')}</summary>
-                  <pre>{text}</pre>
-                </details>
+                <TechDetails key={id} summary={t('pasted text')}>
+                  <pre className={TECH_PRE}>{text}</pre>
+                </TechDetails>
               ))}
               {input.payload.attachments?.map((media, index) => (
                 <p key={index}>{media.filename}</p>
               ))}
-            </details>
+            </TechDetails>
             {discarding === input.id ? (
               <div className="tasks-actions recovered-input-confirm">
                 <span>{t('discard this message?')}</span>

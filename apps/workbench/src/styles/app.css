@@ -1711,7 +1711,6 @@ textarea.short {
 }
 .raw-session {
   margin-top: 15px;
-  font-size: var(--ui-small);
 }
 .interaction-meta {
   display: flex;
@@ -2605,11 +2604,6 @@ textarea.short {
 }
 .request-explain .ch-control {
   flex: 1;
-}
-.request-input summary {
-  cursor: pointer;
-  color: var(--muted);
-  font-size: var(--ui-tiny);
 }
 
 /* A diff as the core draws it. */
@@ -3759,14 +3753,6 @@ textarea.short {
 }
 
 /* network trust */
-.network-status summary {
-  cursor: pointer;
-  font-size: var(--ui-small);
-  color: var(--secondary);
-}
-.network-status summary:hover {
-  color: var(--fg);
-}
 .network-status > p {
   max-width: 850px;
 }

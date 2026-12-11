@@ -9,7 +9,13 @@ import {
   ShieldAlert,
 } from 'lucide-react';
 import { useRuntime } from '../app/context';
-import { Button, PathLink, FIELD_BLOCK, OptionRow } from '../components/common';
+import {
+  Button,
+  PathLink,
+  FIELD_BLOCK,
+  OptionRow,
+  TechDetails,
+} from '../components/common';
 import { DataBlock } from '../components/ui';
 import { DiffBlock } from '../components/DiffBlock';
 import type { Interaction } from '../model/types';
@@ -470,16 +476,14 @@ export function InlineRequest({
         </form>
       )}
       {(item.command || item.diff) && hasToolInput(item.input) && (
-        <details className="request-input">
-          <summary>{t('tool input')}</summary>
+        <TechDetails className="request-input" summary={t('tool input')}>
           <DataBlock title={t('tool input')} value={item.input} />
-        </details>
+        </TechDetails>
       )}
       {knowledge && hasToolInput(item.input) && (
-        <details className="request-input">
-          <summary>{t('technical details')}</summary>
+        <TechDetails className="request-input" summary={t('technical details')}>
           <DataBlock title={t('tool input')} value={item.input} />
-        </details>
+        </TechDetails>
       )}
     </section>
   );

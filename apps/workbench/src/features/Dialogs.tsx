@@ -1176,10 +1176,12 @@ export function DialogHost({
                   : 'not connected',
             }}
           />
-          <details className="raw-session">
-            <summary>{t('raw session and pending input')}</summary>
+          <TechDetails
+            className="raw-session"
+            summary={t('raw session and pending input')}
+          >
             <DataBlock title={t('session snapshot')} value={current} />
-          </details>
+          </TechDetails>
         </>
       )}
       {dialog === 'editor' && (
@@ -1783,10 +1785,9 @@ export function InteractionDialog({
           {!item.tool?.startsWith('browser_') &&
             hasToolInput(item.input) &&
             (item.command || item.diff ? (
-              <details className="request-input">
-                <summary>{t('tool input')}</summary>
+              <TechDetails className="request-input" summary={t('tool input')}>
                 <DataBlock title={t('tool input')} value={item.input} />
-              </details>
+              </TechDetails>
             ) : (
               <DataBlock title={t('tool input')} value={item.input} />
             ))}

@@ -18,13 +18,6 @@
 .task-technical {
   margin: 8px 0;
   min-width: 0;
-  color: var(--secondary);
-  font-size: var(--ui-small);
-}
-.task-technical > summary {
-  cursor: pointer;
-  padding: 4px 0;
-  color: var(--muted);
 }
 .task-technical code,
 .task-technical dd {
@@ -174,14 +167,7 @@
   color: var(--muted);
   font-size: var(--ui-tiny);
 }
-.task-evidence-text,
-.task-evidence pre:not(.ch-code-body) {
+.task-evidence-text {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-}
-.task-evidence pre:not(.ch-code-body) {
-  font-family: var(--mono);
-  padding: 8px;
-  background: var(--surface);
-  border-radius: var(--radius);
 }

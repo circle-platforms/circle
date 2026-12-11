@@ -117,7 +117,6 @@
 .native-terminal-error-details {
   flex-basis: 100%;
   min-width: 0;
-  color: var(--secondary);
 }
 .native-terminal-error-details pre:not(.ch-code-body) {
   max-height: 160px;

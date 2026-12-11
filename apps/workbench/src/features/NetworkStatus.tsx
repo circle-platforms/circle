@@ -4,7 +4,7 @@ import {
   tableWrapClass,
 } from 'circle-design/components/data-table';
 import { useRuntime } from '../app/context';
-import { Notice } from '../components/common';
+import { Notice, TechDetails } from '../components/common';
 import { t, tn } from '../i18n';
 
 // Where the authorities come from, in words: the names themselves are settings
@@ -30,12 +30,16 @@ export function NetworkStatus() {
   if (!network) return null;
   const extra = network.sources.filter((source) => source.name !== 'default');
   return (
-    <details className="network-status">
-      <summary>
-        {t('network trust')} ·{' '}
-        {tn(network.authorities, '{n} authority', '{n} authorities')} ·{' '}
-        {network.proxy ? t('proxy enabled') : t('direct connection')}
-      </summary>
+    <TechDetails
+      className="network-status"
+      summary={
+        <>
+          {t('network trust')} ·{' '}
+          {tn(network.authorities, '{n} authority', '{n} authorities')} ·{' '}
+          {network.proxy ? t('proxy enabled') : t('direct connection')}
+        </>
+      }
+    >
       <p className="ch-meta panel-note">
         {t(
           'Circle checks a server against these before it sends anything: its model, the model list, updates, a page it opens, and a server it reaches by URL. Certificates are never accepted without this check, and Circle never changes the trust of the operating system itself.',
@@ -119,6 +123,6 @@ export function NetworkStatus() {
               'Nothing of your own is trusted yet beyond the defaults. Name a PEM file in trust_cert_files, or set SSL_CERT_FILE, and restart Circle to add your own.',
             )}
       </p>
-    </details>
+    </TechDetails>
   );
 }

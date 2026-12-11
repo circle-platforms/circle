@@ -154,11 +154,10 @@ try {
         for (const summary of await detail
           .locator('.context-source > summary')
           .all())
+          // The design library's technical details draw their own arrow.
           assert.equal(
-            await summary.evaluate(
-              (element) => getComputedStyle(element).display,
-            ),
-            'list-item',
+            await summary.locator('.ch-tech-chev').isVisible(),
+            true,
             'existing disclosure arrows stay visible',
           );
         assert.deepEqual(

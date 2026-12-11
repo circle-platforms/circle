@@ -50,7 +50,15 @@ import {
   type TerminalRequest,
 } from '../model/command-terminal-client';
 import type { TerminalSelectionCapture } from '../model/terminal-context';
-import { Button, IconButton, Modal, PaneEmpty, FIELD } from './common';
+import {
+  Button,
+  IconButton,
+  Modal,
+  PaneEmpty,
+  FIELD,
+  TechDetails,
+  TECH_PRE,
+} from './common';
 import type {
   LocalTerminalRow,
   TerminalSessionRow,
@@ -1465,10 +1473,14 @@ export function NativeTerminal({
             {t('retry')}
           </Button>
           {disconnected && (
-            <details className="native-terminal-error-details">
-              <summary>{t('error details')}</summary>
-              <pre tabIndex={0}>{error}</pre>
-            </details>
+            <TechDetails
+              className="native-terminal-error-details"
+              summary={t('error details')}
+            >
+              <pre className={TECH_PRE} tabIndex={0}>
+                {error}
+              </pre>
+            </TechDetails>
           )}
         </div>
       )}
