@@ -1983,37 +1983,11 @@ textarea.short {
 .session-tree {
   max-height: 42vh;
   overflow: auto;
-  border: 1px solid var(--border);
-  border-radius: 7px;
   margin-top: 12px;
 }
-.tree-node {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 10px;
+.session-tree > .ch-row {
   width: 100%;
-  text-align: left;
-  border-bottom: 1px solid var(--border);
-}
-.tree-node.selected {
-  background: var(--active);
-}
-.tree-node > span:not(.ch-status) {
-  flex: 1;
-  min-width: 0;
-}
-.tree-node strong {
-  font-size: var(--ui-tiny);
-  font-weight: 500;
-  color: var(--muted);
-}
-.tree-node p {
-  font-size: var(--ui-small);
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  margin-top: 5px;
+  text-align: start;
 }
 .tree-selection {
   display: flex;

@@ -1057,7 +1057,7 @@ export function DialogHost({
               : t('Choose what the next message continues from.')}{' '}
             {t('File changes are not reverted.')}
           </p>
-          <div className="session-tree">
+          <div className={`${listClass({ lined: true })} session-tree`}>
             {nodes.map((message) => {
               const depth = branchMessages({
                 ...current,
@@ -1065,27 +1065,35 @@ export function DialogHost({
               }).length;
               return (
                 <button
+                  type="button"
                   key={message.id}
-                  className={
-                    selectedNode === message.id
-                      ? 'tree-node selected'
-                      : 'tree-node'
-                  }
-                  style={{ paddingLeft: Math.min(depth, 6) * 12 + 10 }}
+                  className={`${rowClass({ selected: selectedNode === message.id })} tree-node`}
+                  // Each message sits under the one it follows, a step in for each turn.
+                  style={{ paddingLeft: Math.min(depth, 6) * 12 + 12 }}
                   onClick={() => {
                     setSelectedNode(message.id);
                     setLabel(message.label ?? '');
                   }}
                 >
-                  <GitBranch size={13} />
-                  <span>
-                    <strong>
-                      {ROLE_TEXT[message.role]?.() ?? message.role}
-                      {message.label ? ' · ' + message.label : ''}
-                    </strong>
-                    <p>{message.text || message.tool?.name}</p>
+                  <span className={ROW_PARTS.lead}>
+                    <GitBranch size={13} />
                   </span>
-                  {current.leafId === message.id && <Status value="active" />}
+                  <span className={ROW_PARTS.body}>
+                    <span className={ROW_PARTS.title}>
+                      {message.text || message.tool?.name}
+                    </span>
+                    <span className={ROW_PARTS.meta}>
+                      <span>
+                        {ROLE_TEXT[message.role]?.() ?? message.role}
+                        {message.label ? ' · ' + message.label : ''}
+                      </span>
+                    </span>
+                  </span>
+                  {current.leafId === message.id && (
+                    <span className={ROW_PARTS.side}>
+                      <Status value="active" />
+                    </span>
+                  )}
                 </button>
               );
             })}
