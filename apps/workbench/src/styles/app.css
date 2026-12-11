@@ -654,10 +654,6 @@ button.project-chip > span:first-of-type {
   overflow: auto;
   margin-top: -6px;
 }
-.model-choices > .ch-row {
-  width: 100%;
-  text-align: start;
-}
 .model-choices-empty {
   padding: 12px;
 }
@@ -693,9 +689,7 @@ button.project-chip > span:first-of-type {
   padding-right: 20px;
 }
 .catalog-row {
-  width: 100%;
   margin: 2px 0;
-  text-align: start;
 }
 .catalog-detail {
   min-width: 0;
@@ -850,18 +844,10 @@ textarea.short {
   overflow: auto;
   margin-top: 13px;
 }
-.search-results > .ch-row {
-  width: 100%;
-  text-align: start;
-}
 .session-tree {
   max-height: 42vh;
   overflow: auto;
   margin-top: 12px;
-}
-.session-tree > .ch-row {
-  width: 100%;
-  text-align: start;
 }
 .tree-selection {
   display: flex;
