@@ -2,6 +2,7 @@
 // the model opened or you opened, painted here by xterm.js from the raw device bytes. You
 // take one to type on the device yourself — the model's actions wait while you hold it —
 // and give it back. They are tabs of the terminal mode, beside your shells.
+import { BANNER_PARTS, bannerClass } from 'circle-design/components/banner';
 import { useCallback, useEffect, useRef } from 'react';
 import { Hand, KeyRound } from 'lucide-react';
 import { Terminal, type ITheme } from '@xterm/xterm';
@@ -322,42 +323,66 @@ export function DeviceNotices({
   return (
     <>
       {tab?.held === 'handoff' && (
-        <div className="terminal-handoff" role="status">
-          <Hand size={14} />
-          <span>
-            {t('Circle hands you {name}', { name: tabName ?? '' })}
-            {tab.reason ? `: ${tab.reason}` : ''}
-          </span>
+        <div
+          className={`${bannerClass({ page: true })} terminal-handoff`}
+          role="status"
+        >
+          <div className={BANNER_PARTS.in}>
+            <Hand className={BANNER_PARTS.icon} size={16} aria-hidden />
+            <p className={BANNER_PARTS.body}>
+              <span className={BANNER_PARTS.text}>
+                {t('Circle hands you {name}', { name: tabName ?? '' })}
+                {tab.reason ? `: ${tab.reason}` : ''}
+              </span>
+            </p>
+          </div>
         </div>
       )}
       {asking && (
-        <div className="terminal-ask" role="alert">
-          <KeyRound size={14} />
-          <span>
-            {t('trust this device key?')} <strong>{asking.profile}</strong> ·{' '}
-            {asking.host} · {asking.keyType}
-            <br />
-            <code>{asking.fingerprint}</code>
-          </span>
-          <div>
-            <Button onClick={() => answer('once')}>{t('connect once')}</Button>
-            {asking.privateHost && (
-              <Button onClick={() => answer('always')}>
-                {t('trust for good')}
+        <div
+          className={`${bannerClass({ tone: 'warn', page: true })} terminal-ask`}
+          role="alert"
+        >
+          <div className={BANNER_PARTS.in}>
+            <KeyRound className={BANNER_PARTS.icon} size={16} aria-hidden />
+            <p className={BANNER_PARTS.body}>
+              <span className={BANNER_PARTS.text}>
+                {t('trust this device key?')} <strong>{asking.profile}</strong>{' '}
+                · {asking.host} · {asking.keyType}
+                <br />
+                <code>{asking.fingerprint}</code>
+              </span>
+            </p>
+            <div className={BANNER_PARTS.actions}>
+              <Button onClick={() => answer('once')}>
+                {t('connect once')}
               </Button>
-            )}
-            <Button onClick={() => answer('reject')}>{t('reject')}</Button>
+              {asking.privateHost && (
+                <Button onClick={() => answer('always')}>
+                  {t('trust for good')}
+                </Button>
+              )}
+              <Button onClick={() => answer('reject')}>{t('reject')}</Button>
+            </div>
           </div>
         </div>
       )}
       {handoff && row && (
-        <div className="terminal-handoff">
-          <Hand size={14} />
-          <span>
-            {t('Circle hands you {name}', { name: handoff.session })}
-            {handoff.reason ? `: ${handoff.reason}` : ''}
-          </span>
-          <Button onClick={() => devices.detach(row)}>{t('give back')}</Button>
+        <div className={`${bannerClass({ page: true })} terminal-handoff`}>
+          <div className={BANNER_PARTS.in}>
+            <Hand className={BANNER_PARTS.icon} size={16} aria-hidden />
+            <p className={BANNER_PARTS.body}>
+              <span className={BANNER_PARTS.text}>
+                {t('Circle hands you {name}', { name: handoff.session })}
+                {handoff.reason ? `: ${handoff.reason}` : ''}
+              </span>
+            </p>
+            <div className={BANNER_PARTS.actions}>
+              <Button onClick={() => devices.detach(row)}>
+                {t('give back')}
+              </Button>
+            </div>
+          </div>
         </div>
       )}
     </>

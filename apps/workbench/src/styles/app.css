@@ -479,29 +479,10 @@ button.project-chip > span:first-of-type {
   max-height: 300px;
   overflow: auto;
 }
-.terminal-ask,
-.terminal-handoff {
-  display: flex;
-  gap: 10px;
-  align-items: center;
-  flex-wrap: wrap;
-  padding: 9px 13px;
-  border-bottom: 1px solid var(--border);
-  background: var(--surface);
-  font-size: var(--ui-small);
-}
+/* A device key to trust and a terminal handed over are the design library's page banners;
+   here only the fingerprint's breaking. */
 .terminal-ask code {
-  font-size: var(--ui-tiny);
-  color: var(--secondary);
   word-break: break-all;
-}
-.terminal-ask > div,
-.terminal-handoff > button {
-  margin-left: auto;
-}
-.terminal-ask > div {
-  display: flex;
-  gap: 7px;
 }
 /* The draft editors: the library's code text box, as tall as a draft needs. */
 .code-editor {
