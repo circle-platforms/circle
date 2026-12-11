@@ -5,9 +5,9 @@
   flex: none;
 }
 
-/* Changes: the file list beside the difference when the drawer is wide enough.
-   A long difference scrolls in the height that is left; a short one ends with its
-   last line. */
+/* Changes: the file list beside the difference when the drawer is wide enough, the
+   design library's mode list (ch-drawer-list) whose line follows it. A long difference
+   scrolls in the height that is left; a short one ends with its last line. */
 .changes-mode {
   display: flex;
   flex: 1 1 0;
@@ -29,7 +29,6 @@
   margin: 0;
   padding: 4px 8px 10px;
   overflow-y: auto;
-  border-bottom: 1px solid var(--border);
   list-style: none;
 }
 .changes-row {
@@ -96,8 +95,6 @@
   .changes-list {
     width: min(240px, 38%);
     max-height: none;
-    border-bottom: 0;
-    border-right: 1px solid var(--border);
   }
   .changes-file {
     flex: 1 1 0;
@@ -110,8 +107,9 @@
   }
 }
 
-/* Subagents: working and finished, then the one that was opened beside the list. The list
-   and the opened one take the drawer's height and scroll on their own. */
+/* Subagents: working and finished, then the one that was opened beside the list, the design
+   library's detail form, whose list has its line. The list and the opened one take the
+   drawer's height and scroll on their own. */
 .agents-mode {
   display: flex;
   flex: 1;
@@ -131,7 +129,6 @@
 }
 .agents-mode.open > .agent-list {
   width: 300px;
-  border-left: 1px solid var(--border);
 }
 /* A drawer too narrow for both gives the open subagent the room; the list comes back
    when it is closed. */

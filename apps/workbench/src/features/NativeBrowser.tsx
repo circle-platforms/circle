@@ -973,7 +973,10 @@ export function NativeBrowser({
     // One column the height of the panel: the page takes what the bars leave
     <div ref={root} className="native-browser" onKeyDown={onKeys}>
       {(state?.tabs?.length ?? 0) > 1 && (
-        <div className={`${DRAWER_PARTS.tabs} browser-tabs`} role="tablist">
+        <div
+          className={`${DRAWER_PARTS.tabs} ${BROWSER_PARTS.tabs} browser-tabs`}
+          role="tablist"
+        >
           {state?.tabs?.length ? (
             state.tabs.map((tab) => (
               <div

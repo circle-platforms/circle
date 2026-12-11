@@ -188,7 +188,7 @@ export function ChangesMode({
       ) : (
         <>
           <ul
-            className={`${treeClass()} changes-list`}
+            className={`${treeClass()} ${DRAWER_PARTS.list} changes-list`}
             aria-label={t('changed files')}
           >
             {rows.map((row) => (
