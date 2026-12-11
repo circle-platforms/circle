@@ -201,7 +201,7 @@ export const MessageView = memo(function MessageView({
           </footer>
         )}
         {message.text && (
-          <CopyButton text={message.text} label={t('copy message')} size={12} />
+          <CopyButton text={message.text} label={t('copy message')} />
         )}
         {footer}
       </div>

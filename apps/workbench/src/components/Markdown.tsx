@@ -85,7 +85,7 @@ function CodeBlock({ language, code }: { language?: string; code: string }) {
         <Code size={14} className={CODE_PARTS.icon} aria-hidden="true" />
         <span className={CODE_PARTS.lang}>{languageName(language)}</span>
         <span className={CODE_PARTS.tools}>
-          <CopyButton text={code} label={t('copy code')} />
+          <CopyButton text={code} label={t('copy code')} code />
         </span>
       </figcaption>
       <pre className={CODE_PARTS.body}>

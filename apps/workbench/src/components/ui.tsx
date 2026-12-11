@@ -1,3 +1,4 @@
+import { COPY_PARTS, copyClass } from 'circle-design/components/copy-button';
 import {
   CONFIRM_PARTS,
   confirmClass,
@@ -139,9 +140,12 @@ export function IconButton({
   children,
   ref,
   className = '',
+  look,
   ...props
 }: ButtonHTMLAttributes<HTMLButtonElement> & {
   label: string;
+  /** The button's own look in place of the small icon button's, as the copy button has. */
+  look?: string;
   /** Set to force the tip open or closed. Omit it to follow hover and focus. */
   tipOpen?: boolean;
   ref?: Ref<HTMLButtonElement>;
@@ -165,7 +169,7 @@ export function IconButton({
         <button
           ref={ref}
           className={[
-            ICON_BUTTON,
+            look ?? ICON_BUTTON,
             ...className.split(/\s+/).filter(Boolean),
           ].join(' ')}
           aria-label={label}
@@ -705,33 +709,48 @@ export function PermissionState() {
 export function CopyButton({
   text,
   label = t('copy'),
-  size = 13,
+  code = false,
 }: {
   text: string | (() => string);
   label?: string;
-  size?: number;
+  /** In a code block's tools: the code block's own copy button. */
+  code?: boolean;
 }) {
   const notify = useNotify();
   const [done, setDone] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
-  return (
+  const copy = () =>
+    copyText(typeof text === 'function' ? text() : text).then(
+      () => {
+        notify?.(t('copied'));
+        setDone(true);
+        clearTimeout(timer.current);
+        timer.current = setTimeout(() => setDone(false), 1200);
+      },
+      () => notify?.(t('clipboard unavailable')),
+    );
+  // Both marks are drawn; the library's copied state turns the copy mark into a check.
+  return code ? (
     <IconButton
-      className="copy-button"
+      className={`${CODE_PARTS.copy}${done ? ' is-copied' : ''}`}
       label={label}
-      onClick={() =>
-        copyText(typeof text === 'function' ? text() : text).then(
-          () => {
-            notify?.(t('copied'));
-            setDone(true);
-            clearTimeout(timer.current);
-            timer.current = setTimeout(() => setDone(false), 1200);
-          },
-          () => notify?.(t('clipboard unavailable')),
-        )
-      }
+      onClick={copy}
     >
-      {done ? <Check size={size} /> : <Copy size={size} />}
+      <Copy size={14} className="ch-i is-idle" aria-hidden />
+      <Check size={14} className="ch-i is-done" aria-hidden />
+    </IconButton>
+  ) : (
+    <IconButton
+      look={copyClass()}
+      label={label}
+      data-state={done ? 'copied' : undefined}
+      onClick={copy}
+    >
+      <span className={COPY_PARTS.marks}>
+        <Copy size={14} className={`ch-i ${COPY_PARTS.idle}`} aria-hidden />
+        <Check size={14} className={`ch-i ${COPY_PARTS.done}`} aria-hidden />
+      </span>
     </IconButton>
   );
 }
@@ -756,7 +775,7 @@ export function CopyableText({
   return (
     <figure className={codeClass({ plain: true, wrap: wrap !== false })}>
       <span className={CODE_PARTS.tools}>
-        <CopyButton text={copy ?? text} label={label} />
+        <CopyButton text={copy ?? text} label={label} code />
       </span>
       <CodeLines className={className} tabIndex={tabIndex} text={text} />
     </figure>
@@ -917,7 +936,7 @@ export function DataBlock({
       <figcaption className={CODE_PARTS.head}>
         <span className={CODE_PARTS.lang}>{title}</span>
         <span className={CODE_PARTS.tools}>
-          <CopyButton text={copy ?? text} label={copyLabel} />
+          <CopyButton text={copy ?? text} label={copyLabel} code />
         </span>
       </figcaption>
       <CodeLines text={text} tabIndex={tabIndex} />
