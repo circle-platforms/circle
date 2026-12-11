@@ -51,16 +51,6 @@
   align-self: flex-start;
   margin-top: 8px;
 }
-.knowledge-share-refusal {
-  color: var(--text-primary);
-}
-.knowledge-share-refusal strong {
-  color: var(--status-warn-text);
-}
-.knowledge-share-refusal-text {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
 .knowledge-page-footer {
   padding: 10px 24px;
   border-top: 1px solid var(--border);
@@ -146,45 +136,18 @@
 .knowledge-sync-settings .knowledge-error {
   padding: 14px 0 0;
 }
-.knowledge-field {
-  margin: 12px 0;
-}
-.knowledge-field :is(input, textarea, select) {
-  width: 100%;
-}
-/* An entry's body is written as source: monospace, several lines from the start. */
-.knowledge-field textarea {
-  min-height: 140px;
-  font-family: var(--mono);
-}
 /* Paths and links in a knowledge dialog break anywhere rather than widen it. */
 .knowledge-dialog-body {
   overflow-wrap: anywhere;
 }
-.knowledge-dialog pre:not(.ch-code-body),
+/* The sync settings' connection stands apart from the page head and the actions under it. */
+.knowledge-sync-settings .knowledge-field {
+  margin: 12px 0;
+}
+/* An original keeps to most of the window's height and scrolls inside its block. */
 .knowledge-original {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  font-size: 12px;
-  line-height: 1.65;
   max-height: 55vh;
   overflow: auto;
-}
-.knowledge-history-row {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  width: 100%;
-  padding: 12px;
-  background: transparent;
-  border: 0;
-  border-bottom: 1px solid var(--border);
-  color: var(--fg);
-  text-align: left;
-}
-.knowledge-history-row span {
-  color: var(--secondary);
-  font-size: 12px;
 }
 .knowledge-sync-settings .knowledge-actions {
   margin: 14px 0;

@@ -107,6 +107,12 @@ test("knowledge CSS keeps the pane boundary and the detail column's ground, and 
   assert.match(css, /var\(--drawer\)/);
   // An item's state is the library's entry, memory or status (see the tone test), never a rule here.
   assert.doesNotMatch(css, /knowledge-state/);
+  // What is left is the page's layout: its regions' grounds and rules, sizes and scrolling; every component's colours,
+  // type, corners and shadows are the library's.
+  assert.doesNotMatch(
+    css,
+    /(?:^|[{;\s])(?:color|font(?:-[a-z]+)?|border-radius|box-shadow|text-decoration)\s*:/m,
+  );
   assert.doesNotMatch(css, /#[0-9a-f]{3,8}\b/i);
 });
 test('an item waiting for verification takes the hollow ring, never a warning; a conflict or unreadable files warn', () => {

@@ -34,8 +34,19 @@ import {
   sourcesClass,
 } from 'circle-design/components/source-block';
 import { linkClass } from 'circle-design/components/link';
+import { REFUSAL_PARTS, refusalClass } from 'circle-design/components/refusal';
+import {
+  VERSIONS_PARTS,
+  versionsClass,
+} from 'circle-design/components/version-history';
+import {
+  CONFLICT_PARTS,
+  conflictClass,
+} from 'circle-design/components/sync-conflict';
+import { CODE_PARTS, codeClass } from 'circle-design/components/code-block';
 import { Tooltip, DropdownMenu } from 'radix-ui';
 import {
+  Fragment,
   useCallback,
   useEffect,
   useRef,
@@ -46,6 +57,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   ArrowLeft,
   ArrowUpRight,
+  Ban,
   BookOpen,
   Folder,
   FileText,
@@ -279,23 +291,57 @@ export function KnowledgeShareRefusalNotice({
 }) {
   return (
     <section
-      className="knowledge-share-refusal"
+      className={`${refusalClass()} knowledge-share-refusal`}
       role="status"
       aria-label={t('the server refused this share')}
     >
       {/* The server's own explanation and fix, as it gave them. */}
-      <strong>
-        {refusal.message || refusal.fix
-          ? t('the server refused this share')
-          : t('the server refused this share and gave no reason')}
-      </strong>
+      <div className={REFUSAL_PARTS.head}>
+        <Ban
+          size={14}
+          className={`ch-i ${REFUSAL_PARTS.icon}`}
+          aria-hidden="true"
+        />
+        <strong className={REFUSAL_PARTS.title}>
+          {refusal.message || refusal.fix
+            ? t('the server refused this share')
+            : t('the server refused this share and gave no reason')}
+        </strong>
+      </div>
       {refusal.message && (
-        <p className="knowledge-share-refusal-text">{refusal.message}</p>
+        <p className={`${REFUSAL_PARTS.text} knowledge-share-refusal-text`}>
+          {refusal.message}
+        </p>
       )}
       {refusal.fix && (
-        <p className="knowledge-share-refusal-text">{refusal.fix}</p>
+        <p className={`${REFUSAL_PARTS.text} knowledge-share-refusal-text`}>
+          {refusal.fix}
+        </p>
       )}
     </section>
+  );
+}
+/** An original as it was written, in the library's plain code block: a line a span, a newline between them, so the
+ *  text reads and copies exactly as it came. */
+function OriginalText({ text }: { text: string }) {
+  const lines = text.split('\n');
+  // A last newline stays in the text without a line of its own.
+  const trailing = lines.length > 1 && lines[lines.length - 1] === '';
+  if (trailing) lines.pop();
+  return (
+    <figure className={codeClass({ plain: true, wrap: true })}>
+      <pre className={`${CODE_PARTS.body} knowledge-original`}>
+        <code>
+          {lines.map((line, index) => (
+            <Fragment key={index}>
+              {index ? '\n' : null}
+              <span className={CODE_PARTS.line}>{line}</span>
+            </Fragment>
+          ))}
+          {trailing ? '\n' : null}
+        </code>
+      </pre>
+    </figure>
   );
 }
 export function KnowledgePage({ section }: { section: KnowledgeSection }) {
@@ -606,8 +652,22 @@ export function KnowledgePage({ section }: { section: KnowledgeSection }) {
           label: MEMORY_PARTS.label,
           foot: MEMORY_PARTS.foot,
           none: MEMORY_PARTS.none,
+          fields: MEMORY_PARTS.fields,
+          preview: MEMORY_PARTS.preview,
+          previewTitle: MEMORY_PARTS.previewTitle,
+          previewText: MEMORY_PARTS.previewText,
         }
       : ENTRY_PARTS;
+  // Resolving a conflict is the library's sync conflict: its fields, then its preview.
+  const CHANGE =
+    draft?.action === 'resolve'
+      ? {
+          fields: CONFLICT_PARTS.edit,
+          preview: CONFLICT_PARTS.preview,
+          previewTitle: CONFLICT_PARTS.previewTitle,
+          previewText: CONFLICT_PARTS.previewText,
+        }
+      : DETAIL;
   return (
     <section
       className={
@@ -1457,18 +1517,22 @@ export function KnowledgePage({ section }: { section: KnowledgeSection }) {
       >
         {draft && (
           <>
-            <div className={`${DIALOG_PARTS.body} knowledge-dialog-body`}>
+            <div
+              className={`${DIALOG_PARTS.body} knowledge-dialog-body${
+                draft.action === 'resolve' ? ` ${conflictClass()}` : ''
+              }`}
+            >
               {shareRefusal ? (
                 <KnowledgeShareRefusalNotice refusal={shareRefusal} />
               ) : preview ? (
-                <>
-                  <p>{preview.title}</p>
+                <div className={CHANGE.preview}>
+                  <p className={CHANGE.previewTitle}>{preview.title}</p>
                   {preview.text && (
-                    <pre>
+                    <div className={CHANGE.previewText}>
                       {draft.action === 'share'
                         ? knowledgeLocation(preview.text, 'team', true)
                         : preview.text}
-                    </pre>
+                    </div>
                   )}
                   {preview.files && (
                     <ul>
@@ -1497,9 +1561,9 @@ export function KnowledgePage({ section }: { section: KnowledgeSection }) {
                               'the checked content is saved locally after confirmation',
                             )}
                   </p>
-                </>
+                </div>
               ) : (
-                <>
+                <div className={CHANGE.fields}>
                   {(draft.action === 'create-memory' ||
                     draft.action === 'create-folder' ||
                     (draft.action === 'edit' &&
@@ -1617,7 +1681,7 @@ export function KnowledgePage({ section }: { section: KnowledgeSection }) {
                       )}
                     </p>
                   )}
-                </>
+                </div>
               )}
               {error && (
                 <Notice tone="fail" role="alert">
@@ -1654,8 +1718,10 @@ export function KnowledgePage({ section }: { section: KnowledgeSection }) {
         dismissOutside={false}
         className="knowledge-dialog"
       >
-        <pre className="knowledge-original">{source?.text}</pre>
-        {source?.truncated && <p>{t('remaining content omitted')}</p>}
+        <OriginalText text={source?.text ?? ''} />
+        {source?.truncated && (
+          <p className="ch-meta">{t('remaining content omitted')}</p>
+        )}
       </Modal>
       <Modal
         open={history}
@@ -1665,26 +1731,44 @@ export function KnowledgePage({ section }: { section: KnowledgeSection }) {
         dismissOutside={false}
         className="knowledge-dialog"
       >
-        {detail?.history.map((r, n) => (
-          <button
-            className="knowledge-history-row"
-            key={r.token}
-            onClick={() =>
-              void run(() => call({ op: 'source', id: r.token })).then(
-                (value) => {
-                  if (value) setSource(value as any);
-                },
-              )
-            }
-          >
-            {r.current ? t('current content') : t('earlier content')} ·{' '}
-            {t('change {n}', { n: n + 1 })}
-            <span>{r.title}</span>
-          </button>
-        ))}
-        {detail?.historyMore && (
-          <p>{t('earlier changes are omitted from this view')}</p>
-        )}
+        <div className={versionsClass({ plain: true })}>
+          <ol className={VERSIONS_PARTS.list} aria-label={t('version history')}>
+            {detail?.history.map((r, n) => (
+              <li
+                key={r.token}
+                className={`${VERSIONS_PARTS.item}${r.current ? ' is-current' : ''}`}
+              >
+                <span className={VERSIONS_PARTS.rail} aria-hidden="true">
+                  <span className={VERSIONS_PARTS.dot} />
+                </span>
+                <button
+                  type="button"
+                  className={`${VERSIONS_PARTS.body} knowledge-history-row`}
+                  onClick={() =>
+                    void run(() => call({ op: 'source', id: r.token })).then(
+                      (value) => {
+                        if (value) setSource(value as any);
+                      },
+                    )
+                  }
+                >
+                  <span className={VERSIONS_PARTS.head}>
+                    <span className={VERSIONS_PARTS.what}>
+                      {r.current ? t('current content') : t('earlier content')}{' '}
+                      · {t('change {n}', { n: n + 1 })}
+                    </span>
+                  </span>
+                  <span className={VERSIONS_PARTS.who}>{r.title}</span>
+                </button>
+              </li>
+            ))}
+          </ol>
+          {detail?.historyMore && (
+            <p className={VERSIONS_PARTS.omitted}>
+              {t('earlier changes are omitted from this view')}
+            </p>
+          )}
+        </div>
       </Modal>
     </section>
   );
