@@ -1411,9 +1411,12 @@ export function NativeBrowser({
               </div>
             </div>
           ) : !opened ? (
-            <PaneEmpty icon={Globe} className="browser-empty" title={t('web')}>
-              <p>{t('browse and control pages in the built-in browser')}</p>
-            </PaneEmpty>
+            <PaneEmpty
+              icon={Globe}
+              className="browser-empty"
+              title={t('web')}
+              text={t('browse and control pages in the built-in browser')}
+            />
           ) : pick ? (
             // The page, as a picture the person points at: what is under the cursor is
             // ringed, and the click that commits asks the page what it really is.

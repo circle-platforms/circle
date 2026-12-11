@@ -64,11 +64,11 @@ export function TerminalMode({
   if (paused)
     return (
       <div className="terminal-mode">
-        <PaneEmpty icon={SquareTerminal} title={t('terminal')}>
-          <p>
-            {t('terminals belong to a conversation; start one to open them')}
-          </p>
-        </PaneEmpty>
+        <PaneEmpty
+          icon={SquareTerminal}
+          title={t('terminal')}
+          text={t('terminals belong to a conversation; start one to open them')}
+        />
       </div>
     );
   return (

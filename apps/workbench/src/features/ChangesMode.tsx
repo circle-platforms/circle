@@ -182,9 +182,8 @@ export function ChangesMode({
           icon={FileDiff}
           className="changes-empty"
           title={t('changes')}
-        >
-          <p>{t('every change in the working folder')}</p>
-        </PaneEmpty>
+          text={t('every change in the working folder')}
+        />
       ) : (
         <>
           <ul

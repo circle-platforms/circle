@@ -1559,9 +1559,8 @@ export function NativeTerminal({
           icon={SquareTerminal}
           className="native-terminal-empty"
           title={t('terminal')}
-        >
-          <p>{t('a new terminal, or a device console')}</p>
-        </PaneEmpty>
+          text={t('a new terminal, or a device console')}
+        />
       )}
       <div
         className={`${drawerFrameClass()} term-frame`}

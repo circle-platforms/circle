@@ -9,7 +9,7 @@ import { tooltipClass } from 'circle-design/components/tooltip';
 import { badgeClass, dotClass } from 'circle-design/components/badge';
 import { btnClass, type ButtonVariant } from 'circle-design/components/button';
 import { iconBtnClass } from 'circle-design/components/icon-button';
-import { emptyClass } from 'circle-design/components/empty-state';
+import { EMPTY_PARTS, emptyClass } from 'circle-design/components/empty-state';
 import { controlClass } from 'circle-design/components/text-field';
 import { selectClass } from 'circle-design/components/select';
 import { sectionClass, settingClass } from 'circle-design/components/section';
@@ -478,10 +478,6 @@ export function Badge({
     </span>
   );
 }
-/**
- * What a drawer mode shows while it has nothing yet: its icon and one line in the middle,
- * as the browser shows before a page is opened, so every mode starts the same way.
- */
 const NOTICE_ICONS = {
   neutral: Info,
   info: Info,
@@ -660,27 +656,31 @@ export function TechDetails({
 /** Raw text in technical details: kept to a few lines' height, as written. */
 export const TECH_PRE = TECH_PARTS.pre;
 
+/** A drawer mode with nothing yet, as the Circle design library's empty state in a
+ * pane: the mode's line icon, its name and one line under it. */
 export function PaneEmpty({
   icon: Icon,
   title,
+  text,
   className,
-  children,
 }: {
-  icon: ComponentType<{ size?: number; strokeWidth?: number }>;
+  icon: ComponentType<{
+    size?: number;
+    strokeWidth?: number;
+    className?: string;
+  }>;
   title?: string;
+  text?: string;
   className?: string;
-  children?: ReactNode;
 }) {
   return (
     <div
       className={`${PANE_EMPTY} pane-empty${className ? ` ${className}` : ''}`}
       role="status"
     >
-      <span className="ch-empty-art">
-        <Icon size={22} strokeWidth={1.5} />
-      </span>
-      {title && <h3 className="ch-empty-title">{title}</h3>}
-      {children}
+      <Icon size={22} className="ch-i" />
+      {title && <h3 className={EMPTY_PARTS.title}>{title}</h3>}
+      {text && <p className={EMPTY_PARTS.text}>{text}</p>}
     </div>
   );
 }
@@ -695,9 +695,9 @@ export function EmptyState({
 }) {
   return (
     <div className={`${EMPTY_STATE} empty-state`}>
-      <span className="ch-empty-art">{icon ?? <Search size={25} />}</span>
-      <h3 className="ch-empty-title">{title}</h3>
-      {children && <p className="ch-empty-text">{children}</p>}
+      <span className={EMPTY_PARTS.art}>{icon ?? <Search size={25} />}</span>
+      <h3 className={EMPTY_PARTS.title}>{title}</h3>
+      {children && <p className={EMPTY_PARTS.text}>{children}</p>}
     </div>
   );
 }

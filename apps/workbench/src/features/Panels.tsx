@@ -522,22 +522,26 @@ export function FilesPanel({
       {!tree.rows.length &&
         !query &&
         (!native || (!listing && !workspaceFiles.length)) && (
-          <PaneEmpty icon={Folder} title={t('files')}>
-            <p>
-              {native
+          <PaneEmpty
+            icon={Folder}
+            title={t('files')}
+            text={
+              native
                 ? t('trust this folder to browse files')
-                : t('sample files')}
-            </p>
-          </PaneEmpty>
+                : t('sample files')
+            }
+          />
         )}
       {native &&
         !query &&
         !tree.rows.length &&
         !!listing?.complete &&
         !listing.error && (
-          <PaneEmpty icon={Folder} title={t('files')}>
-            <p>{t('the files in the working folder')}</p>
-          </PaneEmpty>
+          <PaneEmpty
+            icon={Folder}
+            title={t('files')}
+            text={t('the files in the working folder')}
+          />
         )}
       {!!query && !tree.matchedCount && (!listing || listing.complete) && (
         <p className="ch-meta panel-note">{t('no matching files')}</p>
@@ -587,9 +591,8 @@ function BrowserPlaceholder() {
         icon={Globe}
         className="browser-empty"
         title={t('no browser attached')}
-      >
-        <p>{t('browser preview only')}</p>
-      </PaneEmpty>
+        text={t('browser preview only')}
+      />
     </>
   );
 }

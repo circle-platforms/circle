@@ -127,16 +127,6 @@
   pointer-events: none;
   justify-content: center;
 }
-.pane-empty > p {
-  margin: 0;
-  color: var(--muted);
-  font-size: var(--ui-small);
-  line-height: 1.5;
-}
-.pane-empty > .ch-btn {
-  margin-top: 10px;
-  pointer-events: auto;
-}
 /* Files: the filter in the toolbar every mode starts with, and the tree under it. As in
    the changes and subagents modes, a row's background starts 8px in from the edge and
    what is in it 16px in, the filter's edge too. */
@@ -187,9 +177,6 @@
   justify-content: flex-start;
   gap: 6px;
   padding: calc(50vh - 120px) 24px 24px;
-}
-.inspector .pane-empty > svg {
-  margin-bottom: 8px;
 }
 .inspector .native-browser-viewport > .pane-empty.browser-empty {
   inset: -48px 0 0 0;

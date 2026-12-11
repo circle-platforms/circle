@@ -108,9 +108,11 @@ export function AgentsMode({
       aria-label={t('subagents')}
     >
       {!agents.length && (
-        <PaneEmpty icon={Bot} title={t('subagents')}>
-          <p>{t('watch and control the running subagents')}</p>
-        </PaneEmpty>
+        <PaneEmpty
+          icon={Bot}
+          title={t('subagents')}
+          text={t('watch and control the running subagents')}
+        />
       )}
       {[
         { title: t('running'), rows: working },

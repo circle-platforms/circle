@@ -154,9 +154,11 @@ export function JobsMode({
         </span>
       </header>
       {!running.length && !ended.length ? (
-        <PaneEmpty icon={Activity} title={t('background jobs')}>
-          <p>{t('the commands Circle runs in the background')}</p>
-        </PaneEmpty>
+        <PaneEmpty
+          icon={Activity}
+          title={t('background jobs')}
+          text={t('the commands Circle runs in the background')}
+        />
       ) : (
         <div
           className={`${jobsListClass()} jobs-list`}
