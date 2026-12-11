@@ -1,7 +1,8 @@
+import { SECTION_PARTS } from 'circle-design/components/section';
 import { FIELD_PARTS } from 'circle-design/components/text-field';
 import { useState } from 'react';
 import { useRuntime } from '../app/context';
-import { Button, Modal, FIELD } from '../components/common';
+import { Button, Modal, FIELD, SECTION } from '../components/common';
 import { t } from '../i18n';
 
 const NAME = /^[A-Z][A-Z0-9_]{0,63}$/;
@@ -102,8 +103,8 @@ export function VariablesSettings() {
     });
   };
   return (
-    <section className="settings-block">
-      <h2>{t('variables')}</h2>
+    <section className={`${SECTION} settings-block`}>
+      <h2 className={SECTION_PARTS.title}>{t('variables')}</h2>
       <p className="ch-meta panel-note">
         {document.documentElement.dataset.desktop === 'win32'
           ? t(

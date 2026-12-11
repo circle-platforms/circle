@@ -1,3 +1,4 @@
+import { SECTION_PARTS, SETTING_PARTS } from 'circle-design/components/section';
 import { useState } from 'react';
 import {
   setTerminalAccessibility,
@@ -21,6 +22,8 @@ import {
   Facts,
   Switch,
   FIELD_BLOCK,
+  SECTION,
+  SETTING,
 } from '../components/common';
 import { TEXT_SIZES, textSizes } from '../theme';
 import { LANGUAGES, languageChoice, setLanguage, t } from '../i18n';
@@ -143,7 +146,7 @@ export function BehaviorSection() {
           })
         }
       />
-      <div className="setting-row">
+      <div className={SETTING}>
         <Switch
           label={t('hide thinking in new sessions')}
           checked={settings.hideThinking}
@@ -202,7 +205,7 @@ export function AboutSection() {
               : t('this browser only'),
         }}
       />
-      <div className="setting-row">
+      <div className={SETTING}>
         <Switch
           label={t('check for updates')}
           checked={settings.updateCheck}
@@ -245,7 +248,7 @@ export function HooksSection() {
           'Hooks are written under hooks in settings.json, in a pack, or in a skill. A skill hook runs after that skill is loaded in this session.',
         )}
       </p>
-      <div className="setting-row">
+      <div className={SETTING}>
         <Switch
           label={t('show hook allowed notices')}
           checked={settings.showHookAllow === true}
@@ -271,12 +274,12 @@ export function HooksSection() {
       ) : (
         settings.hooks!.map((hook) => (
           <div
-            className="setting-row"
+            className={SETTING}
             key={`${hook.source}:${hook.event}:${hook.matcher}:${hook.name}:${hook.command}`}
           >
-            <span>
+            <span className={SETTING_PARTS.text}>
               {hook.name}
-              <small>
+              <small className={SETTING_PARTS.hint}>
                 {hook.source === 'user'
                   ? t('user')
                   : hook.source === 'project'
@@ -316,12 +319,14 @@ export function WorkspaceSection({
       title={t('workspace')}
       description={t('The folder Circle starts in, and the folders it trusts.')}
     >
-      <section className="settings-block">
-        <h2>{t('default workspace')}</h2>
-        <div className="setting-row">
-          <span>
+      <section className={`${SECTION} settings-block`}>
+        <h2 className={SECTION_PARTS.title}>{t('default workspace')}</h2>
+        <div className={SETTING}>
+          <span className={SETTING_PARTS.text}>
             {t('folder')}
-            <small>{settings.workspaceFolder}</small>
+            <small className={SETTING_PARTS.hint}>
+              {settings.workspaceFolder}
+            </small>
           </span>
           {runtime.mode === 'live' && (
             <Button
@@ -351,12 +356,14 @@ export function WorkspaceSection({
         )}
       </section>
       {!!settings.taskFolder && (
-        <section className="settings-block">
-          <h2>{t('tasks with no project')}</h2>
-          <div className="setting-row">
-            <span>
+        <section className={`${SECTION} settings-block`}>
+          <h2 className={SECTION_PARTS.title}>{t('tasks with no project')}</h2>
+          <div className={SETTING}>
+            <span className={SETTING_PARTS.text}>
               {t('folder')}
-              <small>{settings.taskFolder}</small>
+              <small className={SETTING_PARTS.hint}>
+                {settings.taskFolder}
+              </small>
             </span>
             {runtime.mode === 'live' && (
               <Button
@@ -399,7 +406,7 @@ export function GitSection() {
         'Whether the commits and pull requests Circle makes credit Circle.',
       )}
     >
-      <div className="setting-row">
+      <div className={SETTING}>
         <Switch
           label={t('credit Circle in commits and pull requests')}
           checked={snapshot.settings.attribution}
@@ -431,8 +438,8 @@ export function FilesSection({
         'Files a session may read outside a project, and name-based protections for sensitive files.',
       )}
     >
-      <section className="settings-block">
-        <h2>{t('external file access')}</h2>
+      <section className={`${SECTION} settings-block`}>
+        <h2 className={SECTION_PARTS.title}>{t('external file access')}</h2>
         <p className="ch-meta panel-note">
           {t(
             'Exact-file permissions belong to the current session, not global preferences.',

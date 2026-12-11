@@ -118,33 +118,13 @@
 .settings-sections .ch-page-head-facts {
   margin-top: 6px;
 }
-/* The blocks of a page are told apart by a line, the first one by the heading. */
+/* The sections of a settings page, the first one right under the heading. */
 .settings-sections .settings-block {
   margin-top: 24px;
-  padding-top: 22px;
 }
 .settings-sections .settings-block.first,
 .settings-sections .ch-page-head + .settings-block {
   margin-top: 0;
-  padding-top: 0;
-  border-top: 0;
-}
-/* A block ends where its last row does: a line under that row would double the one
-   over the block that follows. */
-.settings-sections .settings-block > .setting-row:last-child {
-  border-bottom: 0;
-}
-.settings-sections .setting-row {
-  gap: 12px;
-  flex-wrap: wrap;
-  min-height: 48px;
-}
-.settings-sections .setting-row > span:first-child {
-  min-width: min(160px, 100%);
-}
-.settings-sections .setting-row small,
-.settings-sections .setting-row > code {
-  overflow-wrap: anywhere;
 }
 .settings-sections .segmented {
   flex-wrap: wrap;

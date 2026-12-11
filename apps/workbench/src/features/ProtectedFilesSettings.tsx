@@ -1,3 +1,4 @@
+import { SECTION_PARTS } from 'circle-design/components/section';
 import { FIELD_PARTS } from 'circle-design/components/text-field';
 import { tagClass, tagsClass } from 'circle-design/components/tag';
 import { useState } from 'react';
@@ -6,7 +7,7 @@ import {
   matchPattern,
 } from '../../../../src/file_patterns';
 import { useRuntime } from '../app/context';
-import { Button, Fold, FIELD_BLOCK } from '../components/common';
+import { Button, Fold, FIELD_BLOCK, SECTION } from '../components/common';
 import { t, tn } from '../i18n';
 
 // Windows file names are not case sensitive, and src/approvals.ts matches a
@@ -63,8 +64,8 @@ export function ProtectedFilesSettings() {
       )
     : undefined;
   return (
-    <section className="settings-block">
-      <h2>{t('protected files')}</h2>
+    <section className={`${SECTION} settings-block`}>
+      <h2 className={SECTION_PARTS.title}>{t('protected files')}</h2>
       <p className="ch-meta panel-note">
         {t(
           'File tools skip or refuse matching names, and shell commands that name one are denied. Commands that reach a file indirectly are not blocked. * is any run of characters and ? is one character, and only the name counts: write *.key, never secrets/*.key.',

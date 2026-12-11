@@ -1,6 +1,7 @@
+import { SECTION_PARTS } from 'circle-design/components/section';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { workspaceCall } from '../model/workspace-client';
-import { Button, FIELD } from '../components/common';
+import { Button, FIELD, SECTION, SETTING } from '../components/common';
 import { t } from '../i18n';
 import './task-panel.css';
 
@@ -59,11 +60,11 @@ export function TaskLimitsSettings({ sessionId }: { sessionId: string }) {
   const valid = Number.isInteger(value) && value >= 1 && value <= 32;
   return (
     <section
-      className="settings-block task-limits-settings"
+      className={`${SECTION} settings-block task-limits-settings`}
       aria-label={t('parallel tasks')}
     >
-      <h2>{t('parallel tasks')}</h2>
-      <div className="setting-row">
+      <h2 className={SECTION_PARTS.title}>{t('parallel tasks')}</h2>
+      <div className={SETTING}>
         <label htmlFor={id}>
           {t('agents at once')}
           <small>

@@ -1,3 +1,4 @@
+import { SECTION_PARTS, SETTING_PARTS } from 'circle-design/components/section';
 import { FIELD_PARTS } from 'circle-design/components/text-field';
 import { segClass } from 'circle-design/components/segmented';
 import { recordedDecision, recordedTitle } from '../model/decisions';
@@ -80,6 +81,8 @@ import {
   CHOICE,
   FIELD,
   FIELD_BLOCK,
+  SECTION,
+  SETTING,
 } from '../components/common';
 import { connectionChip } from '../components/HubConnectionCard';
 import { Markdown } from '../components/Markdown';
@@ -320,12 +323,16 @@ export function ModelsPage({ onDialog }: { onDialog: Props['onDialog'] }) {
           )}
         </p>
       )}
-      <section className="settings-block first">
-        <h2>{t('defaults for new sessions')}</h2>
-        <div className="setting-row">
-          <span>
+      <section className={`${SECTION} settings-block first`}>
+        <h2 className={SECTION_PARTS.title}>
+          {t('defaults for new sessions')}
+        </h2>
+        <div className={SETTING}>
+          <span className={SETTING_PARTS.text}>
             {t('model')}
-            <small>{t('change it with “save as default” below')}</small>
+            <small className={SETTING_PARTS.hint}>
+              {t('change it with “save as default” below')}
+            </small>
           </span>
           <code>{snapshot.settings.defaultModel}</code>
         </div>
@@ -347,8 +354,8 @@ export function ModelsPage({ onDialog }: { onDialog: Props['onDialog'] }) {
           }
         />
       </section>
-      <section className="settings-block">
-        <h2>{t('this session')}</h2>
+      <section className={`${SECTION} settings-block`}>
+        <h2 className={SECTION_PARTS.title}>{t('this session')}</h2>
         <div className="list-toolbar">
           <SearchInput
             value={query}
@@ -425,9 +432,9 @@ export function ModelsPage({ onDialog }: { onDialog: Props['onDialog'] }) {
           )}
         </div>
       </section>
-      <section className="settings-block">
-        <h2>{t('thinking depth')}</h2>
-        <p>
+      <section className={`${SECTION} settings-block`}>
+        <h2 className={SECTION_PARTS.title}>{t('thinking depth')}</h2>
+        <p className={SECTION_PARTS.text}>
           {t(
             'Applied to the current session. The connected runtime will report which levels the model accepts.',
           )}
@@ -452,8 +459,8 @@ export function ModelsPage({ onDialog }: { onDialog: Props['onDialog'] }) {
           ))}
         </div>
       </section>
-      <section className="settings-block">
-        <h2>{t('usage')}</h2>
+      <section className={`${SECTION} settings-block`}>
+        <h2 className={SECTION_PARTS.title}>{t('usage')}</h2>
         <Facts
           values={{
             [t('input price')]: price(usageModel?.inputPrice),
@@ -1727,9 +1734,9 @@ export function ApprovalsPage() {
         />
       )}
       <section
-        className={rules.length ? 'settings-block' : 'settings-block first'}
+        className={`${SECTION} settings-block${rules.length ? '' : ' first'}`}
       >
-        <h2>{t('recent decisions')}</h2>
+        <h2 className={SECTION_PARTS.title}>{t('recent decisions')}</h2>
         {!snapshot.interactions.some(
           (item) => item.sessionId === session.id && item.status === 'recorded',
         ) && <p className="muted">{t('no decisions in this session yet')}</p>}

@@ -18,7 +18,8 @@ import { segClass } from 'circle-design/components/segmented';
 import { switchClass, switchCtlClass } from 'circle-design/components/switch';
 import { FILE_PARTS, fileClass } from 'circle-design/components/file-chip';
 import { ChevronDown, ChevronRight, FileText, Search, X } from 'lucide-react';
-import { Button, IconButton, ICON_BUTTON, EMPTY_STATE } from './ui';
+import { Button, IconButton, ICON_BUTTON, EMPTY_STATE, SETTING } from './ui';
+import { SETTING_PARTS } from 'circle-design/components/section';
 import { t } from '../i18n';
 export {
   Button,
@@ -40,6 +41,8 @@ export {
   FIELD,
   FIELD_BLOCK,
   CHOICE,
+  SECTION,
+  SETTING,
   usePressAction,
 } from './ui';
 export function Page({
@@ -197,8 +200,8 @@ export function Choice<T extends string>({
     buttons[next]?.focus();
   };
   return (
-    <div className="setting-row">
-      <span>{label}</span>
+    <div className={SETTING}>
+      <span className={SETTING_PARTS.text}>{label}</span>
       <div
         className={segClass()}
         role="radiogroup"

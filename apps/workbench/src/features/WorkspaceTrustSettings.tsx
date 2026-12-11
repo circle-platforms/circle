@@ -1,6 +1,7 @@
+import { SECTION_PARTS, SETTING_PARTS } from 'circle-design/components/section';
 import { useState } from 'react';
 import { useRuntime } from '../app/context';
-import { Button, Modal, Status } from '../components/common';
+import { Button, Modal, Status, SECTION, SETTING } from '../components/common';
 import {
   archiveStopsWork,
   removeWorkspace,
@@ -43,8 +44,8 @@ export function WorkspaceTrustSettings({
   const stops =
     !!removing && archiveStopsWork(workspaceSessions(snapshot, removing.id));
   return (
-    <section className="settings-block">
-      <h2>{t('workspace trust')}</h2>
+    <section className={`${SECTION} settings-block`}>
+      <h2 className={SECTION_PARTS.title}>{t('workspace trust')}</h2>
       <p className="ch-meta panel-note">
         {t(
           'Circle reads a folder and runs in it only after you trust it. Trusting a folder lets Circle load the instructions, skills, commands and extensions that live in it.',
@@ -57,10 +58,10 @@ export function WorkspaceTrustSettings({
             trustListed(workspace, snapshot.sessions, activeId),
         )
         .map((workspace) => (
-          <div className="setting-row" key={workspace.id}>
-            <span>
+          <div className={SETTING} key={workspace.id}>
+            <span className={SETTING_PARTS.text}>
               {workspaceLabel(workspace)}
-              <small>{workspace.path}</small>
+              <small className={SETTING_PARTS.hint}>{workspace.path}</small>
             </span>
             <Status value={workspace.trusted ? 'trusted' : 'not trusted'} />
             <Button onClick={() => onReview(workspace.id)}>

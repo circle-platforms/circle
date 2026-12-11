@@ -1899,32 +1899,11 @@ button.project-chip > span:first-of-type {
   accent-color: var(--accent);
 }
 .settings-block {
-  border-top: 1px solid var(--border);
+  /* The space between a page's sections. */
   margin-top: 28px;
-  padding-top: 23px;
 }
 .settings-block.first {
   margin-top: 0;
-  padding-top: 0;
-  border: 0;
-}
-.settings-block h2 {
-  font-size: calc(var(--ui-size) + 1px);
-  font-weight: 600;
-  margin-bottom: 15px;
-}
-.settings-block > p {
-  font-size: var(--ui-small);
-  color: var(--muted);
-  line-height: 1.8;
-  margin-bottom: 15px;
-}
-.settings-block > .ch-switch {
-  display: flex;
-  width: 100%;
-  justify-content: space-between;
-  padding: 14px 0;
-  border-bottom: 1px solid var(--border);
 }
 .effort-options {
   display: flex;
@@ -1943,30 +1922,7 @@ button.project-chip > span:first-of-type {
   background: var(--read-bg);
   color: var(--fg);
 }
-.setting-row {
-  display: flex;
-  align-items: center;
-  gap: 18px;
-  justify-content: space-between;
-  padding: 14px 0;
-  border-bottom: 1px solid var(--border);
-  font-size: var(--ui-small);
-}
-.setting-row > span:first-child,
-.setting-row > label {
-  flex: 1;
-}
-.setting-row small {
-  display: block;
-  font-size: var(--ui-tiny);
-  color: var(--muted);
-  margin-top: 5px;
-}
-.setting-row > code {
-  font-size: var(--ui-small);
-  color: var(--secondary);
-}
-.setting-row input[type='range'] {
+.ch-setting input[type='range'] {
   padding: 0;
   accent-color: var(--accent);
   max-width: 170px;
@@ -2750,11 +2706,7 @@ textarea.short {
     gap: 10px;
     padding: 9px 12px;
   }
-  .setting-row {
-    gap: 10px;
-    flex-wrap: wrap;
-  }
-  .setting-row input[type='range'] {
+  .ch-setting input[type='range'] {
     max-width: 120px;
   }
 }
@@ -4805,15 +4757,6 @@ textarea.short {
  * The settings page: a switch, a pattern list, a key, and the trust  *
  * a server's certificate is checked against.                         *
  * ------------------------------------------------------------------ */
-
-/* A setting's switch fills its row: the words at the start, the knob at the end,
-   both on the row's own centre line like every other row's control. */
-.setting-row > .ch-switch {
-  flex: 1;
-  gap: 18px;
-  padding: 0;
-  justify-content: space-between;
-}
 
 /* A line that tells the person a change was refused, or what must happen next. */
 .field-problem,

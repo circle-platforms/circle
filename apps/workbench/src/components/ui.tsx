@@ -5,6 +5,7 @@ import { iconBtnClass } from 'circle-design/components/icon-button';
 import { emptyClass } from 'circle-design/components/empty-state';
 import { controlClass } from 'circle-design/components/text-field';
 import { selectClass } from 'circle-design/components/select';
+import { sectionClass, settingClass } from 'circle-design/components/section';
 import {
   BANNER_PARTS,
   bannerClass,
@@ -91,6 +92,9 @@ export function Button({
 export const FIELD = controlClass();
 export const FIELD_BLOCK = controlClass({ block: true });
 export const CHOICE = selectClass();
+// A settings page's parts are the design library's sections, and a setting its settings row.
+export const SECTION = sectionClass();
+export const SETTING = settingClass();
 // The shared design library's buttons at the compact sizes of the workbench's bars and rows.
 export const ICON_BUTTON = iconBtnClass({ size: 'sm' });
 // Empty states: a whole page's centred; a pane's centred and compact. The old names stay as hooks for placement.
