@@ -821,6 +821,8 @@ textarea.short {
   grid-template-columns: 1fr 1fr;
   gap: 12px;
 }
+/* Find in the conversation: a band over it, the design library's search box and find
+   count in a row. */
 .find-bar {
   display: flex;
   align-items: center;
@@ -828,8 +830,6 @@ textarea.short {
   padding: 8px 22px;
   background: var(--surface);
   border-bottom: 1px solid var(--border);
-  font-size: var(--ui-tiny);
-  color: var(--muted);
 }
 .find-bar > .find-field {
   flex: 1;

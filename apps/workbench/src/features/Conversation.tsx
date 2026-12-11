@@ -1,3 +1,4 @@
+import { SEARCH_PARTS } from 'circle-design/components/search-field';
 import { BANNER_PARTS, bannerClass } from 'circle-design/components/banner';
 import { modelClass } from 'circle-design/components/model-picker';
 import {
@@ -869,7 +870,7 @@ export function Conversation({
               },
             }}
           />
-          <span>
+          <span className={SEARCH_PARTS.count}>
             {find
               ? `${matches.length ? (findIndex % matches.length) + 1 : 0} / ${matches.length}`
               : t('type to search')}
