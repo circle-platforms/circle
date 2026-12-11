@@ -1,3 +1,5 @@
+import { kvClass } from 'circle-design/components/description-list';
+import { FIELD_PARTS } from 'circle-design/components/text-field';
 import { WB_PARTS } from 'circle-design/components/workbench-shell';
 import { DIALOG_PARTS } from 'circle-design/components/dialog';
 import {
@@ -250,11 +252,11 @@ export function MoveCheckoutDialog({
       <div className={DIALOG_PARTS.body}>
         {target ? (
           <>
-            <dl className="checkout-locations">
+            <dl className={`${kvClass()} checkout-locations`}>
               <dt>{t('current location')}</dt>
               <dd>
                 <bdi>{source.branch}</bdi>
-                <small title={source.path}>
+                <small className="ch-kv-muted" title={source.path}>
                   <bdi dir="ltr">{source.path}</bdi>
                 </small>
               </dd>
@@ -265,14 +267,14 @@ export function MoveCheckoutDialog({
                 ) : (
                   <>
                     <bdi>{target.branch}</bdi>
-                    <small title={target.path}>
+                    <small className="ch-kv-muted" title={target.path}>
                       <bdi dir="ltr">{target.path}</bdi>
                     </small>
                   </>
                 )}
               </dd>
             </dl>
-            <p className="checkout-move-note">
+            <p className="ch-meta checkout-move-note">
               {t(
                 'only future execution moves; uncommitted changes stay in their checkout',
               )}
@@ -330,7 +332,7 @@ export function MoveCheckoutDialog({
                 );
               })}
               {!visible?.length && (
-                <li className="checkout-move-note">
+                <li className="ch-meta checkout-move-note">
                   {t('no matching worktrees')}
                 </li>
               )}
@@ -350,7 +352,7 @@ export function MoveCheckoutDialog({
           <p role="status">{t('loading…')}</p>
         ) : null}
         {error && (
-          <p role="alert" className="checkout-move-note">
+          <p role="alert" className={`${FIELD_PARTS.error} checkout-move-note`}>
             {error}
           </p>
         )}
