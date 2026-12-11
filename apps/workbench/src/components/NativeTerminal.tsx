@@ -1,3 +1,4 @@
+import { FIELD_PARTS } from 'circle-design/components/text-field';
 import { menuClass, MENU_PARTS } from 'circle-design/components/dropdown-menu';
 import { useTerminalScreenReader } from '../terminal-accessibility';
 import {
@@ -1654,8 +1655,8 @@ export function NativeTerminal({
           }}
         >
           <div className="native-service-fields form-stack">
-            <label>
-              {t('service name')}
+            <label className={FIELD_PARTS.field}>
+              <span className={FIELD_PARTS.label}>{t('service name')}</span>
               <input
                 className={FIELD}
                 value={serviceName}
@@ -1664,8 +1665,10 @@ export function NativeTerminal({
                 maxLength={200}
               />
             </label>
-            <label>
-              {t('service executable')}
+            <label className={FIELD_PARTS.field}>
+              <span className={FIELD_PARTS.label}>
+                {t('service executable')}
+              </span>
               <input
                 className={FIELD}
                 required
@@ -1677,8 +1680,8 @@ export function NativeTerminal({
                 autoCorrect="off"
               />
             </label>
-            <label>
-              {t('service folder')}
+            <label className={FIELD_PARTS.field}>
+              <span className={FIELD_PARTS.label}>{t('service folder')}</span>
               <input
                 className={FIELD}
                 required
@@ -1735,8 +1738,8 @@ export function NativeTerminal({
                 {t('add service argument')}
               </Button>
             </fieldset>
-            <label>
-              {t('ready port')}
+            <label className={FIELD_PARTS.field}>
+              <span className={FIELD_PARTS.label}>{t('ready port')}</span>
               <input
                 className={FIELD}
                 type="number"
@@ -1747,8 +1750,8 @@ export function NativeTerminal({
                 placeholder={t('optional')}
               />
             </label>
-            <label>
-              {t('ready log text')}
+            <label className={FIELD_PARTS.field}>
+              <span className={FIELD_PARTS.label}>{t('ready log text')}</span>
               <input
                 className={FIELD}
                 value={servicePattern}
@@ -1791,8 +1794,8 @@ export function NativeTerminal({
           }}
         >
           <div className="native-service-fields form-stack">
-            <label>
-              {t('terminal name')}
+            <label className={FIELD_PARTS.field}>
+              <span className={FIELD_PARTS.label}>{t('terminal name')}</span>
               <input
                 className={FIELD}
                 value={renameValue}

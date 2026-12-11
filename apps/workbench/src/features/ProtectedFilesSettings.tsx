@@ -1,3 +1,4 @@
+import { FIELD_PARTS } from 'circle-design/components/text-field';
 import { tagClass, tagsClass } from 'circle-design/components/tag';
 import { useState } from 'react';
 import {
@@ -118,8 +119,8 @@ export function ProtectedFilesSettings() {
           'Circle reads these when it starts, so restart the application for a change to take effect.',
         )}
       </p>
-      <label className="field-label">
-        {t('check a file name')}
+      <label className={FIELD_PARTS.field}>
+        <span className={FIELD_PARTS.label}>{t('check a file name')}</span>
         <input
           className={FIELD_BLOCK}
           placeholder={t('for example deploy.key')}

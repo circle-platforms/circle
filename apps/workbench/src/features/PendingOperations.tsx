@@ -1,3 +1,4 @@
+import { FIELD_PARTS } from 'circle-design/components/text-field';
 import { useEffect, useRef, useState } from 'react';
 import type { WorkspaceService } from '../../../desktop/src/workspace-protocol';
 import { workspaceCall } from '../model/workspace-client';
@@ -149,8 +150,8 @@ export function PendingOperations({
             </RowActions>
           </header>
           <p>{new Date(row.createdAt).toLocaleString(dateLocale())}</p>
-          <label className="task-field">
-            {t('what you found')}
+          <label className={`${FIELD_PARTS.field} task-field`}>
+            <span className={FIELD_PARTS.label}>{t('what you found')}</span>
             <textarea
               className={FIELD}
               value={notes[row.id] ?? ''}

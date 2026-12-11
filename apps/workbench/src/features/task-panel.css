@@ -38,9 +38,6 @@
   line-height: 1.7;
 }
 .task-field {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
   margin: 12px 0;
 }
 .task-recovery .task-check {

@@ -1,3 +1,4 @@
+import { FIELD_PARTS } from 'circle-design/components/text-field';
 import { segClass } from 'circle-design/components/segmented';
 import { useState, type FormEvent } from 'react';
 import { Button, FIELD } from '../components/common';
@@ -51,8 +52,8 @@ export function TerminalConnect({
   return (
     <form className="term-connect" onSubmit={submit}>
       <h3>{t('connect new device')}</h3>
-      <div className="term-connect-field">
-        <span className="term-connect-label" id="term-connect-protocol">
+      <div className={`${FIELD_PARTS.field} term-connect-field`}>
+        <span className={FIELD_PARTS.label} id="term-connect-protocol">
           {t('protocol')}
         </span>
         <div
@@ -74,8 +75,8 @@ export function TerminalConnect({
         </div>
       </div>
       <div className="term-connect-row">
-        <label className="term-connect-field">
-          <span className="term-connect-label">{t('address')}</span>
+        <label className={`${FIELD_PARTS.field} term-connect-field`}>
+          <span className={FIELD_PARTS.label}>{t('address')}</span>
           <input
             className={FIELD}
             required
@@ -87,8 +88,8 @@ export function TerminalConnect({
             onChange={(event) => setHost(event.target.value)}
           />
         </label>
-        <label className="term-connect-field">
-          <span className="term-connect-label">{t('port')}</span>
+        <label className={`${FIELD_PARTS.field} term-connect-field`}>
+          <span className={FIELD_PARTS.label}>{t('port')}</span>
           <input
             className={FIELD}
             inputMode="numeric"
@@ -103,8 +104,8 @@ export function TerminalConnect({
       </div>
       {/* A Telnet console asks for its login on its own screen. */}
       {transport === 'ssh' && (
-        <label className="term-connect-field">
-          <span className="term-connect-label">{t('user name')}</span>
+        <label className={`${FIELD_PARTS.field} term-connect-field`}>
+          <span className={FIELD_PARTS.label}>{t('user name')}</span>
           <input
             className={FIELD}
             spellCheck={false}
@@ -116,8 +117,8 @@ export function TerminalConnect({
         </label>
       )}
       {transport === 'ssh' && (
-        <label className="term-connect-field">
-          <span className="term-connect-label">{t('password')}</span>
+        <label className={`${FIELD_PARTS.field} term-connect-field`}>
+          <span className={FIELD_PARTS.label}>{t('password')}</span>
           <input
             className={FIELD}
             type="password"

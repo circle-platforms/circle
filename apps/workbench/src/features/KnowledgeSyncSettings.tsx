@@ -1,3 +1,4 @@
+import { FIELD_PARTS } from 'circle-design/components/text-field';
 import { useCallback, useEffect, useState } from 'react';
 import { useRuntime } from '../app/context';
 import { Button, CopyButton, Modal, CHOICE } from '../components/common';
@@ -122,8 +123,8 @@ export function KnowledgeSyncSettings() {
   return (
     <section className="knowledge-sync-settings">
       <h1>{t('sync')}</h1>
-      <label className="knowledge-field">
-        {t('MCP connection')}
+      <label className={`${FIELD_PARTS.field} knowledge-field`}>
+        <span className={FIELD_PARTS.label}>{t('MCP connection')}</span>
         <select
           className={CHOICE}
           aria-label={t('MCP connection')}

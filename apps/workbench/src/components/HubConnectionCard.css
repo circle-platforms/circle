@@ -72,16 +72,6 @@
   gap: 8px;
   margin-top: 4px;
 }
-.hub-field {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  min-width: 0;
-}
-.hub-field > label {
-  font-size: var(--ui-small);
-  color: var(--secondary);
-}
 .hub-actions {
   display: flex;
   align-items: center;

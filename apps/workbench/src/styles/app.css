@@ -1880,10 +1880,7 @@ button.project-chip > span:first-of-type {
 .model-choices-empty {
   padding: 12px;
 }
-.form-stack > .field-label {
-  margin: 0;
-}
-.form-stack > .field-label .segmented {
+.form-stack > .ch-field .segmented {
   align-self: flex-start;
 }
 .form-stack > .pending-message {
@@ -2199,15 +2196,6 @@ button.project-chip > span:first-of-type {
   display: flex;
   flex-direction: column;
   gap: 16px;
-}
-.form-stack label,
-.tree-selection label,
-.field-label {
-  display: flex;
-  flex-direction: column;
-  gap: 7px;
-  font-size: var(--ui-small);
-  color: var(--secondary);
 }
 .form-stack input,
 .form-stack select {
@@ -4540,6 +4528,9 @@ textarea.short {
   outline-offset: -2px;
 }
 .form-stack label.variable-secret {
+  display: flex;
+  gap: 7px;
+  font-size: var(--ui-small);
   flex-direction: row;
   align-items: center;
   color: var(--fg);

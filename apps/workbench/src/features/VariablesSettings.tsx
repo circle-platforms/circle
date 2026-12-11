@@ -1,3 +1,4 @@
+import { FIELD_PARTS } from 'circle-design/components/text-field';
 import { useState } from 'react';
 import { useRuntime } from '../app/context';
 import { Button, Modal, FIELD } from '../components/common';
@@ -166,8 +167,8 @@ export function VariablesSettings() {
               submit(editing);
             }}
           >
-            <label>
-              {t('variable name')}
+            <label className={FIELD_PARTS.field}>
+              <span className={FIELD_PARTS.label}>{t('variable name')}</span>
               <input
                 className={FIELD}
                 required
@@ -188,8 +189,8 @@ export function VariablesSettings() {
                 }}
               />
             </label>
-            <label>
-              {t('variable value')}
+            <label className={FIELD_PARTS.field}>
+              <span className={FIELD_PARTS.label}>{t('variable value')}</span>
               <input
                 className={FIELD}
                 type={editing.secret ? 'password' : 'text'}

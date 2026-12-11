@@ -1,3 +1,4 @@
+import { FIELD_PARTS } from 'circle-design/components/text-field';
 import './HubConnectionCard.css';
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { useRuntime } from '../app/context';
@@ -281,8 +282,10 @@ export function HubConnectionCard({
               </Button>
             </div>
             <div className="hub-credentials-row">
-              <div className="hub-field">
-                <label htmlFor="hub-username">{t('user name')}</label>
+              <div className={FIELD_PARTS.field}>
+                <label className={FIELD_PARTS.label} htmlFor="hub-username">
+                  {t('user name')}
+                </label>
                 <input
                   className={FIELD}
                   id="hub-username"
@@ -294,8 +297,10 @@ export function HubConnectionCard({
                   disabled={busy}
                 />
               </div>
-              <div className="hub-field">
-                <label htmlFor="hub-password">{t('password')}</label>
+              <div className={FIELD_PARTS.field}>
+                <label className={FIELD_PARTS.label} htmlFor="hub-password">
+                  {t('password')}
+                </label>
                 <input
                   className={FIELD}
                   id="hub-password"

@@ -1,3 +1,4 @@
+import { FIELD_PARTS } from 'circle-design/components/text-field';
 import { segClass } from 'circle-design/components/segmented';
 import { recordedDecision, recordedTitle } from '../model/decisions';
 import { usePlugins } from '../plugins/context';
@@ -612,7 +613,7 @@ export function SkillsPage() {
             addSkill();
           }}
         >
-          <label className="field-label" htmlFor="skill-name">
+          <label className={FIELD_PARTS.label} htmlFor="skill-name">
             {t('skill name')}
           </label>
           <input
@@ -623,7 +624,7 @@ export function SkillsPage() {
               setDraft({ ...draft, name: event.target.value })
             }
           />
-          <label className="field-label" htmlFor="skill-description">
+          <label className={FIELD_PARTS.label} htmlFor="skill-description">
             {t('skill description')}
           </label>
           <input
@@ -634,7 +635,7 @@ export function SkillsPage() {
               setDraft({ ...draft, description: event.target.value })
             }
           />
-          <label className="field-label" htmlFor="skill-body">
+          <label className={FIELD_PARTS.label} htmlFor="skill-body">
             {t('skill instructions')}
           </label>
           <textarea
@@ -1081,8 +1082,8 @@ export function McpPage() {
               });
             }}
           >
-            <label>
-              {t('name')}
+            <label className={FIELD_PARTS.field}>
+              <span className={FIELD_PARTS.label}>{t('name')}</span>
               <input
                 className={FIELD}
                 required
@@ -1092,8 +1093,8 @@ export function McpPage() {
                 }
               />
             </label>
-            <label>
-              {t('transport')}
+            <label className={FIELD_PARTS.field}>
+              <span className={FIELD_PARTS.label}>{t('transport')}</span>
               <select
                 className={CHOICE}
                 value={editing.transport}
@@ -1113,8 +1114,8 @@ export function McpPage() {
             </label>
             {editing.transport === 'stdio' ? (
               <>
-                <label>
-                  {t('command')}
+                <label className={FIELD_PARTS.field}>
+                  <span className={FIELD_PARTS.label}>{t('command')}</span>
                   <input
                     className={FIELD}
                     required
@@ -1124,8 +1125,8 @@ export function McpPage() {
                     }
                   />
                 </label>
-                <label>
-                  {t('arguments')}
+                <label className={FIELD_PARTS.field}>
+                  <span className={FIELD_PARTS.label}>{t('arguments')}</span>
                   <input
                     className={FIELD}
                     value={editing.args}
@@ -1136,8 +1137,8 @@ export function McpPage() {
                 </label>
               </>
             ) : (
-              <label>
-                {t('url')}
+              <label className={FIELD_PARTS.field}>
+                <span className={FIELD_PARTS.label}>{t('url')}</span>
                 <input
                   className={FIELD}
                   required

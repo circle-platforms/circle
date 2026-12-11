@@ -1,3 +1,4 @@
+import { FIELD_PARTS } from 'circle-design/components/text-field';
 import { chipClass, chipRowClass } from 'circle-design/components/filter-chip';
 import { segClass } from 'circle-design/components/segmented';
 import { menuClass } from 'circle-design/components/dropdown-menu';
@@ -1261,8 +1262,8 @@ export function KnowledgePage({ section }: { section: KnowledgeSection }) {
                       ['memory', 'folder', 'source'].includes(
                         detail?.kind ?? '',
                       ))) && (
-                    <label className="knowledge-field">
-                      {t('title')}
+                    <label className={`${FIELD_PARTS.field} knowledge-field`}>
+                      <span className={FIELD_PARTS.label}>{t('title')}</span>
                       <input
                         className={FIELD}
                         disabled={busy}
@@ -1276,8 +1277,8 @@ export function KnowledgePage({ section }: { section: KnowledgeSection }) {
                   {(['create-entry', 'create-memory'].includes(draft.action) ||
                     (['edit', 'resolve'].includes(draft.action) &&
                       ['entry', 'memory'].includes(detail?.kind ?? ''))) && (
-                    <label className="knowledge-field">
-                      {t('content')}
+                    <label className={`${FIELD_PARTS.field} knowledge-field`}>
+                      <span className={FIELD_PARTS.label}>{t('content')}</span>
                       <textarea
                         className={FIELD}
                         aria-label={t('content')}
@@ -1291,8 +1292,10 @@ export function KnowledgePage({ section }: { section: KnowledgeSection }) {
                     </label>
                   )}
                   {draft.action === 'resolve' && (
-                    <label className="knowledge-field">
-                      {t('candidate')}
+                    <label className={`${FIELD_PARTS.field} knowledge-field`}>
+                      <span className={FIELD_PARTS.label}>
+                        {t('candidate')}
+                      </span>
                       <select
                         className={CHOICE}
                         aria-label={t('candidate')}
@@ -1326,8 +1329,10 @@ export function KnowledgePage({ section }: { section: KnowledgeSection }) {
                     </label>
                   )}
                   {draft.action === 'move' && (
-                    <label className="knowledge-field">
-                      {t('destination folder')}
+                    <label className={`${FIELD_PARTS.field} knowledge-field`}>
+                      <span className={FIELD_PARTS.label}>
+                        {t('destination folder')}
+                      </span>
                       <select
                         className={CHOICE}
                         aria-label={t('destination folder')}
@@ -1347,8 +1352,10 @@ export function KnowledgePage({ section }: { section: KnowledgeSection }) {
                     </label>
                   )}
                   {draft.action === 'share' && (
-                    <label className="knowledge-field">
-                      {t('team folder')}
+                    <label className={`${FIELD_PARTS.field} knowledge-field`}>
+                      <span className={FIELD_PARTS.label}>
+                        {t('team folder')}
+                      </span>
                       <input
                         className={FIELD}
                         disabled={busy}

@@ -118,15 +118,6 @@
   padding-top: 10px;
   border-top: 1px solid var(--border);
 }
-.task-review-card .task-review-reject label {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.task-review-card .task-review-label {
-  color: var(--secondary);
-  font-size: var(--ui-small);
-}
 
 /* A project hooks file waiting for approval: one row per hook, its command whole. */
 .hook-changes {

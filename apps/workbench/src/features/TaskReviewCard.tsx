@@ -1,3 +1,4 @@
+import { FIELD_PARTS } from 'circle-design/components/text-field';
 import { linkClass } from 'circle-design/components/link';
 import { ClipboardCheck } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
@@ -244,8 +245,8 @@ function ReviewForm({
               decide('reject', { reason: reason.trim() });
           }}
         >
-          <label>
-            <span className="task-review-label">
+          <label className={FIELD_PARTS.field}>
+            <span className={FIELD_PARTS.label}>
               {t('reason for sending it back')}
             </span>
             <textarea

@@ -1,3 +1,4 @@
+import { FIELD_PARTS } from 'circle-design/components/text-field';
 import { segClass } from 'circle-design/components/segmented';
 import { kbdClass } from 'circle-design/components/kbd';
 import { ExternalFileAccessPanel } from './ExternalFileAccess';
@@ -399,8 +400,8 @@ function ConnectionWizard({ onClose }: { onClose: () => void }) {
   if (!probe && signsIn)
     return (
       <form className="form-stack" onSubmit={submit}>
-        <label>
-          {t('provider')}
+        <label className={FIELD_PARTS.field}>
+          <span className={FIELD_PARTS.label}>{t('provider')}</span>
           <select
             className={CHOICE}
             aria-label={t('provider')}
@@ -437,10 +438,12 @@ function ConnectionWizard({ onClose }: { onClose: () => void }) {
               )}
             </p>
             <code className="sign-in-address">{signInUrl}</code>
-            <label>
-              {t(
-                'If the browser cannot reach this machine, paste the address it ends on',
-              )}
+            <label className={FIELD_PARTS.field}>
+              <span className={FIELD_PARTS.label}>
+                {t(
+                  'If the browser cannot reach this machine, paste the address it ends on',
+                )}
+              </span>
               <input
                 className={FIELD}
                 aria-label={t('address the browser ended on')}
@@ -489,8 +492,8 @@ function ConnectionWizard({ onClose }: { onClose: () => void }) {
             )}
           </p>
         )}
-        <label>
-          {t('provider')}
+        <label className={FIELD_PARTS.field}>
+          <span className={FIELD_PARTS.label}>{t('provider')}</span>
           <select
             className={CHOICE}
             aria-label={t('provider')}
@@ -535,8 +538,8 @@ function ConnectionWizard({ onClose }: { onClose: () => void }) {
             )}
           </p>
         )}
-        <label>
-          {t('base url')}
+        <label className={FIELD_PARTS.field}>
+          <span className={FIELD_PARTS.label}>{t('base url')}</span>
           <input
             className={FIELD}
             type="url"
@@ -548,8 +551,8 @@ function ConnectionWizard({ onClose }: { onClose: () => void }) {
             onChange={(event) => setEndpoint(event.target.value)}
           />
         </label>
-        <label>
-          {t('api key')}
+        <label className={FIELD_PARTS.field}>
+          <span className={FIELD_PARTS.label}>{t('api key')}</span>
           <input
             className={FIELD}
             type="password"
@@ -695,8 +698,8 @@ function ConnectionWizard({ onClose }: { onClose: () => void }) {
       ) : (
         <>
           {manual && !provider.protocol && (
-            <div className="field-label">
-              {t('kind of API')}
+            <div className={FIELD_PARTS.field}>
+              <span className={FIELD_PARTS.label}>{t('kind of API')}</span>
               <div
                 className={`${segClass()} segmented`}
                 role="radiogroup"
@@ -721,8 +724,8 @@ function ConnectionWizard({ onClose }: { onClose: () => void }) {
               </div>
             </div>
           )}
-          <label>
-            {t('model')}
+          <label className={FIELD_PARTS.field}>
+            <span className={FIELD_PARTS.label}>{t('model')}</span>
             <input
               className={FIELD}
               required
@@ -865,8 +868,8 @@ export function DialogHost({
             });
           }}
         >
-          <label>
-            {t('session name')}
+          <label className={FIELD_PARTS.field}>
+            <span className={FIELD_PARTS.label}>{t('session name')}</span>
             <input
               className={FIELD}
               autoFocus
@@ -1064,8 +1067,8 @@ export function DialogHost({
           </div>
           {selectedMessage && (
             <div className="tree-selection">
-              <label>
-                {t('label')}
+              <label className={FIELD_PARTS.field}>
+                <span className={FIELD_PARTS.label}>{t('label')}</span>
                 <input
                   className={FIELD}
                   aria-label={t('node label')}
@@ -1207,8 +1210,8 @@ export function DialogHost({
       {dialog === 'export' && runtime.mode === 'preview' && (
         <>
           <div className="list-toolbar">
-            <label>
-              format
+            <label className={FIELD_PARTS.field}>
+              <span className={FIELD_PARTS.label}>format</span>
               <select
                 className={CHOICE}
                 aria-label="export format"
@@ -1341,8 +1344,8 @@ export function DialogHost({
             <Status value="not configured" />
             <span>{t('API URL, key and model')}</span>
           </div>
-          <label>
-            {t('base url')}
+          <label className={FIELD_PARTS.field}>
+            <span className={FIELD_PARTS.label}>{t('base url')}</span>
             <input
               className={FIELD}
               type="url"
@@ -1354,8 +1357,8 @@ export function DialogHost({
               onChange={(event) => setEndpoint(event.target.value)}
             />
           </label>
-          <label>
-            {t('protocol')}
+          <label className={FIELD_PARTS.field}>
+            <span className={FIELD_PARTS.label}>{t('protocol')}</span>
             <select
               className={CHOICE}
               value={protocol}
@@ -1368,8 +1371,8 @@ export function DialogHost({
               <option value="responses">responses</option>
             </select>
           </label>
-          <label>
-            {t('api key')}
+          <label className={FIELD_PARTS.field}>
+            <span className={FIELD_PARTS.label}>{t('api key')}</span>
             <input
               className={FIELD}
               type="password"
@@ -1380,8 +1383,8 @@ export function DialogHost({
               placeholder="not saved or sent by this preview"
             />
           </label>
-          <label>
-            {t('model')}
+          <label className={FIELD_PARTS.field}>
+            <span className={FIELD_PARTS.label}>{t('model')}</span>
             <input
               className={FIELD}
               required
@@ -1565,8 +1568,8 @@ export function DialogHost({
               [t('destination')]: selectedSecret?.target ?? t('none'),
             }}
           />
-          <label>
-            {t('secret')}
+          <label className={FIELD_PARTS.field}>
+            <span className={FIELD_PARTS.label}>{t('secret')}</span>
             <input
               className={FIELD}
               autoFocus
@@ -1774,7 +1777,7 @@ export function InteractionDialog({
                   </label>
                 ))}
               </div>
-              <label className="field-label" htmlFor="question-comment">
+              <label className={FIELD_PARTS.label} htmlFor="question-comment">
                 {t('your answer')}
               </label>
               <textarea
@@ -1869,7 +1872,7 @@ export function InteractionDialog({
                     </Button>
                   )}
               </div>
-              <label className="field-label" htmlFor="reject-reason">
+              <label className={FIELD_PARTS.label} htmlFor="reject-reason">
                 {t('reject and explain')}
               </label>
               <div className="inline-actions">
