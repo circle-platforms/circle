@@ -1883,7 +1883,7 @@ export function HelpPage({
         onChange={setQuery}
         label={t('search built-in commands')}
       />
-      <div className="command-table">
+      <div className={`${listClass({ lined: true })} command-table`}>
         {BUILTIN_SLASH.filter((command) =>
           (
             command.name +
@@ -1897,6 +1897,8 @@ export function HelpPage({
         ).map((command) => (
           <button
             key={command.name}
+            type="button"
+            className={rowClass()}
             onClick={() => {
               // A command that opens another group of settings stays here; any other
               // runs in view of the conversation it acts on, not behind this dialog.
@@ -1905,12 +1907,20 @@ export function HelpPage({
               act(() => runtime.command(command.name));
             }}
           >
-            <code>/{command.name}</code>
-            <span>{slashText(command.name, command.description)}</span>
-            <small>
-              {command.aliases?.map((alias) => '/' + alias).join(' ')}
-            </small>
-            <ChevronRight size={13} />
+            <span className={ROW_PARTS.body}>
+              <code className={ROW_PARTS.title}>/{command.name}</code>
+              <span className={ROW_PARTS.meta}>
+                <span>{slashText(command.name, command.description)}</span>
+                {!!command.aliases?.length && (
+                  <span>
+                    {command.aliases.map((alias) => '/' + alias).join(' ')}
+                  </span>
+                )}
+              </span>
+            </span>
+            <span className={ROW_PARTS.side}>
+              <ChevronRight size={13} className="ch-i" aria-hidden />
+            </span>
           </button>
         ))}
       </div>

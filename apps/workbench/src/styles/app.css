@@ -1035,6 +1035,10 @@ button.project-chip > span:first-of-type {
   min-width: 135px;
   font-size: var(--ui-small);
 }
+/* The built-in commands sit under their search field. */
+.command-table {
+  margin-top: 16px;
+}
 .decision-row {
   display: flex;
   align-items: center;
@@ -1046,32 +1050,6 @@ button.project-chip > span:first-of-type {
 }
 .decision-row strong {
   font-weight: 500;
-  color: var(--muted);
-}
-.command-table {
-  margin-top: 20px;
-  border-top: 1px solid var(--border);
-}
-.command-table button {
-  display: flex;
-  width: 100%;
-  align-items: center;
-  gap: 15px;
-  text-align: left;
-  padding: 13px 3px;
-  border-bottom: 1px solid var(--border);
-}
-.command-table code {
-  min-width: 110px;
-  font-size: var(--ui-small);
-}
-.command-table span {
-  flex: 1;
-  font-size: var(--ui-small);
-  color: var(--secondary);
-}
-.command-table small {
-  font-size: var(--ui-tiny);
   color: var(--muted);
 }
 .help-links {
@@ -1433,18 +1411,6 @@ textarea.short {
   .tool-definition summary > code {
     min-width: 0;
     flex: 1;
-  }
-  .command-table button {
-    gap: 8px;
-  }
-  .command-table code {
-    min-width: 83px;
-  }
-  .command-table small {
-    display: none;
-  }
-  .command-table span {
-    font-size: var(--ui-tiny);
   }
   .help-links {
     display: block;
