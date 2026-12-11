@@ -1599,85 +1599,21 @@ button.project-chip > span:first-of-type {
   flex: 1 1 18em;
 }
 .model-list {
-  border: 1px solid var(--border);
-  border-radius: 7px;
-  overflow: hidden;
-}
-.model-row {
-  display: flex;
-  align-items: center;
-  padding: 12px;
-  gap: 12px;
-  border-bottom: 1px solid var(--border);
-}
-.model-row:last-child {
-  border-bottom: 0;
-}
-.model-row.selected {
-  background: var(--subtle);
-}
-.model-row > button:first-child {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  flex: 1;
-  text-align: left;
-  min-width: 0;
-}
-.model-row > button > span:nth-child(2) {
-  flex: 1;
-  min-width: 0;
-}
-.model-row strong {
-  font-size: var(--ui-small);
-  font-weight: 600;
-}
-.model-row small {
-  font-size: var(--ui-tiny);
-  display: block;
-  color: var(--muted);
-  margin-top: 5px;
-}
-.model-row > button > span:nth-child(3),
-.model-row > button > span:nth-child(4) {
-  font-size: var(--ui-tiny);
-  color: var(--muted);
+  margin-top: 4px;
 }
 /* The connection form's second step: the models the endpoint lists, searched and chosen as
    in the terminal's /login. */
 .model-choices {
   max-height: min(320px, 38vh);
   overflow: auto;
-  border: 1px solid var(--border);
-  border-radius: 7px;
   margin-top: -6px;
 }
-.model-choices button {
-  display: flex;
-  align-items: center;
-  gap: 10px;
+.model-choices > .ch-row {
   width: 100%;
-  padding: 9px 12px;
-  text-align: left;
-  border-bottom: 1px solid var(--border);
+  text-align: start;
 }
-.model-choices button:last-child {
-  border-bottom: 0;
-}
-.model-choices button.selected {
-  background: var(--active);
-}
-.model-choices span {
-  flex: 1;
-  min-width: 0;
-  font-family: var(--mono);
-  font-size: var(--ui-small);
-  overflow-wrap: anywhere;
-}
-.model-choices small,
 .model-choices-empty {
-  color: var(--muted);
-  font-size: var(--ui-tiny);
+  padding: 12px;
 }
 .model-choices-empty {
   padding: 12px;
@@ -1687,15 +1623,6 @@ button.project-chip > span:first-of-type {
 }
 .form-stack > .pending-message {
   margin: 0;
-}
-.model-glyph {
-  display: grid;
-  place-items: center;
-  background: var(--hover);
-  width: 33px;
-  height: 33px;
-  border-radius: 6px;
-  color: var(--secondary);
 }
 .check-label input {
   accent-color: var(--accent);
@@ -2240,7 +2167,7 @@ textarea.short {
   .page {
     padding: 28px 24px;
   }
-  .model-row > button > span:nth-child(4) {
+  .model-row .ch-row-meta > span:nth-child(3) {
     display: none;
   }
   .sidebar-nav {
@@ -2361,23 +2288,11 @@ textarea.short {
   .ch-page-head-title {
     font-size: calc(var(--ui-size) + 8px);
   }
-  .record-row {
-    padding: 11px;
-    gap: 5px;
-  }
-  .record-row > .ch-switch > span {
+  .record-row .ch-switch-text {
     display: none;
   }
-  .model-row {
-    gap: 7px;
-    padding: 10px;
-  }
-  .model-row > button {
-    gap: 9px;
-  }
-  .model-row > button > span:nth-child(3) {
-    display: none;
-  }
+  /* A narrow model row keeps its name and provider. */
+  .model-row .ch-row-meta > span:nth-child(n + 2),
   .model-row .ch-badge {
     display: none;
   }

@@ -91,6 +91,7 @@ import {
   SECTION,
   SETTING,
   BLOCK,
+  OptionRow,
 } from '../components/common';
 import { connectionChip } from '../components/HubConnectionCard';
 import { Markdown } from '../components/Markdown';
@@ -394,69 +395,76 @@ export function ModelsPage({ onDialog }: { onDialog: Props['onDialog'] }) {
             />
           </div>
         </div>
-        <div className="model-list">
+        <ul className={`${listClass({ lined: true })} model-list`}>
           {models.map((model) => (
-            <div
-              className={
-                model.id === selected ? 'model-row selected' : 'model-row'
-              }
+            <li
+              className={`${rowClass({ selected: model.id === selected })} model-row`}
               key={model.id}
             >
-              <button onClick={() => setSelected(model.id)}>
-                <span className="model-glyph">
-                  <Blocks size={17} />
-                </span>
-                <span>
-                  <strong>{model.id}</strong>
-                  <small>{model.provider}</small>
-                </span>
-                <span>
-                  {t('{size} context', {
-                    size: model.contextWindow?.toLocaleString() ?? 'N/A',
-                  })}
-                </span>
-                <span>{model.vision ? t('text + image') : t('text')}</span>
+              <span className={ROW_PARTS.lead}>
+                <Blocks size={17} />
+              </span>
+              <div className={ROW_PARTS.body}>
+                <button
+                  type="button"
+                  className={ROW_PARTS.title}
+                  onClick={() => setSelected(model.id)}
+                >
+                  {model.id}
+                </button>
+                <div className={ROW_PARTS.meta}>
+                  <span>{model.provider}</span>
+                  <span>
+                    {t('{size} context', {
+                      size: model.contextWindow?.toLocaleString() ?? 'N/A',
+                    })}
+                  </span>
+                  <span>{model.vision ? t('text + image') : t('text')}</span>
+                </div>
+              </div>
+              <div className={ROW_PARTS.side}>
                 {session.model === model.id && <Badge>{t('current')}</Badge>}
-              </button>
-              <label
-                title={t('include in model cycling')}
-                className="check-label"
-              >
-                <input
-                  type="checkbox"
-                  aria-label={t('cycle {model}', { model: model.id })}
-                  checked={
-                    !snapshot.settings.enabledModels.length ||
-                    snapshot.settings.enabledModels.includes(model.id)
-                  }
-                  onChange={(event) =>
-                    perform(() =>
-                      runtime.change((state) => {
-                        const enabled = state.settings.enabledModels.length
-                          ? state.settings.enabledModels
-                          : state.models.map((item) => item.id);
-                        state.settings.enabledModels = event.target.checked
-                          ? [...new Set([...enabled, model.id])]
-                          : enabled.filter((id) => id !== model.id);
-                      }),
-                    )
-                  }
-                />
-              </label>
-              <Button
-                disabled={session.state === 'waiting'}
-                onClick={() => choose(model.id)}
-              >
-                {t('use model')}
-              </Button>
-            </div>
+                <span className={`${ROW_PARTS.actions} ${ROW_PARTS.shown}`}>
+                  <OptionRow
+                    type="checkbox"
+                    label={null}
+                    title={t('include in model cycling')}
+                    aria-label={t('cycle {model}', { model: model.id })}
+                    checked={
+                      !snapshot.settings.enabledModels.length ||
+                      snapshot.settings.enabledModels.includes(model.id)
+                    }
+                    onChange={(event) =>
+                      perform(() =>
+                        runtime.change((state) => {
+                          const enabled = state.settings.enabledModels.length
+                            ? state.settings.enabledModels
+                            : state.models.map((item) => item.id);
+                          state.settings.enabledModels = event.target.checked
+                            ? [...new Set([...enabled, model.id])]
+                            : enabled.filter((id) => id !== model.id);
+                        }),
+                      )
+                    }
+                  />
+                  <Button
+                    disabled={session.state === 'waiting'}
+                    onClick={() => choose(model.id)}
+                  >
+                    {t('use model')}
+                  </Button>
+                </span>
+              </div>
+            </li>
           ))}
           {!snapshot.modelsListed && !models.length && query.trim() && (
-            <Button onClick={() => choose(query.trim(), false)}>
-              {t('use “{model}”', { model: query.trim() })}
-            </Button>
+            <li className={rowClass()}>
+              <Button onClick={() => choose(query.trim(), false)}>
+                {t('use “{model}”', { model: query.trim() })}
+              </Button>
+            </li>
           )}
-        </div>
+        </ul>
       </section>
       <section className={`${SECTION} settings-block`}>
         <h2 className={SECTION_PARTS.title}>{t('thinking depth')}</h2>

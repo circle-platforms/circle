@@ -1,3 +1,8 @@
+import {
+  listClass,
+  rowClass,
+  ROW_PARTS,
+} from 'circle-design/components/list-row';
 import { radioGroupClass } from 'circle-design/components/radio';
 import { checkGroupClass } from 'circle-design/components/checkbox';
 import { TOOLBAR_PARTS, toolbarClass } from 'circle-design/components/toolbar';
@@ -670,7 +675,7 @@ function ConnectionWizard({ onClose }: { onClose: () => void }) {
             }}
           />
           <div
-            className="model-choices"
+            className={`${listClass({ dense: true })} model-choices`}
             role="listbox"
             id="connection-model-choices"
             aria-label={t('models')}
@@ -684,21 +689,25 @@ function ConnectionWizard({ onClose }: { onClose: () => void }) {
                 tabIndex={-1}
                 key={(choice.listed ? 'model:' : 'use:') + choice.id}
                 aria-selected={index === chosenIndex}
-                className={index === chosenIndex ? 'selected' : ''}
+                className={rowClass({ selected: index === chosenIndex })}
                 onClick={() => setFocus(index)}
               >
-                <span>
-                  {choice.listed
-                    ? choice.id
-                    : t('use “{model}”', { model: choice.id })}
+                <span className={ROW_PARTS.body}>
+                  <span className={ROW_PARTS.title}>
+                    {choice.listed
+                      ? choice.id
+                      : t('use “{model}”', { model: choice.id })}
+                  </span>
+                  <span className={ROW_PARTS.meta}>
+                    {choice.listed && probe.status === 'preset' && (
+                      <span>{t('preset')}</span>
+                    )}
+                    {choice.listed && choice.id === current.model && (
+                      <span>{t('current')}</span>
+                    )}
+                    {!choice.listed && <span>{t('not listed')}</span>}
+                  </span>
                 </span>
-                {choice.listed && probe.status === 'preset' && (
-                  <small>{t('preset')}</small>
-                )}
-                {choice.listed && choice.id === current.model && (
-                  <small>{t('current')}</small>
-                )}
-                {!choice.listed && <small>{t('not listed')}</small>}
               </button>
             ))}
             {!choices.length && (
