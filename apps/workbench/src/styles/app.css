@@ -2946,69 +2946,6 @@ textarea.short {
 }
 
 /* A diff as the core draws it. */
-.diff-block {
-  border: 1px solid var(--border);
-  border-radius: 7px;
-  overflow: hidden;
-  background: var(--bg);
-}
-.diff-block > header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 6px 10px;
-  border-bottom: 1px solid var(--border);
-  background: var(--subtle);
-  font-size: var(--ui-tiny);
-  color: var(--muted);
-}
-.diff-block > header code {
-  color: var(--secondary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.diff-block pre {
-  margin: 0;
-  max-height: 340px;
-  overflow: auto;
-  font-family: var(--mono);
-  font-size: var(--code-size);
-  line-height: 1.6;
-}
-.diff-block.compact pre {
-  max-height: 220px;
-}
-/* A row is its gutter (the sign, and the line number when the difference has one) and its
-   text; a long line wraps under its own text, so nothing scrolls sideways and the row's
-   colour runs the full width. */
-.diff-block pre > span {
-  display: grid;
-  grid-template-columns: max-content minmax(0, 1fr);
-  padding: 0 10px;
-}
-.diff-block .diff-gutter {
-  white-space: pre;
-}
-.diff-block .diff-text {
-  min-width: 0;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-.diff-block .diff-whole {
-  grid-column: 1 / -1;
-}
-.diff-block .added {
-  background: var(--added-bg);
-}
-.diff-block .removed {
-  background: var(--removed-bg);
-}
-.diff-block .hunk {
-  color: var(--muted);
-  background: var(--subtle);
-}
 
 /* The footer: the terminal's meters, the context as a bar. */
 .usage-bar .meters {
@@ -3502,17 +3439,10 @@ textarea.short {
 .line-row[data-busy] .line-summary {
   color: var(--secondary);
 }
-.diff-count {
-  display: inline-flex;
-  gap: 5px;
-  font-family: var(--mono);
-  font-size: var(--ui-small);
-}
-.diff-count .added {
-  color: var(--status-pass-text);
-}
-.diff-count .removed {
-  color: var(--negative-text);
+/* In a call's summary line the counts follow its words instead of going to the end. */
+.tool-diff-summary .ch-diff-stat {
+  margin-left: 0;
+  padding-left: 0;
 }
 .tool-summary .failed {
   color: var(--negative-text);

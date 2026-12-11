@@ -209,8 +209,8 @@ try {
       {
         text: '+1−1',
         counts: [
-          ['added', '+1'],
-          ['removed', '−1'],
+          ['is-add', '+1'],
+          ['is-del', '−1'],
         ],
         headers: 0,
       },

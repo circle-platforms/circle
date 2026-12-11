@@ -143,8 +143,8 @@
   min-height: 0;
   overflow: hidden;
 }
-.changes-diff .diff-block pre,
-.changes-diff .diff-block.compact pre {
+.changes-diff .diff-block .ch-diff-body,
+.changes-diff .diff-block.compact .ch-diff-body {
   flex: 0 1 auto;
   min-height: 0;
   max-height: none;
