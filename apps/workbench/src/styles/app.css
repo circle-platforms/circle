@@ -4424,10 +4424,8 @@ button.project-chip > span:first-of-type {
 .update-control[data-phase='failed'] .update-line {
   color: var(--negative-text);
 }
-.update-control progress {
+.update-control .ch-progress {
   width: 160px;
-  height: 4px;
-  accent-color: var(--accent);
 }
 .update-chip {
   display: flex;
@@ -5196,19 +5194,8 @@ button.sidebar-brand {
 }
 /* A compaction's line in the conversation: how far its summary has got, as a bar */
 .compaction-bar {
-  position: relative;
   flex: none;
   width: 96px;
-  height: 4px;
-  overflow: hidden;
-  border-radius: 2px;
-  background: var(--border);
-}
-.compaction-bar > i {
-  position: absolute;
-  inset: 0 auto 0 0;
-  background: var(--accent);
-  transition: width 0.3s ease;
 }
 .compaction-row[data-state='failed'] .line-summary {
   color: var(--negative-text);

@@ -1,4 +1,5 @@
 import { menuClass } from 'circle-design/components/dropdown-menu';
+import { METER_PARTS, meterClass } from 'circle-design/components/meter';
 import { StateDot } from '../components/common';
 import { DropdownMenu } from 'radix-ui';
 import {
@@ -16,7 +17,7 @@ import {
   Activity,
   type LucideIcon,
 } from 'lucide-react';
-import { useState, type ReactNode } from 'react';
+import { useState, type CSSProperties, type ReactNode } from 'react';
 import { useRuntime } from '../app/context';
 import { FileIcon } from '../components/FileIcon';
 import { ICON_BUTTON } from '../components/ui';
@@ -43,6 +44,9 @@ import { workspaceLabel } from '../model/workspace-label';
 import { SAMPLE_PULL_REQUESTS } from '../preview/pull-requests';
 import type { PullRequestSummary } from '../../../desktop/src/workspace/pulls-types';
 import { jobDot, sessionJobs } from '../model/jobs';
+
+// The context bar's state: near its limit when the usage is high, past it when the context is full.
+const METER_STATE = { '': undefined, high: 'near', full: 'over' } as const;
 import '../styles/overview.css';
 
 const OUTPUTS_SHOWN = 3;
@@ -480,12 +484,28 @@ export function Overview({
           ) : (
             <>
               {Math.round(usage.percent)}%
-              <progress
-                className={`overview-meter ${usage.level}`}
-                max={100}
-                value={Math.min(100, usage.percent)}
-                aria-label={t('context')}
-              />
+              <span
+                className={`${meterClass({ thin: true })} overview-meter`}
+                data-state={METER_STATE[usage.level]}
+              >
+                <span
+                  className={METER_PARTS.track}
+                  role="meter"
+                  aria-label={t('context')}
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={Math.min(100, Math.round(usage.percent))}
+                >
+                  <span
+                    className={METER_PARTS.fill}
+                    style={
+                      {
+                        '--v': `${Math.min(100, usage.percent)}%`,
+                      } as CSSProperties
+                    }
+                  />
+                </span>
+              </span>
             </>
           )
         }

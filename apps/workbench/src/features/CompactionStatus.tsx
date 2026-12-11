@@ -1,5 +1,9 @@
+import {
+  PROGRESS_PARTS,
+  progressClass,
+} from 'circle-design/components/progress';
 import { Check } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import type { CompactionSnapshot } from '../../../../src/compaction';
 import { t } from '../i18n';
 import { compactionStageText } from '../model/compaction';
@@ -42,14 +46,20 @@ export function CompactionRow({ state }: { state?: CompactionSnapshot }) {
           {compactionStageText(state)}
         </span>
         <span
-          className="compaction-bar"
+          className={`${progressClass()} compaction-bar`}
+          data-state="running"
           role="progressbar"
           aria-label={t('compaction progress')}
           aria-valuemin={0}
           aria-valuemax={100}
           aria-valuenow={percent}
         >
-          <i style={{ width: `${percent}%` }} />
+          <span className={PROGRESS_PARTS.track}>
+            <span
+              className={PROGRESS_PARTS.fill}
+              style={{ '--v': `${percent}%` } as CSSProperties}
+            />
+          </span>
         </span>
         <span className="compaction-clock" aria-live="off">
           {`${percent}% · ${formatBusyElapsed(floor.current.seconds)}`}

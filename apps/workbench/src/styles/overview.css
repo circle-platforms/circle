@@ -78,26 +78,8 @@
   text-overflow: ellipsis;
 }
 .overview-meter {
+  /* Beside the percentage in the card's summary line. */
   width: 44px;
-  height: 8px;
-  border: 0;
-  border-radius: 4px;
-  background: var(--surface);
-  accent-color: var(--accent);
-  overflow: hidden;
-}
-.overview-meter::-webkit-progress-bar {
-  background: var(--surface);
-}
-.overview-meter::-webkit-progress-value {
-  background: var(--accent);
-  border-radius: 4px;
-}
-.overview-meter.high::-webkit-progress-value {
-  background: var(--attention);
-}
-.overview-meter.full::-webkit-progress-value {
-  background: var(--negative);
 }
 .overview-body {
   display: flex;

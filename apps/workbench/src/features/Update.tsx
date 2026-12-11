@@ -1,4 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
+import {
+  PROGRESS_PARTS,
+  progressClass,
+} from 'circle-design/components/progress';
+import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { ArrowDownToLine, RotateCw } from 'lucide-react';
 import type { UpdateAction, UpdateState } from '../../../desktop/src/contracts';
 import { desktopHost } from '../host';
@@ -299,7 +303,14 @@ export function UpdateControl() {
         </span>
       )}
       {state.phase === 'downloading' && (
-        <progress max={100} value={percent(state)} aria-hidden />
+        <span className={progressClass()} data-state="running" aria-hidden>
+          <span className={PROGRESS_PARTS.track}>
+            <span
+              className={PROGRESS_PARTS.fill}
+              style={{ '--v': `${percent(state)}%` } as CSSProperties}
+            />
+          </span>
+        </span>
       )}
       {'linux' in state &&
         state.linux &&

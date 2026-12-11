@@ -40,7 +40,7 @@ test('manual desktop compaction renders without a normal turn in both interface 
   // A line in the conversation: how far the summary has got, and how long it has run
   assert.match(english, /^<div class="line-row compaction-row"/);
   assert.match(english, /role="progressbar"[^>]*aria-valuenow="48"/);
-  assert.match(english, /<i style="width:48%"><\/i>/);
+  assert.match(english, /class="ch-progress-fill" style="--v:48%"/);
   assert.match(english, />48% · 12\.\ds</);
   // One part to summarize has no count that would sit at 0/1 until the end
   const single = renderToStaticMarkup(
