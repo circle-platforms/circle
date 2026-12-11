@@ -18,7 +18,7 @@ import type {
 } from '../../../desktop/src/contracts';
 import { desktopHost } from '../host';
 import { useTerminalState } from './useTerminalState';
-import { Button } from '../components/ui';
+import { BANNER_ACTION, Button } from '../components/ui';
 import { t } from '../i18n';
 import { claimTerminalKeyboard } from '../model/terminal-keyboard';
 
@@ -354,15 +354,23 @@ export function DeviceNotices({
               </span>
             </p>
             <div className={BANNER_PARTS.actions}>
-              <Button onClick={() => answer('once')}>
+              <Button className={BANNER_ACTION} onClick={() => answer('once')}>
                 {t('connect once')}
               </Button>
               {asking.privateHost && (
-                <Button onClick={() => answer('always')}>
+                <Button
+                  className={BANNER_ACTION}
+                  onClick={() => answer('always')}
+                >
                   {t('trust for good')}
                 </Button>
               )}
-              <Button onClick={() => answer('reject')}>{t('reject')}</Button>
+              <Button
+                className={BANNER_ACTION}
+                onClick={() => answer('reject')}
+              >
+                {t('reject')}
+              </Button>
             </div>
           </div>
         </div>
@@ -378,7 +386,10 @@ export function DeviceNotices({
               </span>
             </p>
             <div className={BANNER_PARTS.actions}>
-              <Button onClick={() => devices.detach(row)}>
+              <Button
+                className={BANNER_ACTION}
+                onClick={() => devices.detach(row)}
+              >
                 {t('give back')}
               </Button>
             </div>

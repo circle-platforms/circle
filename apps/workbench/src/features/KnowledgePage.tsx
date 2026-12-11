@@ -69,6 +69,7 @@ import {
 } from 'lucide-react';
 import { useRuntime } from '../app/context';
 import {
+  BANNER_ACTION,
   Button,
   IconButton,
   Modal,
@@ -868,7 +869,11 @@ export function KnowledgePage({ section }: { section: KnowledgeSection }) {
             <Notice
               tone="fail"
               role="alert"
-              actions={<Button onClick={reload}>{t('retry')}</Button>}
+              actions={
+                <Button className={BANNER_ACTION} onClick={reload}>
+                  {t('retry')}
+                </Button>
+              }
             >
               {error}
             </Notice>

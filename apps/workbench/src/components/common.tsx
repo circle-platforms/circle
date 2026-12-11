@@ -23,6 +23,8 @@ import { SETTING_PARTS } from 'circle-design/components/section';
 import { t } from '../i18n';
 export {
   Button,
+  BANNER_ACTION,
+  BANNER_MAIN_ACTION,
   IconButton,
   ICON_BUTTON,
   EMPTY_STATE,

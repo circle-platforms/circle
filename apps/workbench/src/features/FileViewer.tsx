@@ -14,6 +14,7 @@ import type { IRange } from 'monaco-editor';
 import { useRuntime } from '../app/context';
 import { currentSession } from '../model/state';
 import {
+  BANNER_ACTION,
   Button,
   IconButton,
   Notice,
@@ -859,6 +860,7 @@ export function FileViewer({
               <>
                 {missing && (
                   <Button
+                    className={BANNER_ACTION}
                     disabled={readOnly || saving}
                     onClick={() => perform(() => save(false, true))}
                   >
@@ -867,6 +869,7 @@ export function FileViewer({
                 )}
                 {moved && (
                   <Button
+                    className={BANNER_ACTION}
                     onClick={() => {
                       setSelection(undefined);
                       void navigate(moved.path);
@@ -879,6 +882,7 @@ export function FileViewer({
                 )}
                 {conflict && (
                   <Button
+                    className={BANNER_ACTION}
                     onClick={() => {
                       setMode('diff');
                       setReadingOwner(null);

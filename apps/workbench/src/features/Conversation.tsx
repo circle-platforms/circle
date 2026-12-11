@@ -68,6 +68,7 @@ import { workspaceLabel } from '../model/workspace-label';
 import { fullTime, shownTime } from '../model/time';
 import type { Attachment, DialogId, Message, PanelId } from '../model/types';
 import {
+  BANNER_ACTION,
   Button,
   IconButton,
   FileChip,
@@ -1165,6 +1166,7 @@ export function Conversation({
             </p>
             <div className={BANNER_PARTS.actions}>
               <Button
+                className={BANNER_ACTION}
                 onClick={() =>
                   perform(async () => {
                     await runtime.request('archive-session', {

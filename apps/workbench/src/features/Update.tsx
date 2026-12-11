@@ -12,7 +12,14 @@ import { ArrowDownToLine, RotateCw } from 'lucide-react';
 import type { UpdateAction, UpdateState } from '../../../desktop/src/contracts';
 import { desktopHost } from '../host';
 import { useRuntime } from '../app/context';
-import { Button, ConfirmMain, CopyableText, Modal } from '../components/common';
+import {
+  BANNER_ACTION,
+  BANNER_MAIN_ACTION,
+  Button,
+  ConfirmMain,
+  CopyableText,
+  Modal,
+} from '../components/common';
 import { t } from '../i18n';
 import { updateActions } from './update-actions';
 
@@ -151,7 +158,7 @@ export function VersionRequirementBanner() {
           {requirement.status === 'pending' && requirement.mode !== 'auto' && (
             <>
               <Button
-                className="primary"
+                className={BANNER_MAIN_ACTION}
                 onClick={() =>
                   void runtime.request('confirm-version-upgrade', {})
                 }
@@ -159,6 +166,7 @@ export function VersionRequirementBanner() {
                 {t('update now')}
               </Button>
               <Button
+                className={BANNER_ACTION}
                 onClick={() =>
                   void runtime.request('dismiss-version-requirement', {})
                 }
@@ -168,12 +176,18 @@ export function VersionRequirementBanner() {
             </>
           )}
           {state?.phase === 'available' && state.page && (
-            <Button onClick={() => window.open(state.page!, '_blank')}>
+            <Button
+              className={BANNER_ACTION}
+              onClick={() => window.open(state.page!, '_blank')}
+            >
               {t('open release page')}
             </Button>
           )}
           {state?.phase === 'ready' && (
-            <Button className="primary" onClick={() => act('install')}>
+            <Button
+              className={BANNER_MAIN_ACTION}
+              onClick={() => act('install')}
+            >
               {t('restart to update')}
             </Button>
           )}
