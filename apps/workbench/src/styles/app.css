@@ -2179,16 +2179,6 @@ button.sidebar-brand {
 .ch-menu.home-menu.project-menu {
   min-width: min(260px, var(--home-menu-width));
 }
-.popover {
-  z-index: 95;
-  min-width: 240px;
-  padding: 12px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--surface);
-  box-shadow: 0 10px 30px color-mix(in srgb, var(--fg) 14%, transparent);
-  font-size: var(--ui-small);
-}
 @media (max-width: 1200px) {
   .workbench {
     grid-template-columns: 220px minmax(0, 1fr);

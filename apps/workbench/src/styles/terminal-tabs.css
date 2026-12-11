@@ -113,21 +113,6 @@
   font-size: var(--ui-tiny);
   white-space: nowrap;
 }
-.term-connect-pop {
-  width: 340px;
-  max-width: calc(100vw - 24px);
-  padding: 14px;
-}
-.term-connect {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-.term-connect h3 {
-  margin: 0;
-  font-size: var(--ui-size);
-  font-weight: 600;
-}
 .term-connect-field > .segmented {
   align-self: flex-start;
 }
@@ -135,22 +120,4 @@
   display: grid;
   grid-template-columns: 1fr 90px;
   gap: 8px;
-}
-
-.term-connect-note,
-.term-connect-problem {
-  margin: 0;
-  font-size: var(--ui-small);
-}
-.term-connect-note {
-  color: var(--muted);
-}
-.term-connect-problem {
-  color: var(--negative-text);
-}
-.term-connect-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-  padding-top: 4px;
 }

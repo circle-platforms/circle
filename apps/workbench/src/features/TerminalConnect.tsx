@@ -1,3 +1,4 @@
+import { POPOVER_PARTS } from 'circle-design/components/popover';
 import { FIELD_PARTS } from 'circle-design/components/text-field';
 import { segClass } from 'circle-design/components/segmented';
 import { useState, type FormEvent } from 'react';
@@ -51,95 +52,99 @@ export function TerminalConnect({
   };
   return (
     <form className="term-connect" onSubmit={submit}>
-      <h3>{t('connect new device')}</h3>
-      <div className={`${FIELD_PARTS.field} term-connect-field`}>
-        <span className={FIELD_PARTS.label} id="term-connect-protocol">
-          {t('protocol')}
-        </span>
-        <div
-          className={`${segClass()} segmented`}
-          role="group"
-          aria-labelledby="term-connect-protocol"
-        >
-          {(['ssh', 'telnet'] as const).map((value) => (
-            <button
-              key={value}
-              type="button"
-              className={transport === value ? 'active' : ''}
-              aria-pressed={transport === value}
-              onClick={() => setTransport(value)}
-            >
-              {value === 'ssh' ? 'SSH' : 'Telnet'}
-            </button>
-          ))}
+      <div className={POPOVER_PARTS.head}>
+        <h3 className={POPOVER_PARTS.title}>{t('connect new device')}</h3>
+      </div>
+      <div className={POPOVER_PARTS.body}>
+        <div className={`${FIELD_PARTS.field} term-connect-field`}>
+          <span className={FIELD_PARTS.label} id="term-connect-protocol">
+            {t('protocol')}
+          </span>
+          <div
+            className={`${segClass()} segmented`}
+            role="group"
+            aria-labelledby="term-connect-protocol"
+          >
+            {(['ssh', 'telnet'] as const).map((value) => (
+              <button
+                key={value}
+                type="button"
+                className={transport === value ? 'active' : ''}
+                aria-pressed={transport === value}
+                onClick={() => setTransport(value)}
+              >
+                {value === 'ssh' ? 'SSH' : 'Telnet'}
+              </button>
+            ))}
+          </div>
         </div>
-      </div>
-      <div className="term-connect-row">
-        <label className={`${FIELD_PARTS.field} term-connect-field`}>
-          <span className={FIELD_PARTS.label}>{t('address')}</span>
-          <input
-            className={FIELD}
-            required
-            autoFocus
-            spellCheck={false}
-            autoCapitalize="off"
-            autoCorrect="off"
-            value={host}
-            onChange={(event) => setHost(event.target.value)}
-          />
-        </label>
-        <label className={`${FIELD_PARTS.field} term-connect-field`}>
-          <span className={FIELD_PARTS.label}>{t('port')}</span>
-          <input
-            className={FIELD}
-            inputMode="numeric"
-            spellCheck={false}
-            placeholder={transport === 'ssh' ? '22' : '23'}
-            value={port}
-            onChange={(event) =>
-              setPort(event.target.value.replace(/[^0-9]/g, ''))
-            }
-          />
-        </label>
-      </div>
-      {/* A Telnet console asks for its login on its own screen. */}
-      {transport === 'ssh' && (
-        <label className={`${FIELD_PARTS.field} term-connect-field`}>
-          <span className={FIELD_PARTS.label}>{t('user name')}</span>
-          <input
-            className={FIELD}
-            spellCheck={false}
-            autoCapitalize="off"
-            autoCorrect="off"
-            value={user}
-            onChange={(event) => setUser(event.target.value)}
-          />
-        </label>
-      )}
-      {transport === 'ssh' && (
-        <label className={`${FIELD_PARTS.field} term-connect-field`}>
-          <span className={FIELD_PARTS.label}>{t('password')}</span>
-          <input
-            className={FIELD}
-            type="password"
-            autoComplete="new-password"
-            spellCheck={false}
-            value={password}
-            onChange={(event) => setPassword(event.target.value)}
-          />
-        </label>
-      )}
-      <p className="term-connect-note">
-        {t(
-          'SSH signs in with the password typed here, used for this connection and never saved; a Telnet console asks for its own login',
+        <div className="term-connect-row">
+          <label className={`${FIELD_PARTS.field} term-connect-field`}>
+            <span className={FIELD_PARTS.label}>{t('address')}</span>
+            <input
+              className={FIELD}
+              required
+              autoFocus
+              spellCheck={false}
+              autoCapitalize="off"
+              autoCorrect="off"
+              value={host}
+              onChange={(event) => setHost(event.target.value)}
+            />
+          </label>
+          <label className={`${FIELD_PARTS.field} term-connect-field`}>
+            <span className={FIELD_PARTS.label}>{t('port')}</span>
+            <input
+              className={FIELD}
+              inputMode="numeric"
+              spellCheck={false}
+              placeholder={transport === 'ssh' ? '22' : '23'}
+              value={port}
+              onChange={(event) =>
+                setPort(event.target.value.replace(/[^0-9]/g, ''))
+              }
+            />
+          </label>
+        </div>
+        {/* A Telnet console asks for its login on its own screen. */}
+        {transport === 'ssh' && (
+          <label className={`${FIELD_PARTS.field} term-connect-field`}>
+            <span className={FIELD_PARTS.label}>{t('user name')}</span>
+            <input
+              className={FIELD}
+              spellCheck={false}
+              autoCapitalize="off"
+              autoCorrect="off"
+              value={user}
+              onChange={(event) => setUser(event.target.value)}
+            />
+          </label>
         )}
-      </p>
-      {problem && (
-        <p className="term-connect-problem" role="status">
-          {problem}
+        {transport === 'ssh' && (
+          <label className={`${FIELD_PARTS.field} term-connect-field`}>
+            <span className={FIELD_PARTS.label}>{t('password')}</span>
+            <input
+              className={FIELD}
+              type="password"
+              autoComplete="new-password"
+              spellCheck={false}
+              value={password}
+              onChange={(event) => setPassword(event.target.value)}
+            />
+          </label>
+        )}
+        <p className="ch-meta">
+          {t(
+            'SSH signs in with the password typed here, used for this connection and never saved; a Telnet console asks for its own login',
+          )}
         </p>
-      )}
-      <div className="term-connect-actions">
+        {problem && (
+          <p className={FIELD_PARTS.error} role="status">
+            {problem}
+          </p>
+        )}
+      </div>
+      <div className={POPOVER_PARTS.foot}>
         <Button type="button" onClick={onCancel}>
           {t('cancel')}
         </Button>

@@ -1,3 +1,4 @@
+import { popoverClass } from 'circle-design/components/popover';
 import { DIALOG_PARTS } from 'circle-design/components/dialog';
 import { FIELD_PARTS } from 'circle-design/components/text-field';
 import { menuClass, MENU_PARTS } from 'circle-design/components/dropdown-menu';
@@ -1407,7 +1408,7 @@ export function NativeTerminal({
               </Popover.Anchor>
               <Popover.Portal>
                 <Popover.Content
-                  className="popover term-connect-pop"
+                  className={popoverClass({ wide: true })}
                   align="start"
                   sideOffset={6}
                 >
