@@ -1074,7 +1074,8 @@ textarea.short {
 .ch-menu.browser-menu {
   min-width: 230px;
 }
-/* A page's dialog over its tab: the page as it stopped, dimmed, under the box. */
+/* A page's dialog over its tab: the design library's held page (ch-browser-held), the page
+   as it stopped, dimmed, under the box. Here only its room. */
 .browser-dialog-layer {
   position: absolute;
   inset: 0;
@@ -1082,7 +1083,6 @@ textarea.short {
   align-items: flex-start;
   justify-content: center;
   padding: 18% 16px 0;
-  background: var(--surface);
   overflow: hidden;
 }
 .browser-dialog-screen {
@@ -1092,7 +1092,6 @@ textarea.short {
   height: 100%;
   object-fit: cover;
   object-position: top left;
-  opacity: 0.45;
 }
 /* The card stands over the picture of the page. */
 .browser-dialog-box {
@@ -1111,22 +1110,13 @@ textarea.short {
   max-height: 240px;
   overflow: auto;
 }
+/* Where Circle points while it answers is the design library's pointer; here only its place. */
 .browser-dialog-pointer {
   position: absolute;
   left: -4px;
   top: -4px;
-  color: var(--fg);
-  fill: currentColor;
-  stroke: var(--bg);
-  stroke-width: 1.7;
-  stroke-linejoin: round;
-  filter: drop-shadow(0 1px 1px var(--bg));
-  transition: transform 420ms cubic-bezier(0.2, 0.7, 0.2, 1);
   pointer-events: none;
   z-index: 2;
-}
-.browser-dialog-pointer.pressed {
-  scale: 0.85;
 }
 .browser-approval-input {
   padding: 10px 0 4px;

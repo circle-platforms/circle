@@ -1,3 +1,4 @@
+import { BROWSER_PARTS } from 'circle-design/components/browser';
 import { DIALOG_PARTS, dialogClass } from 'circle-design/components/dialog';
 import { radioGroupClass } from 'circle-design/components/radio';
 import {
@@ -229,11 +230,17 @@ export function BrowserDialogPanel({
   }, [dialog.answering]);
   return (
     <div
-      className="browser-dialog-layer"
+      className={`${BROWSER_PARTS.held} browser-dialog-layer`}
       ref={area}
       data-testid="browser-page-dialog"
     >
-      {screen && <img className="browser-dialog-screen" src={screen} alt="" />}
+      {screen && (
+        <img
+          className={`${BROWSER_PARTS.heldScreen} browser-dialog-screen`}
+          src={screen}
+          alt=""
+        />
+      )}
       <div
         className={`${dialogClass({ size: 'sm' })} browser-dialog-box`}
         role="alertdialog"
@@ -266,8 +273,9 @@ export function BrowserDialogPanel({
       </div>
       {pointer && (
         <svg
-          className={`browser-dialog-pointer${pointer.pressed ? ' pressed' : ''}`}
-          style={{ transform: `translate(${pointer.x}px, ${pointer.y}px)` }}
+          className={`${BROWSER_PARTS.pointer} browser-dialog-pointer${pointer.pressed ? ' is-pressed pressed' : ''}`}
+          // Moved with translate, which the press's scale leaves alone, so the tip stays put.
+          style={{ translate: `${pointer.x}px ${pointer.y}px` }}
           viewBox="0 0 24 24"
           width="24"
           height="24"
@@ -465,7 +473,7 @@ export function CertificateChoicePanel({
   const form = useChoice(sessionId, choice);
   return (
     <div
-      className="browser-dialog-layer"
+      className={`${BROWSER_PARTS.held} browser-dialog-layer`}
       data-testid="browser-certificate-choice"
     >
       <div
