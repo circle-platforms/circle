@@ -1338,25 +1338,10 @@ textarea.short {
     max-width: 120px;
   }
 }
-.composer-toolbar .ch-btn {
-  font-size: var(--ui-tiny);
-  padding: 4px 6px;
-  border: 0;
-  background: var(--subtle);
-}
 @media (max-width: 760px) {
   .ch-page-head-top > .inline-actions {
     flex-wrap: wrap;
     width: 100%;
-  }
-  .composer-toolbar .ch-btn {
-    font-size: var(--ui-tiny);
-    max-width: 29px;
-    overflow: hidden;
-    padding: 6px;
-  }
-  .composer-toolbar .ch-btn svg {
-    margin-right: 12px;
   }
 }
 :root[data-desktop='darwin'] .workbench {
