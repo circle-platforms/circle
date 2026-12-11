@@ -1,3 +1,4 @@
+import { OVERVIEW_PARTS } from 'circle-design/components/overview-panel';
 import { segClass } from 'circle-design/components/segmented';
 import { FileDiff } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
@@ -195,7 +196,7 @@ export function ChangesMode({
                   onClick={() => setChosen(row.path)}
                 >
                   <span
-                    className="overview-letter"
+                    className={`${OVERVIEW_PARTS.letter} overview-letter`}
                     data-letter={row.letter}
                     title={LETTER_TITLE[row.letter]()}
                   >
@@ -214,7 +215,7 @@ export function ChangesMode({
             <div className="changes-file">
               <header>
                 <span
-                  className="overview-letter"
+                  className={`${OVERVIEW_PARTS.letter} overview-letter`}
                   data-letter={current.letter}
                   title={LETTER_TITLE[current.letter]()}
                 >

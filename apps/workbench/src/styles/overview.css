@@ -22,137 +22,12 @@
   display: none;
 }
 
-/* The overview: a column of cards beside the conversation. It only shows. It is pinned to
-   the conversation, so it has the conversation's background, not a tint of its own. */
-.overview {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  min-height: 0;
-  height: 100%;
-  padding: 12px;
-  overflow-y: auto;
-  background: var(--bg);
-  font-size: var(--ui-size);
-}
-.overview-card {
-  flex: none;
-  padding: 10px 14px 12px;
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  background: var(--bg);
-}
-.overview-card > h3 {
-  margin: 0;
-  font-size: var(--ui-size);
-  font-weight: 600;
-}
-.overview-card > h3 > button {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  width: 100%;
-  min-height: 26px;
-  padding: 0;
-  border: 0;
-  background: none;
-  color: inherit;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-.overview-card > h3 > button > svg {
-  color: var(--muted);
-}
-.overview-summary {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-left: auto;
-  min-width: 0;
-  overflow: hidden;
-  color: var(--muted);
-  font-size: var(--ui-small);
-  font-weight: 400;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
+/* The overview's own layout: its context meter's width in the summary line, a subagent's
+   row that keeps its name whole and a share of its task, the context's file links and a
+   finished plan step read muted. */
 .overview-meter {
-  /* Beside the percentage in the card's summary line. */
   width: 44px;
 }
-.overview-body {
-  display: flex;
-  flex-direction: column;
-  margin-top: 2px;
-}
-.overview-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
-  min-height: 30px;
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--fg);
-  font: inherit;
-  text-align: left;
-}
-button.overview-row {
-  cursor: pointer;
-}
-button.overview-row:hover .overview-name {
-  text-decoration: underline;
-  text-decoration-color: var(--muted);
-  text-underline-offset: 3px;
-}
-.overview-row > svg {
-  flex: none;
-  color: var(--secondary);
-}
-/* A row keeps its name whole while it can, and a share of what follows it; what it ends
-   with is capped and cut short inside the card, with all of it in the tooltip. */
-.overview-name {
-  flex: 0 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.overview-detail,
-.overview-path {
-  flex: 1;
-  min-width: 4em;
-  overflow: hidden;
-  color: var(--muted);
-  font-size: var(--ui-small);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.overview-path {
-  direction: rtl;
-  text-align: left;
-}
-.overview-end {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: 6px;
-  max-width: 40%;
-  margin-left: auto;
-  overflow: hidden;
-  color: var(--muted);
-  font-size: var(--ui-small);
-  white-space: nowrap;
-}
-.overview-end-text {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-/* A subagent's row keeps its name whole and a share of what Circle sent it to do: what
-   it is doing, however long, gives way first. */
 .overview-agent .overview-name {
   flex-shrink: 0;
   max-width: 50%;
@@ -163,8 +38,7 @@ button.overview-row:hover .overview-name {
   max-width: 55%;
 }
 /* Too narrow for the name, a share of the task and the state: the task gives way, then
-   the name, and the state stays whole. The overview is that narrow only when it lies over
-   a window that narrow; beside the conversation it keeps its 380 pixels. */
+   the name, and the state stays whole. */
 @media (max-width: 330px) {
   .overview-agent .overview-detail {
     display: none;
@@ -177,38 +51,11 @@ button.overview-row:hover .overview-name {
     flex-shrink: 0;
   }
 }
-.overview-letter {
-  font-family: var(--mono);
-  font-size: var(--ui-small);
-  font-weight: 600;
-}
-.overview-letter[data-letter='M'] {
-  color: var(--status-warn-text);
-}
-.overview-letter[data-letter='A'] {
-  color: var(--status-pass-text);
-}
-.overview-letter[data-letter='D'] {
-  color: var(--negative-text);
-}
-.overview-facts {
-  display: grid;
-  grid-template-columns: max-content minmax(0, 1fr);
-  gap: 6px 14px;
-  margin: 4px 0 0;
-  font-size: var(--ui-size);
-}
-.overview-facts dt {
-  color: var(--muted);
-  font-size: var(--ui-small);
-}
 .overview-facts dd {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
   gap: 4px;
-  margin: 0;
-  min-width: 0;
 }
 .overview-link {
   display: inline-flex;
@@ -217,31 +64,9 @@ button.overview-row:hover .overview-name {
   padding: 0;
   border: 0;
   background: none;
-  color: var(--fg);
+  color: var(--text-primary);
   font: inherit;
   cursor: pointer;
-}
-/* The session's memory: counts on the line, its documents when opened. */
-.overview-memory summary {
-  cursor: pointer;
-  color: var(--fg);
-}
-.overview-memory ul {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  margin: 6px 0 0;
-  padding: 0;
-  list-style: none;
-}
-.overview-memory li {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-}
-.overview-memory li small {
-  color: var(--muted);
-  font-size: var(--ui-small);
 }
 .overview-link:disabled {
   cursor: default;
@@ -250,98 +75,9 @@ button.overview-row:hover .overview-name {
   text-decoration: underline;
   text-underline-offset: 3px;
 }
-.overview-more {
-  align-self: flex-start;
-  margin-top: 4px;
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--muted);
-  font: inherit;
-  font-size: var(--ui-small);
-  cursor: pointer;
-}
-.overview-more:hover {
-  color: var(--fg);
-}
-.overview-counts {
-  display: inline-flex;
-  gap: 6px;
-  font-family: var(--mono);
-  font-size: var(--ui-small);
-}
-.overview-counts .add {
-  color: var(--status-pass-text);
-}
-.overview-counts .del {
-  color: var(--negative-text);
-}
 .overview-action {
   flex: none;
   margin-left: auto;
-  height: 28px;
-  padding: 0 11px;
-  border: 1px solid var(--control-border);
-  border-radius: 7px;
-  background: var(--surface);
-  color: var(--fg);
-  font: inherit;
-  font-size: var(--ui-small);
-  cursor: pointer;
-}
-.overview-action:hover:not(:disabled) {
-  background: var(--hover);
-}
-.overview-action:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
-.overview-pull {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  padding: 5px 0;
-}
-.overview-pull > svg {
-  flex: none;
-  margin-top: 3px;
-  color: var(--call);
-}
-.overview-pull-text {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-.overview-pull-title {
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--fg);
-  font: inherit;
-  overflow: hidden;
-  text-align: left;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  cursor: pointer;
-}
-.overview-pull-title:hover {
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
-.overview-pull-text small {
-  overflow: hidden;
-  color: var(--muted);
-  font-size: var(--ui-small);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.overview-pull-text [data-checks='failing'] {
-  color: var(--negative-text);
-}
-.overview-pull-text [data-checks='running'] {
-  color: var(--status-info-text);
 }
 
 /* In a narrow window the overview lies over the conversation, as a drawer does. */
@@ -350,15 +86,6 @@ button.overview-row:hover .overview-name {
   min-width: 0;
   border-left: 0;
 }
-/* A plan step's mark sits in a 12-pixel box, so a check, the dot of the step under way and
-   the ring of a step still to do line up; a step that is done reads muted. */
-.overview-plan-mark {
-  flex: none;
-  display: grid;
-  place-items: center;
-  width: 12px;
-  color: var(--muted);
-}
 .overview-plan .overview-name[data-step='completed'] {
-  color: var(--muted);
+  color: var(--text-tertiary);
 }
