@@ -4,7 +4,11 @@ import {
   modelClass,
   modelMenuClass,
 } from 'circle-design/components/model-picker';
-import { menuClass } from 'circle-design/components/dropdown-menu';
+import {
+  MENU_PARTS,
+  menuClass,
+  menuItemClass,
+} from 'circle-design/components/dropdown-menu';
 import { useRuntime } from '../app/context';
 import { connectionState } from '../model/connection-state';
 import { DropdownMenu } from 'radix-ui';
@@ -115,23 +119,30 @@ export function ModeMenu({
           sideOffset={7}
           onCloseAutoFocus={closeMenu(onCloseFocus)}
         >
-          {MODES.map((item) => {
-            const ItemIcon = MODE_TEXT[item].icon;
-            return (
-              <DropdownMenu.Item
-                key={item}
-                data-mode={item}
-                onSelect={() => onMode(item)}
-              >
-                <ItemIcon size={14} />
-                <span>
-                  <strong>{MODE_TEXT[item].label()}</strong>
-                  <small>{MODE_TEXT[item].detail()}</small>
-                </span>
-                {item === mode && <Check size={13} />}
-              </DropdownMenu.Item>
-            );
-          })}
+          <DropdownMenu.RadioGroup value={mode}>
+            {MODES.map((item) => {
+              const ItemIcon = MODE_TEXT[item].icon;
+              return (
+                <DropdownMenu.RadioItem
+                  key={item}
+                  value={item}
+                  className={menuItemClass({ tall: true })}
+                  data-mode={item}
+                  onSelect={() => onMode(item)}
+                >
+                  <ItemIcon size={14} className="ch-i" aria-hidden />
+                  <span className={MENU_PARTS.text}>
+                    <span className={MENU_PARTS.label}>
+                      {MODE_TEXT[item].label()}
+                    </span>
+                    <span className={MENU_PARTS.desc}>
+                      {MODE_TEXT[item].detail()}
+                    </span>
+                  </span>
+                </DropdownMenu.RadioItem>
+              );
+            })}
+          </DropdownMenu.RadioGroup>
         </DropdownMenu.Content>
       </DropdownMenu.Portal>
     </DropdownMenu.Root>

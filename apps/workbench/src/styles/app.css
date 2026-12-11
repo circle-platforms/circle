@@ -1837,27 +1837,6 @@ textarea.short {
 .mode-menu {
   min-width: 290px;
 }
-.mode-menu [role='menuitem'] {
-  display: grid;
-  grid-template-columns: 16px 1fr 14px;
-  align-items: start;
-  gap: 9px;
-  padding: 8px 10px;
-}
-.mode-menu [role='menuitem'] > svg:first-child {
-  margin-top: 2px;
-}
-.mode-menu strong {
-  display: block;
-  font-weight: 550;
-}
-.mode-menu small {
-  display: block;
-  color: var(--muted);
-  font-size: var(--ui-tiny);
-  line-height: 1.5;
-  margin-top: 2px;
-}
 .effort-menu {
   min-width: 260px;
 }
