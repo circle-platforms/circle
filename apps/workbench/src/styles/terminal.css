@@ -61,14 +61,8 @@
   background: var(--surface-1);
 }
 /* The terminal's own failures are the library's error line; the start service and
-   rename dialogs still say theirs with this one, which their paragraphs' rule colours. */
+   rename dialogs say theirs as the library's field error. */
 :where(.native-service-form) .native-terminal-error {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 10px;
-  padding: 7px 10px;
-  color: var(--negative-text);
   overflow-wrap: anywhere;
 }
 .native-terminal-error-details {
@@ -97,13 +91,6 @@
   margin: 0;
   min-width: 0;
 }
-.native-service-form p {
-  color: var(--muted);
-  font-size: var(--ui-small);
-}
-.native-service-form legend {
-  font-size: var(--ui-small);
-}
 .native-service-argument {
   display: flex;
   align-items: center;
@@ -111,7 +98,6 @@
 }
 .native-service-argument > input {
   flex: 1;
-  font-family: var(--mono);
 }
 /* The screen of a device console, which one emulator paints for every console. */
 .device-screen {

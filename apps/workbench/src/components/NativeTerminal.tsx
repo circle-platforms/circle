@@ -7,7 +7,7 @@ import {
   SEARCH_PARTS,
 } from 'circle-design/components/search-field';
 import { TERM_PARTS } from 'circle-design/components/terminal';
-import { FIELD_PARTS } from 'circle-design/components/text-field';
+import { FIELD_PARTS, controlClass } from 'circle-design/components/text-field';
 import { menuClass, MENU_PARTS } from 'circle-design/components/dropdown-menu';
 import { useTerminalScreenReader } from '../terminal-accessibility';
 import {
@@ -96,6 +96,8 @@ import { useRuntime } from '../app/context';
 import { currentSession } from '../model/state';
 import '@xterm/xterm/css/xterm.css';
 import '../styles/terminal.css';
+// An argument is typed exactly, spaces and quotes kept: the design library's code field.
+const ARGUMENT_FIELD = controlClass({ code: true });
 
 // A terminal action may already have handed input to xterm or its form before menu exit.
 function keepTerminalActionFocus(event: Event): void {
@@ -1764,8 +1766,10 @@ export function NativeTerminal({
               />
             </label>
             <fieldset>
-              <legend>{t('service arguments')}</legend>
-              <p>
+              <legend className={FIELD_PARTS.label}>
+                {t('service arguments')}
+              </legend>
+              <p className={FIELD_PARTS.hint}>
                 {t(
                   'each field is one argument; spaces and quotes are kept exactly',
                 )}
@@ -1773,7 +1777,7 @@ export function NativeTerminal({
               {serviceArgs.map((arg, index) => (
                 <div className="native-service-argument" key={index}>
                   <input
-                    className={FIELD}
+                    className={ARGUMENT_FIELD}
                     aria-label={t('service argument {n}', { n: index + 1 })}
                     spellCheck={false}
                     autoCapitalize="off"
@@ -1834,7 +1838,10 @@ export function NativeTerminal({
               />
             </label>
             {error && (
-              <p className="native-terminal-error" role="alert">
+              <p
+                className={`${FIELD_PARTS.error} native-terminal-error`}
+                role="alert"
+              >
                 {error}
               </p>
             )}
@@ -1883,7 +1890,10 @@ export function NativeTerminal({
               />
             </label>
             {error && (
-              <p className="native-terminal-error" role="alert">
+              <p
+                className={`${FIELD_PARTS.error} native-terminal-error`}
+                role="alert"
+              >
                 {error}
               </p>
             )}
