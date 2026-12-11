@@ -1,3 +1,4 @@
+import { WB_PARTS } from 'circle-design/components/workbench-shell';
 import { DIALOG_PARTS } from 'circle-design/components/dialog';
 import {
   listClass,
@@ -106,16 +107,16 @@ export function SessionCheckoutMenu({
       <DropdownMenu.Trigger asChild>
         <button
           type="button"
-          className="project-chip"
+          className={`${WB_PARTS.where} project-chip`}
           aria-label={t('branch {branch}', { branch })}
           title={`${project} · ${branch}
 ${path}`}
         >
-          <Folder size={12} />
+          <Folder size={13} className="ch-i" aria-hidden />
           <span>{project}</span>
-          <GitBranch size={11} />
+          <GitBranch size={13} className="ch-i" aria-hidden />
           <span>{branch}</span>
-          <ChevronDown size={11} />
+          <ChevronDown size={12} className="ch-i" aria-hidden />
         </button>
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>

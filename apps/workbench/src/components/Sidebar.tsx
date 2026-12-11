@@ -910,7 +910,6 @@ export function Sidebar({
           );
         })}
       </div>
-      <UpdateChip />
       {snapshot.extensions.some((item) => item.status) && (
         <div className="extension-status" aria-label={t('extension status')}>
           {snapshot.extensions.map((item) =>
@@ -926,28 +925,50 @@ export function Sidebar({
           )}
         </div>
       )}
-      <footer className="sidebar-footer">
-        {runtime.mode === 'live' ? (
-          <span className="sidebar-brand">
-            <span className="circle-logo" />
-            <strong>circle</strong>
+      <footer className={`${WB_PARTS.sideFoot} sidebar-footer`}>
+        <UpdateChip />
+        <div className={WB_PARTS.brand}>
+          {runtime.mode === 'live' ? (
+            <span className="sidebar-brand">
+              <span className="ch-logo" data-size="20" aria-hidden="true" />
+              <span className={WB_PARTS.word}>circle</span>
+            </span>
+          ) : (
+            // The browser layout server's preview looks the same; its name opens what
+            // the preview is.
+            <button
+              type="button"
+              className="sidebar-brand"
+              aria-label={t('frontend preview')}
+              title={t('frontend preview')}
+              onClick={() => {
+                onDialog?.('preview');
+                onNavigate?.();
+              }}
+            >
+              <span className="ch-logo" data-size="20" aria-hidden="true" />
+              <span className={WB_PARTS.word}>circle</span>
+            </button>
+          )}
+          {/* App-wide controls: search everything, settings, and folding the sidebar. */}
+          <span className="sidebar-footer-actions">
+            <IconButton label={t('search')} onClick={onSearch}>
+              <Search size={15} />
+            </IconButton>
+            <IconButton
+              label={t('settings')}
+              onClick={() => {
+                navigate('/page/settings');
+                onNavigate?.();
+              }}
+            >
+              <Settings2 size={15} />
+            </IconButton>
+            <IconButton label={t('hide sidebar')} onClick={onHide}>
+              <PanelLeftClose size={15} />
+            </IconButton>
           </span>
-        ) : (
-          // The browser layout server's preview looks the same; its name opens what
-          // the preview is.
-          <button
-            className="sidebar-brand"
-            aria-label={t('frontend preview')}
-            title={t('frontend preview')}
-            onClick={() => {
-              onDialog?.('preview');
-              onNavigate?.();
-            }}
-          >
-            <span className="circle-logo" />
-            <strong>circle</strong>
-          </button>
-        )}
+        </div>
         {/* Only a bound sync server has a line; without one, settings → sync connects it. */}
         {snapshot.knowledgeSync &&
           knowledgeServerBound(snapshot.knowledgeSync) && (
@@ -956,24 +977,6 @@ export function Sidebar({
               onClick={() => navigate('/page/sync')}
             />
           )}
-        {/* App-wide controls: search everything, settings, and folding the sidebar. */}
-        <span className="sidebar-footer-actions">
-          <IconButton label={t('search')} onClick={onSearch}>
-            <Search size={15} />
-          </IconButton>
-          <IconButton
-            label={t('settings')}
-            onClick={() => {
-              navigate('/page/settings');
-              onNavigate?.();
-            }}
-          >
-            <Settings2 size={15} />
-          </IconButton>
-          <IconButton label={t('hide sidebar')} onClick={onHide}>
-            <PanelLeftClose size={15} />
-          </IconButton>
-        </span>
       </footer>
     </aside>
   );

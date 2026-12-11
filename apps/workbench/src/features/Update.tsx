@@ -1,4 +1,4 @@
-import { btnClass } from 'circle-design/components/button';
+import { WB_PARTS } from 'circle-design/components/workbench-shell';
 import {
   PROGRESS_PARTS,
   progressClass,
@@ -415,7 +415,7 @@ export function UpdateChip() {
     <>
       <button
         type="button"
-        className={`${btnClass({ variant: 'secondary', size: 'sm', block: true })} update-chip`}
+        className={`${WB_PARTS.update} update-chip`}
         data-phase={state.phase}
         disabled={state.phase === 'downloading' || state.phase === 'installing'}
         onClick={() => {

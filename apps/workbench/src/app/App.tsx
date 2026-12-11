@@ -1,3 +1,4 @@
+import { WB_PARTS } from 'circle-design/components/workbench-shell';
 import {
   listClass,
   rowClass,
@@ -1806,9 +1807,15 @@ export function App() {
                   <DropdownMenu.Root>
                     <h1 className="session-title">
                       <DropdownMenu.Trigger asChild>
-                        <button title={sessionTitle(session.title)}>
-                          <span>{sessionTitle(session.title)}</span>
-                          <ChevronDown size={14} />
+                        <button
+                          type="button"
+                          className={WB_PARTS.title}
+                          title={sessionTitle(session.title)}
+                        >
+                          <span className={WB_PARTS.titleText}>
+                            {sessionTitle(session.title)}
+                          </span>
+                          <ChevronDown size={14} className="ch-i" aria-hidden />
                         </button>
                       </DropdownMenu.Trigger>
                     </h1>
@@ -1848,7 +1855,7 @@ export function App() {
                     />
                   ) : (
                     <span
-                      className="project-chip"
+                      className={`${WB_PARTS.where} project-chip`}
                       title={
                         taskWorkspaceIds(
                           snapshot.sessions,
@@ -1858,11 +1865,11 @@ export function App() {
                           : workspace.path
                       }
                     >
-                      <Folder size={12} />
+                      <Folder size={13} className="ch-i" aria-hidden />
                       {workspaceLabel(workspace, snapshot.agents)}
                       {workspace.branch && (
                         <>
-                          <GitBranch size={11} />
+                          <GitBranch size={13} className="ch-i" aria-hidden />
                           {workspace.branch}
                         </>
                       )}

@@ -882,7 +882,7 @@ export function Conversation({
         <div className="transcript-column" ref={column}>
           {messages.length === 0 ? (
             <div className="welcome">
-              <span className="circle-logo large" />
+              <span className="ch-logo" data-size="40" aria-hidden="true" />
               <h2>{t('what are we working on?')}</h2>
               <RemoteBotLink />
               <button

@@ -372,7 +372,7 @@ export function Home({
   return (
     <section className="home">
       <div className="welcome">
-        <span className="circle-logo large" />
+        <span className="ch-logo" data-size="40" aria-hidden="true" />
         <h2>
           {project && nameAt >= 0 ? (
             <>

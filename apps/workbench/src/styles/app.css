@@ -245,36 +245,6 @@ pre:not(.ch-code-body) {
   color: var(--muted);
   margin-left: auto;
 }
-.circle-logo {
-  display: inline-block;
-  width: 22px;
-  height: 22px;
-  border-radius: 50%;
-  background: var(--logo-gradient);
-  position: relative;
-  flex-shrink: 0;
-}
-.circle-logo:after {
-  content: '';
-  position: absolute;
-  inset: 4px;
-  background: var(--bg);
-  border-radius: 50%;
-}
-.circle-logo.small {
-  width: 19px;
-  height: 19px;
-}
-.circle-logo.small:after {
-  inset: 4px;
-}
-.circle-logo.large {
-  width: 45px;
-  height: 45px;
-}
-.circle-logo.large:after {
-  inset: 7px;
-}
 .new-session {
   flex: 1;
   justify-content: flex-start !important;
@@ -283,15 +253,6 @@ pre:not(.ch-code-body) {
 
 .sidebar-nav a:hover {
   background: var(--hover);
-}
-.sidebar-footer {
-  height: 44px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  border-top: 1px solid var(--border);
-  color: var(--muted);
-  font-size: var(--ui-tiny);
 }
 .extension-status {
   display: flex;
@@ -304,24 +265,11 @@ pre:not(.ch-code-body) {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.sidebar-footer span {
-  display: flex;
-  gap: 6px;
-  align-items: center;
-}
-.sidebar-footer i,
 .preview-status i {
   width: 5px;
   height: 5px;
   border-radius: 50%;
   background: var(--status-muted);
-}
-.sidebar-footer button {
-  border: 1px solid var(--control-border);
-  width: 19px;
-  height: 19px;
-  border-radius: 50%;
-  font-size: var(--ui-small);
 }
 .topbar {
   height: 51px;
@@ -458,11 +406,6 @@ pre:not(.ch-code-body) {
   max-height: 58%;
   display: flex;
   flex-direction: column;
-}
-button.project-chip:hover,
-button.project-chip[aria-expanded='true'] {
-  background: var(--active);
-  color: var(--fg);
 }
 button.project-chip > span {
   overflow: hidden;
@@ -2041,30 +1984,29 @@ textarea.short {
 .session-row > .session-link {
   padding-left: 22px;
 }
-
-.sidebar-footer {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-shrink: 0;
-  gap: 8px;
-  height: 52px;
-  padding: 0 2px;
-  border-top: 1px solid var(--border);
-}
 /* Search and settings: icons at the right end, named by their tips. */
-.sidebar-footer .sidebar-footer-actions {
-  flex-shrink: 0;
-  margin-left: auto;
+/* Circle's mark and name start the foot's brand row (a button in the browser preview);
+   search, settings and hiding the sidebar end it. */
+.sidebar-brand {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+button.sidebar-brand {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.sidebar-footer-actions {
+  display: inline-flex;
+  flex: none;
   gap: 2px;
-}
-.sidebar-footer .sidebar-footer-actions .ch-icon-btn {
-  border-radius: 7px;
-  color: var(--secondary);
-}
-.sidebar-footer .sidebar-footer-actions .ch-icon-btn:hover {
-  background: var(--hover);
-  color: var(--fg);
 }
 
 /* The top bar: the session's title and folder, the panels on the right. */
@@ -2079,40 +2021,27 @@ textarea.short {
   gap: 10px;
   min-width: 0;
 }
+/* The heading only names the title button for the outline: it lays the button out and adds
+   no line of its own. */
 .session-title {
+  display: flex;
   margin: 0;
   min-width: 0;
-  font-size: calc(var(--ui-size) + 1px);
-  font-weight: 600;
 }
 .session-title button {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  /* The button hangs 8px into the bar's padding, so it may be that much wider than its
-     heading; otherwise it is cut by what it overhangs. */
-  max-width: min(46vw, calc(100% + 8px));
-  padding: 4px 8px;
-  margin-left: -8px;
-  border-radius: 7px;
+  /* The title hangs its padding into the bar's, so its words line up with the bar's edge;
+     it may be that much wider than its heading, otherwise it is cut by what it overhangs. */
+  max-width: min(46vw, calc(100% + 6px));
+  margin-left: -6px;
 }
-.session-title button:hover,
-.session-title button[data-state='open'] {
-  background: var(--hover);
-}
-.session-title span,
 .page-title {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .page-title {
-  font-weight: 600;
-  font-size: calc(var(--ui-size) + 1px);
-}
-.session-title svg {
-  color: var(--muted);
-  flex-shrink: 0;
+  color: var(--text-primary);
+  font: var(--t-section-title);
 }
 @media (max-width: 360px) {
   .topbar {
@@ -2131,27 +2060,8 @@ textarea.short {
   }
 }
 .project-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  flex-shrink: 0;
   max-width: 280px;
-  padding: 3px 9px;
-  border-radius: 7px;
-  background: var(--hover);
-  color: var(--secondary);
-  font-size: var(--ui-tiny);
-  white-space: nowrap;
   overflow: hidden;
-  text-overflow: ellipsis;
-}
-.project-chip svg {
-  color: var(--muted);
-  flex-shrink: 0;
-}
-.project-chip svg + svg,
-.project-chip svg:nth-of-type(2) {
-  margin-left: 4px;
 }
 .topbar-actions {
   gap: 2px;
@@ -2304,15 +2214,6 @@ textarea.short {
     margin-left: 12px;
   }
 }
-.sidebar-footer .ch-icon-btn {
-  width: auto;
-  height: auto;
-  border: 0;
-}
-.sidebar-footer .ch-icon-btn {
-  width: 30px;
-  height: 30px;
-}
 .group-thinking {
   margin: 4px 0 8px;
 }
@@ -2416,11 +2317,6 @@ textarea.short {
 }
 .update-control .ch-progress {
   width: 160px;
-}
-.update-chip {
-  /* At the foot of the sidebar, its words at the start like the rows above it. */
-  justify-content: flex-start;
-  margin: 0 2px 6px;
 }
 .linux-update-steps {
   flex-basis: 100%;
@@ -2796,24 +2692,6 @@ textarea.short {
 /* Circle's name at the foot of the sidebar, left of search and settings. */
 .brand:empty {
   height: 12px;
-}
-.sidebar-brand {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  min-width: 0;
-  padding: 0 8px;
-  color: var(--fg);
-}
-button.sidebar-brand {
-  border: 0;
-  background: none;
-  font: inherit;
-  cursor: pointer;
-}
-.sidebar-brand strong {
-  font-size: calc(var(--ui-size) + 3px);
-  letter-spacing: -0.5px;
 }
 /* A row's actions are icons at the right end of its head. */
 .row-actions {

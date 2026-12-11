@@ -93,7 +93,9 @@ test('search, settings and hide are icons at the end of the sidebar footer', () 
     'utf8',
   );
   const footer = sidebar.slice(
-    sidebar.indexOf('<footer className="sidebar-footer">'),
+    sidebar.indexOf(
+      '<footer className={`${WB_PARTS.sideFoot} sidebar-footer`}>',
+    ),
   );
   const actions = footer.slice(footer.indexOf('sidebar-footer-actions'));
   assert.ok(

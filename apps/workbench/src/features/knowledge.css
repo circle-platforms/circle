@@ -148,16 +148,14 @@
   color: var(--secondary);
   font-size: 12px;
 }
-.knowledge-state > i,
-.knowledge-sync-line > i {
+.knowledge-state > i {
   width: 6px;
   height: 6px;
   flex: none;
   border-radius: 50%;
   background: var(--muted);
 }
-.knowledge-state:is(.verified, .enabled, .synced) > i,
-.knowledge-sync-line[data-condition='synced'] > i {
+.knowledge-state:is(.verified, .enabled, .synced) > i {
   background: var(--positive);
 }
 /* Pending verification is not a warning: the design system's muted hollow dot. */
@@ -165,16 +163,10 @@
   background: transparent;
   box-shadow: inset 0 0 0 1.5px var(--status-muted);
 }
-.knowledge-state:is(.conflicted, .login-required, .unavailable) > i,
-.knowledge-sync-line:is(
-    [data-condition='conflicted'],
-    [data-condition='login-required']
-  )
-  > i {
+.knowledge-state:is(.conflicted, .login-required, .unavailable) > i {
   background: var(--status-warn);
 }
-.knowledge-state:is(.offline, .invalid, .capacity) > i,
-.knowledge-sync-line[data-condition='offline'] > i {
+.knowledge-state:is(.offline, .invalid, .capacity) > i {
   background: var(--negative);
 }
 .knowledge-share-refusal {
@@ -190,25 +182,6 @@
 .knowledge-page-footer {
   padding: 10px 24px;
   border-top: 1px solid var(--border);
-}
-.knowledge-sync-line {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  color: var(--secondary);
-  font-size: 11px;
-  background: transparent;
-  border: 0;
-  text-align: left;
-  padding: 4px 0;
-  min-width: 0;
-  max-width: 100%;
-}
-.knowledge-sync-line > span {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .knowledge-inspector {
   background: var(--drawer);
@@ -539,38 +512,6 @@
 }
 .knowledge-state:is(.offline, .invalid, .capacity) {
   color: var(--status-fail-text);
-}
-.knowledge-sync-line[data-condition='synced'] {
-  color: var(--status-pass-text);
-}
-.knowledge-sync-line[data-condition='offline'] {
-  color: var(--status-fail-text);
-}
-.knowledge-sync-line:is(
-  [data-condition='conflicted'],
-  [data-condition='login-required']
-) {
-  color: var(--status-warn-text);
-}
-.knowledge-sync-line:is([data-condition='pending'], [data-condition='paused'])
-  > i {
-  background: var(--status-info);
-}
-.sidebar-footer:has(.knowledge-sync-line) {
-  height: auto;
-  min-height: 76px;
-  padding-top: 8px;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 4px;
-}
-.sidebar-footer > button.knowledge-sync-line {
-  grid-column: 1/-1;
-  width: 100%;
-  height: auto;
-  border: 0;
-  border-radius: 0;
-  font-size: 11px;
 }
 .knowledge-page-footer {
   display: none;

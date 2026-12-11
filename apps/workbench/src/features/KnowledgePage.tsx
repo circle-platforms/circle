@@ -1,3 +1,5 @@
+import { dotClass } from 'circle-design/components/badge';
+import { WB_PARTS } from 'circle-design/components/workbench-shell';
 import { DIALOG_PARTS } from 'circle-design/components/dialog';
 import {
   TABLE_PARTS,
@@ -166,6 +168,16 @@ function SourceQuotation({ source }: { source: KnowledgeSource }) {
     </>
   );
 }
+const SYNC_TONE = {
+  synced: 'pass',
+  pending: 'info',
+  paused: 'info',
+  conflicted: 'warn',
+  'login-required': 'warn',
+  offline: 'fail',
+} as const;
+// The sync line at the foot of the sidebar, and of the knowledge page in a narrow window
+// where the sidebar is hidden: the frame's sync line, its dot toned by the condition.
 export function KnowledgeSyncStatus({
   status,
   onClick,
@@ -173,13 +185,20 @@ export function KnowledgeSyncStatus({
   status?: KnowledgeSyncView;
   onClick: () => void;
 }) {
+  const condition = status?.condition ?? 'local';
   return (
     <button
-      className="knowledge-sync-line"
-      data-condition={status?.condition ?? 'local'}
+      type="button"
+      className={`${WB_PARTS.sync} knowledge-sync-line`}
+      data-condition={condition}
       onClick={onClick}
     >
-      <i aria-hidden="true" />
+      <span
+        className={dotClass({
+          tone: SYNC_TONE[condition as keyof typeof SYNC_TONE],
+        })}
+        aria-hidden="true"
+      />
       <span>{knowledgeSyncLine(status)}</span>
     </button>
   );
