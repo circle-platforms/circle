@@ -672,7 +672,7 @@ export function Sidebar({
   return (
     <aside
       ref={asideRef}
-      className="sidebar"
+      className={`${WB_PARTS.nav} sidebar`}
       onPointerMove={(event) => {
         // Moving onto 新会话 while a session card is open used to spend the
         // first click closing that card. Fold the card before the press.

@@ -223,8 +223,6 @@ pre:not(.ch-code-body) {
   flex-direction: column;
   flex: 1 1 auto;
   height: 100%;
-  background: var(--sidebar);
-  border-right: 1px solid var(--border);
   padding: 0 12px;
   min-height: 0;
   overflow: hidden;
@@ -253,9 +251,6 @@ pre:not(.ch-code-body) {
   background: var(--bg) !important;
 }
 
-.sidebar-nav a:hover {
-  background: var(--hover);
-}
 .extension-status {
   display: flex;
   flex-direction: column;
@@ -1275,8 +1270,8 @@ textarea.short {
   }
   .dialog-content .sidebar {
     height: 70vh;
-    border: 0;
     padding: 0;
+    box-shadow: none;
   }
   .dialog-content .inspector {
     height: 70vh;
