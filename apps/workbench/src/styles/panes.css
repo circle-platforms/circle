@@ -459,7 +459,8 @@
 }
 
 /* Files, changes, browser, subagents and terminal share one frame: the same surface,
-   and a first row of the same height with the same 1px rule under it. The overview
+   and a first row of the same height with the same 1px rule under it, the library's
+   drawer bar; a first row not drawn with it yet keeps its own rule. The overview
    belongs with the conversation and keeps its own. */
 .inspector .mode-toolbar,
 .inspector .browser-address,
@@ -468,6 +469,9 @@
   flex: none;
   height: 44px;
   min-height: 44px;
+}
+.inspector
+  :is(.mode-toolbar, .browser-address, .term-tabbar):not(.ch-drawer-bar) {
   border-bottom: 1px solid var(--border);
 }
 .inspector .browser-address,

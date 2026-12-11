@@ -1,4 +1,9 @@
-import { Activity, ChevronDown, ChevronRight, Square } from 'lucide-react';
+import {
+  JOBS_PARTS,
+  jobsListClass,
+} from 'circle-design/components/background-tasks';
+import { DRAWER_PARTS, drawerBarClass } from 'circle-design/components/drawer';
+import { Activity, ChevronRight, Square } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useRuntime } from '../app/context';
 import {
@@ -6,7 +11,6 @@ import {
   IconButton,
   OpenInTerminalButton,
   PaneEmpty,
-  RowActions,
   StateDot,
 } from '../components/common';
 import { useCommandTerminal } from '../components/CommandTerminalNavigation';
@@ -60,28 +64,30 @@ export function JobsMode({
     return (
       <article
         key={job.id}
-        className="jobs-card"
+        className={`${JOBS_PARTS.card} jobs-card`}
         data-state={job.state}
         data-open={expanded || undefined}
       >
-        <div className="jobs-card-head">
+        <div className={`${JOBS_PARTS.head} jobs-card-head`}>
           <button
             type="button"
-            className="jobs-card-toggle"
+            className={`${JOBS_PARTS.toggle} jobs-card-toggle`}
             aria-expanded={expanded}
             title={job.title}
             onClick={() => toggle(job.id)}
           >
-            {expanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+            <ChevronRight size={13} className={JOBS_PARTS.chev} />
             <StateDot
               className="overview-dot"
               state={jobDot(job)}
               aria-hidden
             />
-            <span className="jobs-title">{job.title}</span>
-            <span className="jobs-time">{job.elapsed}</span>
+            <span className={`${JOBS_PARTS.name} jobs-title`}>{job.title}</span>
+            <span className={`${JOBS_PARTS.time} jobs-time`}>
+              {job.elapsed}
+            </span>
           </button>
-          <RowActions>
+          <span className={`${JOBS_PARTS.actions} row-actions`}>
             {expanded && openTerminal && job.terminal && job.toolCallId && (
               <OpenInTerminalButton
                 open={(trigger) =>
@@ -103,13 +109,13 @@ export function JobsMode({
                 <Square size={11} />
               </IconButton>
             )}
-          </RowActions>
+          </span>
         </div>
         {expanded && (
-          <div className="jobs-detail">
+          <div className={`${JOBS_PARTS.detail} jobs-detail`}>
             {job.command && (
               <CopyableText
-                className="jobs-command"
+                className={`${JOBS_PARTS.command} jobs-command`}
                 text={`$ ${job.command}`}
                 copy={job.command}
                 label={t('copy command')}
@@ -120,12 +126,16 @@ export function JobsMode({
             )}
             {job.output ? (
               <CopyableText
-                className="jobs-output"
+                className={`${JOBS_PARTS.output} jobs-output`}
                 text={job.output}
                 label={t('copy tool output')}
               />
             ) : (
-              !going && <p className="jobs-empty">{t('no output')}</p>
+              !going && (
+                <p className={`${JOBS_PARTS.empty} jobs-empty`}>
+                  {t('no output')}
+                </p>
+              )
             )}
           </div>
         )}
@@ -137,9 +147,9 @@ export function JobsMode({
       className="jobs-mode"
       aria-label={t('{title} panel', { title: t('background jobs') })}
     >
-      <header className="mode-toolbar">
-        <span>{t('background jobs')}</span>
-        <span className="mode-toolbar-end">
+      <header className={`${drawerBarClass()} mode-toolbar`}>
+        <span className={DRAWER_PARTS.barTitle}>{t('background jobs')}</span>
+        <span className={`${DRAWER_PARTS.barEnd} mode-toolbar-end`}>
           <ModeButtons />
         </span>
       </header>
@@ -148,29 +158,28 @@ export function JobsMode({
           <p>{t('the commands Circle runs in the background')}</p>
         </PaneEmpty>
       ) : (
-        <div className="jobs-list" aria-label={t('background jobs')}>
+        <div
+          className={`${jobsListClass()} jobs-list`}
+          aria-label={t('background jobs')}
+        >
           {running.length > 0 && (
-            <section>
-              <h3>
+            <section className={JOBS_PARTS.group}>
+              <h3 className={JOBS_PARTS.groupHead}>
                 {t('running')} {running.length}
               </h3>
               {running.map(card)}
             </section>
           )}
           {ended.length > 0 && (
-            <section>
-              <h3>
+            <section className={JOBS_PARTS.group}>
+              <h3 className={JOBS_PARTS.groupHead}>
                 <button
                   type="button"
-                  className="jobs-group-toggle"
+                  className={`${JOBS_PARTS.groupToggle} jobs-group-toggle`}
                   aria-expanded={finishedOpen}
                   onClick={() => setFinishedOpen((value) => !value)}
                 >
-                  {finishedOpen ? (
-                    <ChevronDown size={13} />
-                  ) : (
-                    <ChevronRight size={13} />
-                  )}
+                  <ChevronRight size={13} className={JOBS_PARTS.chev} />
                   {t('finished')} {ended.length}
                 </button>
               </h3>
