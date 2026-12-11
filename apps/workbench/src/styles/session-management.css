@@ -1,5 +1,4 @@
-.project-actions,
-.session-row {
+.project-actions {
   display: flex;
   align-items: center;
 }
@@ -12,56 +11,17 @@
   text-align: left;
   color: inherit;
 }
-.session-row .session-link {
-  flex: 1;
-  min-width: 0;
-}
-.session-row > .ch-icon-btn {
-  width: 24px;
-  height: 24px;
-  opacity: 0;
-}
-/* The rename field keeps the menu's slot, so it lines up with the row highlight. */
+/* The rename field keeps the menu's slot, as wide as the small icon button that sits
+   there otherwise, so it lines up with the row highlight. */
 .session-menu-gap {
-  flex: 0 0 24px;
-  width: 24px;
-  height: 24px;
-}
-/* The row's highlight spans the whole row, the ⋯ slot included. */
-.session-row {
-  border-radius: 7px;
-}
-.session-row:hover {
-  background: var(--hover);
-}
-.session-row:has(> .session-link.active) {
-  background: var(--active);
-}
-.session-row > .session-link,
-.session-row > .session-link:hover,
-.session-row > .session-link.active {
-  background: transparent;
+  flex: 0 0 var(--control-height-xs);
+  width: var(--control-height-xs);
+  height: var(--control-height-xs);
 }
 /* The ⋯ has no focus ring that the row's edge would cut; it shows hover, keyboard focus
    and an open menu with a background one step darker than the row's. */
 .session-row > .ch-icon-btn:focus-visible {
   outline: none;
-}
-.session-row > .ch-icon-btn:hover,
-.session-row > .ch-icon-btn:focus-visible,
-.session-row > .ch-icon-btn[data-state='open'] {
-  background: var(--active);
-  color: var(--fg);
-}
-.session-row:has(> .session-link.active) > .ch-icon-btn:hover,
-.session-row:has(> .session-link.active) > .ch-icon-btn:focus-visible,
-.session-row:has(> .session-link.active) > .ch-icon-btn[data-state='open'] {
-  background: var(--border);
-}
-.session-row:hover > .ch-icon-btn,
-.session-row:focus-within > .ch-icon-btn,
-.session-row > .ch-icon-btn[data-state='open'] {
-  opacity: 1;
 }
 .project-header:focus-within .ch-icon-btn,
 .project-header .ch-icon-btn[data-state='open'] {
@@ -70,14 +30,6 @@
 .session-menu [data-disabled] {
   opacity: 0.5;
   cursor: default;
-}
-.session-menu-reason {
-  max-width: 240px;
-  padding: 4px 8px;
-  color: var(--secondary);
-  font-size: var(--ui-tiny);
-  white-space: normal;
-  overflow-wrap: anywhere;
 }
 /* The opening click's pointerup must not land on an item and rename the row. */
 .session-menu[data-state='open'] {
@@ -90,44 +42,4 @@
   to {
     pointer-events: auto;
   }
-}
-/* Tasks a conversation started fold under its row, as Claude keeps sub-agents
-   with their parent. The disclosure lines up with the row's title. */
-.session-tasks-toggle {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  /* As wide as the row's title, which leaves room for its ⋯ button. */
-  width: calc(100% - 24px);
-  min-width: 0;
-  margin: -2px 0 2px;
-  padding: 3px 9px 4px 18px;
-  border: 0;
-  border-radius: 6px;
-  background: none;
-  color: var(--muted);
-  font: inherit;
-  font-size: var(--ui-tiny);
-  text-align: left;
-  cursor: pointer;
-}
-.session-tasks-toggle:hover {
-  background: var(--hover);
-  color: var(--secondary);
-}
-.session-tasks-toggle svg {
-  flex-shrink: 0;
-  opacity: 0.75;
-}
-.session-tasks-toggle > span {
-  white-space: nowrap;
-}
-.session-tasks {
-  margin-left: 15px;
-  padding-left: 4px;
-  border-left: 1px solid var(--border);
-}
-.session-tasks .session-link {
-  padding-top: 7px;
-  padding-bottom: 7px;
 }

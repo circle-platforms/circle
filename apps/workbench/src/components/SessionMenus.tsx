@@ -1,3 +1,4 @@
+import { SESSION_PARTS } from 'circle-design/components/session-row';
 import { menuClass, MENU_PARTS } from 'circle-design/components/dropdown-menu';
 import {
   useEffect,
@@ -40,6 +41,7 @@ export function Menu({
   children,
   tabIndex,
   buttonRef,
+  buttonClassName,
   tipOpen,
   open,
   onOpenChange,
@@ -53,6 +55,8 @@ export function Menu({
   children: ReactNode;
   tabIndex?: number;
   buttonRef?: Ref<HTMLButtonElement>;
+  /** The design library's class for where the button stands, such as the sidebar row's more button. */
+  buttonClassName?: string;
   tipOpen?: boolean;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
@@ -66,6 +70,7 @@ export function Menu({
       <DropdownMenu.Trigger asChild>
         <IconButton
           label={label}
+          className={buttonClassName}
           tabIndex={tabIndex}
           ref={buttonRef}
           tipOpen={tipOpen}
@@ -145,6 +150,7 @@ export function SessionMenu({
   onDialog,
   onRename,
   buttonRef,
+  buttonClassName,
   tipOpen,
   open,
   onOpenChange,
@@ -157,6 +163,7 @@ export function SessionMenu({
   /** When set, rename edits the sidebar row instead of opening a dialog. */
   onRename?: () => void;
   buttonRef?: Ref<HTMLButtonElement>;
+  buttonClassName?: string;
   tipOpen?: boolean;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
@@ -195,6 +202,7 @@ export function SessionMenu({
       label={t('session actions for {title}', { title: session.title })}
       tabIndex={-1}
       buttonRef={buttonRef}
+      buttonClassName={buttonClassName}
       tipOpen={tipOpen}
       open={open}
       onOpenChange={onOpenChange}
@@ -245,7 +253,9 @@ export function SessionMenu({
         onSelect={archive}
       />
       {archiveReason && (
-        <DropdownMenu.Label className="session-menu-reason">
+        <DropdownMenu.Label
+          className={`${SESSION_PARTS.reason} session-menu-reason`}
+        >
           {archiveReason}
         </DropdownMenu.Label>
       )}
@@ -330,7 +340,9 @@ export function WorkspaceMenu({
         {t('archive all sessions')}
       </DropdownMenu.Item>
       {archiveReason && (
-        <DropdownMenu.Label className="session-menu-reason">
+        <DropdownMenu.Label
+          className={`${SESSION_PARTS.reason} session-menu-reason`}
+        >
           {archiveReason}
         </DropdownMenu.Label>
       )}

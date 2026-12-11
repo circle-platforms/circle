@@ -294,35 +294,8 @@ pre:not(.ch-code-body) {
   gap: 4px;
   font-size: inherit;
 }
-.session-link {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  color: var(--secondary);
-  font-size: var(--ui-small);
-  padding: 11px 9px;
-  border-radius: 6px;
-  margin: 2px 0;
-}
-.session-link span:first-of-type {
-  flex: 1;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.session-link:hover,
 .sidebar-nav a:hover {
   background: var(--hover);
-}
-.session-link.active {
-  background: var(--active);
-  color: var(--fg);
-}
-.running-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--status-info);
 }
 .sidebar-footer {
   height: 44px;
@@ -2039,31 +2012,6 @@ textarea.short {
   line-height: 1.5;
   margin-top: 2px;
 }
-.session-rename {
-  width: 100%;
-  min-width: 0;
-  padding: 0 2px;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  color: var(--fg);
-}
-.session-row > .session-rename {
-  width: auto;
-  min-width: 0;
-  flex: 1;
-  height: 30px;
-  margin: 2px 0;
-  padding: 0 10px 0 22px;
-  border-radius: 7px;
-  font-size: var(--ui-size);
-  line-height: 30px;
-  box-shadow: inset 0 0 0 1px var(--accent);
-}
-.session-row > .session-rename:focus,
-.session-row > .session-rename:focus-visible {
-  outline: none;
-}
 .session-menu [role='menuitem'] {
   display: flex;
   align-items: center;
@@ -2192,27 +2140,9 @@ textarea.short {
 .project-header .ch-icon-btn:focus-visible {
   opacity: 1;
 }
-.session-link {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  height: 30px;
-  padding: 0 10px 0 22px;
-  border-radius: 7px;
-  color: var(--secondary);
-  font-size: var(--ui-size);
-}
-.session-link span:first-of-type {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.session-link.active {
-  background: var(--active);
-  color: var(--fg);
-  font-weight: 450;
+/* A session under its project lines up with the project's name. */
+.session-row > .session-link {
+  padding-left: 22px;
 }
 .show-more {
   /* Under the session rows, in line with their text, and as quiet as their times. */

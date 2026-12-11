@@ -22,17 +22,13 @@ test('hiding the sidebar does not leave a zero-width track', () => {
 });
 
 test('the rename field keeps the menu slot beside the row highlight', () => {
-  const field =
-    css.match(/\.session-row > \.session-rename\s*\{[^}]*\}/)?.[0] ?? '';
-  assert.match(field, /width:\s*auto/);
-  assert.match(field, /min-width:\s*0/);
-  assert.doesNotMatch(field, /width:\s*100%/);
-  const button =
-    sessionCss.match(/\.session-row > \.ch-icon-btn\s*\{[^}]*\}/)?.[0] ?? '';
+  // The design library's rename field flexes beside the slot; the workbench gives it no
+  // width of its own.
+  assert.doesNotMatch(css, /\.session-rename\s*\{[^}]*width:\s*100%/);
+  // The slot is as wide as the menu button, the library's small icon button.
   const gap = sessionCss.match(/\.session-menu-gap\s*\{[^}]*\}/)?.[0] ?? '';
-  assert.match(button, /width:\s*24px/);
-  assert.match(gap, /flex:\s*0 0 24px/);
-  assert.match(gap, /width:\s*24px/);
+  assert.match(gap, /flex:\s*0 0 var\(--control-height-xs\)/);
+  assert.match(gap, /width:\s*var\(--control-height-xs\)/);
 });
 
 test('an empty variable or secret row does not highlight on hover', () => {

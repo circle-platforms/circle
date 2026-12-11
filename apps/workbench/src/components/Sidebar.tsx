@@ -1,3 +1,7 @@
+import {
+  SESSION_PARTS,
+  sessionClass,
+} from 'circle-design/components/session-row';
 import { tooltipClass } from 'circle-design/components/tooltip';
 import { linkClass } from 'circle-design/components/link';
 import { knowledgeServerBound } from '../model/knowledge';
@@ -147,7 +151,7 @@ function RenameField({
   return (
     <input
       ref={ref}
-      className="session-rename"
+      className={`${SESSION_PARTS.rename} session-rename`}
       aria-label={label}
       defaultValue={defaultValue}
       onMouseDown={(event) => event.stopPropagation()}
@@ -617,7 +621,7 @@ export function Sidebar({
           {sessionRow(session, rowKey)}
           <button
             type="button"
-            className="session-tasks-toggle"
+            className={`${SESSION_PARTS.tasksToggle} session-tasks-toggle`}
             aria-expanded={open}
             onClick={() =>
               setTaskFold((fold) => ({
@@ -626,17 +630,27 @@ export function Sidebar({
               }))
             }
           >
-            {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+            <ChevronRight
+              size={12}
+              className={SESSION_PARTS.chev}
+              aria-hidden="true"
+            />
             <span>{tn(owned.length, '{n} task', '{n} tasks')}</span>
             {asking ? (
-              <AttentionDot />
+              <i
+                className={`${SESSION_PARTS.dot} attention-dot`}
+                data-state="attention"
+              />
             ) : working ? (
-              <i className="running-dot" />
+              <i
+                className={`${SESSION_PARTS.dot} running-dot`}
+                data-state="running"
+              />
             ) : null}
           </button>
           {open && (
             <div
-              className="session-tasks"
+              className={`${SESSION_PARTS.tasks} session-tasks`}
               role="group"
               aria-label={t('tasks of {name}', {
                 name: disambiguatedSessionTitle(session, snapshot.sessions),
@@ -1068,7 +1082,7 @@ function SessionRow({
     });
   const row = (
     <div
-      className={task ? 'session-row task-row' : 'session-row'}
+      className={`${sessionClass({ nav: true })} session-row${task ? ' task-row' : ''}${editing ? ' is-renaming' : ''}`}
       data-row-key={rowKey}
       onPointerEnter={aim}
       onPointerMove={aim}
@@ -1096,7 +1110,7 @@ function SessionRow({
               linkRef(node);
             }}
             tabIndex={tabIndex}
-            className={active ? 'session-link active' : 'session-link'}
+            className={`${SESSION_PARTS.link} session-link${active ? ' active' : ''}`}
             end
             to={`/session/${session.id}`}
             onPointerDown={(event) => {
@@ -1140,17 +1154,27 @@ function SessionRow({
               } else onKeyDown(event);
             }}
           >
-            <span>{label}</span>
+            <span className={SESSION_PARTS.title}>{label}</span>
             {attention ? (
-              <AttentionDot />
+              <i
+                className={`${SESSION_PARTS.dot} attention-dot`}
+                data-state="attention"
+              />
             ) : task ? (
-              <StateDot className="task-dot" state={task} />
+              <i
+                className={`${SESSION_PARTS.dot} task-dot`}
+                data-state={task}
+              />
             ) : running ? (
-              <i className="running-dot" />
+              <i
+                className={`${SESSION_PARTS.dot} running-dot`}
+                data-state="running"
+              />
             ) : null}
           </NavLink>
           <SessionMenu
             session={session}
+            buttonClassName={SESSION_PARTS.more}
             buttonRef={menuButton}
             open={menuOpen}
             onOpenChange={setMenuOpen}

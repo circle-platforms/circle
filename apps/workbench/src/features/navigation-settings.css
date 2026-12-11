@@ -2,25 +2,21 @@
 .sidebar .sidebar-primary {
   gap: 3px;
 }
-.sidebar .sidebar-item,
-.sidebar .session-link {
+.sidebar .sidebar-item {
   min-height: 34px;
   border-radius: var(--radius-row, 8px);
 }
-.sidebar .sidebar-item > span,
-.sidebar .session-link > span {
+.sidebar .sidebar-item > span {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.sidebar .sidebar-item.active,
-.sidebar .session-link.active {
+.sidebar .sidebar-item.active {
   background: var(--active);
   color: var(--fg);
 }
 .sidebar .sidebar-item:focus-visible,
-.sidebar .session-link:focus-visible,
 .settings-index button:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: -2px;
