@@ -51,34 +51,6 @@
   align-self: flex-start;
   margin-top: 8px;
 }
-.knowledge-state {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--secondary);
-  font-size: 12px;
-}
-.knowledge-state > i {
-  width: 6px;
-  height: 6px;
-  flex: none;
-  border-radius: 50%;
-  background: var(--muted);
-}
-.knowledge-state:is(.verified, .enabled, .synced) > i {
-  background: var(--positive);
-}
-/* Pending verification is not a warning: the design system's muted hollow dot. */
-.knowledge-state.unverified > i {
-  background: transparent;
-  box-shadow: inset 0 0 0 1.5px var(--status-muted);
-}
-.knowledge-state:is(.conflicted, .login-required, .unavailable) > i {
-  background: var(--status-warn);
-}
-.knowledge-state:is(.offline, .invalid, .capacity) > i {
-  background: var(--negative);
-}
 .knowledge-share-refusal {
   color: var(--text-primary);
 }
@@ -110,8 +82,6 @@
   flex: none;
   padding: 8px 16px;
   border-bottom: 1px solid var(--border);
-  font-size: 12px;
-  color: var(--secondary);
 }
 .knowledge-inspector-content {
   flex: 1;
@@ -119,90 +89,26 @@
   overflow: auto;
   padding: 22px 20px;
 }
-.knowledge-inspector h2 {
-  font-size: 18px;
-  line-height: 1.5;
-  margin: 12px 0 6px;
-  overflow-wrap: anywhere;
-}
-.knowledge-inspector h3 {
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--secondary);
-  margin: 24px 0 10px;
-}
-.knowledge-detail-tags {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-  font-size: 11px;
-  color: var(--secondary);
-}
-.knowledge-detail-path {
-  color: var(--secondary);
-  font-size: 12px;
-  overflow-wrap: anywhere;
-}
 .knowledge-detail-text {
-  margin-top: 18px;
+  margin-top: 6px;
   overflow: auto;
   overflow-wrap: anywhere;
   max-height: 45vh;
 }
-.knowledge-source {
-  background: var(--bg);
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  padding: 12px;
-  margin-bottom: 10px;
-}
-.knowledge-source header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  font-size: 12px;
-  overflow-wrap: anywhere;
-}
-.knowledge-source blockquote {
-  overflow-wrap: anywhere;
-  color: var(--secondary);
-  font-size: 13px;
-  line-height: 1.65;
-  margin: 12px 0 0;
-  white-space: pre-wrap;
-  display: -webkit-box;
-  -webkit-line-clamp: 3;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-.knowledge-source blockquote.is-expanded {
-  display: block;
+/* An unfolded quotation keeps to a height of its own and scrolls inside the source. */
+.knowledge-source .is-expanded {
   max-height: 360px;
   overflow: auto;
 }
-.knowledge-source > .ch-btn {
-  margin-top: 8px;
-}
 .knowledge-inspector-footer {
   flex: none;
+  margin: 0;
   padding: 12px 14px;
-  border-top: 1px solid var(--border);
 }
+/* The note on its own line above the actions. */
 .knowledge-local-note {
-  margin: 0 0 10px;
-  font-size: 11px;
-  color: var(--secondary);
-}
-.knowledge-local-note .link {
-  font: inherit;
-  color: var(--focus-ring);
-  border: 0;
-  background: none;
-  padding: 0;
-  cursor: pointer;
-  text-decoration: underline;
+  flex-basis: 100%;
+  margin: 0;
 }
 .knowledge-inspector-actions {
   flex: none;
@@ -211,31 +117,11 @@
   gap: 8px;
   flex-wrap: nowrap;
 }
-
-.knowledge-inspector-actions .ch-btn {
-  font-size: 11px;
-  padding-inline: 8px;
-  white-space: nowrap;
-}
 .knowledge-overview {
   padding: 24px 20px;
-  color: var(--secondary);
-}
-.knowledge-overview strong {
-  display: block;
-  font-size: 36px;
-  color: var(--fg);
-  font-variant-numeric: tabular-nums;
-  margin: 24px 0 8px;
 }
 .knowledge-back {
   display: none;
-  align-items: center;
-  gap: 6px;
-  border: 0;
-  background: transparent;
-  color: var(--fg);
-  padding: 4px 0;
 }
 .knowledge-crumb span {
   overflow: hidden;
@@ -354,16 +240,6 @@
     animation: none !important;
     transition: none !important;
   }
-}
-
-.knowledge-state:is(.verified, .enabled, .synced) {
-  color: var(--status-pass-text);
-}
-.knowledge-state:is(.conflicted, .login-required, .unverified) {
-  color: var(--status-warn-text);
-}
-.knowledge-state:is(.offline, .invalid, .capacity) {
-  color: var(--status-fail-text);
 }
 .knowledge-page-footer {
   display: none;

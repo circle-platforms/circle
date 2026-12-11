@@ -28,6 +28,12 @@ import {
   memoryClass,
 } from 'circle-design/components/memory-item';
 import { emptyClass } from 'circle-design/components/empty-state';
+import {
+  SOURCE_PARTS,
+  sourceClass,
+  sourcesClass,
+} from 'circle-design/components/source-block';
+import { linkClass } from 'circle-design/components/link';
 import { Tooltip, DropdownMenu } from 'radix-ui';
 import {
   useCallback,
@@ -39,6 +45,7 @@ import {
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   ArrowLeft,
+  ArrowUpRight,
   BookOpen,
   Folder,
   FileText,
@@ -188,15 +195,25 @@ function SourceQuotation({ source }: { source: KnowledgeSource }) {
   }, [source.quotation]);
   return (
     <>
-      <blockquote ref={ref} className={expanded ? 'is-expanded' : ''}>
+      <blockquote
+        ref={ref}
+        className={`${SOURCE_PARTS.quote} ${expanded ? 'is-expanded' : 'is-clamped'}`}
+      >
         「{source.quotation}」
       </blockquote>
       {(overflows || expanded) && (
-        <Button onClick={() => setExpanded(!expanded)} aria-expanded={expanded}>
+        <button
+          type="button"
+          className={SOURCE_PARTS.more}
+          onClick={() => setExpanded(!expanded)}
+          aria-expanded={expanded}
+        >
           {expanded ? t('collapse quotation') : t('expand quotation')}
-        </Button>
+        </button>
       )}
-      {expanded && source.truncated && <p>{t('remaining content omitted')}</p>}
+      {expanded && source.truncated && (
+        <p className={SOURCE_PARTS.foot}>{t('remaining content omitted')}</p>
+      )}
     </>
   );
 }
@@ -576,6 +593,21 @@ export function KnowledgePage({ section }: { section: KnowledgeSection }) {
     }
   };
   const pageStatus = snapshot.knowledgeSync ?? list?.sync;
+  // The memory page draws a memory's detail with the library's memory; the knowledge and workflows pages an entry's,
+  // the same shape.
+  const DETAIL =
+    section === 'memory'
+      ? {
+          detail: MEMORY_PARTS.detail,
+          tags: MEMORY_PARTS.tags,
+          heading: MEMORY_PARTS.heading,
+          where: MEMORY_PARTS.where,
+          section: MEMORY_PARTS.history,
+          label: MEMORY_PARTS.label,
+          foot: MEMORY_PARTS.foot,
+          none: MEMORY_PARTS.none,
+        }
+      : ENTRY_PARTS;
   return (
     <section
       className={
@@ -1089,17 +1121,18 @@ export function KnowledgePage({ section }: { section: KnowledgeSection }) {
       >
         <header className="knowledge-inspector-header">
           <button
-            className="knowledge-back"
+            type="button"
+            className={`${PAGE_HEAD_PARTS.back} knowledge-back`}
             ref={backRef}
             onClick={() => {
               pendingFocus.current = 'list';
               change({ view: undefined });
             }}
           >
-            <ArrowLeft size={15} />
+            <ArrowLeft size={14} className="ch-i" aria-hidden="true" />
             {t('back to list')}
           </button>
-          <span>{t('details')}</span>
+          <span className="ch-meta">{t('details')}</span>
           {selected && (
             <IconButton
               label={t('close details')}
@@ -1111,63 +1144,96 @@ export function KnowledgePage({ section }: { section: KnowledgeSection }) {
         </header>
         {detail ? (
           <>
-            <div className="knowledge-inspector-content">
-              <div className="knowledge-detail-tags">
+            <div className={`${DETAIL.detail} knowledge-inspector-content`}>
+              <div className={`${DETAIL.tags} knowledge-detail-tags`}>
                 <span>{rowKind(detail)}</span>
                 {!['folder', 'source'].includes(detail.kind) && (
-                  <span className={'knowledge-state ' + rowStateClass(detail)}>
-                    <i />
+                  <span
+                    className={`${
+                      section === 'memory'
+                        ? MEMORY_PARTS.state
+                        : entryStateClass(knowledgeStateTone(detail))
+                    } knowledge-state ${rowStateClass(detail)}`}
+                    data-state={
+                      section === 'memory' ? detail.status : undefined
+                    }
+                  >
+                    <span className={dotClass()} aria-hidden="true" />
                     {rowStatus(detail)}
                   </span>
                 )}
                 {detail.kind === 'memory' && <span>{loadText(detail)}</span>}
               </div>
-              <h2 title={detail.title}>{detail.title}</h2>
-              <p className="knowledge-detail-path">
+              <h2 className={DETAIL.heading} title={detail.title}>
+                {detail.title}
+              </h2>
+              <p className={`${DETAIL.where} knowledge-detail-path`}>
                 {knowledgeLocation(detail.path, scope, true)} ·{' '}
                 {knowledgeUpdated(detail.updatedAt)}
               </p>
               {detail.text && (
                 <div className="knowledge-detail-text">
                   <Markdown text={detail.text} />
-                  {detail.truncated && <p>{t('remaining content omitted')}</p>}
+                  {detail.truncated && (
+                    <p className="ch-meta">{t('remaining content omitted')}</p>
+                  )}
                 </div>
               )}
               {detail.sourcesList.length > 0 && (
-                <section>
-                  <h3>
+                <section className={DETAIL.section}>
+                  <h3 className={DETAIL.label}>
                     {t('sources · {n}', { n: detail.sourcesList.length })}
                   </h3>
-                  {detail.sourcesList.map((s) => (
-                    <div className="knowledge-source" key={s.id}>
-                      <header>
-                        <span>
-                          {s.name || t('linked source')}
-                          {s.location
-                            ? ' · ' + sourceLocationText(s.location)
-                            : ''}
-                        </span>
-                        <Button
-                          disabled={!s.available}
-                          onClick={() =>
-                            void run(() =>
-                              call({ op: 'source', id: s.id }),
-                            ).then((value) => {
-                              if (value) setSource(value as any);
-                            })
-                          }
-                        >
-                          {s.available ? t('open original') : t('cannot open')}
-                        </Button>
-                      </header>
-                      <SourceQuotation source={s} />
-                    </div>
-                  ))}
+                  <ul className={sourcesClass()}>
+                    {detail.sourcesList.map((s) => (
+                      <li key={s.id}>
+                        <figure className={`${sourceClass()} knowledge-source`}>
+                          <figcaption className={SOURCE_PARTS.head}>
+                            <span className={SOURCE_PARTS.loc}>
+                              <span className={SOURCE_PARTS.file}>
+                                {s.name || t('linked source')}
+                              </span>
+                              {s.location && (
+                                <span className={SOURCE_PARTS.at}>
+                                  {sourceLocationText(s.location)}
+                                </span>
+                              )}
+                            </span>
+                            {s.available ? (
+                              <button
+                                type="button"
+                                className={SOURCE_PARTS.open}
+                                onClick={() =>
+                                  void run(() =>
+                                    call({ op: 'source', id: s.id }),
+                                  ).then((value) => {
+                                    if (value) setSource(value as any);
+                                  })
+                                }
+                              >
+                                {t('open original')}
+                                <ArrowUpRight
+                                  size={12}
+                                  className="ch-i"
+                                  aria-hidden="true"
+                                />
+                              </button>
+                            ) : (
+                              <span className={SOURCE_PARTS.at}>
+                                {t('cannot open')}
+                              </span>
+                            )}
+                          </figcaption>
+                          <SourceQuotation source={s} />
+                        </figure>
+                      </li>
+                    ))}
+                  </ul>
                 </section>
               )}
               {detail.files && (
-                <section>
-                  <h3>{t('files')}</h3>
+                <section className={DETAIL.section}>
+                  <h3 className={DETAIL.label}>{t('files')}</h3>
                   <div className={`${tableWrapClass()} knowledge-table-wrap`}>
                     <div className={TABLE_PARTS.scroll}>
                       <table className={`${tableClass()} knowledge-table`}>
@@ -1189,8 +1255,8 @@ export function KnowledgePage({ section }: { section: KnowledgeSection }) {
                 </section>
               )}
               {detail.history.length > 0 && (
-                <section>
-                  <h3>{t('version history')}</h3>
+                <section className={DETAIL.section}>
+                  <h3 className={DETAIL.label}>{t('version history')}</h3>
                   {detail.history.slice(0, 3).map((r, n) => (
                     <p key={r.token}>
                       {r.current ? t('current content') : t('earlier content')}{' '}
@@ -1200,14 +1266,15 @@ export function KnowledgePage({ section }: { section: KnowledgeSection }) {
                 </section>
               )}
             </div>
-            <footer className="knowledge-inspector-footer">
+            <footer className={`${DETAIL.foot} knowledge-inspector-footer`}>
               {scope === 'personal' &&
                 detail.share === 'local' &&
                 ['entry', 'memory'].includes(detail.kind) && (
-                  <p className="knowledge-local-note">
+                  <p className="ch-meta knowledge-local-note">
                     {t('local-only content cannot be shared to the team')} ·{' '}
                     <button
-                      className="link"
+                      type="button"
+                      className={linkClass()}
                       onClick={() => navigate('/page/sync')}
                     >
                       {t('sync settings')}
@@ -1362,11 +1429,9 @@ export function KnowledgePage({ section }: { section: KnowledgeSection }) {
             </footer>
           </>
         ) : (
-          <div className="knowledge-overview">
-            <h2>{sectionTitle(section)}</h2>
-            <strong>{list?.total ?? 0}</strong>
-            <p>{t('select an item to view its sources and actions')}</p>
-          </div>
+          <p className={`${DETAIL.none} knowledge-overview`}>
+            {t('select an item to view its sources and actions')}
+          </p>
         )}
       </aside>
       <Modal

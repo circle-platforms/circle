@@ -97,7 +97,7 @@ test('sync settings has its own section and plugin pages cannot replace the new 
       /reserved/,
     );
 });
-test('knowledge CSS follows the pane boundary, token surfaces and independent status text/dots', () => {
+test("knowledge CSS keeps the pane boundary and the detail column's ground, and no state colours of its own", () => {
   const css = readFileSync(
     new URL('../src/features/knowledge.css', import.meta.url),
     'utf8',
@@ -105,17 +105,8 @@ test('knowledge CSS follows the pane boundary, token surfaces and independent st
   assert.match(css, /380px/);
   assert.match(css, /max-width:\s*1179px/);
   assert.match(css, /var\(--drawer\)/);
-  assert.match(css, /var\(--status-pass-text\)/);
-  assert.match(css, /var\(--positive\)/);
-  // Pending verification is the design system's muted hollow dot, not a warning.
-  assert.match(
-    css,
-    /\.knowledge-state\.unverified > i \{\s*background: transparent;\s*box-shadow: inset 0 0 0 1\.5px var\(--status-muted\);/,
-  );
-  assert.doesNotMatch(
-    css,
-    /\.unverified\)? > i,?\s*[^{]*\{\s*background: var\(--status-warn\)/,
-  );
+  // An item's state is the library's entry, memory or status (see the tone test), never a rule here.
+  assert.doesNotMatch(css, /knowledge-state/);
   assert.doesNotMatch(css, /#[0-9a-f]{3,8}\b/i);
 });
 test('an item waiting for verification takes the hollow ring, never a warning; a conflict or unreadable files warn', () => {
