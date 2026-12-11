@@ -352,7 +352,8 @@ test('status words use text slots while dots retain their own slots', () => {
     new URL('../src/styles/app.css', import.meta.url),
     'utf8',
   );
-  // How a state's dot and words are coloured is the shared design library's (circle-design, badge styles).
-  assert.match(app, /:hover,[^{}]*\{\s*--muted: var\(--text-secondary\)/);
-  assert.match(app, /:active,[^{}]*\{\s*--control-border: var\(--focus-ring\)/);
+  // How a state's dot and words are coloured is the shared design library's (circle-design, badge styles);
+  // the workbench's style sheet no longer shifts the old colour slots on hover or press.
+  assert.doesNotMatch(app, /--muted:/);
+  assert.doesNotMatch(app, /--control-border:/);
 });

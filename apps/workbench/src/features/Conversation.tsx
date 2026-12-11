@@ -1211,6 +1211,7 @@ export function Conversation({
                   {t('queued message was consumed; your edit is preserved')}
                 </p>
                 <textarea
+                  className={FIELD}
                   aria-label={t('edit queued message')}
                   value={editingQueue.text}
                   onChange={(event) =>
