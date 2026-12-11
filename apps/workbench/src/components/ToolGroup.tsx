@@ -147,7 +147,7 @@ function ToolGroupRow({
         {waiting ? (
           <AttentionDot aria-label={t('waiting for you')} />
         ) : runningTool || turn ? (
-          <LoaderCircle size={13} className="spin" />
+          <LoaderCircle size={13} className="ch-spinning" />
         ) : null}
         <span className="tool-summary-text">
           {summary.segments.map((segment, index) => (

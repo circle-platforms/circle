@@ -3087,7 +3087,7 @@ button.project-chip > span:first-of-type {
   object-fit: contain;
 }
 .browser-tab-spinner {
-  animation: spin 1s linear infinite;
+  animation: ch-spin 1s linear infinite;
 }
 .browser-tab-text {
   min-width: 0;
@@ -3324,7 +3324,7 @@ button.project-chip > span:first-of-type {
   background: var(--logo-gradient);
   -webkit-mask: radial-gradient(circle, transparent 3.5px, var(--fg) 4px);
   mask: radial-gradient(circle, transparent 3.5px, var(--fg) 4px);
-  animation: spin 1.2s linear infinite;
+  animation: ch-spin 1.2s linear infinite;
 }
 @media (prefers-reduced-motion: reduce) {
   .turn-ring {
@@ -4144,14 +4144,6 @@ button.project-chip > span:first-of-type {
 .tool-group .inline-request {
   margin-top: 10px;
 }
-.spin {
-  animation: spin 1s linear infinite;
-}
-@keyframes spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
 
 /* The input box and the footbar under it. The transcript scrolls; this stays. */
 .composer-area {
@@ -4343,11 +4335,6 @@ button.project-chip > span:first-of-type {
   }
   .message.user {
     margin-left: 12px;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .spin {
-    animation: none;
   }
 }
 .sidebar-footer .ch-icon-btn {
