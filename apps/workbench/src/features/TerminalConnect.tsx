@@ -1,6 +1,6 @@
 import { segClass } from 'circle-design/components/segmented';
 import { useState, type FormEvent } from 'react';
-import { Button } from '../components/common';
+import { Button, FIELD } from '../components/common';
 import { t } from '../i18n';
 import type { TerminalTargetRow } from '../../../desktop/src/contracts';
 
@@ -77,6 +77,7 @@ export function TerminalConnect({
         <label className="term-connect-field">
           <span className="term-connect-label">{t('address')}</span>
           <input
+            className={FIELD}
             required
             autoFocus
             spellCheck={false}
@@ -89,6 +90,7 @@ export function TerminalConnect({
         <label className="term-connect-field">
           <span className="term-connect-label">{t('port')}</span>
           <input
+            className={FIELD}
             inputMode="numeric"
             spellCheck={false}
             placeholder={transport === 'ssh' ? '22' : '23'}
@@ -104,6 +106,7 @@ export function TerminalConnect({
         <label className="term-connect-field">
           <span className="term-connect-label">{t('user name')}</span>
           <input
+            className={FIELD}
             spellCheck={false}
             autoCapitalize="off"
             autoCorrect="off"
@@ -116,6 +119,7 @@ export function TerminalConnect({
         <label className="term-connect-field">
           <span className="term-connect-label">{t('password')}</span>
           <input
+            className={FIELD}
             type="password"
             autoComplete="new-password"
             spellCheck={false}

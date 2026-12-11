@@ -14,7 +14,14 @@ import { UpdateControl } from './Update';
 import { VERSION } from '../../../../src/version';
 import { useRuntime } from '../app/context';
 import { taskWorkspaceIds } from '../model/session-management';
-import { Page, Button, Choice, Facts, Switch } from '../components/common';
+import {
+  Page,
+  Button,
+  Choice,
+  Facts,
+  Switch,
+  FIELD_BLOCK,
+} from '../components/common';
 import { TEXT_SIZES, textSizes } from '../theme';
 import { LANGUAGES, languageChoice, setLanguage, t } from '../i18n';
 import type { DialogId, TextSize } from '../model/types';
@@ -470,7 +477,7 @@ export function LaunchSection() {
     <Page title={t('launch options')}>
       <textarea
         aria-label={t('launch arguments')}
-        className="input short"
+        className={`${FIELD_BLOCK} short`}
         value={launch}
         onChange={(event) => setLaunch(event.target.value)}
       />

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { workspaceCall } from '../model/workspace-client';
-import { Button } from '../components/common';
+import { Button, FIELD } from '../components/common';
 import { t } from '../i18n';
 import './task-panel.css';
 
@@ -72,7 +72,7 @@ export function TaskLimitsSettings({ sessionId }: { sessionId: string }) {
         </label>
         <input
           id={id}
-          className="input task-limits-input"
+          className={`${FIELD} task-limits-input`}
           type="number"
           min={1}
           max={32}

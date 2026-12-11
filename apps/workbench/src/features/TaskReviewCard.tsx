@@ -2,7 +2,7 @@ import { linkClass } from 'circle-design/components/link';
 import { ClipboardCheck } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import type { TaskRecord } from '../../../desktop/src/workspace/task-store';
-import { Button } from '../components/common';
+import { Button, FIELD } from '../components/common';
 import { TaskEvidence } from './TaskEvidence';
 import { t, tn } from '../i18n';
 import { taskEvidence } from '../model/task-evidence';
@@ -216,6 +216,7 @@ function ReviewForm({
               {criterion}
             </span>
             <textarea
+              className={FIELD}
               aria-label={t('review evidence for {criterion}', { criterion })}
               placeholder={t('what you checked and what you saw')}
               value={value.evidence}
@@ -248,6 +249,7 @@ function ReviewForm({
               {t('reason for sending it back')}
             </span>
             <textarea
+              className={FIELD}
               autoFocus
               aria-label={t('reason for sending it back')}
               value={reason}

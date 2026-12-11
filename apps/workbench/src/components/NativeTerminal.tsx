@@ -49,7 +49,7 @@ import {
   type TerminalRequest,
 } from '../model/command-terminal-client';
 import type { TerminalSelectionCapture } from '../model/terminal-context';
-import { Button, IconButton, Modal, PaneEmpty } from './common';
+import { Button, IconButton, Modal, PaneEmpty, FIELD } from './common';
 import type {
   LocalTerminalRow,
   TerminalSessionRow,
@@ -1657,6 +1657,7 @@ export function NativeTerminal({
             <label>
               {t('service name')}
               <input
+                className={FIELD}
                 value={serviceName}
                 onChange={(event) => setServiceName(event.target.value)}
                 placeholder={t('optional')}
@@ -1666,6 +1667,7 @@ export function NativeTerminal({
             <label>
               {t('service executable')}
               <input
+                className={FIELD}
                 required
                 value={serviceFile}
                 onChange={(event) => setServiceFile(event.target.value)}
@@ -1678,6 +1680,7 @@ export function NativeTerminal({
             <label>
               {t('service folder')}
               <input
+                className={FIELD}
                 required
                 value={serviceCwd}
                 onChange={(event) => setServiceCwd(event.target.value)}
@@ -1697,6 +1700,7 @@ export function NativeTerminal({
               {serviceArgs.map((arg, index) => (
                 <div className="native-service-argument" key={index}>
                   <input
+                    className={FIELD}
                     aria-label={t('service argument {n}', { n: index + 1 })}
                     spellCheck={false}
                     autoCapitalize="off"
@@ -1734,6 +1738,7 @@ export function NativeTerminal({
             <label>
               {t('ready port')}
               <input
+                className={FIELD}
                 type="number"
                 min={1}
                 max={65535}
@@ -1745,6 +1750,7 @@ export function NativeTerminal({
             <label>
               {t('ready log text')}
               <input
+                className={FIELD}
                 value={servicePattern}
                 onChange={(event) => setServicePattern(event.target.value)}
                 maxLength={512}
@@ -1788,6 +1794,7 @@ export function NativeTerminal({
             <label>
               {t('terminal name')}
               <input
+                className={FIELD}
                 value={renameValue}
                 onChange={(event) => setRenameValue(event.target.value)}
                 placeholder={

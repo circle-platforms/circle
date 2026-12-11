@@ -4,7 +4,7 @@ import { useRuntime } from '../app/context';
 import { t, tn } from '../i18n';
 import { HUB_SERVER, mcpDisplayStatus } from '../model/remote-bot';
 import type { CertificateChallenge, McpServer } from '../model/types';
-import { Badge, Button, Switch } from './common';
+import { Badge, Button, Switch, FIELD } from './common';
 import {
   CertificateTrustPrompt,
   hubErrorText,
@@ -262,6 +262,7 @@ export function HubConnectionCard({
             <label htmlFor="hub-address">{t('hub IP address')}</label>
             <div className="hub-address-row">
               <input
+                className={FIELD}
                 id="hub-address"
                 value={address}
                 onChange={(event) => setAddress(event.target.value)}
@@ -283,6 +284,7 @@ export function HubConnectionCard({
               <div className="hub-field">
                 <label htmlFor="hub-username">{t('user name')}</label>
                 <input
+                  className={FIELD}
                   id="hub-username"
                   value={username}
                   onChange={(event) => setUsername(event.target.value)}
@@ -295,6 +297,7 @@ export function HubConnectionCard({
               <div className="hub-field">
                 <label htmlFor="hub-password">{t('password')}</label>
                 <input
+                  className={FIELD}
                   id="hub-password"
                   type="password"
                   value={password}

@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useRuntime } from '../app/context';
 import { useStableCallback } from '../app/stable-callback';
 import { MessageView } from '../components/MessageView';
-import { Button, FileChip, EMPTY_STATE } from '../components/common';
+import { Button, FileChip, EMPTY_STATE, FIELD } from '../components/common';
 import {
   CertificateTrustPrompt,
   HubReloginForm,
@@ -590,12 +590,14 @@ function Chat({
             }}
           >
             <input
+              className={FIELD}
               type="text"
               placeholder={t('search by keyword or mind map')}
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
             />
             <input
+              className={FIELD}
               type="text"
               placeholder={t('mind map name')}
               value={searchMindmap}

@@ -76,6 +76,9 @@ import {
   PreviewNotice,
   EmptyState,
   usePressAction,
+  CHOICE,
+  FIELD,
+  FIELD_BLOCK,
 } from '../components/common';
 import { connectionChip } from '../components/HubConnectionCard';
 import { Markdown } from '../components/Markdown';
@@ -614,7 +617,7 @@ export function SkillsPage() {
           </label>
           <input
             id="skill-name"
-            className="input"
+            className={FIELD_BLOCK}
             value={draft.name}
             onChange={(event) =>
               setDraft({ ...draft, name: event.target.value })
@@ -625,7 +628,7 @@ export function SkillsPage() {
           </label>
           <input
             id="skill-description"
-            className="input"
+            className={FIELD_BLOCK}
             value={draft.description}
             onChange={(event) =>
               setDraft({ ...draft, description: event.target.value })
@@ -636,7 +639,7 @@ export function SkillsPage() {
           </label>
           <textarea
             id="skill-body"
-            className="input short"
+            className={`${FIELD_BLOCK} short`}
             value={draft.body}
             onChange={(event) =>
               setDraft({ ...draft, body: event.target.value })
@@ -1081,6 +1084,7 @@ export function McpPage() {
             <label>
               {t('name')}
               <input
+                className={FIELD}
                 required
                 value={editing.name}
                 onChange={(event) =>
@@ -1091,6 +1095,7 @@ export function McpPage() {
             <label>
               {t('transport')}
               <select
+                className={CHOICE}
                 value={editing.transport}
                 onChange={(event) =>
                   setEditing({
@@ -1111,6 +1116,7 @@ export function McpPage() {
                 <label>
                   {t('command')}
                   <input
+                    className={FIELD}
                     required
                     value={editing.command}
                     onChange={(event) =>
@@ -1121,6 +1127,7 @@ export function McpPage() {
                 <label>
                   {t('arguments')}
                   <input
+                    className={FIELD}
                     value={editing.args}
                     onChange={(event) =>
                       setEditing({ ...editing, args: event.target.value })
@@ -1132,6 +1139,7 @@ export function McpPage() {
               <label>
                 {t('url')}
                 <input
+                  className={FIELD}
                   required
                   type="url"
                   value={editing.url}

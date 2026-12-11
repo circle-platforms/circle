@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useRuntime } from '../app/context';
-import { Button, Modal } from '../components/common';
+import { Button, Modal, FIELD } from '../components/common';
 import { t } from '../i18n';
 
 const NAME = /^[A-Z][A-Z0-9_]{0,63}$/;
@@ -169,6 +169,7 @@ export function VariablesSettings() {
             <label>
               {t('variable name')}
               <input
+                className={FIELD}
                 required
                 autoFocus
                 spellCheck={false}
@@ -190,6 +191,7 @@ export function VariablesSettings() {
             <label>
               {t('variable value')}
               <input
+                className={FIELD}
                 type={editing.secret ? 'password' : 'text'}
                 autoComplete="off"
                 spellCheck={false}

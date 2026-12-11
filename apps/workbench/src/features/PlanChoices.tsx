@@ -1,4 +1,5 @@
 import { t } from '../i18n';
+import { FIELD_BLOCK } from '../components/common';
 
 /** plan_exit's choices in the interface's words: what the core sends, and what it does. */
 const CHOICES: Record<string, [label: () => string, note: () => string]> = {
@@ -89,7 +90,7 @@ export function PlanChoices({
         <textarea
           autoFocus
           disabled={disabled}
-          className="input short"
+          className={`${FIELD_BLOCK} short`}
           aria-label={t('what should change?')}
           placeholder={t('what should change?')}
           value={words}

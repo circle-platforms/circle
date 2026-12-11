@@ -57,20 +57,8 @@
   accent-color: var(--accent);
 }
 .task-field textarea {
-  font-family: inherit;
-  font-size: var(--ui-small);
-  color: var(--fg);
-  background: var(--bg);
-  border: 1px solid var(--control-border);
-  border-radius: var(--radius);
-  padding: 7px 8px;
-  min-width: 0;
-  max-width: 100%;
-}
-.task-field textarea {
   width: 100%;
   min-height: 58px;
-  resize: vertical;
 }
 .task-recovery .tasks-actions {
   display: flex;
@@ -142,7 +130,6 @@
 .task-limits-settings .task-limits-input {
   flex: 0 0 76px;
   width: 76px;
-  padding: 6px 8px;
 }
 .settings-block > p.task-limits-problem {
   margin-top: 12px;

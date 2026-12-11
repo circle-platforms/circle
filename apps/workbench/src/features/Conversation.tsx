@@ -49,6 +49,7 @@ import {
   FileChip,
   Status,
   AttentionDot,
+  FIELD,
 } from '../components/common';
 import { Markdown } from '../components/Markdown';
 import { ToolGroup, TurnRow } from '../components/ToolGroup';
@@ -1163,6 +1164,7 @@ export function Conversation({
                         {editingQueue?.id === item.id ? (
                           <div className="queue-editor">
                             <textarea
+                              className={FIELD}
                               aria-label={t('edit queued message')}
                               value={editingQueue.text}
                               onChange={(event) =>

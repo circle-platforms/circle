@@ -5,7 +5,7 @@ import {
   matchPattern,
 } from '../../../../src/file_patterns';
 import { useRuntime } from '../app/context';
-import { Button, Fold } from '../components/common';
+import { Button, Fold, FIELD_BLOCK } from '../components/common';
 import { t, tn } from '../i18n';
 
 // Windows file names are not case sensitive, and src/approvals.ts matches a
@@ -71,7 +71,7 @@ export function ProtectedFilesSettings() {
       </p>
       <div className="pattern-add">
         <input
-          className="input"
+          className={FIELD_BLOCK}
           aria-label={t('new file pattern')}
           placeholder={t('for example *.key')}
           spellCheck={false}
@@ -121,7 +121,7 @@ export function ProtectedFilesSettings() {
       <label className="field-label">
         {t('check a file name')}
         <input
-          className="input"
+          className={FIELD_BLOCK}
           placeholder={t('for example deploy.key')}
           spellCheck={false}
           value={probe}

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useRuntime } from '../app/context';
-import { Button, CopyButton, Modal } from '../components/common';
+import { Button, CopyButton, Modal, CHOICE } from '../components/common';
 import { desktopHost } from '../host';
 import { t } from '../i18n';
 import { shownTime } from '../model/time';
@@ -125,6 +125,7 @@ export function KnowledgeSyncSettings() {
       <label className="knowledge-field">
         {t('MCP connection')}
         <select
+          className={CHOICE}
           aria-label={t('MCP connection')}
           value={server}
           onChange={(e) => setServer(e.target.value)}

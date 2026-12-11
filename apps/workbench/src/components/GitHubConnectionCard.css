@@ -160,22 +160,6 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.github-add-repository {
-  display: flex;
-  align-items: stretch;
-  gap: 8px;
-}
-.github-add-repository > .input {
-  flex: 1;
-  min-width: 0;
-  min-height: 32px;
-  padding: 6px 10px;
-  font-family: var(--mono);
-  font-size: var(--ui-small);
-}
-.github-add-repository > .input[aria-invalid='true'] {
-  border-color: var(--negative);
-}
 .github-field-error {
   margin: 0;
   font-size: var(--ui-tiny);

@@ -3,6 +3,8 @@ import { badgeClass, dotClass } from 'circle-design/components/badge';
 import { btnClass, type ButtonVariant } from 'circle-design/components/button';
 import { iconBtnClass } from 'circle-design/components/icon-button';
 import { emptyClass } from 'circle-design/components/empty-state';
+import { controlClass } from 'circle-design/components/text-field';
+import { selectClass } from 'circle-design/components/select';
 import {
   BANNER_PARTS,
   bannerClass,
@@ -84,6 +86,11 @@ export function Button({
     </button>
   );
 }
+// A form's text controls are the design library's bare control, its selects the library's select; FIELD_BLOCK takes
+// the whole width.
+export const FIELD = controlClass();
+export const FIELD_BLOCK = controlClass({ block: true });
+export const CHOICE = selectClass();
 // The shared design library's buttons at the compact sizes of the workbench's bars and rows.
 export const ICON_BUTTON = iconBtnClass({ size: 'sm' });
 // Empty states: a whole page's centred; a pane's centred and compact. The old names stay as hooks for placement.

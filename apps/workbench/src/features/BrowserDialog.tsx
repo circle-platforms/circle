@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { Globe, KeyRound } from 'lucide-react';
 import { desktopHost } from '../host';
 import { useRuntime } from '../app/context';
-import { Button } from '../components/common';
+import { Button, FIELD_BLOCK } from '../components/common';
 import { dialogSource } from '../model/browser';
 import type {
   BrowserCertificateChoice,
@@ -81,7 +81,7 @@ function Fields({
   if (dialog.type === 'prompt')
     return (
       <input
-        className="input"
+        className={FIELD_BLOCK}
         aria-label={t('dialog answer')}
         value={text}
         disabled={busy}
@@ -94,7 +94,7 @@ function Fields({
   return (
     <div className="browser-dialog-fields">
       <input
-        className="input"
+        className={FIELD_BLOCK}
         aria-label={t('user name')}
         placeholder={t('user name')}
         autoComplete="off"
@@ -105,7 +105,7 @@ function Fields({
         onKeyDown={enter}
       />
       <input
-        className="input"
+        className={FIELD_BLOCK}
         type="password"
         aria-label={t('password')}
         placeholder={t('password')}

@@ -447,26 +447,11 @@
 }
 .knowledge-field :is(input, textarea, select) {
   width: 100%;
-  color: var(--fg);
-  background: var(--input);
-  border: 1px solid var(--control-border);
-  border-radius: 8px;
-  padding: 8px 10px;
-  font: inherit;
-  min-width: 0;
 }
-.knowledge-field :is(input, select) {
-  min-height: 34px;
-}
+/* An entry's body is written as source: monospace, several lines from the start. */
 .knowledge-field textarea {
-  resize: vertical;
   min-height: 140px;
   font-family: var(--mono);
-  line-height: 1.65;
-}
-.knowledge-field :is(input, textarea, select):focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 2px;
 }
 .knowledge-dialog .modal-body {
   overflow: auto;

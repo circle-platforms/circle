@@ -4,7 +4,7 @@ import { useRuntime } from '../app/context';
 import { desktopHost } from '../host';
 import { locale, t } from '../i18n';
 import type { CertificateChallenge } from '../model/types';
-import { Button, CopyButton, DeviceCode } from './common';
+import { Button, CopyButton, DeviceCode, FIELD } from './common';
 
 export interface HubSignInInfo {
   url: string;
@@ -136,6 +136,7 @@ export function HubReloginForm({
         <div className="hub-field">
           <label htmlFor={userId}>{t('user name')}</label>
           <input
+            className={FIELD}
             id={userId}
             name="username"
             value={account}
@@ -149,6 +150,7 @@ export function HubReloginForm({
         <div className="hub-field">
           <label htmlFor={passwordId}>{t('password')}</label>
           <input
+            className={FIELD}
             id={passwordId}
             name="password"
             type="password"

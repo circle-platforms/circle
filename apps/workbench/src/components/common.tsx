@@ -37,6 +37,9 @@ export {
   EmptyState,
   PaneEmpty,
   Notice,
+  FIELD,
+  FIELD_BLOCK,
+  CHOICE,
   usePressAction,
 } from './ui';
 export function Page({

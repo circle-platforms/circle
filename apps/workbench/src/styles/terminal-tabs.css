@@ -217,15 +217,7 @@
   grid-template-columns: 1fr 90px;
   gap: 8px;
 }
-.term-connect input {
-  min-width: 0;
-  padding: 7px 10px;
-  border: 1px solid var(--control-border);
-  border-radius: 7px;
-  background: var(--bg);
-  color: var(--fg);
-  font-size: var(--ui-size);
-}
+
 .term-connect-note,
 .term-connect-problem {
   margin: 0;

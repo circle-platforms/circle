@@ -7,7 +7,7 @@ import {
   ShieldAlert,
 } from 'lucide-react';
 import { useRuntime } from '../app/context';
-import { Button, PathLink } from '../components/common';
+import { Button, PathLink, FIELD_BLOCK } from '../components/common';
 import { DataBlock } from '../components/ui';
 import { DiffBlock } from '../components/DiffBlock';
 import type { Interaction } from '../model/types';
@@ -268,7 +268,7 @@ export function InlineRequest({
         {failure}
         <textarea
           disabled={sent}
-          className="input short"
+          className={`${FIELD_BLOCK} short`}
           aria-label={t('your answer')}
           placeholder={
             item.choices?.length
@@ -454,7 +454,7 @@ export function InlineRequest({
         >
           <input
             autoFocus
-            className="input"
+            className={FIELD_BLOCK}
             aria-label={t('what should circle do instead?')}
             placeholder={t('what should circle do instead?')}
             value={comment}

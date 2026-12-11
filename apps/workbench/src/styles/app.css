@@ -75,9 +75,10 @@ body {
   --control-border: var(--focus-ring);
 }
 button:focus-visible,
+/* The design library's text controls draw their own focus ring. */
 a:focus-visible,
-input:focus-visible,
-textarea:focus-visible,
+input:not(.ch-control):focus-visible,
+textarea:not(.ch-control):focus-visible,
 select:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
@@ -2215,14 +2216,8 @@ button.project-chip > span:first-of-type {
 .field-label {
   margin: 15px 0 7px;
 }
-.input {
-  width: 100%;
-  padding: 10px;
-  border: 1px solid var(--control-border);
-  border-radius: 6px;
-  background: var(--bg);
-}
-.input.short {
+textarea.short {
+  /* A short answer: three lines before it is dragged taller. */
   min-height: 75px;
 }
 /* Menus are the design library's; here they only sit above the panels. */
@@ -3426,7 +3421,7 @@ button.project-chip > span:first-of-type {
   display: flex;
   gap: 8px;
 }
-.request-explain .input {
+.request-explain .ch-control {
   flex: 1;
 }
 .request-choices {
@@ -4839,7 +4834,7 @@ button.project-chip > span:first-of-type {
   gap: 10px;
   margin: 13px 0 4px;
 }
-.pattern-add .input {
+.pattern-add .ch-control {
   flex: 1;
 }
 .pattern-list {

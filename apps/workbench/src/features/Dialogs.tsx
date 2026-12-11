@@ -55,6 +55,9 @@ import {
   Switch,
   Status,
   Notice,
+  CHOICE,
+  FIELD,
+  FIELD_BLOCK,
 } from '../components/common';
 export const downloadFile = saveExport;
 // Dialog titles. Functions, so a title follows the language when it changes.
@@ -399,6 +402,7 @@ function ConnectionWizard({ onClose }: { onClose: () => void }) {
         <label>
           {t('provider')}
           <select
+            className={CHOICE}
             aria-label={t('provider')}
             value={providerId}
             disabled={busy}
@@ -438,6 +442,7 @@ function ConnectionWizard({ onClose }: { onClose: () => void }) {
                 'If the browser cannot reach this machine, paste the address it ends on',
               )}
               <input
+                className={FIELD}
                 aria-label={t('address the browser ended on')}
                 value={pasted}
                 onChange={(event) => setPasted(event.target.value)}
@@ -487,6 +492,7 @@ function ConnectionWizard({ onClose }: { onClose: () => void }) {
         <label>
           {t('provider')}
           <select
+            className={CHOICE}
             aria-label={t('provider')}
             value={providerId}
             disabled={busy}
@@ -532,6 +538,7 @@ function ConnectionWizard({ onClose }: { onClose: () => void }) {
         <label>
           {t('base url')}
           <input
+            className={FIELD}
             type="url"
             required
             autoFocus
@@ -544,6 +551,7 @@ function ConnectionWizard({ onClose }: { onClose: () => void }) {
         <label>
           {t('api key')}
           <input
+            className={FIELD}
             type="password"
             autoComplete="off"
             aria-label={t('api key')}
@@ -716,6 +724,7 @@ function ConnectionWizard({ onClose }: { onClose: () => void }) {
           <label>
             {t('model')}
             <input
+              className={FIELD}
               required
               autoFocus
               aria-label={t('connection model')}
@@ -859,6 +868,7 @@ export function DialogHost({
           <label>
             {t('session name')}
             <input
+              className={FIELD}
               autoFocus
               aria-label={t('session name')}
               value={title}
@@ -1057,6 +1067,7 @@ export function DialogHost({
               <label>
                 {t('label')}
                 <input
+                  className={FIELD}
                   aria-label={t('node label')}
                   value={label}
                   onChange={(event) => setLabel(event.target.value)}
@@ -1199,6 +1210,7 @@ export function DialogHost({
             <label>
               format
               <select
+                className={CHOICE}
                 aria-label="export format"
                 value={format}
                 onChange={(event) => setFormat(event.target.value)}
@@ -1332,6 +1344,7 @@ export function DialogHost({
           <label>
             {t('base url')}
             <input
+              className={FIELD}
               type="url"
               required
               autoFocus
@@ -1344,6 +1357,7 @@ export function DialogHost({
           <label>
             {t('protocol')}
             <select
+              className={CHOICE}
               value={protocol}
               onChange={(event) =>
                 setProtocol(event.target.value as typeof protocol)
@@ -1357,6 +1371,7 @@ export function DialogHost({
           <label>
             {t('api key')}
             <input
+              className={FIELD}
               type="password"
               autoComplete="off"
               aria-label={t('api key')}
@@ -1368,6 +1383,7 @@ export function DialogHost({
           <label>
             {t('model')}
             <input
+              className={FIELD}
               required
               aria-label={t('connection model')}
               placeholder={t('the model id your endpoint uses')}
@@ -1552,6 +1568,7 @@ export function DialogHost({
           <label>
             {t('secret')}
             <input
+              className={FIELD}
               autoFocus
               type="password"
               autoComplete="off"
@@ -1762,7 +1779,7 @@ export function InteractionDialog({
               </label>
               <textarea
                 id="question-comment"
-                className="input short"
+                className={`${FIELD_BLOCK} short`}
                 value={comment}
                 onChange={(event) => setComment(event.target.value)}
               />
@@ -1858,7 +1875,7 @@ export function InteractionDialog({
               <div className="inline-actions">
                 <input
                   id="reject-reason"
-                  className="input"
+                  className={FIELD_BLOCK}
                   value={comment}
                   onChange={(event) => setComment(event.target.value)}
                 />

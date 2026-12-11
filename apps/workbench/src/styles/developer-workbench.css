@@ -19,10 +19,6 @@
 .queue-editor textarea {
   min-height: 60px;
   width: 100%;
-  background: var(--bg);
-  color: var(--fg);
-  border: 1px solid var(--control-border);
-  padding: 8px;
 }
 .search-results button.selected {
   background: var(--hover);

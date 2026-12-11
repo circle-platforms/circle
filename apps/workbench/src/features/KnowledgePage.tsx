@@ -27,6 +27,8 @@ import {
   Modal,
   SearchInput,
   EmptyState,
+  CHOICE,
+  FIELD,
 } from '../components/common';
 import { Markdown } from '../components/Markdown';
 import { t, tn } from '../i18n';
@@ -1262,6 +1264,7 @@ export function KnowledgePage({ section }: { section: KnowledgeSection }) {
                     <label className="knowledge-field">
                       {t('title')}
                       <input
+                        className={FIELD}
                         disabled={busy}
                         value={draft.title}
                         onChange={(e) =>
@@ -1276,6 +1279,7 @@ export function KnowledgePage({ section }: { section: KnowledgeSection }) {
                     <label className="knowledge-field">
                       {t('content')}
                       <textarea
+                        className={FIELD}
                         aria-label={t('content')}
                         disabled={busy}
                         rows={8}
@@ -1290,6 +1294,7 @@ export function KnowledgePage({ section }: { section: KnowledgeSection }) {
                     <label className="knowledge-field">
                       {t('candidate')}
                       <select
+                        className={CHOICE}
                         aria-label={t('candidate')}
                         value={draft.candidate}
                         disabled={busy}
@@ -1324,6 +1329,7 @@ export function KnowledgePage({ section }: { section: KnowledgeSection }) {
                     <label className="knowledge-field">
                       {t('destination folder')}
                       <select
+                        className={CHOICE}
                         aria-label={t('destination folder')}
                         disabled={busy}
                         value={draft.destination}
@@ -1344,6 +1350,7 @@ export function KnowledgePage({ section }: { section: KnowledgeSection }) {
                     <label className="knowledge-field">
                       {t('team folder')}
                       <input
+                        className={FIELD}
                         disabled={busy}
                         value={draft.teamPath}
                         onChange={(e) =>

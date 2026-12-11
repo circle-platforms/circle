@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { WorkspaceService } from '../../../desktop/src/workspace-protocol';
 import { workspaceCall } from '../model/workspace-client';
-import { Button, CopyButton, RowActions } from '../components/common';
+import { Button, CopyButton, RowActions, FIELD } from '../components/common';
 import { operationLabel } from '../model/operation-label';
 import { dateLocale, t } from '../i18n';
 import './task-panel.css';
@@ -152,6 +152,7 @@ export function PendingOperations({
           <label className="task-field">
             {t('what you found')}
             <textarea
+              className={FIELD}
               value={notes[row.id] ?? ''}
               onChange={(event) =>
                 setNotes((current) => ({
