@@ -94,20 +94,24 @@ export function ProtectedFilesSettings() {
         </Button>
       </div>
       {problem && (
-        <p className="field-problem" role="status">
+        <p className={`${FIELD_PARTS.error} field-problem`} role="status">
           {problem}
         </p>
       )}
       {patterns.length ? (
-        <ul className="pattern-list">
+        <ul className={`${SECTION_PARTS.items} pattern-list`}>
           {patterns.map((pattern) => (
-            <li key={pattern}>
-              <code>{pattern}</code>
-              <Button
-                onClick={() => save(patterns.filter((row) => row !== pattern))}
-              >
-                {t('remove {pattern}', { pattern })}
-              </Button>
+            <li key={pattern} className={SECTION_PARTS.item}>
+              <div className={SECTION_PARTS.itemHead}>
+                <code className={SECTION_PARTS.itemTitle}>{pattern}</code>
+                <Button
+                  onClick={() =>
+                    save(patterns.filter((row) => row !== pattern))
+                  }
+                >
+                  {t('remove {pattern}', { pattern })}
+                </Button>
+              </div>
             </li>
           ))}
         </ul>

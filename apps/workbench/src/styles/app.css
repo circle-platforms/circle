@@ -1909,10 +1909,11 @@ button.sidebar-brand {
  * a server's certificate is checked against.                         *
  * ------------------------------------------------------------------ */
 
-/* A line that tells the person a change was refused, or what must happen next. */
-.field-problem,
-
-/* protected files */
+/* protected files: the patterns are the design library's section items, and a refused
+   pattern its field error; here only their places. */
+.field-problem {
+  margin: 13px 0 4px;
+}
 .pattern-add {
   display: flex;
   align-items: center;
@@ -1923,21 +1924,7 @@ button.sidebar-brand {
   flex: 1;
 }
 .pattern-list {
-  list-style: none;
   margin: 6px 0 0;
-  padding: 0;
-}
-.pattern-list li {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 18px;
-  padding: 8px 0;
-  border-bottom: 1px solid var(--border);
-}
-.pattern-list code {
-  font-size: var(--code-size);
-  overflow-wrap: anywhere;
 }
 .pattern-chips {
   margin-top: 10px;
