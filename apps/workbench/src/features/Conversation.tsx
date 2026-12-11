@@ -1221,7 +1221,7 @@ export function Conversation({
                     })
                   }
                 />
-                <div>
+                <div className="ch-actions">
                   <Button
                     onClick={() => {
                       setDraft(
@@ -1285,7 +1285,7 @@ export function Conversation({
                                 }
                               }}
                             />
-                            <div>
+                            <div className="ch-actions">
                               <Button
                                 disabled={!editingQueue.text.trim()}
                                 onClick={() => {
