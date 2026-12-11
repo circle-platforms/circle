@@ -1,8 +1,13 @@
+import {
+  automationText,
+  type AutomationNotice,
+} from '../../../../src/session_automation_text';
 import { storedGitHubStatusNotice } from '../../../../src/runtime_notice';
 import { classifyModelConnectionFailure } from '../../../../src/model_error';
 import type { HookNotice } from '../../../../src/hooks';
 import type { Message, WorkbenchSnapshot } from './types';
-import { t } from '../i18n';
+import { t, locale } from '../i18n';
+import { fullTime } from './time';
 
 /** Circle's own failure words. What a hook or a program wrote stays as it was written. */
 function hookReason(reason: string | undefined): string {
@@ -79,10 +84,39 @@ export function formatHookNotice(notice: HookNotice): string {
       return notice.name ?? notice.reason ?? t('hook');
   }
 }
+export function desktopAutomationText(notice: AutomationNotice): string {
+  if (notice.kind !== 'loops' || !notice.loops.length || locale() !== 'zh-CN')
+    return automationText(notice, t);
+  const units: Record<string, string> = {
+    s: '{n} seconds',
+    m: '{n} minutes',
+    h: '{n} hours',
+    d: '{n} days',
+  };
+  return notice.loops
+    .map((loop) => {
+      const interval = /^(\d+)([smhd])$/.exec(loop.interval ?? '');
+      const cadence = interval
+        ? t(units[interval[2]!]!, { n: interval[1]! })
+        : t('adaptive');
+      return t('{id} · {interval} · next run {time} · {prompt}', {
+        id: loop.id,
+        interval: cadence,
+        time: fullTime(new Date(loop.due).toISOString())!,
+        prompt: loop.prompt,
+      });
+    })
+    .join('\n');
+}
 /** Translate only a persisted host-authored enum; identical content stays content. */
 export function formatRuntimeNotice(
-  message: Pick<Message, 'role' | 'text' | 'runtimeNotice' | 'hookNotice'>,
+  message: Pick<
+    Message,
+    'role' | 'text' | 'runtimeNotice' | 'hookNotice' | 'automationNotice'
+  >,
 ): string {
+  if (message.role === 'notice' && message.automationNotice)
+    return desktopAutomationText(message.automationNotice);
   const notice =
     message.role === 'notice' &&
     storedGitHubStatusNotice(message.text, message.runtimeNotice);

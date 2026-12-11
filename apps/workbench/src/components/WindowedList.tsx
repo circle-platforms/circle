@@ -36,6 +36,7 @@ export function WindowedList<T>({
   estimate = 180,
   overscan = 800,
   revealIndex,
+  onWindowChange,
   initialAnchor,
 }: {
   items: readonly T[];
@@ -45,6 +46,7 @@ export function WindowedList<T>({
   estimate?: number;
   overscan?: number;
   revealIndex?: number;
+  onWindowChange?: () => void;
   initialAnchor?: { index: number; offset: number };
 }) {
   const root = useRef<HTMLDivElement>(null);
@@ -111,7 +113,7 @@ export function WindowedList<T>({
         scroller.removeEventListener(event, interrupt);
     };
   }, [scrollRef]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (
       revealIndex === undefined ||
       !scrollRef.current ||
@@ -153,6 +155,9 @@ export function WindowedList<T>({
       });
   }, [revision, scrollRef]);
   const range = windowedRange(offsets, viewport.top, viewport.height, overscan);
+  useLayoutEffect(() => {
+    onWindowChange?.();
+  }, [range.start, range.end, revision, onWindowChange]);
   return (
     <div ref={root} data-windowed-count={items.length}>
       <div aria-hidden="true" style={{ height: offsets[range.start] ?? 0 }} />

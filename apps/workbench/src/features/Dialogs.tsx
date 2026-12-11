@@ -89,6 +89,7 @@ function desktopShortcuts(): [string, string][] {
       'Enter',
       t('send; while Circle works, it reads it after its current step'),
     ],
+    ['Ctrl+Enter', t('send queued messages and the draft now')],
     ['Shift+Enter', t('new line')],
     ['Alt+Enter', t('queue a follow-up for after the turn')],
     ['Shift+Tab', t('next approval mode')],

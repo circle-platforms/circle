@@ -30,7 +30,7 @@ import {
   type ModelResponse,
   type ToolCall,
 } from '../src/types.js';
-import { cleanup, scratch, until } from './helpers.js';
+import { cleanup, gate as signalGate, scratch, until } from './helpers.js';
 
 type Reply =
   Partial<ModelResponse> | ((request: ModelRequest) => Promise<ModelResponse>);
@@ -420,7 +420,7 @@ test('enter on an empty box has the model read the steering now: the reply it wa
   assert.doesNotMatch(s.screen(), /half a rep|Interrupted/);
 });
 
-test('sending steering now stops the running command but keeps the results already in, and the model reads them with the message', async (t) => {
+test('empty Enter moves the running command to the background and keeps earlier results in the next request', async (t) => {
   const root = scratch(t);
   const pidFile = join(root, 'pid');
   const hold = join(root, 'hold.cjs');
@@ -447,40 +447,34 @@ test('sending steering now stops the running command but keeps the results alrea
     () => existsSync(pidFile) && readFileSync(pidFile, 'utf8') !== '',
   );
   const pid = Number(readFileSync(pidFile, 'utf8'));
-  s.type('skip the build');
+  s.type('continue the build in the background');
   s.key('enter');
   const started = Date.now();
   s.key('enter');
   await first;
   assert.ok(Date.now() - started < 10000, 'the command did not hold the turn');
-  await until(() => {
-    try {
-      process.kill(pid, 0);
-      return false;
-    } catch {
-      return true;
-    }
-  });
+  process.kill(pid, 0);
+  assert.equal(s.runtime.jobs.list()[0]?.status, 'running');
   const results = resultsAfter(s.runtime.harness.messages, 'calls');
   assert.deepEqual(
     results.map((message) => [message.tool_call_id, message.status]),
     [
       ['read', 'success'],
-      ['hold', 'error'],
+      ['hold', 'success'],
     ],
   );
   assert.match(results[0]!.content, /alpha/);
-  assert.equal(results[1]!.content, 'Interrupted by the user');
+  assert.match(results[1]!.content, /continues in background/);
   const request = model.requests[1]!.messages;
   assert.deepEqual(
     request.slice(-3).map((message) => [message.role, message.status]),
     [
       ['tool', 'success'],
-      ['tool', 'error'],
+      ['tool', 'success'],
       ['user', undefined],
     ],
   );
-  assert.equal(request.at(-1)!.content, 'skip the build');
+  assert.equal(request.at(-1)!.content, 'continue the build in the background');
 });
 
 test('↑ in an empty box takes back the last waiting message as it was shown, and option+↑ sent as esc ↑ takes back all without stopping the turn', async (t) => {
@@ -570,6 +564,298 @@ test('while a model request is tried again the busy line says which try and why,
   const done = s.screen();
   assert.doesNotMatch(done, /Retrying/);
   assert.match(done, /the whole answer/);
+});
+
+test('send through the second row promotes the original shell and fences off later steering from the next request', async (t) => {
+  const root = scratch(t);
+  const gate = join(root, 'wait.cjs'),
+    pidFile = join(root, 'pid');
+  writeFileSync(
+    gate,
+    `require('fs').writeFileSync(${JSON.stringify(pidFile)},String(process.pid));setInterval(()=>{},1000)`,
+  );
+  const inspect = signalGate();
+  const model = new ScriptedModel([
+    response('shell', '', [
+      {
+        id: 'hold',
+        name: 'execute',
+        args: { command: `"${process.execPath}" "${gate}"` },
+      },
+    ]),
+    async () => {
+      await inspect.promise;
+      return response('after-send', 'waiting for the backend');
+    },
+    answer('read the remaining messages'),
+  ]);
+  const s = await session(t, model, { workspace: root });
+  cleanup(t, () => inspect.resolve());
+  s.runtime.policy.setYolo(s.runtime.session.id, true);
+  const running = s.app.submit('run the build');
+  await until(
+    () => existsSync(pidFile) && Boolean(readFileSync(pidFile, 'utf8')),
+  );
+  const pid = Number(readFileSync(pidFile, 'utf8'));
+  const h = s.runtime.harness;
+  h.queue('A', 'followUp');
+  const b = h.queue('B');
+  const c = h.queue('same'),
+    d = h.queue('same');
+  const forced = s.runtime.sendQueuedThrough(b);
+  await until(() => model.requests.length === 2);
+  const next = model.requests[1]!.messages;
+  assert.deepEqual(
+    next.filter((m) => m.role === 'user' && !m.internal).map((m) => m.content),
+    ['run the build', 'A', 'B'],
+  );
+  assert.match(
+    next.find((m) => m.tool_call_id === 'hold')!.content,
+    /continues in background/,
+  );
+  assert.equal(
+    s.runtime.jobs.list().filter((j) => j.status === 'running').length,
+    1,
+  );
+  process.kill(pid, 0);
+  h.editInput(c, 'same', 'C edited');
+  h.removeInput(d);
+  h.queue('E');
+  inspect.resolve();
+  await Promise.all([forced, running]);
+  assert.deepEqual(
+    model.requests[2]!.messages.filter(
+      (m) => m.role === 'user' && !m.internal,
+    ).map((m) => m.content),
+    ['run the build', 'A', 'B', 'C edited', 'E'],
+  );
+  process.kill(pid, 0);
+});
+
+test('ten rows share one limit and the eleventh draft can be submitted after deleting a duplicate by ID', async (t) => {
+  const model = new ScriptedModel([blocked, answer('received')]);
+  const s = await session(t, model);
+  const work = s.app.submit('initial');
+  await until(() => model.requests.length === 1);
+  for (let i = 0; i < 10; i++) {
+    s.type(i === 8 || i === 9 ? 'duplicate' : String(i));
+    s.key(i % 2 ? 'ctrl+q' : 'enter');
+  }
+  const h = s.runtime.harness;
+  assert.equal(h.queuedRows.length, 10);
+  const parser = new InputParser();
+  cleanup(t, () => parser.close());
+  const sendNow = () => {
+    for (const event of parser.feed('\x1b[13;5u')) s.ui.handle(event);
+  };
+  s.type('eleven');
+  sendNow();
+  assert.equal(s.app.state.draft, 'eleven');
+  const [first, second] = h.queuedRows.slice(8);
+  h.removeInput(first!.id);
+  assert.equal(h.queuedRows.at(-1)?.id, second!.id);
+  sendNow();
+  await work;
+  const users = h.messages.filter((m) => m.role === 'user' && !m.internal);
+  assert.deepEqual(
+    users.slice(1).map((m) => m.content),
+    ['0', '1', '2', '3', '4', '5', '6', '7', 'duplicate', 'eleven'],
+  );
+  assert.equal(h.pendingMessageCount, 0);
+});
+
+for (const arrival of [
+  'before the waiting reply',
+  'inside Stop',
+  'after the turn',
+] as const) {
+  test(`steering ${arrival} reaches the model while its background process is still running`, async (t) => {
+    const writing = signalGate(),
+      finishReply = signalGate(),
+      stopping = signalGate(),
+      finishStop = signalGate();
+    const model = new ScriptedModel([
+      response('launch', '', [
+        {
+          id: 'bg',
+          name: 'execute',
+          args: {
+            command: `"${process.execPath}" -e "setInterval(()=>{},1000)"`,
+            background: true,
+          },
+        },
+      ]),
+      async () => {
+        writing.resolve();
+        await finishReply.promise;
+        return response('waiting', 'waiting for the backend');
+      },
+      answer('handled'),
+    ]);
+    const s = await session(t, model);
+    cleanup(t, () => {
+      finishReply.resolve();
+      finishStop.resolve();
+    });
+    s.runtime.policy.setYolo(s.runtime.session.id, true);
+    const hooks = s.runtime.harness.options.hooks!;
+    const has = hooks.has.bind(hooks),
+      run = hooks.run.bind(hooks);
+    t.mock.method(
+      hooks,
+      'has',
+      (event: Parameters<typeof has>[0]) => event === 'Stop' || has(event),
+    );
+    t.mock.method(hooks, 'run', async (request: Parameters<typeof run>[0]) => {
+      if (
+        request.event === 'Stop' &&
+        request.fields?.last_assistant_message === 'waiting for the backend'
+      ) {
+        stopping.resolve();
+        await finishStop.promise;
+      }
+      return run(request);
+    });
+    const work = s.app.submit('start a background job');
+    await writing.promise;
+    if (arrival === 'before the waiting reply')
+      await s.app.submit('answer now');
+    finishReply.resolve();
+    if (arrival === 'inside Stop') {
+      await stopping.promise;
+      await s.app.submit('answer now');
+    }
+    finishStop.resolve();
+    await work;
+    if (arrival === 'after the turn') await s.app.submit('answer now');
+    assert.equal(model.requests.length, 3);
+    assert.equal(
+      model.requests[2]!.messages.filter((m) => m.content === 'answer now')
+        .length,
+      1,
+    );
+    assert.equal(s.runtime.harness.pendingMessageCount, 0);
+    assert.equal(s.runtime.jobs.list()[0]!.status, 'running');
+  });
+}
+
+test('clicking the prompt line reveals the original, then its predecessor on both terminal themes', async (t) => {
+  const s = await session(
+    t,
+    new ScriptedModel([answer('a'), answer('b'), answer('c')]),
+  );
+  const parser = new InputParser();
+  cleanup(t, () => parser.close());
+  for (const p of ['A', 'B', 'C']) await s.app.submit(p);
+  for (const theme of ['dark', 'light']) {
+    await s.app.command('themes', theme);
+    s.app.state.scroll = 0;
+    s.screen();
+    for (const [current, previous] of [
+      ['C', 'B'],
+      ['B', 'A'],
+    ]) {
+      const link = s.app.state.promptLink!;
+      assert.equal(
+        s.runtime.harness.messages.find((m) => m.id === link.id)?.content,
+        current,
+      );
+      for (const event of parser.feed(`\x1b[<0;4;${link.row + 1}M`))
+        s.ui.handle(event);
+      const frame = s.screen().split('\n');
+      assert.equal(frame[s.app.state.viewport!.top]!.trim(), '› ' + current);
+      assert.equal(
+        s.runtime.harness.messages.find(
+          (m) => m.id === s.app.state.promptLink!.id,
+        )?.content,
+        previous,
+      );
+    }
+  }
+});
+
+test('the terminal queue picker edits a middle row and sends exactly through it', async (t) => {
+  const model = new ScriptedModel([
+    blocked,
+    async (req) => {
+      assert.deepEqual(
+        req.messages
+          .filter((m) => m.role === 'user' && !m.internal)
+          .map((m) => m.content),
+        ['start', 'row 1', 'row 2', 'row 3', 'row 4', 'edited five'],
+      );
+      return response('part', 'received five');
+    },
+    answer('received the rest'),
+  ]);
+  const s = await session(t, model);
+  const done = s.app.submit('start');
+  await until(() => model.requests.length === 1);
+  for (let i = 1; i <= 10; i++) {
+    s.type('row ' + i);
+    s.key('enter');
+  }
+  await s.app.submit('/queue');
+  for (let i = 0; i < 4; i++) s.key('down');
+  s.key('ctrl+r');
+  await until(() => !!s.app.state.picker?.asking);
+  s.key('ctrl+u');
+  s.type('edited five');
+  s.key('enter');
+  await until(() => s.runtime.harness.queuedRows[4]?.text === 'edited five');
+  s.key('down');
+  s.key('ctrl+k');
+  await until(() => s.runtime.harness.pendingMessageCount === 9);
+  await s.app.submit('/queue');
+  for (let i = 0; i < 4; i++) s.key('down');
+  s.key('enter');
+  await done;
+  assert.equal(model.requests.length, 3);
+  assert.equal(
+    model.requests.at(-1)!.messages.some((m) => m.content === 'row 6'),
+    false,
+  );
+  assert.equal(
+    model.requests.at(-1)!.messages.filter((m) => m.content === 'row 10')
+      .length,
+    1,
+  );
+});
+
+test('Ctrl+Enter immediately delivers an absolute-path message and still recognizes slash commands', async (t) => {
+  let signal!: AbortSignal;
+  const model = new ScriptedModel([
+    async (request) => {
+      signal = request.signal;
+      return blocked(request);
+    },
+    answer('received path'),
+  ]);
+  const s = await session(t, model);
+  const work = s.app.submit('first');
+  try {
+    await until(() => Boolean(signal));
+    s.type('/queue');
+    s.key('ctrl+enter');
+    await until(() => Boolean(s.app.state.picker));
+    assert.equal(signal.aborted, false);
+    s.key('escape');
+    s.type('/tmp/example.txt is the input');
+    s.key('ctrl+enter');
+    assert.equal(
+      signal.aborted,
+      true,
+      'a path in the draft interrupts the pending request',
+    );
+    await work;
+    assert.equal(
+      model.requests[1]!.messages.at(-1)!.content,
+      '/tmp/example.txt is the input',
+    );
+  } finally {
+    await s.runtime.cancel();
+    await work.catch(() => {});
+  }
 });
 
 test('send-now pressed while earlier steering is being read still stops the step, so the next request has the new message', async (t) => {
@@ -674,6 +960,71 @@ test('leaving prints the stopped jobs and then the command that reopens the sess
       `To resume this session: circle --session ${s.runtime.session.id} ${shellWord(workspace)}\n`,
     ],
   ]);
+});
+
+test('exiting with a foreground shell never checkpoints a due loop or goal during terminal restoration', async (t) => {
+  const model = new ScriptedModel([answer('unexpected automatic turn')]);
+  const s = await session(t, model);
+  const started = signalGate();
+  t.mock.method(
+    s.runtime.jobs,
+    'execute',
+    (_command: string, _owner: unknown, signal: AbortSignal) => {
+      started.resolve();
+      return new Promise<never>((_, reject) => {
+        signal.addEventListener('abort', () => reject(signal.reason), {
+          once: true,
+        });
+      });
+    },
+  );
+  const shell = s.runtime.userShells.run('hold', true).catch(() => {});
+  await started.promise;
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const run = t.mock.method(s.runtime.harness, 'run');
+  try {
+    await s.app.command('goal', 'check once');
+    await s.app.command('loop', '1m do not wake during exit');
+    await s.app.command('exit', '');
+    await s.app.wait();
+    await shell;
+    t.mock.timers.tick(1);
+    assert.equal(
+      run.mock.callCount(),
+      0,
+      'no automatic turn may start after /exit',
+    );
+    assert.equal(
+      s.runtime.harness.messages.some(
+        (m) => m.internal === 'loop' || m.internal === 'goal',
+      ),
+      false,
+    );
+  } finally {
+    t.mock.timers.reset();
+    await s.app.close();
+  }
+  const resumed = new AgentRuntime({
+    home: s.home,
+    workspace: s.workspace,
+    session: s.runtime.session.id,
+    model,
+    settings: defaultSettings(),
+    headless: true,
+  });
+  cleanup(t, () => resumed.close());
+  assert.equal(
+    resumed.harness.messages.some(
+      (m) => m.internal === 'loop' || m.internal === 'goal',
+    ),
+    false,
+  );
+  assert.equal(resumed.store.goal(resumed.session.id)?.status, 'paused');
+  assert.deepEqual(resumed.sessionAutomation('loop', ''), {
+    kind: 'loops',
+    loops: [],
+  });
+  assert.equal(model.requests.length, 0);
 });
 
 test('leaving an empty session prints no command', async (t) => {

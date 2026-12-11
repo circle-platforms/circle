@@ -40,11 +40,13 @@ The owner set these rules on 2026-11-05, after the graphite restyle of #405 was 
 - **Undo file changes** is a text action on the row of the time and usage at the end of a finished turn, shown on the newest turn and on hover on older ones. A session at work offers none.
 - A turn's time, tokens and cost show once, under its last message, as the turn's total.
 - Switching the mode raises no notice; the mode button names the mode and its menu explains each one.
-- Queued messages are one panel above the message box, as Claude shows them: a folding `N messages queued` heading, one row per message with a ⋯ menu (edit, remove) and **clear all** at the foot. The rows carry no steering or follow-up label, and the word 插话 is not used. They cannot be reordered, since the runtime keeps their order.
+- Queued messages are one panel above the message box, as Claude shows them: a folding `N messages queued` heading, up to ten rows in submission order, each with a ⋯ menu (send through here, edit, remove) and **clear all** at the foot. The rows carry no steering or follow-up label, and the word 插话 is not used. They cannot be reordered, since the runtime keeps their order.
 
 **The overview**
 
 - The overview belongs with the conversation, not with the modes. There is no rule between the conversation and the overview, and its cards keep their own frames. It is not restyled with the modes.
+
+The first line of the transcript links to the user message for the current reading position. Clicking it reveals the original and offers the preceding message. Navigation follows stable message IDs across virtualized rows and reflow.
 
 **The modes: files, changes, browser, subagents, background jobs and terminal**
 

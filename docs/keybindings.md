@@ -10,7 +10,8 @@ Press `?` in an empty input box, or run `/hotkeys`, to see the shortcuts in the 
 
 | Key | Action |
 |---|---|
-| `enter` | Send. While Circle works, the model reads the message after its current step, without stopping. On an empty box while a steering message waits: the model reads it now; the step under way stops and the turn goes on. See [Steer a running turn](usage.md#steer-a-running-turn). |
+| `enter` | Send. While Circle works, the model reads the message after its current step, without stopping. On an empty box while a steering message waits: send through the last steering message now. A foreground shell can keep running in the background. See [Steer a running turn](usage.md#steer-a-running-turn). |
+| `ctrl+enter` | Send through the draft, or through the last queued message when the box is empty. For an earlier row or a terminal that cannot distinguish this key, open `/queue`. |
 | `ctrl+q` | Queue the message as a follow-up: it is sent when the running turn ends, as a new turn. When Circle is idle it is sent at once. |
 | `alt+↑` | Take back the messages the model has not read yet, steering and follow-ups. They return to the input box, ahead of what you were typing. Also works where option+↑ arrives as `esc` and `↑` (Terminal.app's "Use Option as Meta key", iTerm2's Esc+). |
 | `ctrl+v`, `alt+v` | Paste the picture on the clipboard, or image files copied in the file manager, as `[Image #N]`. See [Images and screenshots](usage.md#images-and-screenshots). `alt+v` is for terminals that keep `ctrl+v` for their own paste, such as Windows Terminal. |
@@ -198,6 +199,8 @@ While you are only looking at it: `enter` or `a` attaches and hands the keys to 
 While you are attached, every key goes to the device — `enter`, `esc`, its arrows, its `ctrl+c` — and only **`ctrl+]`** gives the keys back to Circle; the page stays open. A paste reaches the device too. While you hold the console the model's actions on it wait. When a card other than the handoff's own needs you, the page lets go of the keys and closes until you answer. See [Device terminals](tools.md#device-terminals).
 
 ## Mouse
+
+Click the user message at the top of the conversation to jump to its full text. The top line then offers the preceding user message. Click again to keep going back.
 
 | Action | Effect |
 |---|---|

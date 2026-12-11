@@ -70,6 +70,13 @@ export function scratch(
   owned(t).roots.push(root);
   return root;
 }
+export function gate() {
+  let resolve!: () => void;
+  const promise = new Promise<void>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
 export function cleanup(
   t: TestContext,
   action: () => void | Promise<void>,

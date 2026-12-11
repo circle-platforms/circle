@@ -192,8 +192,8 @@ export const MessageView = memo(function MessageView({
 const usageText = (usage: NonNullable<Message['usage']>) =>
   [
     usage.elapsed,
-    `↑ ${usage.unreported && !usage.input ? 'N/A' : usage.input.toLocaleString() + (usage.unreported ? '+' : '')}`,
-    `↓ ${usage.unreported && !usage.output ? 'N/A' : usage.output.toLocaleString() + (usage.unreported ? '+' : '')}`,
+    `↑ ${usage.unreported && !usage.input ? t('N/A') : usage.input.toLocaleString() + (usage.unreported ? '+' : '')}`,
+    `↓ ${usage.unreported && !usage.output ? t('N/A') : usage.output.toLocaleString() + (usage.unreported ? '+' : '')}`,
     usage.cost === undefined
       ? ''
       : usage.cost === null || !Number.isFinite(usage.cost)

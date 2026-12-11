@@ -551,7 +551,12 @@ test('a notice keeps its place when the next turn adds messages under it', async
     plain.findIndex((row) => row.includes(text));
   assert.ok(at('before anything') < at('first question'));
   assert.ok(at('first answer') < at('Signed out'));
-  assert.ok(at('Signed out') < at('second question'), plain.join('\n'));
+  const body = plain.slice(app.state.viewport!.top);
+  assert.ok(
+    body.findIndex((row) => row.includes('Signed out')) <
+      body.findIndex((row) => row.includes('second question')),
+    plain.join('\n'),
+  );
 });
 
 test('a background subagent job shows its step as a tool row does, not the raw call', async (t) => {

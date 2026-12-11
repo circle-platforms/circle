@@ -116,6 +116,7 @@ import {
 } from '../memory_write.js';
 import { readPrompt } from '../system_prompt.js';
 import type { UntrustedCertificateChallenge } from '../tls_trust.js';
+import { automationText } from '../session_automation_text.js';
 import { formatHotkeys } from './hotkeys_text.js';
 import { BUILTIN_SLASH, variableCopy } from './slash_commands.js';
 import type { ScreenSnapshot, UndoHistory } from './undo_history.js';
@@ -205,6 +206,9 @@ type Handler = (host: CommandHost, args: string) => Promise<void> | void;
 // What may run while a turn is running; the rest wait for it to end. Read-only views,
 // credentials and busy-aware toggles are in: they touch neither the session nor the model.
 const BUSY_OK = new Set([
+  'queue',
+  'goal',
+  'loop',
   'yolo',
   'mode',
   'approvals',
@@ -3004,6 +3008,61 @@ const HANDLERS: Record<string, Handler> = {
   secrets,
   effort,
   logout,
+  goal(host, args) {
+    host.notice(automationText(host.runtime.sessionAutomation('goal', args)));
+  },
+  loop(host, args) {
+    host.notice(automationText(host.runtime.sessionAutomation('loop', args)));
+  },
+  queue(host) {
+    const harness = host.runtime.harness;
+    const items = () =>
+      harness.queuedRows.map((row) => ({
+        key: row.id,
+        label: row.display,
+        meta: row.kind,
+      }));
+    let version = harness.queuedVersion;
+    host.picker(
+      'queued messages',
+      items(),
+      async (item) => {
+        await host.runtime.sendQueuedThrough(item.key);
+      },
+      {
+        empty: 'no queued messages',
+        refreshItems: () => {
+          if (version === harness.queuedVersion) return;
+          version = harness.queuedVersion;
+          return items();
+        },
+        hint: 'enter sends through · ctrl+r edits · ctrl+k removes',
+        keys: {
+          'ctrl+k': (item) => {
+            if (item) harness.removeInput(item.key);
+          },
+          'ctrl+r': (item) => {
+            const row = harness.queuedRows.find((r) => r.id === item?.key);
+            if (row)
+              host.state.picker?.ask(
+                'edit queued message',
+                row.editText ?? row.display,
+                (value) => {
+                  try {
+                    harness.editInput(row.id, row.text, value);
+                  } catch (error) {
+                    host.setDraft(
+                      [host.state.draft, value].filter(Boolean).join('\n\n'),
+                    );
+                    throw error;
+                  }
+                },
+              );
+          },
+        },
+      },
+    );
+  },
   jobs,
   workflows,
   terminals,

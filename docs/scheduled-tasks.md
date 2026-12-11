@@ -14,6 +14,12 @@ circle schedule add notes "summarize yesterday's commits in NOTES.md" --daily 09
 circle schedule start
 ```
 
+## Loops in an open conversation
+
+Use `/loop 5m check whether the build passed` to run the check now and every five minutes while the conversation remains open. Use `/loop check whether the build passed` for an adaptive interval. After an adaptive check the model chooses its next interval or ends the loop. `/loop` lists IDs and next run times. `/loop stop <id>` stops one.
+
+Each iteration sees the same conversation, including anything you typed since the last check. While a turn is busy, missed times for one loop produce one check when it can run. Your messages take priority. Switching to another open conversation leaves the timer running. Quitting ends the session's loops and discards any check still waiting for foreground work to finish. Only iterations that already started belong in the reopened history. For a standing task that runs its own conversation on a clock, use `circle schedule` as described below.
+
 ## What a schedule is
 
 A schedule has a name, a prompt, one folder it works in, and a clock. The folder is the

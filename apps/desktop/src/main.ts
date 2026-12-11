@@ -1812,7 +1812,7 @@ app
           throw Error('invalid window action');
       }
     });
-    interfaceLocale = systemNativeLocale(app.getPreferredSystemLanguages());
+    interfaceLocale = startupLocale();
     configureMenu();
     // An update folder it cannot read or clear never keeps the application from starting
     const updated = await updater.start().then(

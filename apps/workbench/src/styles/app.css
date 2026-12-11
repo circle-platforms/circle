@@ -616,6 +616,27 @@ pre {
   min-width: 0;
   overflow: hidden;
 }
+.prompt-navigation {
+  display: block;
+  flex: none;
+  width: 100%;
+  max-width: 1280px;
+  margin: 0 auto;
+  padding: 4px 28px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: start;
+  color: var(--muted);
+  background: transparent;
+  border: 0;
+  font: inherit;
+  cursor: pointer;
+}
+.prompt-navigation:hover,
+.prompt-navigation:focus-visible {
+  color: var(--fg);
+}
 .conversation-heading {
   display: flex;
   align-items: center;

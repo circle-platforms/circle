@@ -145,6 +145,10 @@ In plan mode Circle writes its plan to a file of the conversation's own in the d
 
 ## While Circle works
 
+Above the message box, expand the queue and use a row’s menu to edit, remove, or **send through here**. If an `!command` is still running in the foreground, you can queue a message and press Ctrl+Enter to move that command to the background and deliver the message. The ten-message limit, Ctrl+Enter and the [delivery example](usage.md#manage-the-queue) apply to the desktop too. The first line of the transcript follows the user message you are reading. If it shows C, click it to reveal C in the transcript; the line now shows B. Click again to reveal B.
+
+Use [goals](usage.md#goals) and [session loops](scheduled-tasks.md#loops-in-an-open-conversation) from the same message box.
+
 The input box is one line and grows as you type more. Its frame takes the approval mode's colour: blue to accept edits, violet to plan, orange for auto; in manual mode it keeps its plain border. While the model works, the row of the turn's latest tools shows how long the turn has run and, once a model request has finished, the tokens the endpoint reported for it, as Claude's desktop application does; before the first tool a row of its own shows them beside Circle's turning ring. Time spent waiting for you is not counted. When a model request is tried again the row says why and which try. When the turn ends, its last answer shows the whole turn: the time, the tokens sent and received, and the cost when every request had a price in dollars. Turns finished before Circle started again show only the last request's tokens.
 
 A finished file change shows its diff when its line is opened. The [changes mode](#files-changes-and-subagents) lists every file this session changed while the app was open, each against its version before the first change, or everything that differs from the last commit. The files mode lists the open folder when it is trusted.

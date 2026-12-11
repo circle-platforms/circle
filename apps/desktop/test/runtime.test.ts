@@ -127,6 +127,62 @@ async function setup(
   return { root, home, workspace, model, controller, call, updates };
 }
 
+test('desktop shutdown prevents due automation while its resources are closing', async (t) => {
+  const f = await setup(t, [
+    { message: assistant('unexpected automatic turn') },
+  ]);
+  const manager = (
+    f.controller as unknown as {
+      runtimes: import('../../../src/session_manager.js').SessionRuntimeManager;
+    }
+  ).runtimes;
+  const runtime = manager.get(f.controller.snapshot().activeSessionId)!;
+  const run = t.mock.method(runtime.harness, 'run');
+  let entered!: () => void, release!: () => void;
+  const closing = new Promise<void>((resolve) => {
+    entered = resolve;
+  });
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const close = manager.close.bind(manager);
+  t.mock.method(manager, 'close', async () => {
+    entered();
+    await gate;
+    await close();
+  });
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  runtime.sessionAutomation('goal', 'check once');
+  runtime.sessionAutomation('loop', '1m do not wake during exit');
+  const done = f.controller.close();
+  try {
+    await closing;
+    t.mock.timers.tick(1);
+    assert.equal(
+      run.mock.callCount(),
+      0,
+      'worker teardown must not admit an automatic turn',
+    );
+  } finally {
+    release();
+    t.mock.timers.reset();
+    await done;
+  }
+  const reopened = new CheckpointStore(f.home);
+  try {
+    assert.equal(reopened.goal(runtime.session.id)?.status, 'paused');
+    assert.equal(
+      reopened
+        .messages(runtime.session.id)
+        .some((m) => m.internal === 'goal' || m.internal === 'loop'),
+      false,
+    );
+    assert.equal(f.model.requests.length, 0);
+  } finally {
+    reopened.close();
+  }
+});
+
 function fakeBrowser(result: BrowserResult = { text: 'page snapshot' }) {
   const requests: Omit<BrowserRequest, 'id'>[] = [];
   const port: BrowserPort = {

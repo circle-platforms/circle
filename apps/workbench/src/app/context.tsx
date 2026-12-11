@@ -14,9 +14,12 @@ import type {
   RuntimePort,
   WorkbenchSnapshot,
 } from '../model/types';
-import { t } from '../i18n';
+import { t, useLocale } from '../i18n';
 import { SessionActionError } from '../model/action-error';
-import { runtimeStoppedNotice } from '../model/runtime-notice';
+import {
+  runtimeStoppedNotice,
+  desktopAutomationText,
+} from '../model/runtime-notice';
 /** The same object for the life of the runtime: reading it renders nothing again. */
 interface RuntimeActions {
   runtime: RuntimePort;
@@ -44,6 +47,7 @@ export function RuntimeProvider({
   runtime: RuntimePort;
   children: ReactNode;
 }) {
+  useLocale();
   const snapshot = useSyncExternalStore(
     runtime.subscribe,
     runtime.getSnapshot,
@@ -52,7 +56,12 @@ export function RuntimeProvider({
   const [notice, setNotice] = useState('');
   const [noticeAction, setNoticeAction] = useState<NoticeAction>();
   const shownNotice = useRef<
-    { text: string; source: 'action' | 'runtime' | 'session-error' } | undefined
+    | {
+        text: string;
+        source: 'action' | 'runtime' | 'session-error';
+        automation?: CommandResult['automationNotice'];
+      }
+    | undefined
   >(undefined);
   const [router] = useState(() => ({
     handler: (_result: CommandResult) => {},
@@ -62,8 +71,9 @@ export function RuntimeProvider({
       message: string,
       source: 'action' | 'runtime' | 'session-error' = 'action',
       action?: NoticeAction,
+      automation?: CommandResult['automationNotice'],
     ) => {
-      const shown = { text: message, source };
+      const shown = { text: message, source, automation };
       shownNotice.current = shown;
       setNotice(message);
       setNoticeAction(action);
@@ -132,8 +142,18 @@ export function RuntimeProvider({
         // moved on to while it was sought: record it there, and say it in passing
         // only while that conversation is still the one on screen (#302).
         if (result.notice) {
-          runtime.appendNotice(sessionId, result.notice);
-          if (selected) notify(result.notice);
+          runtime.appendNotice(
+            sessionId,
+            result.notice,
+            result.automationNotice,
+          );
+          if (selected)
+            showNotice(
+              result.notice,
+              'action',
+              undefined,
+              result.automationNotice,
+            );
         }
         if (selected || result.openSession) router.handler(result);
       });
@@ -146,7 +166,10 @@ export function RuntimeProvider({
         value={{
           ...actions,
           snapshot,
-          notice,
+          notice:
+            notice && shownNotice.current?.automation
+              ? desktopAutomationText(shownNotice.current.automation)
+              : notice,
           noticeAction: notice ? noticeAction : undefined,
           setRouter: (handler) => {
             router.handler = handler;

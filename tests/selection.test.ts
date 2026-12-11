@@ -406,7 +406,11 @@ test('on a transcript scrolled back, the selection stays on its text when rows a
   const selected = getSelectedText(s.ui.selection.state, s.ui.selection.grid);
   assert.equal(selected, 'line 55');
   const painted = s.frame().findIndex((row) => selectedIn(row));
-  assert.notEqual(painted, y, 'the text moved up');
+  assert.equal(
+    painted,
+    y,
+    'the reading anchor and selected text stay on the same screen row',
+  );
   assert.equal(stripAnsi(s.frame()[painted]!).trim(), 'line 55');
 });
 

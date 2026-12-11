@@ -49,7 +49,10 @@ const session = data.sessions[0];
 session.messages = items.map((item, index) => ({
   id: String(item.id),
   parentId: index ? String(index - 1) : null,
-  role: index % 2 ? 'assistant' : 'user',
+  role:
+    index % (location.search.includes('sparse') ? 128 : 2)
+      ? 'assistant'
+      : 'user',
   text: item.text,
   at: 'fixture',
 }));

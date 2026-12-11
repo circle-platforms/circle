@@ -1098,10 +1098,18 @@ export class JobRegistry {
       if (sleeping) this.changes.off('change', wake);
     }
   }
-  backgroundForeground(): number {
+  backgroundForeground(sessionId?: string): number {
     let count = 0;
     for (const entry of this.entries)
-      if ((entry.child || entry.ready) && !entry.job && !entry.stopPromise) {
+      if (
+        (entry.child || entry.ready) &&
+        !entry.job &&
+        !entry.stopPromise &&
+        (!sessionId ||
+          ((entry.owner.origin?.executionSessionId ?? entry.owner.sessionId) ===
+            sessionId &&
+            !entry.owner.parent))
+      ) {
         this.publish(entry, 'shell', 'moved to background');
         entry.interrupt?.();
         count++;

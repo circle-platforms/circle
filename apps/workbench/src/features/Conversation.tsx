@@ -89,6 +89,7 @@ import {
 import { terminalKeyboardClaimed } from '../model/terminal-keyboard';
 interface Props {
   focusComposer?: number;
+  queueRequest?: number;
   onDialog: (dialog: DialogId, selection?: string) => void;
   onPanel: (panel: PanelId, selection?: string) => void;
   onAgent: (id: string) => void;
@@ -191,12 +192,14 @@ function TranscriptList({
   renderItem,
   scrollRef,
   revealIndex,
+  onWindowChange,
   initialAnchor,
 }: {
   items: TranscriptItem[];
   renderItem: (item: TranscriptItem, index: number) => ReactNode;
   scrollRef: RefObject<HTMLElement | null>;
   revealIndex?: number;
+  onWindowChange?: () => void;
   initialAnchor?: { index: number; offset: number };
 }) {
   return items.length < 500 ? (
@@ -208,11 +211,13 @@ function TranscriptList({
       renderItem={renderItem}
       scrollRef={scrollRef}
       revealIndex={revealIndex}
+      onWindowChange={onWindowChange}
       initialAnchor={initialAnchor}
     />
   );
 }
 export function Conversation({
+  queueRequest,
   focusComposer,
   onDialog,
   onPanel,
@@ -251,6 +256,9 @@ export function Conversation({
   const column = useRef<HTMLDivElement>(null);
   // The queued messages are listed until folded, as Claude shows them.
   const [queueOpen, setQueueOpen] = useState(true);
+  useEffect(() => {
+    if (queueRequest) setQueueOpen(true);
+  }, [queueRequest]);
   const [editingQueue, setEditingQueue] = useState<{
     id: string;
     text: string;
@@ -455,6 +463,13 @@ export function Conversation({
   // against the height of its last follow, so content that grows before a scroll event
   // arrives does not count as scrolling away, and it does not wait for a frame to be drawn:
   // a window behind others gets no frames.
+  const [jumpId, setJumpId] = useState<string>();
+  const navigationTarget = useRef<string | undefined>(undefined);
+  const jumpTo = (id?: string) => {
+    navigationTarget.current = id;
+    setJumpId(id);
+  };
+  const [reading, setReading] = useState<SessionScroll['anchor']>();
   const stuck = useRef(true);
   const position = useRef<SessionScroll>({ top: 0, follow: true });
   // The desired manual position survives temporary layout clamps. Applied geometry
@@ -466,6 +481,28 @@ export function Conversation({
     viewport: box.clientHeight,
   });
   const applied = useRef<ReturnType<typeof geometry> | undefined>(undefined);
+  const mountedWindow = useStableCallback(() => {
+    const box = scroller.current;
+    if (!box || stuck.current) return;
+    if (navigationTarget.current) {
+      restoreTranscriptAnchor(box, {
+        messageId: navigationTarget.current,
+        offset: 0,
+      });
+      applied.current = geometry(box);
+      return;
+    }
+    const live = transcriptScroll(box, false);
+    if (live.anchor) {
+      position.current = live;
+      setReading((previous) =>
+        previous?.messageId === live.anchor?.messageId &&
+        previous?.offset === live.anchor?.offset
+          ? previous
+          : live.anchor,
+      );
+    }
+  });
   const follow = (force = false) => {
     const box = scroller.current;
     if (!box) return;
@@ -485,6 +522,10 @@ export function Conversation({
     const content = column.current;
     if (!box || !content) return;
     const scrolled = () => {
+      if (navigationTarget.current) {
+        follow();
+        return;
+      }
       const now = geometry(box),
         previous = applied.current;
       if (
@@ -499,7 +540,9 @@ export function Conversation({
       // Our own compensation and the browser's clamp are observations, not input.
       if (previous && Math.abs(now.top - previous.top) <= 0.5) return;
       stuck.current = now.height - now.top - now.viewport <= 1;
+      if (stuck.current) content.style.removeProperty('margin-bottom');
       position.current = transcriptScroll(box, stuck.current);
+      setReading(position.current.anchor);
       applied.current = now;
     };
     box.addEventListener('scroll', scrolled, { passive: true });
@@ -517,6 +560,9 @@ export function Conversation({
   useLayoutEffect(() => {
     const box = scroller.current;
     const saved = session.presentation?.scroll;
+    jumpTo();
+    setReading(saved?.follow ? undefined : saved?.anchor);
+    column.current?.style.removeProperty('margin-bottom');
     stuck.current = saved?.follow ?? true;
     if (box) {
       box.scrollTo({
@@ -542,8 +588,14 @@ export function Conversation({
     const sent =
       count.current.sessionId === session.id &&
       messages.length > count.current.length &&
-      lastRole === 'user';
+      lastRole === 'user' &&
+      !navigationTarget.current;
     count.current = { sessionId: session.id, length: messages.length };
+    if (sent) {
+      jumpTo();
+      setReading(undefined);
+      column.current?.style.removeProperty('margin-bottom');
+    }
     follow(sent);
   }, [session.id, messages.length, lastRole, lastSize, session.state]);
   useEffect(() => setFinding(false), [session.id, messages.length]);
@@ -729,6 +781,71 @@ export function Conversation({
     () => groupMessages(messages, { showThinking: session.showThinking }),
     [messages, session.showThinking],
   );
+  const userPrompts = useMemo(
+    () =>
+      items.flatMap((item, index) =>
+        item.kind === 'message' &&
+        item.message.role === 'user' &&
+        !item.message.shell
+          ? [{ index, message: item.message }]
+          : [],
+      ),
+    [items],
+  );
+  const readingIndex = reading
+    ? items.findIndex((item) =>
+        item.kind === 'tools'
+          ? item.rows.some((row) => row.id === reading.messageId)
+          : item.message.id === reading.messageId,
+      )
+    : -1;
+  const pinned =
+    readingIndex < 0
+      ? userPrompts.at(-1)
+      : (userPrompts.findLast(
+          (prompt) =>
+            prompt.index < readingIndex ||
+            (prompt.index === readingIndex && reading!.offset < -1),
+        ) ?? userPrompts[0]);
+  const jumpIndex = jumpId
+    ? userPrompts.find((prompt) => prompt.message.id === jumpId)?.index
+    : undefined;
+  useLayoutEffect(() => {
+    const box = scroller.current,
+      content = column.current;
+    if (!jumpId || !box || !content) return;
+    if (jumpIndex === undefined) {
+      jumpTo();
+      return;
+    }
+    const anchor = { messageId: jumpId, offset: 0 };
+    stuck.current = false;
+    position.current = { top: box.scrollTop, follow: false, anchor };
+    setReading(anchor);
+    const align = () => {
+      const row = content.querySelector<HTMLElement>(
+        `[data-message-id="${CSS.escape(jumpId)}"]`,
+      );
+      if (!row) return false;
+      // A short last turn needs space below it to reach the top of the viewport.
+      content.style.marginBottom =
+        Math.max(
+          0,
+          box.clientHeight -
+            (content.getBoundingClientRect().bottom -
+              row.getBoundingClientRect().top),
+        ) + 'px';
+      restoreTranscriptAnchor(box, anchor);
+      position.current.top = box.scrollTop;
+      applied.current = geometry(box);
+      return true;
+    };
+    const mounted = new MutationObserver(() => {
+      if (align()) mounted.disconnect();
+    });
+    if (!align()) mounted.observe(content, { childList: true, subtree: true });
+    return () => mounted.disconnect();
+  }, [jumpId, jumpIndex, session.id]);
   const savedAnchor = sessionScrollAnchor(session.presentation?.scroll?.anchor);
   const initialAnchor = useMemo(() => {
     if (!savedAnchor || session.presentation?.scroll?.follow) return undefined;
@@ -842,8 +959,25 @@ export function Conversation({
           </IconButton>
         </div>
       )}
+      {pinned && (
+        <button
+          type="button"
+          className="prompt-navigation"
+          title={pinned.message.text}
+          aria-label={t('jump to message: {text}', {
+            text: pinned.message.text,
+          })}
+          onClick={() => jumpTo(pinned.message.id)}
+        >
+          {pinned.message.text ||
+            pinned.message.attachments?.map((a) => a.name).join(', ')}
+        </button>
+      )}
       <div
         className="transcript"
+        onWheel={() => jumpTo()}
+        onKeyDown={() => jumpTo()}
+        onPointerDown={() => jumpTo()}
         ref={scroller}
         style={{ overflowAnchor: 'none' }}
       >
@@ -881,9 +1015,11 @@ export function Conversation({
               key={session.id}
               items={items}
               initialAnchor={initialAnchor}
+              onWindowChange={mountedWindow}
               scrollRef={scroller}
               revealIndex={
-                find && matches.length
+                jumpIndex ??
+                (find && matches.length
                   ? items.findIndex((item) =>
                       item.kind === 'tools'
                         ? item.rows.some(
@@ -894,7 +1030,7 @@ export function Conversation({
                         : item.message.id ===
                           matches[findIndex % matches.length]?.id,
                     )
-                  : undefined
+                  : undefined)
               }
               renderItem={(item, index) =>
                 item.kind === 'tools' ? (
@@ -1182,10 +1318,7 @@ export function Conversation({
                                       await runtime.request(
                                         'edit-queued',
                                         {
-                                          kind: item.kind,
-                                          index: Number(
-                                            item.id.split('-').at(-1),
-                                          ),
+                                          id: item.id,
                                           text: editingQueue.original,
                                           expectedQueueVersion:
                                             editingQueue.version,
@@ -1225,7 +1358,7 @@ export function Conversation({
                           </div>
                         ) : (
                           <>
-                            <p>{item.text}</p>
+                            <p>{item.display ?? item.text}</p>
                             <Menu
                               side="top"
                               label={t('queued message actions')}
@@ -1236,10 +1369,26 @@ export function Conversation({
                                 onSelect={() =>
                                   setEditingQueue({
                                     id: item.id,
-                                    text: item.text,
+                                    text:
+                                      item.editText ??
+                                      item.display ??
+                                      item.text,
                                     original: item.text,
                                     version: session.queueVersion,
                                   })
+                                }
+                              />
+                              <Item
+                                icon={ArrowUp}
+                                label={t('send through here')}
+                                onSelect={() =>
+                                  perform(async () =>
+                                    runtime.request(
+                                      'send-queued',
+                                      { id: item.id },
+                                      session.id,
+                                    ),
+                                  )
                                 }
                               />
                               <Item
@@ -1360,6 +1509,11 @@ export function Conversation({
               }}
               onKeyDown={(event) => {
                 if (event.nativeEvent.isComposing) return;
+                if (event.ctrlKey && event.key === 'Enter') {
+                  event.preventDefault();
+                  act(() => runtime.send('now'));
+                  return;
+                }
                 if (!dismissed && completions.length) {
                   if (['ArrowDown', 'ArrowUp'].includes(event.key)) {
                     event.preventDefault();
