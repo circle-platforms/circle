@@ -1865,17 +1865,32 @@ export function ApprovalsPage() {
         {!snapshot.interactions.some(
           (item) => item.sessionId === session.id && item.status === 'recorded',
         ) && <p className="ch-meta">{t('no decisions in this session yet')}</p>}
-        {snapshot.interactions
-          .filter(
-            (item) =>
-              item.sessionId === session.id && item.status === 'recorded',
-          )
-          .map((item) => (
-            <div className="decision-row" key={item.id}>
-              <span>{recordedTitle(item)}</span>
-              <strong>{recordedDecision(item.decision, item.kind)}</strong>
-            </div>
-          ))}
+        {snapshot.interactions.some(
+          (item) => item.sessionId === session.id && item.status === 'recorded',
+        ) && (
+          <div className={SECTION_PARTS.items}>
+            {snapshot.interactions
+              .filter(
+                (item) =>
+                  item.sessionId === session.id && item.status === 'recorded',
+              )
+              .map((item) => (
+                <div
+                  className={`${SECTION_PARTS.item} decision-row`}
+                  key={item.id}
+                >
+                  <div className={SECTION_PARTS.itemHead}>
+                    <span className={SECTION_PARTS.itemTitle}>
+                      {recordedTitle(item)}
+                    </span>
+                    <span className={SECTION_PARTS.itemMeta}>
+                      {recordedDecision(item.decision, item.kind)}
+                    </span>
+                  </div>
+                </div>
+              ))}
+          </div>
+        )}
         {runtime.mode !== 'live' && (
           <p className="ch-meta panel-note">
             Preview decisions do not grant permissions to a running agent.

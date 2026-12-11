@@ -755,19 +755,6 @@ button.project-chip > span:first-of-type {
 .command-table {
   margin-top: 16px;
 }
-.decision-row {
-  display: flex;
-  align-items: center;
-  gap: 20px;
-  justify-content: space-between;
-  padding: 12px 0;
-  border-bottom: 1px solid var(--border);
-  font-size: var(--ui-small);
-}
-.decision-row strong {
-  font-weight: 500;
-  color: var(--muted);
-}
 .help-links {
   display: flex;
   align-items: center;
