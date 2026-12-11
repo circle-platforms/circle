@@ -1,4 +1,5 @@
 import { tooltipClass } from 'circle-design/components/tooltip';
+import { linkClass } from 'circle-design/components/link';
 import { knowledgeServerBound } from '../model/knowledge';
 import { isHubConnected } from '../model/remote-bot';
 import { KnowledgeSyncStatus } from '../features/KnowledgePage';
@@ -72,6 +73,8 @@ import { t, tn } from '../i18n';
 import { UpdateChip } from '../features/Update';
 import { SessionMenu, WorkspaceMenu } from './SessionMenus';
 const SHOWN = 8;
+// "Show more" under a list of sessions: a quiet link, indented to the rows' text.
+const SHOW_MORE = `${linkClass({ quiet: true, size: 'sm' })} show-more`;
 /** Collapse state for the recent list. It is not a workspace id. */
 const RECENT = 'recent';
 
@@ -802,7 +805,7 @@ export function Sidebar({
             {sessionRows(recentShown, RECENT)}
             {!collapsed.includes(RECENT) && recent.length > RECENT_SHOWN && (
               <button
-                className="text-button show-more"
+                className={SHOW_MORE}
                 onClick={() => toggle(RECENT, all, setAll)}
               >
                 {all.includes(RECENT)
@@ -869,7 +872,7 @@ export function Sidebar({
                 {!collapsed.includes(workspace.id) &&
                   sessions.length > SHOWN && (
                     <button
-                      className="text-button show-more"
+                      className={SHOW_MORE}
                       onClick={() => toggle(workspace.id, all, setAll)}
                     >
                       {open

@@ -1,3 +1,4 @@
+import { btnClass } from 'circle-design/components/button';
 import { useId, useRef, useState } from 'react';
 import {
   ClipboardList,
@@ -434,7 +435,8 @@ export function InlineRequest({
         </Button>
         {!explaining && (
           <button
-            className="text-button"
+            type="button"
+            className={btnClass({ variant: 'ghost', size: 'sm' })}
             disabled={sent}
             onClick={() => setExplaining(true)}
           >

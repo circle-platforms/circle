@@ -1,3 +1,4 @@
+import { linkClass } from 'circle-design/components/link';
 import { ClipboardCheck } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import type { TaskRecord } from '../../../desktop/src/workspace/task-store';
@@ -163,7 +164,11 @@ function ReviewForm({
       </header>
       {files > 0 && (
         <p className="task-review-files">
-          <button type="button" className="text-button" onClick={onChanges}>
+          <button
+            type="button"
+            className={linkClass({ size: 'sm' })}
+            onClick={onChanges}
+          >
             {tn(files, '{n} file changed', '{n} files changed')}
           </button>
         </p>

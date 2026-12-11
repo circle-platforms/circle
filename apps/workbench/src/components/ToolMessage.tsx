@@ -1,3 +1,4 @@
+import { linkClass } from 'circle-design/components/link';
 import { useMemo, useState } from 'react';
 import { structuredTextOutput } from '../model/tool-output';
 import {
@@ -114,7 +115,8 @@ export function AgentToolLinks({
     <div className="tool-agent-links">
       {agents.map((agent) => (
         <button
-          className="text-button"
+          type="button"
+          className={linkClass({ quiet: true, size: 'sm' })}
           key={agent.id}
           onClick={() => onAgent(agent.id)}
         >
@@ -465,7 +467,8 @@ function GenericToolMessage({
             <div className="message-attachments">
               {attachments.map((attachment) => (
                 <button
-                  className="text-button"
+                  type="button"
+                  className={linkClass({ quiet: true, size: 'sm' })}
                   key={attachment.id}
                   onClick={() => sources?.openAttachment(attachment)}
                 >

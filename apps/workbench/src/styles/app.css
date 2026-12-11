@@ -493,17 +493,6 @@ pre {
 .danger {
   color: var(--negative-text);
 }
-.text-button {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  font-size: var(--ui-small);
-  color: var(--secondary);
-  padding: 4px 0;
-}
-.text-button:hover {
-  color: var(--fg);
-}
 .inline-actions {
   display: flex;
   align-items: center;
@@ -1016,10 +1005,6 @@ button.project-chip > span:first-of-type {
   gap: 8px;
   min-width: 0;
 }
-.composer-toolbar .text-button {
-  font-size: var(--ui-tiny);
-  white-space: nowrap;
-}
 .model-button {
   max-width: 180px;
   overflow: hidden;
@@ -1160,9 +1145,6 @@ button.project-chip > span:first-of-type {
   padding: 6px 14px 8px;
   border-top: 1px solid var(--border);
 }
-.queue .text-button.danger {
-  color: var(--negative-text);
-}
 .completion-list {
   position: absolute;
   bottom: calc(100% + 7px);
@@ -1197,6 +1179,12 @@ button.project-chip > span:first-of-type {
   text-overflow: ellipsis;
   color: var(--muted);
   font-size: var(--ui-tiny);
+}
+/* An agent's link carries its icon and state on one line with the name. */
+.tool-agent-links > .ch-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
 }
 .attachment-strip,
 .message-attachments {
@@ -1365,12 +1353,6 @@ button.project-chip > span:first-of-type {
   gap: 7px;
   cursor: pointer;
   overflow-wrap: anywhere;
-}
-.context-source .text-button {
-  max-width: 100%;
-  white-space: normal;
-  overflow-wrap: anywhere;
-  text-align: left;
 }
 .context-source summary svg {
   flex-shrink: 0;
@@ -3784,9 +3766,10 @@ button.project-chip > span:first-of-type {
   font-weight: 450;
 }
 .show-more {
-  padding: 4px 10px 4px 22px;
+  /* Under the session rows, in line with their text, and as quiet as their times. */
+  align-self: flex-start;
+  margin: 4px 10px 4px 22px;
   color: var(--muted);
-  font-size: var(--ui-tiny);
 }
 .sidebar-footer {
   display: flex;

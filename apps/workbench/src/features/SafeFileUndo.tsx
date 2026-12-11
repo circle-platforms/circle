@@ -1,3 +1,4 @@
+import { linkClass } from 'circle-design/components/link';
 import { useEffect, useRef, useState } from 'react';
 import { useRuntime } from '../app/context';
 import { sessionMode } from '../model/state';
@@ -132,7 +133,8 @@ export function SafeFileUndo({
       data-quiet={(quiet && !preview && !restored && !error) || undefined}
     >
       <button
-        className="text-button"
+        type="button"
+        className={linkClass({ quiet: true })}
         disabled={unavailable || busy}
         onClick={() => void run()}
       >

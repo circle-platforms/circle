@@ -2,20 +2,19 @@
 .safe-file-undo {
   display: contents;
 }
-.safe-file-undo > .text-button {
-  padding: 0;
-  font-size: inherit;
+.safe-file-undo > .ch-link {
   transition: opacity 0.15s ease;
 }
-.safe-file-undo > .text-button:disabled {
+.safe-file-undo > .ch-link:disabled {
   opacity: 0.5;
+  cursor: default;
 }
-.safe-file-undo[data-quiet] > .text-button {
+.safe-file-undo[data-quiet] > .ch-link {
   opacity: 0;
 }
-.message:hover .safe-file-undo[data-quiet] > .text-button,
-.turn-foot:hover .safe-file-undo[data-quiet] > .text-button,
-.safe-file-undo[data-quiet] > .text-button:focus-visible {
+.message:hover .safe-file-undo[data-quiet] > .ch-link,
+.turn-foot:hover .safe-file-undo[data-quiet] > .ch-link,
+.safe-file-undo[data-quiet] > .ch-link:focus-visible {
   opacity: 1;
 }
 .safe-file-undo > p {

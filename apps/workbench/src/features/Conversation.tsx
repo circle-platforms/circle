@@ -1269,9 +1269,9 @@ export function Conversation({
                     ))}
                   </ul>
                   <footer>
-                    <button
+                    <Button
                       type="button"
-                      className="text-button danger"
+                      className="danger"
                       onClick={() =>
                         perform(() =>
                           runtime.change((state) => {
@@ -1281,7 +1281,7 @@ export function Conversation({
                       }
                     >
                       {t('clear all')}
-                    </button>
+                    </Button>
                   </footer>
                 </>
               )}
