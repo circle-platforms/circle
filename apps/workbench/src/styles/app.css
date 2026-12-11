@@ -1783,7 +1783,7 @@ textarea.short {
   display: flex;
   align-items: flex-start;
   justify-content: center;
-  padding-top: 18%;
+  padding: 18% 16px 0;
   background: var(--surface);
   overflow: hidden;
 }
@@ -1796,59 +1796,22 @@ textarea.short {
   object-position: top left;
   opacity: 0.45;
 }
+/* The card stands over the picture of the page. */
 .browser-dialog-box {
   position: relative;
-  display: grid;
-  gap: 12px;
-  width: min(380px, calc(100% - 32px));
-  padding: 18px 18px 14px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--bg);
-  box-shadow: 0 12px 32px color-mix(in srgb, var(--fg) 18%, transparent);
-  font-size: var(--ui-small);
 }
-.browser-dialog-box p,
+/* A page's message keeps its own line breaks. */
 .browser-dialog-message {
-  margin: 0;
-  color: var(--secondary);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-}
-.browser-dialog-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
 }
 .browser-dialog-fields {
   display: grid;
   gap: 8px;
 }
 .browser-certificates {
-  display: grid;
-  gap: 6px;
   max-height: 240px;
   overflow: auto;
-}
-.browser-certificate-option {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  padding: 6px 8px;
-  border: 1px solid var(--control-border);
-  border-radius: 6px;
-  cursor: pointer;
-}
-.browser-certificate-option strong,
-.browser-certificate-option small {
-  display: block;
-  overflow-wrap: anywhere;
-}
-.browser-certificate-option small {
-  color: var(--muted);
-}
-.browser-dialog-note {
-  color: var(--accent);
 }
 .browser-dialog-pointer {
   position: absolute;
