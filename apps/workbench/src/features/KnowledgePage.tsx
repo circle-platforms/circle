@@ -9,7 +9,10 @@ import {
 import { FIELD_PARTS, controlClass } from 'circle-design/components/text-field';
 import { chipClass, chipRowClass } from 'circle-design/components/filter-chip';
 import { segClass } from 'circle-design/components/segmented';
-import { menuClass } from 'circle-design/components/dropdown-menu';
+import {
+  menuClass,
+  menuItemClass,
+} from 'circle-design/components/dropdown-menu';
 import { tooltipClass } from 'circle-design/components/tooltip';
 import {
   PAGE_HEAD_PARTS,
@@ -1419,7 +1422,7 @@ export function KnowledgePage({ section }: { section: KnowledgeSection }) {
                                 </DropdownMenu.Item>
                               )}
                               <DropdownMenu.Item
-                                className="danger"
+                                className={menuItemClass({ danger: true })}
                                 onSelect={() => void openDraft('delete')}
                               >
                                 {t('delete…')}

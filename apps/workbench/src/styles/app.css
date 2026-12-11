@@ -1624,16 +1624,6 @@ textarea.short {
 .effort-menu {
   min-width: 260px;
 }
-.session-menu [role='menuitem'] {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: var(--ui-small);
-}
-.session-menu [role='menuitem'].danger,
-.session-menu [role='menuitem'].danger svg {
-  color: var(--negative-text);
-}
 .skill-draft {
   margin-bottom: 18px;
 }

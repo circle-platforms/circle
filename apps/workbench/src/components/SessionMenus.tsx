@@ -1,5 +1,9 @@
 import { SESSION_PARTS } from 'circle-design/components/session-row';
-import { menuClass, MENU_PARTS } from 'circle-design/components/dropdown-menu';
+import {
+  menuClass,
+  MENU_PARTS,
+  menuItemClass,
+} from 'circle-design/components/dropdown-menu';
 import {
   useEffect,
   useRef,
@@ -100,15 +104,24 @@ export function Item({
   icon: Icon,
   label,
   hint,
+  danger,
+  className,
   ...props
 }: {
   icon: typeof Pin;
   label: string;
   hint?: string;
+  // An item that removes something, in the library's danger colour.
+  danger?: boolean;
 } & ComponentProps<typeof DropdownMenu.Item>) {
   return (
-    <DropdownMenu.Item {...props}>
-      <Icon size={14} />
+    <DropdownMenu.Item
+      {...props}
+      className={[menuItemClass({ danger }), className]
+        .filter(Boolean)
+        .join(' ')}
+    >
+      <Icon size={14} className="ch-i" aria-hidden="true" />
       <span>{label}</span>
       {/* A visible hint. The item is still named by its words. */}
       {hint && (
@@ -261,7 +274,7 @@ export function SessionMenu({
       )}
       <DropdownMenu.Separator />
       <Item
-        className="danger"
+        danger
         icon={Trash2}
         label={t('delete session')}
         disabled={
