@@ -1,4 +1,5 @@
 import { codeClass } from 'circle-design/components/code-block';
+import { linkClass } from 'circle-design/components/link';
 import { CARD_PARTS, cardClass } from 'circle-design/components/card';
 import {
   ACCORDION_PARTS,
@@ -1968,15 +1969,18 @@ export function HelpPage({
       </div>
       <div className="help-links">
         <a
+          className={linkClass({ standalone: true, out: true, size: 'sm' })}
           href="https://github.com/circle-platforms/circle/tree/main/docs"
           target="_blank"
           rel="noreferrer"
         >
           {t('Circle documentation')}
-          <ArrowUpRight size={12} />
+          <ArrowUpRight size={12} className="ch-i" aria-hidden />
         </a>
         {runtime.mode !== 'live' && (
-          <span>UI controls are local; no runtime effects are implied.</span>
+          <span className="ch-meta">
+            UI controls are local; no runtime effects are implied.
+          </span>
         )}
       </div>
     </Page>

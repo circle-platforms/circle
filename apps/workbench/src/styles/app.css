@@ -746,22 +746,14 @@ button.project-chip > span:first-of-type {
 .command-table {
   margin-top: 16px;
 }
+/* The documentation link is the design library's standalone outward link, and the
+   preview's note its quiet text; here only their row. */
 .help-links {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 15px;
-  font-size: var(--ui-small);
   margin-top: 25px;
-}
-.help-links a {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-.help-links span {
-  font-size: var(--ui-tiny);
-  color: var(--muted);
 }
 .dialog-overlay {
   z-index: 80;
@@ -1090,7 +1082,6 @@ textarea.short {
   }
   .help-links {
     display: block;
-    line-height: 1.9;
   }
   .help-links span {
     display: block;
