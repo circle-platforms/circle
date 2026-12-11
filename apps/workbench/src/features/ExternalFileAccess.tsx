@@ -1,3 +1,4 @@
+import { REQUEST_PARTS } from 'circle-design/components/permission-request';
 import {
   ROW_PARTS,
   listClass,
@@ -207,7 +208,7 @@ function SessionFileAccess({ sessionId }: { sessionId: string }) {
       data-session-id={sessionId}
       aria-busy={busy}
     >
-      <div className="external-file-scope">
+      <div className={`${REQUEST_PARTS.scope} external-file-scope`}>
         <ShieldCheck size={16} className="ch-i" aria-hidden />
         <span>
           {t('current session only')}

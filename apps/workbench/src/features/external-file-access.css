@@ -21,11 +21,11 @@
 .external-file-scope > span {
   min-width: 0;
 }
+/* Whose the access is: the design library's scope line (ch-request-scope); here only the
+   session name's place under it. */
 .external-file-scope strong {
   display: block;
   margin-top: 3px;
-  color: var(--text-primary);
-  font-weight: 500;
   overflow-wrap: anywhere;
 }
 .external-file-actions {
