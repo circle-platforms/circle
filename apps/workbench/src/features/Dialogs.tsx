@@ -1,3 +1,4 @@
+import { REQUEST_PARTS } from 'circle-design/components/permission-request';
 import { WAIT_PARTS, waitClass } from 'circle-design/components/waiting';
 import { spinnerClass } from 'circle-design/components/spinner';
 import {
@@ -1792,7 +1793,9 @@ export function InteractionDialog({
           {item.tool?.startsWith('browser_') ? (
             <BrowserApproval input={item.input} />
           ) : item.command ? (
-            <pre className="approval-command">{item.command}</pre>
+            <pre className={`${REQUEST_PARTS.what} approval-command`}>
+              {item.command}
+            </pre>
           ) : item.diff ? (
             <DiffBlock diff={item.diff} path={item.target || undefined} />
           ) : (

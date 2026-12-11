@@ -1,3 +1,7 @@
+import {
+  REQUEST_PARTS,
+  requestClass,
+} from 'circle-design/components/permission-request';
 import { FIELD_PARTS } from 'circle-design/components/text-field';
 import { linkClass } from 'circle-design/components/link';
 import { ClipboardCheck } from 'lucide-react';
@@ -153,15 +157,17 @@ function ReviewForm({
   const files = evidence?.paths.length ?? 0;
   return (
     <section
-      className="inline-request task-review-card"
+      className={`${requestClass()} inline-request task-review-card`}
       data-kind="review"
       aria-busy={busy}
     >
-      <header>
-        <ClipboardCheck size={14} />
+      <header className={REQUEST_PARTS.head}>
+        <ClipboardCheck size={14} className="ch-i" aria-hidden />
         <strong>{t('needs review')}</strong>
-        <span>{name}</span>
-        <small>{t('attempt {n}', { n: task.attempt })}</small>
+        <span className={REQUEST_PARTS.why}>{name}</span>
+        <small className={REQUEST_PARTS.from}>
+          {t('attempt {n}', { n: task.attempt })}
+        </small>
       </header>
       {files > 0 && (
         <p className="task-review-files">
@@ -257,7 +263,7 @@ function ReviewForm({
               onChange={(event) => setReason(event.target.value)}
             />
           </label>
-          <div className="request-actions">
+          <div className={`${REQUEST_PARTS.acts} request-actions`}>
             <Button
               type="submit"
               className="primary"
@@ -275,7 +281,7 @@ function ReviewForm({
           </div>
         </form>
       ) : (
-        <div className="request-actions">
+        <div className={`${REQUEST_PARTS.acts} request-actions`}>
           <Button
             className="primary"
             disabled={!ready || busy}

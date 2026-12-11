@@ -1,3 +1,7 @@
+import {
+  REQUEST_PARTS,
+  requestClass,
+} from 'circle-design/components/permission-request';
 import { useEffect, useId, useRef, useState } from 'react';
 import { Globe, KeyRound } from 'lucide-react';
 import { desktopHost } from '../host';
@@ -270,14 +274,16 @@ export function BrowserDialogRequest({
   const { answer, busy } = form;
   return (
     <section
-      className="inline-request"
+      className={`${requestClass()} inline-request`}
       data-kind="browser-dialog"
       data-testid="browser-dialog-request"
     >
-      <header>
-        <Globe size={14} />
+      <header className={REQUEST_PARTS.head}>
+        <Globe size={14} className="ch-i" aria-hidden />
         <strong>{title(dialog)}</strong>
-        <span>{t('the page in the browser waits for an answer')}</span>
+        <span className={REQUEST_PARTS.why}>
+          {t('the page in the browser waits for an answer')}
+        </span>
       </header>
       {body(dialog) && <p className="browser-dialog-message">{body(dialog)}</p>}
       <Fields dialog={dialog} form={form} />
@@ -302,21 +308,21 @@ export function BrowserHandoffRequest({
   const [busy, setBusy] = useState(false);
   return (
     <section
-      className="inline-request"
+      className={`${requestClass()} inline-request`}
       data-kind="browser-handoff"
       data-testid="browser-handoff-request"
     >
-      <header>
-        <Globe size={14} />
+      <header className={REQUEST_PARTS.head}>
+        <Globe size={14} className="ch-i" aria-hidden />
         <strong>{t('you have the browser')}</strong>
-        <span>
+        <span className={REQUEST_PARTS.why}>
           {auto
             ? t('Circle goes on by itself once you are done')
             : t('When you are done, continue here or send a message')}
         </span>
       </header>
       {reason && <p className="browser-dialog-message">{reason}</p>}
-      <div className="request-actions">
+      <div className={`${REQUEST_PARTS.acts} request-actions`}>
         <Button
           className="primary"
           disabled={busy}
@@ -453,14 +459,16 @@ export function CertificateChoiceRequest({
   const form = useChoice(sessionId, choice);
   return (
     <section
-      className="inline-request"
+      className={`${requestClass()} inline-request`}
       data-kind="browser-dialog"
       data-testid="browser-certificate-request"
     >
-      <header>
-        <KeyRound size={14} />
+      <header className={REQUEST_PARTS.head}>
+        <KeyRound size={14} className="ch-i" aria-hidden />
         <strong>{t('select a certificate')}</strong>
-        <span>{t('Circle waits for your choice')}</span>
+        <span className={REQUEST_PARTS.why}>
+          {t('Circle waits for your choice')}
+        </span>
       </header>
       <CertificateChoiceBody choice={choice} form={form} />
     </section>

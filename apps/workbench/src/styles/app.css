@@ -1540,13 +1540,7 @@ textarea.short {
   flex: 1;
   font-size: var(--ui-tiny);
 }
-.approval-command {
-  padding: 16px;
-  background: var(--write-bg);
-  border: 1px solid var(--border);
-  border-radius: 7px;
-  font-size: var(--code-size);
-  line-height: 1.8;
+.dialog-content .approval-command {
   margin-bottom: 18px;
 }
 .approval-options {
@@ -2340,65 +2334,9 @@ textarea.short {
   margin-bottom: 18px;
 }
 
-/* A request where it happens in the conversation. */
+/* A request where it happens in the conversation keeps its room. */
 .inline-request {
   margin: 8px 0 14px;
-  border: 1px solid color-mix(in srgb, var(--attention) 55%, var(--border));
-  border-radius: 9px;
-  background: color-mix(in srgb, var(--attention) 5%, var(--bg));
-  padding: 12px 14px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-.inline-request > header {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-.inline-request > header svg {
-  color: var(--attention);
-  flex-shrink: 0;
-}
-.inline-request > header strong {
-  font-family: var(--mono);
-  font-size: var(--ui-small);
-  font-weight: 600;
-}
-.inline-request[data-kind='question'] > header strong,
-.inline-request[data-kind='plan-exit'] > header strong,
-.inline-request[data-kind='hooks'] > header strong,
-.inline-request[data-kind='secret'] > header strong,
-.inline-request[data-kind='review'] > header strong {
-  font-family: inherit;
-  font-size: var(--ui-size);
-  line-height: 1.5;
-}
-.inline-request > header span {
-  color: var(--secondary);
-  font-size: var(--ui-small);
-}
-.inline-request > header small {
-  margin-left: auto;
-  color: var(--muted);
-  font-size: var(--ui-tiny);
-}
-.inline-request .approval-command {
-  margin: 0;
-}
-.request-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-}
-.request-explain {
-  display: flex;
-  gap: 8px;
-}
-.request-explain .ch-control {
-  flex: 1;
 }
 
 /* A diff as the core draws it. */
