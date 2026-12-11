@@ -1,3 +1,4 @@
+import { DIALOG_PARTS } from 'circle-design/components/dialog';
 import { FIELD_PARTS } from 'circle-design/components/text-field';
 import { useCallback, useEffect, useState } from 'react';
 import { useRuntime } from '../app/context';
@@ -273,10 +274,11 @@ export function KnowledgeSyncSettings() {
         restoreFocus
         dismissOutside={false}
         className="knowledge-dialog"
+        parts
       >
         {preview && (
           <>
-            <div className="knowledge-dialog-body">
+            <div className={`${DIALOG_PARTS.body} knowledge-dialog-body`}>
               {preview.impact ? (
                 <>
                   <dl className="knowledge-sync-facts">
@@ -336,7 +338,7 @@ export function KnowledgeSyncSettings() {
               {error && <p role="alert">{error}</p>}
               {error && <ServerAnswer sync={sync} live={false} />}
             </div>
-            <footer className="knowledge-dialog-actions">
+            <footer className={DIALOG_PARTS.foot}>
               <Button onClick={cancel}>{t('cancel')}</Button>
               <Button
                 className={

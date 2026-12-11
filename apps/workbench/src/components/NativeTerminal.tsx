@@ -1,3 +1,4 @@
+import { DIALOG_PARTS } from 'circle-design/components/dialog';
 import { FIELD_PARTS } from 'circle-design/components/text-field';
 import { menuClass, MENU_PARTS } from 'circle-design/components/dropdown-menu';
 import { useTerminalScreenReader } from '../terminal-accessibility';
@@ -1658,6 +1659,7 @@ export function NativeTerminal({
         open={serviceOpen}
         onOpenChange={setServiceOpen}
         title={t('start service')}
+        parts
       >
         <form
           className="native-service-form"
@@ -1666,7 +1668,7 @@ export function NativeTerminal({
             void createService();
           }}
         >
-          <div className="native-service-fields form-stack">
+          <div className={`${DIALOG_PARTS.body} form-stack`}>
             <label className={FIELD_PARTS.field}>
               <span className={FIELD_PARTS.label}>{t('service name')}</span>
               <input
@@ -1781,7 +1783,7 @@ export function NativeTerminal({
               </p>
             )}
           </div>
-          <div className="native-service-actions">
+          <div className={DIALOG_PARTS.foot}>
             <Button type="button" onClick={() => setServiceOpen(false)}>
               {t('cancel')}
             </Button>
@@ -1797,6 +1799,7 @@ export function NativeTerminal({
           if (!open) closeRename();
         }}
         title={t('rename terminal')}
+        parts
       >
         <form
           className="native-service-form"
@@ -1805,7 +1808,7 @@ export function NativeTerminal({
             void applyRename();
           }}
         >
-          <div className="native-service-fields form-stack">
+          <div className={`${DIALOG_PARTS.body} form-stack`}>
             <label className={FIELD_PARTS.field}>
               <span className={FIELD_PARTS.label}>{t('terminal name')}</span>
               <input
@@ -1829,7 +1832,7 @@ export function NativeTerminal({
               </p>
             )}
           </div>
-          <div className="native-service-actions">
+          <div className={DIALOG_PARTS.foot}>
             <Button type="button" onClick={closeRename}>
               {t('cancel')}
             </Button>
@@ -1845,13 +1848,16 @@ export function NativeTerminal({
           if (!open) setClosingDevice(null);
         }}
         title={t('disconnect {name}?', { name: closingDevice?.name ?? '' })}
+        parts
       >
-        <p className="dialog-paragraph">
-          {t(
-            'Circle closes this console and stops reading the device. What runs in its foreground usually ends when the wire is cut.',
-          )}
-        </p>
-        <div className="native-service-actions">
+        <div className={DIALOG_PARTS.body}>
+          <p>
+            {t(
+              'Circle closes this console and stops reading the device. What runs in its foreground usually ends when the wire is cut.',
+            )}
+          </p>
+        </div>
+        <div className={DIALOG_PARTS.foot}>
           <Button onClick={() => setClosingDevice(null)}>{t('cancel')}</Button>
           <Button
             className="danger"

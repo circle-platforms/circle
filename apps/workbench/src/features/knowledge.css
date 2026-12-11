@@ -418,11 +418,9 @@
   min-height: 140px;
   font-family: var(--mono);
 }
+/* Paths and links in a knowledge dialog break anywhere rather than widen it. */
 .knowledge-dialog-body {
   overflow-wrap: anywhere;
-  overflow: auto;
-  min-height: 0;
-  max-height: 60vh;
 }
 .knowledge-dialog pre:not(.ch-code-body),
 .knowledge-original {
@@ -432,14 +430,6 @@
   line-height: 1.65;
   max-height: 55vh;
   overflow: auto;
-}
-.knowledge-dialog-actions {
-  display: flex;
-  justify-content: space-between;
-  gap: 12px;
-  border-top: 1px solid var(--border);
-  padding-top: 16px;
-  margin-top: 16px;
 }
 .knowledge-history-row {
   display: flex;

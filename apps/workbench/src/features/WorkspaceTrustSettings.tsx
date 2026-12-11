@@ -1,3 +1,4 @@
+import { DIALOG_PARTS } from 'circle-design/components/dialog';
 import { SECTION_PARTS, SETTING_PARTS } from 'circle-design/components/section';
 import { useState } from 'react';
 import { useRuntime } from '../app/context';
@@ -89,26 +90,29 @@ export function WorkspaceTrustSettings({
         title={t('remove {name}?', {
           name: removing ? workspaceLabel(removing) : '',
         })}
+        parts
       >
         {removing && (
           <>
-            <p className="dialog-paragraph">{removing.path}</p>
-            <p className="dialog-paragraph">
-              {t(
-                'Circle stops trusting this folder and hides its conversations from the sidebar. The files stay where they are, and so does the history: archived sessions stay under all sessions, and opening the folder again trusts it once you confirm.',
-              )}
-            </p>
-            {stops && (
-              <p className="dialog-paragraph">
+            <div className={DIALOG_PARTS.body}>
+              <p>{removing.path}</p>
+              <p>
                 {t(
-                  'Terminal tabs and tasks still running in these conversations stop.',
+                  'Circle stops trusting this folder and hides its conversations from the sidebar. The files stay where they are, and so does the history: archived sessions stay under all sessions, and opening the folder again trusts it once you confirm.',
                 )}
               </p>
-            )}
-            <p className="dialog-paragraph muted">
-              {tn(sessions, '{n} conversation', '{n} conversations')}
-            </p>
-            <div className="dialog-actions">
+              {stops && (
+                <p>
+                  {t(
+                    'Terminal tabs and tasks still running in these conversations stop.',
+                  )}
+                </p>
+              )}
+              <p className="muted">
+                {tn(sessions, '{n} conversation', '{n} conversations')}
+              </p>
+            </div>
+            <div className={DIALOG_PARTS.foot}>
               <Button onClick={() => setRemoving(null)}>{t('cancel')}</Button>
               <Button
                 className="danger"

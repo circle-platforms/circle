@@ -1204,19 +1204,6 @@ button.project-chip > span:first-of-type {
   transform: translate(-50%, -50%);
   outline: none;
 }
-.dialog-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 9px;
-  margin-top: 22px;
-  flex-wrap: wrap;
-}
-.dialog-paragraph {
-  color: var(--secondary);
-  font-size: var(--ui-size);
-  line-height: 1.9;
-  margin-bottom: 15px;
-}
 .form-stack {
   display: flex;
   flex-direction: column;
@@ -1483,8 +1470,6 @@ textarea.short {
     flex: 1;
   }
   .dialog-content {
-    padding: 18px;
-    border-radius: 9px;
     max-height: 90dvh;
   }
   .dialog-content .sidebar {

@@ -1,3 +1,4 @@
+import { DIALOG_PARTS } from 'circle-design/components/dialog';
 import {
   TABLE_PARTS,
   tableClass,
@@ -164,73 +165,75 @@ export function VariablesSettings() {
               ? t('edit variable')
               : t('new variable')
         }
+        parts
       >
         {editing && (
           <form
-            className="form-stack"
             onSubmit={(event) => {
               event.preventDefault();
               submit(editing);
             }}
           >
-            <label className={FIELD_PARTS.field}>
-              <span className={FIELD_PARTS.label}>{t('variable name')}</span>
-              <input
-                className={FIELD}
-                required
-                autoFocus
-                spellCheck={false}
-                value={editing.name}
-                onChange={(event) => {
-                  const name = event.target.value.toUpperCase();
-                  setEditing({
-                    ...editing,
-                    name,
-                    secret:
-                      editing.kind === 'secret' ||
-                      (editing.chosen
-                        ? editing.secret
-                        : SECRET_NAME.test(name)),
-                  });
-                }}
-              />
-            </label>
-            <label className={FIELD_PARTS.field}>
-              <span className={FIELD_PARTS.label}>{t('variable value')}</span>
-              <input
-                className={FIELD}
-                type={editing.secret ? 'password' : 'text'}
-                autoComplete="off"
-                spellCheck={false}
-                required={editing.kind === 'variable' || !editing.previous}
-                placeholder={
-                  editing.kind === 'secret' && editing.previous
-                    ? t('leave empty to keep the value')
-                    : undefined
-                }
-                value={editing.value}
-                onChange={(event) =>
-                  setEditing({ ...editing, value: event.target.value })
-                }
-              />
-            </label>
-            <label className="check-label variable-secret">
-              <input
-                type="checkbox"
-                checked={editing.secret}
-                // A secret's value is not known here, so it cannot become plain again
-                disabled={editing.kind === 'secret'}
-                onChange={(event) =>
-                  setEditing({
-                    ...editing,
-                    secret: event.target.checked,
-                    chosen: true,
-                  })
-                }
-              />
-              {t('secret: the model never sees the value')}
-            </label>
-            <div className="dialog-actions">
+            <div className={`${DIALOG_PARTS.body} form-stack`}>
+              <label className={FIELD_PARTS.field}>
+                <span className={FIELD_PARTS.label}>{t('variable name')}</span>
+                <input
+                  className={FIELD}
+                  required
+                  autoFocus
+                  spellCheck={false}
+                  value={editing.name}
+                  onChange={(event) => {
+                    const name = event.target.value.toUpperCase();
+                    setEditing({
+                      ...editing,
+                      name,
+                      secret:
+                        editing.kind === 'secret' ||
+                        (editing.chosen
+                          ? editing.secret
+                          : SECRET_NAME.test(name)),
+                    });
+                  }}
+                />
+              </label>
+              <label className={FIELD_PARTS.field}>
+                <span className={FIELD_PARTS.label}>{t('variable value')}</span>
+                <input
+                  className={FIELD}
+                  type={editing.secret ? 'password' : 'text'}
+                  autoComplete="off"
+                  spellCheck={false}
+                  required={editing.kind === 'variable' || !editing.previous}
+                  placeholder={
+                    editing.kind === 'secret' && editing.previous
+                      ? t('leave empty to keep the value')
+                      : undefined
+                  }
+                  value={editing.value}
+                  onChange={(event) =>
+                    setEditing({ ...editing, value: event.target.value })
+                  }
+                />
+              </label>
+              <label className="check-label variable-secret">
+                <input
+                  type="checkbox"
+                  checked={editing.secret}
+                  // A secret's value is not known here, so it cannot become plain again
+                  disabled={editing.kind === 'secret'}
+                  onChange={(event) =>
+                    setEditing({
+                      ...editing,
+                      secret: event.target.checked,
+                      chosen: true,
+                    })
+                  }
+                />
+                {t('secret: the model never sees the value')}
+              </label>
+            </div>
+            <div className={DIALOG_PARTS.foot}>
               <Button type="button" onClick={() => setEditing(null)}>
                 {t('cancel')}
               </Button>

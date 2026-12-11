@@ -1,3 +1,4 @@
+import { DIALOG_PARTS } from 'circle-design/components/dialog';
 import {
   TABLE_PARTS,
   tableClass,
@@ -1226,10 +1227,11 @@ export function KnowledgePage({ section }: { section: KnowledgeSection }) {
         restoreFocus
         dismissOutside={false}
         className="knowledge-dialog"
+        parts
       >
         {draft && (
           <>
-            <div className="knowledge-dialog-body">
+            <div className={`${DIALOG_PARTS.body} knowledge-dialog-body`}>
               {shareRefusal ? (
                 <KnowledgeShareRefusalNotice refusal={shareRefusal} />
               ) : preview ? (
@@ -1393,7 +1395,7 @@ export function KnowledgePage({ section }: { section: KnowledgeSection }) {
               )}
               {error && <p role="alert">{error}</p>}
             </div>
-            <footer className="knowledge-dialog-actions">
+            <footer className={DIALOG_PARTS.foot}>
               <Button onClick={cancel}>{t('cancel')}</Button>
               <Button
                 className="primary"

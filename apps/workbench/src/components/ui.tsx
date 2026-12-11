@@ -1,3 +1,4 @@
+import { DIALOG_PARTS, dialogClass } from 'circle-design/components/dialog';
 import { tooltipClass } from 'circle-design/components/tooltip';
 import { badgeClass, dotClass } from 'circle-design/components/badge';
 import { btnClass, type ButtonVariant } from 'circle-design/components/button';
@@ -219,6 +220,7 @@ export function Modal({
   dismissOutside = true,
   onCloseAutoFocus,
   onEscapeKeyDown,
+  parts = false,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -226,6 +228,12 @@ export function Modal({
   description?: string;
   children: ReactNode;
   wide?: boolean;
+  /**
+   * The children are the dialog's parts: its body (DIALOG_PARTS.body) and, for its
+   * actions, its foot (DIALOG_PARTS.foot), which stays in view while the body scrolls.
+   * A form may wrap the two. Otherwise the children are the body.
+   */
+  parts?: boolean;
   className?: string;
   /** Restore the focused control when this dialog closes, even outside another dialog. */
   restoreFocus?: boolean;
@@ -301,7 +309,7 @@ export function Modal({
           onPointerDownOutside={(event) => {
             if (!dismissOutside) event.preventDefault();
           }}
-          className={`ch-dialog dialog-content${wide ? ' ch-dialog--lg' : ''}${className ? ` ${className}` : ''}`}
+          className={`${dialogClass({ size: wide ? 'lg' : undefined })} dialog-content${className ? ` ${className}` : ''}`}
           onCloseAutoFocus={(event) => {
             onCloseAutoFocus?.(event);
             if (event.defaultPrevented) {
@@ -367,13 +375,15 @@ export function Modal({
             if (event.key !== 'Escape') event.stopPropagation();
           }}
         >
-          <div className="ch-dialog-head">
-            <div className="ch-dialog-titles">
-              <Dialog.Title className="ch-dialog-title">{title}</Dialog.Title>
+          <div className={DIALOG_PARTS.head}>
+            <div className={DIALOG_PARTS.titles}>
+              <Dialog.Title className={DIALOG_PARTS.title}>
+                {title}
+              </Dialog.Title>
               {description && (
                 <Dialog.Description
                   id="dialog-description"
-                  className="ch-dialog-sub"
+                  className={DIALOG_PARTS.sub}
                 >
                   {description}
                 </Dialog.Description>
@@ -385,7 +395,11 @@ export function Modal({
               </button>
             </Dialog.Close>
           </div>
-          <div className="ch-dialog-body">{children}</div>
+          {parts ? (
+            children
+          ) : (
+            <div className={DIALOG_PARTS.body}>{children}</div>
+          )}
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>

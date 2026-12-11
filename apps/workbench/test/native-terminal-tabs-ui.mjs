@@ -81,7 +81,7 @@ try {
         const footerGeometry = () =>
           dialog.evaluate((element) => {
             const box = element.getBoundingClientRect();
-            const fields = element.querySelector('.native-service-fields');
+            const fields = element.querySelector('.ch-dialog-body');
             return {
               viewport: { width: innerWidth, height: innerHeight },
               dialog: box.toJSON(),
@@ -90,7 +90,7 @@ try {
                 scrollHeight: fields.scrollHeight,
               },
               buttons: [
-                ...element.querySelectorAll('.native-service-actions button'),
+                ...element.querySelectorAll('.ch-dialog-foot button'),
               ].map((button) => ({
                 text: button.textContent,
                 rect: button.getBoundingClientRect().toJSON(),
