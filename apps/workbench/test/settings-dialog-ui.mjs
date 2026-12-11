@@ -562,7 +562,9 @@ try {
       .getByRole('button', { name: 'quit and replace', exact: true })
       .click();
     await page.getByRole('dialog', { name: 'quit and replace' }).waitFor();
-    assert.equal(await page.getByRole('dialog').count(), 2);
+    // The confirmation is a modal over the settings dialog, which stays open behind it,
+    // hidden from assistive technology while the confirmation is open.
+    assert.equal(await page.locator('[role="dialog"]').count(), 2);
     await confirmLinuxUpdate(page);
     await page.waitForFunction(() =>
       window.updateFixtureActions.includes('install'),

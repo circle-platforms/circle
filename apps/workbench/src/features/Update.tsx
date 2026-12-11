@@ -1,3 +1,4 @@
+import { DIALOG_PARTS } from 'circle-design/components/dialog';
 import { WB_PARTS } from 'circle-design/components/workbench-shell';
 import {
   PROGRESS_PARTS,
@@ -8,7 +9,7 @@ import { ArrowDownToLine, RotateCw } from 'lucide-react';
 import type { UpdateAction, UpdateState } from '../../../desktop/src/contracts';
 import { desktopHost } from '../host';
 import { useRuntime } from '../app/context';
-import { Button } from '../components/common';
+import { Button, ConfirmMain, CopyableText, Modal } from '../components/common';
 import { t } from '../i18n';
 import { updateActions } from './update-actions';
 
@@ -192,7 +193,7 @@ function LinuxGuide({
             'Circle was updated. Give chrome-sandbox to root again, or it will not start:',
           )}
         </p>
-        <pre>{commands}</pre>
+        <CopyableText text={commands} label={t('copy command')} />
       </div>
     );
   if (!manual)
@@ -204,7 +205,7 @@ function LinuxGuide({
             { folder },
           )}
         </p>
-        <pre>{commands}</pre>
+        <CopyableText text={commands} label={t('copy command')} />
       </div>
     ) : null;
   return (
@@ -218,7 +219,7 @@ function LinuxGuide({
       {sandbox && (
         <li>
           {t('Give chrome-sandbox to root again, or Circle will not start:')}
-          <pre>{commands}</pre>
+          <CopyableText text={commands} label={t('copy command')} />
         </li>
       )}
       <li>{t('Then start Circle.')}</li>
@@ -237,28 +238,33 @@ function ReplaceConfirm({
   onConfirm: () => void;
 }) {
   return (
-    <div className="linux-replace-backdrop">
-      <div
-        className="linux-replace-dialog"
-        role="dialog"
-        aria-labelledby="linux-replace-title"
-      >
-        <h3 id="linux-replace-title">{t('quit and replace')}</h3>
+    <Modal
+      open
+      onOpenChange={(open) => {
+        if (!open) onCancel();
+      }}
+      title={t('quit and replace')}
+      confirm={{}}
+    >
+      <ConfirmMain icon={<RotateCw size={18} />}>
         <p>
           {t(
             'This copy will quit and replace {folder}. It will not start again until chrome-sandbox belongs to root.',
             { folder },
           )}
         </p>
-        <pre>{sandboxCommands(folder)}</pre>
-        <div className="linux-replace-actions">
-          <Button onClick={onCancel}>{t('cancel')}</Button>
-          <Button className="primary" onClick={onConfirm}>
-            {t('quit and replace')}
-          </Button>
-        </div>
+        <CopyableText
+          text={sandboxCommands(folder)}
+          label={t('copy command')}
+        />
+      </ConfirmMain>
+      <div className={DIALOG_PARTS.foot}>
+        <Button onClick={onCancel}>{t('cancel')}</Button>
+        <Button className="primary" onClick={onConfirm}>
+          {t('quit and replace')}
+        </Button>
       </div>
-    </div>
+    </Modal>
   );
 }
 
