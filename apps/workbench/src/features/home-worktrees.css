@@ -30,7 +30,7 @@
 .home-worktree small {
   max-width: clamp(90px, 15vw, 164px);
 }
-.dropdown.home-menu.home-git-project-menu {
+.ch-menu.home-menu.home-git-project-menu {
   display: flex;
   flex-direction: column;
 }
@@ -42,10 +42,10 @@
   overflow-y: auto;
   overscroll-behavior: contain;
 }
-.dropdown.home-menu.project-menu .project-location-trigger > span {
+.ch-menu.home-menu.project-menu .project-location-trigger > span {
   white-space: nowrap;
 }
-.dropdown.home-menu.project-menu.project-location-menu {
+.ch-menu.home-menu.project-menu.project-location-menu {
   display: flex;
   flex-direction: column;
   width: min(320px, var(--home-menu-width));

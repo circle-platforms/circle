@@ -1,3 +1,4 @@
+import { menuClass } from 'circle-design/components/dropdown-menu';
 import { StateDot } from './common';
 import {
   useCallback,
@@ -273,15 +274,12 @@ export function TerminalTabs({
               <ContextMenu.Trigger asChild>{body}</ContextMenu.Trigger>
               <ContextMenu.Portal>
                 <ContextMenu.Content
-                  className="dropdown session-menu"
+                  className={`${menuClass()} session-menu`}
                   onCloseAutoFocus={keepSurfaceFocus}
                 >
                   {tab.menu.map((item, place) =>
                     item.separator ? (
-                      <ContextMenu.Separator
-                        key={`sep-${tab.key}-${place}`}
-                        className="dropdown-separator"
-                      />
+                      <ContextMenu.Separator key={`sep-${tab.key}-${place}`} />
                     ) : (
                       <ContextMenu.Item
                         key={item.label}
@@ -318,7 +316,7 @@ export function TerminalTabs({
           </DropdownMenu.Trigger>
           <DropdownMenu.Portal>
             <DropdownMenu.Content
-              className="dropdown term-tabs-menu"
+              className={`${menuClass()} term-tabs-menu`}
               align="start"
               sideOffset={6}
               onCloseAutoFocus={(event) => {

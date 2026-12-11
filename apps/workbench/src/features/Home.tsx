@@ -1,3 +1,4 @@
+import { menuClass } from 'circle-design/components/dropdown-menu';
 import { RemoteBotLink } from './RemoteBotChat';
 import { taskWorkspaceIds } from '../model/session-management';
 import { workspaceHint } from '../model/workspace-label';
@@ -527,7 +528,7 @@ export function Home({
               </DropdownMenu.Trigger>
               <DropdownMenu.Portal>
                 <DropdownMenu.Content
-                  className={`dropdown composer-menu project-menu home-menu${gitProject ? ' home-git-project-menu' : ''}`}
+                  className={`${menuClass()} composer-menu project-menu home-menu${gitProject ? ' home-git-project-menu' : ''}`}
                   side="bottom"
                   avoidCollisions={false}
                   collisionPadding={8}
@@ -577,7 +578,7 @@ export function Home({
                       );
                     })}
                   </div>
-                  <DropdownMenu.Separator className="dropdown-separator" />
+                  <DropdownMenu.Separator />
                   <DropdownMenu.Item
                     disabled={!desktopHost()}
                     onSelect={openProject}
@@ -592,7 +593,7 @@ export function Home({
                   </DropdownMenu.Item>
                   {gitProject && (
                     <>
-                      <DropdownMenu.Separator className="dropdown-separator" />
+                      <DropdownMenu.Separator />
                       <HomeWorktreeMenus
                         key={gitProject.id}
                         project={gitProject}

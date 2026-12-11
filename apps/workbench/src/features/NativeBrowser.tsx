@@ -1,3 +1,4 @@
+import { menuClass } from 'circle-design/components/dropdown-menu';
 import {
   useEffect,
   useRef,
@@ -1159,7 +1160,7 @@ export function NativeBrowser({
               </DropdownMenu.Trigger>
               <DropdownMenu.Portal>
                 <DropdownMenu.Content
-                  className="dropdown browser-menu"
+                  className={`${menuClass()} browser-menu`}
                   align="end"
                   sideOffset={6}
                   onCloseAutoFocus={(event) => event.preventDefault()}
@@ -1247,7 +1248,7 @@ export function NativeBrowser({
           </DropdownMenu.Trigger>
           <DropdownMenu.Portal>
             <DropdownMenu.Content
-              className="dropdown app-menu browser-menu"
+              className={`${menuClass()} app-menu browser-menu`}
               align="end"
               sideOffset={6}
               // What an item focuses (the address, the find field) keeps the keyboard
@@ -1259,9 +1260,9 @@ export function NativeBrowser({
                 <span>{t('new tab')}</span>
                 <kbd aria-hidden="true">{formatChord('mod+t')}</kbd>
               </DropdownMenu.Item>
-              <DropdownMenu.Separator className="dropdown-separator" />
+              <DropdownMenu.Separator />
               {zoomRow}
-              <DropdownMenu.Separator className="dropdown-separator" />
+              <DropdownMenu.Separator />
               <DropdownMenu.Item disabled={!pageReady} onSelect={openFind}>
                 <span>{t('find…')}</span>
                 <kbd aria-hidden="true">{formatChord('mod+f')}</kbd>
@@ -1290,7 +1291,7 @@ export function NativeBrowser({
                     : formatChord('ctrl+shift+i')}
                 </kbd>
               </DropdownMenu.Item>
-              <DropdownMenu.Separator className="dropdown-separator" />
+              <DropdownMenu.Separator />
               <DropdownMenu.Item
                 disabled={!state?.tab}
                 onSelect={() => run('close-tab')}

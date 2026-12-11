@@ -1,3 +1,4 @@
+import { menuClass } from 'circle-design/components/dropdown-menu';
 import { StateDot } from '../components/common';
 import { DropdownMenu } from 'radix-ui';
 import {
@@ -849,7 +850,7 @@ export function Overview({
                   </DropdownMenu.Trigger>
                   <DropdownMenu.Portal>
                     <DropdownMenu.Content
-                      className="dropdown"
+                      className={menuClass()}
                       align="end"
                       sideOffset={6}
                     >

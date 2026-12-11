@@ -1,3 +1,4 @@
+import { menuClass } from 'circle-design/components/dropdown-menu';
 import {
   useEffect,
   useRef,
@@ -77,7 +78,7 @@ export function Menu({
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
         <DropdownMenu.Content
-          className="dropdown session-menu"
+          className={`${menuClass()} session-menu`}
           side={side}
           align={side === 'right' ? 'start' : 'end'}
           sideOffset={4}
@@ -244,7 +245,7 @@ export function SessionMenu({
           {archiveReason}
         </DropdownMenu.Label>
       )}
-      <DropdownMenu.Separator className="dropdown-separator" />
+      <DropdownMenu.Separator />
       <Item
         className="danger"
         icon={Trash2}
@@ -297,7 +298,7 @@ export function WorkspaceMenu({
       <DropdownMenu.Item onSelect={onCollapseAll}>
         {t('collapse all')}
       </DropdownMenu.Item>
-      <DropdownMenu.Separator className="dropdown-separator" />
+      <DropdownMenu.Separator />
       <DropdownMenu.Item
         title={archiveReason}
         disabled={

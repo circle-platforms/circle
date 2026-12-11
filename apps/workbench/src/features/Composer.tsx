@@ -1,3 +1,4 @@
+import { menuClass } from 'circle-design/components/dropdown-menu';
 import { useRuntime } from '../app/context';
 import { connectionState } from '../model/connection-state';
 import { DropdownMenu } from 'radix-ui';
@@ -98,7 +99,7 @@ export function ModeMenu({
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
         <DropdownMenu.Content
-          className={`dropdown composer-menu mode-menu${side === 'bottom' ? ' home-menu' : ''}`}
+          className={`${menuClass()} composer-menu mode-menu${side === 'bottom' ? ' home-menu' : ''}`}
           side={side}
           // Home menus always open downward and scroll within the room below;
           // flipping would cover the composer they belong to.
@@ -234,7 +235,7 @@ export function ModelMenu({
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
         <DropdownMenu.Content
-          className={`dropdown composer-menu footbar-menu model-menu${side === 'bottom' ? ' home-menu' : ''}`}
+          className={`${menuClass()} composer-menu footbar-menu model-menu${side === 'bottom' ? ' home-menu' : ''}`}
           side={side}
           // Home menus always open downward and scroll within the room below;
           // flipping would cover the composer they belong to.
@@ -253,7 +254,7 @@ export function ModelMenu({
               {model.id === session.model && <Check size={13} />}
             </DropdownMenu.Item>
           ))}
-          <DropdownMenu.Separator className="dropdown-separator" />
+          <DropdownMenu.Separator />
           <DropdownMenu.Item onSelect={onManage}>
             {t('manage models…')}
           </DropdownMenu.Item>
@@ -289,7 +290,7 @@ export function EffortMenu({
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
         <DropdownMenu.Content
-          className={`dropdown composer-menu footbar-menu effort-menu${side === 'bottom' ? ' home-menu' : ''}`}
+          className={`${menuClass()} composer-menu footbar-menu effort-menu${side === 'bottom' ? ' home-menu' : ''}`}
           side={side}
           // Home menus always open downward and scroll within the room below;
           // flipping would cover the composer they belong to.

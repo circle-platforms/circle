@@ -1,3 +1,4 @@
+import { menuClass } from 'circle-design/components/dropdown-menu';
 import { tooltipClass } from 'circle-design/components/tooltip';
 import { Tooltip, DropdownMenu } from 'radix-ui';
 import {
@@ -1096,7 +1097,7 @@ export function KnowledgePage({ section }: { section: KnowledgeSection }) {
                           </DropdownMenu.Trigger>
                           <DropdownMenu.Portal>
                             <DropdownMenu.Content
-                              className="dropdown"
+                              className={menuClass()}
                               side="top"
                               align="end"
                               sideOffset={6}

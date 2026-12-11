@@ -1,3 +1,4 @@
+import { menuClass, MENU_PARTS } from 'circle-design/components/dropdown-menu';
 import { useTerminalScreenReader } from '../terminal-accessibility';
 import {
   useCallback,
@@ -1171,7 +1172,7 @@ export function NativeTerminal({
         </DropdownMenu.Trigger>
         <DropdownMenu.Portal>
           <DropdownMenu.Content
-            className="dropdown term-menu"
+            className={`${menuClass()} term-menu`}
             align="end"
             sideOffset={6}
             // Find opens once the menu has handed the keyboard back to its button: opened
@@ -1216,7 +1217,7 @@ export function NativeTerminal({
                   <DropdownMenu.Item disabled={busy} onSelect={copyAll}>
                     {t('copy complete output')}
                   </DropdownMenu.Item>
-                  <DropdownMenu.Separator className="dropdown-separator" />
+                  <DropdownMenu.Separator />
                   <DropdownMenu.Item
                     disabled={
                       busy ||
@@ -1332,7 +1333,7 @@ export function NativeTerminal({
                     </DropdownMenu.Trigger>
                     <DropdownMenu.Portal>
                       <DropdownMenu.Content
-                        className="dropdown term-menu"
+                        className={`${menuClass()} term-menu`}
                         align="start"
                         sideOffset={6}
                         // The form opens once the menu has let go of the focus: opened
@@ -1351,9 +1352,11 @@ export function NativeTerminal({
                         </DropdownMenu.Item>
                         {devices.available && (
                           <>
-                            <DropdownMenu.Separator className="dropdown-separator" />
+                            <DropdownMenu.Separator />
                             {devices.profiles.length > 0 && (
-                              <DropdownMenu.Label className="dropdown-label">
+                              <DropdownMenu.Label
+                                className={MENU_PARTS.heading}
+                              >
                                 {t('connect to a device')}
                               </DropdownMenu.Label>
                             )}

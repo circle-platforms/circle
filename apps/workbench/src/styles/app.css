@@ -2326,28 +2326,15 @@ button.project-chip > span:first-of-type {
 .input.short {
   min-height: 75px;
 }
-.dropdown {
-  min-width: 180px;
+/* Menus are the design library's; here they only sit above the panels. */
+.ch-menu {
   z-index: 90;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  box-shadow: 0 8px 28px color-mix(in srgb, var(--fg) 12%, transparent);
-  padding: 5px;
 }
 /* The project menu opens over the greeting. --surface is nearly --bg, so the
    heading reads through it unless this panel is opaque and above the page. */
-.dropdown.project-menu {
+.ch-menu.project-menu {
   z-index: 120;
   background: var(--bg);
-}
-.dropdown [role='menuitem'] {
-  padding: 8px 10px;
-  font-size: var(--ui-small);
-  outline: none;
-  border-radius: 4px;
-  cursor: pointer;
-  color: var(--secondary);
 }
 .app-menu [role='menuitem'] {
   display: flex;
@@ -2359,10 +2346,6 @@ button.project-chip > span:first-of-type {
   color: var(--muted);
   font-family: var(--mono);
   font-size: var(--ui-tiny);
-}
-.dropdown [data-highlighted] {
-  background: var(--active);
-  color: var(--fg);
 }
 /* Read-only tips must not block the control beneath Radix's positioning box. */
 [data-radix-popper-content-wrapper]:has(.ch-tooltip),
@@ -3177,7 +3160,7 @@ button.project-chip > span:first-of-type {
   white-space: nowrap;
 }
 /* The browser panel's menu, as Chrome's: items with their keys, and the zoom row */
-.dropdown.browser-menu {
+.ch-menu.browser-menu {
   min-width: 230px;
 }
 .browser-zoom-row {
@@ -3192,7 +3175,7 @@ button.project-chip > span:first-of-type {
   flex: 1;
   margin-right: 12px;
 }
-.dropdown .browser-zoom-row [role='menuitem'] {
+.ch-menu .browser-zoom-row [role='menuitem'] {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -3200,7 +3183,7 @@ button.project-chip > span:first-of-type {
   height: 28px;
   padding: 0 6px;
 }
-.dropdown .browser-zoom-row .browser-zoom-value {
+.ch-menu .browser-zoom-row .browser-zoom-value {
   min-width: 52px;
   font-variant-numeric: tabular-nums;
 }
@@ -4365,7 +4348,7 @@ button.project-chip > span:first-of-type {
   justify-content: space-between;
   gap: 12px;
 }
-.dropdown.home-menu {
+.ch-menu.home-menu {
   --home-menu-width: max(
     1px,
     var(--radix-dropdown-menu-content-available-width, calc(100vw - 16px))
@@ -4379,20 +4362,15 @@ button.project-chip > span:first-of-type {
   overflow: auto;
   scroll-padding-block: 5px;
 }
-.dropdown.home-menu.mode-menu {
+.ch-menu.home-menu.mode-menu {
   min-width: min(290px, var(--home-menu-width));
 }
-.dropdown.home-menu.footbar-menu {
+.ch-menu.home-menu.footbar-menu {
   min-width: min(220px, var(--home-menu-width));
   max-height: min(360px, var(--home-menu-height));
 }
-.dropdown.home-menu.project-menu {
+.ch-menu.home-menu.project-menu {
   min-width: min(260px, var(--home-menu-width));
-}
-.dropdown-separator {
-  height: 1px;
-  margin: 5px 4px;
-  background: var(--border);
 }
 .popover {
   z-index: 95;

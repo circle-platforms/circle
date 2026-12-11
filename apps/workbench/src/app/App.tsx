@@ -1,3 +1,4 @@
+import { menuClass } from 'circle-design/components/dropdown-menu';
 import { RemoteBotChat } from '../features/RemoteBotChat';
 import { HubReloginForm } from '../components/HubSignIn';
 import {
@@ -1807,7 +1808,7 @@ export function App() {
                     </h1>
                     <DropdownMenu.Portal>
                       <DropdownMenu.Content
-                        className="dropdown"
+                        className={menuClass()}
                         align="start"
                         sideOffset={6}
                       >

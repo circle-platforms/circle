@@ -1,3 +1,4 @@
+import { menuClass } from 'circle-design/components/dropdown-menu';
 import { useEffect, useRef, useState } from 'react';
 import {
   Check,
@@ -112,7 +113,7 @@ ${path}`}
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
         <DropdownMenu.Content
-          className="dropdown checkout-menu"
+          className={`${menuClass()} checkout-menu`}
           align="start"
           sideOffset={6}
         >
@@ -131,7 +132,7 @@ ${path}`}
             <SquareTerminal size={14} />
             {t('open in terminal')}
           </DropdownMenu.Item>
-          <DropdownMenu.Separator className="dropdown-separator" />
+          <DropdownMenu.Separator />
           <DropdownMenu.Item disabled={!!status?.reason} onSelect={onMove}>
             <GitBranch size={14} />
             {t('continue in worktree…')}

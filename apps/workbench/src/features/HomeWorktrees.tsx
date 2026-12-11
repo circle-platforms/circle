@@ -1,3 +1,4 @@
+import { menuClass } from 'circle-design/components/dropdown-menu';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { Check, ChevronRight, GitBranch, Search } from 'lucide-react';
 import { DropdownMenu } from 'radix-ui';
@@ -150,7 +151,7 @@ function ProjectLocationMenu({
       </DropdownMenu.SubTrigger>
       <DropdownMenu.Portal>
         <DropdownMenu.SubContent
-          className="dropdown project-menu home-menu project-location-menu"
+          className={`${menuClass()} project-menu home-menu project-location-menu`}
           sideOffset={4}
           collisionPadding={8}
         >

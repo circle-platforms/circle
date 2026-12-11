@@ -464,7 +464,7 @@ try {
       await allTerminals.waitFor();
       await allTerminals.click();
       const overflowItems = page.locator(
-        '.dropdown.term-tabs-menu [role="menuitem"]',
+        '.ch-menu.term-tabs-menu [role="menuitem"]',
       );
       assert.equal(await overflowItems.count(), 10);
       await overflowItems.filter({ hasText: /^terminal 1$/ }).click();
@@ -478,7 +478,7 @@ try {
         const active = document.activeElement;
         return (
           active?.closest('#terminal-terminal-1') &&
-          !document.querySelector('.dropdown.term-tabs-menu')
+          !document.querySelector('.ch-menu.term-tabs-menu')
         );
       });
       // Also verify picking an already-mounted (non-evicted) tab from all terminals keeps focus
@@ -486,7 +486,7 @@ try {
       await allTerminals.click();
       await overflowItems.filter({ hasText: /^terminal 9$/ }).click();
       await page.waitForFunction(
-        () => !document.querySelector('.dropdown.term-tabs-menu'),
+        () => !document.querySelector('.ch-menu.term-tabs-menu'),
       );
       await page.evaluate(
         () => new Promise((done) => setTimeout(() => setTimeout(done, 0), 0)),
@@ -501,7 +501,7 @@ try {
       await allTerminals.click();
       await overflowItems.filter({ hasText: /^terminal 1$/ }).click();
       await page.waitForFunction(
-        () => !document.querySelector('.dropdown.term-tabs-menu'),
+        () => !document.querySelector('.ch-menu.term-tabs-menu'),
       );
       await page.evaluate(
         () => new Promise((done) => setTimeout(() => setTimeout(done, 0), 0)),
