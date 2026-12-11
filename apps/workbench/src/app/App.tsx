@@ -1951,7 +1951,11 @@ export function App() {
               }}
             >
               {whole && (
-                <div className="inspector-full" ref={wholeBox} tabIndex={-1} />
+                <div
+                  className={`${WB_PARTS.drawer} inspector-full`}
+                  ref={wholeBox}
+                  tabIndex={-1}
+                />
               )}
               <div
                 ref={columnsBox}
@@ -2018,8 +2022,8 @@ export function App() {
                     defaultSize={overviewShown ? OVERVIEW_WIDTH : 0}
                     className={
                       narrow
-                        ? 'inspector-column inspector-overlay'
-                        : 'inspector-column'
+                        ? `${WB_PARTS.drawer} inspector-column inspector-overlay`
+                        : `${WB_PARTS.drawer} inspector-column`
                     }
                     style={{
                       display:

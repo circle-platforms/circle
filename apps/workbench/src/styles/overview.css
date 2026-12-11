@@ -6,13 +6,13 @@
   min-width: 0;
   min-height: 0;
 }
+/* The overview is the design library's (ch-overview), on the drawer column's ground, with
+   no rule between it and the conversation. */
 .work-cluster > .overview-column {
   flex: none;
   width: 380px;
   min-width: 380px;
   min-height: 0;
-  /* No rule between the conversation and the overview; the other edges keep a 1px rule. */
-  background: var(--bg);
 }
 .work-cluster > .inspector-resource-host {
   flex: 1 1 0;
@@ -74,5 +74,4 @@
 .inspector-overlay .overview-column {
   width: 100%;
   min-width: 0;
-  border-left: 0;
 }

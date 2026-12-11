@@ -1,4 +1,5 @@
 import { EMPTY_PARTS } from 'circle-design/components/empty-state';
+import { WB_PARTS } from 'circle-design/components/workbench-shell';
 import { toastClass, TOAST_PARTS } from 'circle-design/components/toast';
 import { Tooltip } from 'radix-ui';
 import { useEffect, useState } from 'react';
@@ -134,7 +135,7 @@ export function PopoutApp({
         >
           {/* The drawer's own markup, so the mode looks as it does there. */}
           <aside
-            className="inspector work-drawer popout"
+            className={`${WB_PARTS.drawer} inspector work-drawer popout`}
             data-inspector-panel={kind}
             aria-label={t('work drawer')}
           >

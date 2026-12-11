@@ -183,12 +183,12 @@ pre:not(.ch-code-body) {
   height: auto !important;
   max-height: none !important;
 }
+/* The panel seen whole is the design library's drawer column (ch-wb-drawer); here only its room. */
 .inspector-full {
   flex: 1;
   min-height: 0;
   display: flex;
   flex-direction: column;
-  background: var(--bg);
 }
 .inspector-full > .inspector {
   flex: 1;
@@ -438,12 +438,12 @@ button.project-chip > span:first-of-type {
   /* A long name stops here, its extension still showing. */
   max-width: 240px;
 }
+/* The drawer is the design library's drawer column (ch-wb-drawer); here only its height. */
 .inspector {
   display: flex;
   flex-direction: column;
   height: 100%;
   min-height: 0;
-  background: var(--bg);
 }
 .inspector-body {
   padding: 0 16px 16px;
@@ -1501,6 +1501,7 @@ button.sidebar-brand {
   min-height: 0 !important;
   overflow: hidden !important;
 }
+/* The column laid over the conversation keeps the design library's drawer column ground. */
 .inspector-overlay {
   position: absolute;
   top: 0;
@@ -1510,8 +1511,6 @@ button.sidebar-brand {
   display: flex;
   flex-direction: column;
   width: 100%;
-  background: var(--bg);
-  border-left: 0;
 }
 .inspector-overlay > .inspector {
   flex: 1;
@@ -1601,14 +1600,14 @@ button.sidebar-brand {
   position: relative;
   flex: 0 0 auto;
 }
-/* The overview stands apart from the modes; a mode's count sits on its icon's corner. */
+/* The overview stands apart from the modes by the design library's separator
+   (ch-overview-sep); a mode's count sits on its icon's corner. */
 .drawer-mode-divider {
   flex-shrink: 0;
   align-self: center;
   width: 1px;
   height: 16px;
   margin: 0 5px;
-  background: var(--border);
 }
 .topbar-title {
   min-width: 100px;

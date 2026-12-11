@@ -1,6 +1,7 @@
 import { countClass } from 'circle-design/components/count';
 import { drawerBarClass } from 'circle-design/components/drawer';
 import { iconBtnClass } from 'circle-design/components/icon-button';
+import { OVERVIEW_PARTS } from 'circle-design/components/overview-panel';
 import { inputClass } from 'circle-design/components/text-field';
 import { TREE_PARTS } from 'circle-design/components/tree-view';
 import { WB_PARTS } from 'circle-design/components/workbench-shell';
@@ -164,7 +165,7 @@ export function PanelButtons({
         <LayoutDashboard size={15} aria-hidden />
       </button>
       <span
-        className="drawer-mode-divider"
+        className={`${OVERVIEW_PARTS.sep} drawer-mode-divider`}
         role="separator"
         aria-orientation="vertical"
       />
