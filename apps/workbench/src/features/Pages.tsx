@@ -479,11 +479,17 @@ export function ModelsPage({ onDialog }: { onDialog: Props['onDialog'] }) {
             'Applied to the current session. The connected runtime will report which levels the model accepts.',
           )}
         </p>
-        <div className="effort-options">
+        <div
+          className={`${segClass()} segmented effort-options`}
+          role="group"
+          aria-label={t('thinking depth')}
+        >
           {modelEfforts(snapshot.models, session.model).map((effort) => (
             <button
               key={effort}
+              type="button"
               className={session.effort === effort ? 'active' : ''}
+              aria-pressed={session.effort === effort}
               disabled={session.state === 'waiting'}
               onClick={() =>
                 perform(() =>

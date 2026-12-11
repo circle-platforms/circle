@@ -911,23 +911,6 @@ button.project-chip > span:first-of-type {
 .settings-block.first {
   margin-top: 0;
 }
-.effort-options {
-  display: flex;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-.effort-options button {
-  border: 1px solid var(--control-border);
-  padding: 8px 12px;
-  border-radius: 6px;
-  font-size: var(--ui-small);
-  color: var(--secondary);
-}
-.effort-options button.active {
-  border-color: var(--accent);
-  background: var(--read-bg);
-  color: var(--fg);
-}
 .ch-setting input[type='range'] {
   padding: 0;
   accent-color: var(--accent);
