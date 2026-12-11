@@ -1,3 +1,4 @@
+import { BANNER_PARTS, bannerClass } from 'circle-design/components/banner';
 import { WB_PARTS } from 'circle-design/components/workbench-shell';
 import {
   listClass,
@@ -64,6 +65,7 @@ import {
   FileText,
   Command,
   ChevronDown,
+  TriangleAlert,
 } from 'lucide-react';
 import { useRuntime } from './context';
 import { currentSession, sessionText, sessionTitle } from '../model/state';
@@ -1911,14 +1913,23 @@ export function App() {
                   : undefined;
               return hubConnection?.loginRequired && !hubConnection.signIn ? (
                 <div
-                  className="hub-relogin-banner"
+                  className={`${bannerClass({ tone: 'warn' })} hub-relogin-banner`}
                   role="region"
                   aria-label={t('Hub connection')}
                 >
-                  <HubReloginForm
-                    username={hubConnection.loginRequired.username}
-                    address={hubConnection.url}
-                  />
+                  <div className={BANNER_PARTS.in}>
+                    <TriangleAlert
+                      className={BANNER_PARTS.icon}
+                      size={16}
+                      aria-hidden="true"
+                    />
+                    <div className={BANNER_PARTS.body}>
+                      <HubReloginForm
+                        username={hubConnection.loginRequired.username}
+                        address={hubConnection.url}
+                      />
+                    </div>
+                  </div>
                 </div>
               ) : null;
             })()}

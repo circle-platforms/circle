@@ -1,3 +1,4 @@
+import { CARD_PARTS, cardClass } from 'circle-design/components/card';
 import { RADIO_PARTS, radioClass } from 'circle-design/components/radio';
 import { ERROR_PARTS, errorClass } from 'circle-design/components/error-state';
 import './GitHubConnectionCard.css';
@@ -168,13 +169,15 @@ export function GitHubConnectionCard({
       id="github-connection"
       aria-labelledby="github-connection-title"
     >
-      <div className="github-summary">
-        <div className="github-summary-head">
-          <span className="github-mark">
+      <div className={`${cardClass()} github-summary`}>
+        <div className={`${CARD_PARTS.head} github-summary-head`}>
+          <span className={`${CARD_PARTS.mark} github-mark`}>
             <GitHubMark />
           </span>
-          <div className="github-summary-title">
-            <h2 id="github-connection-title">{t('GitHub account')}</h2>
+          <div className={`${CARD_PARTS.titles} github-summary-title`}>
+            <h2 className={CARD_PARTS.title} id="github-connection-title">
+              {t('GitHub account')}
+            </h2>
             <span role="status">
               <Badge tone={chip.tone}>{chip.text}</Badge>
             </span>
@@ -187,284 +190,306 @@ export function GitHubConnectionCard({
             />
           )}
         </div>
-        {integration?.feedback}
-        {status && (
-          <p className="github-status" role={loading ? 'status' : undefined}>
-            {status}
-          </p>
-        )}
-        {!available && !loading && !integration && (
-          <NavLink to="/page/extensions">{t('extensions')}</NavLink>
-        )}
-        {available && code && (
-          <DeviceCode
-            prompt={t('enter this code in your browser')}
-            code={code}
-          />
-        )}
-        {failure && (
-          <div
-            className={`${errorClass({ inline: true, framed: true })} github-alert`}
-            role="alert"
-          >
-            <CircleAlert
-              size={16}
-              className={ERROR_PARTS.icon}
-              aria-hidden="true"
+        <div
+          className={`${CARD_PARTS.body} ${CARD_PARTS.stack} github-summary-body`}
+        >
+          {integration?.feedback}
+          {status && (
+            <p className="github-status" role={loading ? 'status' : undefined}>
+              {status}
+            </p>
+          )}
+          {!available && !loading && !integration && (
+            <NavLink to="/page/extensions">{t('extensions')}</NavLink>
+          )}
+          {available && code && (
+            <DeviceCode
+              prompt={t('enter this code in your browser')}
+              code={code}
             />
-            <div className={ERROR_PARTS.body}>
-              <p className={ERROR_PARTS.title}>
-                {loadFailed
-                  ? t('GitHub integration could not be loaded.')
-                  : reentry
-                    ? t('The saved GitHub sign-in needs to be entered again.')
+          )}
+          {failure && (
+            <div
+              className={`${errorClass({ inline: true, framed: true })} github-alert`}
+              role="alert"
+            >
+              <CircleAlert
+                size={16}
+                className={ERROR_PARTS.icon}
+                aria-hidden="true"
+              />
+              <div className={ERROR_PARTS.body}>
+                <p className={ERROR_PARTS.title}>
+                  {loadFailed
+                    ? t('GitHub integration could not be loaded.')
+                    : reentry
+                      ? t('The saved GitHub sign-in needs to be entered again.')
+                      : storageUnavailable
+                        ? t('Secure credential storage is unavailable.')
+                        : expired
+                          ? t('GitHub authorization has expired.')
+                          : denied
+                            ? t('GitHub denied access to this repository.')
+                            : requestFailed
+                              ? t(
+                                  'GitHub could not be reached or the request failed.',
+                                )
+                              : t('GitHub action could not be completed.')}
+                </p>
+                <p className={ERROR_PARTS.text}>
+                  {reentry
+                    ? t(
+                        'Circle now keeps sign-ins in a file only this account can read, and the earlier one could not be moved there. Sign in again below. Edits are kept.',
+                      )
                     : storageUnavailable
-                      ? t('Secure credential storage is unavailable.')
+                      ? t(
+                          'To continue without saving your sign-in, choose sign out when Circle closes, then start again.',
+                        )
                       : expired
-                        ? t('GitHub authorization has expired.')
+                        ? t(
+                            'Reconnect this GitHub account here. Your edits are kept.',
+                          )
                         : denied
-                          ? t('GitHub denied access to this repository.')
+                          ? t(
+                              'Review this account’s repository permissions on GitHub before retrying. Your edits are kept.',
+                            )
                           : requestFailed
                             ? t(
-                                'GitHub could not be reached or the request failed.',
+                                'Check your network and retry the read when ready. Your edits are kept.',
                               )
-                            : t('GitHub action could not be completed.')}
-              </p>
-              <p className={ERROR_PARTS.text}>
-                {reentry
-                  ? t(
-                      'Circle now keeps sign-ins in a file only this account can read, and the earlier one could not be moved there. Sign in again below. Edits are kept.',
-                    )
-                  : storageUnavailable
-                    ? t(
-                        'To continue without saving your sign-in, choose sign out when Circle closes, then start again.',
-                      )
-                    : expired
-                      ? t(
-                          'Reconnect this GitHub account here. Your edits are kept.',
-                        )
-                      : denied
-                        ? t(
-                            'Review this account’s repository permissions on GitHub before retrying. Your edits are kept.',
-                          )
-                        : requestFailed
-                          ? t(
-                              'Check your network and retry the read when ready. Your edits are kept.',
-                            )
-                          : t(
-                              'Review the connection and try the action again. Your edits are kept.',
-                            )}
-              </p>
-              <details className={ERROR_PARTS.more}>
-                <summary>
-                  <ChevronRight size={12} className="ch-i" aria-hidden="true" />
-                  {t('technical details')}
-                </summary>
-                <CopyableText
-                  text={failure}
-                  tabIndex={0}
-                  label={t('copy error details')}
-                />
-              </details>
+                            : t(
+                                'Review the connection and try the action again. Your edits are kept.',
+                              )}
+                </p>
+                <details className={ERROR_PARTS.more}>
+                  <summary>
+                    <ChevronRight
+                      size={12}
+                      className="ch-i"
+                      aria-hidden="true"
+                    />
+                    {t('technical details')}
+                  </summary>
+                  <CopyableText
+                    text={failure}
+                    tabIndex={0}
+                    label={t('copy error details')}
+                  />
+                </details>
+              </div>
             </div>
-          </div>
-        )}
-        {available && (
-          <div className="github-actions">
-            {view.state === 'authorizing' ? (
-              <>
-                {code && view.authorization?.url && (
+          )}
+          {available && (
+            <div className="github-actions">
+              {view.state === 'authorizing' ? (
+                <>
+                  {code && view.authorization?.url && (
+                    <Button
+                      className="primary"
+                      disabled={!desktopHost()?.openExternal}
+                      onClick={async () => {
+                        try {
+                          await desktopHost()?.openExternal?.(
+                            view.authorization!.url!,
+                          );
+                        } catch (reason) {
+                          setError(String(reason));
+                        }
+                      }}
+                    >
+                      {t('open GitHub')}
+                    </Button>
+                  )}
+                  <Button
+                    disabled={busy && busyAction !== 'connect'}
+                    onClick={() => command('cancel', { epoch: view.epoch })}
+                  >
+                    {t('cancel')}
+                  </Button>
+                </>
+              ) : view.state === 'connected' ? (
+                <>
+                  {onTry && (
+                    <Button className="github-try" onClick={onTry}>
+                      {t('try in a conversation')}
+                    </Button>
+                  )}
+                  <Button disabled={busy} onClick={() => command('status')}>
+                    {t('refresh')}
+                  </Button>
+                  <Button
+                    className="danger github-disconnect"
+                    disabled={busy}
+                    onClick={() => command('disconnect', { epoch: view.epoch })}
+                  >
+                    {t('disconnect')}
+                  </Button>
+                </>
+              ) : (
+                <>
                   <Button
                     className="primary"
-                    disabled={!desktopHost()?.openExternal}
-                    onClick={async () => {
-                      try {
-                        await desktopHost()?.openExternal?.(
-                          view.authorization!.url!,
-                        );
-                      } catch (reason) {
-                        setError(String(reason));
-                      }
-                    }}
+                    disabled={busy}
+                    onClick={() => void command('connect', { storage })}
                   >
-                    {t('open GitHub')}
+                    {t('connect GitHub')}
                   </Button>
-                )}
-                <Button
-                  disabled={busy && busyAction !== 'connect'}
-                  onClick={() => command('cancel', { epoch: view.epoch })}
-                >
-                  {t('cancel')}
-                </Button>
-              </>
-            ) : view.state === 'connected' ? (
-              <>
-                {onTry && (
-                  <Button className="github-try" onClick={onTry}>
-                    {t('try in a conversation')}
+                  <Button disabled={busy} onClick={() => command('status')}>
+                    {t('refresh')}
                   </Button>
+                </>
+              )}
+            </div>
+          )}
+          {tryError && (
+            <p className="github-message" role="alert">
+              {tryError}
+            </p>
+          )}
+          {available &&
+            view.lastAuthorizationOutcome === 'cancelled-before-code' && (
+              <p className="github-message" role="status">
+                {t(
+                  'GitHub authorization was cancelled before a code was ready. No new connection was established.',
                 )}
-                <Button disabled={busy} onClick={() => command('status')}>
-                  {t('refresh')}
-                </Button>
-                <Button
-                  className="danger github-disconnect"
-                  disabled={busy}
-                  onClick={() => command('disconnect', { epoch: view.epoch })}
-                >
-                  {t('disconnect')}
-                </Button>
-              </>
-            ) : (
-              <>
-                <Button
-                  className="primary"
-                  disabled={busy}
-                  onClick={() => void command('connect', { storage })}
-                >
-                  {t('connect GitHub')}
-                </Button>
-                <Button disabled={busy} onClick={() => command('status')}>
-                  {t('refresh')}
-                </Button>
-              </>
+              </p>
             )}
-          </div>
-        )}
-        {tryError && (
-          <p className="github-message" role="alert">
-            {tryError}
-          </p>
-        )}
-        {available &&
-          view.lastAuthorizationOutcome === 'cancelled-before-code' && (
+          {available && view.lastAuthorizationOutcome === 'cancelled' && (
             <p className="github-message" role="status">
-              {t(
-                'GitHub authorization was cancelled before a code was ready. No new connection was established.',
-              )}
+              {t('GitHub authorization was cancelled.')}
             </p>
           )}
-        {available && view.lastAuthorizationOutcome === 'cancelled' && (
-          <p className="github-message" role="status">
-            {t('GitHub authorization was cancelled.')}
-          </p>
-        )}
-        {available &&
-          view.state === 'disconnected' &&
-          view.remoteRevocation === 'unconfirmed' && (
-            <p className="github-message">
-              {t(
-                'Disconnected from Circle. GitHub authorization revocation is not confirmed.',
-              )}
-            </p>
-          )}
+          {available &&
+            view.state === 'disconnected' &&
+            view.remoteRevocation === 'unconfirmed' && (
+              <p className="github-message">
+                {t(
+                  'Disconnected from Circle. GitHub authorization revocation is not confirmed.',
+                )}
+              </p>
+            )}
+        </div>
       </div>
       {available &&
         view.state !== 'connected' &&
         view.state !== 'authorizing' && (
           <section
-            className="github-section"
+            className={`${cardClass()} github-section`}
             aria-labelledby="github-sign-in-title"
           >
-            <h3 id="github-sign-in-title">{t('sign-in')}</h3>
-            <div
-              className={`${RADIO_PARTS.cards} github-choices`}
-              role="radiogroup"
-              aria-labelledby="github-sign-in-title"
-            >
-              {(
-                [
+            <div className={CARD_PARTS.head}>
+              <h3 className={CARD_PARTS.title} id="github-sign-in-title">
+                {t('sign-in')}
+              </h3>
+            </div>
+            <div className={`${CARD_PARTS.body} ${CARD_PARTS.stack}`}>
+              <div
+                className={`${RADIO_PARTS.cards} github-choices`}
+                role="radiogroup"
+                aria-labelledby="github-sign-in-title"
+              >
+                {(
                   [
-                    'encrypted',
-                    t('stay signed in on this computer'),
-                    t(
-                      'Your sign-in is kept in a file only this account can read.',
-                    ),
-                  ],
-                  [
-                    'session',
-                    t('sign out when Circle closes'),
-                    t('You sign in again the next time.'),
-                  ],
-                ] as const
-              ).map(([value, title, note]) => (
-                <label key={value} className={radioClass({ card: true })}>
-                  <input
-                    type="radio"
-                    aria-label={title}
-                    name="github-storage"
-                    value={value}
-                    checked={storage === value}
-                    onChange={() => setStorage(value)}
-                  />
-                  <span className={RADIO_PARTS.text}>
-                    <span className={RADIO_PARTS.title}>{title}</span>
-                    <span className={RADIO_PARTS.hint}>{note}</span>
-                  </span>
-                </label>
-              ))}
+                    [
+                      'encrypted',
+                      t('stay signed in on this computer'),
+                      t(
+                        'Your sign-in is kept in a file only this account can read.',
+                      ),
+                    ],
+                    [
+                      'session',
+                      t('sign out when Circle closes'),
+                      t('You sign in again the next time.'),
+                    ],
+                  ] as const
+                ).map(([value, title, note]) => (
+                  <label key={value} className={radioClass({ card: true })}>
+                    <input
+                      type="radio"
+                      aria-label={title}
+                      name="github-storage"
+                      value={value}
+                      checked={storage === value}
+                      onChange={() => setStorage(value)}
+                    />
+                    <span className={RADIO_PARTS.text}>
+                      <span className={RADIO_PARTS.title}>{title}</span>
+                      <span className={RADIO_PARTS.hint}>{note}</span>
+                    </span>
+                  </label>
+                ))}
+              </div>
             </div>
           </section>
         )}
       {available && (
         <section
-          className="github-section"
+          className={`${cardClass()} github-section`}
           aria-labelledby="github-permissions-title"
         >
-          <h3 id="github-permissions-title">{t('permissions')}</h3>
-          <p className="github-section-note">
-            {t(
-              'Circle uses your connected GitHub credentials for the current workspace repository. GitHub decides which actions are allowed.',
-            )}
-          </p>
-          {usable.length > 0 && (
-            <>
-              <p className="github-section-note">{t('what Circle can do')}</p>
-              <ul className="github-capabilities">
-                {usable.map(([tool, label]) => (
-                  <li key={tool}>
-                    <Check size={14} aria-hidden="true" />
-                    <span>{label()}</span>
-                  </li>
-                ))}
-              </ul>
-            </>
-          )}
-          {!connected && (
-            <p className="github-section-note">
+          <div className={CARD_PARTS.head}>
+            <h3 className={CARD_PARTS.title} id="github-permissions-title">
+              {t('permissions')}
+            </h3>
+          </div>
+          <div className={`${CARD_PARTS.body} ${CARD_PARTS.stack}`}>
+            <p className={`${CARD_PARTS.note} github-section-note`}>
               {t(
-                'Repository tools appear after connecting an account. Writes require approval; merging remains your decision.',
+                'Circle uses your connected GitHub credentials for the current workspace repository. GitHub decides which actions are allowed.',
               )}
             </p>
-          )}
-          <TechDetails
-            className="context-source github-permissions"
-            summary={t('permission details')}
-          >
-            <p>
-              {t('additional requested permissions')}:{' '}
-              {permissions?.requested === undefined
-                ? t('not reported')
-                : permissions.requested.length
-                  ? permissions.requested.join(', ')
-                  : t('none')}
-            </p>
-            {permissions?.requested?.includes('workflow') && (
-              <p className="ch-meta panel-note">
+            {usable.length > 0 && (
+              <>
+                <p className={`${CARD_PARTS.note} github-section-note`}>
+                  {t('what Circle can do')}
+                </p>
+                <ul className="github-capabilities">
+                  {usable.map(([tool, label]) => (
+                    <li key={tool}>
+                      <Check size={14} aria-hidden="true" />
+                      <span>{label()}</span>
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )}
+            {!connected && (
+              <p className={`${CARD_PARTS.note} github-section-note`}>
                 {t(
-                  'workflow allows creating or updating GitHub Actions workflow files.',
+                  'Repository tools appear after connecting an account. Writes require approval; merging remains your decision.',
                 )}
               </p>
             )}
-            <p>
-              {t('permissions reported by GitHub')}:{' '}
-              {permissions?.granted === undefined
-                ? t('GitHub has not reported granted permissions.')
-                : permissions.granted.length
-                  ? permissions.granted.join(', ')
-                  : t('GitHub reported no permissions.')}
-            </p>
-          </TechDetails>
+            <TechDetails
+              className="context-source github-permissions"
+              summary={t('permission details')}
+            >
+              <p>
+                {t('additional requested permissions')}:{' '}
+                {permissions?.requested === undefined
+                  ? t('not reported')
+                  : permissions.requested.length
+                    ? permissions.requested.join(', ')
+                    : t('none')}
+              </p>
+              {permissions?.requested?.includes('workflow') && (
+                <p className="ch-meta panel-note">
+                  {t(
+                    'workflow allows creating or updating GitHub Actions workflow files.',
+                  )}
+                </p>
+              )}
+              <p>
+                {t('permissions reported by GitHub')}:{' '}
+                {permissions?.granted === undefined
+                  ? t('GitHub has not reported granted permissions.')
+                  : permissions.granted.length
+                    ? permissions.granted.join(', ')
+                    : t('GitHub reported no permissions.')}
+              </p>
+            </TechDetails>
+          </div>
         </section>
       )}
     </section>

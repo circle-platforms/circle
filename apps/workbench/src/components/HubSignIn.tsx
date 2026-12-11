@@ -1,3 +1,6 @@
+import { BANNER_PARTS, bannerClass } from 'circle-design/components/banner';
+import { kvClass } from 'circle-design/components/description-list';
+import { TriangleAlert } from 'lucide-react';
 import { FIELD_PARTS } from 'circle-design/components/text-field';
 import './HubConnectionCard.css';
 import { useEffect, useId, useState, type FormEvent } from 'react';
@@ -262,62 +265,73 @@ export function CertificateTrustPrompt({
 }) {
   return (
     <div
-      className="hub-cert"
+      className={`${bannerClass({ tone: 'warn' })} hub-cert`}
       role="region"
       aria-label={t('Verify the certificate before connecting.')}
     >
-      <p className="hub-cert-title">
-        {t('Verify the certificate before connecting.')}
-      </p>
-      <dl className="hub-cert-facts">
-        <dt>{t('Certificate host')}</dt>
-        <dd>
-          <code>{certificate.host}</code>
-        </dd>
-        <dt>{t('SHA-256 fingerprint')}</dt>
-        <dd>
-          <code className="hub-cert-fingerprint" tabIndex={0}>
-            {certificate.fingerprint256 || certificate.fingerprint}
-          </code>
-        </dd>
-        <dt>{t('Certificate subject')}</dt>
-        <dd>{certificate.subject}</dd>
-        <dt>{t('Certificate valid until')}</dt>
-        <dd>{certificate.validTo}</dd>
-      </dl>
-      {!certificate.privateHost && (
-        <p className="hub-status">
-          {t(
-            'Only internal network addresses can be saved permanently; public addresses must be confirmed each time.',
+      <div className={BANNER_PARTS.in}>
+        <TriangleAlert
+          className={BANNER_PARTS.icon}
+          size={16}
+          aria-hidden="true"
+        />
+        <div className={`${BANNER_PARTS.body} hub-cert-body`}>
+          <strong className={BANNER_PARTS.title}>
+            {t('Verify the certificate before connecting.')}
+          </strong>
+          <dl className={`${kvClass()} hub-cert-facts`}>
+            <dt>{t('Certificate host')}</dt>
+            <dd>
+              <code>{certificate.host}</code>
+            </dd>
+            <dt>{t('SHA-256 fingerprint')}</dt>
+            <dd>
+              <code className="hub-cert-fingerprint" tabIndex={0}>
+                {certificate.fingerprint256 || certificate.fingerprint}
+              </code>
+            </dd>
+            <dt>{t('Certificate subject')}</dt>
+            <dd>{certificate.subject}</dd>
+            <dt>{t('Certificate valid until')}</dt>
+            <dd>{certificate.validTo}</dd>
+          </dl>
+          {!certificate.privateHost && (
+            <p className="hub-status">
+              {t(
+                'Only internal network addresses can be saved permanently; public addresses must be confirmed each time.',
+              )}
+            </p>
           )}
-        </p>
-      )}
-      <div className="hub-actions hub-cert-actions">
-        {certificate.privateHost && (
-          <Button
-            className="primary"
-            type="button"
-            disabled={busy}
-            onClick={() => onTrust(true)}
-          >
-            {connectAfterTrust
-              ? t('Trust permanently and connect')
-              : t('Trust permanently and reconnect')}
-          </Button>
-        )}
-        <Button
-          className={certificate.privateHost ? undefined : 'primary'}
-          type="button"
-          disabled={busy}
-          onClick={() => onTrust(false)}
-        >
-          {connectAfterTrust ? t('Trust once and connect') : t('Trust once')}
-        </Button>
-        {onCancel && (
-          <Button type="button" disabled={busy} onClick={onCancel}>
-            {t('cancel')}
-          </Button>
-        )}
+          <div className="hub-actions hub-cert-actions">
+            {certificate.privateHost && (
+              <Button
+                className="primary"
+                type="button"
+                disabled={busy}
+                onClick={() => onTrust(true)}
+              >
+                {connectAfterTrust
+                  ? t('Trust permanently and connect')
+                  : t('Trust permanently and reconnect')}
+              </Button>
+            )}
+            <Button
+              className={certificate.privateHost ? undefined : 'primary'}
+              type="button"
+              disabled={busy}
+              onClick={() => onTrust(false)}
+            >
+              {connectAfterTrust
+                ? t('Trust once and connect')
+                : t('Trust once')}
+            </Button>
+            {onCancel && (
+              <Button type="button" disabled={busy} onClick={onCancel}>
+                {t('cancel')}
+              </Button>
+            )}
+          </div>
+        </div>
       </div>
     </div>
   );
