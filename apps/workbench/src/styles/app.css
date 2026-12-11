@@ -2358,18 +2358,6 @@ textarea.short {
   color: var(--muted);
   padding: 10px 0;
 }
-.fold-title {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  width: 100%;
-  text-align: left;
-  font-size: var(--ui-small);
-  padding: 8px;
-}
-.fold-body {
-  padding: 10px;
-}
 .plugin-error {
   padding: 25px;
   color: var(--muted);

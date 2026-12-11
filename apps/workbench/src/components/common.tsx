@@ -8,7 +8,6 @@ import {
   type BadgeTone,
 } from 'circle-design/components/badge';
 import {
-  useId,
   type HTMLAttributes,
   type InputHTMLAttributes,
   type KeyboardEvent,
@@ -17,7 +16,8 @@ import {
 import { segClass } from 'circle-design/components/segmented';
 import { switchClass, switchCtlClass } from 'circle-design/components/switch';
 import { FILE_PARTS, fileClass } from 'circle-design/components/file-chip';
-import { ChevronDown, ChevronRight, FileText, Search, X } from 'lucide-react';
+import { TECH_PARTS, techClass } from 'circle-design/components/tech-details';
+import { ChevronRight, FileText, Search, X } from 'lucide-react';
 import { Button, IconButton, ICON_BUTTON, EMPTY_STATE, SETTING } from './ui';
 import { SETTING_PARTS } from 'circle-design/components/section';
 import { t } from '../i18n';
@@ -237,25 +237,25 @@ export function Fold({
   onToggle: () => void;
   children: ReactNode;
 }) {
-  const bodyId = useId();
+  // The design library's technical details: a summary with its chevron, the body folded away.
   return (
-    <div className="fold">
-      <button
-        type="button"
-        className="fold-title"
-        onClick={onToggle}
-        aria-expanded={open}
-        aria-controls={bodyId}
-      >
-        {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+    <details
+      className={techClass()}
+      open={open}
+      onToggle={(event) => {
+        if (event.currentTarget.open !== open) onToggle();
+      }}
+    >
+      <summary>
+        <ChevronRight
+          size={12}
+          className={`ch-i ${TECH_PARTS.chev}`}
+          aria-hidden="true"
+        />
         <span>{title}</span>
-      </button>
-      {open && (
-        <div id={bodyId} className="fold-body">
-          {children}
-        </div>
-      )}
-    </div>
+      </summary>
+      <div className={TECH_PARTS.body}>{children}</div>
+    </details>
   );
 }
 // The states records and cards show; a state not listed is shown as it is.
