@@ -1,3 +1,4 @@
+import { CARD_PARTS, cardClass } from 'circle-design/components/card';
 import {
   ACCORDION_PARTS,
   accordionClass,
@@ -1520,14 +1521,17 @@ export function ExtensionsPage() {
               ...(server?.tools.map((tool) => tool.name) ?? []),
             ];
             return (
-              <article className="extension-card" key={extension.id}>
-                <div className="detail-title">
-                  <span className="extension-icon">
-                    <Icon size={21} />
+              <article
+                className={`${cardClass()} extension-card`}
+                key={extension.id}
+              >
+                <div className={`${CARD_PARTS.head} extension-card-head`}>
+                  <span className={`${CARD_PARTS.mark} extension-icon`}>
+                    <Icon size={21} aria-hidden="true" />
                   </span>
-                  <div>
-                    <h2>{extension.name}</h2>
-                    <p>
+                  <div className={CARD_PARTS.titles}>
+                    <h2 className={CARD_PARTS.title}>{extension.name}</h2>
+                    <p className={CARD_PARTS.meta}>
                       {scopeLabel(extension.scope)} · {extension.version}
                     </p>
                   </div>
@@ -1549,62 +1553,65 @@ export function ExtensionsPage() {
                     }
                   />
                 </div>
-                {registry.plugins.find(
-                  (plugin) =>
-                    plugin.runtimeExtension === extension.name && plugin.detail,
-                ) && (
-                  <NavLink
-                    to={
-                      '/page/extensions?plugin=' +
-                      registry.plugins.find(
-                        (plugin) =>
-                          plugin.runtimeExtension === extension.name &&
-                          plugin.detail,
-                      )!.id
-                    }
-                  >
-                    {t('plugin details')}
-                  </NavLink>
-                )}
-                {feedback(extension.name)}
-                {extension.error && !actions[extension.name] && (
-                  <div role="alert">
-                    <p>{extensionErrorText(extension.error)}</p>
-                    <TechDetails
-                      className="context-source"
-                      summary={t('technical details')}
+                <div className={`${CARD_PARTS.body} ${CARD_PARTS.stack}`}>
+                  {registry.plugins.find(
+                    (plugin) =>
+                      plugin.runtimeExtension === extension.name &&
+                      plugin.detail,
+                  ) && (
+                    <NavLink
+                      to={
+                        '/page/extensions?plugin=' +
+                        registry.plugins.find(
+                          (plugin) =>
+                            plugin.runtimeExtension === extension.name &&
+                            plugin.detail,
+                        )!.id
+                      }
                     >
-                      <pre className={TECH_PRE}>{extension.error}</pre>
-                    </TechDetails>
+                      {t('plugin details')}
+                    </NavLink>
+                  )}
+                  {feedback(extension.name)}
+                  {extension.error && !actions[extension.name] && (
+                    <div role="alert">
+                      <p>{extensionErrorText(extension.error)}</p>
+                      <TechDetails
+                        className="context-source"
+                        summary={t('technical details')}
+                      >
+                        <pre className={TECH_PRE}>{extension.error}</pre>
+                      </TechDetails>
+                    </div>
+                  )}
+                  <div className="ch-meta extension-contributions">
+                    <span>{tn(tools.length, '{n} tool', '{n} tools')}</span>
+                    <span>
+                      {tn(
+                        extension.commands.length,
+                        '{n} command',
+                        '{n} commands',
+                      )}
+                    </span>
+                    <span>
+                      {tn(
+                        extension.events.length,
+                        '{n} event handler',
+                        '{n} event handlers',
+                      )}
+                    </span>
                   </div>
-                )}
-                <div className="extension-contributions">
-                  <span>{tn(tools.length, '{n} tool', '{n} tools')}</span>
-                  <span>
-                    {tn(
-                      extension.commands.length,
-                      '{n} command',
-                      '{n} commands',
-                    )}
-                  </span>
-                  <span>
-                    {tn(
-                      extension.events.length,
-                      '{n} event handler',
-                      '{n} event handlers',
-                    )}
-                  </span>
+                  <TechDetails summary={t('contributions')}>
+                    <DataBlock
+                      title={t('registered items')}
+                      value={{
+                        tools,
+                        commands: extension.commands,
+                        events: extension.events,
+                      }}
+                    />
+                  </TechDetails>
                 </div>
-                <TechDetails summary={t('contributions')}>
-                  <DataBlock
-                    title={t('registered items')}
-                    value={{
-                      tools,
-                      commands: extension.commands,
-                      events: extension.events,
-                    }}
-                  />
-                </TechDetails>
               </article>
             );
           })}
@@ -1614,12 +1621,17 @@ export function ExtensionsPage() {
           {registry.plugins.map((plugin) => {
             const Icon = plugin.mark ?? plugin.icon;
             return (
-              <article className="extension-card" key={plugin.id}>
-                <div className="detail-title">
-                  <Icon size={20} />
-                  <div>
-                    <h2>{plugin.title}</h2>
-                    <p>{plugin.description}</p>
+              <article
+                className={`${cardClass()} extension-card`}
+                key={plugin.id}
+              >
+                <div className={`${CARD_PARTS.head} extension-card-head`}>
+                  <span className={`${CARD_PARTS.mark} extension-icon`}>
+                    <Icon size={21} aria-hidden="true" />
+                  </span>
+                  <div className={CARD_PARTS.titles}>
+                    <h2 className={CARD_PARTS.title}>{plugin.title}</h2>
+                    <p className={CARD_PARTS.meta}>{plugin.description}</p>
                   </div>
                   <Switch
                     label={t('enable {name} interface', {
@@ -1655,25 +1667,27 @@ export function ExtensionsPage() {
                     }}
                   />
                 </div>
-                {plugin.detail && (
-                  <NavLink to={'/page/extensions?plugin=' + plugin.id}>
-                    {t('plugin details')}
-                  </NavLink>
-                )}
-                {plugin.runtimeExtension && feedback(plugin.runtimeExtension)}
-                <p className="ch-meta panel-note">
-                  {plugin.runtimeExtension
-                    ? t('paired with runtime extension {name} · {version}', {
-                        name: plugin.runtimeExtension,
-                        version: plugin.version,
-                      }) +
-                      (pairing(plugin, snapshot.extensions).reason
-                        ? ' · ' + pairing(plugin, snapshot.extensions).reason
-                        : '')
-                    : t('bundled first-party component · {version}', {
-                        version: plugin.version,
-                      })}
-                </p>
+                <div className={`${CARD_PARTS.body} ${CARD_PARTS.stack}`}>
+                  {plugin.detail && (
+                    <NavLink to={'/page/extensions?plugin=' + plugin.id}>
+                      {t('plugin details')}
+                    </NavLink>
+                  )}
+                  {plugin.runtimeExtension && feedback(plugin.runtimeExtension)}
+                  <p className="ch-meta panel-note">
+                    {plugin.runtimeExtension
+                      ? t('paired with runtime extension {name} · {version}', {
+                          name: plugin.runtimeExtension,
+                          version: plugin.version,
+                        }) +
+                        (pairing(plugin, snapshot.extensions).reason
+                          ? ' · ' + pairing(plugin, snapshot.extensions).reason
+                          : '')
+                      : t('bundled first-party component · {version}', {
+                          version: plugin.version,
+                        })}
+                  </p>
+                </div>
               </article>
             );
           })}
