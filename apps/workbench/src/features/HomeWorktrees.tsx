@@ -208,7 +208,9 @@ function ProjectLocationMenu({
                 <span>
                   {item.name}
                   {item.hint && (
-                    <small className="project-hint">{item.hint}</small>
+                    <small className={`${MENU_PARTS.meta} project-hint`}>
+                      {item.hint}
+                    </small>
                   )}
                 </span>
                 {item.id === selected && <Check size={14} />}

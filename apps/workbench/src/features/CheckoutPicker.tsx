@@ -8,7 +8,7 @@ import {
   ROW_PARTS,
 } from 'circle-design/components/list-row';
 import { btnClass } from 'circle-design/components/button';
-import { menuClass } from 'circle-design/components/dropdown-menu';
+import { MENU_PARTS, menuClass } from 'circle-design/components/dropdown-menu';
 import { useEffect, useRef, useState } from 'react';
 import {
   Check,
@@ -148,7 +148,10 @@ ${path}`}
             {t('continue in worktree…')}
           </DropdownMenu.Item>
           {status?.reason && (
-            <p role="status" className="checkout-menu-reason">
+            <p
+              role="status"
+              className={`${MENU_PARTS.desc} checkout-menu-reason`}
+            >
               {moveError(status.reason)}
             </p>
           )}

@@ -10,10 +10,6 @@
 .session-row > .ch-icon-btn:focus-visible {
   outline: none;
 }
-.session-menu [data-disabled] {
-  opacity: 0.5;
-  cursor: default;
-}
 /* The opening click's pointerup must not land on an item and rename the row. */
 .session-menu[data-state='open'] {
   animation: session-menu-ready 160ms step-end;

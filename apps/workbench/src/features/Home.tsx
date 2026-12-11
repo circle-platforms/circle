@@ -591,7 +591,11 @@ export function Home({
                           <span>
                             {item.name}
                             {hint && (
-                              <small className="project-hint">{hint}</small>
+                              <small
+                                className={`${MENU_PARTS.meta} project-hint`}
+                              >
+                                {hint}
+                              </small>
                             )}
                           </span>
                           {item.id === project?.id && <Check size={14} />}

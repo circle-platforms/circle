@@ -389,16 +389,11 @@ button.project-chip > span:first-of-type {
   align-items: center;
   gap: 8px;
 }
-.checkout-menu [data-disabled] {
-  color: var(--muted);
-  cursor: default;
-}
+/* Why a checkout step is not open: the library's menu item description, under the item. */
 .checkout-menu-reason {
   max-width: 240px;
   margin: 0;
   padding: 0 10px 8px 32px;
-  color: var(--muted);
-  font-size: var(--ui-tiny);
 }
 .dialog-content.checkout-dialog {
   width: min(460px, calc(100vw - 32px));
@@ -619,11 +614,6 @@ button.project-chip > span:first-of-type {
   overflow: hidden;
   text-overflow: ellipsis;
   text-align: left;
-}
-/* Two folders can carry one name: the row says which folder each sits in. */
-.project-menu .project-hint {
-  margin-inline-start: 6px;
-  color: var(--muted);
 }
 .page {
   flex: 1;
