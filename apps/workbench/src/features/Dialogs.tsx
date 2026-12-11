@@ -1,3 +1,4 @@
+import { segClass } from 'circle-design/components/segmented';
 import { kbdClass } from 'circle-design/components/kbd';
 import { ExternalFileAccessPanel } from './ExternalFileAccess';
 import { desktopHost, saveExport } from '../host';
@@ -688,7 +689,7 @@ function ConnectionWizard({ onClose }: { onClose: () => void }) {
             <div className="field-label">
               {t('kind of API')}
               <div
-                className="segmented"
+                className={`${segClass()} segmented`}
                 role="radiogroup"
                 aria-label={t('kind of API')}
               >

@@ -816,26 +816,6 @@ pre {
   overflow: auto;
   margin: 0;
 }
-.segmented {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  padding: 3px;
-  background: var(--hover);
-  border-radius: 6px;
-}
-.segmented button {
-  padding: 5px 10px;
-  color: var(--muted);
-  font-size: var(--ui-small);
-  border-radius: 4px;
-  white-space: nowrap;
-}
-.segmented button.active {
-  background: var(--bg);
-  color: var(--fg);
-  box-shadow: 0 1px 3px color-mix(in srgb, var(--fg) 5%, transparent);
-}
 .pending-message {
   display: flex;
   align-items: center;

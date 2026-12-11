@@ -1,3 +1,4 @@
+import { segClass } from 'circle-design/components/segmented';
 import { menuClass } from 'circle-design/components/dropdown-menu';
 import { tooltipClass } from 'circle-design/components/tooltip';
 import { Tooltip, DropdownMenu } from 'radix-ui';
@@ -607,7 +608,7 @@ export function KnowledgePage({ section }: { section: KnowledgeSection }) {
           </div>
           {section !== 'workflows' && (
             <div
-              className="segmented knowledge-scopes"
+              className={`${segClass()} segmented knowledge-scopes`}
               role="group"
               aria-label={t('scope')}
             >

@@ -1,3 +1,4 @@
+import { segClass } from 'circle-design/components/segmented';
 import { useState, type FormEvent } from 'react';
 import { Button } from '../components/common';
 import { t } from '../i18n';
@@ -55,7 +56,7 @@ export function TerminalConnect({
           {t('protocol')}
         </span>
         <div
-          className="segmented"
+          className={`${segClass()} segmented`}
           role="group"
           aria-labelledby="term-connect-protocol"
         >

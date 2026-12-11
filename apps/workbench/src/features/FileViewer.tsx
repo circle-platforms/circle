@@ -1,3 +1,4 @@
+import { segClass } from 'circle-design/components/segmented';
 import { tooltipClass } from 'circle-design/components/tooltip';
 import { useSources } from '../components/SourceNavigation';
 import { desktopHost } from '../host';
@@ -765,7 +766,11 @@ export function FileViewer({
         </span>
       </header>
       <div className="file-view-toolbar">
-        <div className="segmented" role="group" aria-label={t('file view')}>
+        <div
+          className={`${segClass()} segmented`}
+          role="group"
+          aria-label={t('file view')}
+        >
           {(['edit', 'diff'] as const).map((item) => (
             <button
               key={item}

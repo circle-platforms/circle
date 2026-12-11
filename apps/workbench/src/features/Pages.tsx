@@ -1,3 +1,4 @@
+import { segClass } from 'circle-design/components/segmented';
 import { recordedDecision, recordedTitle } from '../model/decisions';
 import { usePlugins } from '../plugins/context';
 import { pairedSwitch, pairing } from '../plugins/registry';
@@ -1655,7 +1656,11 @@ export function ApprovalsPage() {
       title={t('approvals')}
       description={t('Allow rules belong to the current session.')}
     >
-      <div className="segmented" role="group" aria-label={t('approval mode')}>
+      <div
+        className={`${segClass()} segmented`}
+        role="group"
+        aria-label={t('approval mode')}
+      >
         {MODES.map((mode) => (
           <button
             key={mode}

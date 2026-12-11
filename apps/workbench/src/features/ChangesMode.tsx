@@ -1,3 +1,4 @@
+import { segClass } from 'circle-design/components/segmented';
 import { FileDiff } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { useRuntime } from '../app/context';
@@ -147,7 +148,11 @@ export function ChangesMode({
   return (
     <section className="changes-mode">
       <header className="mode-toolbar">
-        <div className="segmented" role="group" aria-label={t('changes')}>
+        <div
+          className={`${segClass()} segmented`}
+          role="group"
+          aria-label={t('changes')}
+        >
           {(
             [
               ['session', t('this session')],

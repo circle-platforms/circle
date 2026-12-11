@@ -323,7 +323,7 @@ for (const section of ['knowledge', 'memory'] as const)
       setLanguage(language, storage);
       const html = render(),
         scopes = html.match(
-          /class="segmented knowledge-scopes"[\s\S]*?<\/div>/,
+          /class="ch-seg segmented knowledge-scopes"[\s\S]*?<\/div>/,
         )![0];
       assert.equal((scopes.match(/<button/g) ?? []).length, 1);
       assert.match(scopes, /aria-pressed="true"/);
@@ -345,7 +345,7 @@ for (const section of ['knowledge', 'memory'] as const)
       assert.doesNotMatch(line, /Hub/);
       status.bound = true;
       const connected = render().match(
-        /class="segmented knowledge-scopes"[\s\S]*?<\/div>/,
+        /class="ch-seg segmented knowledge-scopes"[\s\S]*?<\/div>/,
       )![0];
       assert.equal((connected.match(/<button/g) ?? []).length, 3);
       assert.ok(
