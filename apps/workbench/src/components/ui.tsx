@@ -7,6 +7,12 @@ import { controlClass } from 'circle-design/components/text-field';
 import { selectClass } from 'circle-design/components/select';
 import { sectionClass, settingClass } from 'circle-design/components/section';
 import { CODE_PARTS, codeClass } from 'circle-design/components/code-block';
+import { RADIO_PARTS, radioClass } from 'circle-design/components/radio';
+import {
+  CHECK_MARKS,
+  CHECK_PARTS,
+  checkClass,
+} from 'circle-design/components/checkbox';
 import {
   BANNER_PARTS,
   bannerClass,
@@ -36,6 +42,7 @@ import {
   type PointerEvent,
   type ReactNode,
   type Ref,
+  type InputHTMLAttributes,
 } from 'react';
 import { runControlAction } from '../model/session-row';
 import { focusDialogField, focusMarkedField } from '../model/dialog-focus';
@@ -448,6 +455,59 @@ export function Notice({
         )}
       </div>
     </div>
+  );
+}
+
+/** One option of a group, as the design library's radio or checkbox row: the
+ * control, its words, a hint under them. */
+export function OptionRow({
+  type,
+  label,
+  hint,
+  hintId,
+  ...input
+}: {
+  type: 'radio' | 'checkbox';
+  label: ReactNode;
+  hint?: ReactNode;
+  hintId?: string;
+} & Omit<InputHTMLAttributes<HTMLInputElement>, 'type'>) {
+  const words = (
+    <>
+      {hint != null && hint !== '' && (
+        <span
+          className={type === 'radio' ? RADIO_PARTS.hint : CHECK_PARTS.hint}
+          id={hintId}
+        >
+          {hint}
+        </span>
+      )}
+    </>
+  );
+  if (type === 'checkbox')
+    return (
+      <label className={checkClass()}>
+        <span className={CHECK_PARTS.box}>
+          <input type="checkbox" {...input} />
+          <svg viewBox={CHECK_MARKS.viewBox} aria-hidden="true">
+            <path className={CHECK_PARTS.tick} d={CHECK_MARKS.tick} />
+            <path className={CHECK_PARTS.dash} d={CHECK_MARKS.dash} />
+          </svg>
+        </span>
+        <span className={CHECK_PARTS.text}>
+          {label}
+          {words}
+        </span>
+      </label>
+    );
+  return (
+    <label className={radioClass()}>
+      <input type="radio" {...input} />
+      <span className={RADIO_PARTS.text}>
+        <span className={RADIO_PARTS.title}>{label}</span>
+        {words}
+      </span>
+    </label>
   );
 }
 

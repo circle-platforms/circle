@@ -1,3 +1,5 @@
+import { radioGroupClass } from 'circle-design/components/radio';
+import { checkGroupClass } from 'circle-design/components/checkbox';
 import { TOOLBAR_PARTS, toolbarClass } from 'circle-design/components/toolbar';
 import { dotClass } from 'circle-design/components/badge';
 import {
@@ -67,6 +69,7 @@ import {
   FIELD,
   FIELD_BLOCK,
   BLOCK,
+  OptionRow,
 } from '../components/common';
 export const downloadFile = saveExport;
 // Dialog titles. Functions, so a title follows the language when it changes.
@@ -1775,25 +1778,26 @@ export function InteractionDialog({
             <DataBlock title={t('local response')} value={item.decision} />
           ) : item.kind === 'question' ? (
             <>
-              <div className="question-options">
+              <div
+                className={`${item.multiple ? checkGroupClass() : radioGroupClass()} question-options`}
+              >
                 {item.choices?.map((choice) => (
-                  <label key={choice}>
-                    <input
-                      type={item.multiple ? 'checkbox' : 'radio'}
-                      name="question"
-                      checked={selected.includes(choice)}
-                      onChange={(event) =>
-                        setSelected(
-                          item.multiple
-                            ? event.target.checked
-                              ? [...selected, choice]
-                              : selected.filter((value) => value !== choice)
-                            : [choice],
-                        )
-                      }
-                    />
-                    {choice}
-                  </label>
+                  <OptionRow
+                    key={choice}
+                    label={choice}
+                    type={item.multiple ? 'checkbox' : 'radio'}
+                    name="question"
+                    checked={selected.includes(choice)}
+                    onChange={(event) =>
+                      setSelected(
+                        item.multiple
+                          ? event.target.checked
+                            ? [...selected, choice]
+                            : selected.filter((value) => value !== choice)
+                          : [choice],
+                      )
+                    }
+                  />
                 ))}
               </div>
               <label className={FIELD_PARTS.label} htmlFor="question-comment">

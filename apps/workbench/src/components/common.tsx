@@ -44,6 +44,7 @@ export {
   SECTION,
   SETTING,
   BLOCK,
+  OptionRow,
   usePressAction,
 } from './ui';
 export function Page({

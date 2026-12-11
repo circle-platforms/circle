@@ -1,3 +1,5 @@
+import { radioGroupClass } from 'circle-design/components/radio';
+import { checkGroupClass } from 'circle-design/components/checkbox';
 import { btnClass } from 'circle-design/components/button';
 import { useId, useRef, useState } from 'react';
 import {
@@ -7,7 +9,7 @@ import {
   ShieldAlert,
 } from 'lucide-react';
 import { useRuntime } from '../app/context';
-import { Button, PathLink, FIELD_BLOCK } from '../components/common';
+import { Button, PathLink, FIELD_BLOCK, OptionRow } from '../components/common';
 import { DataBlock } from '../components/ui';
 import { DiffBlock } from '../components/DiffBlock';
 import type { Interaction } from '../model/types';
@@ -242,26 +244,28 @@ export function InlineRequest({
           {item.origin?.name && <small>{item.origin.name}</small>}
         </header>
         {item.choices?.length ? (
-          <div className="request-choices" role="group">
+          <div
+            className={`${item.multiple ? checkGroupClass() : radioGroupClass()} request-choices`}
+            role="group"
+          >
             {item.choices.map((choice) => (
-              <label key={choice}>
-                <input
-                  type={item.multiple ? 'checkbox' : 'radio'}
-                  name={item.id}
-                  disabled={sent}
-                  checked={selected.includes(choice)}
-                  onChange={(event) =>
-                    setSelected(
-                      item.multiple
-                        ? event.target.checked
-                          ? [...selected, choice]
-                          : selected.filter((value) => value !== choice)
-                        : [choice],
-                    )
-                  }
-                />
-                <span>{choice}</span>
-              </label>
+              <OptionRow
+                key={choice}
+                label={choice}
+                type={item.multiple ? 'checkbox' : 'radio'}
+                name={item.id}
+                disabled={sent}
+                checked={selected.includes(choice)}
+                onChange={(event) =>
+                  setSelected(
+                    item.multiple
+                      ? event.target.checked
+                        ? [...selected, choice]
+                        : selected.filter((value) => value !== choice)
+                      : [choice],
+                  )
+                }
+              />
             ))}
           </div>
         ) : null}

@@ -1,5 +1,6 @@
+import { radioGroupClass } from 'circle-design/components/radio';
 import { t } from '../i18n';
-import { FIELD_BLOCK } from '../components/common';
+import { FIELD_BLOCK, OptionRow } from '../components/common';
 
 /** plan_exit's choices in the interface's words: what the core sends, and what it does. */
 const CHOICES: Record<string, [label: () => string, note: () => string]> = {
@@ -63,26 +64,26 @@ export function PlanChoices({
   return (
     <>
       <div
-        className="request-choices plan-choices"
+        className={`${radioGroupClass()} plan-choices`}
         role="radiogroup"
         aria-labelledby={labelledBy}
       >
         {choices.map((value, index) => {
           const [label, note] = CHOICES[value] ?? [() => value, () => ''];
           return (
-            <label key={value}>
-              <input
-                type="radio"
-                name={name}
-                disabled={disabled}
-                checked={choice === value}
-                aria-label={label()}
-                aria-describedby={note() ? `${name}-${index}` : undefined}
-                onChange={() => onChoice(value)}
-              />
-              <span>{label()}</span>
-              {note() && <small id={`${name}-${index}`}>{note()}</small>}
-            </label>
+            <OptionRow
+              key={value}
+              type="radio"
+              name={name}
+              disabled={disabled}
+              checked={choice === value}
+              aria-label={label()}
+              aria-describedby={note() ? `${name}-${index}` : undefined}
+              onChange={() => onChoice(value)}
+              label={label()}
+              hint={note()}
+              hintId={`${name}-${index}`}
+            />
           );
         })}
       </div>
