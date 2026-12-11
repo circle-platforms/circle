@@ -28,42 +28,8 @@
   top: 6px;
   left: 8px;
 }
-/* The terminal itself: the screen to the edges, a quiet bar under it. */
-.inspector .native-terminal.embedded {
-  background: var(--bg);
-}
 .inspector .native-terminal-screen {
   padding: 6px 12px 4px;
-}
-.inspector .native-terminal-bar {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 6px 4px 10px;
-  border-top: 1px solid var(--border);
-}
-.inspector .native-terminal-bar .native-terminal-search {
-  flex: 1;
-  min-width: 0;
-  padding: 0;
-  gap: 2px;
-  border: 0;
-  background: none;
-}
-.inspector .native-terminal-bar .native-terminal-search > input {
-  height: 24px;
-  padding: 0 2px;
-  border: 0;
-  background: none;
-  font-size: var(--ui-small);
-  outline: none;
-  box-shadow: none;
-}
-.inspector .native-terminal-bar .native-terminal-search .ch-icon-btn {
-  width: 26px;
-  height: 26px;
-  border-radius: 6px;
-  color: var(--muted);
 }
 
 .inspector .native-terminal-surfaces:empty {

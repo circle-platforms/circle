@@ -1,5 +1,12 @@
+import { btnClass } from 'circle-design/components/button';
 import { popoverClass } from 'circle-design/components/popover';
 import { DIALOG_PARTS } from 'circle-design/components/dialog';
+import { drawerFrameClass } from 'circle-design/components/drawer';
+import {
+  findBarClass,
+  SEARCH_PARTS,
+} from 'circle-design/components/search-field';
+import { TERM_PARTS } from 'circle-design/components/terminal';
 import { FIELD_PARTS } from 'circle-design/components/text-field';
 import { menuClass, MENU_PARTS } from 'circle-design/components/dropdown-menu';
 import { useTerminalScreenReader } from '../terminal-accessibility';
@@ -301,6 +308,8 @@ function processDetails(snapshot: TerminalSnapshot) {
     .join('\n');
 }
 
+/** What the tab in front can be told to do stands in the drawer bar: the library's extra-small buttons. */
+const BAR_BUTTON = btnClass({ size: 'xs' });
 const DISMISSED_KEY = 'circle.workbench.terminal-closed';
 /** The tabs you closed: a shell that ended stays listed by the service, but not in the row. */
 function readDismissed(): Set<string> {
@@ -1138,18 +1147,29 @@ export function NativeTerminal({
   const frontName = inFront
     ? (tabs.find((tab) => tab.key === `local:${inFront.id}`)?.label ?? '')
     : '';
+  // What the tab in front can be told to do: the bar's extra-small buttons.
   const rowActions = deviceSelected ? (
     deviceSelected.held ? (
-      <Button onClick={() => devices.detach(deviceSelected)}>
+      <button
+        type="button"
+        className={BAR_BUTTON}
+        onClick={() => devices.detach(deviceSelected)}
+      >
         {t('give back')}
-      </Button>
+      </button>
     ) : deviceSelected.state === 'ready' ? (
-      <Button onClick={() => devices.attach(deviceSelected)}>
+      <button
+        type="button"
+        className={BAR_BUTTON}
+        onClick={() => devices.attach(deviceSelected)}
+      >
         {t('take over')}
-      </Button>
+      </button>
     ) : null
   ) : commandRunning && inFront ? (
-    <Button
+    <button
+      type="button"
+      className={BAR_BUTTON}
       disabled={
         stopping.includes(inFront.id) ||
         (!!commandTerminal && !capabilities?.stop)
@@ -1157,22 +1177,32 @@ export function NativeTerminal({
       onClick={() => void stopTerminal(inFront.id)}
     >
       <Square size={12} aria-hidden /> {t('stop')}
-    </Button>
+    </button>
   ) : circleInFront?.held ? (
-    <Button onClick={() => devices.giveBackTab(circleInFront)}>
+    <button
+      type="button"
+      className={BAR_BUTTON}
+      onClick={() => devices.giveBackTab(circleInFront)}
+    >
       {t('give back')}
-    </Button>
+    </button>
   ) : circleInFront?.state === 'operating' ? (
     <>
-      <Button onClick={() => devices.takeTab(circleInFront)}>
+      <button
+        type="button"
+        className={BAR_BUTTON}
+        onClick={() => devices.takeTab(circleInFront)}
+      >
         {t('take over')}
-      </Button>
-      <Button
+      </button>
+      <button
+        type="button"
+        className={BAR_BUTTON}
         aria-label={t('stop Circle in {name}', { name: frontName })}
         onClick={() => devices.stopTab(circleInFront)}
       >
         <Square size={12} aria-hidden /> {t('stop')}
-      </Button>
+      </button>
     </>
   ) : null;
   const terminalMenu =
@@ -1361,7 +1391,11 @@ export function NativeTerminal({
                       >
                         <DropdownMenu.Item disabled={busy} onSelect={create}>
                           {t('new local terminal')}
-                          {workspaceFolder && <small>{workspaceFolder}</small>}
+                          {workspaceFolder && (
+                            <small className={MENU_PARTS.meta}>
+                              {workspaceFolder}
+                            </small>
+                          )}
                         </DropdownMenu.Item>
                         {devices.available && (
                           <>
@@ -1384,7 +1418,7 @@ export function NativeTerminal({
                                 }
                               >
                                 {profile.name}
-                                <small>
+                                <small className={MENU_PARTS.meta}>
                                   {profile.target} ·{' '}
                                   {profile.transport === 'ssh'
                                     ? 'SSH'
@@ -1434,7 +1468,7 @@ export function NativeTerminal({
         }
       />
       {inFront && displayedCommand && !inFront.managedCommand && (
-        <div className="native-service-details">
+        <div className={`${TERM_PARTS.details} native-service-details`}>
           <code title={displayedCommand}>{displayedCommand}</code>
           {inFront.readiness?.port && (
             <span>localhost:{inFront.readiness.port}</span>
@@ -1450,7 +1484,7 @@ export function NativeTerminal({
           the reason, and where it ran with its process ids in the tooltip. */}
       {inFront && !['running', 'stopping'].includes(inFront.status) && (
         <div
-          className="native-terminal-exit"
+          className={`${TERM_PARTS.exit} native-terminal-exit`}
           role="status"
           title={processDetails(inFront)}
         >
@@ -1462,7 +1496,10 @@ export function NativeTerminal({
         !inFront.managedCommand &&
         inFront.kind !== 'service' &&
         !['running', 'stopping'].includes(inFront.status) && (
-          <div className="native-terminal-dead" tabIndex={0}>
+          <div
+            className={`${TERM_PARTS.dead} native-terminal-dead`}
+            tabIndex={0}
+          >
             <p>{t('this terminal has exited')}</p>
             <p>{t('press enter to restart')}</p>
             <Button disabled={busy} onClick={restart}>
@@ -1471,7 +1508,10 @@ export function NativeTerminal({
           </div>
         )}
       {error && !serviceOpen && renameFor === null && (
-        <div className="native-terminal-error" role="alert">
+        <div
+          className={`${TERM_PARTS.error} native-terminal-error`}
+          role="alert"
+        >
           <span>{disconnected ? t('not connected') : error}</span>
           <Button onClick={() => setReload((value) => value + 1)}>
             {t('retry')}
@@ -1489,12 +1529,18 @@ export function NativeTerminal({
         </div>
       )}
       {inFront?.readiness?.error && (
-        <div className="native-terminal-error" role="alert">
+        <div
+          className={`${TERM_PARTS.error} native-terminal-error`}
+          role="alert"
+        >
           {inFront.readiness.error}
         </div>
       )}
       {inFront?.error && (
-        <div className="native-terminal-error" role="alert">
+        <div
+          className={`${TERM_PARTS.error} native-terminal-error`}
+          role="alert"
+        >
           {inFront.error}
         </div>
       )}
@@ -1517,7 +1563,11 @@ export function NativeTerminal({
           <p>{t('a new terminal, or a device console')}</p>
         </PaneEmpty>
       )}
-      <div className="term-frame" data-frame={frame}>
+      <div
+        className={`${drawerFrameClass()} term-frame`}
+        data-frame={frame}
+        data-state={frame || undefined}
+      >
         <div className="native-terminal-surfaces">
           {terminals
             .filter((item) => opened.includes(item.id))
@@ -1600,7 +1650,7 @@ export function NativeTerminal({
         </div>
         {inFront && searchOpen && (
           <div className="native-terminal-bar">
-            <div className="native-terminal-search find-bar">
+            <div className={`${findBarClass()} native-terminal-search`}>
               <input
                 ref={(node) => {
                   searchInput.current = node;
@@ -1632,7 +1682,11 @@ export function NativeTerminal({
                   }
                 }}
               />
-              {!found && <span role="status">{t('no matches')}</span>}
+              {!found && (
+                <span className={SEARCH_PARTS.count} role="status">
+                  {t('no matches')}
+                </span>
+              )}
               <IconButton
                 label={t('previous match')}
                 disabled={!query}
@@ -2433,7 +2487,10 @@ function TerminalSurface({
       hidden={!visible}
     >
       {error && (
-        <div className="native-terminal-error" role="alert">
+        <div
+          className={`${TERM_PARTS.error} native-terminal-error`}
+          role="alert"
+        >
           <span>{presentHostError(error)}</span>
           <Button
             onClick={() => {
