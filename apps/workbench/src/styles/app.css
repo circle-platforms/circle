@@ -2123,7 +2123,6 @@ button.sidebar-brand {
 }
 .settings-block h3 {
   margin: 18px 0 4px;
-  font-size: var(--ui-size);
 }
 /* A file chooser a click of Circle's opened, and the conversation's downloads, under the page. */
 .browser-chooser {

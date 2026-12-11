@@ -130,7 +130,7 @@ export function VariablesSettings() {
         onEdit={(name) => open('variable', name)}
         onDelete={(name) => remove('variable', name)}
       />
-      <h3>{t('secrets')}</h3>
+      <h3 className={SECTION_PARTS.label}>{t('secrets')}</h3>
       <p className="ch-meta panel-note">
         {document.documentElement.dataset.desktop === 'win32'
           ? t(
