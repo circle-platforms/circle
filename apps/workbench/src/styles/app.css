@@ -1096,23 +1096,13 @@ textarea.short {
   inset: 0;
   overflow: auto;
 }
+/* What a browser action is given: the design library's description list, its names in a
+   100px column; a value keeps its lines, and code the reader's chosen code size. */
 .browser-approval-input {
-  display: grid;
-  gap: 8px;
-  margin: 0;
+  --kv-label: 100px;
   width: 100%;
-  font-size: var(--ui-small);
-}
-.browser-approval-input > div {
-  display: grid;
-  grid-template-columns: 100px minmax(0, 1fr);
-  gap: 8px;
-}
-.browser-approval-input dt {
-  color: var(--muted);
 }
 .browser-approval-input dd {
-  margin: 0;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }

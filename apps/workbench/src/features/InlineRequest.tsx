@@ -1,3 +1,4 @@
+import { kvClass } from 'circle-design/components/description-list';
 import { FIELD_PARTS } from 'circle-design/components/text-field';
 import {
   REQUEST_PARTS,
@@ -82,7 +83,7 @@ export function BrowserApproval({
   const rows = browserApprovalInput(input);
   if (!rows.length) return null;
   return (
-    <dl className="browser-approval-input">
+    <dl className={`${kvClass()} browser-approval-input`}>
       {rows.map(({ key, value }) => (
         <div key={key}>
           <dt>
