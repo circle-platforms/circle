@@ -614,11 +614,6 @@ button.project-chip > span:first-of-type {
 .settings-block.first {
   margin-top: 0;
 }
-.ch-setting input[type='range'] {
-  padding: 0;
-  accent-color: var(--accent);
-  max-width: 170px;
-}
 .catalog-layout {
   display: grid;
   grid-template-columns: 220px minmax(0, 1fr);
@@ -1010,9 +1005,6 @@ textarea.short {
   }
   .connection-banner code {
     flex-basis: 100%;
-  }
-  .ch-setting input[type='range'] {
-    max-width: 120px;
   }
 }
 @media (max-width: 760px) {
