@@ -1,8 +1,7 @@
 /* The task panel's pieces are the design library's sections, items, fields and errors:
-   the unsent messages over the message box (whose rules between items are still
-   developer-workbench.css's), the actions waiting to be checked in the overview, the
-   parallel tasks setting and a task's recorded checks. Only their places are the
-   workbench's. */
+   the unsent messages over the message box, the actions waiting to be checked in the
+   overview, the parallel tasks setting and a task's recorded checks. Only their places
+   are the workbench's. */
 .task-technical {
   margin: 8px 0;
   min-width: 0;

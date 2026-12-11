@@ -175,7 +175,7 @@ export function RecoveredInputs({ sessionId }: { sessionId: string }) {
         const shown = (input.payload.text || input.payload.display).trim();
         const attachments = input.payload.attachments?.length ?? 0;
         return (
-          <article key={input.id}>
+          <article key={input.id} className={SECTION_PARTS.item}>
             <div className={`${SECTION_PARTS.itemHead} task-recovery-title`}>
               <strong
                 className={`${SECTION_PARTS.itemTitle} recovered-input-text`}
@@ -205,7 +205,9 @@ export function RecoveredInputs({ sessionId }: { sessionId: string }) {
             </TechDetails>
             {discarding === input.id ? (
               <div className="tasks-actions recovered-input-confirm">
-                <span>{t('discard this message?')}</span>
+                <span className={SECTION_PARTS.text}>
+                  {t('discard this message?')}
+                </span>
                 <Button
                   className="danger"
                   disabled={busy}
