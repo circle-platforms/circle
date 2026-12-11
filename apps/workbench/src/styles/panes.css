@@ -10,7 +10,6 @@
    containing block. --header-end is the width of full view and close. */
 .inspector {
   position: relative;
-  background: var(--bg);
   --header-end: 36px;
 }
 .inspector[data-inspector-whole-button] {
@@ -23,16 +22,6 @@
   border-radius: 6px;
   color: var(--muted);
 }
-/* The terminal, browser and files: no rule under the header, the pane's own
-   background throughout, and their tabs or filter in place of the title. */
-.inspector:is(
-  [data-inspector-panel='terminal'],
-  [data-inspector-panel='browser'],
-  [data-inspector-panel='files']
-) {
-  background: var(--bg);
-}
-
 .inspector .inspector-body.flush .native-browser > .browser-tabs {
   position: absolute;
   z-index: 1;
@@ -436,17 +425,6 @@
 .inspector .files-panel > .mode-toolbar .search-field {
   flex: 1;
   min-width: 0;
-  height: 30px;
-  border-radius: 8px;
-  font-weight: 400;
-}
-.inspector .files-panel > .mode-toolbar .search-field input {
-  /* The whole field's height, so no line of the text or the placeholder is cut. */
-  align-self: stretch;
-  height: auto;
-  min-width: 0;
-  padding: 0;
-  line-height: 20px;
 }
 .inspector .files-panel > .virtual-file-tree {
   margin: 0 8px;

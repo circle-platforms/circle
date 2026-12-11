@@ -1,6 +1,9 @@
 import { countClass } from 'circle-design/components/count';
+import { drawerBarClass } from 'circle-design/components/drawer';
 import { iconBtnClass } from 'circle-design/components/icon-button';
+import { inputClass } from 'circle-design/components/text-field';
 import { TREE_PARTS } from 'circle-design/components/tree-view';
+import { WB_PARTS } from 'circle-design/components/workbench-shell';
 import { ResizableContextIndex } from '../components/ResizableContextIndex';
 import { VirtualFileTree } from '../components/VirtualFileTree';
 import { buildFileTreeRows } from '../model/virtual-file-tree';
@@ -208,7 +211,7 @@ export function Inspector(props: Props) {
   const panels = usePanels();
   return (
     <aside
-      className="inspector work-drawer"
+      className={`${WB_PARTS.drawer} inspector work-drawer`}
       aria-label={t('work drawer')}
       data-inspector-panel={props.panel}
     >
@@ -445,12 +448,13 @@ export function FilesPanel({
     });
   return (
     <div className="files-panel">
-      <header className="mode-toolbar">
+      <header className={`${drawerBarClass()} mode-toolbar`}>
         <SearchInput
           value={query}
           onChange={setQuery}
           label={t('filter files')}
           placeholder={t('filter files…')}
+          className={inputClass({ size: 'sm' })}
         />
       </header>
       <VirtualFileTree
