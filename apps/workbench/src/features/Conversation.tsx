@@ -1,3 +1,5 @@
+import { WAIT_PARTS, waitClass } from 'circle-design/components/waiting';
+import { btnClass } from 'circle-design/components/button';
 import { REPLY_PARTS } from 'circle-design/components/response';
 import { RemoteBotLink } from './RemoteBotChat';
 import { SafeFileUndo } from './SafeFileUndo';
@@ -32,6 +34,8 @@ import {
   ChevronUp,
   Pencil,
   Trash2,
+  Clock,
+  Pause,
 } from 'lucide-react';
 import { Item, Menu } from '../components/SessionMenus';
 import { DropdownMenu } from 'radix-ui';
@@ -1029,11 +1033,23 @@ export function Conversation({
           {/* A compaction under way: its line where the next message goes */}
           <CompactionRow state={session.compaction} />
           {session.state === 'waiting' && runtime.mode !== 'live' && (
-            <div className="pending-message">
-              <i />
-              {t('waiting for runtime connection')}
+            <div
+              className={`${waitClass()} pending-message`}
+              data-state="waiting"
+              role="status"
+            >
+              <span className={WAIT_PARTS.mark}>
+                <Clock size={14} className="ch-i" aria-hidden />
+              </span>
+              <span className={WAIT_PARTS.text}>
+                {t('waiting for runtime connection')}
+              </span>
               {runtime.mode === 'preview' && (
-                <button onClick={() => onDialog('connect')}>
+                <button
+                  type="button"
+                  className={btnClass({ variant: 'ghost', size: 'xs' })}
+                  onClick={() => onDialog('connect')}
+                >
                   {t('connection settings')}
                   <ArrowRight size={12} />
                 </button>
@@ -1041,8 +1057,13 @@ export function Conversation({
             </div>
           )}
           {session.state === 'paused' && (
-            <div className="pending-message">
-              {t('local conversation paused · remote state unverified')}
+            <div className={`${waitClass()} pending-message`} role="status">
+              <span className={WAIT_PARTS.mark}>
+                <Pause size={14} className="ch-i" aria-hidden />
+              </span>
+              <span className={WAIT_PARTS.text}>
+                {t('local conversation paused · remote state unverified')}
+              </span>
             </div>
           )}
           <RuntimeWaitRow sessionId={session.id} />

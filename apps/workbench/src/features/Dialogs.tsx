@@ -1,3 +1,5 @@
+import { WAIT_PARTS, waitClass } from 'circle-design/components/waiting';
+import { spinnerClass } from 'circle-design/components/spinner';
 import {
   listClass,
   rowClass,
@@ -31,6 +33,7 @@ import {
   ShieldCheck,
   Terminal,
   X,
+  Clock,
 } from 'lucide-react';
 import {
   PROVIDER_PRESETS,
@@ -449,11 +452,19 @@ function ConnectionWizard({ onClose }: { onClose: () => void }) {
         </p>
         {signInUrl ? (
           <>
-            <p className="pending-message" role="status">
-              <i />
-              {t(
-                'Sign in in your browser. If it did not open, open this address:',
-              )}
+            <p
+              className={`${waitClass()} pending-message`}
+              data-state="waiting-user"
+              role="status"
+            >
+              <span className={WAIT_PARTS.mark}>
+                <Clock size={14} className="ch-i" aria-hidden />
+              </span>
+              <span className={WAIT_PARTS.text}>
+                {t(
+                  'Sign in in your browser. If it did not open, open this address:',
+                )}
+              </span>
             </p>
             <code className="sign-in-address">{signInUrl}</code>
             <label className={FIELD_PARTS.field}>
@@ -590,9 +601,14 @@ function ConnectionWizard({ onClose }: { onClose: () => void }) {
           )}
         </p>
         {busy && (
-          <p className="pending-message" role="status">
-            <i />
-            {t('looking for models…')}
+          <p className={`${waitClass()} pending-message`} role="status">
+            <span className={WAIT_PARTS.mark}>
+              <span
+                className={spinnerClass({ size: 'sm' })}
+                aria-hidden="true"
+              />
+            </span>
+            <span className={WAIT_PARTS.text}>{t('looking for models…')}</span>
           </p>
         )}
         {problem}

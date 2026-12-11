@@ -485,39 +485,11 @@ pre:not(.ch-code-body) {
   max-height: 380px;
   overflow: auto;
 }
-.pending-message {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  color: var(--muted);
-  font-size: var(--ui-small);
-  margin: 16px 0;
-}
-.pending-message i {
-  width: 6px;
-  height: 6px;
-  background: var(--status-info);
-  border-radius: 50%;
-}
-.pending-message button {
-  margin-left: auto;
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  font-size: inherit;
-}
-/* The runtime has a command and has not answered: say what, and for how long. */
+/* A wait in the conversation stands on a line of its own. */
+.pending-message,
 .runtime-wait {
   display: flex;
-  align-items: center;
-  gap: 8px;
-  color: var(--muted);
-  font-size: var(--ui-small);
   margin: 16px 0;
-}
-.runtime-wait button {
-  margin-left: auto;
-  font-size: inherit;
 }
 .transcript-notice {
   font-size: var(--ui-small);

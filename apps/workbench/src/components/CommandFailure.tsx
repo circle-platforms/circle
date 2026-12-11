@@ -1,8 +1,10 @@
+import { WAIT_PARTS, waitClass } from 'circle-design/components/waiting';
+import { Clock } from 'lucide-react';
 import { useRuntime } from '../app/context';
 import { t } from '../i18n';
 // The row shares the conversation's words for a wait: both say what is held.
 import type { ActionFailure } from '../model/types';
-import { Button, AttentionDot } from './common';
+import { Button } from './common';
 import { FailureRow } from './FailureRow';
 
 /** What the runtime is holding right now, said where the person asked for it. */
@@ -13,9 +15,16 @@ export function RuntimeWaitRow({ sessionId }: { sessionId: string }) {
   if (!waiting || (waiting.sessionId && waiting.sessionId !== sessionId))
     return null;
   return (
-    <div className="runtime-wait" role="status" data-testid="runtime-wait">
-      <AttentionDot />
-      <span>
+    <div
+      className={`${waitClass()} runtime-wait`}
+      data-state="waiting"
+      role="status"
+      data-testid="runtime-wait"
+    >
+      <span className={WAIT_PARTS.mark}>
+        <Clock size={14} className="ch-i" aria-hidden />
+      </span>
+      <span className={WAIT_PARTS.text}>
         {t('Circle is still working on {command} · {seconds}s', {
           command: waiting.command,
           seconds: Math.ceil(waiting.waitedMs / 1000),
