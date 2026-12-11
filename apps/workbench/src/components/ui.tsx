@@ -8,6 +8,7 @@ import { selectClass } from 'circle-design/components/select';
 import { sectionClass, settingClass } from 'circle-design/components/section';
 import { CODE_PARTS, codeClass } from 'circle-design/components/code-block';
 import { RADIO_PARTS, radioClass } from 'circle-design/components/radio';
+import { ASK_PARTS } from 'circle-design/components/question-card';
 import { TECH_PARTS, techClass } from 'circle-design/components/tech-details';
 import {
   CHECK_MARKS,
@@ -462,6 +463,42 @@ export function Notice({
 
 /** One option of a group, as the design library's radio or checkbox row: the
  * control, its words, a hint under them. */
+/**
+ * An option of a question the card asks, as the design library's question card draws it:
+ * the whole row is the target, a drawn mark (round for one answer, square with a check for
+ * several) beside the label and what it does.
+ */
+export function AskOption({
+  type,
+  label,
+  hint,
+  hintId,
+  ...input
+}: {
+  type: 'radio' | 'checkbox';
+  label: ReactNode;
+  hint?: ReactNode;
+  hintId?: string;
+} & Omit<InputHTMLAttributes<HTMLInputElement>, 'type'>) {
+  return (
+    <label className={ASK_PARTS.opt}>
+      <input type={type} {...input} />
+      <span className={ASK_PARTS.mark}>
+        {type === 'checkbox' && (
+          <Check size={12} className="ch-i" aria-hidden="true" />
+        )}
+      </span>
+      <span className={ASK_PARTS.text}>
+        <span className={ASK_PARTS.label}>{label}</span>
+        {hint != null && hint !== '' && (
+          <span className={ASK_PARTS.desc} id={hintId}>
+            {hint}
+          </span>
+        )}
+      </span>
+    </label>
+  );
+}
 export function OptionRow({
   type,
   label,

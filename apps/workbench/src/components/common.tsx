@@ -45,6 +45,7 @@ export {
   SETTING,
   BLOCK,
   OptionRow,
+  AskOption,
   TechDetails,
   TECH_PRE,
   usePressAction,

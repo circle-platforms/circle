@@ -1,6 +1,6 @@
-import { radioGroupClass } from 'circle-design/components/radio';
+import { ASK_PARTS } from 'circle-design/components/question-card';
 import { t } from '../i18n';
-import { FIELD_BLOCK, OptionRow } from '../components/common';
+import { AskOption, FIELD_BLOCK } from '../components/common';
 
 /** plan_exit's choices in the interface's words: what the core sends, and what it does. */
 const CHOICES: Record<string, [label: () => string, note: () => string]> = {
@@ -64,14 +64,14 @@ export function PlanChoices({
   return (
     <>
       <div
-        className={`${radioGroupClass()} plan-choices`}
+        className={`${ASK_PARTS.opts} plan-choices`}
         role="radiogroup"
         aria-labelledby={labelledBy}
       >
         {choices.map((value, index) => {
           const [label, note] = CHOICES[value] ?? [() => value, () => ''];
           return (
-            <OptionRow
+            <AskOption
               key={value}
               type="radio"
               name={name}
@@ -91,7 +91,7 @@ export function PlanChoices({
         <textarea
           autoFocus
           disabled={disabled}
-          className={`${FIELD_BLOCK} short`}
+          className={`${FIELD_BLOCK} ${ASK_PARTS.words} short`}
           aria-label={t('what should change?')}
           placeholder={t('what should change?')}
           value={words}

@@ -4,8 +4,6 @@ import {
 } from 'circle-design/components/permission-request';
 import { ASK_PARTS, askClass } from 'circle-design/components/question-card';
 import { PLAN_PARTS } from 'circle-design/components/plan';
-import { radioGroupClass } from 'circle-design/components/radio';
-import { checkGroupClass } from 'circle-design/components/checkbox';
 import { btnClass } from 'circle-design/components/button';
 import { useId, useRef, useState } from 'react';
 import {
@@ -19,7 +17,7 @@ import {
   Button,
   PathLink,
   FIELD_BLOCK,
-  OptionRow,
+  AskOption,
   TechDetails,
 } from '../components/common';
 import { DataBlock } from '../components/ui';
@@ -267,11 +265,12 @@ export function InlineRequest({
         </header>
         {item.choices?.length ? (
           <div
-            className={`${item.multiple ? checkGroupClass() : radioGroupClass()} request-choices`}
-            role="group"
+            className={`${ASK_PARTS.opts} request-choices`}
+            role={item.multiple ? 'group' : 'radiogroup'}
+            aria-labelledby={headingId}
           >
             {item.choices.map((choice) => (
-              <OptionRow
+              <AskOption
                 key={choice}
                 label={choice}
                 type={item.multiple ? 'checkbox' : 'radio'}
@@ -294,7 +293,7 @@ export function InlineRequest({
         {failure}
         <textarea
           disabled={sent}
-          className={`${FIELD_BLOCK} short`}
+          className={`${FIELD_BLOCK} ${ASK_PARTS.words} short`}
           aria-label={t('your answer')}
           placeholder={
             item.choices?.length
