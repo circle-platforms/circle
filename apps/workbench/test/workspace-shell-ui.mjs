@@ -100,18 +100,15 @@ async function platformFonts(page, selector) {
     await cdp.detach();
   }
 }
-// The system's own face: SF Pro on macOS, Segoe UI Variable on Windows 11 and Segoe UI
-// before it, with PingFang or Microsoft YaHei for Chinese. Linux keeps its own.
-const SYSTEM_FACES = {
-  darwin: { latin: /\((\.SFNS|SFPro)/, chinese: /\(PingFang/ },
-  win32: { latin: /Segoe ?UI/i, chinese: /\(MicrosoftYaHei/i },
-}[process.platform];
+// The library's faces, bundled with the app (owner, 2026-12-09): IBM Plex Sans for Latin text and
+// IBM Plex Sans SC for Chinese, the same on every desktop. The PostScript names say which file drew it.
+const FACES = { latin: /\(IBMPlexSans[-)]/, chinese: /\(IBMPlexSansSC[-)]/ };
 async function checkFaces(page, zh) {
-  if (!SYSTEM_FACES) return;
+  await page.evaluate(() => document.fonts.ready);
   const latin = await platformFonts(page, '.session-title span');
   assert.ok(
-    latin.some((name) => SYSTEM_FACES.latin.test(name)),
-    `the title is in the system's face: ${latin}`,
+    latin.some((name) => FACES.latin.test(name)),
+    `the title is in IBM Plex Sans: ${latin}`,
   );
   if (!zh) return;
   await page.evaluate(() => {
@@ -126,10 +123,11 @@ async function checkFaces(page, zh) {
         break;
       }
   });
+  await page.evaluate(() => document.fonts.ready);
   const chinese = await platformFonts(page, '[data-face-probe]');
   assert.ok(
-    chinese.some((name) => SYSTEM_FACES.chinese.test(name)),
-    `Chinese is in the system's Chinese face: ${chinese}`,
+    chinese.some((name) => FACES.chinese.test(name)),
+    `Chinese is in IBM Plex Sans SC: ${chinese}`,
   );
 }
 async function captureModes(page, locale, theme, width) {

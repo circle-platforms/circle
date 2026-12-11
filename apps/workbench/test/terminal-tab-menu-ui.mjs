@@ -67,6 +67,17 @@ try {
   };
   const same = (expected) => async () =>
     JSON.stringify(await names()) === JSON.stringify(expected);
+  // A drag as a hand makes it: the press and the first move are on the tab, and only then does the pointer go to the
+  // tab it is dropped on. The row can be wider than its strip, and the strip then scrolls to that tab on the way;
+  // Chromium starts no drag when the strip scrolls between the press and the first move.
+  const drag = async (name, onto) => {
+    await tab(name).hover();
+    const box = await tab(name).boundingBox();
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width / 2 - 8, box.y + box.height / 2);
+    await tab(onto).hover();
+    await page.mouse.up();
+  };
   await until(same(['terminal 1', 'terminal 2', 'terminal 3']), 'three shells');
 
   // The right-click menu of a shell's tab
@@ -121,7 +132,7 @@ try {
   );
 
   // A drag to the right takes the tab past the one it is dropped on, to the end
-  await tab('terminal 1').dragTo(tab('terminal 3'));
+  await drag('terminal 1', 'terminal 3');
   await until(
     same(['build logs', 'terminal 3', 'terminal 1']),
     'the tab went to the end',
@@ -132,7 +143,7 @@ try {
     'local:term-1',
   ]);
   // and a drag to the left takes it before the one it is dropped on
-  await tab('terminal 1').dragTo(tab('build logs'));
+  await drag('terminal 1', 'build logs');
   await until(
     same(['terminal 1', 'build logs', 'terminal 3']),
     'the tab went back to the start',

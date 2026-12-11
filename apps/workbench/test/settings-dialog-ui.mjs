@@ -271,7 +271,9 @@ try {
       [0, 'N/A'],
       [0, '0.0%'],
     ]) {
-      await page.evaluate(
+      // The meters go into the stored state before the page's own script reads it: once the page runs, its first
+      // layout (the web fonts arrive after the first render) can store the whole state again and drop them.
+      await page.addInitScript(
         ({ cacheRead, cache }) => {
           const key = 'circle.workbench.preview.v1';
           const state = JSON.parse(localStorage.getItem(key));
@@ -288,10 +290,12 @@ try {
             contextWindow: 1000,
           };
           localStorage.setItem(key, JSON.stringify(state));
-          location.hash = '/page/models';
         },
         { cacheRead, cache },
       );
+      await page.evaluate(() => {
+        location.hash = '/page/models';
+      });
       await page.reload();
       const fact = settings(page)
         .locator('dt')
