@@ -1,16 +1,3 @@
-.project-actions {
-  display: flex;
-  align-items: center;
-}
-.project-name {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  text-align: left;
-  color: inherit;
-}
 /* The rename field keeps the menu's slot, as wide as the small icon button that sits
    there otherwise, so it lines up with the row highlight. */
 .session-menu-gap {
@@ -22,10 +9,6 @@
    and an open menu with a background one step darker than the row's. */
 .session-row > .ch-icon-btn:focus-visible {
   outline: none;
-}
-.project-header:focus-within .ch-icon-btn,
-.project-header .ch-icon-btn[data-state='open'] {
-  opacity: 1;
 }
 .session-menu [data-disabled] {
   opacity: 0.5;

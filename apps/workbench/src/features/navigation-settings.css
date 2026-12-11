@@ -2,21 +2,6 @@
 .sidebar .sidebar-primary {
   gap: 3px;
 }
-.sidebar .sidebar-item {
-  min-height: 34px;
-  border-radius: var(--radius-row, 8px);
-}
-.sidebar .sidebar-item > span {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.sidebar .sidebar-item.active {
-  background: var(--active);
-  color: var(--fg);
-}
-.sidebar .sidebar-item:focus-visible,
 .settings-index button:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: -2px;

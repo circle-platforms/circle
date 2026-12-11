@@ -1,3 +1,4 @@
+import { WB_PARTS } from 'circle-design/components/workbench-shell';
 import {
   SESSION_PARTS,
   sessionClass,
@@ -78,7 +79,7 @@ import { UpdateChip } from '../features/Update';
 import { SessionMenu, WorkspaceMenu } from './SessionMenus';
 const SHOWN = 8;
 // "Show more" under a list of sessions: a quiet link, indented to the rows' text.
-const SHOW_MORE = `${linkClass({ quiet: true, size: 'sm' })} show-more`;
+const SHOW_MORE = `${WB_PARTS.more} show-more`;
 /** Collapse state for the recent list. It is not a workspace id. */
 const RECENT = 'recent';
 
@@ -705,35 +706,39 @@ export function Sidebar({
       {/* The first row is left to the window's own buttons; the name is at the foot. */}
       <header className="brand" aria-hidden="true" />
       <nav className="sidebar-primary" aria-label={t('navigation')}>
-        <button className="sidebar-item" {...newSessionPress}>
-          <Plus size={15} />
+        <button
+          type="button"
+          className={`${WB_PARTS.sitem} sidebar-item`}
+          {...newSessionPress}
+        >
+          <Plus size={15} className="ch-i" aria-hidden />
           <span>{t('new session')}</span>
         </button>
         {isHubConnected(snapshot) && (
           <NavLink
             to="/page/remote-bot"
             className={({ isActive }) =>
-              isActive ? 'sidebar-item active' : 'sidebar-item'
+              `${WB_PARTS.sitem} sidebar-item${isActive ? ' active' : ''}`
             }
             onClick={onNavigate}
           >
-            <MessagesSquare size={15} />
+            <MessagesSquare size={15} className="ch-i" aria-hidden />
             <span>{t('my bot')}</span>
           </NavLink>
         )}
         <NavLink
           to="/page/sessions"
           className={({ isActive }) =>
-            isActive ? 'sidebar-item active' : 'sidebar-item'
+            `${WB_PARTS.sitem} sidebar-item${isActive ? ' active' : ''}`
           }
           onClick={onNavigate}
         >
-          <MessagesSquare size={15} />
+          <MessagesSquare size={15} className="ch-i" aria-hidden />
           <span>{t('all sessions')}</span>
         </NavLink>
       </nav>
       <nav className="sidebar-primary" aria-label={t('Circle pages')}>
-        <div className="section-label">
+        <div className={`${WB_PARTS.sideLabel} section-label`}>
           <span>Circle</span>
         </div>
         {[
@@ -745,18 +750,18 @@ export function Sidebar({
             key={id}
             to={'/page/' + id}
             className={({ isActive }) =>
-              isActive ? 'sidebar-item active' : 'sidebar-item'
+              `${WB_PARTS.sitem} sidebar-item${isActive ? ' active' : ''}`
             }
             onClick={onNavigate}
           >
-            <Icon size={15} />
+            <Icon size={15} className="ch-i" aria-hidden />
             <span>{label}</span>
           </NavLink>
         ))}
       </nav>
       {pluginPages.length > 0 && (
         <nav className="sidebar-primary" aria-label={t('pages')}>
-          <div className="section-label">
+          <div className={`${WB_PARTS.sideLabel} section-label`}>
             <span>{t('pages')}</span>
           </div>
           {pluginPages.map(({ page }) => (
@@ -764,7 +769,7 @@ export function Sidebar({
               key={page.id}
               to={`/page/${page.id}`}
               className={({ isActive }) =>
-                isActive ? 'sidebar-item active' : 'sidebar-item'
+                `${WB_PARTS.sitem} sidebar-item${isActive ? ' active' : ''}`
               }
               onClick={onNavigate}
             >
@@ -807,9 +812,9 @@ export function Sidebar({
       >
         {recent.length > 0 && (
           <section className="project">
-            <div className="project-header">
+            <div className={`${WB_PARTS.group} project-header`}>
               <button
-                className="project-name"
+                className={`${WB_PARTS.groupName} project-name`}
                 aria-expanded={!collapsed.includes(RECENT)}
                 onClick={() => toggle(RECENT, collapsed, setCollapsed)}
               >
@@ -838,11 +843,13 @@ export function Sidebar({
           return (
             <Fragment key={workspace.id}>
               {firstTask && (
-                <div className="section-label">{t('no project')}</div>
+                <div className={`${WB_PARTS.sideLabel} section-label`}>
+                  {t('no project')}
+                </div>
               )}
               <section className="project">
                 <div
-                  className={`project-header${isAimed ? ' aimed' : ''}`}
+                  className={`${WB_PARTS.group} project-header${isAimed ? ' aimed' : ''}`}
                   title={workspace.path}
                   onPointerMove={(event) =>
                     pointRow('header', { x: event.clientX, y: event.clientY })
@@ -850,17 +857,21 @@ export function Sidebar({
                   onPointerLeave={() => leaveRow('header')}
                 >
                   <button
-                    className="project-name"
+                    className={`${WB_PARTS.groupName} project-name`}
                     aria-expanded={!folded}
                     onClick={() =>
                       toggle(workspace.id, collapsed, setCollapsed)
                     }
                   >
                     {/* The folder opens with the group, the way a file list does. */}
-                    {folded ? <Folder size={13} /> : <FolderOpen size={13} />}
+                    {folded ? (
+                      <Folder size={13} className="ch-i" aria-hidden />
+                    ) : (
+                      <FolderOpen size={13} className="ch-i" aria-hidden />
+                    )}
                     <span>{label}</span>
                   </button>
-                  <div className="project-actions">
+                  <div className={`${WB_PARTS.groupActions} project-actions`}>
                     <IconButton
                       label={t('new session in {name}', { name: label })}
                       tipOpen={scrollClosed ? false : undefined}

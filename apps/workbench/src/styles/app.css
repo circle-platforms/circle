@@ -280,20 +280,7 @@ pre:not(.ch-code-body) {
   justify-content: flex-start !important;
   background: var(--bg) !important;
 }
-.section-label {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  color: var(--muted);
-  font-size: var(--ui-tiny);
-  padding: 9px 8px;
-}
-.section-label button {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  font-size: inherit;
-}
+
 .sidebar-nav a:hover {
   background: var(--hover);
 }
@@ -2064,23 +2051,6 @@ textarea.short {
   gap: 1px;
   padding-bottom: 10px;
 }
-.sidebar-item {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  height: 32px;
-  padding: 0 10px;
-  border-radius: 7px;
-  color: var(--secondary);
-  font-size: var(--ui-size);
-  text-align: left;
-  width: 100%;
-}
-.sidebar-item:hover,
-.sidebar-item.active {
-  background: var(--hover);
-  color: var(--fg);
-}
 .project-list {
   flex: 1;
   min-height: 0;
@@ -2092,64 +2062,15 @@ textarea.short {
 .project {
   margin-top: 12px;
 }
-.project-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  height: 28px;
-  padding: 0 4px 0 10px;
-  color: var(--muted);
-  font-size: var(--ui-small);
-  border-radius: 6px;
-}
-/* The folder row answers to the pointer, and to a new session drafted in it. */
-.project-header:hover {
-  background: var(--hover);
-}
 .project-header.aimed {
   background: var(--active);
   color: var(--fg);
-}
-.project-name {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  min-width: 0;
-  border: 0;
-  background: none;
-  color: inherit;
-  font: inherit;
-  cursor: pointer;
-  padding: 0;
-}
-.project-name svg {
-  flex-shrink: 0;
-  opacity: 0.75;
-}
-.project-header span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.project-header .ch-icon-btn {
-  width: 24px;
-  height: 24px;
-  opacity: 0;
-}
-.project-header:hover .ch-icon-btn,
-.project-header .ch-icon-btn:focus-visible {
-  opacity: 1;
 }
 /* A session under its project lines up with the project's name. */
 .session-row > .session-link {
   padding-left: 22px;
 }
-.show-more {
-  /* Under the session rows, in line with their text, and as quiet as their times. */
-  align-self: flex-start;
-  margin: 4px 10px 4px 22px;
-  color: var(--muted);
-}
+
 .sidebar-footer {
   display: flex;
   align-items: center;
