@@ -259,14 +259,12 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* A list that could not load says so above the list, a setting that failed under the actions. */
 .knowledge-error {
-  padding: 12px 16px;
-  color: var(--negative-text);
-  font-size: 13px;
-  overflow-wrap: anywhere;
-  display: flex;
-  align-items: center;
-  gap: 8px;
+  padding: 12px 16px 0;
+}
+.knowledge-sync-settings .knowledge-error {
+  padding: 14px 0 0;
 }
 .knowledge-field {
   margin: 12px 0;

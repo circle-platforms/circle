@@ -2,7 +2,13 @@ import { DIALOG_PARTS } from 'circle-design/components/dialog';
 import { FIELD_PARTS } from 'circle-design/components/text-field';
 import { useCallback, useEffect, useState } from 'react';
 import { useRuntime } from '../app/context';
-import { Button, CopyButton, Modal, CHOICE } from '../components/common';
+import {
+  Button,
+  CopyButton,
+  Modal,
+  Notice,
+  CHOICE,
+} from '../components/common';
 import { desktopHost } from '../host';
 import { t } from '../i18n';
 import { shownTime } from '../model/time';
@@ -255,9 +261,11 @@ export function KnowledgeSyncSettings() {
         )}
       </div>
       {error && (
-        <p className="knowledge-error" role="alert">
-          {error}
-        </p>
+        <div className="knowledge-error">
+          <Notice tone="fail" role="alert">
+            {error}
+          </Notice>
+        </div>
       )}
       <Modal
         open={!!preview}
@@ -335,7 +343,11 @@ export function KnowledgeSyncSettings() {
                   )}
                 </>
               )}
-              {error && <p role="alert">{error}</p>}
+              {error && (
+                <Notice tone="fail" role="alert">
+                  {error}
+                </Notice>
+              )}
               {error && <ServerAnswer sync={sync} live={false} />}
             </div>
             <footer className={DIALOG_PARTS.foot}>

@@ -52,6 +52,7 @@ import {
   IconButton,
   Modal,
   SearchInput,
+  Notice,
   CHOICE,
   FIELD,
 } from '../components/common';
@@ -776,9 +777,14 @@ export function KnowledgePage({ section }: { section: KnowledgeSection }) {
           </div>
         </header>
         {error && (
-          <div className="knowledge-error" role="alert">
-            {error}
-            <Button onClick={reload}>{t('retry')}</Button>
+          <div className="knowledge-error">
+            <Notice
+              tone="fail"
+              role="alert"
+              actions={<Button onClick={reload}>{t('retry')}</Button>}
+            >
+              {error}
+            </Notice>
           </div>
         )}
         <div
@@ -1544,7 +1550,11 @@ export function KnowledgePage({ section }: { section: KnowledgeSection }) {
                   )}
                 </>
               )}
-              {error && <p role="alert">{error}</p>}
+              {error && (
+                <Notice tone="fail" role="alert">
+                  {error}
+                </Notice>
+              )}
             </div>
             <footer className={DIALOG_PARTS.foot}>
               <Button onClick={cancel}>{t('cancel')}</Button>
