@@ -440,7 +440,14 @@ export function FileChip({
         aria-hidden="true"
       />
       {onClick ? (
-        <button type="button" className={FILE_PARTS.name} onClick={onClick}>
+        // The library lays the name's base and extension out as two boxes, which a
+        // reader would name with a space between them: the button says the name whole
+        <button
+          type="button"
+          className={FILE_PARTS.name}
+          aria-label={name}
+          onClick={onClick}
+        >
           {parts}
         </button>
       ) : (

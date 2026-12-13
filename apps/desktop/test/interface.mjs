@@ -1019,11 +1019,11 @@ try {
   // are paired with their runtime extensions and stay off in preview. The activity and
   // device terminal components went with their panels: the overview and the
   // terminal mode, which are Circle's own, hold that work now.
-  assert.equal(await page.getByRole('checkbox').count(), 4);
+  assert.equal(await page.getByRole('switch').count(), 4);
   for (const name of ['file and diff inspector', 'browser pane'])
     assert.equal(
       await page
-        .getByRole('checkbox', {
+        .getByRole('switch', {
           name: `enable ${name} interface`,
           exact: true,
         })
@@ -1034,7 +1034,7 @@ try {
   for (const name of ['GitHub', 'Hub'])
     assert.equal(
       await page
-        .getByRole('checkbox', {
+        .getByRole('switch', {
           name: `enable ${name} interface`,
           exact: true,
         })

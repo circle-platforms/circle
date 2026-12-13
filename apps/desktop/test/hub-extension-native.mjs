@@ -178,7 +178,7 @@ try {
 
   // The extension's switch is the Hub's connection's: off drops it, on brings it back on the same sign-in
   await route('/page/extensions');
-  const listedSwitch = listed.getByRole('checkbox', {
+  const listedSwitch = listed.getByRole('switch', {
     name: 'enable hub',
     exact: true,
   });

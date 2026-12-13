@@ -1337,23 +1337,23 @@ try {
     'browser pane',
   ].map((title) => `enable ${title} interface`);
   assert.equal(
-    await page.getByRole('checkbox').count(),
+    await page.getByRole('switch').count(),
     expectedInterfaces.length,
   );
   for (const name of expectedInterfaces)
     assert.equal(
-      await page.getByRole('checkbox', { name, exact: true }).count(),
+      await page.getByRole('switch', { name, exact: true }).count(),
       1,
-      `the interface list contains exactly one ${name} checkbox`,
+      `the interface list contains exactly one ${name} switch`,
     );
   await page
-    .getByRole('checkbox', {
+    .getByRole('switch', {
       name: 'enable file and diff inspector interface',
       exact: true,
     })
     .uncheck();
   await page
-    .getByRole('checkbox', {
+    .getByRole('switch', {
       name: 'enable file and diff inspector interface',
       exact: true,
     })
