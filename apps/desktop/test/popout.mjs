@@ -873,7 +873,7 @@ try {
     async () => (await look(popped)).size === '14px',
     'and the default text again',
   );
-  await themes.getByRole('button', { name: 'auto', exact: true }).click();
+  await themes.getByRole('radio', { name: 'auto', exact: true }).click();
   for (const scheme of ['dark', 'light']) {
     await popped.emulateMedia({ colorScheme: scheme });
     await until(

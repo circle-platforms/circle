@@ -181,7 +181,7 @@ async function checkHomeMenu(name, menu) {
 }
 async function homeTheme(theme) {
   await route('/page/settings');
-  await page.getByRole('button', { name: theme, exact: true }).click();
+  await page.getByRole('radio', { name: theme, exact: true }).click();
   await page.waitForFunction(
     (value) => document.documentElement.dataset.theme === value,
     theme,
@@ -448,7 +448,7 @@ try {
   );
   await recentActive.focus();
   await page.waitForFunction(() => {
-    const tips = document.querySelectorAll('.tooltip');
+    const tips = document.querySelectorAll('.ch-tooltip');
     const cards = document.querySelectorAll('.session-hover');
     return tips.length === 1 && cards.length === 1;
   });
@@ -469,7 +469,7 @@ try {
   await recentActive.focus();
   await page.keyboard.press('ArrowRight');
   await page.waitForFunction(() => {
-    const tips = document.querySelectorAll('.tooltip');
+    const tips = document.querySelectorAll('.ch-tooltip');
     return (
       // The ⋯ shows no tip (owner's layout rules); its name is still read out.
       document.activeElement?.getAttribute('aria-label') ===
@@ -483,7 +483,7 @@ try {
   await page.waitForFunction(() => document.querySelector('.session-hover'));
   await page.keyboard.press('ArrowRight');
   await page.waitForFunction(() => {
-    const tips = [...document.querySelectorAll('.tooltip')];
+    const tips = [...document.querySelectorAll('.ch-tooltip')];
     return (
       document.activeElement?.getAttribute('aria-label') ===
         'session actions for Fix the reconnect race' && tips.length === 0
@@ -561,7 +561,7 @@ try {
     .waitFor();
   await page.keyboard.press('Escape');
   await page.waitForFunction(() => {
-    const tips = [...document.querySelectorAll('.tooltip')];
+    const tips = [...document.querySelectorAll('.ch-tooltip')];
     return (
       tips.length === 0 &&
       document.activeElement?.getAttribute('aria-label') ===
@@ -573,7 +573,7 @@ try {
     await away.hover();
     await row.hover();
     await page.waitForFunction(() => {
-      const tips = [...document.querySelectorAll('.tooltip')];
+      const tips = [...document.querySelectorAll('.ch-tooltip')];
       return tips.length === 1 && tips[0].classList.contains('session-hover');
     });
   };
@@ -636,7 +636,7 @@ try {
       document.activeElement
         ?.getAttribute('aria-label')
         ?.startsWith('session actions') &&
-      document.querySelectorAll('.tooltip').length === 0,
+      document.querySelectorAll('.ch-tooltip').length === 0,
   );
   await recentRows.nth(0).locator('a.session-link').hover();
   await page.mouse.wheel(0, 240);
@@ -645,7 +645,7 @@ try {
     return (
       node instanceof HTMLElement &&
       node.scrollTop > 0 &&
-      document.querySelectorAll('.tooltip').length === 0
+      document.querySelectorAll('.ch-tooltip').length === 0
     );
   });
   checks.push('the sidebar list scrolls');
@@ -1261,7 +1261,7 @@ try {
     () => document.activeElement?.getAttribute('aria-label') === 'message',
   );
   await thinking.click();
-  const effortMenu = page.locator('.dropdown.footbar-menu');
+  const effortMenu = page.locator('[role="menu"].footbar-menu');
   await effortMenu.waitFor();
   assert.equal(await effortMenu.getAttribute('data-side'), 'bottom');
   await checkHomeMenu('effort', effortMenu);
@@ -1274,7 +1274,7 @@ try {
     'home menus open downward and escape returns focus to the composer',
   );
   await page.getByRole('button', { name: 'model', exact: true }).click();
-  const homeModelMenu = page.locator('.dropdown.footbar-menu');
+  const homeModelMenu = page.locator('[role="menu"].footbar-menu');
   await homeModelMenu.waitFor();
   await checkHomeMenu('model', homeModelMenu);
   await page.keyboard.press('Escape');
@@ -1317,8 +1317,8 @@ try {
   await homeTheme('dark');
   for (const [name, label, selector] of [
     ['mode', 'approval mode', '.mode-menu'],
-    ['effort', 'thinking depth', '.dropdown.footbar-menu'],
-    ['model', 'model', '.dropdown.footbar-menu'],
+    ['effort', 'thinking depth', '[role="menu"].footbar-menu'],
+    ['model', 'model', '[role="menu"].footbar-menu'],
     ['project', 'choose a project', '.project-menu'],
   ]) {
     await page.getByRole('button', { name: label, exact: true }).click();
