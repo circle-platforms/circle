@@ -80,7 +80,7 @@ import {
   CodeLines,
 } from '../components/common';
 import { Markdown } from '../components/Markdown';
-import { t, tn } from '../i18n';
+import { locale, t, tn } from '../i18n';
 import {
   knowledgeError,
   knowledgeLocation,
@@ -688,11 +688,14 @@ export function KnowledgePage({ section }: { section: KnowledgeSection }) {
                   {sectionTitle(section)}
                 </h1>
                 <p className={`${PAGE_HEAD_PARTS.facts} knowledge-facts`}>
-                  <span>
-                    {list
-                      ? tn(list.total, '{n} item', '{n} items')
-                      : t('loading…')}
-                  </span>
+                  {/* A list that could not load is said once, by the banner below. */}
+                  {(list || !error) && (
+                    <span>
+                      {list
+                        ? tn(list.total, '{n} item', '{n} items')
+                        : t('loading…')}
+                    </span>
+                  )}
                   {list?.incomplete && <span>{t('partial results')}</span>}
                 </p>
               </div>
@@ -892,26 +895,27 @@ export function KnowledgePage({ section }: { section: KnowledgeSection }) {
           aria-label={sectionTitle(section)}
           onKeyDown={moveSelection}
         >
-          {!list?.rows.length ? (
+          {error && !list?.rows.length ? null : !list?.rows.length ? (
+            // Nothing to show: the list is loading or empty. While the banner above says
+            // something failed (the list could not load), it alone says so: no empty
+            // state, no advice about filters.
             <div
               className={`${emptyClass({ center: true, compact: true, framed: true })} knowledge-empty`}
             >
               <h3 className="ch-empty-title">
-                {!list && !error
+                {!list
                   ? t('loading…')
-                  : error
-                    ? t('knowledge list could not load')
-                    : query
-                      ? section === 'memory'
-                        ? t('no matching memory')
-                        : section === 'workflows'
-                          ? t('no matching workflows')
-                          : t('no matching knowledge')
-                      : section === 'memory'
-                        ? t('no memory in this scope')
-                        : section === 'workflows'
-                          ? t('no personal workflows yet')
-                          : t('this folder has no knowledge')}
+                  : query
+                    ? section === 'memory'
+                      ? t('no matching memory')
+                      : section === 'workflows'
+                        ? t('no matching workflows')
+                        : t('no matching knowledge')
+                    : section === 'memory'
+                      ? t('no memory in this scope')
+                      : section === 'workflows'
+                        ? t('no personal workflows yet')
+                        : t('this folder has no knowledge')}
               </h3>
               <p className="ch-empty-text">
                 {scope === 'shared' && !query
@@ -1268,6 +1272,11 @@ export function KnowledgePage({ section }: { section: KnowledgeSection }) {
                                 }
                               >
                                 {t('open original')}
+                                {/* Several sources on a page: each says which one it opens. */}
+                                <span className="ch-visually-hidden">
+                                  {locale() === 'zh-CN' ? '：' : ': '}
+                                  {s.name || t('linked source')}
+                                </span>
                                 <ArrowUpRight
                                   size={12}
                                   className="ch-i"

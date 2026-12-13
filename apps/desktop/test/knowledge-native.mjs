@@ -504,7 +504,8 @@ try {
     'Chinese two-character search reaches the local index through renderer and IPC',
   );
   await choose('本机副本与团队副本彼此独立');
-  await button('open original').click();
+  // The link names the source it opens, as the design library's source block says.
+  await button('open original: 合成检查记录.txt').click();
   assert.equal(
     await page.locator('.knowledge-original').textContent(),
     raw.toString('utf8'),

@@ -116,7 +116,6 @@ export const knowledge = {
   'knowledge could not be opened; reload and try again':
     '无法打开内容，请刷新后重试',
   'knowledge details': '知识详情',
-  'knowledge list could not load': '知识列表未能加载',
   'knowledge requires the desktop runtime': '连接桌面运行时后可使用知识库',
   'last sync': '上次同步',
   'line {n}': '第 {n} 行',
