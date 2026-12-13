@@ -251,6 +251,8 @@ function useMemoryWriteNotice(
       });
   }, [session.id, session.messages]);
 }
+/** The most rows the search dialog draws at once. */
+const SEARCH_RESULT_LIMIT = 100;
 export function App() {
   const {
     snapshot,
@@ -1771,13 +1773,19 @@ export function App() {
               ),
           })),
         ),
-      ].filter(
-        (item) =>
-          (!quickOpen || item.detail === t('file')) &&
-          (item.label + ' ' + item.detail)
-            .toLowerCase()
-            .includes(search.toLowerCase()),
-      )
+      ]
+        .filter(
+          (item) =>
+            (!quickOpen || item.detail === t('file')) &&
+            (item.label + ' ' + item.detail)
+              .toLowerCase()
+              .includes(search.toLowerCase()),
+        )
+        // A long history is thousands of past messages: before anything is typed they
+        // all match, and drawing every row held the window for seconds. The first rows
+        // keep their order (commands, sessions, pages, files, then messages), and
+        // typing narrows the rest into view.
+        .slice(0, SEARCH_RESULT_LIMIT)
     : [];
   // The provider holds the source previews too: an attachment's text copies itself
   const surface = (

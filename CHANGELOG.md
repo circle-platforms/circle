@@ -17,6 +17,7 @@ All notable changes to Circle are listed here, newest first. Circle generally fo
 - **Moonshot's endpoints and the Kimi coding plans are sent the model's reasoning back.** On the OpenAI protocol a response's reasoning now goes back with it as `reasoning_content` to the endpoints that ask for the whole response back, as Moonshot does for its Kimi K3 models. It goes back only to the same API URL, key and model that wrote it. An endpoint that answers HTTP 400 or 422 naming `reasoning_content` gets the request once more without it, and that connection leaves it out from then on. `replay_reasoning` in a model's settings turns this on for another endpoint, or off for these. Until now no request on this protocol carried it. See [Connect an endpoint](docs/models.md#connect-an-endpoint).
 
 ### Fixed
+- **The desktop application's search opens at once in a long history.** Before anything was typed, every past message of every conversation matched and was drawn as a row, which held the window for seconds in a history of thousands of messages. The dialog now draws the first 100 results, in the same order as before, and typing narrows the rest into view.
 - **DOMPurify 3.5.0** cleans the Markdown and the pages the desktop application shows, in place of 3.4.17.
 - **The text of an attempt the model guard gave up is no longer saved with the response that failed after it.** When a response was sent again and the later attempt then failed, what the first attempt had streamed was kept as part of the saved response.
 
