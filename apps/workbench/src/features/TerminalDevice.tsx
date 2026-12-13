@@ -2,7 +2,11 @@
 // the model opened or you opened, painted here by xterm.js from the raw device bytes. You
 // take one to type on the device yourself — the model's actions wait while you hold it —
 // and give it back. They are tabs of the terminal mode, beside your shells.
-import { BANNER_PARTS, bannerClass } from 'circle-design/components/banner';
+import {
+  BANNER_PARTS,
+  bannerActionClass,
+  bannerClass,
+} from 'circle-design/components/banner';
 import { TERM_PARTS } from 'circle-design/components/terminal';
 import { useCallback, useEffect, useRef } from 'react';
 import { Hand, KeyRound } from 'lucide-react';
@@ -19,7 +23,7 @@ import type {
 } from '../../../desktop/src/contracts';
 import { desktopHost } from '../host';
 import { useTerminalState } from './useTerminalState';
-import { BANNER_ACTION, Button } from '../components/ui';
+import { Button } from '../components/ui';
 import { t } from '../i18n';
 import { claimTerminalKeyboard } from '../model/terminal-keyboard';
 
@@ -355,19 +359,22 @@ export function DeviceNotices({
               </span>
             </p>
             <div className={BANNER_PARTS.actions}>
-              <Button className={BANNER_ACTION} onClick={() => answer('once')}>
+              <Button
+                className={bannerActionClass()}
+                onClick={() => answer('once')}
+              >
                 {t('connect once')}
               </Button>
               {asking.privateHost && (
                 <Button
-                  className={BANNER_ACTION}
+                  className={bannerActionClass()}
                   onClick={() => answer('always')}
                 >
                   {t('trust for good')}
                 </Button>
               )}
               <Button
-                className={BANNER_ACTION}
+                className={bannerActionClass()}
                 onClick={() => answer('reject')}
               >
                 {t('reject')}
@@ -388,7 +395,7 @@ export function DeviceNotices({
             </p>
             <div className={BANNER_PARTS.actions}>
               <Button
-                className={BANNER_ACTION}
+                className={bannerActionClass()}
                 onClick={() => devices.detach(row)}
               >
                 {t('give back')}

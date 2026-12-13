@@ -1,4 +1,8 @@
-import { BANNER_PARTS, bannerClass } from 'circle-design/components/banner';
+import {
+  BANNER_PARTS,
+  bannerActionClass,
+  bannerClass,
+} from 'circle-design/components/banner';
 import { DIALOG_PARTS } from 'circle-design/components/dialog';
 import { SECTION_PARTS } from 'circle-design/components/section';
 import { FIELD_PARTS } from 'circle-design/components/text-field';
@@ -12,14 +16,7 @@ import { ArrowDownToLine, RotateCw } from 'lucide-react';
 import type { UpdateAction, UpdateState } from '../../../desktop/src/contracts';
 import { desktopHost } from '../host';
 import { useRuntime } from '../app/context';
-import {
-  BANNER_ACTION,
-  BANNER_MAIN_ACTION,
-  Button,
-  ConfirmMain,
-  CopyableText,
-  Modal,
-} from '../components/common';
+import { Button, ConfirmMain, CopyableText, Modal } from '../components/common';
 import { t } from '../i18n';
 import { updateActions } from './update-actions';
 
@@ -158,7 +155,7 @@ export function VersionRequirementBanner() {
           {requirement.status === 'pending' && requirement.mode !== 'auto' && (
             <>
               <Button
-                className={BANNER_MAIN_ACTION}
+                className={bannerActionClass({ main: true })}
                 onClick={() =>
                   void runtime.request('confirm-version-upgrade', {})
                 }
@@ -166,7 +163,7 @@ export function VersionRequirementBanner() {
                 {t('update now')}
               </Button>
               <Button
-                className={BANNER_ACTION}
+                className={bannerActionClass()}
                 onClick={() =>
                   void runtime.request('dismiss-version-requirement', {})
                 }
@@ -177,7 +174,7 @@ export function VersionRequirementBanner() {
           )}
           {state?.phase === 'available' && state.page && (
             <Button
-              className={BANNER_ACTION}
+              className={bannerActionClass()}
               onClick={() => window.open(state.page!, '_blank')}
             >
               {t('open release page')}
@@ -185,7 +182,7 @@ export function VersionRequirementBanner() {
           )}
           {state?.phase === 'ready' && (
             <Button
-              className={BANNER_MAIN_ACTION}
+              className={bannerActionClass({ main: true })}
               onClick={() => act('install')}
             >
               {t('restart to update')}

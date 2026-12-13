@@ -1,4 +1,5 @@
 import { statusClass, dotClass } from 'circle-design/components/badge';
+import { bannerActionClass } from 'circle-design/components/banner';
 import { DRAWER_PARTS } from 'circle-design/components/drawer';
 import { EMPTY_PARTS } from 'circle-design/components/empty-state';
 import { segClass } from 'circle-design/components/segmented';
@@ -14,7 +15,6 @@ import type { IRange } from 'monaco-editor';
 import { useRuntime } from '../app/context';
 import { currentSession } from '../model/state';
 import {
-  BANNER_ACTION,
   Button,
   IconButton,
   Notice,
@@ -860,7 +860,7 @@ export function FileViewer({
               <>
                 {missing && (
                   <Button
-                    className={BANNER_ACTION}
+                    className={bannerActionClass()}
                     disabled={readOnly || saving}
                     onClick={() => perform(() => save(false, true))}
                   >
@@ -869,7 +869,7 @@ export function FileViewer({
                 )}
                 {moved && (
                   <Button
-                    className={BANNER_ACTION}
+                    className={bannerActionClass()}
                     onClick={() => {
                       setSelection(undefined);
                       void navigate(moved.path);
@@ -882,7 +882,7 @@ export function FileViewer({
                 )}
                 {conflict && (
                   <Button
-                    className={BANNER_ACTION}
+                    className={bannerActionClass()}
                     onClick={() => {
                       setMode('diff');
                       setReadingOwner(null);

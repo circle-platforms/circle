@@ -1,5 +1,9 @@
 import { SEARCH_PARTS } from 'circle-design/components/search-field';
-import { BANNER_PARTS, bannerClass } from 'circle-design/components/banner';
+import {
+  BANNER_PARTS,
+  bannerActionClass,
+  bannerClass,
+} from 'circle-design/components/banner';
 import { modelClass } from 'circle-design/components/model-picker';
 import {
   MENU_PARTS,
@@ -68,7 +72,6 @@ import { workspaceLabel } from '../model/workspace-label';
 import { fullTime, shownTime } from '../model/time';
 import type { Attachment, DialogId, Message, PanelId } from '../model/types';
 import {
-  BANNER_ACTION,
   Button,
   IconButton,
   FileChip,
@@ -1162,7 +1165,7 @@ export function Conversation({
             </p>
             <div className={BANNER_PARTS.actions}>
               <Button
-                className={BANNER_ACTION}
+                className={bannerActionClass()}
                 onClick={() =>
                   perform(async () => {
                     await runtime.request('archive-session', {

@@ -1,4 +1,5 @@
 import { dotClass, statusClass } from 'circle-design/components/badge';
+import { bannerActionClass } from 'circle-design/components/banner';
 import { WB_PARTS } from 'circle-design/components/workbench-shell';
 import { DIALOG_PARTS } from 'circle-design/components/dialog';
 import {
@@ -69,7 +70,6 @@ import {
 } from 'lucide-react';
 import { useRuntime } from '../app/context';
 import {
-  BANNER_ACTION,
   Button,
   IconButton,
   Modal,
@@ -873,7 +873,7 @@ export function KnowledgePage({ section }: { section: KnowledgeSection }) {
               tone="fail"
               role="alert"
               actions={
-                <Button className={BANNER_ACTION} onClick={reload}>
+                <Button className={bannerActionClass()} onClick={reload}>
                   {t('retry')}
                 </Button>
               }

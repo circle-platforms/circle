@@ -1,5 +1,6 @@
 /* The Hub connection, laid out as the GitHub connection is: its summary is the design
-   library's card; a certificate to verify and a sign-in to repeat are its warning banners. */
+   library's card; a certificate to verify and a sign-in to repeat are its warning banners,
+   the library's banner that holds facts or a form. */
 .hub-connector {
   display: flex;
   flex-direction: column;
@@ -47,13 +48,6 @@
 }
 .hub-actions > .hub-disconnect {
   margin-left: auto;
-}
-/* The certificate's banner holds its facts and its choices under the sentence. */
-.hub-cert-body {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  min-width: 0;
 }
 .hub-cert-fingerprint {
   word-break: break-all;

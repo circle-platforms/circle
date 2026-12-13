@@ -180,7 +180,8 @@ export function HubReloginForm({
           {error}
         </p>
       )}
-      <div className="hub-actions">
+      {/* The design library's actions row, last in a banner that holds a form. */}
+      <div className="ch-actions">
         <Button
           className="primary"
           type="submit"
@@ -275,7 +276,9 @@ export function CertificateTrustPrompt({
           size={16}
           aria-hidden="true"
         />
-        <div className={`${BANNER_PARTS.body} hub-cert-body`}>
+        {/* The design library's banner that holds facts: the title, the facts, a note
+            for a public address, then the actions row, one under another. */}
+        <div className={BANNER_PARTS.body}>
           <strong className={BANNER_PARTS.title}>
             {t('Verify the certificate before connecting.')}
           </strong>
@@ -302,7 +305,7 @@ export function CertificateTrustPrompt({
               )}
             </p>
           )}
-          <div className="hub-actions hub-cert-actions">
+          <div className="ch-actions">
             {certificate.privateHost && (
               <Button
                 className="primary"

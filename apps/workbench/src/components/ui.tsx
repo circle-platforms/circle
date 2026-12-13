@@ -124,11 +124,13 @@ export const ICON_BUTTON = iconBtnClass({ size: 'sm' });
 export const EMPTY_STATE = emptyClass({ center: true });
 export const PANE_EMPTY = emptyClass({ center: true, compact: true });
 // A button's look is in its class names: primary, danger or ghost; anything else is a plain
-// (secondary) button. xs is the extra-small size a banner's actions take. Other names (a
-// place's own, such as github-try) stay on the element.
-const LOOKS = ['primary', 'danger', 'ghost', 'xs'];
+// (secondary) button. Other names (a place's own, such as github-try) stay on the element.
+// A look the design library wrote out whole (a banner's action, bannerActionClass()) is
+// used as it is.
+const LOOKS = ['primary', 'danger', 'ghost'];
 function buttonClasses(className: string): string {
   const names = className.split(/\s+/).filter(Boolean);
+  if (names.includes('ch-btn')) return names.join(' ');
   const variant: ButtonVariant = names.includes('primary')
     ? 'primary'
     : names.includes('danger')
@@ -137,15 +139,8 @@ function buttonClasses(className: string): string {
         ? 'ghost'
         : 'secondary';
   const own = names.filter((name) => !LOOKS.includes(name));
-  return [
-    btnClass({ variant, size: names.includes('xs') ? 'xs' : 'sm' }),
-    ...own,
-  ].join(' ');
+  return [btnClass({ variant, size: 'sm' }), ...own].join(' ');
 }
-/** A banner's action: the design library's extra-small ghost button, or its primary one for
- *  the step a banner recommends. */
-export const BANNER_ACTION = 'ghost xs';
-export const BANNER_MAIN_ACTION = 'primary xs';
 export function IconButton({
   label,
   tipOpen,
