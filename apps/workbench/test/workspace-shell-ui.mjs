@@ -27,12 +27,14 @@ const MODES = [
   ['subagents', '子代理'],
   ['terminal', '终端'],
 ];
+// A mode's button by its name; a running count may follow it, after a comma.
 const button = (page, kind, zh) =>
   page.getByRole('button', {
-    name: zh
-      ? `${MODES.find(([name]) => name === kind)[1]} 面板`
-      : `${kind} panel`,
-    exact: true,
+    name: new RegExp(
+      zh
+        ? `^${MODES.find(([name]) => name === kind)[1]} 面板(，|$)`
+        : `^${kind} panel(, |$)`,
+    ),
   });
 async function actualTheme(page, theme) {
   await page.waitForFunction(
@@ -412,14 +414,16 @@ try {
             return { border, info };
           })(),
         }));
+      // A running count is read after the button's name, as the design library's icon
+      // button says.
       assert.deepEqual(bar.names, [
         'overview panel',
         '|',
         'files panel',
         'changes panel',
         'browser panel',
-        'subagents panel',
-        'background jobs panel',
+        'subagents panel, running a subagent',
+        'background jobs panel, 1 job running',
         'terminal panel',
       ]);
       assert.deepEqual(bar.badges, ['1', '1']);

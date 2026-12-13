@@ -84,7 +84,10 @@ try {
     );
     assert.equal(
       await page
-        .getByRole('button', { name: 'background jobs panel', exact: true })
+        .getByRole('button', {
+          name: 'background jobs panel, 1 job running',
+          exact: true,
+        })
         .locator('.drawer-mode-badge')
         .textContent(),
       '1',

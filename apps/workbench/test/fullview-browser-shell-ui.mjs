@@ -145,7 +145,7 @@ try {
             assert.equal(
               await page
                 .locator('.native-browser .browser-address')
-                .getByRole('button', { name: 'exit full view', exact: true })
+                .getByRole('button', { name: 'full view', exact: true })
                 .getAttribute('aria-pressed'),
               'true',
             );

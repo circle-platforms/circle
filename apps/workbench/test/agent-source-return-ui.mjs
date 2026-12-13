@@ -177,10 +177,8 @@ try {
   const record = page.locator('.agent-detail');
   const recordName = record.locator('.agent-title > span');
   const openAgent = async (name) => {
-    const toggle = page.getByRole('button', {
-      name: 'subagents panel',
-      exact: true,
-    });
+    // A running count may follow the mode's name.
+    const toggle = page.getByRole('button', { name: /^subagents panel/ });
     if ((await toggle.getAttribute('aria-pressed')) !== 'true')
       await toggle.click();
     await page

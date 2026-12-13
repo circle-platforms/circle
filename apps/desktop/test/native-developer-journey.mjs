@@ -687,8 +687,9 @@ try {
     }
   };
   // The work drawer's modes, by the buttons in the top bar.
+  // A mode's button by its name; a running count may follow it.
   const modeButton = (kind) =>
-    page.getByRole('button', { name: `${kind} panel`, exact: true });
+    page.getByRole('button', { name: new RegExp(`^${kind} panel(, |$)`) });
   const openMode = async (kind) => {
     const toggle = modeButton(kind);
     if ((await toggle.getAttribute('aria-pressed')) !== 'true')

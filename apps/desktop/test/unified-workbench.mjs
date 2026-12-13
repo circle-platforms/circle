@@ -421,7 +421,7 @@ try {
   // shown in the drawer: the composer, its draft and the unsaved editor are the same
   await drawer.getByRole('button', { name: 'full view', exact: true }).click();
   await drawer
-    .getByRole('button', { name: 'exit full view', exact: true })
+    .getByRole('button', { name: 'full view', pressed: true, exact: true })
     .click();
   assert.equal(await composer.inputValue(), 'unsent conversation draft');
   assert.equal(await composerNode.evaluate((node) => node.isConnected), true);
@@ -477,7 +477,7 @@ try {
     beforeIndexDrag,
   );
   await drawer
-    .getByRole('button', { name: 'exit full view', exact: true })
+    .getByRole('button', { name: 'full view', pressed: true, exact: true })
     .click();
   assert.equal(await editorNode.evaluate((node) => node.isConnected), true);
   assert.equal(await composer.inputValue(), 'unsent conversation draft');
@@ -690,7 +690,7 @@ try {
       animations: 'disabled',
     });
     await drawer
-      .getByRole('button', { name: 'exit full view', exact: true })
+      .getByRole('button', { name: 'full view', pressed: true, exact: true })
       .click();
   }
   check(

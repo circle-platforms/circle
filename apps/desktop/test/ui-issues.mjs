@@ -308,8 +308,12 @@ try {
     await childRequest.locator('header small').innerText(),
     'general-purpose',
   );
+  // The count on the subagents button is read after its name.
   const subagentsBadge = page
-    .getByRole('button', { name: 'subagents panel', exact: true })
+    .getByRole('button', {
+      name: 'subagents panel, running a subagent',
+      exact: true,
+    })
     .locator('.drawer-mode-badge');
   assert.equal(await subagentsBadge.innerText(), '1');
   const subagentRow = inProgress.locator('.overview-row').filter({

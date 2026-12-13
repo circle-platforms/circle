@@ -750,8 +750,12 @@ try {
       await page.evaluate(() =>
         window.terminalTabsFixture.showManagedProcess(),
       );
+      // The count on the background jobs button is read after its name.
       const jobsBadge = page
-        .getByRole('button', { name: 'background jobs panel', exact: true })
+        .getByRole('button', {
+          name: 'background jobs panel, 1 job running',
+          exact: true,
+        })
         .locator('.drawer-mode-badge');
       await jobsBadge.waitFor();
       assert.equal(await jobsBadge.textContent(), '1');

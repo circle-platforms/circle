@@ -5,6 +5,7 @@ import {
   PictureInPicture2,
 } from 'lucide-react';
 import { createContext, useContext, type ReactNode } from 'react';
+import { toggleClass } from 'circle-design/components/toggle-button';
 import { IconButton } from '../components/common';
 import { t } from '../i18n';
 import '../styles/modes.css';
@@ -61,8 +62,10 @@ export function ModeButtons({ popOut = false }: { popOut?: boolean }) {
         </IconButton>
       )}
       {chrome.canBeWhole && (
+        // A toggle: one name, pressed while the mode is whole (the design library's toggle).
         <IconButton
-          label={chrome.whole ? t('exit full view') : t('full view')}
+          label={t('full view')}
+          className={toggleClass()}
           aria-pressed={chrome.whole}
           onClick={chrome.onWhole}
         >

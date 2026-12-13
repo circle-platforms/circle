@@ -974,8 +974,9 @@ try {
   // and the browser's own menu.
   const hiddenViews = (views) =>
     views.length > 0 && views.every((view) => !view.visible);
+  // A mode's button by its name; a running count may follow it.
   const modeButton = (name) =>
-    page.getByRole('button', { name: `${name} panel`, exact: true });
+    page.getByRole('button', { name: new RegExp(`^${name} panel(, |$)`) });
   const browserMenu = page.getByRole('button', {
     name: 'browser menu',
     exact: true,
@@ -1040,7 +1041,7 @@ try {
       );
     }, 'full view did not resize the native page');
     await page
-      .getByRole('button', { name: 'exit full view', exact: true })
+      .getByRole('button', { name: 'full view', pressed: true, exact: true })
       .click();
     await waitHttp(matchesBox, 'leaving full view did not restore the page');
   }

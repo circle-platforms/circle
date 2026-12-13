@@ -1724,7 +1724,10 @@ try {
       .getByRole('textbox', { name: 'message', exact: true })
       .fill(draft);
     await page.screenshot({ path: join(output, 'inspector-full-view.png') });
-    await wholeButton('exit full view').click();
+    // The same button, pressed: the full view has one name in both states.
+    await page
+      .getByRole('button', { name: 'full view', pressed: true, exact: true })
+      .click();
     const back = await boxes();
     assert.ok(back.panel.width < back.content.width - 100, 'the split returns');
     assert.ok(back.transcript.shown, 'the record comes back');

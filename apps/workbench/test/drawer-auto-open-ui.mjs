@@ -143,8 +143,9 @@ try {
           requestAnimationFrame(() => requestAnimationFrame(done)),
         ),
     );
+  // A mode's button by its name; a running count may follow it.
   const mode = (name) =>
-    page.getByRole('button', { name: `${name} panel`, exact: true });
+    page.getByRole('button', { name: new RegExp(`^${name} panel(, |$)`) });
   const pressed = async () => {
     const shown = [];
     for (const name of ['files', 'changes', 'browser', 'subagents', 'terminal'])

@@ -303,7 +303,10 @@ test(
     assert.deepEqual(changes, expected, 'changes');
 
     await page
-      .getByRole('button', { name: 'subagents panel', exact: true })
+      .getByRole('button', {
+        name: 'subagents panel, running a subagent',
+        exact: true,
+      })
       .click();
     const agents = await grid({
       row: '.agent-row',

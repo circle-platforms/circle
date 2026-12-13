@@ -1,6 +1,7 @@
 import { countClass } from 'circle-design/components/count';
 import { drawerBarClass } from 'circle-design/components/drawer';
 import { iconBtnClass } from 'circle-design/components/icon-button';
+import { toggleClass } from 'circle-design/components/toggle-button';
 import { OVERVIEW_PARTS } from 'circle-design/components/overview-panel';
 import { inputClass } from 'circle-design/components/text-field';
 import { TREE_PARTS } from 'circle-design/components/tree-view';
@@ -42,7 +43,7 @@ import {
 } from 'lucide-react';
 import { useRuntime } from '../app/context';
 import { currentSession } from '../model/state';
-import { t } from '../i18n';
+import { locale, t, tn } from '../i18n';
 import type { PanelId, Interaction, DialogId } from '../model/types';
 import { IconButton, PaneEmpty, SearchInput } from '../components/common';
 
@@ -94,9 +95,11 @@ function usePanels() {
     );
 }
 /**
- * The overview, then the work drawer's modes, as icons: a name shows when the pointer
- * rests on one. The overview is a column of its own beside the conversation, so a
- * divider sets it apart. Repeating the open mode closes the drawer.
+ * The overview, then the work drawer's modes, as the design library's toggle icon
+ * buttons: a name shows when the pointer rests on one, and the one pressed has the
+ * focus colour's line. The overview is a column of its own beside the conversation, so
+ * a divider sets it apart. Repeating the open mode closes the drawer. A running count
+ * on a button is read after its name.
  */
 export function PanelButtons({
   panel,
@@ -135,16 +138,30 @@ export function PanelButtons({
       title: item.title,
       icon: item.icon,
       badge: 0,
+      count: '',
     })),
-    { id: 'agents', title: t('subagents'), icon: Bot, badge: subagents },
+    {
+      id: 'agents',
+      title: t('subagents'),
+      icon: Bot,
+      badge: subagents,
+      count: tn(subagents, 'running a subagent', 'running {n} subagents'),
+    },
     // Circle's own background commands, apart from the terminals the person opens.
     {
       id: 'jobs',
       title: t('background jobs'),
       icon: Activity,
       badge: commands,
+      count: tn(commands, '{n} job running', '{n} jobs running'),
     },
-    { id: 'terminal', title: t('terminal'), icon: SquareTerminal, badge: 0 },
+    {
+      id: 'terminal',
+      title: t('terminal'),
+      icon: SquareTerminal,
+      badge: 0,
+      count: '',
+    },
   ];
   // The click that opens a panel must not leave that button focused. The next
   // Enter (the address bar's) would otherwise activate it and close the panel.
@@ -155,7 +172,7 @@ export function PanelButtons({
     <nav className="drawer-mode-toolbar" aria-label={t('work drawer')}>
       <button
         type="button"
-        className={`${iconBtnClass()} drawer-mode-button`}
+        className={`${iconBtnClass()} ${toggleClass()} drawer-mode-button`}
         aria-label={t('{title} panel', { title: t('overview') })}
         title={t('overview')}
         aria-pressed={overviewShown}
@@ -172,12 +189,17 @@ export function PanelButtons({
       {modes.map((item) => {
         const away = popped.has(item.id);
         const inDrawer = open && panel === item.id && !away;
+        const name = t('{title} panel', { title: item.title });
         return (
           <button
             type="button"
             key={item.id}
-            className={`${iconBtnClass({ away })} drawer-mode-button${away ? ' popped' : ''}`}
-            aria-label={t('{title} panel', { title: item.title })}
+            className={`${iconBtnClass({ away })} ${toggleClass()} drawer-mode-button${away ? ' popped' : ''}`}
+            aria-label={
+              item.badge > 0
+                ? `${name}${locale() === 'zh-CN' ? '，' : ', '}${item.count}`
+                : name
+            }
             title={
               away
                 ? t('{title} is in its own window', { title: item.title })
@@ -191,7 +213,7 @@ export function PanelButtons({
             {item.badge > 0 && (
               <i
                 className={`${countClass()} drawer-mode-badge`}
-                aria-label={String(item.badge)}
+                aria-hidden="true"
               >
                 {item.badge}
               </i>
