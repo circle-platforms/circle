@@ -54,7 +54,7 @@ The [desktop application](desktop.md) starts such a turn too, with these differe
 - Each open conversation wakes by itself, selected or not, so a job of a conversation you are not looking at starts a turn in that conversation.
 - Typing holds nothing back: what you send during the turn waits in the queue, as it does during any turn.
 
-The model is told not to poll. If it runs a bare `sleep` anyway (`sleep 30`), the sleep ends as soon as one of its jobs ends; if it keeps sleeping or re-reading a job's output while jobs run, Circle reminds it that a notice will come. After older messages are summarized, Circle reminds it of the jobs it started that still run.
+The model is told not to poll. A foreground command that starts by sleeping 25 seconds or more (`sleep 60`, `cd build && sleep 120 && tail log`, the time a plain number of seconds) is refused before it runs or asks for approval, and the model is told what to do instead: end its turn to wait for a job, or run a command that exits when a condition is true as a background job, whose notice then arrives. `CIRCLE_SLEEP_GUARD=0` turns the refusal off. A shorter bare `sleep` (`sleep 20`) ends as soon as one of the model's jobs ends. If the model keeps sleeping or re-reading a job's output while jobs run, Circle reminds it to end its turn, since a notice will come. After older messages are summarized, Circle reminds it of the jobs it started that still run.
 
 ## Background subagents
 

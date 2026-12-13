@@ -18,6 +18,7 @@ import {
   plainJobOutput,
 } from '../src/jobs.js';
 import { Sandbox } from '../src/sandbox.js';
+import { buildTools } from '../src/tools.js';
 import { AgentRuntime } from '../src/runtime.js';
 import { ScriptedModel } from '../src/testing.js';
 import { defaultSettings } from '../src/settings.js';
@@ -969,4 +970,114 @@ test('concurrent shutdown callers wait for the same subagent cleanup and save on
   );
   assert.equal(notices.length, 1);
   assert.match(notices[0]!.content, /stopped/);
+});
+test('a foreground command that starts with a long sleep is refused before anything is asked or run, and told what to do instead', async (t) => {
+  const root = scratch(t);
+  const asked: string[] = [];
+  const marker = `"${process.execPath}" -e "require('fs').writeFileSync('ran.txt','x')"`;
+  const model = new ScriptedModel([
+    response('wait', '', [
+      {
+        id: 'long',
+        name: 'execute',
+        args: { command: `cd "${root}" && sleep 120 && ${marker}` },
+      },
+    ]),
+    response('end', 'ended the turn'),
+  ]);
+  const runtime = new AgentRuntime({
+    workspace: root,
+    home: root,
+    settings: defaultSettings(),
+    model,
+    headless: true,
+    approve: async (call) => {
+      asked.push(call.name);
+      return 'reject';
+    },
+  });
+  cleanup(t, () => runtime.close());
+  await runtime.harness.run('wait for the build');
+
+  const result = runtime.harness.messages.find(
+    (message) => message.role === 'tool',
+  )!;
+  assert.equal(result.status, 'error');
+  assert.equal(result.recoverable, true);
+  assert.match(
+    result.content,
+    /^Blocked: `sleep 120` followed by `"[^`]+ran\.txt','x'\)"`\. Nothing was run: a foreground command that starts by sleeping 25 seconds or more is refused\. To wait for a background job you started, end your turn: you will be notified when it ends\. /,
+  );
+  assert.match(
+    result.content,
+    /with background: true, such as `until grep -q READY server\.log; do sleep 2; done`: its notice arrives when it exits\. Do not chain shorter sleeps to work around this block\.$/,
+  );
+  // Refused before the approval: nobody was asked, nothing started, nothing ran
+  assert.deepEqual(asked, []);
+  assert.equal(runtime.jobs.list().length, 0);
+  assert.equal(existsSync(join(root, 'ran.txt')), false);
+  // The model reads the refusal as the call's result
+  assert.equal(
+    model.requests[1]!.messages.find((message) => message.role === 'tool')
+      ?.content,
+    result.content,
+  );
+});
+test('the sleep refusal leaves short sleeps, background sleeps and sleeps the command does not wait for alone, and can be turned off', (t) => {
+  const root = scratch(t);
+  const jobs = new JobRegistry(new Sandbox(root, join(root, 'data')));
+  cleanup(t, () => jobs.close().then(() => {}));
+  const execute = buildTools(new Sandbox(root, join(root, 'data')), {
+    jobs,
+  }).find((tool) => tool.name === 'execute')!;
+  const refuse = (args: Record<string, unknown>) =>
+    execute.refuse!(args, { sessionId: 'one' });
+
+  assert.match(
+    refuse({ command: 'sleep 25' })!,
+    /^Blocked: standalone `sleep 25`\./,
+  );
+  assert.match(
+    refuse({ command: 'sleep 60; ls' })!,
+    /^Blocked: `sleep 60` followed by `ls`\./,
+  );
+  // A subagent gets no turn when a job ends: it is told of wait_jobs
+  const child = buildTools(new Sandbox(root, join(root, 'data')), {
+    jobs,
+    jobOwner: () => ({ sessionId: 'one', parent: 'agent-1' }),
+  }).find((tool) => tool.name === 'execute')!;
+  assert.match(
+    child.refuse!({ command: 'sleep 60' }, { sessionId: 'one' })!,
+    /To wait for a background job you started, call wait_jobs with its id\. .*then call wait_jobs with its id\. Do not chain/,
+  );
+  assert.doesNotMatch(
+    child.refuse!({ command: 'sleep 60' }, { sessionId: 'one' })!,
+    /end your turn/,
+  );
+  for (const args of [
+    { command: 'sleep 24' },
+    { command: 'sleep 24.9 && ls' },
+    // A time with a unit is not read as a number of seconds
+    { command: 'sleep 2m' },
+    { command: 'sleep 120', background: true },
+    { command: 'sleep 120 &' },
+    { command: 'ls && sleep 120' },
+    { command: 'until grep -q READY server.log; do sleep 60; done' },
+  ])
+    assert.equal(refuse(args), undefined, JSON.stringify(args));
+
+  const before = process.env.CIRCLE_SLEEP_GUARD;
+  cleanup(t, () => {
+    if (before === undefined) delete process.env.CIRCLE_SLEEP_GUARD;
+    else process.env.CIRCLE_SLEEP_GUARD = before;
+  });
+  process.env.CIRCLE_SLEEP_GUARD = '0';
+  assert.equal(refuse({ command: 'sleep 120' }), undefined);
+
+  // Without background jobs there is no notice to wait for, and nothing is refused
+  assert.equal(
+    buildTools(new Sandbox(root)).find((tool) => tool.name === 'execute')!
+      .refuse,
+    undefined,
+  );
 });

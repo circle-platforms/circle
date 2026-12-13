@@ -35,6 +35,7 @@ import {
 } from './request_budget.js';
 import { CompactionEngine, type CompactionFrame } from './compaction_engine.js';
 import { laterRestoredOnly } from './compaction_restore.js';
+import { leaveOutRepetition } from './text_repetition.js';
 // When a request would carry more images and PDFs than MEDIA_LIMIT, the older ones are left
 // out down to the newest that fit MEDIA_KEEP, all in one go, so the requests after stay the
 // same (and cached) until they fill up again. The newest message keeps its own whatever size.
@@ -290,6 +291,7 @@ export class ContextManager {
     // message for one, and says nothing more
     return pruneMessages(
       laterRestoredOnly(messages).map((message) => {
+        message = leaveOutRepetition(message);
         if (droppedMedia.has(message.id) && message.attachments?.length)
           message = {
             ...message,
