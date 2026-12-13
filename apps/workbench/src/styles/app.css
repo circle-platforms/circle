@@ -1,5 +1,6 @@
-/* Cascade layers: `reset` holds the element resets, `design` the shared Circle design library
-   (circle-design/workbench.css, its classes all start with ch-). Unlayered workbench rules win over both. */
+/* Cascade layers, both filled by the Circle design library's circle-design/workbench.css: `reset`
+   holds its element defaults for the workbench, `design` its components (their classes all start
+   with ch-). Unlayered workbench rules win over both. */
 @layer reset, design;
 @import 'circle-design/workbench.css';
 /* The library's fonts, IBM Plex Sans, Sans SC and Mono (SIL OFL 1.1), bundled with the app and split by
@@ -8,24 +9,12 @@
 @import 'circle-design/fonts.css';
 
 :root {
+  /* The corner of a plain field, which the library's element defaults read. */
   --radius: 7px;
   /* The design library's type follows the text-size setting. */
   --type-base: var(--ui-size, 13px);
   /* The code face the editor and the terminal read. */
   --mono: var(--font-mono);
-}
-/* Element defaults sit under the design library's layer, so a library part on one of these
-   elements keeps its own type, colour, spacing and focus ring. */
-@layer reset {
-  :root {
-    /* The library's type: IBM Plex Sans, Chinese in IBM Plex Sans SC (owner, 2026-12-09), the
-       same on every desktop; the system's fonts behind them until a file has been read. */
-    font-family: var(--font-sans);
-    font-size: var(--ui-size, 13px);
-    color: var(--fg);
-    background: var(--bg);
-    font-synthesis: none;
-  }
 }
 * {
   box-sizing: border-box;
@@ -38,87 +27,6 @@ body {
   margin: 0;
   height: 100%;
   overflow: hidden;
-}
-@layer reset {
-  button,
-  input,
-  textarea,
-  select {
-    font: inherit;
-    color: inherit;
-  }
-  button {
-    border: 0;
-    background: none;
-    cursor: pointer;
-  }
-  button:disabled {
-    opacity: 0.4;
-    cursor: not-allowed;
-  }
-}
-@layer reset {
-  button:focus-visible,
-  /* The design library's text controls and input boxes draw their own focus ring, and so
-     do its find bar, the browser's address field and the message box; its menu's search
-     row needs none. A library part with a ring of its own keeps it. */
-  a:focus-visible,
-  input:not(
-      .ch-control,
-      .ch-input > input,
-      .ch-menu-search > input,
-      .ch-search-find > input,
-      .ch-browser-url input
-    ):focus-visible,
-  textarea:not(.ch-control, .ch-input > textarea, .ch-composer-input):focus-visible,
-  select:focus-visible {
-    outline: 2px solid var(--focus-ring);
-    outline-offset: 2px;
-  }
-  a {
-    color: inherit;
-    text-decoration: none;
-  }
-  svg {
-    flex-shrink: 0;
-    vertical-align: middle;
-  }
-  h1,
-  h2,
-  h3,
-  h4,
-  p {
-    margin: 0;
-  }
-  input,
-  select,
-  textarea {
-    border: 1px solid var(--control-border);
-    background: var(--input);
-    border-radius: var(--radius);
-    padding: 8px 10px;
-    min-width: 0;
-  }
-}
-@layer reset {
-  pre,
-  code,
-  kbd {
-    font-family: var(--mono);
-  }
-  ::selection {
-    background: var(--active);
-  }
-  * {
-    scrollbar-width: thin;
-    scrollbar-color: var(--border) transparent;
-  }
-  fieldset {
-    min-width: 0;
-    margin: 0;
-    padding: 0;
-    border: 0;
-  }
 }
 /* The message box can be dragged taller than it grows by itself. */
 .ch-composer-input {
