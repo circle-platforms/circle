@@ -3,6 +3,7 @@
 // take one to type on the device yourself — the model's actions wait while you hold it —
 // and give it back. They are tabs of the terminal mode, beside your shells.
 import { BANNER_PARTS, bannerClass } from 'circle-design/components/banner';
+import { TERM_PARTS } from 'circle-design/components/terminal';
 import { useCallback, useEffect, useRef } from 'react';
 import { Hand, KeyRound } from 'lucide-react';
 import { Terminal, type ITheme } from '@xterm/xterm';
@@ -268,7 +269,7 @@ export function DeviceSurface({
 
   return (
     <div
-      className="device-screen"
+      className={`${TERM_PARTS.screen} device-screen`}
       id={activeId ? `device-${activeId}` : undefined}
       hidden={!visible}
       ref={screenRef}

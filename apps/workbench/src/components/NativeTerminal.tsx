@@ -2512,7 +2512,7 @@ function TerminalSurface({
         </div>
       )}
       <div
-        className="native-terminal-screen"
+        className={`${TERM_PARTS.screen} native-terminal-screen`}
         onPointerDown={() => {
           const term = instance.current?.terminal;
           if (!term) return;

@@ -4,19 +4,6 @@
   overflow: hidden;
 }
 
-/* Monaco's menus take the library's floating look where Monaco lets them. The context
-   menu is drawn in Monaco's own shadow root, which page rules cannot reach, and it and
-   the suggest list read VS Code's corner and shadow variables, which the standalone
-   editor leaves undefined: they get the library's floating corners and shadow through
-   those, and the library's type by inheritance. Their colours come from the editor's
-   theme (NativeCodeEditor); the rest of the menu is Monaco's. */
-.native-code-editor .shadow-root-host,
-.native-code-editor .suggest-widget {
-  --vscode-cornerRadius-large: var(--radius-lg);
-  --vscode-cornerRadius-medium: var(--radius-sm);
-  --vscode-shadow-lg: var(--shadow-popover);
-  font-family: var(--font-sans);
-}
 .file-source-directory {
   max-width: min(600px, calc(100vw - 24px));
   overflow-wrap: anywhere;
@@ -48,37 +35,4 @@
   .file-view-heading strong {
     max-width: 230px;
   }
-}
-
-/* Where the file differs from the last commit, beside the line numbers: orange for a
-   changed line, blue for a new one, and a red triangle where lines were deleted. */
-.monaco-editor .change-mark::before {
-  content: '';
-  position: absolute;
-  left: 3px;
-  top: 0;
-  bottom: 0;
-  width: 3px;
-  border-radius: 1px;
-}
-.monaco-editor .change-mark-changed::before {
-  background: var(--attention);
-}
-.monaco-editor .change-mark-added::before {
-  background: var(--accent);
-}
-.monaco-editor .change-mark-deleted::before,
-.monaco-editor .change-mark-deleted-below::before {
-  top: -4px;
-  bottom: auto;
-  width: 0;
-  height: 0;
-  border-radius: 0;
-  border-top: 4px solid transparent;
-  border-bottom: 4px solid transparent;
-  border-left: 5px solid var(--negative);
-}
-.monaco-editor .change-mark-deleted-below::before {
-  top: auto;
-  bottom: -4px;
 }

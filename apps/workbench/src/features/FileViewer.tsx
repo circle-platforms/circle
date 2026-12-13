@@ -906,7 +906,10 @@ export function FileViewer({
           {error}
         </Notice>
       )}
-      <div className="file-source-editor" hidden={reading}>
+      <div
+        className={`${DRAWER_PARTS.fileEditor} file-source-editor`}
+        hidden={reading}
+      >
         <NativeCodeEditor
           key={`${workspaceId}:${path}`}
           workspaceId={workspaceId}

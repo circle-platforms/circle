@@ -1,3 +1,4 @@
+import { drawerFileMarkClass } from 'circle-design/components/drawer';
 import { useLayoutEffect, useRef } from 'react';
 import { cssColorHex } from '../../../../src/ink/theme.ts';
 import type { GutterMark } from '../model/gutter-marks';
@@ -171,8 +172,9 @@ export function retainedModel(
 }
 type Range = monaco.IRange;
 /**
- * The marks beside the line numbers, as decorations the editor moves with the text. A
- * deletion past the last line is drawn under it.
+ * The marks beside the line numbers, as decorations the editor moves with the text: the
+ * Circle design library's file marks (the old class names stay for the tests). A deletion
+ * past the last line is drawn under it.
  */
 function markDecorations(
   marks: GutterMark[],
@@ -182,6 +184,7 @@ function markDecorations(
   return marks.flatMap((mark) => {
     const below = mark.kind === 'deleted' && mark.start > last;
     if (mark.start > last && !below) return [];
+    const kind = below ? 'deleted-below' : mark.kind;
     return [
       {
         range: new monaco.Range(
@@ -192,7 +195,7 @@ function markDecorations(
         ),
         options: {
           isWholeLine: true,
-          linesDecorationsClassName: `change-mark change-mark-${below ? 'deleted-below' : mark.kind}`,
+          linesDecorationsClassName: `${drawerFileMarkClass(kind)} change-mark change-mark-${kind}`,
         },
       },
     ];
