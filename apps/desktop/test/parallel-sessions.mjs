@@ -289,10 +289,31 @@ try {
     box.scrollTo({ top: 120, behavior: 'instant' });
     box.dispatchEvent(new Event('scroll'));
   });
-  const savedTop = await page
-    .locator('.transcript')
-    .evaluate((box) => box.scrollTop);
-  assert(savedTop > 0);
+  const scrolled = await page.locator('.transcript').evaluate((box) => {
+    const rect = (node) => {
+      const r = node?.getBoundingClientRect();
+      return r && { top: r.top, height: r.height, width: r.width };
+    };
+    return {
+      top: box.scrollTop,
+      height: box.scrollHeight,
+      client: box.clientHeight,
+      window: { width: innerWidth, height: innerHeight },
+      transcript: rect(box),
+      composer: rect(document.querySelector('.composer')),
+      messages: box.querySelectorAll('[data-message-id]').length,
+      children: [...box.children].map((node) => ({
+        tag: node.tagName.toLowerCase(),
+        className: String(node.className).slice(0, 80),
+        ...rect(node),
+      })),
+    };
+  });
+  const savedTop = scrolled.top;
+  assert(
+    savedTop > 0,
+    `the conversation scrolls to 120: ${JSON.stringify(scrolled)}`,
+  );
   const b = await newSession('parallel B');
   assert.equal((await session(a)).workspaceId, (await session(b)).workspaceId);
   await send('B hold open');
