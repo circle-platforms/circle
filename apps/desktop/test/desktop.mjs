@@ -518,10 +518,10 @@ async function chromeControls() {
     () =>
       document.activeElement?.getAttribute('aria-label') === 'browser address',
   );
+  // The tab is the button that selects it; its close button stands beside it.
   await page
     .getByRole('tab')
     .filter({ hasText: 'Chrome controls fixture' })
-    .getByRole('button')
     .first()
     .click();
   await until(
@@ -531,10 +531,10 @@ async function chromeControls() {
   const shownTab = (await state()).tab;
   await key('Tab', ['control']);
   await until(async () => (await state()).tab !== shownTab, 'ctrl+tab');
+  // The tab is the button that selects it; its close button stands beside it.
   await page
     .getByRole('tab')
     .filter({ hasText: 'Chrome controls fixture' })
-    .getByRole('button')
     .first()
     .click();
   await until(async () => (await state()).tab === shownTab, 'tab shown again');
