@@ -1,3 +1,7 @@
+import {
+  automationText,
+  type AutomationNotice,
+} from '../session_automation_text.js';
 import { connectionKey } from '../chatgpt_plan.js';
 import { QuestionCard } from '../ink/components/question_card.js';
 import { flushTerminalWrite, settleTerminalInput } from './terminal_write.js';
@@ -750,6 +754,7 @@ export class SessionApp {
       this.plan.update(this.state.todos);
       this.state.planStart = this.plan.start;
       this.state.queue = this.runtime.harness.queuedShown;
+      this.state.queueRows = this.runtime.harness.queuedRows;
       this.state.model = this.runtime.harness.model.model;
       this.state.planMode = this.runtime.harness.planMode;
       this.state.viewOnly = this.runtime.viewOnly;
@@ -1807,6 +1812,12 @@ export class SessionApp {
                     : ''),
               );
             }
+          } else if (event.kind === 'info' && event.payload.automation_notice) {
+            this.addNotice(
+              automationText(
+                event.payload.automation_notice as AutomationNotice,
+              ),
+            );
           } else if (event.kind === 'info' && event.payload.model_notice) {
             const notice = event.payload.model_notice as {
               event: string;
@@ -2844,6 +2855,29 @@ export class SessionApp {
           return;
         }
       }
+      const link = this.state.promptLink;
+      if (
+        link &&
+        !this.state.dialog &&
+        !this.state.picker &&
+        event.action === 'press' &&
+        event.button === 0 &&
+        event.y === link.row
+      ) {
+        this.state.scroll = Math.max(
+          1,
+          (this.state.viewport?.total ?? 0) -
+            (this.state.viewport?.height ?? 0) -
+            link.start,
+        );
+        this.state.promptAnchor = {
+          id: link.id,
+          offset: 0,
+          scroll: this.state.scroll,
+        };
+        this.repaint();
+        return;
+      }
       if (this.pageButton(event)) return;
       if (this.stripClick(event)) return;
       if (this.selectionMouse(event)) return;
@@ -3412,6 +3446,15 @@ export class SessionApp {
       // ↑ in an empty box takes back the last message waiting, to change or drop
       const [taken] = this.takeBack(false);
       if (taken) this.composer.putBack(taken.display, taken.pastes);
+    } else if (key === 'ctrl+enter' && this.runtime) {
+      if (this.state.draft.trim()) this.send('now');
+      else {
+        const last = this.runtime.harness.queuedRows.at(-1);
+        if (last)
+          void this.runtime
+            .sendQueuedThrough(last.id)
+            .catch((error) => this.fail(error));
+      }
     } else if (
       key === 'enter' &&
       !this.state.draft.trim() &&
@@ -3746,10 +3789,12 @@ export class SessionApp {
     mode: 'steer' | 'followUp',
     raw: string,
     pastes?: Record<string, string>,
-  ): boolean {
+  ): string | false {
     try {
-      runtime.harness.queue(message, mode);
-      return true;
+      return runtime.harness.queue(message, mode, undefined, {
+        display: raw.trim(),
+        pastes: pastes ?? {},
+      });
     } catch (error) {
       if (!this.state.draft) this.composer.restore(raw, pastes);
       this.fail(error);
@@ -3766,7 +3811,7 @@ export class SessionApp {
     }
   }
   /** Send the draft: the model reads the long pastes, the screen and the history keep it as shown. */
-  private send(kind: 'steer' | 'followUp'): void {
+  private send(kind: 'steer' | 'followUp' | 'now'): void {
     const view = this.view;
     const raw = this.state.draft;
     const shown = raw.trim();
@@ -3775,15 +3820,27 @@ export class SessionApp {
     const message = this.composer.modelText(shown);
     const pastes = this.composer.pastesOf(shown);
     this.remember(this.composer.historyText(shown));
-    if (kind === 'followUp' && this.runtime?.busy) {
-      if (message !== shown)
-        this.runtime.harness.shown.set(message, { display: shown, pastes });
-      if (this.queueMessage(this.runtime, message, 'followUp', raw, pastes))
+    if (
+      kind === 'followUp' &&
+      this.runtime &&
+      !this.runtime.viewOnly &&
+      (this.runtime.busy || this.runtime.harness.pendingMessageCount)
+    ) {
+      if (this.queueMessage(this.runtime, message, 'followUp', raw, pastes)) {
         this.flash('Queued follow-up');
+        void this.runtime
+          .runPendingInputs()
+          ?.catch((error) => this.inView(view, () => this.fail(error)));
+      }
     } else
-      void this.submit(message, raw, false, shown, pastes).catch((error) =>
-        this.inView(view, () => this.fail(error)),
-      );
+      void this.submit(
+        message,
+        raw,
+        false,
+        shown,
+        pastes,
+        kind === 'now',
+      ).catch((error) => this.inView(view, () => this.fail(error)));
   }
   /** Everything that can follow `/` for the completion list, read again each time a `/` is typed. */
   private completionCommands(): Map<string, string> {
@@ -3810,6 +3867,7 @@ export class SessionApp {
     plain = false,
     shown = message,
     pastes?: Record<string, string>,
+    sendNow = false,
   ): Promise<void> {
     if (!plain && message === '?') {
       await this.command('hotkeys', '');
@@ -3871,18 +3929,11 @@ export class SessionApp {
       return;
     }
     if (!plain && message.startsWith('!')) {
-      try {
-        await runtime.userShells.run(
-          message.slice(message.startsWith('!!') ? 2 : 1),
-          message.startsWith('!!'),
-        );
-      } finally {
-        if (!runtime.busy && runtime.harness.pendingMessageCount)
-          void runtime.harness.run().catch(() => {
-            /* Run error is already displayed by the event bus. */
-          });
-        this.repaint();
-      }
+      await runtime.userShells.run(
+        message.slice(message.startsWith('!!') ? 2 : 1),
+        message.startsWith('!!'),
+      );
+      this.repaint();
       return;
     }
     // A command that sends a message has that message as its line in the conversation.
@@ -3893,13 +3944,17 @@ export class SessionApp {
     // because the transcript is no longer empty is not enough: /new would
     // show it again. Dismiss or this prompt marks it seen.
     if (this.whatsNewShown) this.dismissNotice();
-    if (shown !== message)
-      runtime.harness.shown.set(message, { display: shown, pastes });
-    if (runtime.busy) {
-      if (this.queueMessage(runtime, message, 'steer', raw, pastes))
+    if (runtime.busy || runtime.harness.pendingMessageCount) {
+      const id = this.queueMessage(runtime, message, 'steer', raw, pastes);
+      if (id && sendNow) await runtime.sendQueuedThrough(id);
+      else if (id) {
         this.flash('Queued steering');
+        await runtime.runPendingInputs();
+      }
     } else {
       try {
+        if (shown !== message)
+          runtime.harness.shown.set(message, { display: shown, pastes });
         await runtime.harness.run(message);
       } catch {
         /* Run error is already displayed by the event bus. */
@@ -4807,6 +4862,7 @@ export class SessionApp {
   // the start), never past either end: rows past the top would have to be scrolled back
   // before anything moved.
   private scrollBy(rows: number): void {
+    this.state.promptAnchor = undefined;
     const top = this.state.view?.maxScroll ?? Number.MAX_SAFE_INTEGER;
     this.state.scroll = Math.max(0, Math.min(top, this.state.scroll + rows));
   }
@@ -4922,14 +4978,19 @@ export class SessionApp {
       rmSync(directory, { recursive: true, force: true });
     }
   }
-  /** /exit. A running turn is stopped first, and the screen says so. */
-  private leave(): void {
-    if (this.ended || this.leaving) return;
+  private beginClose(): AgentRuntime[] {
     const runtimes = this.sessions
       ? [...this.sessions.values()]
       : this.runtime
         ? [this.runtime]
         : [];
+    for (const runtime of runtimes) runtime.beginClose();
+    return runtimes;
+  }
+  /** /exit. A running turn is stopped first, and the screen says so. */
+  private leave(): void {
+    if (this.ended || this.leaving) return;
+    const runtimes = this.beginClose();
     if (!runtimes.some((runtime) => runtime.busy && !runtime.viewOnly)) {
       this.exit(0);
       return;
@@ -4948,6 +5009,7 @@ export class SessionApp {
   exit(code: number): void {
     if (this.ended) return;
     this.ended = true;
+    this.beginClose();
     this.pending?.abort?.();
     this.done(code);
   }
@@ -4961,6 +5023,7 @@ export class SessionApp {
   }
   private async closeOnce(): Promise<void> {
     this.ended = true;
+    this.beginClose();
     this.off?.();
     this.offSignals?.();
     for (const view of this.views.values()) {

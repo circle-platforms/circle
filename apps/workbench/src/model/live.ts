@@ -1,3 +1,4 @@
+import type { AutomationNotice } from '../../../../src/session_automation_text';
 import type {
   DesktopBridge,
   RuntimeCommandWait,
@@ -39,7 +40,7 @@ import { entryLine, today } from '../../../../src/memory_line';
 import { t } from '../i18n/index.ts';
 import { presentHostError } from './host-error.ts';
 import { SessionActionError } from './action-error';
-import { runtimeStoppedNotice } from './runtime-notice';
+import { desktopAutomationText, runtimeStoppedNotice } from './runtime-notice';
 import { armComposerFocus, cancelComposerFocus } from './composer-focus';
 import { sessionHasContent } from './session-management';
 
@@ -563,7 +564,11 @@ export class LiveRuntime implements RuntimePort {
   };
   /** Say a command's answer in the conversation that asked for it: the row it gets
    * stays there, so a toast the person missed is never the only trace (#302). */
-  appendNotice = (sessionId: string, text: string): void => {
+  appendNotice = (
+    sessionId: string,
+    text: string,
+    automationNotice?: Message['automationNotice'],
+  ): void => {
     if (this.disposed || !text) return;
     const session = this.snapshot.sessions.find(
       (item) => item.id === sessionId,
@@ -576,6 +581,7 @@ export class LiveRuntime implements RuntimePort {
     );
     const row: Message = {
       id: `command-${crypto.randomUUID()}`,
+      ...(automationNotice ? { automationNotice } : {}),
       parentId: head?.id ?? null,
       role: 'notice',
       text,
@@ -719,6 +725,13 @@ export class LiveRuntime implements RuntimePort {
       if (!this.disposed && !this.coversAppliedState(reply))
         this.receive(await this.host.runtimeState());
       if (!reply.ok) {
+        const localError =
+          [
+            'session-automation',
+            'edit-queued',
+            'send-queued',
+            'remove-queued',
+          ].includes(name) || reply.error === 'up to 10 messages can be queued';
         if (
           name === 'begin-session' &&
           reply.error === 'destination branch changed; reopen the worktree menu'
@@ -726,33 +739,42 @@ export class LiveRuntime implements RuntimePort {
           throw Error(
             t('destination branch changed; reopen the worktree menu'),
           );
-        throw Object.assign(Error(reply.error ?? t('runtime action failed')), {
-          ...(reply.errorStatus !== undefined
-            ? { status: reply.errorStatus }
-            : {}),
-          ...(reply.errorCode !== undefined ? { code: reply.errorCode } : {}),
-          ...(reply.errorDetail !== undefined
-            ? { detail: reply.errorDetail }
-            : {}),
-          ...(reply.errorScope !== undefined
-            ? { scope: reply.errorScope }
-            : {}),
-          ...(reply.errorUploaded !== undefined
-            ? { errorUploaded: reply.errorUploaded }
-            : {}),
-          ...(reply.errorTotal !== undefined
-            ? { errorTotal: reply.errorTotal }
-            : {}),
-          ...(reply.errorFileName !== undefined
-            ? { errorFileName: reply.errorFileName }
-            : {}),
-          ...(reply.errorReason !== undefined
-            ? { errorReason: reply.errorReason }
-            : {}),
-          ...(reply.errorCertificate !== undefined
-            ? { certificate: reply.errorCertificate }
-            : {}),
-        });
+        throw Object.assign(
+          Error(
+            reply.error
+              ? localError
+                ? t(reply.error)
+                : reply.error
+              : t('runtime action failed'),
+          ),
+          {
+            ...(reply.errorStatus !== undefined
+              ? { status: reply.errorStatus }
+              : {}),
+            ...(reply.errorCode !== undefined ? { code: reply.errorCode } : {}),
+            ...(reply.errorDetail !== undefined
+              ? { detail: reply.errorDetail }
+              : {}),
+            ...(reply.errorScope !== undefined
+              ? { scope: reply.errorScope }
+              : {}),
+            ...(reply.errorUploaded !== undefined
+              ? { errorUploaded: reply.errorUploaded }
+              : {}),
+            ...(reply.errorTotal !== undefined
+              ? { errorTotal: reply.errorTotal }
+              : {}),
+            ...(reply.errorFileName !== undefined
+              ? { errorFileName: reply.errorFileName }
+              : {}),
+            ...(reply.errorReason !== undefined
+              ? { errorReason: reply.errorReason }
+              : {}),
+            ...(reply.errorCertificate !== undefined
+              ? { certificate: reply.errorCertificate }
+              : {}),
+          },
+        );
       }
       return reply.data;
     })().catch((error) => {
@@ -902,9 +924,7 @@ export class LiveRuntime implements RuntimePort {
           add(
             'remove-queued',
             {
-              kind: entry.kind,
-              index: Number(entry.id.split('-').at(-1)),
-              text: entry.text,
+              id: entry.id,
             },
             item.id,
           );
@@ -1196,6 +1216,9 @@ export class LiveRuntime implements RuntimePort {
         'set-task-folder': 'set-task-folder',
         reload: 'reload',
         'clear-queue': 'clear-queue',
+        'edit-queued': 'edit-queued',
+        'remove-queued': 'remove-queued',
+        'send-queued': 'send-queued',
         'preview-file-undo': 'preview-file-undo',
         'restore-turn-files': 'restore-turn-files',
         'write-file': 'write-file',
@@ -1273,7 +1296,7 @@ export class LiveRuntime implements RuntimePort {
     return result;
   };
   send = async (
-    kind: 'steering' | 'follow-up' = 'steering',
+    kind: 'steering' | 'follow-up' | 'now' = 'steering',
     sessionId = this.snapshot.activeSessionId,
   ): Promise<CommandResult> => {
     await this.changes;
@@ -1292,6 +1315,7 @@ export class LiveRuntime implements RuntimePort {
         {
           command: raw.replace(/^!!?/, ''),
           quiet: raw.startsWith('!!'),
+          returnOnStart: true,
         },
         session.id,
       );
@@ -1331,13 +1355,16 @@ export class LiveRuntime implements RuntimePort {
         notice: t('unknown command /{name}', { name: word }),
       };
     }
-    if (!raw && !session.attachments.length) return {};
+    if (!raw && !session.attachments.length) {
+      const last = session.queue.at(-1);
+      if (kind === 'now' && last)
+        await this.native('send-queued', { id: last.id }, session.id);
+      return {};
+    }
     const folded = promptAttachments(raw, session.attachments);
     const payload = {
-      text: folded.text,
-      display: folded.display,
+      ...folded,
       kind,
-      attachments: folded.attachments,
     };
     // Said here, with the message left in the box, rather than as a refused command
     if (JSON.stringify(payload).length > MAX_PROMPT_PAYLOAD)
@@ -1387,6 +1414,7 @@ export class LiveRuntime implements RuntimePort {
       {
         text: folded.text,
         display: input.display,
+        attachmentOffset: folded.attachmentOffset,
         kind: 'steering',
         attachments: folded.attachments,
       },
@@ -1554,6 +1582,16 @@ export class LiveRuntime implements RuntimePort {
       await native('reload');
       return { notice: t('Circle integrations reloaded') };
     }
+    if (name === 'goal' || name === 'loop') {
+      const result = (await native('session-automation', { name, args })) as {
+        notice: AutomationNotice;
+      };
+      return {
+        notice: desktopAutomationText(result.notice),
+        automationNotice: result.notice,
+      };
+    }
+    if (name === 'queue') return { openQueue: true };
     if (name === 'jobs') return { panel: 'jobs', selection: args };
     // A workflow run is a background job: its progress is its job's
     if (name === 'workflows') return { panel: 'jobs' };

@@ -12,6 +12,67 @@ import {
   tn,
 } from '../src/i18n/index.ts';
 
+import { BUILTIN_SLASH } from '../../../src/tui/slash_commands.ts';
+import { slashText } from '../src/model/slash-text.ts';
+import {
+  desktopAutomationText,
+  formatRuntimeNotice,
+} from '../src/model/runtime-notice.ts';
+
+test('built-in command help and automation receipts follow the current desktop language without translating content', (tst) => {
+  tst.after(() => setLanguage('en'));
+  const row = {
+    role: 'notice' as const,
+    text: 'goal paused · Build EN',
+    automationNotice: {
+      kind: 'goal' as const,
+      goal: {
+        status: 'paused' as const,
+        objective: 'Build EN',
+        turns: 1,
+        tokens: 19,
+        reason: 'the work turn stopped',
+      },
+    },
+  };
+  setLanguage('en');
+  assert.match(formatRuntimeNotice(row), /^goal paused · Build EN/);
+  setLanguage('zh-CN');
+  for (const command of BUILTIN_SLASH)
+    assert.notEqual(
+      slashText(command.name, command.description),
+      command.description,
+      command.name,
+    );
+  assert.equal(
+    formatRuntimeNotice(row),
+    '目标已暂停 · Build EN\n已执行 1 轮 · 用量 19 个 token\nthe work turn stopped',
+  );
+  assert.match(
+    desktopAutomationText({
+      ...row.automationNotice,
+      goal: { ...row.automationNotice.goal, reasonFromRuntime: true },
+    }),
+    /执行回合已停止$/,
+  );
+  assert.equal(
+    formatRuntimeNotice({ role: 'assistant', text: 'goal paused · Build EN' }),
+    'goal paused · Build EN',
+  );
+  const listing = desktopAutomationText({
+    kind: 'loops',
+    loops: [
+      {
+        id: 'demo',
+        prompt: 'Inspect EN',
+        interval: '5m',
+        due: 1_800_000_000_000,
+      },
+    ],
+  });
+  assert.match(listing, /5 分钟 · 下次执行 .+ · Inspect EN/);
+});
+
 const root = fileURLToPath(new URL('../src/', import.meta.url));
 function sources(folder: string): string[] {
   return readdirSync(folder).flatMap((name) => {

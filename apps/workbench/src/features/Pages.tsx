@@ -863,7 +863,7 @@ export function CommandsPage() {
                   <span className={ROW_PARTS.body}>
                     <span className={ROW_PARTS.title}>/{command.name}</span>
                     <span className={ROW_PARTS.meta}>
-                      <span>{command.scope}</span>
+                      <span>{t(command.scope)}</span>
                     </span>
                   </span>
                 </button>
@@ -1937,9 +1937,11 @@ export function HelpPage({
           (
             command.name +
             ' ' +
+            slashText(command.name, command.description) +
+            ' ' +
             command.description +
             ' ' +
-            command.aliases?.join(' ')
+            (command.aliases?.join(' ') ?? '')
           )
             .toLowerCase()
             .includes(query.toLowerCase()),

@@ -97,6 +97,7 @@ export interface ScreenState {
   planStart?: number;
   planFocused?: boolean;
   queue?: { steering: string[]; followUp: string[] };
+  queueRows?: { kind: string; display: string }[];
   userShells?: UserShellView[];
   showThinking: boolean;
   showHookAllow?: boolean;
@@ -111,6 +112,8 @@ export interface ScreenState {
   extensionStatus?: { text: string; lamp: LampState }[];
   started: number;
   scroll: number;
+  promptAnchor?: { id: string; offset: number; scroll: number };
+  promptLink?: { id: string; row: number; start: number };
   /** Set by renderScreen: the transcript's screen rows and its first row shown. */
   viewport?: { top: number; height: number; first: number; total: number };
   dialog?: DialogState;
@@ -194,7 +197,16 @@ interface CachedBlock {
   outKind: string;
 }
 const blockCache = new WeakMap<Message, CachedBlock>();
-export function transcriptRows(state: ScreenState, width: number): string[] {
+interface PromptRow {
+  id: string;
+  text: string;
+  start: number;
+}
+export function transcriptRows(
+  state: ScreenState,
+  width: number,
+  prompts?: PromptRow[],
+): string[] {
   const p = palette();
   const rows: string[] = [...state.welcome];
   let lastKind = 'welcome';
@@ -528,6 +540,7 @@ export function transcriptRows(state: ScreenState, width: number): string[] {
       noticeBlock('✖ Interrupted');
   };
   for (const message of messages) {
+    const startRow = rows.length;
     const frozen = cacheable(message);
     if (frozen) {
       const inKind = lastKind;
@@ -547,6 +560,17 @@ export function transcriptRows(state: ScreenState, width: number): string[] {
           blockCache.set(message, { key, rows: block, outKind: lastKind });
       }
     } else emit(message);
+    if (
+      message.role === 'user' &&
+      !message.internal &&
+      !message.shell &&
+      rows.length > startRow
+    )
+      prompts?.push({
+        id: message.id,
+        text: message.display ?? message.content,
+        start: startRow + (rows[startRow] === '' ? 1 : 0),
+      });
     for (const note of placed.get(message.id) ?? []) noticeBlock(note);
   }
   if (state.thinking)
@@ -678,11 +702,13 @@ export function renderScreen(
   // Above the input box: the compaction under way, then the messages waiting to be read.
   if (state.compaction) bottom.push(compactionRow(state.compaction, width));
   if (!state.dialog && state.queue) {
-    const queued = [
+    const queued = state.queueRows?.map(
+      (row) => `${row.kind}: ${row.display}`,
+    ) ?? [
       ...state.queue.steering.map((text) => `steering: ${text}`),
       ...state.queue.followUp.map((text) => `follow-up: ${text}`),
     ];
-    const maximum = Math.max(1, Math.floor(height / 4));
+    const maximum = Math.max(1, Math.floor(height / 2) - 2);
     for (const text of queued.slice(0, maximum))
       bottom.push(
         p.faint +
@@ -695,7 +721,7 @@ export function renderScreen(
     if (queued.length > maximum)
       bottom.push(
         p.faint +
-          ` +${queued.length - maximum} queued · alt+up edits all` +
+          ` +${queued.length - maximum} queued · /queue shows all` +
           p.reset,
       );
   }
@@ -815,6 +841,7 @@ export function renderScreen(
         p.reset,
     );
   let transcript: string[];
+  const prompts: PromptRow[] = [];
   // A subagent's page: its band stays under the header, its record scrolls under the band.
   let band: DetailBand | undefined;
   if (state.agentDetail) {
@@ -846,7 +873,17 @@ export function renderScreen(
       thinkingSeconds: state.thinkingSeconds,
       result,
     });
-  } else transcript = transcriptRows(state, width);
+  } else
+    transcript = transcriptRows(
+      state,
+      width,
+      !state.jobDetail &&
+        !state.terminalDetail &&
+        !state.dialog &&
+        !state.picker
+        ? prompts
+        : undefined,
+    );
   // A job's page: its band stays under the header, its output scrolls under it.
   let bandRows = band?.rows ?? [];
   if (state.jobDetail) {
@@ -882,7 +919,11 @@ export function renderScreen(
     }
   }
   // two header rows (and a page's band) above the transcript
-  const available = Math.max(1, height - bottom.length - 2 - bandRows.length);
+  const hasPromptLine = prompts.length > 0 && height - bottom.length - 2 > 1;
+  const available = Math.max(
+    1,
+    height - bottom.length - 2 - bandRows.length - Number(hasPromptLine),
+  );
   // A device screen is not a file: the device wraps and redraws for the size it has.
   // Tell the app the box this page drew into so it can hand that to the console, as
   // the desktop panel does through circle:terminal-resize.
@@ -894,8 +935,17 @@ export function renderScreen(
     maxScroll: Math.max(0, transcript.length - available),
   };
   state.find?.updateRows(transcript);
-  const end =
-    state.find?.row !== undefined
+  const anchor = state.promptAnchor;
+  const anchored =
+    anchor &&
+    anchor.scroll === state.scroll &&
+    hasPromptLine &&
+    !state.find?.query
+      ? prompts.find((row) => row.id === anchor.id)
+      : undefined;
+  const end = anchored
+    ? Math.max(0, anchored.start + anchor!.offset) + available
+    : state.find?.row !== undefined
       ? Math.min(
           transcript.length,
           state.find.row + Math.max(1, Math.floor((available * 2) / 3)),
@@ -907,7 +957,23 @@ export function renderScreen(
         ? highlightMatches(row, state.find!.query)
         : row,
     );
-  const first = Math.max(0, end - available);
+  const first = Math.min(transcript.length, Math.max(0, end - available));
+  if (anchored)
+    state.scroll = Math.max(1, transcript.length - first - available);
+  const reading = prompts.findLast((row) => row.start <= first) ?? prompts[0];
+  if (
+    state.scroll > 0 &&
+    (anchored || state.scroll <= state.view.maxScroll) &&
+    reading &&
+    hasPromptLine &&
+    !state.find?.query
+  ) {
+    state.promptAnchor = {
+      id: reading.id,
+      offset: first - reading.start,
+      scroll: state.scroll,
+    };
+  } else state.promptAnchor = undefined;
   // While the welcome is on screen it says who and where; the header hands off to it.
   const rows = headerRows(
     {
@@ -927,6 +993,22 @@ export function renderScreen(
     width,
   );
   rows.push(...bandRows);
+  state.promptLink = undefined;
+  if (hasPromptLine) {
+    const link =
+      state.scroll === 0 && !state.find?.query
+        ? prompts.at(-1)!
+        : (prompts.findLast((row) => row.start < first) ?? prompts[0]!);
+    state.promptLink = { id: link.id, row: rows.length, start: link.start };
+    rows.push(
+      p.faint +
+        pad(
+          truncate(' › ' + terminalText(link.text).replace(/\s+/g, ' '), width),
+          width,
+        ) +
+        p.reset,
+    );
+  }
   const headerHeight = rows.length;
   rows.push(...transcript.slice(first, end));
   while (rows.length < height - bottom.length) rows.push('');

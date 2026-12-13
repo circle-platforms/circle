@@ -176,6 +176,22 @@ pre:not(.ch-code-body) {
   min-width: 0;
   overflow: hidden;
 }
+/* The prompt the conversation is scrolled past, above it: the library's quiet text and quiet
+   link (Conversation's prompt navigation). Here only its width and the one line it keeps to. */
+.prompt-navigation {
+  flex: none;
+  width: 100%;
+  max-width: 1280px;
+  margin: 0 auto;
+  padding: 4px 28px;
+}
+.prompt-navigation > button {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 /* The bot's page header: the design library's, set off from the conversation under it as
    the top of a page (ch-wb-page-top). */
 .conversation-heading {

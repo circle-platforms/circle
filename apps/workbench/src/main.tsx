@@ -34,6 +34,12 @@ async function start() {
   const host = desktopHost();
   let runtime: RuntimePort;
   const info = host ? await host.info() : undefined;
+  // Native menus and the first derived runtime snapshot must use the selected language.
+  loadLanguage(localStorage, info?.language);
+  if (host) {
+    await host.setLanguage(locale());
+    subscribeLanguage(() => void host.setLanguage(locale()));
+  }
   const popout = popoutRoute(location.hash);
   boot('runtime');
   if (host && info) {
@@ -68,10 +74,6 @@ async function start() {
     runtime.getSnapshot().settings.theme,
     runtime.getSnapshot().settings.textSize,
   );
-  loadLanguage(localStorage, info?.language);
-  // Menus, system dialogs and notifications follow the window's language.
-  void host?.setLanguage(locale());
-  subscribeLanguage(() => void host?.setLanguage(locale()));
   boot('render');
   if (popout) document.documentElement.dataset.popout = popout.kind;
   ReactDOM.createRoot(document.getElementById('root')!).render(

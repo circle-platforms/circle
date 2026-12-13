@@ -112,7 +112,11 @@ export class UserShells {
           this.store.rename(item.sessionId, item.message.display!.slice(0, 60));
       }
   }
-  async run(command: string, quiet = false): Promise<ExecuteResult> {
+  async run(
+    command: string,
+    quiet = false,
+    onStarted?: () => void,
+  ): Promise<ExecuteResult> {
     if (this.hooks.busy() || this.busy)
       throw new UserShellPreflightError('USER_SHELL_BUSY');
     if (this.hooks.planMode())
@@ -154,6 +158,7 @@ export class UserShells {
     ));
     this.hooks.changed();
     try {
+      onStarted?.();
       const result = await active;
       if (result.execution) view.execution = result.execution;
       view.output = redact(result.output);

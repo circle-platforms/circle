@@ -830,6 +830,7 @@ export function App() {
     sessionSelection.current.pending = pending;
     return pending;
   };
+  const [queueRequest, setQueueRequest] = useState(0);
   const onSession = (focusComposer = false) => {
     sourceOpener.current.cancel();
     setFile(null);
@@ -1400,6 +1401,10 @@ export function App() {
     input.click();
   };
   setRouter((result) => {
+    if (result.openQueue) {
+      onSession();
+      setQueueRequest((value) => value + 1);
+    }
     if (result.openSession) onSession(result.focusComposer);
     if (result.focusComposer) sealComposerFocus();
     if (result.page) navigate('/page/' + result.page);
@@ -1582,6 +1587,7 @@ export function App() {
       <div className="session-resource-view">
         <NativeResourceBoundary name={t('conversation')} resetKey={session.id}>
           <Conversation
+            queueRequest={queueRequest}
             focusComposer={
               location.pathname === `/session/${session.id}`
                 ? (location.state as { focusComposer?: number } | null)

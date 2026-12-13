@@ -18,6 +18,12 @@ const SLASH_TEXT: Record<string, () => string> = {
   approvals: () => t('Session approvals: /approvals [revoke N]'),
   bridge: () => t('Editor bridge on localhost: /bridge [start|stop|token]'),
   memory: () => t('What Circle remembers: /memory [add <note>|remove N]'),
+  hooks: () => t('List hooks: name, source, event, command and trust'),
+  terminals: () =>
+    t('Device terminals: open a console, connect a profile, cut one'),
+  queue: () => t('Manage queued messages'),
+  goal: () => t('Work toward a completion condition'),
+  loop: () => t('Repeat a prompt in this session'),
   jobs: () => t('Background jobs: open one, or stop it'),
   workflows: () => t('Workflow runs: their phases and agents, or stop one'),
   new: () => t('Start a new session'),
