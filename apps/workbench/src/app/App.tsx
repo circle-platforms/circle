@@ -7,6 +7,8 @@ import {
 } from 'circle-design/components/list-row';
 import { toastClass, TOAST_PARTS } from 'circle-design/components/toast';
 import { menuClass } from 'circle-design/components/dropdown-menu';
+import { BASE } from 'circle-design/base';
+import { EMPTY_PARTS } from 'circle-design/components/empty-state';
 import { RemoteBotChat } from '../features/RemoteBotChat';
 import { HubReloginForm } from '../components/HubSignIn';
 import {
@@ -1548,7 +1550,7 @@ export function App() {
     </PluginBoundary>
   ) : page && installedPage ? (
     <div className={`${EMPTY_STATE} empty-state`}>
-      <h3 className="ch-empty-title">{t('plugin disabled')}</h3>
+      <h3 className={EMPTY_PARTS.title}>{t('plugin disabled')}</h3>
       <p>{t('Records and execution state have been preserved.')}</p>
       <Button onClick={() => navigate('/page/extensions')}>
         {t('manage interface components')}
@@ -1817,7 +1819,11 @@ export function App() {
                           <span className={WB_PARTS.titleText}>
                             {sessionTitle(session.title)}
                           </span>
-                          <ChevronDown size={14} className="ch-i" aria-hidden />
+                          <ChevronDown
+                            size={14}
+                            className={BASE.icon}
+                            aria-hidden
+                          />
                         </button>
                       </DropdownMenu.Trigger>
                     </h1>
@@ -1867,11 +1873,15 @@ export function App() {
                           : workspace.path
                       }
                     >
-                      <Folder size={13} className="ch-i" aria-hidden />
+                      <Folder size={13} className={BASE.icon} aria-hidden />
                       {workspaceLabel(workspace, snapshot.agents)}
                       {workspace.branch && (
                         <>
-                          <GitBranch size={13} className="ch-i" aria-hidden />
+                          <GitBranch
+                            size={13}
+                            className={BASE.icon}
+                            aria-hidden
+                          />
                           {workspace.branch}
                         </>
                       )}

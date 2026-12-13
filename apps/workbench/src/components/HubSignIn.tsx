@@ -2,6 +2,7 @@ import { BANNER_PARTS, bannerClass } from 'circle-design/components/banner';
 import { kvClass } from 'circle-design/components/description-list';
 import { TriangleAlert } from 'lucide-react';
 import { FIELD_PARTS } from 'circle-design/components/text-field';
+import { BASE } from 'circle-design/base';
 import './HubConnectionCard.css';
 import { useEffect, useId, useState, type FormEvent } from 'react';
 import { useRuntime } from '../app/context';
@@ -181,7 +182,7 @@ export function HubReloginForm({
         </p>
       )}
       {/* The design library's actions row, last in a banner that holds a form. */}
-      <div className="ch-actions">
+      <div className={BASE.actions}>
         <Button
           className="primary"
           type="submit"
@@ -210,7 +211,7 @@ export function HubSignInGuidance({
       <p className={statusClassName} role={statusRole}>
         {t('sign in on the Hub’s page with your Hub user name and password')}
       </p>
-      {hint && <p className="ch-meta">{hint}</p>}
+      {hint && <p className={BASE.meta}>{hint}</p>}
       {signIn.code && (
         <DeviceCode
           prompt={t('then enter this code there')}
@@ -305,7 +306,7 @@ export function CertificateTrustPrompt({
               )}
             </p>
           )}
-          <div className="ch-actions">
+          <div className={BASE.actions}>
             {certificate.privateHost && (
               <Button
                 className="primary"

@@ -6,6 +6,7 @@ import { OVERVIEW_PARTS } from 'circle-design/components/overview-panel';
 import { inputClass } from 'circle-design/components/text-field';
 import { TREE_PARTS } from 'circle-design/components/tree-view';
 import { WB_PARTS } from 'circle-design/components/workbench-shell';
+import { BASE } from 'circle-design/base';
 import { ResizableContextIndex } from '../components/ResizableContextIndex';
 import { VirtualFileTree } from '../components/VirtualFileTree';
 import { buildFileTreeRows } from '../model/virtual-file-tree';
@@ -291,7 +292,7 @@ function InspectorResources(
           ) : id === 'jobs' ? (
             <JobsMode selection={own} onDialog={props.onDialog} />
           ) : id === 'terminal' ? null : (
-            <p className="ch-meta panel-note">{t('plugin disabled')}</p>
+            <p className={`${BASE.meta} panel-note`}>{t('plugin disabled')}</p>
           );
         const canPopOut = id === 'browser' || id === 'terminal';
         return (
@@ -570,7 +571,7 @@ export function FilesPanel({
           />
         )}
       {!!query && !tree.matchedCount && (!listing || listing.complete) && (
-        <p className="ch-meta panel-note">{t('no matching files')}</p>
+        <p className={`${BASE.meta} panel-note`}>{t('no matching files')}</p>
       )}
     </div>
   );
@@ -589,7 +590,7 @@ function BrowserPlaceholder() {
     <>
       <div className={`${drawerBarClass({ tight: true })} browser-address`}>
         <label className={`${inputClass({ size: 'sm' })} browser-url`}>
-          <Globe size={13} className="ch-i" aria-hidden />
+          <Globe size={13} className={BASE.icon} aria-hidden />
           <input
             aria-label={t('browser address')}
             value={url}

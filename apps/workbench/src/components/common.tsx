@@ -25,6 +25,7 @@ import { kvClass } from 'circle-design/components/description-list';
 import { ChevronRight, FileText, Search, X } from 'lucide-react';
 import { Button, IconButton, ICON_BUTTON, EMPTY_STATE, SETTING } from './ui';
 import { SETTING_PARTS } from 'circle-design/components/section';
+import { BASE } from 'circle-design/base';
 import { t } from '../i18n';
 export {
   Button,
@@ -115,7 +116,7 @@ export function SearchInput({
     <div
       className={`${searchClass({ size })} search-field${className ? ` ${className}` : ''}`}
     >
-      <Search size={14} className="ch-i" aria-hidden="true" />
+      <Search size={14} className={BASE.icon} aria-hidden="true" />
       <input
         {...inputProps}
         aria-label={label}
@@ -133,7 +134,7 @@ export function SearchInput({
         title={t('clear search')}
         onClick={() => onChange('')}
       >
-        <X size={14} className="ch-i" aria-hidden="true" />
+        <X size={14} className={BASE.icon} aria-hidden="true" />
       </button>
     </div>
   );
@@ -270,7 +271,7 @@ export function Fold({
       <summary>
         <ChevronRight
           size={12}
-          className={`ch-i ${TECH_PARTS.chev}`}
+          className={`${BASE.icon} ${TECH_PARTS.chev}`}
           aria-hidden="true"
         />
         <span>{title}</span>
@@ -433,7 +434,11 @@ export function FileChip({
   );
   return (
     <span className={`${fileClass({ size })} file-chip`}>
-      <FileText size={size ? 13 : 16} className="ch-i" aria-hidden="true" />
+      <FileText
+        size={size ? 13 : 16}
+        className={BASE.icon}
+        aria-hidden="true"
+      />
       {onClick ? (
         <button type="button" className={FILE_PARTS.name} onClick={onClick}>
           {parts}
@@ -448,7 +453,7 @@ export function FileChip({
           aria-label={t('remove {name}', { name })}
           onClick={onRemove}
         >
-          <X size={size ? 12 : 13} className="ch-i" aria-hidden="true" />
+          <X size={size ? 12 : 13} className={BASE.icon} aria-hidden="true" />
         </button>
       )}
     </span>
@@ -456,14 +461,14 @@ export function FileChip({
 }
 export function PreviewNotice() {
   return (
-    <div className="ch-meta preview-note">
+    <div className={`${BASE.meta} preview-note`}>
       local preview · runtime not connected
     </div>
   );
 }
 export function RequestNotice() {
   return (
-    <p className="ch-meta">
+    <p className={BASE.meta}>
       Requests stay in this browser until a runtime is connected.
     </p>
   );

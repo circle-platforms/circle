@@ -1,6 +1,7 @@
 import { CHECK_MARKS, CHECK_PARTS } from 'circle-design/components/checkbox';
 import { COMPOSER_PARTS } from 'circle-design/components/composer';
 import { MENU_PARTS, menuClass } from 'circle-design/components/dropdown-menu';
+import { BASE } from 'circle-design/base';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { Check, ChevronRight, GitBranch, Search } from 'lucide-react';
 import { DropdownMenu } from 'radix-ui';
@@ -164,7 +165,7 @@ function ProjectLocationMenu({
           collisionPadding={8}
         >
           <div className={`${MENU_PARTS.search} project-picker-search`}>
-            <Search size={14} className="ch-i" aria-hidden />
+            <Search size={14} className={BASE.icon} aria-hidden />
             <input
               ref={search}
               aria-label={searchLabel}

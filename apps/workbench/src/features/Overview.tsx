@@ -11,6 +11,8 @@ import {
   changesStateClass,
 } from 'circle-design/components/file-changes';
 import { METER_PARTS, meterClass } from 'circle-design/components/meter';
+import { BASE } from 'circle-design/base';
+import { DIFF_PARTS } from 'circle-design/components/diff';
 import { DropdownMenu } from 'radix-ui';
 import {
   Bot,
@@ -153,7 +155,7 @@ function Row({
   const step = current ? ('step' as const) : undefined;
   const body = (
     <>
-      {Icon && <Icon size={16} className="ch-i" aria-hidden />}
+      {Icon && <Icon size={16} className={BASE.icon} aria-hidden />}
       {children}
       {end !== undefined && (
         <span className={`${OVERVIEW_PARTS.end} overview-end`}>{end}</span>
@@ -826,8 +828,12 @@ export function Overview({
             </span>
             {counted.files > 0 ? (
               <span className={`${CHANGES_PARTS.n} overview-counts`}>
-                <span className="is-add add">+{counted.additions}</span>
-                <span className="is-del del">−{counted.deletions}</span>
+                <span className={`${DIFF_PARTS.add} add`}>
+                  +{counted.additions}
+                </span>
+                <span className={`${DIFF_PARTS.del} del`}>
+                  −{counted.deletions}
+                </span>
               </span>
             ) : (
               <small className={`${OVERVIEW_PARTS.detail} overview-detail`}>
@@ -870,10 +876,14 @@ export function Overview({
                   {(row.added !== null || row.removed !== null) && (
                     <span className={`${CHANGES_PARTS.n} overview-counts`}>
                       {row.added !== null && (
-                        <span className="is-add add">+{row.added}</span>
+                        <span className={`${DIFF_PARTS.add} add`}>
+                          +{row.added}
+                        </span>
                       )}
                       {row.removed !== null && (
-                        <span className="is-del del">−{row.removed}</span>
+                        <span className={`${DIFF_PARTS.del} del`}>
+                          −{row.removed}
+                        </span>
                       )}
                     </span>
                   )}
@@ -908,7 +918,7 @@ export function Overview({
                 className={`${OVERVIEW_PARTS.row} ${CHANGES_PARTS.pr} overview-pull`}
                 key={pull.number}
               >
-                <GitPullRequest size={16} className="ch-i" aria-hidden />
+                <GitPullRequest size={16} className={BASE.icon} aria-hidden />
                 <span className={`${OVERVIEW_PARTS.two} overview-pull-text`}>
                   <button
                     type="button"

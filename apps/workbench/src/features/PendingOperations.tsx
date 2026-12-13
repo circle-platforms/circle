@@ -1,6 +1,7 @@
 import { OVERVIEW_PARTS } from 'circle-design/components/overview-panel';
 import { SECTION_PARTS, sectionClass } from 'circle-design/components/section';
 import { FIELD_PARTS } from 'circle-design/components/text-field';
+import { BASE } from 'circle-design/base';
 import { useEffect, useRef, useState } from 'react';
 import type { WorkspaceService } from '../../../desktop/src/workspace-protocol';
 import { workspaceCall } from '../model/workspace-client';
@@ -116,7 +117,7 @@ export function PendingOperations({
   const items = (
     <>
       {rows.length > 0 && (
-        <p className="ch-meta panel-note">
+        <p className={`${BASE.meta} panel-note`}>
           {t(
             'these actions stopped before their result was confirmed. check what actually happened, then note it here; nothing runs again.',
           )}

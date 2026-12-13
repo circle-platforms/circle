@@ -1,4 +1,4 @@
-import { kvClass } from 'circle-design/components/description-list';
+import { KV_PARTS, kvClass } from 'circle-design/components/description-list';
 import { FIELD_PARTS } from 'circle-design/components/text-field';
 import { WB_PARTS } from 'circle-design/components/workbench-shell';
 import { DIALOG_PARTS } from 'circle-design/components/dialog';
@@ -9,6 +9,7 @@ import {
 } from 'circle-design/components/list-row';
 import { btnClass } from 'circle-design/components/button';
 import { MENU_PARTS, menuClass } from 'circle-design/components/dropdown-menu';
+import { BASE } from 'circle-design/base';
 import { useEffect, useRef, useState } from 'react';
 import {
   Check,
@@ -114,11 +115,11 @@ export function SessionCheckoutMenu({
           title={`${project} · ${branch}
 ${path}`}
         >
-          <Folder size={13} className="ch-i" aria-hidden />
+          <Folder size={13} className={BASE.icon} aria-hidden />
           <span>{project}</span>
-          <GitBranch size={13} className="ch-i" aria-hidden />
+          <GitBranch size={13} className={BASE.icon} aria-hidden />
           <span>{branch}</span>
-          <ChevronDown size={12} className="ch-i" aria-hidden />
+          <ChevronDown size={12} className={BASE.icon} aria-hidden />
         </button>
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
@@ -259,7 +260,7 @@ export function MoveCheckoutDialog({
               <dt>{t('current location')}</dt>
               <dd>
                 <bdi>{source.branch}</bdi>
-                <small className="ch-kv-muted" title={source.path}>
+                <small className={KV_PARTS.muted} title={source.path}>
                   <bdi dir="ltr">{source.path}</bdi>
                 </small>
               </dd>
@@ -270,14 +271,14 @@ export function MoveCheckoutDialog({
                 ) : (
                   <>
                     <bdi>{target.branch}</bdi>
-                    <small className="ch-kv-muted" title={target.path}>
+                    <small className={KV_PARTS.muted} title={target.path}>
                       <bdi dir="ltr">{target.path}</bdi>
                     </small>
                   </>
                 )}
               </dd>
             </dl>
-            <p className="ch-meta checkout-move-note">
+            <p className={`${BASE.meta} checkout-move-note`}>
               {t(
                 'only future execution moves; uncommitted changes stay in their checkout',
               )}
@@ -335,7 +336,7 @@ export function MoveCheckoutDialog({
                 );
               })}
               {!visible?.length && (
-                <li className="ch-meta checkout-move-note">
+                <li className={`${BASE.meta} checkout-move-note`}>
                   {t('no matching worktrees')}
                 </li>
               )}

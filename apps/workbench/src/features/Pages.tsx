@@ -16,6 +16,7 @@ import { dotClass } from 'circle-design/components/badge';
 import { SECTION_PARTS, SETTING_PARTS } from 'circle-design/components/section';
 import { FIELD_PARTS, controlClass } from 'circle-design/components/text-field';
 import { segClass } from 'circle-design/components/segmented';
+import { BASE } from 'circle-design/base';
 import { recordedDecision, recordedTitle } from '../model/decisions';
 import { usePlugins } from '../plugins/context';
 import { pairedSwitch, pairing } from '../plugins/registry';
@@ -348,12 +349,12 @@ export function ModelsPage({ onDialog }: { onDialog: Props['onDialog'] }) {
             ? t('configured')
             : t('not connected')}
         </span>
-        <code className="ch-meta">
+        <code className={BASE.meta}>
           {snapshot.settings.endpoint || t('no endpoint configured')}
         </code>
       </div>
       {unlisted && (
-        <p className="ch-meta panel-note" role="status">
+        <p className={`${BASE.meta} panel-note`} role="status">
           {t(
             'The endpoint did not list its models ({detail}). Search for the model id below and use it.',
             { detail: unlisted },
@@ -658,7 +659,7 @@ export function SkillsPage() {
       }
     >
       {snapshot.legacySkillPacks?.length ? (
-        <p className="ch-meta panel-note" role="status">
+        <p className={`${BASE.meta} panel-note`} role="status">
           {t(
             'Found Hub packs from earlier installs in ~/.agents/skills ({packs}). Desktop now installs packs under the app data folder, so reinstall or move them into Desktop if needed.',
             { packs: snapshot.legacySkillPacks.join(', ') },
@@ -760,23 +761,25 @@ export function SkillsPage() {
                     {t('add to session')}
                   </Button>
                 </div>
-                <code className="ch-meta file-path">{selected.path}</code>
+                <code className={`${BASE.meta} file-path`}>
+                  {selected.path}
+                </code>
                 {selected.allowedTools?.length ? (
-                  <p className="ch-meta panel-note">
+                  <p className={`${BASE.meta} panel-note`}>
                     {t('allowed-tools: {tools}', {
                       tools: selected.allowedTools.join(', '),
                     })}
                   </p>
                 ) : null}
                 {selected.disallowedTools?.length ? (
-                  <p className="ch-meta panel-note">
+                  <p className={`${BASE.meta} panel-note`}>
                     {t('disallowed-tools: {tools}', {
                       tools: selected.disallowedTools.join(', '),
                     })}
                   </p>
                 ) : null}
                 {selected.toolProblems?.map((line) => (
-                  <p className="ch-meta panel-note" key={line}>
+                  <p className={`${BASE.meta} panel-note`} key={line}>
                     {formatSkillToolProblem(line)}
                   </p>
                 ))}
@@ -918,7 +921,7 @@ export function CommandsPage() {
                     <CodeLines text={selected.template} />
                   </figure>
                 )}
-                <p className="ch-meta panel-note">
+                <p className={`${BASE.meta} panel-note`}>
                   {t(
                     'Shell snippets remain plain text in this frontend. A connected runtime must expand and execute a custom command.',
                   )}
@@ -1120,7 +1123,7 @@ export function McpPage() {
                       aria-hidden="true"
                     />
                     <code className={ACCORDION_PARTS.title}>{tool.name}</code>
-                    <span className="ch-meta">{tool.description}</span>
+                    <span className={BASE.meta}>{tool.description}</span>
                   </summary>
                   <div className={ACCORDION_PARTS.body}>
                     <DataBlock title={t('input schema')} value={tool.schema} />
@@ -1129,7 +1132,7 @@ export function McpPage() {
               ))}
             </div>
             {!server.tools.length && (
-              <p className="ch-meta">{t('no tools discovered')}</p>
+              <p className={BASE.meta}>{t('no tools discovered')}</p>
             )}
           </>
         )}
@@ -1240,7 +1243,7 @@ export function McpPage() {
               </label>
             )}
             {runtime.mode !== 'live' && (
-              <p className="ch-meta panel-note">
+              <p className={`${BASE.meta} panel-note`}>
                 Environment secrets will be supplied by the runtime. This
                 preview does not collect them.
               </p>
@@ -1357,7 +1360,7 @@ export function ExtensionsPage() {
       action.phase === 'save-error' || action.phase === 'load-error';
     return (
       <div role={failed ? 'alert' : 'status'}>
-        <p className="ch-meta panel-note">
+        <p className={`${BASE.meta} panel-note`}>
           {action.phase === 'saving'
             ? action.target
               ? t('saving extension enable request')
@@ -1599,7 +1602,7 @@ export function ExtensionsPage() {
                       </TechDetails>
                     </div>
                   )}
-                  <div className="ch-meta extension-contributions">
+                  <div className={`${BASE.meta} extension-contributions`}>
                     <span>{tn(tools.length, '{n} tool', '{n} tools')}</span>
                     <span>
                       {tn(
@@ -1689,7 +1692,7 @@ export function ExtensionsPage() {
                     </NavLink>
                   )}
                   {plugin.runtimeExtension && feedback(plugin.runtimeExtension)}
-                  <p className="ch-meta panel-note">
+                  <p className={`${BASE.meta} panel-note`}>
                     {plugin.runtimeExtension
                       ? t('paired with runtime extension {name} · {version}', {
                           name: plugin.runtimeExtension,
@@ -1762,7 +1765,7 @@ export function ToolsPage() {
                     aria-hidden="true"
                   />
                   <code className={ACCORDION_PARTS.title}>{tool.name}</code>
-                  <span className="ch-meta">{line}</span>
+                  <span className={BASE.meta}>{line}</span>
                   <span className={ACCORDION_PARTS.meta}>
                     <Badge>{TOOL_KIND[tool.kind]?.() ?? tool.kind}</Badge>
                   </span>
@@ -1815,7 +1818,7 @@ export function ApprovalsPage() {
           </button>
         ))}
       </div>
-      <p className="ch-meta panel-note">
+      <p className={`${BASE.meta} panel-note`}>
         {MODE_TEXT[sessionMode(session)].detail()}
       </p>
       {rules.length ? (
@@ -1866,7 +1869,9 @@ export function ApprovalsPage() {
         <h2 className={SECTION_PARTS.title}>{t('recent decisions')}</h2>
         {!snapshot.interactions.some(
           (item) => item.sessionId === session.id && item.status === 'recorded',
-        ) && <p className="ch-meta">{t('no decisions in this session yet')}</p>}
+        ) && (
+          <p className={BASE.meta}>{t('no decisions in this session yet')}</p>
+        )}
         {snapshot.interactions.some(
           (item) => item.sessionId === session.id && item.status === 'recorded',
         ) && (
@@ -1894,7 +1899,7 @@ export function ApprovalsPage() {
           </div>
         )}
         {runtime.mode !== 'live' && (
-          <p className="ch-meta panel-note">
+          <p className={`${BASE.meta} panel-note`}>
             Preview decisions do not grant permissions to a running agent.
           </p>
         )}
@@ -1963,7 +1968,7 @@ export function HelpPage({
               </span>
             </span>
             <span className={ROW_PARTS.side}>
-              <ChevronRight size={13} className="ch-i" aria-hidden />
+              <ChevronRight size={13} className={BASE.icon} aria-hidden />
             </span>
           </button>
         ))}
@@ -1976,10 +1981,10 @@ export function HelpPage({
           rel="noreferrer"
         >
           {t('Circle documentation')}
-          <ArrowUpRight size={12} className="ch-i" aria-hidden />
+          <ArrowUpRight size={12} className={BASE.icon} aria-hidden />
         </a>
         {runtime.mode !== 'live' && (
-          <span className="ch-meta">
+          <span className={BASE.meta}>
             UI controls are local; no runtime effects are implied.
           </span>
         )}

@@ -1,3 +1,4 @@
+import { BASE } from 'circle-design/base';
 import type { Attachment } from '../model/types';
 import { t } from '../i18n';
 import { CopyableText, TechDetails } from './common';
@@ -41,7 +42,7 @@ export function TerminalSelectionPreview({ file }: { file: Attachment }) {
   if (!display) return <pre>{file.content}</pre>;
   return (
     <>
-      <p className="ch-meta panel-note">
+      <p className={`${BASE.meta} panel-note`}>
         {display.label} · {display.cwd}
       </p>
       <CopyableText

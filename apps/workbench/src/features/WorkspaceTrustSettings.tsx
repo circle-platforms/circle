@@ -1,6 +1,7 @@
 import { FolderX } from 'lucide-react';
 import { DIALOG_PARTS } from 'circle-design/components/dialog';
 import { SECTION_PARTS, SETTING_PARTS } from 'circle-design/components/section';
+import { BASE } from 'circle-design/base';
 import { useState } from 'react';
 import { useRuntime } from '../app/context';
 import {
@@ -55,7 +56,7 @@ export function WorkspaceTrustSettings({
   return (
     <section className={`${SECTION} settings-block`}>
       <h2 className={SECTION_PARTS.title}>{t('workspace trust')}</h2>
-      <p className="ch-meta panel-note">
+      <p className={`${BASE.meta} panel-note`}>
         {t(
           'Circle reads a folder and runs in it only after you trust it. Trusting a folder lets Circle load the instructions, skills, commands and extensions that live in it.',
         )}
@@ -116,7 +117,7 @@ export function WorkspaceTrustSettings({
                   )}
                 </p>
               )}
-              <p className="ch-meta">
+              <p className={BASE.meta}>
                 {tn(sessions, '{n} conversation', '{n} conversations')}
               </p>
             </ConfirmMain>

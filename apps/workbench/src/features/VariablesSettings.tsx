@@ -6,6 +6,7 @@ import {
 } from 'circle-design/components/data-table';
 import { SECTION_PARTS } from 'circle-design/components/section';
 import { FIELD_PARTS } from 'circle-design/components/text-field';
+import { BASE } from 'circle-design/base';
 import { useState } from 'react';
 import { useRuntime } from '../app/context';
 import { Button, Modal, FIELD, OptionRow, SECTION } from '../components/common';
@@ -111,7 +112,7 @@ export function VariablesSettings() {
   return (
     <section className={`${SECTION} settings-block`}>
       <h2 className={SECTION_PARTS.title}>{t('variables')}</h2>
-      <p className="ch-meta panel-note">
+      <p className={`${BASE.meta} panel-note`}>
         {document.documentElement.dataset.desktop === 'win32'
           ? t(
               "Written as Windows writes environment variables: %NAME% in a tool's arguments takes the value when the tool runs. The model also reads the values.",
@@ -131,7 +132,7 @@ export function VariablesSettings() {
         onDelete={(name) => remove('variable', name)}
       />
       <h3 className={SECTION_PARTS.label}>{t('secrets')}</h3>
-      <p className="ch-meta panel-note">
+      <p className={`${BASE.meta} panel-note`}>
         {document.documentElement.dataset.desktop === 'win32'
           ? t(
               'Variables whose values the model never sees: it knows the name, and reads %NAME% wherever a value shows in output. A saved value is not shown again.',
@@ -303,8 +304,8 @@ function VariableTable({
                     if (event.key === 'Enter') onEdit(name);
                   }}
                 >
-                  <td className="ch-mono">{name}</td>
-                  <td className="ch-mono">{value}</td>
+                  <td className={BASE.mono}>{name}</td>
+                  <td className={BASE.mono}>{value}</td>
                 </tr>
               ))}
             </tbody>

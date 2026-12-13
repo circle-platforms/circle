@@ -6,6 +6,7 @@ import {
 import { tooltipClass } from 'circle-design/components/tooltip';
 import { linkClass } from 'circle-design/components/link';
 import { logoClass } from 'circle-design/components/logo';
+import { BASE } from 'circle-design/base';
 import { knowledgeServerBound } from '../model/knowledge';
 import { isHubConnected } from '../model/remote-bot';
 import { KnowledgeSyncStatus } from '../features/KnowledgePage';
@@ -715,7 +716,7 @@ export function Sidebar({
           className={`${WB_PARTS.sitem} sidebar-item`}
           {...newSessionPress}
         >
-          <Plus size={15} className="ch-i" aria-hidden />
+          <Plus size={15} className={BASE.icon} aria-hidden />
           <span>{t('new session')}</span>
         </button>
         {isHubConnected(snapshot) && (
@@ -726,7 +727,7 @@ export function Sidebar({
             }
             onClick={onNavigate}
           >
-            <MessagesSquare size={15} className="ch-i" aria-hidden />
+            <MessagesSquare size={15} className={BASE.icon} aria-hidden />
             <span>{t('my bot')}</span>
           </NavLink>
         )}
@@ -737,7 +738,7 @@ export function Sidebar({
           }
           onClick={onNavigate}
         >
-          <MessagesSquare size={15} className="ch-i" aria-hidden />
+          <MessagesSquare size={15} className={BASE.icon} aria-hidden />
           <span>{t('all sessions')}</span>
         </NavLink>
       </nav>
@@ -758,7 +759,7 @@ export function Sidebar({
             }
             onClick={onNavigate}
           >
-            <Icon size={15} className="ch-i" aria-hidden />
+            <Icon size={15} className={BASE.icon} aria-hidden />
             <span>{label}</span>
           </NavLink>
         ))}
@@ -869,9 +870,9 @@ export function Sidebar({
                   >
                     {/* The folder opens with the group, the way a file list does. */}
                     {folded ? (
-                      <Folder size={13} className="ch-i" aria-hidden />
+                      <Folder size={13} className={BASE.icon} aria-hidden />
                     ) : (
-                      <FolderOpen size={13} className="ch-i" aria-hidden />
+                      <FolderOpen size={13} className={BASE.icon} aria-hidden />
                     )}
                     <span>{label}</span>
                   </button>

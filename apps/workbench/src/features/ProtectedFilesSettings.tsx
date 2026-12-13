@@ -1,6 +1,7 @@
 import { SECTION_PARTS } from 'circle-design/components/section';
 import { FIELD_PARTS } from 'circle-design/components/text-field';
 import { tagClass, tagsClass } from 'circle-design/components/tag';
+import { BASE } from 'circle-design/base';
 import { useState } from 'react';
 import {
   DEFAULT_CREDENTIAL_FILES,
@@ -66,7 +67,7 @@ export function ProtectedFilesSettings() {
   return (
     <section className={`${SECTION} settings-block`}>
       <h2 className={SECTION_PARTS.title}>{t('protected files')}</h2>
-      <p className="ch-meta panel-note">
+      <p className={`${BASE.meta} panel-note`}>
         {t(
           'File tools skip or refuse matching names, and shell commands that name one are denied. Commands that reach a file indirectly are not blocked. * is any run of characters and ? is one character, and only the name counts: write *.key, never secrets/*.key.',
         )}
@@ -116,9 +117,11 @@ export function ProtectedFilesSettings() {
           ))}
         </ul>
       ) : (
-        <p className="ch-meta panel-note">{t('no extra patterns yet')}</p>
+        <p className={`${BASE.meta} panel-note`}>
+          {t('no extra patterns yet')}
+        </p>
       )}
-      <p className="ch-meta panel-note">
+      <p className={`${BASE.meta} panel-note`}>
         {tn(patterns.length, '{n} extra pattern', '{n} extra patterns')} ·{' '}
         {t(
           'Circle reads these when it starts, so restart the application for a change to take effect.',
@@ -135,7 +138,7 @@ export function ProtectedFilesSettings() {
         />
       </label>
       {checked && (
-        <p className="ch-meta panel-note" role="status">
+        <p className={`${BASE.meta} panel-note`} role="status">
           {hit
             ? t('{name} is protected by {pattern}', {
                 name: checked,

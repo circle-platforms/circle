@@ -4,6 +4,7 @@ import {
   listClass,
   rowClass,
 } from 'circle-design/components/list-row';
+import { BASE } from 'circle-design/base';
 import { useEffect, useRef, useState } from 'react';
 import { FileKey2, RefreshCw, ShieldCheck, Trash2 } from 'lucide-react';
 import { useRuntime } from '../app/context';
@@ -35,7 +36,7 @@ export function ExternalFileAccessPanel() {
   const sessionId = snapshot.activeSessionId;
   if (!sessionId)
     return (
-      <p className="ch-meta panel-note">
+      <p className={`${BASE.meta} panel-note`}>
         {t('open a session to manage file access')}
       </p>
     );
@@ -209,18 +210,18 @@ function SessionFileAccess({ sessionId }: { sessionId: string }) {
       aria-busy={busy}
     >
       <div className={`${REQUEST_PARTS.scope} external-file-scope`}>
-        <ShieldCheck size={16} className="ch-i" aria-hidden />
+        <ShieldCheck size={16} className={BASE.icon} aria-hidden />
         <span>
           {t('current session only')}
           <strong>{session?.title || sessionId}</strong>
         </span>
       </div>
-      <p className="ch-meta panel-note">
+      <p className={`${BASE.meta} panel-note`}>
         {t(
           'Choose one exact file outside the workspace. Access expires when the app closes or the session is deleted or archived. Forks do not inherit it.',
         )}
       </p>
-      <p className="ch-meta panel-note">
+      <p className={`${BASE.meta} panel-note`}>
         {t(
           'To work with a project folder, open it as a workspace from home and start a session there. This access does not cover folders or shell commands.',
         )}
@@ -248,15 +249,15 @@ function SessionFileAccess({ sessionId }: { sessionId: string }) {
         </Button>
       </div>
       {!live ? (
-        <p className="ch-meta panel-note">
+        <p className={`${BASE.meta} panel-note`}>
           {t('file access requires the connected desktop runtime')}
         </p>
       ) : !host?.requestExternalFileGrant ? (
-        <p className="ch-meta panel-note">
+        <p className={`${BASE.meta} panel-note`}>
           {t('native file selection is unavailable')}
         </p>
       ) : !canGrant ? (
-        <p className="ch-meta panel-note">
+        <p className={`${BASE.meta} panel-note`}>
           {t('this session cannot grant new file access')}
         </p>
       ) : null}
@@ -271,12 +272,12 @@ function SessionFileAccess({ sessionId }: { sessionId: string }) {
         </p>
       )}
       {!error && live && !loaded && (
-        <p className="ch-meta panel-note" role="status">
+        <p className={`${BASE.meta} panel-note`} role="status">
           {t('loading file access…')}
         </p>
       )}
       {loaded && !grants.length && (
-        <p className="ch-meta panel-note">
+        <p className={`${BASE.meta} panel-note`}>
           {t('no external files authorized')}
         </p>
       )}

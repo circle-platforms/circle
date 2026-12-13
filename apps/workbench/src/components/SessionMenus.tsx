@@ -4,6 +4,7 @@ import {
   MENU_PARTS,
   menuItemClass,
 } from 'circle-design/components/dropdown-menu';
+import { BASE } from 'circle-design/base';
 import {
   useEffect,
   useRef,
@@ -121,7 +122,7 @@ export function Item({
         .filter(Boolean)
         .join(' ')}
     >
-      <Icon size={14} className="ch-i" aria-hidden="true" />
+      <Icon size={14} className={BASE.icon} aria-hidden="true" />
       <span>{label}</span>
       {/* A visible hint. The item is still named by its words. */}
       {hint && (

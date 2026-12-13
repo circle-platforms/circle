@@ -31,7 +31,7 @@ import {
   memoriesClass,
   memoryClass,
 } from 'circle-design/components/memory-item';
-import { emptyClass } from 'circle-design/components/empty-state';
+import { EMPTY_PARTS, emptyClass } from 'circle-design/components/empty-state';
 import {
   SOURCE_PARTS,
   sourceClass,
@@ -48,6 +48,7 @@ import {
   conflictClass,
 } from 'circle-design/components/sync-conflict';
 import { codeClass } from 'circle-design/components/code-block';
+import { BASE, AREA } from 'circle-design/base';
 import { Tooltip, DropdownMenu } from 'radix-ui';
 import {
   useCallback,
@@ -306,7 +307,7 @@ export function KnowledgeShareRefusalNotice({
       <div className={REFUSAL_PARTS.head}>
         <Ban
           size={14}
-          className={`ch-i ${REFUSAL_PARTS.icon}`}
+          className={`${BASE.icon} ${REFUSAL_PARTS.icon}`}
           aria-hidden="true"
         />
         <strong className={REFUSAL_PARTS.title}>
@@ -677,7 +678,7 @@ export function KnowledgePage({ section }: { section: KnowledgeSection }) {
                 className={`${PAGE_HEAD_PARTS.back} knowledge-crumb`}
                 onClick={() => change({ folder: undefined, item: undefined })}
               >
-                <ArrowLeft size={14} className="ch-i" aria-hidden="true" />
+                <ArrowLeft size={14} className={BASE.icon} aria-hidden="true" />
                 {t('all folders')}
                 <span>{list?.folder}</span>
               </button>
@@ -883,7 +884,7 @@ export function KnowledgePage({ section }: { section: KnowledgeSection }) {
           </div>
         )}
         <div
-          className={`knowledge-results area-knowledge${
+          className={`knowledge-results ${AREA.knowledge}${
             section === 'memory'
               ? ` ${memoriesClass()}`
               : section === 'knowledge'
@@ -902,7 +903,7 @@ export function KnowledgePage({ section }: { section: KnowledgeSection }) {
             <div
               className={`${emptyClass({ center: true, compact: true, framed: true })} knowledge-empty`}
             >
-              <h3 className="ch-empty-title">
+              <h3 className={EMPTY_PARTS.title}>
                 {!list
                   ? t('loading…')
                   : query
@@ -917,7 +918,7 @@ export function KnowledgePage({ section }: { section: KnowledgeSection }) {
                         ? t('no personal workflows yet')
                         : t('this folder has no knowledge')}
               </h3>
-              <p className="ch-empty-text">
+              <p className={EMPTY_PARTS.text}>
                 {scope === 'shared' && !query
                   ? t('search to find knowledge shared with this account')
                   : section === 'workflows'
@@ -1098,9 +1099,9 @@ export function KnowledgePage({ section }: { section: KnowledgeSection }) {
                     aria-hidden="true"
                   >
                     {row.kind === 'folder' ? (
-                      <Folder size={15} className="ch-i" />
+                      <Folder size={15} className={BASE.icon} />
                     ) : row.kind === 'source' ? (
-                      <FileText size={15} className="ch-i" />
+                      <FileText size={15} className={BASE.icon} />
                     ) : (
                       <span
                         className={dotClass({ tone: knowledgeStateTone(row) })}
@@ -1189,10 +1190,10 @@ export function KnowledgePage({ section }: { section: KnowledgeSection }) {
               change({ view: undefined });
             }}
           >
-            <ArrowLeft size={14} className="ch-i" aria-hidden="true" />
+            <ArrowLeft size={14} className={BASE.icon} aria-hidden="true" />
             {t('back to list')}
           </button>
-          <span className="ch-meta">{t('details')}</span>
+          <span className={BASE.meta}>{t('details')}</span>
           {selected && (
             <IconButton
               label={t('close details')}
@@ -1235,7 +1236,9 @@ export function KnowledgePage({ section }: { section: KnowledgeSection }) {
                 <div className="knowledge-detail-text">
                   <Markdown text={detail.text} />
                   {detail.truncated && (
-                    <p className="ch-meta">{t('remaining content omitted')}</p>
+                    <p className={BASE.meta}>
+                      {t('remaining content omitted')}
+                    </p>
                   )}
                 </div>
               )}
@@ -1273,13 +1276,13 @@ export function KnowledgePage({ section }: { section: KnowledgeSection }) {
                               >
                                 {t('open original')}
                                 {/* Several sources on a page: each says which one it opens. */}
-                                <span className="ch-visually-hidden">
+                                <span className={BASE.visuallyHidden}>
                                   {locale() === 'zh-CN' ? '：' : ': '}
                                   {s.name || t('linked source')}
                                 </span>
                                 <ArrowUpRight
                                   size={12}
-                                  className="ch-i"
+                                  className={BASE.icon}
                                   aria-hidden="true"
                                 />
                               </button>
@@ -1335,7 +1338,7 @@ export function KnowledgePage({ section }: { section: KnowledgeSection }) {
               {scope === 'personal' &&
                 detail.share === 'local' &&
                 ['entry', 'memory'].includes(detail.kind) && (
-                  <p className="ch-meta knowledge-local-note">
+                  <p className={`${BASE.meta} knowledge-local-note`}>
                     {t('local-only content cannot be shared to the team')} ·{' '}
                     <button
                       type="button"
@@ -1725,7 +1728,7 @@ export function KnowledgePage({ section }: { section: KnowledgeSection }) {
       >
         <OriginalText text={source?.text ?? ''} />
         {source?.truncated && (
-          <p className="ch-meta">{t('remaining content omitted')}</p>
+          <p className={BASE.meta}>{t('remaining content omitted')}</p>
         )}
       </Modal>
       <Modal

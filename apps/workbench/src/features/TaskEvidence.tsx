@@ -1,6 +1,7 @@
 import type { TaskRecord } from '../../../desktop/src/workspace/task-store';
 import { SECTION_PARTS } from 'circle-design/components/section';
 import { TECH_PARTS } from 'circle-design/components/tech-details';
+import { BASE } from 'circle-design/base';
 import { Status, TECH_PRE, TechDetails } from '../components/common';
 import { taskEvidence } from '../model/task-evidence';
 import { t } from '../i18n';
@@ -13,7 +14,7 @@ export function TaskEvidence({ task }: { task: TaskRecord }) {
       className="task-evidence task-technical"
       summary={t('verification evidence')}
     >
-      <p className="ch-meta panel-note">
+      <p className={`${BASE.meta} panel-note`}>
         {t('recorded checks are separate from the worker completion claim')}
       </p>
       {evidence.checks.length === 0 && (

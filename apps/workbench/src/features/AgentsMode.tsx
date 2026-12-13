@@ -1,5 +1,6 @@
 import { DRAWER_PARTS, drawerBarClass } from 'circle-design/components/drawer';
 import { AGENTS_PARTS, agentsClass } from 'circle-design/components/agent-tree';
+import { BASE } from 'circle-design/base';
 import { Bot, Square, X } from 'lucide-react';
 import { useMemo } from 'react';
 import { useRuntime } from '../app/context';
@@ -165,7 +166,7 @@ export function AgentsMode({
             <span className="agent-title">
               <span className={DRAWER_PARTS.barTitle}>{label.name}</span>
               {label.detail && (
-                <small className="ch-meta">{label.detail}</small>
+                <small className={BASE.meta}>{label.detail}</small>
               )}
             </span>
             <span className={`${DRAWER_PARTS.barEnd} mode-toolbar-end`}>

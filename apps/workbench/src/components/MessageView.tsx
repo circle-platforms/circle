@@ -4,6 +4,7 @@ import { THINK_PARTS, thinkClass } from 'circle-design/components/thinking';
 import { tagClass } from 'circle-design/components/tag';
 import { MSG_PARTS, msgClass } from 'circle-design/components/user-message';
 import { REPLY_PARTS, replyClass } from 'circle-design/components/response';
+import { BASE } from 'circle-design/base';
 import {
   describeModelConnectionFailure,
   formatRuntimeNotice,
@@ -190,7 +191,7 @@ export const MessageView = memo(function MessageView({
         )}
         {shownTime(message.at) ? (
           <time
-            className="ch-time"
+            className={BASE.time}
             dateTime={fullTime(message.at) && message.at}
             title={fullTime(message.at)}
           >

@@ -3,6 +3,7 @@ import {
   fileKind,
   fileTypeClass,
 } from 'circle-design/components/file-icon';
+import { BASE } from 'circle-design/base';
 import {
   File,
   FileArchive,
@@ -33,7 +34,7 @@ export function FileIcon({ name }: { name: string }) {
     GLYPHS[FILE_KIND_ICON[fileKind(name).kind] as keyof typeof GLYPHS];
   return (
     <span className={`${fileTypeClass()} file-icon`} aria-hidden="true">
-      <Glyph size={16} className="ch-i" />
+      <Glyph size={16} className={BASE.icon} />
     </span>
   );
 }

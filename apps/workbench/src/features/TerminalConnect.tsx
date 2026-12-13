@@ -1,6 +1,7 @@
 import { POPOVER_PARTS } from 'circle-design/components/popover';
 import { FIELD_PARTS } from 'circle-design/components/text-field';
 import { segClass } from 'circle-design/components/segmented';
+import { BASE } from 'circle-design/base';
 import { useState, type FormEvent } from 'react';
 import { Button, FIELD } from '../components/common';
 import { t } from '../i18n';
@@ -133,7 +134,7 @@ export function TerminalConnect({
             />
           </label>
         )}
-        <p className="ch-meta">
+        <p className={BASE.meta}>
           {t(
             'SSH signs in with the password typed here, used for this connection and never saved; a Telnet console asks for its own login',
           )}

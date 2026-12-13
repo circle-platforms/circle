@@ -3,6 +3,8 @@ import {
   tableClass,
   tableWrapClass,
 } from 'circle-design/components/data-table';
+import { BASE } from 'circle-design/base';
+import { kvClass } from 'circle-design/components/description-list';
 import { useRuntime } from '../app/context';
 import { Notice, TechDetails } from '../components/common';
 import { t, tn } from '../i18n';
@@ -40,12 +42,12 @@ export function NetworkStatus() {
         </>
       }
     >
-      <p className="ch-meta panel-note">
+      <p className={`${BASE.meta} panel-note`}>
         {t(
           'Circle checks a server against these before it sends anything: its model, the model list, updates, a page it opens, and a server it reaches by URL. Certificates are never accepted without this check, and Circle never changes the trust of the operating system itself.',
         )}
       </p>
-      <dl className="ch-kv">
+      <dl className={kvClass()}>
         <div>
           <dt>{t('trusted in total')}</dt>
           <dd>
@@ -114,7 +116,7 @@ export function NetworkStatus() {
           {problem}
         </Notice>
       ))}
-      <p className="ch-meta panel-note">
+      <p className={`${BASE.meta} panel-note`}>
         {extra.length
           ? t(
               'Circle adds these to the roots it already trusts, and hands the whole set to every command and tool it starts.',

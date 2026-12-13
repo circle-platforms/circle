@@ -3,6 +3,7 @@ import { FIELD_PARTS } from 'circle-design/components/text-field';
 import { kvClass } from 'circle-design/components/description-list';
 import { dotClass, statusClass } from 'circle-design/components/badge';
 import { REFUSAL_PARTS, refusalClass } from 'circle-design/components/refusal';
+import { BASE } from 'circle-design/base';
 import { Ban } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { useRuntime } from '../app/context';
@@ -52,7 +53,7 @@ function ServerAnswer({
         <div className={refusalClass({ line: true })}>
           <Ban
             size={14}
-            className={`ch-i ${REFUSAL_PARTS.icon}`}
+            className={`${BASE.icon} ${REFUSAL_PARTS.icon}`}
             aria-hidden="true"
           />
           <p className={REFUSAL_PARTS.text}>
@@ -234,7 +235,7 @@ export function KnowledgeSyncSettings() {
       )}
       <ServerAnswer sync={sync} />
       {sync?.server && sync.discovery === 'fallback' && (
-        <p className="ch-meta panel-note knowledge-note">
+        <p className={`${BASE.meta} panel-note knowledge-note`}>
           {t(
             'this server publishes no discovery document: it syncs on the fixed v1 paths; team sharing and team memory are not available',
           )}

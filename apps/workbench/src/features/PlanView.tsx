@@ -1,5 +1,6 @@
 import { DRAWER_PARTS } from 'circle-design/components/drawer';
 import { EMPTY_PARTS } from 'circle-design/components/empty-state';
+import { BASE } from 'circle-design/base';
 import { ClipboardList, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useRuntime } from '../app/context';
@@ -86,7 +87,7 @@ export function PlanView({
               <p className={EMPTY_PARTS.title}>
                 {t('{file} could not be opened', { file: name })}
               </p>
-              <p className="ch-meta panel-note">{other.error}</p>
+              <p className={`${BASE.meta} panel-note`}>{other.error}</p>
             </>
           ) : (
             t('opening file…')

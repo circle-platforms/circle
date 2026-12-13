@@ -5,6 +5,7 @@ import { EMPTY_PARTS } from 'circle-design/components/empty-state';
 import { segClass } from 'circle-design/components/segmented';
 import { tagClass } from 'circle-design/components/tag';
 import { tooltipClass } from 'circle-design/components/tooltip';
+import { BASE } from 'circle-design/base';
 import { useSources } from '../components/SourceNavigation';
 import { desktopHost } from '../host';
 import { macKeyboard } from '../model/shortcuts';
@@ -818,7 +819,7 @@ export function FileViewer({
           )}
         </div>
         <span
-          className={`${DRAWER_PARTS.fileState} ${dirty ? statusClass({ tone: 'warn' }) : 'ch-meta'} file-view-state${dirty ? ' dirty' : ''}`}
+          className={`${DRAWER_PARTS.fileState} ${dirty ? statusClass({ tone: 'warn' }) : BASE.meta} file-view-state${dirty ? ' dirty' : ''}`}
           role="status"
         >
           {dirty && <span className={dotClass()} aria-hidden="true" />}

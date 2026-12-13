@@ -2,6 +2,7 @@ import { linkClass } from 'circle-design/components/link';
 import { replyActionsClass } from 'circle-design/components/response';
 import { SECTION_PARTS } from 'circle-design/components/section';
 import { FIELD_PARTS } from 'circle-design/components/text-field';
+import { BASE } from 'circle-design/base';
 import { useEffect, useRef, useState } from 'react';
 import { useRuntime } from '../app/context';
 import { sessionMode } from '../model/state';
@@ -160,16 +161,16 @@ export function SafeFileUndo({
             ))}
           </ul>
           {preview.conflicts.length > 0 && (
-            <p className="ch-meta" role="status">
+            <p className={BASE.meta} role="status">
               {t('resolve external changes before undoing files')}
             </p>
           )}
           {readOnly && (
-            <p className="ch-meta" role="status">
+            <p className={BASE.meta} role="status">
               {t('read-only')}
             </p>
           )}
-          <div className="ch-actions">
+          <div className={BASE.actions}>
             <Button
               disabled={
                 unavailable || readOnly || busy || preview.conflicts.length > 0
@@ -185,7 +186,7 @@ export function SafeFileUndo({
         </section>
       )}
       {restored && (
-        <p className="ch-meta" role="status">
+        <p className={BASE.meta} role="status">
           {t('file changes restored')}
         </p>
       )}

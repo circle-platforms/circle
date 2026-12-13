@@ -4,6 +4,7 @@ import {
 } from 'circle-design/components/permission-request';
 import { FIELD_PARTS } from 'circle-design/components/text-field';
 import { linkClass } from 'circle-design/components/link';
+import { BASE } from 'circle-design/base';
 import { ClipboardCheck } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import type { TaskRecord } from '../../../desktop/src/workspace/task-store';
@@ -162,7 +163,7 @@ function ReviewForm({
       aria-busy={busy}
     >
       <header className={REQUEST_PARTS.head}>
-        <ClipboardCheck size={14} className="ch-i" aria-hidden />
+        <ClipboardCheck size={14} className={BASE.icon} aria-hidden />
         <strong>{t('needs review')}</strong>
         <span className={REQUEST_PARTS.why}>{name}</span>
         <small className={REQUEST_PARTS.from}>

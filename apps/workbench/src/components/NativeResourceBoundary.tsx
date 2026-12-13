@@ -4,6 +4,7 @@ import { ChevronRight } from 'lucide-react';
 import { CopyButton } from './common';
 import { btnClass } from 'circle-design/components/button';
 import { ERROR_PARTS, errorClass } from 'circle-design/components/error-state';
+import { BASE } from 'circle-design/base';
 
 const BUTTON = btnClass({ size: 'sm' });
 import { t } from '../i18n';
@@ -67,7 +68,11 @@ export class NativeResourceBoundary extends Component<Props, State> {
           </div>
           <details className={ERROR_PARTS.more}>
             <summary>
-              <ChevronRight size={12} className="ch-i" aria-hidden="true" />
+              <ChevronRight
+                size={12}
+                className={BASE.icon}
+                aria-hidden="true"
+              />
               {t('diagnostic details')}
             </summary>
             <pre>{error.stack ?? error.message}</pre>

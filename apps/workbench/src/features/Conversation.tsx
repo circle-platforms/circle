@@ -24,6 +24,8 @@ import { btnClass } from 'circle-design/components/button';
 import { REPLY_PARTS } from 'circle-design/components/response';
 import { linkClass } from 'circle-design/components/link';
 import { WB_PARTS } from 'circle-design/components/workbench-shell';
+import { BASE } from 'circle-design/base';
+import { logoClass } from 'circle-design/components/logo';
 import { RemoteBotLink } from './RemoteBotChat';
 import { SafeFileUndo } from './SafeFileUndo';
 import { CompactionRow } from './CompactionStatus';
@@ -898,7 +900,7 @@ export function Conversation({
         <div className="transcript-column" ref={column}>
           {messages.length === 0 ? (
             <div className="welcome">
-              <span className="ch-logo" data-size="40" aria-hidden="true" />
+              <span className={logoClass()} data-size="40" aria-hidden="true" />
               <h2 className={WB_PARTS.greet}>{t('what are we working on?')}</h2>
               <RemoteBotLink />
               <button
@@ -908,11 +910,11 @@ export function Conversation({
               >
                 <Status value={workspace.trusted ? 'trusted' : 'not trusted'} />
                 <span>{workspaceLabel(workspace)}</span>
-                <span className="ch-meta workspace-trust-path">
+                <span className={`${BASE.meta} workspace-trust-path`}>
                   <bdi dir="ltr">{workspace.path}</bdi>
                 </span>
               </button>
-              <div className="ch-meta welcome-context">
+              <div className={`${BASE.meta} welcome-context`}>
                 {workspace.instructions.map((item) => (
                   <button
                     key={item.name}
@@ -921,7 +923,7 @@ export function Conversation({
                     title={item.path}
                     onClick={() => item.path && onFile(item.path)}
                   >
-                    <FileText size={12} className="ch-i" aria-hidden />
+                    <FileText size={12} className={BASE.icon} aria-hidden />
                     {item.name}
                   </button>
                 ))}
@@ -1074,7 +1076,7 @@ export function Conversation({
               role="status"
             >
               <span className={WAIT_PARTS.mark}>
-                <Clock size={14} className="ch-i" aria-hidden />
+                <Clock size={14} className={BASE.icon} aria-hidden />
               </span>
               <span className={WAIT_PARTS.text}>
                 {t('waiting for runtime connection')}
@@ -1094,7 +1096,7 @@ export function Conversation({
           {session.state === 'paused' && (
             <div className={`${waitClass()} pending-message`} role="status">
               <span className={WAIT_PARTS.mark}>
-                <Pause size={14} className="ch-i" aria-hidden />
+                <Pause size={14} className={BASE.icon} aria-hidden />
               </span>
               <span className={WAIT_PARTS.text}>
                 {t('local conversation paused · remote state unverified')}
@@ -1200,7 +1202,7 @@ export function Conversation({
                   '{n} requests waiting for you',
                 )}
               </span>
-              <ArrowRight size={13} className="ch-i" aria-hidden />
+              <ArrowRight size={13} className={BASE.icon} aria-hidden />
             </button>
           )}
           {editingQueue &&
@@ -1220,7 +1222,7 @@ export function Conversation({
                     })
                   }
                 />
-                <div className="ch-actions">
+                <div className={BASE.actions}>
                   <Button
                     onClick={() => {
                       setDraft(
@@ -1258,7 +1260,7 @@ export function Conversation({
                     '{n} messages queued',
                   )}
                 </span>
-                <ChevronDown size={15} className="ch-i" aria-hidden />
+                <ChevronDown size={15} className={BASE.icon} aria-hidden />
               </button>
               {queueOpen && (
                 <>
@@ -1284,7 +1286,7 @@ export function Conversation({
                                 }
                               }}
                             />
-                            <div className="ch-actions">
+                            <div className={BASE.actions}>
                               <Button
                                 disabled={!editingQueue.text.trim()}
                                 onClick={() => {
@@ -1664,7 +1666,7 @@ export function Conversation({
                 >
                   <Square
                     size={12}
-                    className={`ch-i ${COMPOSER_PARTS.stop}`}
+                    className={`${BASE.icon} ${COMPOSER_PARTS.stop}`}
                     aria-hidden
                   />
                 </button>
@@ -1685,7 +1687,7 @@ export function Conversation({
                 >
                   <Play
                     size={14}
-                    className={`ch-i ${COMPOSER_PARTS.play}`}
+                    className={`${BASE.icon} ${COMPOSER_PARTS.play}`}
                     aria-hidden
                   />
                 </button>
@@ -1697,7 +1699,7 @@ export function Conversation({
                 disabled={!session.draft.trim()}
                 onClick={() => act(() => runtime.send())}
               >
-                <ArrowUp size={16} className="ch-i" aria-hidden />
+                <ArrowUp size={16} className={BASE.icon} aria-hidden />
               </button>
             </div>
           </div>

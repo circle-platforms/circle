@@ -5,6 +5,7 @@ import {
   REQUEST_PARTS,
   requestClass,
 } from 'circle-design/components/permission-request';
+import { BASE } from 'circle-design/base';
 import { useEffect, useId, useRef, useState } from 'react';
 import { Globe, KeyRound } from 'lucide-react';
 import { desktopHost } from '../host';
@@ -305,7 +306,7 @@ export function BrowserDialogRequest({
       data-testid="browser-dialog-request"
     >
       <header className={REQUEST_PARTS.head}>
-        <Globe size={14} className="ch-i" aria-hidden />
+        <Globe size={14} className={BASE.icon} aria-hidden />
         <strong>{title(dialog)}</strong>
         <span className={REQUEST_PARTS.why}>
           {t('the page in the browser waits for an answer')}
@@ -344,7 +345,7 @@ export function BrowserHandoffRequest({
       data-testid="browser-handoff-request"
     >
       <header className={REQUEST_PARTS.head}>
-        <Globe size={14} className="ch-i" aria-hidden />
+        <Globe size={14} className={BASE.icon} aria-hidden />
         <strong>{t('you have the browser')}</strong>
         <span className={REQUEST_PARTS.why}>
           {auto
@@ -511,7 +512,7 @@ export function CertificateChoiceRequest({
       data-testid="browser-certificate-request"
     >
       <header className={REQUEST_PARTS.head}>
-        <KeyRound size={14} className="ch-i" aria-hidden />
+        <KeyRound size={14} className={BASE.icon} aria-hidden />
         <strong>{t('select a certificate')}</strong>
         <span className={REQUEST_PARTS.why}>
           {t('Circle waits for your choice')}

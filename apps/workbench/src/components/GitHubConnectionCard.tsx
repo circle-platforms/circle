@@ -1,6 +1,7 @@
 import { CARD_PARTS, cardClass } from 'circle-design/components/card';
 import { RADIO_PARTS, radioClass } from 'circle-design/components/radio';
 import { ERROR_PARTS, errorClass } from 'circle-design/components/error-state';
+import { BASE } from 'circle-design/base';
 import './GitHubConnectionCard.css';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { NavLink } from 'react-router-dom';
@@ -265,7 +266,7 @@ export function GitHubConnectionCard({
                   <summary>
                     <ChevronRight
                       size={12}
-                      className="ch-i"
+                      className={BASE.icon}
                       aria-hidden="true"
                     />
                     {t('technical details')}
@@ -474,7 +475,7 @@ export function GitHubConnectionCard({
                     : t('none')}
               </p>
               {permissions?.requested?.includes('workflow') && (
-                <p className="ch-meta panel-note">
+                <p className={`${BASE.meta} panel-note`}>
                   {t(
                     'workflow allows creating or updating GitHub Actions workflow files.',
                   )}

@@ -1,5 +1,6 @@
 import { ERROR_PARTS, errorClass } from 'circle-design/components/error-state';
 import { SECTION_PARTS } from 'circle-design/components/section';
+import { BASE } from 'circle-design/base';
 import { CircleAlert } from 'lucide-react';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { workspaceCall } from '../model/workspace-client';
@@ -113,7 +114,7 @@ export function TaskLimitsSettings({ sessionId }: { sessionId: string }) {
         </Button>
       </div>
       {saved && !problem && !error && (
-        <p role="status" className="ch-meta panel-note">
+        <p role="status" className={`${BASE.meta} panel-note`}>
           {t('saved')}
         </p>
       )}

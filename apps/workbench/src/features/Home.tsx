@@ -11,6 +11,8 @@ import {
   menuItemClass,
   MENU_PARTS,
 } from 'circle-design/components/dropdown-menu';
+import { BASE } from 'circle-design/base';
+import { logoClass } from 'circle-design/components/logo';
 import { RemoteBotLink } from './RemoteBotChat';
 import { taskWorkspaceIds } from '../model/session-management';
 import { workspaceHint } from '../model/workspace-label';
@@ -375,7 +377,7 @@ export function Home({
   return (
     <section className="home">
       <div className="welcome">
-        <span className="ch-logo" data-size="40" aria-hidden="true" />
+        <span className={logoClass()} data-size="40" aria-hidden="true" />
         <h2 className={WB_PARTS.greet}>
           {project && nameAt >= 0 ? (
             <>
@@ -502,7 +504,7 @@ export function Home({
               disabled={!draft.trim() || submitting}
               onClick={send}
             >
-              <ArrowUp size={16} className="ch-i" aria-hidden />
+              <ArrowUp size={16} className={BASE.icon} aria-hidden />
             </button>
           </div>
         </div>
@@ -562,7 +564,7 @@ export function Home({
                       event.stopPropagation();
                     }}
                   >
-                    <Search size={14} className="ch-i" aria-hidden />
+                    <Search size={14} className={BASE.icon} aria-hidden />
                     <input
                       ref={search}
                       aria-label={t('search projects')}

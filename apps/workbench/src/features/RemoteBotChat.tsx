@@ -17,6 +17,8 @@ import {
   PAGE_HEAD_PARTS,
   pageHeadClass,
 } from 'circle-design/components/page-header';
+import { BASE } from 'circle-design/base';
+import { EMPTY_PARTS } from 'circle-design/components/empty-state';
 import {
   CertificateTrustPrompt,
   HubReloginForm,
@@ -94,7 +96,7 @@ function DisconnectedPanel({
       className={`${EMPTY_STATE} empty-state`}
       data-bot-error-kind="disconnected"
     >
-      <h2 className="ch-empty-title">{t('remote bot disconnected')}</h2>
+      <h2 className={EMPTY_PARTS.title}>{t('remote bot disconnected')}</h2>
       {signIn ? (
         <HubSignInGuidance
           signIn={signIn}
@@ -119,7 +121,7 @@ function DisconnectedPanel({
       ) : (
         <>
           <p role="status">{t('Hub is not connected right now.')}</p>
-          <p className="ch-meta">
+          <p className={BASE.meta}>
             {t(
               'Check your Hub connection in Settings -> Extensions, or retry reconnecting.',
             )}
@@ -127,14 +129,14 @@ function DisconnectedPanel({
         </>
       )}
       {detail && !signIn && !certificate && !loginRequired && (
-        <p className="ch-meta">{detail}</p>
+        <p className={BASE.meta}>{detail}</p>
       )}
       {openError && (
         <p className={FIELD_PARTS.error} role="alert">
           {openError}
         </p>
       )}
-      <span className="ch-empty-actions empty-state-actions">
+      <span className={`${EMPTY_PARTS.actions} empty-state-actions`}>
         {signIn && (
           <HubSignInButtons signIn={signIn} onOpenError={setOpenError} />
         )}
@@ -510,10 +512,10 @@ function Chat({
         className={`${EMPTY_STATE} empty-state`}
         data-bot-error-kind={view.kind}
       >
-        <h2 className="ch-empty-title">{view.title}</h2>
+        <h2 className={EMPTY_PARTS.title}>{view.title}</h2>
         <p role="status">{view.cause}</p>
-        <p className="ch-meta">{view.action}</p>
-        {view.detail && <p className="ch-meta">{view.detail}</p>}
+        <p className={BASE.meta}>{view.action}</p>
+        {view.detail && <p className={BASE.meta}>{view.detail}</p>}
         {view.kind === 'auth' && loginRequired && (
           <HubReloginForm
             username={loginRequired.username}
@@ -521,7 +523,7 @@ function Chat({
             onSuccess={() => setEpoch((n) => n + 1)}
           />
         )}
-        <span className="ch-empty-actions empty-state-actions">
+        <span className={`${EMPTY_PARTS.actions} empty-state-actions`}>
           {view.canReauthorize && (
             <Button
               className="primary"
@@ -634,7 +636,7 @@ function Chat({
             </Button>
           </form>
           {conversations.length === 0 ? (
-            <p className="ch-meta">{t('no matching bot conversations')}</p>
+            <p className={BASE.meta}>{t('no matching bot conversations')}</p>
           ) : (
             <ul className="bot-conversations-list">
               {conversations.map((item) => (
@@ -646,10 +648,10 @@ function Chat({
                   >
                     <span>{item.title}</span>
                     {item.id === bot?.current && (
-                      <span className="ch-meta"> · {t('current')}</span>
+                      <span className={BASE.meta}> · {t('current')}</span>
                     )}
                     {item.mindmapNames && item.mindmapNames.length > 0 && (
-                      <span className="ch-meta">
+                      <span className={BASE.meta}>
                         {' '}
                         · {item.mindmapNames.join(', ')}
                       </span>

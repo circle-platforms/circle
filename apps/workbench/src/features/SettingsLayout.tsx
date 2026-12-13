@@ -1,5 +1,6 @@
 import { DIALOG_PARTS } from 'circle-design/components/dialog';
 import { WB_PARTS } from 'circle-design/components/workbench-shell';
+import { BASE } from 'circle-design/base';
 import {
   useEffect,
   useId,
@@ -126,7 +127,7 @@ export function SettingsLayout({
             </div>
           ))}
           {!shown.length && (
-            <p className="ch-meta" role="status">
+            <p className={BASE.meta} role="status">
               {t('no matching settings')}
             </p>
           )}

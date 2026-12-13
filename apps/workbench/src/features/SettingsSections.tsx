@@ -1,4 +1,5 @@
 import { SECTION_PARTS, SETTING_PARTS } from 'circle-design/components/section';
+import { BASE } from 'circle-design/base';
 import { useState } from 'react';
 import {
   setTerminalAccessibility,
@@ -243,7 +244,7 @@ export function HooksSection() {
         'Hooks run shell commands you configured. A deny overrides every approval mode, including auto.',
       )}
     >
-      <p className="ch-meta panel-note">
+      <p className={`${BASE.meta} panel-note`}>
         {t(
           'Hooks are written under hooks in settings.json, in a pack, or in a skill. A skill hook runs after that skill is loaded in this session.',
         )}
@@ -260,17 +261,17 @@ export function HooksSection() {
         />
       </div>
       {settings.hooksDisabled && (
-        <p className="ch-meta panel-note">
+        <p className={`${BASE.meta} panel-note`}>
           {t('Hooks are off: disableAllHooks is set.')}
         </p>
       )}
       {settings.hooksUntrusted && (
-        <p className="ch-meta panel-note">
+        <p className={`${BASE.meta} panel-note`}>
           {t('Project hooks are not running until this folder is trusted.')}
         </p>
       )}
       {(settings.hooks ?? []).length === 0 ? (
-        <p className="ch-meta panel-note">{t('no hooks')}</p>
+        <p className={`${BASE.meta} panel-note`}>{t('no hooks')}</p>
       ) : (
         settings.hooks!.map((hook) => (
           <div
@@ -341,13 +342,13 @@ export function WorkspaceSection({
             </Button>
           )}
         </div>
-        <p className="ch-meta panel-note">
+        <p className={`${BASE.meta} panel-note`}>
           {t(
             'changing the folder does not move your files; the new folder still needs trust',
           )}
         </p>
         {settings.oldWorkspaceFolder && (
-          <p className="ch-meta panel-note">
+          <p className={`${BASE.meta} panel-note`}>
             {t(
               'the old default folder {path} keeps its sessions until you delete it by hand',
               { path: settings.oldWorkspaceFolder },
@@ -378,7 +379,7 @@ export function WorkspaceSection({
               </Button>
             )}
           </div>
-          <p className="ch-meta panel-note">
+          <p className={`${BASE.meta} panel-note`}>
             {t(
               'a task you start outside a project gets a folder of its own here, and is listed apart from your projects',
             )}
@@ -417,7 +418,7 @@ export function GitSection() {
           }
         />
       </div>
-      <p className="ch-meta panel-note">
+      <p className={`${BASE.meta} panel-note`}>
         {t(
           'When enabled in a Git repository, Circle asks the model to credit Circle in commits and pull requests. The commit author follows your attribution settings.',
         )}
@@ -440,7 +441,7 @@ export function FilesSection({
     >
       <section className={`${SECTION} settings-block`}>
         <h2 className={SECTION_PARTS.title}>{t('external file access')}</h2>
-        <p className="ch-meta panel-note">
+        <p className={`${BASE.meta} panel-note`}>
           {t(
             'Exact-file permissions belong to the current session, not global preferences.',
           )}

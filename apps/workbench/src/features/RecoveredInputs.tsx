@@ -1,6 +1,7 @@
 import { SECTION_PARTS } from 'circle-design/components/section';
 import { FIELD_PARTS } from 'circle-design/components/text-field';
 import { WB_PARTS } from 'circle-design/components/workbench-shell';
+import { BASE } from 'circle-design/base';
 import { useEffect, useRef, useState } from 'react';
 import type { WorkspaceService } from '../../../desktop/src/workspace-protocol';
 import { workspaceCall } from '../model/workspace-client';
@@ -144,7 +145,7 @@ export function RecoveredInputs({ sessionId }: { sessionId: string }) {
       <header className={`${SECTION_PARTS.head} task-section-heading`}>
         <strong className={SECTION_PARTS.label}>{t('unsent messages')}</strong>
       </header>
-      <p className="ch-meta panel-note">
+      <p className={`${BASE.meta} panel-note`}>
         {t(
           'these were waiting when Circle closed. nothing is sent until you choose.',
         )}
@@ -164,7 +165,7 @@ export function RecoveredInputs({ sessionId }: { sessionId: string }) {
         </div>
       )}
       {notice && (
-        <p className="ch-meta" role="status">
+        <p className={BASE.meta} role="status">
           {notice}
         </p>
       )}

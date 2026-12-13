@@ -12,6 +12,7 @@ import {
   SEARCH_PARTS,
 } from 'circle-design/components/search-field';
 import { inputClass } from 'circle-design/components/text-field';
+import { BASE } from 'circle-design/base';
 import {
   useEffect,
   useRef,
@@ -1012,7 +1013,7 @@ export function NativeBrowser({
                     {tab.loading && tab.url && tab.url !== 'about:blank' ? (
                       <LoaderCircle
                         size={13}
-                        className="ch-spinning browser-tab-spinner"
+                        className={`${BASE.spinning} browser-tab-spinner`}
                       />
                     ) : tab.favicon ? (
                       <img src={tab.favicon} alt="" width={14} height={14} />
@@ -1399,7 +1400,7 @@ export function NativeBrowser({
               className={`${errorClass()} browser-error-page`}
               data-testid="browser-load-failure"
             >
-              <span className="ch-error-art">
+              <span className={ERROR_PARTS.art}>
                 <Globe size={30} />
               </span>
               <h3 className={ERROR_PARTS.title}>

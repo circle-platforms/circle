@@ -7,6 +7,7 @@ import {
 import { ASK_PARTS, askClass } from 'circle-design/components/question-card';
 import { PLAN_PARTS } from 'circle-design/components/plan';
 import { btnClass } from 'circle-design/components/button';
+import { BASE } from 'circle-design/base';
 import { useId, useRef, useState } from 'react';
 import {
   ClipboardList,
@@ -189,7 +190,7 @@ export function InlineRequest({
         aria-labelledby={headingId}
       >
         <header className={REQUEST_PARTS.head}>
-          <KeyRound size={14} className="ch-i" aria-hidden />
+          <KeyRound size={14} className={BASE.icon} aria-hidden />
           <strong id={headingId}>{item.title}</strong>
         </header>
         <div className={`${REQUEST_PARTS.acts} request-actions`}>
@@ -209,7 +210,7 @@ export function InlineRequest({
         aria-busy={sent}
       >
         <header className={PLAN_PARTS.cardHead}>
-          <ClipboardList size={14} className="ch-i" aria-hidden />
+          <ClipboardList size={14} className={BASE.icon} aria-hidden />
           <strong id={headingId}>{t('the plan is ready, what next?')}</strong>
           {item.origin?.name && (
             <small className={PLAN_PARTS.cardFrom}>{item.origin.name}</small>
@@ -257,7 +258,7 @@ export function InlineRequest({
         aria-busy={sent}
       >
         <header className={ASK_PARTS.head}>
-          <MessageCircleQuestion size={14} className="ch-i" aria-hidden />
+          <MessageCircleQuestion size={14} className={BASE.icon} aria-hidden />
           <strong className={ASK_PARTS.q} id={headingId}>
             {item.title}
           </strong>
@@ -338,7 +339,7 @@ export function InlineRequest({
       aria-busy={sent}
     >
       <header className={REQUEST_PARTS.head}>
-        <ShieldAlert size={14} className="ch-i" aria-hidden />
+        <ShieldAlert size={14} className={BASE.icon} aria-hidden />
         <strong id={headingId}>{approvalHeading(item)}</strong>
         <span className={REQUEST_PARTS.why}>{requestReason(item.reason)}</span>
         {item.origin?.name && (

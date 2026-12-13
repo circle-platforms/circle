@@ -3,6 +3,7 @@ import { DIFF_PARTS } from 'circle-design/components/diff';
 import { TREE_PARTS, treeClass } from 'circle-design/components/tree-view';
 import { OVERVIEW_PARTS } from 'circle-design/components/overview-panel';
 import { segClass } from 'circle-design/components/segmented';
+import { BASE } from 'circle-design/base';
 import { FileDiff } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { useRuntime } from '../app/context';
@@ -278,7 +279,7 @@ export function ChangesMode({
                   lead={<ChangeHead row={current} onFile={onFile} />}
                 />
                 {!diff && live && !sessionDiff && (
-                  <p className="ch-meta panel-note" role="status">
+                  <p className={`${BASE.meta} panel-note`} role="status">
                     {patch.key === key && patch.error
                       ? t('could not read the difference')
                       : t('reading the difference…')}

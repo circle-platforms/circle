@@ -27,6 +27,7 @@ import {
   bannerClass,
   type BannerTone,
 } from 'circle-design/components/banner';
+import { BASE } from 'circle-design/base';
 import {
   Check,
   ChevronRight,
@@ -566,7 +567,7 @@ export function AskOption({
       <input type={type} {...input} />
       <span className={ASK_PARTS.mark}>
         {type === 'checkbox' && (
-          <Check size={12} className="ch-i" aria-hidden="true" />
+          <Check size={12} className={BASE.icon} aria-hidden="true" />
         )}
       </span>
       <span className={ASK_PARTS.text}>
@@ -655,7 +656,7 @@ export function TechDetails({
       <summary onClick={onSummaryClick}>
         <ChevronRight
           size={12}
-          className={`ch-i ${TECH_PARTS.chev}`}
+          className={`${BASE.icon} ${TECH_PARTS.chev}`}
           aria-hidden="true"
         />
         {summary}
@@ -690,7 +691,7 @@ export function PaneEmpty({
       className={`${PANE_EMPTY} pane-empty${className ? ` ${className}` : ''}`}
       role="status"
     >
-      <Icon size={22} className="ch-i" />
+      <Icon size={22} className={BASE.icon} />
       {title && <h3 className={EMPTY_PARTS.title}>{title}</h3>}
       {text && <p className={EMPTY_PARTS.text}>{text}</p>}
     </div>
@@ -762,8 +763,8 @@ export function CopyButton({
       label={label}
       onClick={copy}
     >
-      <Copy size={14} className="ch-i is-idle" aria-hidden />
-      <Check size={14} className="ch-i is-done" aria-hidden />
+      <Copy size={14} className={`${BASE.icon} is-idle`} aria-hidden />
+      <Check size={14} className={`${BASE.icon} is-done`} aria-hidden />
     </IconButton>
   ) : (
     <IconButton
@@ -773,8 +774,16 @@ export function CopyButton({
       onClick={copy}
     >
       <span className={COPY_PARTS.marks}>
-        <Copy size={14} className={`ch-i ${COPY_PARTS.idle}`} aria-hidden />
-        <Check size={14} className={`ch-i ${COPY_PARTS.done}`} aria-hidden />
+        <Copy
+          size={14}
+          className={`${BASE.icon} ${COPY_PARTS.idle}`}
+          aria-hidden
+        />
+        <Check
+          size={14}
+          className={`${BASE.icon} ${COPY_PARTS.done}`}
+          aria-hidden
+        />
       </span>
     </IconButton>
   );

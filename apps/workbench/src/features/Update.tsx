@@ -11,6 +11,7 @@ import {
   PROGRESS_PARTS,
   progressClass,
 } from 'circle-design/components/progress';
+import { BASE } from 'circle-design/base';
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { ArrowDownToLine, RotateCw } from 'lucide-react';
 import type { UpdateAction, UpdateState } from '../../../desktop/src/contracts';
@@ -335,7 +336,7 @@ export function UpdateControl() {
     <div className="update-control" data-phase={state.phase}>
       {line && (
         <span
-          className={`${state.phase === 'failed' ? FIELD_PARTS.error : 'ch-meta'} update-line`}
+          className={`${state.phase === 'failed' ? FIELD_PARTS.error : BASE.meta} update-line`}
           role="status"
         >
           {line}

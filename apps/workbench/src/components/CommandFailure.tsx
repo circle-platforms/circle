@@ -1,4 +1,5 @@
 import { WAIT_PARTS, waitClass } from 'circle-design/components/waiting';
+import { BASE } from 'circle-design/base';
 import { Clock } from 'lucide-react';
 import { useRuntime } from '../app/context';
 import { t } from '../i18n';
@@ -22,7 +23,7 @@ export function RuntimeWaitRow({ sessionId }: { sessionId: string }) {
       data-testid="runtime-wait"
     >
       <span className={WAIT_PARTS.mark}>
-        <Clock size={14} className="ch-i" aria-hidden />
+        <Clock size={14} className={BASE.icon} aria-hidden />
       </span>
       <span className={WAIT_PARTS.text}>
         {t('Circle is still working on {command} · {seconds}s', {

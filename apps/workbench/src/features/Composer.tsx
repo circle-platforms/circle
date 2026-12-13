@@ -9,6 +9,7 @@ import {
   menuClass,
   menuItemClass,
 } from 'circle-design/components/dropdown-menu';
+import { BASE } from 'circle-design/base';
 import { useRuntime } from '../app/context';
 import { connectionState } from '../model/connection-state';
 import { DropdownMenu } from 'radix-ui';
@@ -102,9 +103,9 @@ export function ModeMenu({
           title={MODE_TEXT[mode].detail()}
           onMouseDown={(event) => event.preventDefault()}
         >
-          <Icon size={13} className="ch-i" aria-hidden />
+          <Icon size={13} className={BASE.icon} aria-hidden />
           {MODE_TEXT[mode].label()}
-          <ChevronDown size={11} className="ch-i" aria-hidden />
+          <ChevronDown size={11} className={BASE.icon} aria-hidden />
         </button>
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
@@ -130,7 +131,7 @@ export function ModeMenu({
                   data-mode={item}
                   onSelect={() => onMode(item)}
                 >
-                  <ItemIcon size={14} className="ch-i" aria-hidden />
+                  <ItemIcon size={14} className={BASE.icon} aria-hidden />
                   <span className={MENU_PARTS.text}>
                     <span className={MENU_PARTS.label}>
                       {MODE_TEXT[item].label()}
@@ -250,7 +251,7 @@ export function ModelMenu({
           >
             {session.model}
           </span>
-          <ChevronDown size={11} className="ch-i" aria-hidden />
+          <ChevronDown size={11} className={BASE.icon} aria-hidden />
         </button>
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
@@ -305,7 +306,7 @@ export function EffortMenu({
           onMouseDown={(event) => event.preventDefault()}
         >
           {EFFORT_TEXT[session.effort]?.label() ?? session.effort}
-          <ChevronDown size={11} className="ch-i" aria-hidden />
+          <ChevronDown size={11} className={BASE.icon} aria-hidden />
         </button>
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
