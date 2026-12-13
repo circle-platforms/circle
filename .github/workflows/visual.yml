@@ -5,9 +5,11 @@ name: Desktop appearance
 # names and the look together, so this is where both show.
 #
 # When the comparison fails, or when a manual run asks for it, the job draws the whole set again
-# with --update-snapshots=all and uploads it as the artifact visual-baseline-candidates. The
-# candidates are for review: the owner confirms their appearance before they are copied into
-# apps/workbench/test/visual/baselines in a pull request. CI never commits them.
+# with --update-snapshots=all, uploads it as the artifact visual-baseline-candidates and, for a
+# pull request of this repository or a manual run, pushes it to the branch
+# visual-candidates/<pull request or run>, one commit over what was compared. The candidates
+# are for review: the owner confirms their appearance before they are copied into
+# apps/workbench/test/visual/baselines in a pull request. CI never commits them to one.
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
@@ -31,6 +33,9 @@ concurrency:
 jobs:
   appearance:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    permissions:
+      # The candidates' branch; nothing else is written
+      contents: write
     # The organization runs five macOS jobs at a time, shared with main and releases.
     runs-on: macos-15
     timeout-minutes: 30
@@ -76,6 +81,22 @@ jobs:
           name: visual-baseline-candidates
           path: apps/workbench/test/visual/baselines/
           if-no-files-found: error
+      - name: Push the candidates to their branch
+        if: >-
+          (steps.compare.outcome == 'failure' || inputs.update) &&
+          (github.event_name == 'workflow_dispatch' ||
+          github.event.pull_request.head.repo.full_name == github.repository)
+        env:
+          BRANCH: visual-candidates/${{ github.event.pull_request.number || github.run_id }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git checkout -B "$BRANCH"
+          git add -A apps/workbench/test/visual/baselines
+          git commit -m "Candidate appearance baselines drawn on macOS 15" -m "$RUN_URL" || true
+          git push --force origin "$BRANCH"
+          echo "::notice::Candidate baselines: branch $BRANCH"
       - name: Fail when the appearance changed
         if: steps.compare.outcome == 'failure'
         run: |
