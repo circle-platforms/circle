@@ -1591,7 +1591,11 @@ export class LiveRuntime implements RuntimePort {
         automationNotice: result.notice,
       };
     }
-    if (name === 'queue') return { openQueue: true };
+    // As the terminal's /queue does, an empty queue is said rather than opened.
+    if (name === 'queue')
+      return session.queue.length
+        ? { openQueue: true }
+        : { notice: t('no queued messages') };
     if (name === 'jobs') return { panel: 'jobs', selection: args };
     // A workflow run is a background job: its progress is its job's
     if (name === 'workflows') return { panel: 'jobs' };

@@ -939,7 +939,11 @@ export class PreviewRuntime implements RuntimePort {
         notice: 'connection draft cleared; real credentials were not accessed',
       };
     }
-    if (name === 'queue') return { openQueue: true };
+    // As the terminal's /queue does, an empty queue is said rather than opened.
+    if (name === 'queue')
+      return session.queue.length
+        ? { openQueue: true }
+        : { notice: t('no queued messages') };
     if (name === 'goal' || name === 'loop') {
       this.request('session-automation', { name, args });
       return { notice: t('recorded in preview') };

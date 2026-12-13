@@ -850,6 +850,21 @@ try {
           0,
           'no message box of a bot that cannot be reached',
         );
+      } else if (command.name === 'queue')
+        // Nothing is queued after a reset: the window says so, as the terminal's /queue does
+        await page
+          .getByRole('status')
+          .filter({ hasText: 'no queued messages' })
+          .waitFor();
+      // The preview keeps a goal or a loop as a request for the runtime and says so
+      else if (command.name === 'goal' || command.name === 'loop') {
+        assert.equal(snapshot.requests[0].kind, 'session-automation');
+        assert.equal(snapshot.requests[0].payload.name, command.name);
+        await page
+          .getByRole('status')
+          .filter({ hasText: 'recorded in preview' })
+          .first()
+          .waitFor();
       } else throw Error('missing UI assertion for ' + command.name);
     }
     checks.push('/' + command.name);

@@ -2,6 +2,7 @@
 export const conversation: Record<string, string> = {
   'send through here': '发送到此条',
   'up to 10 messages can be queued': '最多可排队 10 条消息',
+  'no queued messages': '没有排队的消息',
   'no goal': '没有目标',
   'no session loops': '此会话没有定时任务',
   'goal active': '目标执行中',
