@@ -82,22 +82,25 @@ try {
         );
         const settings = page.locator('.settings-dialog');
         await settings.waitFor({ state: 'visible' });
-        const languageButton = settings.getByRole('button', {
+        // The language and the theme are the design library's radio groups
+        const languageButton = settings.getByRole('radio', {
           name: language,
           exact: true,
         });
         await languageButton.click();
         await page.waitForFunction(
           (name) =>
-            [...document.querySelectorAll('.settings-dialog button')].some(
+            [
+              ...document.querySelectorAll('.settings-dialog [role="radio"]'),
+            ].some(
               (button) =>
                 button.textContent.trim() === name &&
-                button.getAttribute('aria-pressed') === 'true',
+                button.getAttribute('aria-checked') === 'true',
             ),
           language,
         );
-        assert.equal(await languageButton.getAttribute('aria-pressed'), 'true');
-        const themeButton = settings.getByRole('button', {
+        assert.equal(await languageButton.getAttribute('aria-checked'), 'true');
+        const themeButton = settings.getByRole('radio', {
           name: theme === 'dark' ? /^(dark|深色)$/ : /^(light|浅色)$/,
           exact: true,
         });
@@ -106,7 +109,7 @@ try {
           (name) => document.documentElement.dataset.theme === name,
           theme,
         );
-        assert.equal(await themeButton.getAttribute('aria-pressed'), 'true');
+        assert.equal(await themeButton.getAttribute('aria-checked'), 'true');
         assert.equal(await closeNativeSettings(page), true);
         await page.waitForURL((url) => url.hash === `#/session/${sessionId}`);
         assert.equal(

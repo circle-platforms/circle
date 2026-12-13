@@ -271,11 +271,11 @@ const until = async (predicate, label, ms = 20000) => {
 // Chooses a settings option. The settings page can re-render the whole row
 // while the runtime publishes state, so a click can keep landing on a button
 // that was just replaced: aim each try briefly and check the result, which is
-// the button pressed, not the click.
+// the option checked, not the click. The options are the design library's radios.
 const choose = async (button, label) => {
   const deadline = Date.now() + patience(15000);
   while (
-    (await button.getAttribute('aria-pressed').catch(() => null)) !== 'true'
+    (await button.getAttribute('aria-checked').catch(() => null)) !== 'true'
   ) {
     assert(Date.now() < deadline, label);
     await button.click({ timeout: 2000 }).catch(() => {});
@@ -2217,14 +2217,14 @@ try {
           .getByRole('button', { name: /^(settings|设置)$/, exact: true })
           .click();
         await choose(
-          page.getByRole('button', {
+          page.getByRole('radio', {
             name: locale === 'en' ? 'English' : '简体中文',
             exact: true,
           }),
           'language chosen',
         );
         await choose(
-          page.getByRole('button', {
+          page.getByRole('radio', {
             name: theme === 'dark' ? /^(dark|深色)$/ : /^(light|浅色)$/,
             exact: true,
           }),
@@ -2447,11 +2447,11 @@ try {
           .last()
           .click();
         await choose(
-          page.getByRole('button', { name: language, exact: true }),
+          page.getByRole('radio', { name: language, exact: true }),
           'language chosen',
         );
         await choose(
-          page.getByRole('button', {
+          page.getByRole('radio', {
             name: theme === 'dark' ? /^(dark|深色)$/ : /^(light|浅色)$/,
           }),
           'theme chosen',

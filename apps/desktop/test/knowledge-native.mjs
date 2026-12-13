@@ -817,13 +817,13 @@ try {
       const settingsDialog = page.locator('.settings-dialog');
       await settingsDialog.waitFor();
       await settingsDialog
-        .getByRole('button', {
+        .getByRole('radio', {
           name: language === 'en' ? 'English' : '简体中文',
           exact: true,
         })
         .click();
       await settingsDialog
-        .getByRole('button', {
+        .getByRole('radio', {
           name: theme === 'dark' ? /^(dark|深色)$/ : /^(light|浅色)$/,
           exact: true,
         })
@@ -1182,7 +1182,7 @@ try {
     .click();
   await page
     .locator('.settings-dialog')
-    .getByRole('button', { name: /^(light|浅色)$/, exact: true })
+    .getByRole('radio', { name: /^(light|浅色)$/, exact: true })
     .click();
   await route('sync');
   await button('断开连接').click();
@@ -1242,7 +1242,7 @@ try {
     .click();
   await page
     .locator('.settings-dialog')
-    .getByRole('button', { name: /^(dark|深色)$/, exact: true })
+    .getByRole('radio', { name: /^(dark|深色)$/, exact: true })
     .click();
   await closeNativeSettings(page);
   await route('knowledge');

@@ -297,7 +297,7 @@ async function verify(language) {
         );
         await page
           .locator('.settings-dialog')
-          .getByRole('button', { name: languageName, exact: true })
+          .getByRole('radio', { name: languageName, exact: true })
           .click();
         await page.waitForFunction(
           (value) => document.documentElement.lang === value,
