@@ -1,5 +1,5 @@
 import { countClass } from 'circle-design/components/count';
-import { drawerBarClass } from 'circle-design/components/drawer';
+import { DRAWER_PARTS, drawerBarClass } from 'circle-design/components/drawer';
 import { iconBtnClass } from 'circle-design/components/icon-button';
 import { toggleClass } from 'circle-design/components/toggle-button';
 import { OVERVIEW_PARTS } from 'circle-design/components/overview-panel';
@@ -382,8 +382,10 @@ function DrawerFiles({
         <div className="drawer-document-content" hidden={!filePath}>
           {children}
         </div>
+        {/* Beside an open file the index is the design library's file index, its
+            toolbar as tall as the file's head so the rules under them meet. */}
         <ResizableContextIndex
-          className="drawer-context-index"
+          className={`drawer-context-index${filePath ? ` ${DRAWER_PARTS.fileIndex}` : ''}`}
           ownerKey={ownerKey}
           resourceKey="files"
           open={!filePath || beside}

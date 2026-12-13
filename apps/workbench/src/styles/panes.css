@@ -148,13 +148,12 @@
 
 /* Files, changes, browser, subagents and terminal share one frame: the same surface,
    and a first row of the same height with the same rule under it, the library's
-   drawer bar. The overview belongs with the conversation and keeps its own. */
+   drawer bar (44 px; the file index's beside an open file is as tall as the file's
+   head). The overview belongs with the conversation and keeps its own. */
 .inspector .mode-toolbar {
   box-sizing: border-box;
   flex: none;
   width: 100%;
-  height: 44px;
-  min-height: 44px;
 }
 .inspector .mode-toolbar .search-field {
   box-sizing: border-box;
