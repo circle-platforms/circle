@@ -350,10 +350,10 @@ try {
   // The archived session sits in the folder the app fell back to, while a session
   // started after it belongs to its own task folder: list the workspaces together.
   await page
-    .getByRole('checkbox', { name: 'all workspaces', exact: true })
+    .getByRole('switch', { name: 'all workspaces', exact: true })
     .check();
   await page
-    .getByRole('checkbox', { name: 'archived sessions', exact: true })
+    .getByRole('switch', { name: 'archived sessions', exact: true })
     .check();
   await page
     .locator('.record-row')
@@ -710,7 +710,7 @@ try {
   );
   await route('/page/sessions');
   await page
-    .getByRole('checkbox', { name: 'archived sessions', exact: true })
+    .getByRole('switch', { name: 'archived sessions', exact: true })
     .check();
   const other = (await state()).sessions.find((session) => session.id === b);
   // A session is listed in recent and in its folder group by design, so name
