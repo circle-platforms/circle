@@ -138,13 +138,14 @@ export function armNativeFeedback({ kind, selector, condition }) {
       if (
         condition.clipboardAttachment &&
         ![
-          ...document.querySelectorAll(
-            '.attachment-strip .file-chip > button:first-child',
-          ),
+          // The chip's name is a button that says the name whole; its icon comes first
+          // and its remove button says "remove" before the name
+          ...document.querySelectorAll('.attachment-strip .file-chip button'),
         ].some(
           (node) =>
             visible(node) &&
-            node.textContent.trim() === condition.clipboardAttachment,
+            (node.getAttribute?.('aria-label') ?? node.textContent).trim() ===
+              condition.clipboardAttachment,
         )
       )
         return false;
