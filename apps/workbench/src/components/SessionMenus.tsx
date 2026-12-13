@@ -1,3 +1,10 @@
+import { SESSION_PARTS } from 'circle-design/components/session-row';
+import {
+  menuClass,
+  MENU_PARTS,
+  menuItemClass,
+} from 'circle-design/components/dropdown-menu';
+import { BASE } from 'circle-design/base';
 import {
   useEffect,
   useRef,
@@ -39,6 +46,7 @@ export function Menu({
   children,
   tabIndex,
   buttonRef,
+  buttonClassName,
   tipOpen,
   open,
   onOpenChange,
@@ -52,6 +60,8 @@ export function Menu({
   children: ReactNode;
   tabIndex?: number;
   buttonRef?: Ref<HTMLButtonElement>;
+  /** The design library's class for where the button stands, such as the sidebar row's more button. */
+  buttonClassName?: string;
   tipOpen?: boolean;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
@@ -65,6 +75,7 @@ export function Menu({
       <DropdownMenu.Trigger asChild>
         <IconButton
           label={label}
+          className={buttonClassName}
           tabIndex={tabIndex}
           ref={buttonRef}
           tipOpen={tipOpen}
@@ -77,7 +88,7 @@ export function Menu({
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
         <DropdownMenu.Content
-          className="dropdown session-menu"
+          className={`${menuClass()} session-menu`}
           side={side}
           align={side === 'right' ? 'start' : 'end'}
           sideOffset={4}
@@ -94,18 +105,31 @@ export function Item({
   icon: Icon,
   label,
   hint,
+  danger,
+  className,
   ...props
 }: {
   icon: typeof Pin;
   label: string;
   hint?: string;
+  // An item that removes something, in the library's danger colour.
+  danger?: boolean;
 } & ComponentProps<typeof DropdownMenu.Item>) {
   return (
-    <DropdownMenu.Item {...props}>
-      <Icon size={14} />
+    <DropdownMenu.Item
+      {...props}
+      className={[menuItemClass({ danger }), className]
+        .filter(Boolean)
+        .join(' ')}
+    >
+      <Icon size={14} className={BASE.icon} aria-hidden="true" />
       <span>{label}</span>
       {/* A visible hint. The item is still named by its words. */}
-      {hint && <kbd aria-hidden="true">{hint}</kbd>}
+      {hint && (
+        <kbd className={MENU_PARTS.kbd} aria-hidden="true">
+          {hint}
+        </kbd>
+      )}
     </DropdownMenu.Item>
   );
 }
@@ -140,6 +164,7 @@ export function SessionMenu({
   onDialog,
   onRename,
   buttonRef,
+  buttonClassName,
   tipOpen,
   open,
   onOpenChange,
@@ -152,6 +177,7 @@ export function SessionMenu({
   /** When set, rename edits the sidebar row instead of opening a dialog. */
   onRename?: () => void;
   buttonRef?: Ref<HTMLButtonElement>;
+  buttonClassName?: string;
   tipOpen?: boolean;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
@@ -190,6 +216,7 @@ export function SessionMenu({
       label={t('session actions for {title}', { title: session.title })}
       tabIndex={-1}
       buttonRef={buttonRef}
+      buttonClassName={buttonClassName}
       tipOpen={tipOpen}
       open={open}
       onOpenChange={onOpenChange}
@@ -240,13 +267,15 @@ export function SessionMenu({
         onSelect={archive}
       />
       {archiveReason && (
-        <DropdownMenu.Label className="session-menu-reason">
+        <DropdownMenu.Label
+          className={`${SESSION_PARTS.reason} session-menu-reason`}
+        >
           {archiveReason}
         </DropdownMenu.Label>
       )}
-      <DropdownMenu.Separator className="dropdown-separator" />
+      <DropdownMenu.Separator />
       <Item
-        className="danger"
+        danger
         icon={Trash2}
         label={t('delete session')}
         disabled={
@@ -297,7 +326,7 @@ export function WorkspaceMenu({
       <DropdownMenu.Item onSelect={onCollapseAll}>
         {t('collapse all')}
       </DropdownMenu.Item>
-      <DropdownMenu.Separator className="dropdown-separator" />
+      <DropdownMenu.Separator />
       <DropdownMenu.Item
         title={archiveReason}
         disabled={
@@ -325,7 +354,9 @@ export function WorkspaceMenu({
         {t('archive all sessions')}
       </DropdownMenu.Item>
       {archiveReason && (
-        <DropdownMenu.Label className="session-menu-reason">
+        <DropdownMenu.Label
+          className={`${SESSION_PARTS.reason} session-menu-reason`}
+        >
           {archiveReason}
         </DropdownMenu.Label>
       )}

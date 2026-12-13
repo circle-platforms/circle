@@ -3,12 +3,15 @@ import type { DatabaseSync } from 'node:sqlite';
 import type { MediaAttachment } from './types.js';
 import { validateAttachments } from './media.js';
 
+export const MAX_QUEUED_INPUTS = 10;
 export type InputKind = 'steer' | 'followUp';
 export type InputState =
   'queued' | 'recovery_pending' | 'consumed' | 'discarded';
 export interface InputPayload {
   text: string;
   display: string;
+  /** Start of text attachments inlined by the composer, measured in UTF-16 code units. */
+  attachmentOffset?: number;
   pastes?: Record<string, string>;
   attachments?: MediaAttachment[];
 }
@@ -43,6 +46,10 @@ function payload(value: InputPayload): InputPayload {
     typeof value.text !== 'string' ||
     !value.text.trim() ||
     typeof value.display !== 'string' ||
+    (value.attachmentOffset !== undefined &&
+      (!Number.isSafeInteger(value.attachmentOffset) ||
+        value.attachmentOffset < 0 ||
+        value.attachmentOffset > value.text.length)) ||
     value.text.length > 64 * 1024 * 1024 ||
     value.display.length > 64 * 1024 * 1024 ||
     (value.pastes &&
@@ -105,6 +112,15 @@ export class InputOutbox {
         throw error;
       }
     });
+  }
+  private requireRoom(sessionId: string, count: number): void {
+    const row = this.db
+      .prepare(
+        "SELECT COUNT(*) AS count FROM input_outbox WHERE session_id=? AND state='queued'",
+      )
+      .get(sessionId)!;
+    if (Number(row.count) + count > MAX_QUEUED_INPUTS)
+      throw Error('up to 10 messages can be queued');
   }
   private bump(sessionId: string): void {
     this.db
@@ -203,6 +219,7 @@ export class InputOutbox {
           if (!stored) throw new Error('queued input identity owner changed');
           return stored;
         }
+        this.requireRoom(sessionId, 1);
         const order =
           Number(
             this.db
@@ -339,6 +356,8 @@ export class InputOutbox {
         throw new Error(
           'recoverable inputs changed; refresh before continuing',
         );
+      if (request.action === 'resume')
+        this.requireRoom(sessionId, request.ids.length);
       const selected = request.ids
         .map((id) => {
           const input = this.get(sessionId, id);

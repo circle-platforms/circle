@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { test, type TestContext } from 'node:test';
 import { randomUUID } from 'node:crypto';
-import { mkdir, rm, access } from 'node:fs/promises';
+import { mkdir, rm, access, writeFile, readFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { RuntimeController } from '../src/runtime-controller.js';
@@ -125,6 +126,93 @@ function current(view: LiveRuntime) {
   const state = view.getSnapshot();
   return state.sessions.find((item) => item.id === state.activeSessionId)!;
 }
+
+test('desktop send-now reaches the model while the same composer shell keeps running', async (t) => {
+  const f = await fixture(t);
+  const server = host(
+    f,
+    new ScriptedModel([{ message: answer('answered while the shell runs') }]),
+  );
+  const view = server.view(),
+    id = current(view).id;
+  const started = join(f.workspace, 'started'),
+    release = join(f.workspace, 'release');
+  await writeFile(
+    join(f.workspace, 'hold.cjs'),
+    "const fs=require('node:fs');fs.writeFileSync('pid.tmp',String(process.pid));fs.renameSync('pid.tmp','started');const timer=setInterval(()=>{if(fs.existsSync('release'))clearInterval(timer)},20)",
+  );
+  cleanup(t, async () => {
+    await writeFile(release, '');
+    view.dispose();
+    await server.controller.close();
+  });
+  view.updateSessionView(id, { draft: `!"${process.execPath}" hold.cjs` });
+  const shell = view.send();
+  await until(() => existsSync(started));
+  const pid = Number(await readFile(started, 'utf8'));
+  view.updateSessionView(id, { draft: 'send this while the shell runs' });
+  const input = view.send('now');
+  try {
+    await until(() => server.model.requests.length === 1);
+    assert.equal(
+      server.model.requests[0]!.messages.at(-1)!.content,
+      'send this while the shell runs',
+    );
+    assert(
+      server.controller
+        .snapshot()
+        .jobs.some((job) => job.sessionId === id && job.state === 'running'),
+    );
+    process.kill(pid, 0);
+  } finally {
+    await writeFile(release, '');
+    await Promise.allSettled([shell, input]);
+  }
+});
+
+test('a row edit preserves the inlined file and media sent by the desktop composer', async (t) => {
+  const server = host(
+    await fixture(t),
+    new ScriptedModel([waitForAbort, { message: answer() }]),
+  );
+  const view = server.view(),
+    id = current(view).id;
+  cleanup(t, async () => {
+    view.dispose();
+    await server.controller.close();
+  });
+  view.updateSessionView(id, { draft: 'first' });
+  await view.send();
+  await until(() => server.model.requests.length === 1);
+  view.updateSessionView(id, {
+    draft: 'inspect the input',
+    attachments: [
+      { id: 'file', kind: 'paste', name: '600 lines', content: long },
+      {
+        id: 'media',
+        kind: 'image',
+        name: 'pixel.png',
+        mime: 'image/png',
+        content: png,
+      },
+    ],
+  });
+  await view.send();
+  const row = current(view).queue[0]!;
+  await view.request(
+    'edit-queued',
+    { id: row.id, text: row.text, updatedText: 'inspect the revised input' },
+    id,
+  );
+  await view.request('send-queued', { id: row.id }, id);
+  await until(() => server.model.requests.length === 2);
+  const actual = server.model.requests[1]!.messages.find(
+    (m) => m.id === row.id,
+  )!;
+  assert.equal(actual.display, 'inspect the revised input');
+  assert.match(actual.content, /retained pasted line 600/);
+  assert.equal(actual.attachments![0]!.data, png);
+});
 
 test('real renderer and controller lifecycle preserves full input, stable edited RPC identity and receipt deduplication without startup replay', async (t) => {
   const f = await fixture(t);

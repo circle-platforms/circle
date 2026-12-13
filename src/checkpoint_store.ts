@@ -28,6 +28,7 @@ import {
   mightBeStaleTitle,
   repairedTitle,
 } from './session_title.js';
+import type { SessionGoal } from './session_automation.js';
 export interface Session {
   id: string;
   workspace: string;
@@ -152,6 +153,7 @@ function openDatabase(
       CREATE TABLE IF NOT EXISTS context_projections (session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE, at_checkpoint TEXT NOT NULL, summary TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS context_versions (version INTEGER PRIMARY KEY AUTOINCREMENT, checkpoint_id TEXT NOT NULL REFERENCES checkpoints(id) ON DELETE CASCADE, state TEXT NOT NULL, created REAL NOT NULL);
       CREATE INDEX IF NOT EXISTS context_versions_checkpoint ON context_versions(checkpoint_id, version);
+      CREATE TABLE IF NOT EXISTS session_goals (session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE, goal TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS labels (session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE, message_id TEXT NOT NULL, label TEXT NOT NULL, PRIMARY KEY(session_id, message_id));
       `,
       );
@@ -1431,6 +1433,28 @@ export class CheckpointStore {
         )
         .run(sessionId, session.head);
       return true;
+    });
+  }
+  goal(sessionId: string): SessionGoal | undefined {
+    const row = this.db
+      .prepare('SELECT goal FROM session_goals WHERE session_id=?')
+      .get(sessionId);
+    return row ? (JSON.parse(String(row.goal)) as SessionGoal) : undefined;
+  }
+  setGoal(sessionId: string, goal?: SessionGoal): void {
+    this.writing([sessionId], () => {
+      if (!goal)
+        this.db
+          .prepare('DELETE FROM session_goals WHERE session_id=?')
+          .run(sessionId);
+      else {
+        this.materialize(sessionId);
+        this.db
+          .prepare(
+            'INSERT INTO session_goals VALUES (?,?) ON CONFLICT(session_id) DO UPDATE SET goal=excluded.goal',
+          )
+          .run(sessionId, JSON.stringify(goal));
+      }
     });
   }
   /** Persist a recoverable model pause (`quota` | `auth` | `rate_limit`) across process restarts. */

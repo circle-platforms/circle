@@ -1,4 +1,6 @@
-/* The Hub connection, laid out as the GitHub connection is. */
+/* The Hub connection, laid out as the GitHub connection is: its summary is the design
+   library's card; a certificate to verify and a sign-in to repeat are its warning banners,
+   the library's banner that holds facts or a form. */
 .hub-connector {
   display: flex;
   flex-direction: column;
@@ -6,55 +8,20 @@
   min-width: 0;
   max-width: 760px;
 }
-.hub-summary {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  min-width: 0;
-  padding: 18px 20px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--surface);
-}
-.hub-summary-head {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 12px 14px;
-}
-.hub-summary-title {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 5px;
-  flex: 1 1 190px;
-  min-width: 0;
-}
-.hub-summary-title h2 {
-  font-size: calc(var(--ui-size) + 1px);
-  font-weight: 600;
-}
-.hub-summary-head > .toggle {
+.hub-summary-head > .ch-switch {
   margin-left: auto;
   padding: 0;
 }
 .hub-status,
 .hub-message {
-  margin: 0;
-  font-size: var(--ui-small);
-  line-height: 1.6;
-  color: var(--secondary);
   overflow-wrap: anywhere;
 }
 .hub-address {
   display: flex;
   flex-direction: column;
+  align-self: stretch;
   gap: 6px;
   min-width: 0;
-}
-.hub-address > label {
-  font-size: var(--ui-small);
-  color: var(--secondary);
 }
 .hub-address-row {
   display: flex;
@@ -72,73 +39,15 @@
   gap: 8px;
   margin-top: 4px;
 }
-.hub-field {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  min-width: 0;
-}
-.hub-field > label {
-  font-size: var(--ui-small);
-  color: var(--secondary);
-}
 .hub-actions {
   display: flex;
+  align-self: stretch;
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
 }
-.hub-actions > .button {
-  min-height: 32px;
-}
 .hub-actions > .hub-disconnect {
   margin-left: auto;
-}
-.hub-alert {
-  padding: 12px 14px;
-  border: 1px solid var(--border);
-  border-left: 3px solid var(--negative);
-  border-radius: 6px;
-  background: var(--bg);
-  font-size: var(--ui-small);
-}
-.hub-alert > p {
-  margin: 0 0 4px;
-}
-.hub-alert pre {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  margin: 8px 0 0;
-}
-.hub-cert {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 12px 14px;
-  border: 1px solid var(--border);
-  border-left: 3px solid var(--accent);
-  border-radius: 6px;
-  background: var(--bg);
-  font-size: var(--ui-small);
-}
-.hub-cert-title {
-  margin: 0;
-  font-weight: 600;
-}
-.hub-cert-facts {
-  display: grid;
-  grid-template-columns: auto 1fr;
-  gap: 6px 12px;
-  margin: 0;
-  min-width: 0;
-}
-.hub-cert-facts dt {
-  color: var(--secondary);
-}
-.hub-cert-facts dd {
-  margin: 0;
-  min-width: 0;
-  overflow-wrap: anywhere;
 }
 .hub-cert-fingerprint {
   word-break: break-all;
@@ -151,9 +60,4 @@
 }
 .hub-relogin-banner {
   margin: 0 20px 12px;
-  padding: 12px 16px;
-  border: 1px solid var(--border);
-  border-left: 3px solid var(--caution, var(--negative));
-  border-radius: 8px;
-  background: var(--surface);
 }

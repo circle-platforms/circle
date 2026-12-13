@@ -1,6 +1,10 @@
+import { EMPTY_PARTS } from 'circle-design/components/empty-state';
+import { WB_PARTS } from 'circle-design/components/workbench-shell';
+import { toastClass, TOAST_PARTS } from 'circle-design/components/toast';
 import { Tooltip } from 'radix-ui';
 import { useEffect, useState } from 'react';
 import { useRuntime } from '../app/context';
+import { EMPTY_STATE } from '../components/common';
 import { ModeChromeProvider } from '../features/mode-chrome';
 import { NativeBrowser } from '../features/NativeBrowser';
 import { TerminalMode } from '../features/TerminalMode';
@@ -112,9 +116,11 @@ export function PopoutApp({
   }, [gone]);
   if (!session)
     return (
-      <p className="popout-empty" role="status">
-        {t('this conversation is gone')}
-      </p>
+      <div className={`${EMPTY_STATE} empty-state popout-empty`}>
+        <p className={EMPTY_PARTS.text} role="status">
+          {t('this conversation is gone')}
+        </p>
+      </div>
     );
   return (
     <Tooltip.Provider delayDuration={300}>
@@ -129,7 +135,7 @@ export function PopoutApp({
         >
           {/* The drawer's own markup, so the mode looks as it does there. */}
           <aside
-            className="inspector work-drawer popout"
+            className={`${WB_PARTS.drawer} inspector work-drawer popout`}
             data-inspector-panel={kind}
             aria-label={t('work drawer')}
           >
@@ -158,8 +164,14 @@ export function PopoutApp({
       </DraftProvider>
       {/* Notices, as the main window shows them */}
       {notice && (
-        <div className="toast" role="status">
-          {notice}
+        <div
+          className={`${toastClass()} toast`}
+          data-tone="neutral"
+          role="status"
+        >
+          <div className={TOAST_PARTS.body}>
+            <p className={TOAST_PARTS.text}>{notice}</p>
+          </div>
         </div>
       )}
     </Tooltip.Provider>

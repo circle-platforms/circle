@@ -1143,7 +1143,7 @@ try {
         `the native page left its box: ${JSON.stringify(whole)}`,
       );
       await page
-        .getByRole('button', { name: 'exit full view', exact: true })
+        .getByRole('button', { name: 'full view', pressed: true, exact: true })
         .click();
       let back;
       await waitFor(async () => {
@@ -1193,8 +1193,9 @@ try {
       return last;
     };
     // The drawer shows one mode at a time: another mode's button takes the browser's place.
+    // A mode's button by its name; a running count may follow it.
     const modeButton = (name) =>
-      page.getByRole('button', { name: `${name} panel`, exact: true });
+      page.getByRole('button', { name: new RegExp(`^${name} panel(, |$)`) });
     await modeButton('subagents').click();
     await page.getByRole('list', { name: 'subagents', exact: true }).waitFor();
     await waitViews(

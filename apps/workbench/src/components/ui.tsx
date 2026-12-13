@@ -1,13 +1,49 @@
+import { linkClass } from 'circle-design/components/link';
+import { COPY_PARTS, copyClass } from 'circle-design/components/copy-button';
+import {
+  CONFIRM_PARTS,
+  confirmClass,
+} from 'circle-design/components/confirm-dialog';
+import { DIALOG_PARTS, dialogClass } from 'circle-design/components/dialog';
+import { tooltipClass } from 'circle-design/components/tooltip';
+import { badgeClass, dotClass } from 'circle-design/components/badge';
+import { btnClass, type ButtonVariant } from 'circle-design/components/button';
+import { iconBtnClass } from 'circle-design/components/icon-button';
+import { EMPTY_PARTS, emptyClass } from 'circle-design/components/empty-state';
+import { controlClass } from 'circle-design/components/text-field';
+import { selectClass } from 'circle-design/components/select';
+import { sectionClass, settingClass } from 'circle-design/components/section';
+import { CODE_PARTS, codeClass } from 'circle-design/components/code-block';
+import { RADIO_PARTS, radioClass } from 'circle-design/components/radio';
+import { ASK_PARTS } from 'circle-design/components/question-card';
+import { TECH_PARTS, techClass } from 'circle-design/components/tech-details';
+import {
+  CHECK_MARKS,
+  CHECK_PARTS,
+  checkClass,
+} from 'circle-design/components/checkbox';
+import {
+  BANNER_PARTS,
+  bannerClass,
+  type BannerTone,
+} from 'circle-design/components/banner';
+import { BASE } from 'circle-design/base';
 import {
   Check,
+  ChevronRight,
+  CircleAlert,
+  CircleCheck,
   Copy,
+  Info,
   Search,
   ShieldAlert,
   SquareTerminal,
+  TriangleAlert,
   X,
 } from 'lucide-react';
 import { Dialog, Tooltip } from 'radix-ui';
 import {
+  Fragment,
   useEffect,
   useRef,
   useState,
@@ -17,6 +53,9 @@ import {
   type PointerEvent,
   type ReactNode,
   type Ref,
+  type InputHTMLAttributes,
+  createContext,
+  useContext,
 } from 'react';
 import { runControlAction } from '../model/session-row';
 import { focusDialogField, focusMarkedField } from '../model/dialog-focus';
@@ -65,19 +104,56 @@ export function Button({
   ...props
 }: ButtonHTMLAttributes<HTMLButtonElement> & { ref?: Ref<HTMLButtonElement> }) {
   return (
-    <button className={`button ${className}`} {...props}>
+    <button className={buttonClasses(className)} {...props}>
       {children}
     </button>
   );
+}
+// A form's text controls are the design library's bare control, its selects the library's select; FIELD_BLOCK takes
+// the whole width.
+export const FIELD = controlClass();
+export const FIELD_BLOCK = controlClass({ block: true });
+export const CHOICE = selectClass();
+// A settings page's parts are the design library's sections, and a setting its settings row.
+export const SECTION = sectionClass();
+// A part that stands apart on its own ground, such as a connection's state.
+export const BLOCK = sectionClass({ block: true });
+export const SETTING = settingClass();
+// The shared design library's buttons at the compact sizes of the workbench's bars and rows.
+export const ICON_BUTTON = iconBtnClass({ size: 'sm' });
+// Empty states: a whole page's centred; a pane's centred and compact. The old names stay as hooks for placement.
+export const EMPTY_STATE = emptyClass({ center: true });
+export const PANE_EMPTY = emptyClass({ center: true, compact: true });
+// A button's look is in its class names: primary, danger or ghost; anything else is a plain
+// (secondary) button. Other names (a place's own, such as github-try) stay on the element.
+// A look the design library wrote out whole (a banner's action, bannerActionClass()) is
+// used as it is.
+const LOOKS = ['primary', 'danger', 'ghost'];
+function buttonClasses(className: string): string {
+  const names = className.split(/\s+/).filter(Boolean);
+  if (names.includes('ch-btn')) return names.join(' ');
+  const variant: ButtonVariant = names.includes('primary')
+    ? 'primary'
+    : names.includes('danger')
+      ? 'danger'
+      : names.includes('ghost')
+        ? 'ghost'
+        : 'secondary';
+  const own = names.filter((name) => !LOOKS.includes(name));
+  return [btnClass({ variant, size: 'sm' }), ...own].join(' ');
 }
 export function IconButton({
   label,
   tipOpen,
   children,
   ref,
+  className = '',
+  look,
   ...props
 }: ButtonHTMLAttributes<HTMLButtonElement> & {
   label: string;
+  /** The button's own look in place of the small icon button's, as the copy button has. */
+  look?: string;
   /** Set to force the tip open or closed. Omit it to follow hover and focus. */
   tipOpen?: boolean;
   ref?: Ref<HTMLButtonElement>;
@@ -100,7 +176,10 @@ export function IconButton({
       <Tooltip.Trigger asChild>
         <button
           ref={ref}
-          className="icon-button"
+          className={[
+            look ?? ICON_BUTTON,
+            ...className.split(/\s+/).filter(Boolean),
+          ].join(' ')}
           aria-label={label}
           {...props}
           onPointerDown={(event) => {
@@ -140,12 +219,33 @@ export function IconButton({
         </button>
       </Tooltip.Trigger>
       <Tooltip.Portal>
-        <Tooltip.Content className="tooltip" sideOffset={7}>
+        <Tooltip.Content className={tooltipClass()} sideOffset={7}>
           {label}
-          <Tooltip.Arrow />
         </Tooltip.Content>
       </Tooltip.Portal>
     </Tooltip.Root>
+  );
+}
+const DialogTitleContext = createContext('');
+/** A confirmation's main row: its icon, then the dialog's title and what happens. */
+export function ConfirmMain({
+  icon,
+  children,
+}: {
+  icon: ReactNode;
+  children: ReactNode;
+}) {
+  const title = useContext(DialogTitleContext);
+  return (
+    <div className={CONFIRM_PARTS.main}>
+      <span className={CONFIRM_PARTS.icon} aria-hidden="true">
+        {icon}
+      </span>
+      <div className={CONFIRM_PARTS.text}>
+        <Dialog.Title className={DIALOG_PARTS.title}>{title}</Dialog.Title>
+        {children}
+      </div>
+    </div>
   );
 }
 export function Modal({
@@ -155,11 +255,14 @@ export function Modal({
   description,
   children,
   wide = false,
+  long = false,
   className = '',
   restoreFocus = false,
   dismissOutside = true,
   onCloseAutoFocus,
   onEscapeKeyDown,
+  parts = false,
+  confirm,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -167,6 +270,20 @@ export function Modal({
   description?: string;
   children: ReactNode;
   wide?: boolean;
+  /** A body that scrolls under a hairline below the title: the library's long dialog. */
+  long?: boolean;
+  /**
+   * The children are the dialog's parts: its body (DIALOG_PARTS.body) and, for its
+   * actions, its foot (DIALOG_PARTS.foot), which stays in view while the body scrolls.
+   * A form may wrap the two. Otherwise the children are the body.
+   */
+  parts?: boolean;
+  /**
+   * A confirmation before an action that cannot be undone or that affects others: the
+   * library's small card with no head. The children are ConfirmMain, which carries the
+   * title, and the foot. danger for an action that cannot be undone.
+   */
+  confirm?: { tone?: 'danger' };
   className?: string;
   /** Restore the focused control when this dialog closes, even outside another dialog. */
   restoreFocus?: boolean;
@@ -236,13 +353,23 @@ export function Modal({
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
-        <Dialog.Overlay className="dialog-overlay" />
+        <Dialog.Overlay className={`${DIALOG_PARTS.scrim} dialog-overlay`} />
         <Dialog.Content
           ref={content}
           onPointerDownOutside={(event) => {
             if (!dismissOutside) event.preventDefault();
           }}
-          className={`dialog-content ${wide ? 'wide' : ''} ${className}`}
+          className={[
+            dialogClass({
+              size: wide ? 'lg' : confirm ? 'sm' : undefined,
+              long,
+            }),
+            confirm && confirmClass(confirm),
+            'dialog-content',
+            className,
+          ]
+            .filter(Boolean)
+            .join(' ')}
           onCloseAutoFocus={(event) => {
             onCloseAutoFocus?.(event);
             if (event.defaultPrevented) {
@@ -308,27 +435,47 @@ export function Modal({
             if (event.key !== 'Escape') event.stopPropagation();
           }}
         >
-          <div className="dialog-heading">
-            <div>
-              <Dialog.Title>{title}</Dialog.Title>
-              {description && (
-                <Dialog.Description id="dialog-description">
-                  {description}
-                </Dialog.Description>
-              )}
+          {!confirm && (
+            <div className={DIALOG_PARTS.head}>
+              <div className={DIALOG_PARTS.titles}>
+                <Dialog.Title className={DIALOG_PARTS.title}>
+                  {title}
+                </Dialog.Title>
+                {description && (
+                  <Dialog.Description
+                    id="dialog-description"
+                    className={DIALOG_PARTS.sub}
+                  >
+                    {description}
+                  </Dialog.Description>
+                )}
+              </div>
+              <Dialog.Close asChild>
+                <button className={ICON_BUTTON} aria-label={t('close dialog')}>
+                  <X size={17} />
+                </button>
+              </Dialog.Close>
             </div>
-            <Dialog.Close asChild>
-              <button className="icon-button" aria-label={t('close dialog')}>
-                <X size={17} />
-              </button>
-            </Dialog.Close>
-          </div>
-          {children}
+          )}
+          <DialogTitleContext.Provider value={title}>
+            {parts || confirm ? (
+              children
+            ) : (
+              <div className={DIALOG_PARTS.body}>{children}</div>
+            )}
+          </DialogTitleContext.Provider>
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>
   );
 }
+// The shared design library's tones for the badge colours used here.
+const BADGE_TONE = {
+  neutral: undefined,
+  green: 'pass',
+  amber: 'warn',
+  blue: 'info',
+} as const;
 export function Badge({
   children,
   tone = 'neutral',
@@ -336,36 +483,217 @@ export function Badge({
   children: ReactNode;
   tone?: 'neutral' | 'green' | 'amber' | 'blue';
 }) {
+  const shared = BADGE_TONE[tone];
   return (
-    <span className={`badge ${tone}`}>
-      <span />
+    <span className={badgeClass({ tone: shared })}>
+      <span className={dotClass({ tone: shared })} aria-hidden="true" />
       {children}
     </span>
   );
 }
-/**
- * What a drawer mode shows while it has nothing yet: its icon and one line in the middle,
- * as the browser shows before a page is opened, so every mode starts the same way.
- */
-export function PaneEmpty({
-  icon: Icon,
+const NOTICE_ICONS = {
+  neutral: Info,
+  info: Info,
+  warn: TriangleAlert,
+  fail: CircleAlert,
+  pass: CircleCheck,
+} as const;
+
+/** A message that stays where it was raised, drawn as the Circle design
+ * library's banner: the tone colours the band and its icon. page: the band
+ * across the whole width of a view, square, a hairline under it. */
+export function Notice({
+  tone = 'neutral',
   title,
+  actions,
+  role,
+  page,
   className,
   children,
 }: {
-  icon: ComponentType<{ size?: number; strokeWidth?: number }>;
-  title?: string;
+  tone?: BannerTone;
+  title?: ReactNode;
+  actions?: ReactNode;
+  role?: 'alert' | 'status';
+  page?: boolean;
   className?: string;
-  children?: ReactNode;
+  children: ReactNode;
+}) {
+  const Icon = NOTICE_ICONS[tone];
+  return (
+    <div
+      className={`${bannerClass({ tone, page })}${className ? ` ${className}` : ''}`}
+      role={role}
+    >
+      <div className={BANNER_PARTS.in}>
+        <Icon className={BANNER_PARTS.icon} size={16} aria-hidden="true" />
+        <p className={BANNER_PARTS.body}>
+          {title != null && (
+            <>
+              <strong className={BANNER_PARTS.title}>{title}</strong>{' '}
+            </>
+          )}
+          <span className={BANNER_PARTS.text}>{children}</span>
+        </p>
+        {actions != null && (
+          <div className={BANNER_PARTS.actions}>{actions}</div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** One option of a group, as the design library's radio or checkbox row: the
+ * control, its words, a hint under them. */
+/**
+ * An option of a question the card asks, as the design library's question card draws it:
+ * the whole row is the target, a drawn mark (round for one answer, square with a check for
+ * several) beside the label and what it does.
+ */
+export function AskOption({
+  type,
+  label,
+  hint,
+  hintId,
+  ...input
+}: {
+  type: 'radio' | 'checkbox';
+  label: ReactNode;
+  hint?: ReactNode;
+  hintId?: string;
+} & Omit<InputHTMLAttributes<HTMLInputElement>, 'type'>) {
+  return (
+    <label className={ASK_PARTS.opt}>
+      <input type={type} {...input} />
+      <span className={ASK_PARTS.mark}>
+        {type === 'checkbox' && (
+          <Check size={12} className={BASE.icon} aria-hidden="true" />
+        )}
+      </span>
+      <span className={ASK_PARTS.text}>
+        <span className={ASK_PARTS.label}>{label}</span>
+        {hint != null && hint !== '' && (
+          <span className={ASK_PARTS.desc} id={hintId}>
+            {hint}
+          </span>
+        )}
+      </span>
+    </label>
+  );
+}
+export function OptionRow({
+  type,
+  label,
+  hint,
+  hintId,
+  ...input
+}: {
+  type: 'radio' | 'checkbox';
+  label: ReactNode;
+  hint?: ReactNode;
+  hintId?: string;
+} & Omit<InputHTMLAttributes<HTMLInputElement>, 'type'>) {
+  const words = (
+    <>
+      {hint != null && hint !== '' && (
+        <span
+          className={type === 'radio' ? RADIO_PARTS.hint : CHECK_PARTS.hint}
+          id={hintId}
+        >
+          {hint}
+        </span>
+      )}
+    </>
+  );
+  if (type === 'checkbox')
+    return (
+      <label className={checkClass()}>
+        <span className={CHECK_PARTS.box}>
+          <input type="checkbox" {...input} />
+          <svg viewBox={CHECK_MARKS.viewBox} aria-hidden="true">
+            <path className={CHECK_PARTS.tick} d={CHECK_MARKS.tick} />
+            <path className={CHECK_PARTS.dash} d={CHECK_MARKS.dash} />
+          </svg>
+        </span>
+        <span className={CHECK_PARTS.text}>
+          {label}
+          {words}
+        </span>
+      </label>
+    );
+  return (
+    <label className={radioClass()}>
+      <input type="radio" {...input} />
+      <span className={RADIO_PARTS.text}>
+        <span className={RADIO_PARTS.title}>{label}</span>
+        {words}
+      </span>
+    </label>
+  );
+}
+
+/** Things folded away for troubleshooting (a call's arguments and output, an error's
+ * text), as the design library's technical details: a quiet summary with its chevron,
+ * the content on a sunken ground under it. */
+export function TechDetails({
+  summary,
+  className,
+  open,
+  onSummaryClick,
+  children,
+}: {
+  summary: ReactNode;
+  className?: string;
+  open?: boolean;
+  onSummaryClick?: (event: MouseEvent<HTMLElement>) => void;
+  children: ReactNode;
+}) {
+  return (
+    <details
+      className={className ? `${techClass()} ${className}` : techClass()}
+      open={open}
+    >
+      <summary onClick={onSummaryClick}>
+        <ChevronRight
+          size={12}
+          className={`${BASE.icon} ${TECH_PARTS.chev}`}
+          aria-hidden="true"
+        />
+        {summary}
+      </summary>
+      <div className={TECH_PARTS.body}>{children}</div>
+    </details>
+  );
+}
+
+/** Raw text in technical details: kept to a few lines' height, as written. */
+export const TECH_PRE = TECH_PARTS.pre;
+
+/** A drawer mode with nothing yet, as the Circle design library's empty state in a
+ * pane: the mode's line icon, its name and one line under it. */
+export function PaneEmpty({
+  icon: Icon,
+  title,
+  text,
+  className,
+}: {
+  icon: ComponentType<{
+    size?: number;
+    strokeWidth?: number;
+    className?: string;
+  }>;
+  title?: string;
+  text?: string;
+  className?: string;
 }) {
   return (
     <div
-      className={`pane-empty${className ? ` ${className}` : ''}`}
+      className={`${PANE_EMPTY} pane-empty${className ? ` ${className}` : ''}`}
       role="status"
     >
-      <Icon size={22} strokeWidth={1.5} />
-      {title && <h3>{title}</h3>}
-      {children}
+      <Icon size={22} className={BASE.icon} />
+      {title && <h3 className={EMPTY_PARTS.title}>{title}</h3>}
+      {text && <p className={EMPTY_PARTS.text}>{text}</p>}
     </div>
   );
 }
@@ -379,19 +707,23 @@ export function EmptyState({
   icon?: ReactNode;
 }) {
   return (
-    <div className="empty-state">
-      {icon ?? <Search size={25} />}
-      <h3>{title}</h3>
-      {children && <p>{children}</p>}
+    <div className={`${EMPTY_STATE} empty-state`}>
+      <span className={EMPTY_PARTS.art}>{icon ?? <Search size={25} />}</span>
+      <h3 className={EMPTY_PARTS.title}>{title}</h3>
+      {children && <p className={EMPTY_PARTS.text}>{children}</p>}
     </div>
   );
 }
 export function PermissionState() {
   return (
-    <div className="permission-state">
-      <ShieldAlert size={28} />
-      <h2>{t('permission required')}</h2>
-      <p>{t('This view requires access from a connected runtime.')}</p>
+    <div className={`${EMPTY_STATE} empty-state permission-state`}>
+      <span className={EMPTY_PARTS.art}>
+        <ShieldAlert size={28} />
+      </span>
+      <h2 className={EMPTY_PARTS.title}>{t('permission required')}</h2>
+      <p className={EMPTY_PARTS.text}>
+        {t('This view requires access from a connected runtime.')}
+      </p>
     </div>
   );
 }
@@ -403,33 +735,56 @@ export function PermissionState() {
 export function CopyButton({
   text,
   label = t('copy'),
-  size = 13,
+  code = false,
 }: {
   text: string | (() => string);
   label?: string;
-  size?: number;
+  /** In a code block's tools: the code block's own copy button. */
+  code?: boolean;
 }) {
   const notify = useNotify();
   const [done, setDone] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
-  return (
+  const copy = () =>
+    copyText(typeof text === 'function' ? text() : text).then(
+      () => {
+        notify?.(t('copied'));
+        setDone(true);
+        clearTimeout(timer.current);
+        timer.current = setTimeout(() => setDone(false), 1200);
+      },
+      () => notify?.(t('clipboard unavailable')),
+    );
+  // Both marks are drawn; the library's copied state turns the copy mark into a check.
+  return code ? (
     <IconButton
-      className="icon-button copy-button"
+      className={`${CODE_PARTS.copy}${done ? ' is-copied' : ''}`}
       label={label}
-      onClick={() =>
-        copyText(typeof text === 'function' ? text() : text).then(
-          () => {
-            notify?.(t('copied'));
-            setDone(true);
-            clearTimeout(timer.current);
-            timer.current = setTimeout(() => setDone(false), 1200);
-          },
-          () => notify?.(t('clipboard unavailable')),
-        )
-      }
+      onClick={copy}
     >
-      {done ? <Check size={size} /> : <Copy size={size} />}
+      <Copy size={14} className={`${BASE.icon} is-idle`} aria-hidden />
+      <Check size={14} className={`${BASE.icon} is-done`} aria-hidden />
+    </IconButton>
+  ) : (
+    <IconButton
+      look={copyClass()}
+      label={label}
+      data-state={done ? 'copied' : undefined}
+      onClick={copy}
+    >
+      <span className={COPY_PARTS.marks}>
+        <Copy
+          size={14}
+          className={`${BASE.icon} ${COPY_PARTS.idle}`}
+          aria-hidden
+        />
+        <Check
+          size={14}
+          className={`${BASE.icon} ${COPY_PARTS.done}`}
+          aria-hidden
+        />
+      </span>
     </IconButton>
   );
 }
@@ -452,16 +807,49 @@ export function CopyableText({
   wrap?: boolean;
 }) {
   return (
-    <div className="copyable">
-      <pre
-        className={className}
-        tabIndex={tabIndex}
-        style={wrap === false ? { whiteSpace: 'pre' } : undefined}
-      >
-        {text}
-      </pre>
-      <CopyButton text={copy ?? text} label={label} />
-    </div>
+    <figure className={codeClass({ plain: true, wrap: wrap !== false })}>
+      <span className={CODE_PARTS.tools}>
+        <CopyButton text={copy ?? text} label={label} code />
+      </span>
+      <CodeLines className={className} tabIndex={tabIndex} text={text} />
+    </figure>
+  );
+}
+
+/** Text in the design library's code block body: one span a line, a newline between
+ * them so a copy keeps the lines. */
+/** Text as it was written, in the design library's code body: a line a span, a newline between them, so it reads and
+ *  copies exactly as it came. */
+export function CodeLines({
+  text,
+  className,
+  tabIndex,
+}: {
+  text: string;
+  className?: string;
+  tabIndex?: number;
+}) {
+  const lines = text.split('\n');
+  // A last newline stays in the text (a copy or a reader gets it) without a line of its own.
+  const trailing = lines.length > 1 && lines[lines.length - 1] === '';
+  if (trailing) lines.pop();
+  return (
+    <pre
+      className={
+        className ? `${CODE_PARTS.body} ${className}` : CODE_PARTS.body
+      }
+      tabIndex={tabIndex}
+    >
+      <code>
+        {lines.map((line, index) => (
+          <Fragment key={index}>
+            {index ? '\n' : null}
+            <span className={CODE_PARTS.line}>{line}</span>
+          </Fragment>
+        ))}
+        {trailing ? '\n' : null}
+      </code>
+    </pre>
   );
 }
 
@@ -471,10 +859,10 @@ export function CopyableText({
  */
 export function DeviceCode({ prompt, code }: { prompt: string; code: string }) {
   return (
-    <div className="device-code">
+    <div className={`${COPY_PARTS.code} device-code`}>
       <p>{prompt}</p>
-      <span className="device-code-row">
-        <code>{code}</code>
+      <span className={`${COPY_PARTS.codeRow} device-code-row`}>
+        <code className={COPY_PARTS.codeValue}>{code}</code>
         <CopyButton text={code} label={t('copy code')} />
       </span>
     </div>
@@ -491,6 +879,8 @@ export function RowActions({ children }: { children: ReactNode }) {
  * target, a change, a plan. Nothing beside it opens it. Its name is what it shows, the
  * whole path its title.
  */
+// A path that opens its file: the design library's quiet link, cut at the end of its room.
+const PATH_LINK = linkClass({ quiet: true });
 export function PathLink({
   path,
   onOpen,
@@ -505,7 +895,7 @@ export function PathLink({
   return (
     <button
       type="button"
-      className={className ? `path-link ${className}` : 'path-link'}
+      className={`${PATH_LINK} path-link${className ? ` ${className}` : ''}`}
       title={path}
       onClick={(event) => {
         // A row that opens or folds on a click leaves this one to the link
@@ -575,18 +965,22 @@ export function DataBlock({
   /** The button's name; `copy` when not given. */
   copyLabel?: string;
 }) {
+  const text =
+    typeof value === 'string' ? value : JSON.stringify(value, null, 2);
   return (
-    <div className="data-block">
-      <h4>{title}</h4>
-      <CopyableText
-        text={
-          typeof value === 'string' ? value : JSON.stringify(value, null, 2)
-        }
-        copy={copy}
-        label={copyLabel}
-        tabIndex={tabIndex}
-        wrap={wrap}
-      />
-    </div>
+    // Named by its title alone: the caption also holds the copy button, whose name would
+    // otherwise run into the figure's
+    <figure
+      className={`${codeClass({ plain: true, wrap: wrap !== false })} data-block`}
+      aria-label={title}
+    >
+      <figcaption className={CODE_PARTS.head}>
+        <span className={CODE_PARTS.lang}>{title}</span>
+        <span className={CODE_PARTS.tools}>
+          <CopyButton text={copy ?? text} label={copyLabel} code />
+        </span>
+      </figcaption>
+      <CodeLines text={text} tabIndex={tabIndex} />
+    </figure>
   );
 }

@@ -1,3 +1,11 @@
+import { statusClass, dotClass } from 'circle-design/components/badge';
+import { bannerActionClass } from 'circle-design/components/banner';
+import { DRAWER_PARTS } from 'circle-design/components/drawer';
+import { EMPTY_PARTS } from 'circle-design/components/empty-state';
+import { segClass } from 'circle-design/components/segmented';
+import { tagClass } from 'circle-design/components/tag';
+import { tooltipClass } from 'circle-design/components/tooltip';
+import { BASE } from 'circle-design/base';
 import { useSources } from '../components/SourceNavigation';
 import { desktopHost } from '../host';
 import { macKeyboard } from '../model/shortcuts';
@@ -7,7 +15,13 @@ import { Tooltip } from 'radix-ui';
 import type { IRange } from 'monaco-editor';
 import { useRuntime } from '../app/context';
 import { currentSession } from '../model/state';
-import { Button, IconButton, Status } from '../components/common';
+import {
+  Button,
+  IconButton,
+  Notice,
+  Status,
+  EMPTY_STATE,
+} from '../components/common';
 import { t, tn } from '../i18n';
 import {
   workspaceCall,
@@ -163,13 +177,13 @@ export function FileViewer({
     ? path.slice(0, path.lastIndexOf('/'))
     : '';
   const sourceHeading = (
-    <div className="file-view-title">
-      <div className="file-view-filename">
+    <div className={`${DRAWER_PARTS.fileTitles} file-view-title`}>
+      <div className={`${DRAWER_PARTS.fileName} file-view-filename`}>
         <FileText size={15} aria-hidden />
         <strong title={path}>{fileName}</strong>
         {projected?.status && <Status value={projected.status} />}
       </div>
-      <div className="file-source-summary">
+      <div className={`${DRAWER_PARTS.fileFrom} file-source-summary`}>
         {fileFolder && (
           <span className="file-source-folder" title={fileFolder}>
             {fileFolder}
@@ -191,18 +205,21 @@ export function FileViewer({
           </Tooltip.Trigger>
           <Tooltip.Portal>
             <Tooltip.Content
-              className="tooltip file-source-directory"
+              className={`${tooltipClass()} file-source-directory`}
               sideOffset={7}
             >
               {sourceLabel}
               <br />
               {sourceDirectory ?? t('source directory is not available')}
-              <Tooltip.Arrow />
             </Tooltip.Content>
           </Tooltip.Portal>
         </Tooltip.Root>
         {readOnly && (
-          <span className="file-source-readonly">{t('read-only')}</span>
+          <span
+            className={`${tagClass({ soft: true, size: 'sm' })} file-source-readonly`}
+          >
+            {t('read-only')}
+          </span>
         )}
       </div>
     </div>
@@ -697,17 +714,17 @@ export function FileViewer({
     (document && (document.path !== path || loadedKey !== identity))
   )
     return (
-      <section className="file-view">
-        <header className="file-view-heading">
+      <section className={`${DRAWER_PARTS.file} file-view`}>
+        <header className={`${DRAWER_PARTS.fileHead} file-view-heading`}>
           {sourceHeading}
-          <span className="mode-toolbar-end">
+          <span className={`${DRAWER_PARTS.barEnd} mode-toolbar-end`}>
             <ModeButtons />
             <IconButton label={t('close file')} onClick={onClose}>
               <X size={15} />
             </IconButton>
           </span>
         </header>
-        <div className="empty-state" role="status">
+        <div className={`${EMPTY_STATE} empty-state`} role="status">
           {t('loading file')}
         </div>
       </section>
@@ -716,14 +733,16 @@ export function FileViewer({
   // is named as such, with the folder it is in, never as missing
   if (!document && /binary files cannot be edited as text/.test(error))
     return (
-      <div className="empty-state" role="alert">
-        <h3>{t('{file} is not a text file', { file: fileName })}</h3>
-        <p>
+      <div className={`${EMPTY_STATE} empty-state`} role="alert">
+        <h3 className={EMPTY_PARTS.title}>
+          {t('{file} is not a text file', { file: fileName })}
+        </h3>
+        <p className={EMPTY_PARTS.text}>
           {t(
             'Circle opens text files and pictures here, and pages and PDFs in the browser.',
           )}
         </p>
-        <span className="empty-state-actions">
+        <span className={`${EMPTY_PARTS.actions} empty-state-actions`}>
           {/\.pdf$/i.test(path) && sources && (
             <Button onClick={() => sources.openFile(path)}>
               {t('open in browser')}
@@ -744,26 +763,34 @@ export function FileViewer({
     );
   if (!document)
     return (
-      <div className="empty-state">
-        <h3>{t('file not found')}</h3>
-        {error && <p role="alert">{error}</p>}
+      <div className={`${EMPTY_STATE} empty-state`}>
+        <h3 className={EMPTY_PARTS.title}>{t('file not found')}</h3>
+        {error && (
+          <p className={EMPTY_PARTS.text} role="alert">
+            {error}
+          </p>
+        )}
         <Button onClick={onClose}>{t('back to conversation')}</Button>
       </div>
     );
   const dirty = value !== document.content;
   return (
-    <section className="file-view">
-      <header className="file-view-heading">
+    <section className={`${DRAWER_PARTS.file} file-view`}>
+      <header className={`${DRAWER_PARTS.fileHead} file-view-heading`}>
         {sourceHeading}
-        <span className="mode-toolbar-end">
+        <span className={`${DRAWER_PARTS.barEnd} mode-toolbar-end`}>
           <ModeButtons />
           <IconButton label={t('close file')} onClick={onClose}>
             <X size={15} />
           </IconButton>
         </span>
       </header>
-      <div className="file-view-toolbar">
-        <div className="segmented" role="group" aria-label={t('file view')}>
+      <div className={`${DRAWER_PARTS.fileTools} file-view-toolbar`}>
+        <div
+          className={`${segClass()} segmented`}
+          role="group"
+          aria-label={t('file view')}
+        >
           {(['edit', 'diff'] as const).map((item) => (
             <button
               key={item}
@@ -792,9 +819,10 @@ export function FileViewer({
           )}
         </div>
         <span
-          className={`file-view-state${dirty ? ' dirty' : ''}`}
+          className={`${DRAWER_PARTS.fileState} ${dirty ? statusClass({ tone: 'warn' }) : BASE.meta} file-view-state${dirty ? ' dirty' : ''}`}
           role="status"
         >
+          {dirty && <span className={dotClass()} aria-hidden="true" />}
           {dirty
             ? t('unsaved changes')
             : savedHere === identity
@@ -823,45 +851,66 @@ export function FileViewer({
         </Button>
       </div>
       {error && (
-        <div className="editor-notice" role="alert">
-          <span>{error}</span>
-          {missing && (
-            <Button
-              disabled={readOnly || saving}
-              onClick={() => perform(() => save(false, true))}
-            >
-              {t('restore file with your changes')}
-            </Button>
-          )}
-          {moved && (
-            <Button
-              onClick={() => {
-                setSelection(undefined);
-                void navigate(moved.path);
-              }}
-            >
-              {t('open possible moved file: {path}', { path: moved.path })}
-            </Button>
-          )}
-          {conflict && (
-            <Button
-              onClick={() => {
-                setMode('diff');
-                setReadingOwner(null);
-                setDocument(conflict);
-                setEditorDocument(workspaceId, conflict);
-                setError(
-                  t('file changed on disk; review the diff before saving'),
-                );
-                setConflict(null);
-              }}
-            >
-              {t('review disk changes')}
-            </Button>
-          )}
-        </div>
+        <Notice
+          tone="fail"
+          page
+          role="alert"
+          className="editor-notice"
+          actions={
+            missing || moved || conflict ? (
+              <>
+                {missing && (
+                  <Button
+                    className={bannerActionClass()}
+                    disabled={readOnly || saving}
+                    onClick={() => perform(() => save(false, true))}
+                  >
+                    {t('restore file with your changes')}
+                  </Button>
+                )}
+                {moved && (
+                  <Button
+                    className={bannerActionClass()}
+                    onClick={() => {
+                      setSelection(undefined);
+                      void navigate(moved.path);
+                    }}
+                  >
+                    {t('open possible moved file: {path}', {
+                      path: moved.path,
+                    })}
+                  </Button>
+                )}
+                {conflict && (
+                  <Button
+                    className={bannerActionClass()}
+                    onClick={() => {
+                      setMode('diff');
+                      setReadingOwner(null);
+                      setDocument(conflict);
+                      setEditorDocument(workspaceId, conflict);
+                      setError(
+                        t(
+                          'file changed on disk; review the diff before saving',
+                        ),
+                      );
+                      setConflict(null);
+                    }}
+                  >
+                    {t('review disk changes')}
+                  </Button>
+                )}
+              </>
+            ) : undefined
+          }
+        >
+          {error}
+        </Notice>
       )}
-      <div className="file-source-editor" hidden={reading}>
+      <div
+        className={`${DRAWER_PARTS.fileEditor} file-source-editor`}
+        hidden={reading}
+      >
         <NativeCodeEditor
           key={`${workspaceId}:${path}`}
           workspaceId={workspaceId}
@@ -889,7 +938,7 @@ export function FileViewer({
       {markdown && (
         <div
           key={identity}
-          className="file-markdown-reading"
+          className={`${DRAWER_PARTS.fileRead} file-markdown-reading`}
           hidden={!reading}
           role="region"
           aria-label={t('document reading view')}
@@ -898,7 +947,7 @@ export function FileViewer({
           <Markdown text={value} />
         </div>
       )}
-      <footer className="file-view-footer">
+      <footer className={`${DRAWER_PARTS.fileFoot} file-view-footer`}>
         <span>
           {language} · {tn(value.split('\n').length, '{n} line', '{n} lines')}
         </span>

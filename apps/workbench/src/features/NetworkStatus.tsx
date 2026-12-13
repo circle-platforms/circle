@@ -1,4 +1,12 @@
+import {
+  TABLE_PARTS,
+  tableClass,
+  tableWrapClass,
+} from 'circle-design/components/data-table';
+import { BASE } from 'circle-design/base';
+import { kvClass } from 'circle-design/components/description-list';
 import { useRuntime } from '../app/context';
+import { Notice, TechDetails } from '../components/common';
 import { t, tn } from '../i18n';
 
 // Where the authorities come from, in words: the names themselves are settings
@@ -24,18 +32,22 @@ export function NetworkStatus() {
   if (!network) return null;
   const extra = network.sources.filter((source) => source.name !== 'default');
   return (
-    <details className="network-status">
-      <summary>
-        {t('network trust')} ·{' '}
-        {tn(network.authorities, '{n} authority', '{n} authorities')} ·{' '}
-        {network.proxy ? t('proxy enabled') : t('direct connection')}
-      </summary>
-      <p className="panel-note">
+    <TechDetails
+      className="network-status"
+      summary={
+        <>
+          {t('network trust')} ·{' '}
+          {tn(network.authorities, '{n} authority', '{n} authorities')} ·{' '}
+          {network.proxy ? t('proxy enabled') : t('direct connection')}
+        </>
+      }
+    >
+      <p className={`${BASE.meta} panel-note`}>
         {t(
           'Circle checks a server against these before it sends anything: its model, the model list, updates, a page it opens, and a server it reaches by URL. Certificates are never accepted without this check, and Circle never changes the trust of the operating system itself.',
         )}
       </p>
-      <dl className="facts">
+      <dl className={kvClass()}>
         <div>
           <dt>{t('trusted in total')}</dt>
           <dd>
@@ -67,36 +79,44 @@ export function NetworkStatus() {
           </div>
         )}
       </dl>
-      <table className="source-table">
-        <thead>
-          <tr>
-            <th>{t('source')}</th>
-            <th>{t('certificates')}</th>
-          </tr>
-        </thead>
-        <tbody>
-          {network.sources.map((source, index) => (
-            <tr key={`${source.name}-${index}`}>
-              <th scope="row">
-                <code>{source.name}</code>
-                <small>
-                  {SOURCE_TEXT[source.name]?.() ?? t('named by a setting')}
-                  {source.path ? ` · ${source.path}` : ''}
-                </small>
-              </th>
-              <td>
-                {tn(source.certificates, '{n} certificate', '{n} certificates')}
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+      <div className={`${tableWrapClass()} source-table`}>
+        <div className={TABLE_PARTS.scroll}>
+          <table className={tableClass()}>
+            <thead>
+              <tr>
+                <th>{t('source')}</th>
+                <th className={TABLE_PARTS.num}>{t('certificates')}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {network.sources.map((source, index) => (
+                <tr key={`${source.name}-${index}`}>
+                  <th scope="row">
+                    <code className={TABLE_PARTS.code}>{source.name}</code>
+                    <small className={TABLE_PARTS.sub}>
+                      {SOURCE_TEXT[source.name]?.() ?? t('named by a setting')}
+                      {source.path ? ` · ${source.path}` : ''}
+                    </small>
+                  </th>
+                  <td className={TABLE_PARTS.num}>
+                    {tn(
+                      source.certificates,
+                      '{n} certificate',
+                      '{n} certificates',
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
       {network.problems.map((problem, index) => (
-        <p key={index} className="error-text">
+        <Notice key={index} tone="fail">
           {problem}
-        </p>
+        </Notice>
       ))}
-      <p className="panel-note">
+      <p className={`${BASE.meta} panel-note`}>
         {extra.length
           ? t(
               'Circle adds these to the roots it already trusts, and hands the whole set to every command and tool it starts.',
@@ -105,6 +125,6 @@ export function NetworkStatus() {
               'Nothing of your own is trusted yet beyond the defaults. Name a PEM file in trust_cert_files, or set SSL_CERT_FILE, and restart Circle to add your own.',
             )}
       </p>
-    </details>
+    </TechDetails>
   );
 }

@@ -1,3 +1,18 @@
+import { CARD_PARTS, cardClass } from 'circle-design/components/card';
+import { modelClass } from 'circle-design/components/model-picker';
+import { WB_PARTS } from 'circle-design/components/workbench-shell';
+import {
+  COMPOSER_PARTS,
+  composerClass,
+} from 'circle-design/components/composer';
+import { SLASH_PARTS, slashClass } from 'circle-design/components/slash-menu';
+import {
+  menuClass,
+  menuItemClass,
+  MENU_PARTS,
+} from 'circle-design/components/dropdown-menu';
+import { BASE } from 'circle-design/base';
+import { logoClass } from 'circle-design/components/logo';
 import { RemoteBotLink } from './RemoteBotChat';
 import { taskWorkspaceIds } from '../model/session-management';
 import { workspaceHint } from '../model/workspace-label';
@@ -362,12 +377,14 @@ export function Home({
   return (
     <section className="home">
       <div className="welcome">
-        <span className="circle-logo large" />
-        <h2>
+        <span className={logoClass()} data-size="40" aria-hidden="true" />
+        <h2 className={WB_PARTS.greet}>
           {project && nameAt >= 0 ? (
             <>
               {sentence.slice(0, nameAt)}
-              <span className="home-project-name">{project.name}</span>
+              <span className={`${WB_PARTS.greetName} home-project-name`}>
+                {project.name}
+              </span>
               {sentence.slice(nameAt + project.name.length)}
             </>
           ) : (
@@ -378,33 +395,37 @@ export function Home({
       </div>
       <div className="home-composer">
         <div
-          className="composer"
+          className={`${composerClass()} composer`}
           data-mode={mode}
-          data-state={submitting ? 'waiting' : 'idle'}
+          data-sending={submitting || undefined}
         >
           {!dismissed && completions.length > 0 && (
             <div
-              className="completion-list"
+              className={`${menuClass()} ${slashClass()} completion-list`}
               role="listbox"
               aria-label={t('input completions')}
             >
               {completions.map((item, index) => (
                 <button
+                  type="button"
                   key={item.name}
                   role="option"
                   aria-selected={index === completionIndex}
-                  className={index === completionIndex ? 'selected' : ''}
+                  className={`${menuItemClass()}${index === completionIndex ? ' selected' : ''}`}
                   onMouseDown={(event) => event.preventDefault()}
                   onClick={() => chooseCompletion(index)}
                 >
-                  <span>{item.name}</span>
-                  <small>{item.description}</small>
+                  <span className={`${MENU_PARTS.label} ${SLASH_PARTS.cmd}`}>
+                    {item.name}
+                  </span>
+                  <span className={SLASH_PARTS.desc}>{item.description}</span>
                 </button>
               ))}
             </div>
           )}
           <textarea
             ref={message}
+            className={COMPOSER_PARTS.input}
             autoFocus
             rows={3}
             aria-label={t('message')}
@@ -461,7 +482,7 @@ export function Home({
             }}
           />
           {attachments.length > 0 && (
-            <div className="attachment-strip">
+            <div className={`${COMPOSER_PARTS.atts} attachment-strip`}>
               {attachments.map((file) => (
                 <FileChip
                   key={file.id}
@@ -475,18 +496,19 @@ export function Home({
               ))}
             </div>
           )}
-          <div className="composer-send">
+          <div className={`${COMPOSER_PARTS.keys} composer-send`}>
             <button
-              className="send"
+              type="button"
+              className={`${COMPOSER_PARTS.send} send`}
               aria-label={t('send message')}
               disabled={!draft.trim() || submitting}
               onClick={send}
             >
-              <ArrowUp size={16} />
+              <ArrowUp size={16} className={BASE.icon} aria-hidden />
             </button>
           </div>
         </div>
-        <div className="composer-footbar">
+        <div className={`${COMPOSER_PARTS.bar} composer-footbar`}>
           <div>
             <IconButton
               label={t('attach files')}
@@ -516,7 +538,7 @@ export function Home({
             >
               <DropdownMenu.Trigger asChild>
                 <button
-                  className="footbar-button"
+                  className={`${COMPOSER_PARTS.chip} footbar-button`}
                   aria-label={t('choose a project')}
                   title={project?.path}
                 >
@@ -527,7 +549,7 @@ export function Home({
               </DropdownMenu.Trigger>
               <DropdownMenu.Portal>
                 <DropdownMenu.Content
-                  className={`dropdown composer-menu project-menu home-menu${gitProject ? ' home-git-project-menu' : ''}`}
+                  className={`${menuClass()} composer-menu project-menu home-menu${gitProject ? ' home-git-project-menu' : ''}`}
                   side="bottom"
                   avoidCollisions={false}
                   collisionPadding={8}
@@ -536,13 +558,13 @@ export function Home({
                   onCloseAutoFocus={closeMenu(focusComposer)}
                 >
                   <div
-                    className="project-picker-search"
+                    className={`${MENU_PARTS.search} project-picker-search`}
                     onKeyDown={(event) => {
                       if (event.key === 'Escape') return;
                       event.stopPropagation();
                     }}
                   >
-                    <Search size={14} />
+                    <Search size={14} className={BASE.icon} aria-hidden />
                     <input
                       ref={search}
                       aria-label={t('search projects')}
@@ -553,7 +575,10 @@ export function Home({
                   </div>
                   <div className="project-picker-projects">
                     {query.trim() && projects.length === 0 && (
-                      <p className="project-picker-empty" role="status">
+                      <p
+                        className={`${MENU_PARTS.empty} project-picker-empty`}
+                        role="status"
+                      >
                         {t('no matching projects')}
                       </p>
                     )}
@@ -569,7 +594,11 @@ export function Home({
                           <span>
                             {item.name}
                             {hint && (
-                              <small className="project-hint">{hint}</small>
+                              <small
+                                className={`${MENU_PARTS.meta} project-hint`}
+                              >
+                                {hint}
+                              </small>
                             )}
                           </span>
                           {item.id === project?.id && <Check size={14} />}
@@ -577,7 +606,7 @@ export function Home({
                       );
                     })}
                   </div>
-                  <DropdownMenu.Separator className="dropdown-separator" />
+                  <DropdownMenu.Separator />
                   <DropdownMenu.Item
                     disabled={!desktopHost()}
                     onSelect={openProject}
@@ -592,7 +621,7 @@ export function Home({
                   </DropdownMenu.Item>
                   {gitProject && (
                     <>
-                      <DropdownMenu.Separator className="dropdown-separator" />
+                      <DropdownMenu.Separator />
                       <HomeWorktreeMenus
                         key={gitProject.id}
                         project={gitProject}
@@ -618,7 +647,8 @@ export function Home({
           <div>
             {runtime.mode === 'live' && !snapshot.runtime?.configured ? (
               <button
-                className="footbar-button attention"
+                type="button"
+                className={`${modelClass({ attention: true })} footbar-button attention`}
                 onClick={() => onDialog('connect')}
               >
                 {t('connect a model')}
@@ -676,12 +706,16 @@ function WhatsNew({
   const openNotes = () => window.open(notice.link, '_blank', 'noopener');
   return (
     <div className="whats-new">
-      <div className="whats-new-card">
-        <h3>{notice.title[locale]}</h3>
-        {notice.items.map((item) => (
-          <p key={item.en}>{item[locale]}</p>
-        ))}
-        <div className="whats-new-actions">
+      <div className={`${cardClass()} whats-new-card`}>
+        <div className={CARD_PARTS.head}>
+          <h3 className={CARD_PARTS.title}>{notice.title[locale]}</h3>
+        </div>
+        <div className={`${CARD_PARTS.body} ${CARD_PARTS.stack}`}>
+          {notice.items.map((item) => (
+            <p key={item.en}>{item[locale]}</p>
+          ))}
+        </div>
+        <div className={`${CARD_PARTS.foot} whats-new-actions`}>
           <Button onClick={openNotes}>{notice.linkLabel[locale]}</Button>
           <Button className="primary" onClick={onDismiss}>
             {notice.dismiss[locale]}

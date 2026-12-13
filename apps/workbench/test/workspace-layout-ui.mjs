@@ -55,6 +55,21 @@ try {
           const box = node.getBoundingClientRect();
           return { left: box.left, width: box.width, right: box.right };
         };
+        // The handle's grip reaches past its line on both sides; what it takes of the row is
+        // its box less the margins it reaches out by.
+        const room = (selector) => {
+          const node = document.querySelector(selector);
+          const box = rect(selector);
+          if (!box) return null;
+          const style = getComputedStyle(node);
+          const start = parseFloat(style.marginLeft) || 0;
+          const end = parseFloat(style.marginRight) || 0;
+          return {
+            left: box.left - start,
+            width: box.width + start + end,
+            right: box.right + end,
+          };
+        };
         const columns = document.getElementById('workbench-columns');
         return {
           mode: columns.dataset.inspectorMode,
@@ -63,7 +78,7 @@ try {
           cluster: rect('.inspector-column'),
           overview: rect('.overview-column'),
           drawer: rect('.work-drawer'),
-          handle: rect('.cluster-handle'),
+          handle: room('.cluster-handle'),
         };
       });
     // The layout settles over a frame or two: wait for what is asked, then look.

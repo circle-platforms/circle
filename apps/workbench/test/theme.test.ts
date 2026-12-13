@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import {
   contrastRatio,
   cssColorHex,
@@ -13,12 +14,10 @@ import { applyTheme, TEXT_SIZES } from '../src/theme.ts';
 import type { Theme, TextSize } from '../src/model/types.ts';
 
 type Token = { name: string; value: Record<'dark' | 'light', string> };
+// The design tokens of the shared Circle design library (circle-design), at the pinned version.
 const design = JSON.parse(
   readFileSync(
-    new URL(
-      '../../../docs/design/circle-design-system/tokens.json',
-      import.meta.url,
-    ),
+    createRequire(import.meta.url).resolve('circle-design/tokens.json'),
     'utf8',
   ),
 ) as { color: { tokens: Token[] }; shadow: { tokens: Token[] } };
@@ -353,11 +352,8 @@ test('status words use text slots while dots retain their own slots', () => {
     new URL('../src/styles/app.css', import.meta.url),
     'utf8',
   );
-  assert.match(app, /\.status-trusted\s*\{[^}]*color: var\(--positive-text\)/);
-  assert.match(
-    app,
-    /\.status-trusted i\s*\{[^}]*background: var\(--positive\)/,
-  );
-  assert.match(app, /:hover,[^{}]*\{\s*--muted: var\(--text-secondary\)/);
-  assert.match(app, /:active,[^{}]*\{\s*--control-border: var\(--focus-ring\)/);
+  // How a state's dot and words are coloured is the shared design library's (circle-design, badge styles);
+  // the workbench's style sheet no longer shifts the old colour slots on hover or press.
+  assert.doesNotMatch(app, /--muted:/);
+  assert.doesNotMatch(app, /--control-border:/);
 });

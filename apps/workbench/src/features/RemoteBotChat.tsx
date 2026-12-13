@@ -1,3 +1,9 @@
+import { FIELD_PARTS } from 'circle-design/components/text-field';
+import { WB_PARTS } from 'circle-design/components/workbench-shell';
+import {
+  COMPOSER_PARTS,
+  composerClass,
+} from 'circle-design/components/composer';
 import { desktopHost } from '../host';
 import type { ChatFile } from '../../../../src/remote_bot_protocol';
 import type { CertificateChallenge } from '../model/types';
@@ -6,7 +12,13 @@ import { useEffect, useRef, useState } from 'react';
 import { useRuntime } from '../app/context';
 import { useStableCallback } from '../app/stable-callback';
 import { MessageView } from '../components/MessageView';
-import { Button, FileChip } from '../components/common';
+import { Button, FileChip, EMPTY_STATE, FIELD } from '../components/common';
+import {
+  PAGE_HEAD_PARTS,
+  pageHeadClass,
+} from 'circle-design/components/page-header';
+import { BASE } from 'circle-design/base';
+import { EMPTY_PARTS } from 'circle-design/components/empty-state';
 import {
   CertificateTrustPrompt,
   HubReloginForm,
@@ -53,7 +65,7 @@ export function RemoteBotLink() {
   useLocale();
   const { snapshot } = useRuntime();
   return isHubConnected(snapshot) ? (
-    <Link className="workspace-trust" to="/page/remote-bot">
+    <Link className={`${WB_PARTS.where} workspace-trust`} to="/page/remote-bot">
       {t('my bot')}
     </Link>
   ) : null;
@@ -80,8 +92,11 @@ function DisconnectedPanel({
 }) {
   const [openError, setOpenError] = useState('');
   return (
-    <div className="empty-state" data-bot-error-kind="disconnected">
-      <h2>{t('remote bot disconnected')}</h2>
+    <div
+      className={`${EMPTY_STATE} empty-state`}
+      data-bot-error-kind="disconnected"
+    >
+      <h2 className={EMPTY_PARTS.title}>{t('remote bot disconnected')}</h2>
       {signIn ? (
         <HubSignInGuidance
           signIn={signIn}
@@ -106,7 +121,7 @@ function DisconnectedPanel({
       ) : (
         <>
           <p role="status">{t('Hub is not connected right now.')}</p>
-          <p className="muted small">
+          <p className={BASE.meta}>
             {t(
               'Check your Hub connection in Settings -> Extensions, or retry reconnecting.',
             )}
@@ -114,14 +129,14 @@ function DisconnectedPanel({
         </>
       )}
       {detail && !signIn && !certificate && !loginRequired && (
-        <p className="muted small">{detail}</p>
+        <p className={BASE.meta}>{detail}</p>
       )}
       {openError && (
-        <p className="muted small" role="alert">
+        <p className={FIELD_PARTS.error} role="alert">
           {openError}
         </p>
       )}
-      <span className="empty-state-actions">
+      <span className={`${EMPTY_PARTS.actions} empty-state-actions`}>
         {signIn && (
           <HubSignInButtons signIn={signIn} onOpenError={setOpenError} />
         )}
@@ -493,11 +508,14 @@ function Chat({
         settingsPath,
       });
     return (
-      <div className="empty-state" data-bot-error-kind={view.kind}>
-        <h2>{view.title}</h2>
+      <div
+        className={`${EMPTY_STATE} empty-state`}
+        data-bot-error-kind={view.kind}
+      >
+        <h2 className={EMPTY_PARTS.title}>{view.title}</h2>
         <p role="status">{view.cause}</p>
-        <p className="muted small">{view.action}</p>
-        {view.detail && <p className="muted small">{view.detail}</p>}
+        <p className={BASE.meta}>{view.action}</p>
+        {view.detail && <p className={BASE.meta}>{view.detail}</p>}
         {view.kind === 'auth' && loginRequired && (
           <HubReloginForm
             username={loginRequired.username}
@@ -505,7 +523,7 @@ function Chat({
             onSuccess={() => setEpoch((n) => n + 1)}
           />
         )}
-        <span className="empty-state-actions">
+        <span className={`${EMPTY_PARTS.actions} empty-state-actions`}>
           {view.canReauthorize && (
             <Button
               className="primary"
@@ -546,32 +564,40 @@ function Chat({
   const pendingApprovals = approvals.filter((a) => a.status === 'pending');
   return (
     <section className="conversation" aria-label={t('my bot')}>
-      <header className="conversation-heading">
-        <h1>{bot?.name || t('my bot')}</h1>
-        <div className="heading-actions">
-          <Button
-            type="button"
-            disabled={!bot || sending}
-            onClick={() =>
-              void toggleApprovalMode(mode === 'auto' ? 'manual' : 'auto')
-            }
-          >
-            {mode === 'auto' ? t('approval: auto') : t('approval: manual')}
-          </Button>
-          <Button
-            type="button"
-            disabled={!bot}
-            onClick={() => {
-              const next = !showList;
-              setShowList(next);
-              if (next) void loadConversationList();
-            }}
-          >
-            {showList ? t('hide conversations') : t('conversations')}
-          </Button>
-          <Button disabled={!bot || sending} onClick={() => void act('new')}>
-            {t('new bot conversation')}
-          </Button>
+      <header
+        className={`${pageHeadClass()} ${WB_PARTS.pageTop} conversation-heading`}
+      >
+        <div className={PAGE_HEAD_PARTS.top}>
+          <div className={PAGE_HEAD_PARTS.main}>
+            <h1 className={PAGE_HEAD_PARTS.title}>
+              {bot?.name || t('my bot')}
+            </h1>
+          </div>
+          <div className={`${PAGE_HEAD_PARTS.actions} heading-actions`}>
+            <Button
+              type="button"
+              disabled={!bot || sending}
+              onClick={() =>
+                void toggleApprovalMode(mode === 'auto' ? 'manual' : 'auto')
+              }
+            >
+              {mode === 'auto' ? t('approval: auto') : t('approval: manual')}
+            </Button>
+            <Button
+              type="button"
+              disabled={!bot}
+              onClick={() => {
+                const next = !showList;
+                setShowList(next);
+                if (next) void loadConversationList();
+              }}
+            >
+              {showList ? t('hide conversations') : t('conversations')}
+            </Button>
+            <Button disabled={!bot || sending} onClick={() => void act('new')}>
+              {t('new bot conversation')}
+            </Button>
+          </div>
         </div>
       </header>
       {showList && (
@@ -584,12 +610,14 @@ function Chat({
             }}
           >
             <input
+              className={FIELD}
               type="text"
               placeholder={t('search by keyword or mind map')}
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
             />
             <input
+              className={FIELD}
               type="text"
               placeholder={t('mind map name')}
               value={searchMindmap}
@@ -608,7 +636,7 @@ function Chat({
             </Button>
           </form>
           {conversations.length === 0 ? (
-            <p className="muted small">{t('no matching bot conversations')}</p>
+            <p className={BASE.meta}>{t('no matching bot conversations')}</p>
           ) : (
             <ul className="bot-conversations-list">
               {conversations.map((item) => (
@@ -620,10 +648,10 @@ function Chat({
                   >
                     <span>{item.title}</span>
                     {item.id === bot?.current && (
-                      <span className="muted small"> · {t('current')}</span>
+                      <span className={BASE.meta}> · {t('current')}</span>
                     )}
                     {item.mindmapNames && item.mindmapNames.length > 0 && (
-                      <span className="muted small">
+                      <span className={BASE.meta}>
                         {' '}
                         · {item.mindmapNames.join(', ')}
                       </span>
@@ -815,7 +843,7 @@ function Chat({
       </div>
       <div className="composer-area">
         <form
-          className="composer"
+          className={`${composerClass()} composer remote-composer`}
           onSubmit={(event) => {
             event.preventDefault();
             void act('send');
@@ -823,6 +851,7 @@ function Chat({
         >
           <textarea
             id="remote-bot-input"
+            className={COMPOSER_PARTS.input}
             rows={1}
             aria-label={inputLabel}
             placeholder={inputLabel}
@@ -840,7 +869,7 @@ function Chat({
             }}
           />
           {files.length > 0 && (
-            <div className="attachment-strip">
+            <div className={`${COMPOSER_PARTS.atts} attachment-strip`}>
               {files.map((file, index) => (
                 <FileChip
                   key={`${index}:${file.sha256}:${file.name}`}
@@ -901,7 +930,7 @@ function Chat({
           </div>
         </form>
         {error && (
-          <p className="muted small" role="status">
+          <p className={FIELD_PARTS.error} role="status">
             {error}
           </p>
         )}

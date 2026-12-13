@@ -1,3 +1,12 @@
+import { countClass } from 'circle-design/components/count';
+import { DRAWER_PARTS, drawerBarClass } from 'circle-design/components/drawer';
+import { iconBtnClass } from 'circle-design/components/icon-button';
+import { toggleClass } from 'circle-design/components/toggle-button';
+import { OVERVIEW_PARTS } from 'circle-design/components/overview-panel';
+import { inputClass } from 'circle-design/components/text-field';
+import { TREE_PARTS } from 'circle-design/components/tree-view';
+import { WB_PARTS } from 'circle-design/components/workbench-shell';
+import { BASE } from 'circle-design/base';
 import { ResizableContextIndex } from '../components/ResizableContextIndex';
 import { VirtualFileTree } from '../components/VirtualFileTree';
 import { buildFileTreeRows } from '../model/virtual-file-tree';
@@ -35,7 +44,7 @@ import {
 } from 'lucide-react';
 import { useRuntime } from '../app/context';
 import { currentSession } from '../model/state';
-import { t } from '../i18n';
+import { locale, t, tn } from '../i18n';
 import type { PanelId, Interaction, DialogId } from '../model/types';
 import { IconButton, PaneEmpty, SearchInput } from '../components/common';
 
@@ -87,9 +96,11 @@ function usePanels() {
     );
 }
 /**
- * The overview, then the work drawer's modes, as icons: a name shows when the pointer
- * rests on one. The overview is a column of its own beside the conversation, so a
- * divider sets it apart. Repeating the open mode closes the drawer.
+ * The overview, then the work drawer's modes, as the design library's toggle icon
+ * buttons: a name shows when the pointer rests on one, and the one pressed has the
+ * focus colour's line. The overview is a column of its own beside the conversation, so
+ * a divider sets it apart. Repeating the open mode closes the drawer. A running count
+ * on a button is read after its name.
  */
 export function PanelButtons({
   panel,
@@ -128,16 +139,30 @@ export function PanelButtons({
       title: item.title,
       icon: item.icon,
       badge: 0,
+      count: '',
     })),
-    { id: 'agents', title: t('subagents'), icon: Bot, badge: subagents },
+    {
+      id: 'agents',
+      title: t('subagents'),
+      icon: Bot,
+      badge: subagents,
+      count: tn(subagents, 'running a subagent', 'running {n} subagents'),
+    },
     // Circle's own background commands, apart from the terminals the person opens.
     {
       id: 'jobs',
       title: t('background jobs'),
       icon: Activity,
       badge: commands,
+      count: tn(commands, '{n} job running', '{n} jobs running'),
     },
-    { id: 'terminal', title: t('terminal'), icon: SquareTerminal, badge: 0 },
+    {
+      id: 'terminal',
+      title: t('terminal'),
+      icon: SquareTerminal,
+      badge: 0,
+      count: '',
+    },
   ];
   // The click that opens a panel must not leave that button focused. The next
   // Enter (the address bar's) would otherwise activate it and close the panel.
@@ -147,7 +172,8 @@ export function PanelButtons({
   return (
     <nav className="drawer-mode-toolbar" aria-label={t('work drawer')}>
       <button
-        className={`drawer-mode-button ${overviewShown ? 'active' : ''}`}
+        type="button"
+        className={`${iconBtnClass()} ${toggleClass()} drawer-mode-button`}
         aria-label={t('{title} panel', { title: t('overview') })}
         title={t('overview')}
         aria-pressed={overviewShown}
@@ -157,18 +183,24 @@ export function PanelButtons({
         <LayoutDashboard size={15} aria-hidden />
       </button>
       <span
-        className="drawer-mode-divider"
+        className={`${OVERVIEW_PARTS.sep} drawer-mode-divider`}
         role="separator"
         aria-orientation="vertical"
       />
       {modes.map((item) => {
         const away = popped.has(item.id);
         const inDrawer = open && panel === item.id && !away;
+        const name = t('{title} panel', { title: item.title });
         return (
           <button
+            type="button"
             key={item.id}
-            className={`drawer-mode-button${inDrawer ? ' active' : ''}${away ? ' popped' : ''}`}
-            aria-label={t('{title} panel', { title: item.title })}
+            className={`${iconBtnClass({ away })} ${toggleClass()} drawer-mode-button${away ? ' popped' : ''}`}
+            aria-label={
+              item.badge > 0
+                ? `${name}${locale() === 'zh-CN' ? '，' : ', '}${item.count}`
+                : name
+            }
             title={
               away
                 ? t('{title} is in its own window', { title: item.title })
@@ -180,7 +212,10 @@ export function PanelButtons({
           >
             <item.icon size={15} aria-hidden />
             {item.badge > 0 && (
-              <i className="drawer-mode-badge" aria-label={String(item.badge)}>
+              <i
+                className={`${countClass()} drawer-mode-badge`}
+                aria-hidden="true"
+              >
                 {item.badge}
               </i>
             )}
@@ -200,7 +235,7 @@ export function Inspector(props: Props) {
   const panels = usePanels();
   return (
     <aside
-      className="inspector work-drawer"
+      className={`${WB_PARTS.drawer} inspector work-drawer`}
       aria-label={t('work drawer')}
       data-inspector-panel={props.panel}
     >
@@ -257,7 +292,7 @@ function InspectorResources(
           ) : id === 'jobs' ? (
             <JobsMode selection={own} onDialog={props.onDialog} />
           ) : id === 'terminal' ? null : (
-            <p className="panel-note">{t('plugin disabled')}</p>
+            <p className={`${BASE.meta} panel-note`}>{t('plugin disabled')}</p>
           );
         const canPopOut = id === 'browser' || id === 'terminal';
         return (
@@ -348,11 +383,14 @@ function DrawerFiles({
         <div className="drawer-document-content" hidden={!filePath}>
           {children}
         </div>
+        {/* Beside an open file the index is the design library's file index, its
+            toolbar as tall as the file's head so the rules under them meet. */}
         <ResizableContextIndex
-          className="drawer-context-index"
+          className={`drawer-context-index${filePath ? ` ${DRAWER_PARTS.fileIndex}` : ''}`}
           ownerKey={ownerKey}
           resourceKey="files"
           open={!filePath || beside}
+          side={!!filePath}
         >
           {index}
         </ResizableContextIndex>
@@ -437,12 +475,13 @@ export function FilesPanel({
     });
   return (
     <div className="files-panel">
-      <header className="mode-toolbar">
+      <header className={`${drawerBarClass()} mode-toolbar`}>
         <SearchInput
           value={query}
           onChange={setQuery}
           label={t('filter files')}
           placeholder={t('filter files…')}
+          className={inputClass({ size: 'sm' })}
         />
       </header>
       <VirtualFileTree
@@ -456,6 +495,10 @@ export function FilesPanel({
         renderIcon={(row) =>
           !row.folder ? <FileIcon name={row.name} /> : null
         }
+        rowChange={(row) => {
+          const letter = changed.letters.get(row.path);
+          return !row.folder && letter && letter !== 'D' ? letter : undefined;
+        }}
         rowClassName={(row) => {
           const letter = changed.letters.get(row.path);
           return row.folder
@@ -470,7 +513,7 @@ export function FilesPanel({
           if (row.folder)
             return changed.folders.has(row.path) ? (
               <i
-                className="file-dot"
+                className={`${TREE_PARTS.dirty} file-dot`}
                 title={t('has changes')}
                 aria-label={t('has changes')}
               />
@@ -478,7 +521,7 @@ export function FilesPanel({
           const letter = changed.letters.get(row.path);
           return letter && letter !== 'D' ? (
             <small
-              className="file-letter"
+              className={`${TREE_PARTS.change} file-letter`}
               data-letter={letter}
               title={letter === 'A' ? t('added') : t('modified')}
             >
@@ -490,7 +533,7 @@ export function FilesPanel({
       {listing &&
         (!listing.complete || listing.truncated || !!listing.error) && (
           <div
-            className="file-listing-status"
+            className={`${TREE_PARTS.status} file-listing-status`}
             role={listing.error ? 'alert' : 'status'}
           >
             {!listing.complete && !listing.error && (
@@ -506,25 +549,29 @@ export function FilesPanel({
       {!tree.rows.length &&
         !query &&
         (!native || (!listing && !workspaceFiles.length)) && (
-          <PaneEmpty icon={Folder} title={t('files')}>
-            <p>
-              {native
+          <PaneEmpty
+            icon={Folder}
+            title={t('files')}
+            text={
+              native
                 ? t('trust this folder to browse files')
-                : t('sample files')}
-            </p>
-          </PaneEmpty>
+                : t('sample files')
+            }
+          />
         )}
       {native &&
         !query &&
         !tree.rows.length &&
         !!listing?.complete &&
         !listing.error && (
-          <PaneEmpty icon={Folder} title={t('files')}>
-            <p>{t('the files in the working folder')}</p>
-          </PaneEmpty>
+          <PaneEmpty
+            icon={Folder}
+            title={t('files')}
+            text={t('the files in the working folder')}
+          />
         )}
       {!!query && !tree.matchedCount && (!listing || listing.complete) && (
-        <p className="panel-note">{t('no matching files')}</p>
+        <p className={`${BASE.meta} panel-note`}>{t('no matching files')}</p>
       )}
     </div>
   );
@@ -541,13 +588,15 @@ function BrowserPlaceholder() {
   const [url, setUrl] = useState('https://app.example.test');
   return (
     <>
-      <div className="browser-address">
-        <Globe size={13} />
-        <input
-          aria-label={t('browser address')}
-          value={url}
-          onChange={(event) => setUrl(event.target.value)}
-        />
+      <div className={`${drawerBarClass({ tight: true })} browser-address`}>
+        <label className={`${inputClass({ size: 'sm' })} browser-url`}>
+          <Globe size={13} className={BASE.icon} aria-hidden />
+          <input
+            aria-label={t('browser address')}
+            value={url}
+            onChange={(event) => setUrl(event.target.value)}
+          />
+        </label>
         <IconButton
           label={t('request navigation')}
           onClick={() => {
@@ -565,11 +614,12 @@ function BrowserPlaceholder() {
         </IconButton>
         <ModeButtons popOut />
       </div>
-      <div className="browser-empty">
-        <Globe size={32} />
-        <h3>{t('no browser attached')}</h3>
-        <p>{t('browser preview only')}</p>
-      </div>
+      <PaneEmpty
+        icon={Globe}
+        className="browser-empty"
+        title={t('no browser attached')}
+        text={t('browser preview only')}
+      />
     </>
   );
 }

@@ -28,6 +28,7 @@ const WORDS = {
     threeMore: 'show 3 more',
     less: 'show less',
     subagentsPanel: 'subagents panel',
+    subagentsRunning: 'subagents panel, running a subagent',
   },
   'zh-CN': {
     plan: '计划',
@@ -46,6 +47,7 @@ const WORDS = {
     threeMore: '再显示 3 个',
     less: '收起',
     subagentsPanel: '子代理 面板',
+    subagentsRunning: '子代理 面板，正在运行 1 个子代理',
   },
 };
 // How a row of the in progress card fits: anything past the row's or the card's right
@@ -561,10 +563,14 @@ try {
       .locator('.overview-end-text')
       .getByText(thinkingSummary, { exact: true })
       .waitFor();
+    // While a subagent is at work the button's name says so after the mode's name.
     const subagentsToggle = page.getByRole('button', {
-      name: words.subagentsPanel,
-      exact: true,
+      name: new RegExp(`^${words.subagentsPanel}`),
     });
+    assert.equal(
+      await subagentsToggle.getAttribute('aria-label'),
+      words.subagentsRunning,
+    );
     await subagentsToggle.click();
     const drawerRow = page.locator('.agent-row').first();
     await drawerRow

@@ -94,18 +94,45 @@ try {
           ':scope > article > details > summary',
         );
         await summary.click();
+        // The details open with the library's height transition, which the page's
+        // animations do not list. Until it ends the action below still moves down:
+        // scrolled to too early, it ends up under the area's lower edge. Wait until the
+        // opened details have stopped growing for a few frames.
+        await recovery
+          .locator(':scope > article > details')
+          .first()
+          .evaluate(
+            (node) =>
+              new Promise((resolve) => {
+                let last = -1;
+                let still = 0;
+                const tick = () => {
+                  const height = node.getBoundingClientRect().height;
+                  still = height === last ? still + 1 : 0;
+                  last = height;
+                  if (still >= 3) resolve(undefined);
+                  else requestAnimationFrame(tick);
+                };
+                requestAnimationFrame(tick);
+              }),
+          );
         assert.match(
           await recovery
-            .locator(':scope > article > details > pre')
+            .locator(':scope > article > details pre')
             .first()
             .textContent(),
           /preserved line 599$/,
         );
         await discard.scrollIntoViewIfNeeded();
         await assertActionVisible();
+        // The full text is the technical details' raw text block: it keeps its height and
+        // scrolls in place, so the recovery area around it does not have to.
         assert(
-          await recovery.evaluate((node) => node.scrollTop > 0),
-          'expanded long content scrolls within the recovery area',
+          await recovery
+            .locator(':scope > article > details pre')
+            .first()
+            .evaluate((node) => node.scrollHeight > node.clientHeight),
+          'expanded long content scrolls within its own block',
         );
         // Discarding asks first; the confirmation keeps its action in view too.
         await discard.click();

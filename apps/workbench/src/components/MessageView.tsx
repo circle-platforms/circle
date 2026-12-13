@@ -1,3 +1,10 @@
+import { PLAN_PARTS } from 'circle-design/components/plan';
+import { STREAM_PARTS } from 'circle-design/components/streaming';
+import { THINK_PARTS, thinkClass } from 'circle-design/components/thinking';
+import { tagClass } from 'circle-design/components/tag';
+import { MSG_PARTS, msgClass } from 'circle-design/components/user-message';
+import { REPLY_PARTS, replyClass } from 'circle-design/components/response';
+import { BASE } from 'circle-design/base';
 import {
   describeModelConnectionFailure,
   formatRuntimeNotice,
@@ -9,7 +16,6 @@ import type { Message } from '../model/types';
 import { formatBusyElapsed } from '../model/format';
 import { fullTime, shownTime } from '../model/time';
 import { Button, CopyButton, FileChip } from './common';
-import './runtime-notice.css';
 import {
   cleanThinking,
   thinkingHasBody,
@@ -71,14 +77,18 @@ export const MessageView = memo(function MessageView({
   );
   const preview = thinkingHeadline(message.thinking);
   const opens = thinkingHasBody(message.thinking);
+  // The person's words are the design library's message; Circle's are its reply.
+  const mine = message.role === 'user';
   return (
     <article
-      className={`message ${message.role}`}
+      className={`${
+        mine ? msgClass({ shell: !!message.shell }) : replyClass({ interim })
+      } message ${message.role}`}
       data-interim={interim || undefined}
     >
       {message.thinking && showThinking && (
         <details
-          className="thinking"
+          className={`${thinkClass()} thinking`}
           open={opens && thinkingOpen}
           data-heading-only={opens ? undefined : true}
         >
@@ -91,21 +101,23 @@ export const MessageView = memo(function MessageView({
           >
             <ChevronRight
               size={12}
-              className="thinking-chevron"
+              className={`${THINK_PARTS.chev} thinking-chevron`}
               aria-hidden="true"
             />
-            <Brain size={13} />
-            <span>
+            <Brain size={13} className={THINK_PARTS.icon} aria-hidden="true" />
+            <span className={THINK_PARTS.label}>
               {message.thinkingSeconds === undefined
                 ? t('thinking')
                 : t('thinking {time}', {
                     time: formatBusyElapsed(message.thinkingSeconds),
                   })}
             </span>
-            <span className="thinking-preview">{preview}</span>
+            <span className={`${THINK_PARTS.line} thinking-preview`}>
+              {preview}
+            </span>
           </summary>
           {opens && (
-            <div className="thinking-body">
+            <div className={`${THINK_PARTS.body} thinking-body`}>
               <Markdown text={cleanThinking(message.thinking)} />
             </div>
           )}
@@ -114,7 +126,13 @@ export const MessageView = memo(function MessageView({
       {(message.shell ||
         message.text.trim() ||
         message.attachments?.length) && (
-        <div className={message.role === 'user' ? 'bubble' : 'message-body'}>
+        <div
+          className={
+            mine
+              ? `${MSG_PARTS.bubble} bubble`
+              : `${REPLY_PARTS.body} message-body`
+          }
+        >
           {message.shell ? (
             <>
               <ToolMessage
@@ -141,7 +159,7 @@ export const MessageView = memo(function MessageView({
                 onAgent={() => {}}
               />
               {message.shell.exitCode !== undefined && (
-                <div className="message-meta">
+                <div className={MSG_PARTS.exit}>
                   {t('exit {code}', { code: message.shell.exitCode })}
                 </div>
               )}
@@ -150,11 +168,12 @@ export const MessageView = memo(function MessageView({
             <Markdown text={shownMessageText(message)} />
           )}
           {message.attachments?.length ? (
-            <div className="message-attachments">
+            <div className={`${MSG_PARTS.atts} message-attachments`}>
               {message.attachments.map((file) => (
                 <FileChip
                   key={file.id}
                   name={file.name}
+                  size="sm"
                   onClick={() =>
                     sources ? sources.openAttachment(file) : onAttachment?.()
                   }
@@ -164,10 +183,15 @@ export const MessageView = memo(function MessageView({
           ) : null}
         </div>
       )}
-      <div className="message-meta">
-        {message.label && <span className="label">{message.label}</span>}
+      <div
+        className={`${mine ? MSG_PARTS.foot : REPLY_PARTS.foot} message-meta`}
+      >
+        {message.label && (
+          <span className={tagClass({ size: 'sm' })}>{message.label}</span>
+        )}
         {shownTime(message.at) ? (
           <time
+            className={BASE.time}
             dateTime={fullTime(message.at) && message.at}
             title={fullTime(message.at)}
           >
@@ -175,15 +199,19 @@ export const MessageView = memo(function MessageView({
           </time>
         ) : null}
         {message.usage && (
-          <footer data-testid="turn-summary">{usageText(message.usage)}</footer>
+          <footer className={REPLY_PARTS.usage} data-testid="turn-summary">
+            {usageText(message.usage)}
+          </footer>
         )}
         {message.text && (
-          <CopyButton text={message.text} label={t('copy message')} size={12} />
+          <CopyButton text={message.text} label={t('copy message')} />
         )}
         {footer}
       </div>
       {message.interrupted && (
-        <div className="transcript-notice">{interruptedLabel()}</div>
+        <p className={`${REPLY_PARTS.stopped} transcript-notice`}>
+          {interruptedLabel()}
+        </p>
       )}
     </article>
   );
@@ -192,8 +220,8 @@ export const MessageView = memo(function MessageView({
 const usageText = (usage: NonNullable<Message['usage']>) =>
   [
     usage.elapsed,
-    `↑ ${usage.unreported && !usage.input ? 'N/A' : usage.input.toLocaleString() + (usage.unreported ? '+' : '')}`,
-    `↓ ${usage.unreported && !usage.output ? 'N/A' : usage.output.toLocaleString() + (usage.unreported ? '+' : '')}`,
+    `↑ ${usage.unreported && !usage.input ? t('N/A') : usage.input.toLocaleString() + (usage.unreported ? '+' : '')}`,
+    `↓ ${usage.unreported && !usage.output ? t('N/A') : usage.output.toLocaleString() + (usage.unreported ? '+' : '')}`,
     usage.cost === undefined
       ? ''
       : usage.cost === null || !Number.isFinite(usage.cost)
@@ -219,7 +247,9 @@ export function RuntimeNotice({
   // A failed turn, as it happened or as restored from the history, is one failure line
   if (!message.id.startsWith('failure-') && !message.completionFailure)
     return (
-      <div className="transcript-notice">
+      <div
+        className={`${message.planCompleted === undefined ? STREAM_PARTS.note : PLAN_PARTS.done} transcript-notice`}
+      >
         {message.planCompleted === undefined
           ? formatRuntimeNotice(message)
           : t('plan completed · {n} steps', { n: message.planCompleted })}

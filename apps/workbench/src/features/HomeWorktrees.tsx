@@ -1,3 +1,7 @@
+import { CHECK_MARKS, CHECK_PARTS } from 'circle-design/components/checkbox';
+import { COMPOSER_PARTS } from 'circle-design/components/composer';
+import { MENU_PARTS, menuClass } from 'circle-design/components/dropdown-menu';
+import { BASE } from 'circle-design/base';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { Check, ChevronRight, GitBranch, Search } from 'lucide-react';
 import { DropdownMenu } from 'radix-ui';
@@ -62,19 +66,25 @@ export function WorktreeCheckbox({
     worktree && 'base' in worktree ? worktree.base : checkout?.branch;
   return (
     <label
-      className="footbar-button home-worktree"
+      className={`${COMPOSER_PARTS.chip} footbar-button home-worktree`}
       title={checkout?.path ?? chosen ?? base}
     >
-      <input
-        type="checkbox"
-        aria-label={t('worktree')}
-        aria-describedby={chosen ? chosenId : undefined}
-        checked={!!worktree}
-        disabled={disabled || (!worktree && !base)}
-        onChange={(event) =>
-          onChoose(event.target.checked && base ? { base } : undefined)
-        }
-      />
+      <span className={CHECK_PARTS.box}>
+        <input
+          type="checkbox"
+          aria-label={t('worktree')}
+          aria-describedby={chosen ? chosenId : undefined}
+          checked={!!worktree}
+          disabled={disabled || (!worktree && !base)}
+          onChange={(event) =>
+            onChoose(event.target.checked && base ? { base } : undefined)
+          }
+        />
+        <svg viewBox={CHECK_MARKS.viewBox} aria-hidden="true">
+          <path className={CHECK_PARTS.tick} d={CHECK_MARKS.tick} />
+          <path className={CHECK_PARTS.dash} d={CHECK_MARKS.dash} />
+        </svg>
+      </span>
       <span>{t('worktree')}</span>
       {chosen && <small id={chosenId}>{chosen}</small>}
     </label>
@@ -142,7 +152,7 @@ function ProjectLocationMenu({
         {icon}
         <span>{label}</span>
         {value && (
-          <small id={valueId} title={value}>
+          <small className={MENU_PARTS.meta} id={valueId} title={value}>
             {value}
           </small>
         )}
@@ -150,12 +160,12 @@ function ProjectLocationMenu({
       </DropdownMenu.SubTrigger>
       <DropdownMenu.Portal>
         <DropdownMenu.SubContent
-          className="dropdown project-menu home-menu project-location-menu"
+          className={`${menuClass()} project-menu home-menu project-location-menu`}
           sideOffset={4}
           collisionPadding={8}
         >
-          <div className="project-picker-search">
-            <Search size={14} />
+          <div className={`${MENU_PARTS.search} project-picker-search`}>
+            <Search size={14} className={BASE.icon} aria-hidden />
             <input
               ref={search}
               aria-label={searchLabel}
@@ -200,14 +210,19 @@ function ProjectLocationMenu({
                 <span>
                   {item.name}
                   {item.hint && (
-                    <small className="project-hint">{item.hint}</small>
+                    <small className={`${MENU_PARTS.meta} project-hint`}>
+                      {item.hint}
+                    </small>
                   )}
                 </span>
                 {item.id === selected && <Check size={14} />}
               </DropdownMenu.Item>
             ))}
             {!matches.length && (
-              <p className="project-picker-empty" role="status">
+              <p
+                className={`${MENU_PARTS.empty} project-picker-empty`}
+                role="status"
+              >
                 {options.length ? noMatch : empty}
               </p>
             )}

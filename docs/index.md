@@ -22,6 +22,9 @@ New here? Start with the [Quickstart](quickstart.md).
 | Find out what the screen is telling me | [The interface](interface.md) |
 | Let Circle use a web page with me, such as a device's web interface | [The browser](tools.md#the-browser) |
 | Give Circle a password or a value without the model seeing it | [Secrets by name](security.md#secrets-by-name) |
+| Send part of a queue or edit a waiting message | [Manage the queue](usage.md#manage-the-queue) |
+| Work until a condition is met | [Goals](usage.md#goals) |
+| Repeat a check in this conversation | [Session loops](scheduled-tasks.md#loops-in-an-open-conversation) |
 | Steer, stop, copy, find | [Use Circle in the terminal](usage.md) |
 | Keep, reopen or branch a conversation | [Sessions and context](sessions.md) |
 | Run a server, a watcher or a subagent while I keep working | [Background jobs](background-jobs.md) |

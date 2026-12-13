@@ -296,14 +296,17 @@ test(
       .click();
     const changes = await grid({
       bar: '.changes-mode > .mode-toolbar',
-      control: '.changes-mode > .mode-toolbar .segmented',
+      control: '.changes-mode > .mode-toolbar [role="group"]',
       row: '.changes-row',
       content: '.overview-letter',
     });
     assert.deepEqual(changes, expected, 'changes');
 
     await page
-      .getByRole('button', { name: 'subagents panel', exact: true })
+      .getByRole('button', {
+        name: 'subagents panel, running a subagent',
+        exact: true,
+      })
       .click();
     const agents = await grid({
       row: '.agent-row',

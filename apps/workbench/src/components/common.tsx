@@ -1,21 +1,61 @@
-import { useId, type InputHTMLAttributes, type ReactNode } from 'react';
-import { ChevronDown, ChevronRight, FileText, Search, X } from 'lucide-react';
-import { Button, IconButton } from './ui';
+import {
+  searchClass,
+  searchClearClass,
+} from 'circle-design/components/search-field';
+import {
+  dotClass,
+  statusClass,
+  type BadgeTone,
+} from 'circle-design/components/badge';
+import {
+  type HTMLAttributes,
+  type InputHTMLAttributes,
+  type KeyboardEvent,
+  type ReactNode,
+} from 'react';
+import { segClass } from 'circle-design/components/segmented';
+import { switchClass, switchCtlClass } from 'circle-design/components/switch';
+import { FILE_PARTS, fileClass } from 'circle-design/components/file-chip';
+import { TECH_PARTS, techClass } from 'circle-design/components/tech-details';
+import {
+  PAGE_HEAD_PARTS,
+  pageHeadClass,
+} from 'circle-design/components/page-header';
+import { kvClass } from 'circle-design/components/description-list';
+import { ChevronRight, FileText, Search, X } from 'lucide-react';
+import { Button, IconButton, ICON_BUTTON, EMPTY_STATE, SETTING } from './ui';
+import { SETTING_PARTS } from 'circle-design/components/section';
+import { BASE } from 'circle-design/base';
 import { t } from '../i18n';
 export {
   Button,
   IconButton,
+  ICON_BUTTON,
+  EMPTY_STATE,
   Modal,
+  ConfirmMain,
   Badge,
   DataBlock,
   CopyButton,
   CopyableText,
+  CodeLines,
   DeviceCode,
   RowActions,
   PathLink,
   OpenInTerminalButton,
   EmptyState,
   PaneEmpty,
+  Notice,
+  FIELD,
+  FIELD_BLOCK,
+  CHOICE,
+  SECTION,
+  SETTING,
+  BLOCK,
+  OptionRow,
+  AskOption,
+  TechDetails,
+  TECH_PRE,
   usePressAction,
 } from './ui';
 export function Page({
@@ -33,12 +73,16 @@ export function Page({
 }) {
   return (
     <section className={`page ${className}`.trim()}>
-      <header className="page-heading">
-        <div>
-          <h1>{title}</h1>
-          {description && <p>{description}</p>}
+      <header className={pageHeadClass()}>
+        <div className={PAGE_HEAD_PARTS.top}>
+          <div className={PAGE_HEAD_PARTS.main}>
+            <h1 className={PAGE_HEAD_PARTS.title}>{title}</h1>
+            {description && (
+              <p className={PAGE_HEAD_PARTS.facts}>{description}</p>
+            )}
+          </div>
+          {action}
         </div>
-        {action}
       </header>
       {children}
     </section>
@@ -51,6 +95,8 @@ export function SearchInput({
   placeholder = t('search…'),
   autoFocus = false,
   inputProps,
+  className,
+  size,
 }: {
   value: string;
   onChange: (value: string) => void;
@@ -60,11 +106,17 @@ export function SearchInput({
   autoFocus?: boolean;
   // keys, focus and the list it controls, for a search over a list of choices
   inputProps?: InputHTMLAttributes<HTMLInputElement>;
+  // where it sits, such as a toolbar's part that takes the room left
+  className?: string;
+  // the small box of a bar, such as a find bar
+  size?: 'sm';
 }) {
   const focus = autoFocus || Boolean(inputProps?.autoFocus);
   return (
-    <div className="search-field">
-      <Search size={15} />
+    <div
+      className={`${searchClass({ size })} search-field${className ? ` ${className}` : ''}`}
+    >
+      <Search size={14} className={BASE.icon} aria-hidden="true" />
       <input
         {...inputProps}
         aria-label={label}
@@ -74,15 +126,16 @@ export function SearchInput({
         data-initial-focus={focus ? '' : undefined}
         onChange={(event) => onChange(event.target.value)}
       />
-      {value && (
-        <IconButton
-          type="button"
-          label={t('clear search')}
-          onClick={() => onChange('')}
-        >
-          <X size={13} />
-        </IconButton>
-      )}
+      {/* Shown by the library's style once there is text; the placeholder tells it there is none. */}
+      <button
+        type="button"
+        className={searchClearClass()}
+        aria-label={t('clear search')}
+        title={t('clear search')}
+        onClick={() => onChange('')}
+      >
+        <X size={14} className={BASE.icon} aria-hidden="true" />
+      </button>
     </div>
   );
 }
@@ -94,7 +147,7 @@ export function Facts({
   notes?: readonly string[];
 }) {
   return (
-    <dl className="facts">
+    <dl className={kvClass()}>
       {Object.entries(values).map(([key, value]) => (
         <div key={key}>
           <dt>{key}</dt>
@@ -121,20 +174,21 @@ export function Switch({
   disabled?: boolean;
 }) {
   return (
-    <label className="toggle">
+    <label className={switchClass()}>
       <span>{label}</span>
       <input
+        className={switchCtlClass()}
         aria-label={label}
         type="checkbox"
+        role="switch"
         checked={checked}
         disabled={disabled}
         onChange={(event) => onChange(event.target.checked)}
       />
-      <i />
     </label>
   );
 }
-/** A setting with a few named values, one of them chosen: a row with its buttons. */
+/** A setting with a few named values, one of them chosen: a row with a radio group (one Tab stop, arrow keys move the choice). */
 export function Choice<T extends string>({
   label,
   value,
@@ -146,15 +200,44 @@ export function Choice<T extends string>({
   options: readonly (readonly [T, string, string?])[];
   onChange: (value: T) => void;
 }) {
+  const choose = (event: KeyboardEvent<HTMLDivElement>) => {
+    const step =
+      event.key === 'ArrowRight' || event.key === 'ArrowDown'
+        ? 1
+        : event.key === 'ArrowLeft' || event.key === 'ArrowUp'
+          ? -1
+          : 0;
+    const at = options.findIndex(([option]) => option === value);
+    const next =
+      event.key === 'Home'
+        ? 0
+        : event.key === 'End'
+          ? options.length - 1
+          : step
+            ? (at + step + options.length) % options.length
+            : -1;
+    if (next < 0) return;
+    event.preventDefault();
+    onChange(options[next][0]);
+    const buttons = event.currentTarget.querySelectorAll('button');
+    buttons[next]?.focus();
+  };
   return (
-    <div className="setting-row">
-      <span>{label}</span>
-      <div className="segmented" role="group" aria-label={label}>
+    <div className={SETTING}>
+      <span className={SETTING_PARTS.text}>{label}</span>
+      <div
+        className={segClass()}
+        role="radiogroup"
+        aria-label={label}
+        onKeyDown={choose}
+      >
         {options.map(([option, text, size]) => (
           <button
             key={option}
-            aria-pressed={value === option}
-            className={value === option ? 'active' : ''}
+            type="button"
+            role="radio"
+            aria-checked={value === option}
+            tabIndex={value === option ? 0 : -1}
             style={size ? { fontSize: size } : undefined}
             onClick={() => onChange(option)}
           >
@@ -176,25 +259,25 @@ export function Fold({
   onToggle: () => void;
   children: ReactNode;
 }) {
-  const bodyId = useId();
+  // The design library's technical details: a summary with its chevron, the body folded away.
   return (
-    <div className="fold">
-      <button
-        type="button"
-        className="fold-title"
-        onClick={onToggle}
-        aria-expanded={open}
-        aria-controls={bodyId}
-      >
-        {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+    <details
+      className={techClass()}
+      open={open}
+      onToggle={(event) => {
+        if (event.currentTarget.open !== open) onToggle();
+      }}
+    >
+      <summary>
+        <ChevronRight
+          size={12}
+          className={`${BASE.icon} ${TECH_PARTS.chev}`}
+          aria-hidden="true"
+        />
         <span>{title}</span>
-      </button>
-      {open && (
-        <div id={bodyId} className="fold-body">
-          {children}
-        </div>
-      )}
-    </div>
+      </summary>
+      <div className={TECH_PARTS.body}>{children}</div>
+    </details>
   );
 }
 // The states records and cards show; a state not listed is shown as it is.
@@ -237,36 +320,147 @@ const STATES: Record<string, () => string> = {
   'signed in': () => t('signed in'),
   'signed out': () => t('signed out'),
 };
+// The colour each state has always had, in the shared design library's tones; the rest take the plain grey dot.
+const STATUS_TONE: Record<string, BadgeTone> = {
+  running: 'info',
+  active: 'info',
+  waiting: 'info',
+  'waiting for sign-in': 'info',
+  failed: 'fail',
+  error: 'fail',
+  'not trusted': 'fail',
+  trusted: 'pass',
+};
+/** A run's, task's or terminal's state as a dot in the design library's tones: under way blue, waiting amber, failed
+ * red, finished or not started a ring, anything else grey. data-state stays for the interface tests. */
+const DOT_TONE: Record<string, BadgeTone> = {
+  run: 'info',
+  running: 'info',
+  preparing: 'info',
+  queued: 'info',
+  cancelling: 'info',
+  wait: 'warn',
+  waiting: 'warn',
+  needs_review: 'warn',
+  blocked: 'warn',
+  fail: 'fail',
+  failed: 'fail',
+  done: 'pending',
+  completed: 'pending',
+  pending: 'pending',
+};
+export function StateDot({
+  state,
+  className,
+  ...props
+}: { state?: string } & HTMLAttributes<HTMLElement>) {
+  return (
+    <i
+      className={[
+        dotClass({ tone: state ? DOT_TONE[state] : undefined }),
+        className,
+      ]
+        .filter(Boolean)
+        .join(' ')}
+      data-state={state}
+      {...props}
+    />
+  );
+}
+/** An extension's lamp in the sidebar's footer: the design library's compact status, its dot in the lamp's tone. */
+const LAMP_TONE: Record<string, BadgeTone | undefined> = {
+  running: 'info',
+  wait: 'info',
+  error: 'fail',
+};
+export function LampStatus({
+  lamp,
+  title,
+  children,
+}: {
+  lamp: string;
+  title?: string;
+  children: ReactNode;
+}) {
+  return (
+    <span
+      className={`${statusClass({ tone: LAMP_TONE[lamp] })} extension-lamp-${lamp}`}
+      title={title}
+    >
+      <span className={dotClass()} aria-hidden="true" />
+      {children}
+    </span>
+  );
+}
+/** Something is waiting for the person: the design library's amber dot. */
+export function AttentionDot(props: HTMLAttributes<HTMLElement>) {
+  return (
+    <i className={`${dotClass({ tone: 'warn' })} attention-dot`} {...props} />
+  );
+}
 export function Status({ value }: { value: string }) {
   return (
-    <span className={`status status-${value.replaceAll(' ', '-')}`}>
-      <i />
+    <span
+      className={statusClass({ tone: STATUS_TONE[value] })}
+      data-status={value}
+    >
+      <span className={dotClass()} aria-hidden="true" />
       {STATES[value]?.() ?? value}
     </span>
   );
 }
+/** A file as the Circle design library's file chip: its name, the extension always
+ * showing, opened from the name and removed from the cross. In a message box it has
+ * the library's size for attachments; under a message, the small one. */
 export function FileChip({
   name,
+  size,
   onClick,
   onRemove,
 }: {
   name: string;
+  size?: 'sm';
   onClick?: () => void;
   onRemove?: () => void;
 }) {
+  const dot = name.lastIndexOf('.');
+  const parts = (
+    <>
+      <span className={FILE_PARTS.base}>
+        {dot > 0 ? name.slice(0, dot) : name}
+      </span>
+      {dot > 0 && <span className={FILE_PARTS.ext}>{name.slice(dot)}</span>}
+    </>
+  );
   return (
-    <span className="file-chip">
-      <button type="button" onClick={onClick}>
-        <FileText size={12} />
-        {name}
-      </button>
+    <span className={`${fileClass({ size })} file-chip`}>
+      <FileText
+        size={size ? 13 : 16}
+        className={BASE.icon}
+        aria-hidden="true"
+      />
+      {onClick ? (
+        // The library lays the name's base and extension out as two boxes, which a
+        // reader would name with a space between them: the button says the name whole
+        <button
+          type="button"
+          className={FILE_PARTS.name}
+          aria-label={name}
+          onClick={onClick}
+        >
+          {parts}
+        </button>
+      ) : (
+        <span className={FILE_PARTS.name}>{parts}</span>
+      )}
       {onRemove && (
         <button
           type="button"
+          className={FILE_PARTS.remove}
           aria-label={t('remove {name}', { name })}
           onClick={onRemove}
         >
-          <X size={11} />
+          <X size={size ? 12 : 13} className={BASE.icon} aria-hidden="true" />
         </button>
       )}
     </span>
@@ -274,12 +468,14 @@ export function FileChip({
 }
 export function PreviewNotice() {
   return (
-    <div className="preview-note">local preview · runtime not connected</div>
+    <div className={`${BASE.meta} preview-note`}>
+      local preview · runtime not connected
+    </div>
   );
 }
 export function RequestNotice() {
   return (
-    <p className="muted small">
+    <p className={BASE.meta}>
       Requests stay in this browser until a runtime is connected.
     </p>
   );

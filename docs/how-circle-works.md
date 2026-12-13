@@ -79,7 +79,7 @@ Circle protects a turn from the things that go wrong around a model:
 - Other transient endpoint errors are retried with backoff, honouring `Retry-After`: rate limits up to 5 times within 10 minutes, server errors and dropped connections up to 6 times within 5 minutes, errors the endpoint reports inside a stream 3 times. Certificate and TLS errors are not retried: they fail the same way every time.
 - A timeout or a dropped connection is retried even when part of the answer had come; that part is dropped, and the answer starts again.
 - A parameter your endpoint rejects is dropped for the rest of the session.
-- A model stuck repeating itself while thinking is cut and sent again with a reminder; one repeating itself in its answer is stopped.
+- A model stuck repeating itself while thinking is cut and sent again with a reminder; one repeating itself in its answer is stopped, and the turn goes on once more with a note. Later requests read that response without its repeats.
 - A response that ends without a complete finish signal, at its output limit, filtered or empty is kept in history and reported as incomplete, not sent again. Its tool calls are not run.
 - A model that keeps repeating the same tool call, or keeps finding nothing, is reminded to change course.
 - A tool that crashes returns an error to the model instead of ending the turn.

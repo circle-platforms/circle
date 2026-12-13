@@ -41,7 +41,14 @@ function retryText(retry: string) {
  * (`12.4s · ↓ 1.9k tokens`), on its tools' row as Claude's desktop application shows it.
  * Time spent waiting for you is left out.
  */
-export function TurnClock({ turn }: { turn: NonNullable<Session['turn']> }) {
+export function TurnClock({
+  turn,
+  className,
+}: {
+  turn: NonNullable<Session['turn']>;
+  /** The design library's class for where the clock stands: a tool group's line or the turn's bar. */
+  className?: string;
+}) {
   const [now, setNow] = useState(Date.now());
   const floor = useRef(0);
   const turnId = useRef(turn.startedAt);
@@ -57,7 +64,11 @@ export function TurnClock({ turn }: { turn: NonNullable<Session['turn']> }) {
   floor.current = nextBusySeconds(floor.current, raw);
   const seconds = floor.current;
   return (
-    <span className="turn-clock" aria-live="off" data-testid="turn-clock">
+    <span
+      className={className ? `${className} turn-clock` : 'turn-clock'}
+      aria-live="off"
+      data-testid="turn-clock"
+    >
       {[
         ...(turn.verb ? [VERBS[turn.verb.toLowerCase()]?.() ?? turn.verb] : []),
         ...(turn.retry ? [retryText(turn.retry)] : []),

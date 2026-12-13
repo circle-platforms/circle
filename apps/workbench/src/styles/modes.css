@@ -1,34 +1,13 @@
-/* The work drawer's modes. Each has its own toolbar and no title; Escape or the mode's
-   own button closes the drawer. */
-.mode-toolbar {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  height: 44px;
-  padding: 0 10px 0 16px;
-  font-size: var(--ui-small);
-  font-weight: 600;
-}
+/* The work drawer's modes. Each mode's first row is the Circle design library's drawer
+   bar (its name or tabs, its buttons at the end); Escape or the mode's own button closes
+   the drawer. */
 .mode-toolbar > svg {
   flex: none;
-  color: var(--secondary);
-}
-.mode-toolbar-end {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: 2px;
-  margin-left: auto;
-}
-.mode-toolbar .segmented {
-  font-weight: 400;
 }
 
-/* Changes: the file list beside the difference when the drawer is wide enough.
-   A long difference scrolls in the height that is left; a short one ends with its
-   last line. */
+/* Changes: the file list beside the difference when the drawer is wide enough, the
+   design library's mode list (ch-drawer-list) whose line follows it. A long difference
+   scrolls in the height that is left; a short one ends with its last line. */
 .changes-mode {
   display: flex;
   flex: 1 1 0;
@@ -50,30 +29,11 @@
   margin: 0;
   padding: 4px 8px 10px;
   overflow-y: auto;
-  border-bottom: 1px solid var(--border);
   list-style: none;
 }
 .changes-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
   width: 100%;
-  height: 30px;
-  padding: 0 8px;
-  border-radius: 6px;
-  font-size: var(--ui-size);
   text-align: left;
-  white-space: nowrap;
-}
-.changes-row:hover {
-  background: var(--hover);
-}
-.changes-row[aria-current] {
-  background: var(--active);
-}
-.changes-row .overview-letter,
-.changes-file .overview-letter {
-  flex: none;
 }
 .changes-name {
   flex: none;
@@ -81,50 +41,14 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.changes-folder {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  color: var(--muted);
-  font-size: var(--ui-tiny, 11px);
-  text-overflow: ellipsis;
-}
-.changes-counts {
-  display: flex;
-  flex: none;
-  gap: 6px;
-  margin-left: auto;
-  font-family: var(--mono);
-  font-size: var(--ui-small);
-}
-.changes-counts .add {
-  color: var(--status-pass-text);
-}
-.changes-counts .del {
-  color: var(--negative-text);
-}
 .changes-file {
   display: flex;
   flex: 1 1 0;
   flex-direction: column;
   min-height: 0;
   overflow: hidden;
-  padding: 0 16px;
-}
-.changes-file > header {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: 8px;
-  padding: 10px 0 6px;
-  font-size: var(--ui-size);
-}
-.changes-path {
-  flex: 0 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  /* The file's letter and path head its difference, the design library's diff head. */
+  padding: 10px 16px 0;
 }
 .changes-diff {
   display: flex;
@@ -143,8 +67,8 @@
   min-height: 0;
   overflow: hidden;
 }
-.changes-diff .diff-block pre,
-.changes-diff .diff-block.compact pre {
+.changes-diff .diff-block .ch-diff-body,
+.changes-diff .diff-block.compact .ch-diff-body {
   flex: 0 1 auto;
   min-height: 0;
   max-height: none;
@@ -157,8 +81,6 @@
   .changes-list {
     width: min(240px, 38%);
     max-height: none;
-    border-bottom: 0;
-    border-right: 1px solid var(--border);
   }
   .changes-file {
     flex: 1 1 0;
@@ -171,18 +93,20 @@
   }
 }
 
-/* Subagents: working and finished, then the one that was opened beside the list. */
+/* Subagents: working and finished, then the one that was opened beside the list, the design
+   library's detail form, whose list has its line. The list and the opened one take the
+   drawer's height and scroll on their own. */
 .agents-mode {
   display: flex;
   flex: 1;
   min-height: 0;
+  container-type: inline-size;
 }
 .agent-list {
-  display: flex;
   flex: 1;
-  flex-direction: column;
   width: 100%;
   min-height: 0;
+  /* Rows start where the other modes' rows do. */
   padding: 4px 8px;
   overflow-y: auto;
 }
@@ -191,13 +115,9 @@
 }
 .agents-mode.open > .agent-list {
   width: 300px;
-  border-left: 1px solid var(--border);
 }
 /* A drawer too narrow for both gives the open subagent the room; the list comes back
    when it is closed. */
-.agents-mode {
-  container-type: inline-size;
-}
 @container (max-width: 619px) {
   .agents-mode.open > .agent-list {
     display: none;
@@ -208,59 +128,6 @@
   width: 100%;
   min-height: 0;
   margin: 0;
-}
-.agent-list > .empty-state h3 {
-  padding: 0;
-  color: var(--secondary);
-  font-size: var(--ui-large);
-  font-weight: 500;
-}
-.agent-list h3 {
-  margin: 0;
-  padding: 10px 8px 4px;
-  color: var(--muted);
-  font-size: var(--ui-tiny, 11px);
-  font-weight: 400;
-}
-.agent-row {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  width: 100%;
-  padding: 6px 8px;
-  border-radius: 6px;
-  font-size: var(--ui-size);
-  text-align: left;
-}
-.agent-row:hover {
-  background: var(--hover);
-}
-.agent-row[aria-current] {
-  background: var(--active);
-}
-.agent-row > .overview-dot {
-  margin-top: 7px;
-}
-.agent-row-text {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  gap: 1px;
-  min-width: 0;
-}
-.agent-row-text > small {
-  overflow: hidden;
-  color: var(--muted);
-  font-size: var(--ui-tiny, 11px);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.agent-row-time {
-  flex: none;
-  margin-top: 2px;
-  color: var(--muted);
-  font-size: var(--ui-tiny, 11px);
-  white-space: nowrap;
 }
 .agent-detail {
   display: flex;
@@ -273,8 +140,8 @@
   height: auto;
   min-height: 44px;
   padding-block: 6px;
-  border-bottom: 1px solid var(--border);
 }
+/* The opened one's name over what it was sent to do, in the drawer's header. */
 .agent-title {
   display: flex;
   flex: 1;
@@ -287,42 +154,10 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.agent-title > small {
-  color: var(--muted);
-  font-size: var(--ui-tiny, 11px);
-  font-weight: 400;
-}
 .agent-transcript {
-  display: flex;
   flex: 1;
-  flex-direction: column;
-  gap: 10px;
   min-height: 0;
-  padding: 12px 16px;
   overflow-y: auto;
-}
-.agent-asking {
-  margin: 0;
-  padding: 6px 10px;
-  border: 1px solid var(--attention);
-  border-radius: 8px;
-  color: var(--status-warn-text);
-  font-family: var(--mono);
-  font-size: var(--ui-small);
-  overflow-wrap: anywhere;
-}
-
-/* A mode in a window of its own: a dot, not the underline of the open drawer. */
-.drawer-mode-button.popped::after {
-  content: '';
-  position: absolute;
-  left: 50%;
-  bottom: 3px;
-  width: 4px;
-  height: 4px;
-  border-radius: 50%;
-  background: var(--accent);
-  transform: translateX(-50%);
 }
 
 /* The terminal mode is as tall as the drawer, so the terminal fills it. */
@@ -334,8 +169,8 @@
   height: 100%;
 }
 
-/* Background jobs: running first, then the finished, folded; each a card that opens to
-   its command and the end of its output, as Claude's background tasks are. */
+/* Background jobs: the library's job cards, in a list that takes the mode's height and
+   scrolls. */
 .jobs-mode {
   display: flex;
   flex: 1;
@@ -345,103 +180,5 @@
 .jobs-list {
   flex: 1;
   min-height: 0;
-  padding: 4px 8px 16px;
   overflow-y: auto;
-}
-.jobs-list > section + section {
-  margin-top: 12px;
-}
-.jobs-list h3 {
-  margin: 6px 8px 4px;
-  color: var(--muted);
-  font-size: var(--ui-small);
-  font-weight: 500;
-}
-.jobs-group-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 0;
-  border: 0;
-  background: none;
-  color: inherit;
-  font: inherit;
-  cursor: pointer;
-}
-.jobs-card {
-  border-radius: 6px;
-}
-.jobs-card[data-open] {
-  margin-block: 2px;
-  background: var(--subtle);
-}
-.jobs-card-head {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  padding-right: 4px;
-  border-radius: 6px;
-}
-.jobs-card-head:hover {
-  background: var(--hover);
-}
-.jobs-card-toggle {
-  display: flex;
-  flex: 1;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  padding: 6px 8px;
-  border: 0;
-  background: none;
-  color: var(--fg);
-  font: inherit;
-  font-size: var(--ui-size);
-  text-align: left;
-  cursor: pointer;
-}
-.jobs-card-toggle > svg {
-  flex: none;
-  color: var(--muted);
-}
-.jobs-title {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.jobs-time {
-  flex: none;
-  color: var(--muted);
-  font-size: var(--ui-tiny);
-  font-variant-numeric: tabular-nums;
-}
-/* Under the title, past the chevron and the dot. */
-.jobs-detail {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 2px 10px 10px 39px;
-}
-.jobs-command,
-.jobs-output {
-  margin: 0;
-  overflow: auto;
-  font: 400 var(--ui-tiny) / 1.5 var(--mono);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-.jobs-command {
-  max-height: 72px;
-  color: var(--muted);
-}
-.jobs-output {
-  max-height: 280px;
-  color: var(--secondary);
-}
-.jobs-empty {
-  margin: 0;
-  color: var(--muted);
-  font-size: var(--ui-tiny);
 }

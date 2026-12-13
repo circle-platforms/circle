@@ -674,7 +674,7 @@ try {
     location.hash = '/page/extensions?plugin=hub';
   });
   const card = page.locator('#hub-connection');
-  await card.getByRole('checkbox', { name: 'enable Hub', exact: true }).check();
+  await card.getByRole('switch', { name: 'enable Hub', exact: true }).check();
   await card
     .getByRole('textbox', { name: 'hub IP address', exact: true })
     .fill(backend.url);

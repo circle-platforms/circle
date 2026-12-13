@@ -1,8 +1,11 @@
+import { DRAWER_PARTS } from 'circle-design/components/drawer';
+import { EMPTY_PARTS } from 'circle-design/components/empty-state';
+import { BASE } from 'circle-design/base';
 import { ClipboardList, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useRuntime } from '../app/context';
 import { currentSession } from '../model/state';
-import { IconButton } from '../components/common';
+import { IconButton, EMPTY_STATE } from '../components/common';
 import { Markdown } from '../components/Markdown';
 import { fullTime, shownTime } from '../model/time';
 import { t } from '../i18n';
@@ -31,15 +34,15 @@ export function PlanView({
   const name = file ? file.split('/').pop()! : t('plan');
   const markdown = !file || /\.(md|markdown|mdown)$/i.test(file);
   return (
-    <section className="file-view plan-view">
-      <header className="file-view-heading">
-        <div className="file-view-title">
-          <div className="file-view-filename">
+    <section className={`${DRAWER_PARTS.file} file-view plan-view`}>
+      <header className={`${DRAWER_PARTS.fileHead} file-view-heading`}>
+        <div className={`${DRAWER_PARTS.fileTitles} file-view-title`}>
+          <div className={`${DRAWER_PARTS.fileName} file-view-filename`}>
             <ClipboardList size={15} aria-hidden />
             <strong title={file}>{name}</strong>
           </div>
           {(plan || file) && (
-            <div className="file-source-summary">
+            <div className={`${DRAWER_PARTS.fileFrom} file-source-summary`}>
               <span
                 className="file-source-folder"
                 title={plan ? fullTime(plan.updatedAt) : undefined}
@@ -51,7 +54,7 @@ export function PlanView({
             </div>
           )}
         </div>
-        <span className="mode-toolbar-end">
+        <span className={`${DRAWER_PARTS.barEnd} mode-toolbar-end`}>
           <ModeButtons />
           <IconButton
             label={file ? t('close file') : t('close plan')}
@@ -63,7 +66,7 @@ export function PlanView({
       </header>
       {plan ? (
         <div
-          className="file-markdown-reading"
+          className={`${DRAWER_PARTS.fileRead} file-markdown-reading`}
           role="region"
           aria-label={name}
           tabIndex={0}
@@ -75,18 +78,23 @@ export function PlanView({
           )}
         </div>
       ) : file ? (
-        <div className="empty-state" role={other.error ? 'alert' : 'status'}>
+        <div
+          className={`${EMPTY_STATE} empty-state`}
+          role={other.error ? 'alert' : 'status'}
+        >
           {other.error ? (
             <>
-              <p>{t('{file} could not be opened', { file: name })}</p>
-              <p className="panel-note">{other.error}</p>
+              <p className={EMPTY_PARTS.title}>
+                {t('{file} could not be opened', { file: name })}
+              </p>
+              <p className={`${BASE.meta} panel-note`}>{other.error}</p>
             </>
           ) : (
             t('opening file…')
           )}
         </div>
       ) : (
-        <div className="empty-state" role="status">
+        <div className={`${EMPTY_STATE} empty-state`} role="status">
           {t('Circle has not written a plan in this conversation yet.')}
         </div>
       )}

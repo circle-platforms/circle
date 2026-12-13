@@ -348,7 +348,7 @@ try {
     await page.getByRole('button', { name: 'full view', exact: true }).click();
     await page.locator('.workspace-content.whole').waitFor();
     await page
-      .getByRole('button', { name: 'exit full view', exact: true })
+      .getByRole('button', { name: 'full view', pressed: true, exact: true })
       .click();
     await page.locator('.workspace-content.whole').waitFor({ state: 'hidden' });
   }

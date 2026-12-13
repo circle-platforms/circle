@@ -1,7 +1,12 @@
+import { linkClass } from 'circle-design/components/link';
+import { replyActionsClass } from 'circle-design/components/response';
+import { SECTION_PARTS } from 'circle-design/components/section';
+import { FIELD_PARTS } from 'circle-design/components/text-field';
+import { BASE } from 'circle-design/base';
 import { useEffect, useRef, useState } from 'react';
 import { useRuntime } from '../app/context';
 import { sessionMode } from '../model/state';
-import { Button } from '../components/common';
+import { BLOCK, Button } from '../components/common';
 import { t } from '../i18n';
 import type { FileRewindPreview } from '../../../../src/file_rewind';
 import './safe-file-undo.css';
@@ -127,25 +132,25 @@ export function SafeFileUndo({
   }
   return (
     <div
-      className="safe-file-undo"
+      className={`${replyActionsClass({ quiet: quiet && !preview && !restored && !error })} safe-file-undo`}
       aria-busy={busy}
-      data-quiet={(quiet && !preview && !restored && !error) || undefined}
     >
       <button
-        className="text-button"
+        type="button"
+        className={linkClass({ quiet: true })}
         disabled={unavailable || busy}
         onClick={() => void run()}
       >
         {t('undo file changes')}
       </button>
       {preview && (
-        <section aria-label={t('file undo preview')}>
-          <p>
+        <section className={BLOCK} aria-label={t('file undo preview')}>
+          <p className={SECTION_PARTS.text}>
             {t(
               'only recorded text-tool file changes will be restored. shell commands and external effects remain.',
             )}
           </p>
-          <ul>
+          <ul className={SECTION_PARTS.text}>
             {preview.paths.map((path) => (
               <li key={path}>
                 {path}
@@ -156,26 +161,40 @@ export function SafeFileUndo({
             ))}
           </ul>
           {preview.conflicts.length > 0 && (
-            <p role="status">
+            <p className={BASE.meta} role="status">
               {t('resolve external changes before undoing files')}
             </p>
           )}
-          {readOnly && <p role="status">{t('read-only')}</p>}
-          <Button
-            disabled={
-              unavailable || readOnly || busy || preview.conflicts.length > 0
-            }
-            onClick={() => void run(true)}
-          >
-            {t('restore these files')}
-          </Button>
-          <Button disabled={busy} onClick={() => setPreview(null)}>
-            {t('cancel')}
-          </Button>
+          {readOnly && (
+            <p className={BASE.meta} role="status">
+              {t('read-only')}
+            </p>
+          )}
+          <div className={BASE.actions}>
+            <Button
+              disabled={
+                unavailable || readOnly || busy || preview.conflicts.length > 0
+              }
+              onClick={() => void run(true)}
+            >
+              {t('restore these files')}
+            </Button>
+            <Button disabled={busy} onClick={() => setPreview(null)}>
+              {t('cancel')}
+            </Button>
+          </div>
         </section>
       )}
-      {restored && <p role="status">{t('file changes restored')}</p>}
-      {error && <p role="alert">{error}</p>}
+      {restored && (
+        <p className={BASE.meta} role="status">
+          {t('file changes restored')}
+        </p>
+      )}
+      {error && (
+        <p className={FIELD_PARTS.error} role="alert">
+          {error}
+        </p>
+      )}
     </div>
   );
 }

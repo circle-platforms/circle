@@ -329,7 +329,7 @@ try {
   );
   await sanitizer.waitForFunction(() => window.sanitizerResult);
   const sanitized = await sanitizer.evaluate(() => window.sanitizerResult);
-  assert.equal(sanitized.version, '3.4.17');
+  assert.equal(sanitized.version, '3.5.0');
   assert.ok(sanitized.calls > 0, 'Monaco uses the patched DOMPurify instance');
   assert.match(sanitized.html, /<strong>kept<\/strong>/);
   assert.match(sanitized.html, /href="https:\/\/example\.com\/"/);
@@ -447,13 +447,13 @@ try {
       editor.append(probe);
       probe.style.backgroundColor = 'var(--vscode-menu-background)';
       const actual = getComputedStyle(probe).backgroundColor;
-      probe.style.backgroundColor = 'var(--surface)';
+      probe.style.backgroundColor = 'var(--surface-3)';
       const expected = getComputedStyle(probe).backgroundColor;
       probe.remove();
       return actual === expected;
     }),
     true,
-    'Monaco popup surface follows the original Circle palette',
+    "Monaco's menus are the design library's floating surface",
   );
   await page.evaluate(() =>
     document.documentElement.style.setProperty('--code-size', '13px'),

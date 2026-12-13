@@ -84,7 +84,10 @@ try {
     );
     assert.equal(
       await page
-        .getByRole('button', { name: 'background jobs panel', exact: true })
+        .getByRole('button', {
+          name: 'background jobs panel, 1 job running',
+          exact: true,
+        })
         .locator('.drawer-mode-badge')
         .textContent(),
       '1',
@@ -543,7 +546,7 @@ try {
     await allTerminals.waitFor();
     await allTerminals.click();
     await page
-      .locator('.dropdown.term-tabs-menu [role="menuitem"]')
+      .locator('.ch-menu.term-tabs-menu [role="menuitem"]')
       .filter({ hasText: zh ? /^终端 1$/ : /^terminal 1$/ })
       .click();
     await page
@@ -582,7 +585,7 @@ try {
     // and brings the new shell to the front.
     await allTerminals.click();
     await page
-      .locator('.dropdown.term-tabs-menu [role="menuitem"]')
+      .locator('.ch-menu.term-tabs-menu [role="menuitem"]')
       .filter({ hasText: /rack-pdu/ })
       .click();
     await page

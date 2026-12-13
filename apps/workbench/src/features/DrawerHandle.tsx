@@ -1,10 +1,12 @@
+import { splitHandleClass } from 'circle-design/components/split-pane';
 import { useRef, useState } from 'react';
 import { t } from '../i18n';
 
 /**
- * The edge between the overview and the drawer beside it. The person drags it to
- * widen or narrow the drawer; the conversation gives or takes the room. With no
- * overview open, the drawer's own edge is the library's separator instead.
+ * The edge between the overview and the drawer beside it, or between the conversation
+ * and the drawer when no overview is open: the design library's split handle, standing in
+ * the drawer column's row. The person drags it to widen or narrow the drawer; the
+ * conversation gives or takes the room.
  */
 export function DrawerHandle({
   width,
@@ -23,7 +25,7 @@ export function DrawerHandle({
     Math.round(Math.max(min, Math.min(Math.max(min, max), value)));
   return (
     <div
-      className="resize-handle cluster-handle"
+      className={`${splitHandleClass({ free: true })} resize-handle cluster-handle${active ? ' is-dragging' : ''}`}
       role="separator"
       aria-orientation="vertical"
       aria-label={t('resize drawer')}

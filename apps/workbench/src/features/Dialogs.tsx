@@ -1,3 +1,25 @@
+import { DIALOG_PARTS } from 'circle-design/components/dialog';
+import { REQUEST_PARTS } from 'circle-design/components/permission-request';
+import { WAIT_PARTS, waitClass } from 'circle-design/components/waiting';
+import { spinnerClass } from 'circle-design/components/spinner';
+import {
+  listClass,
+  rowClass,
+  ROW_PARTS,
+} from 'circle-design/components/list-row';
+import { radioGroupClass } from 'circle-design/components/radio';
+import { checkGroupClass } from 'circle-design/components/checkbox';
+import { TOOLBAR_PARTS, toolbarClass } from 'circle-design/components/toolbar';
+import { dotClass } from 'circle-design/components/badge';
+import {
+  TABLE_PARTS,
+  tableClass,
+  tableWrapClass,
+} from 'circle-design/components/data-table';
+import { FIELD_PARTS, controlClass } from 'circle-design/components/text-field';
+import { segClass } from 'circle-design/components/segmented';
+import { kbdClass } from 'circle-design/components/kbd';
+import { BASE } from 'circle-design/base';
 import { ExternalFileAccessPanel } from './ExternalFileAccess';
 import { desktopHost, saveExport } from '../host';
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
@@ -14,6 +36,11 @@ import {
   ShieldCheck,
   Terminal,
   X,
+  Clock,
+  Trash2,
+  Archive,
+  Power,
+  CircleStop,
 } from 'lucide-react';
 import {
   PROVIDER_PRESETS,
@@ -46,15 +73,36 @@ import { branchMessages, currentSession, sessionText } from '../model/state';
 import type { DialogId, Interaction, Session } from '../model/types';
 import {
   Button,
+  ConfirmMain,
   Modal,
   SearchInput,
   DataBlock,
   Facts,
   Switch,
   Status,
+  Notice,
+  CHOICE,
+  FIELD,
+  FIELD_BLOCK,
+  BLOCK,
+  OptionRow,
+  TechDetails,
+  TECH_PRE,
 } from '../components/common';
+
+// A draft typed as it is: the design library's text box in its code face.
+const CODE_EDITOR = controlClass({ block: true, code: true });
 export const downloadFile = saveExport;
 // Dialog titles. Functions, so a title follows the language when it changes.
+// The dialogs that confirm an action that cannot be undone, or that stops work: the library's
+// confirmation, danger where the action cannot be undone.
+const CONFIRMS: Partial<Record<string, { tone?: 'danger' }>> = {
+  'delete-session': { tone: 'danger' },
+  'archive-session': { tone: 'danger' },
+  'archive-workspace': { tone: 'danger' },
+  exit: {},
+  'job-stop': {},
+};
 const NAMES: Record<DialogId, () => string> = {
   rename: () => t('rename session'),
   'delete-session': () => t('delete session'),
@@ -89,6 +137,7 @@ function desktopShortcuts(): [string, string][] {
       'Enter',
       t('send; while Circle works, it reads it after its current step'),
     ],
+    ['Ctrl+Enter', t('send queued messages and the draft now')],
     ['Shift+Enter', t('new line')],
     ['Alt+Enter', t('queue a follow-up for after the turn')],
     ['Shift+Tab', t('next approval mode')],
@@ -140,20 +189,24 @@ function RuntimeStopped() {
   const { snapshot, runtime, perform } = useRuntime();
   const restarting = !!snapshot.runtime?.stopped?.restarting;
   return (
-    <div className="form-stack">
-      <div className="connection-banner">
-        <Status
-          value={snapshot.runtime?.configured ? 'configured' : 'not configured'}
-        />
-        <span>{t('runtime stopped')}</span>
+    <>
+      <div className={`${DIALOG_PARTS.body} form-stack`}>
+        <div className={`${BLOCK} connection-banner`}>
+          <Status
+            value={
+              snapshot.runtime?.configured ? 'configured' : 'not configured'
+            }
+          />
+          <span>{t('runtime stopped')}</span>
+        </div>
+        <p>
+          {t(
+            'The Circle runtime stopped. The saved connection is kept; the connection can be changed once the runtime runs again.',
+          )}
+        </p>
       </div>
-      <p className="dialog-paragraph">
-        {t(
-          'The Circle runtime stopped. The saved connection is kept; the connection can be changed once the runtime runs again.',
-        )}
-      </p>
       {runtime.restartRuntime && (
-        <div className="dialog-actions">
+        <div className={DIALOG_PARTS.foot}>
           <Button
             type="button"
             className="primary"
@@ -164,7 +217,7 @@ function RuntimeStopped() {
           </Button>
         </div>
       )}
-    </div>
+    </>
   );
 }
 // The connection, asked as the terminal's /login asks it: the URL and the key, then what the
@@ -349,7 +402,7 @@ function ConnectionWizard({ onClose }: { onClose: () => void }) {
     setSignInUrl('');
   };
   const actions = (primary: string) => (
-    <div className="dialog-actions">
+    <div className={DIALOG_PARTS.foot}>
       {probe ? (
         <Button
           type="button"
@@ -382,186 +435,219 @@ function ConnectionWizard({ onClose }: { onClose: () => void }) {
     : undefined;
   const problem = error && (
     <>
-      <p className="inline-error" role="alert">
+      <Notice tone="fail" role="alert">
         {errorGuidance ? `${errorGuidance.headline} (${error})` : error}
-      </p>
-      {errorGuidance && <p className="panel-note">{errorGuidance.note}</p>}
+      </Notice>
+      {errorGuidance && (
+        <p className={`${BASE.meta} panel-note`}>{errorGuidance.note}</p>
+      )}
     </>
   );
   if (!probe && signsIn)
     return (
-      <form className="form-stack" onSubmit={submit}>
-        <label>
-          {t('provider')}
-          <select
-            aria-label={t('provider')}
-            value={providerId}
-            disabled={busy}
-            onChange={(event) => {
-              const next = providerPreset(event.target.value);
-              setProviderId(next.id);
-              setEndpoint(
-                next.baseUrl ||
-                  (next.id === 'custom' ? snapshot.settings.endpoint : ''),
-              );
-              setError('');
-            }}
-          >
-            {PROVIDER_PRESETS.map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.id === 'custom' ? t('custom endpoint') : item.name}
-              </option>
-            ))}
-          </select>
-        </label>
-        <p className="dialog-paragraph">
-          {t(
-            'Use your ChatGPT plan: complete eligible AI requests in Circle with usage included in your ChatGPT plan.',
-          )}
-        </p>
-        {signInUrl ? (
-          <>
-            <p className="pending-message" role="status">
-              <i />
-              {t(
-                'Sign in in your browser. If it did not open, open this address:',
-              )}
-            </p>
-            <code className="sign-in-address">{signInUrl}</code>
-            <label>
-              {t(
-                'If the browser cannot reach this machine, paste the address it ends on',
-              )}
-              <input
-                aria-label={t('address the browser ended on')}
-                value={pasted}
-                onChange={(event) => setPasted(event.target.value)}
-              />
-            </label>
-            {problem}
-            <div className="dialog-actions">
-              <Button type="button" onClick={cancelSignIn}>
-                {t('cancel')}
-              </Button>
-              <Button
-                type="button"
-                className="primary"
-                disabled={!pasted.trim()}
-                onClick={() => void paste()}
+      <form onSubmit={submit}>
+        <div className={`${DIALOG_PARTS.body} form-stack`}>
+          <label className={FIELD_PARTS.field}>
+            <span className={FIELD_PARTS.label}>{t('provider')}</span>
+            <select
+              className={CHOICE}
+              aria-label={t('provider')}
+              value={providerId}
+              disabled={busy}
+              onChange={(event) => {
+                const next = providerPreset(event.target.value);
+                setProviderId(next.id);
+                setEndpoint(
+                  next.baseUrl ||
+                    (next.id === 'custom' ? snapshot.settings.endpoint : ''),
+                );
+                setError('');
+              }}
+            >
+              {PROVIDER_PRESETS.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.id === 'custom' ? t('custom endpoint') : item.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <p>
+            {t(
+              'Use your ChatGPT plan: complete eligible AI requests in Circle with usage included in your ChatGPT plan.',
+            )}
+          </p>
+          {signInUrl ? (
+            <>
+              <p
+                className={`${waitClass()} pending-message`}
+                data-state="waiting-user"
+                role="status"
               >
-                {t('continue')}
-              </Button>
-            </div>
-          </>
+                <span className={WAIT_PARTS.mark}>
+                  <Clock size={14} className={BASE.icon} aria-hidden />
+                </span>
+                <span className={WAIT_PARTS.text}>
+                  {t(
+                    'Sign in in your browser. If it did not open, open this address:',
+                  )}
+                </span>
+              </p>
+              <code className="sign-in-address">{signInUrl}</code>
+              <label className={FIELD_PARTS.field}>
+                <span className={FIELD_PARTS.label}>
+                  {t(
+                    'If the browser cannot reach this machine, paste the address it ends on',
+                  )}
+                </span>
+                <input
+                  className={FIELD}
+                  aria-label={t('address the browser ended on')}
+                  value={pasted}
+                  onChange={(event) => setPasted(event.target.value)}
+                />
+              </label>
+              {problem}
+            </>
+          ) : (
+            problem
+          )}
+        </div>
+        {signInUrl ? (
+          <div className={DIALOG_PARTS.foot}>
+            <Button type="button" onClick={cancelSignIn}>
+              {t('cancel')}
+            </Button>
+            <Button
+              type="button"
+              className="primary"
+              disabled={!pasted.trim()}
+              onClick={() => void paste()}
+            >
+              {t('continue')}
+            </Button>
+          </div>
         ) : (
-          <>
-            {problem}
-            {actions(t('Continue with ChatGPT'))}
-          </>
+          actions(t('Continue with ChatGPT'))
         )}
       </form>
     );
   if (!probe)
     return (
-      <form className="form-stack" onSubmit={submit}>
-        <div className="connection-banner">
-          <Status
-            value={
-              snapshot.runtime?.configured ? 'configured' : 'not configured'
-            }
-          />
-          <span>{t('API URL, key and model')}</span>
-        </div>
-        {!snapshot.runtime?.configured && (
-          <p className="dialog-paragraph">
-            {t(
-              'Circle answers with your own model endpoint. Enter its API URL, key and model to start.',
-            )}
-          </p>
-        )}
-        <label>
-          {t('provider')}
-          <select
-            aria-label={t('provider')}
-            value={providerId}
-            disabled={busy}
-            onChange={(event) => {
-              const next = providerPreset(event.target.value);
-              setProviderId(next.id);
-              setEndpoint(
-                next.baseUrl ||
-                  (next.id === 'custom' ? snapshot.settings.endpoint : ''),
-              );
-              setSecret('');
-              setError('');
-            }}
-          >
-            {PROVIDER_PRESETS.map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.id === 'custom' ? t('custom endpoint') : item.name}
-              </option>
-            ))}
-          </select>
-        </label>
-        <p className="panel-note">
-          {provider.source === 'preset'
-            ? t(
-                'Choose from provider presets next, or type a model id. The key and model are not checked.',
-              )
-            : t(
-                'Next asks this endpoint for its online model list. You can also type a model id.',
+      <form onSubmit={submit}>
+        <div className={`${DIALOG_PARTS.body} form-stack`}>
+          <div className={`${BLOCK} connection-banner`}>
+            <Status
+              value={
+                snapshot.runtime?.configured ? 'configured' : 'not configured'
+              }
+            />
+            <span>{t('API URL, key and model')}</span>
+          </div>
+          {!snapshot.runtime?.configured && (
+            <p>
+              {t(
+                'Circle answers with your own model endpoint. Enter its API URL, key and model to start.',
               )}
-        </p>
-        {provider.id === 'bedrock-anthropic' && (
-          <p className="panel-note">
-            {t('Use a Bedrock API key and choose your region in the base URL.')}
+            </p>
+          )}
+          <label className={FIELD_PARTS.field}>
+            <span className={FIELD_PARTS.label}>{t('provider')}</span>
+            <select
+              className={CHOICE}
+              aria-label={t('provider')}
+              value={providerId}
+              disabled={busy}
+              onChange={(event) => {
+                const next = providerPreset(event.target.value);
+                setProviderId(next.id);
+                setEndpoint(
+                  next.baseUrl ||
+                    (next.id === 'custom' ? snapshot.settings.endpoint : ''),
+                );
+                setSecret('');
+                setError('');
+              }}
+            >
+              {PROVIDER_PRESETS.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.id === 'custom' ? t('custom endpoint') : item.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <p className={`${BASE.meta} panel-note`}>
+            {provider.source === 'preset'
+              ? t(
+                  'Choose from provider presets next, or type a model id. The key and model are not checked.',
+                )
+              : t(
+                  'Next asks this endpoint for its online model list. You can also type a model id.',
+                )}
           </p>
-        )}
-        {(provider.id === 'azure' || provider.id === 'foundry-anthropic') && (
-          <p className="panel-note">
+          {provider.id === 'bedrock-anthropic' && (
+            <p className={`${BASE.meta} panel-note`}>
+              {t(
+                'Use a Bedrock API key and choose your region in the base URL.',
+              )}
+            </p>
+          )}
+          {(provider.id === 'azure' || provider.id === 'foundry-anthropic') && (
+            <p className={`${BASE.meta} panel-note`}>
+              {t(
+                'Enter your resource base URL and deployment name. Public model names are not deployment names.',
+              )}
+            </p>
+          )}
+          <label className={FIELD_PARTS.field}>
+            <span className={FIELD_PARTS.label}>{t('base url')}</span>
+            <input
+              className={FIELD}
+              type="url"
+              required
+              autoFocus
+              placeholder="https://api.example.com/v1"
+              aria-label={t('base url')}
+              value={endpoint}
+              onChange={(event) => setEndpoint(event.target.value)}
+            />
+          </label>
+          <label className={FIELD_PARTS.field}>
+            <span className={FIELD_PARTS.label}>{t('api key')}</span>
+            <input
+              className={FIELD}
+              type="password"
+              autoComplete="off"
+              aria-label={t('api key')}
+              required={!keepsKey}
+              value={secret}
+              onChange={(event) => setSecret(event.target.value)}
+              placeholder={
+                keepsKey
+                  ? t('leave empty to keep the saved key')
+                  : t('required')
+              }
+            />
+          </label>
+          <p className={`${BASE.meta} panel-note`}>
             {t(
-              'Enter your resource base URL and deployment name. Public model names are not deployment names.',
+              'The key is saved privately by Circle. It is excluded from conversations and frontend storage.',
             )}
           </p>
-        )}
-        <label>
-          {t('base url')}
-          <input
-            type="url"
-            required
-            autoFocus
-            placeholder="https://api.example.com/v1"
-            aria-label={t('base url')}
-            value={endpoint}
-            onChange={(event) => setEndpoint(event.target.value)}
-          />
-        </label>
-        <label>
-          {t('api key')}
-          <input
-            type="password"
-            autoComplete="off"
-            aria-label={t('api key')}
-            required={!keepsKey}
-            value={secret}
-            onChange={(event) => setSecret(event.target.value)}
-            placeholder={
-              keepsKey ? t('leave empty to keep the saved key') : t('required')
-            }
-          />
-        </label>
-        <p className="panel-note">
-          {t(
-            'The key is saved privately by Circle. It is excluded from conversations and frontend storage.',
+          {busy && (
+            <p className={`${waitClass()} pending-message`} role="status">
+              <span className={WAIT_PARTS.mark}>
+                <span
+                  className={spinnerClass({ size: 'sm' })}
+                  aria-hidden="true"
+                />
+              </span>
+              <span className={WAIT_PARTS.text}>
+                {t('looking for models…')}
+              </span>
+            </p>
           )}
-        </p>
-        {busy && (
-          <p className="pending-message" role="status">
-            <i />
-            {t('looking for models…')}
-          </p>
-        )}
-        {problem}
+          {problem}
+        </div>
         {actions(t('next'))}
       </form>
     );
@@ -570,165 +656,174 @@ function ConnectionWizard({ onClose }: { onClose: () => void }) {
       setFocus((chosenIndex + delta + choices.length) % choices.length);
   };
   return (
-    <form className="form-stack" onSubmit={submit}>
-      <div className="connection-banner">
-        <span>
-          <i />
-          {probe.status === 'preset'
-            ? provider.catalogId
-              ? t('provider models · access unverified')
-              : t('provider presets ({date}); unverified', {
-                  date: PROVIDER_PRESET_DATE,
-                })
-            : manual
-              ? probe.detail
-                ? t('model discovery failed ({detail})', {
-                    detail: probe.detail,
-                  })
-                : t('model discovery failed')
-              : probe.models.length
-                ? tn(
-                    probe.models.length,
-                    'discovered {n} model ({protocol})',
-                    'discovered {n} models ({protocol})',
-                    { protocol: probe.protocol },
-                  )
-                : t('the endpoint listed no models')}
-        </span>
-        <code>{manual ? endpoint.trim() : probe.baseUrl}</code>
-      </div>
-      {manual &&
-        probe.detail &&
-        (() => {
-          const probeGuidance = describeModelConnectionFailure(probe.detail);
-          return probeGuidance ? (
-            <p className="panel-note">
-              {probeGuidance.headline} — {probeGuidance.note}
-            </p>
-          ) : null;
-        })()}
-      {probe.status === 'preset' && (
-        <p className="panel-note">
-          {t(
-            'These ids ship with Circle. Availability depends on your provider and account; you can enter another id.',
-          )}
-        </p>
-      )}
-      {listed ? (
-        <>
-          <SearchInput
-            value={query}
-            onChange={(value) => {
-              setQuery(value);
-              setFocus(0);
-            }}
-            label={t('search models')}
-            inputProps={{
-              autoFocus: true,
-              role: 'combobox',
-              'aria-expanded': true,
-              'aria-controls': 'connection-model-choices',
-              'aria-activedescendant': chosen
-                ? `connection-choice-${chosenIndex}`
-                : undefined,
-              onKeyDown: (event) => {
-                if (event.nativeEvent.isComposing) return;
-                if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-                  event.preventDefault();
-                  move(event.key === 'ArrowDown' ? 1 : -1);
-                }
-              },
-            }}
-          />
-          <div
-            className="model-choices"
-            role="listbox"
-            id="connection-model-choices"
-            aria-label={t('models')}
-            ref={list}
-          >
-            {choices.map((choice, index) => (
-              <button
-                type="button"
-                role="option"
-                id={`connection-choice-${index}`}
-                tabIndex={-1}
-                key={(choice.listed ? 'model:' : 'use:') + choice.id}
-                aria-selected={index === chosenIndex}
-                className={index === chosenIndex ? 'selected' : ''}
-                onClick={() => setFocus(index)}
-              >
-                <span>
-                  {choice.listed
-                    ? choice.id
-                    : t('use “{model}”', { model: choice.id })}
-                </span>
-                {choice.listed && probe.status === 'preset' && (
-                  <small>{t('preset')}</small>
-                )}
-                {choice.listed && choice.id === current.model && (
-                  <small>{t('current')}</small>
-                )}
-                {!choice.listed && <small>{t('not listed')}</small>}
-              </button>
-            ))}
-            {!choices.length && (
-              <p className="model-choices-empty">
-                {t('no model has that name')}
-              </p>
-            )}
-          </div>
-        </>
-      ) : (
-        <>
-          {manual && !provider.protocol && (
-            <div className="field-label">
-              {t('kind of API')}
-              <div
-                className="segmented"
-                role="radiogroup"
-                aria-label={t('kind of API')}
-              >
-                {PROTOCOLS.map((kind) => (
-                  <button
-                    type="button"
-                    role="radio"
-                    key={kind}
-                    aria-checked={protocol === kind}
-                    className={protocol === kind ? 'active' : ''}
-                    onClick={() => setProtocol(kind)}
-                  >
-                    {kind === 'openai'
-                      ? t('openai-style')
-                      : kind === 'anthropic'
-                        ? t('anthropic-style')
-                        : t('responses api')}
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-          <label>
-            {t('model')}
-            <input
-              required
-              autoFocus
-              aria-label={t('connection model')}
-              placeholder={t('the model id your endpoint uses')}
-              value={typedModel}
-              onChange={(event) => setTypedModel(event.target.value)}
-            />
-          </label>
-          <p className="panel-note">
+    <form onSubmit={submit}>
+      <div className={`${DIALOG_PARTS.body} form-stack`}>
+        <div className={`${BLOCK} connection-banner`}>
+          <span>
+            <span className={dotClass()} aria-hidden="true" />
             {probe.status === 'preset'
-              ? t('Enter the deployment name from your provider console.')
-              : t(
-                  'The endpoint did not list its models, so the id is not checked: type the one your provider documents.',
-                )}
+              ? provider.catalogId
+                ? t('provider models · access unverified')
+                : t('provider presets ({date}); unverified', {
+                    date: PROVIDER_PRESET_DATE,
+                  })
+              : manual
+                ? probe.detail
+                  ? t('model discovery failed ({detail})', {
+                      detail: probe.detail,
+                    })
+                  : t('model discovery failed')
+                : probe.models.length
+                  ? tn(
+                      probe.models.length,
+                      'discovered {n} model ({protocol})',
+                      'discovered {n} models ({protocol})',
+                      { protocol: probe.protocol },
+                    )
+                  : t('the endpoint listed no models')}
+          </span>
+          <code className={BASE.meta}>
+            {manual ? endpoint.trim() : probe.baseUrl}
+          </code>
+        </div>
+        {manual &&
+          probe.detail &&
+          (() => {
+            const probeGuidance = describeModelConnectionFailure(probe.detail);
+            return probeGuidance ? (
+              <p className={`${BASE.meta} panel-note`}>
+                {probeGuidance.headline} — {probeGuidance.note}
+              </p>
+            ) : null;
+          })()}
+        {probe.status === 'preset' && (
+          <p className={`${BASE.meta} panel-note`}>
+            {t(
+              'These ids ship with Circle. Availability depends on your provider and account; you can enter another id.',
+            )}
           </p>
-        </>
-      )}
-      {problem}
+        )}
+        {listed ? (
+          <>
+            <SearchInput
+              value={query}
+              onChange={(value) => {
+                setQuery(value);
+                setFocus(0);
+              }}
+              label={t('search models')}
+              inputProps={{
+                autoFocus: true,
+                role: 'combobox',
+                'aria-expanded': true,
+                'aria-controls': 'connection-model-choices',
+                'aria-activedescendant': chosen
+                  ? `connection-choice-${chosenIndex}`
+                  : undefined,
+                onKeyDown: (event) => {
+                  if (event.nativeEvent.isComposing) return;
+                  if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+                    event.preventDefault();
+                    move(event.key === 'ArrowDown' ? 1 : -1);
+                  }
+                },
+              }}
+            />
+            <div
+              className={`${listClass({ dense: true })} model-choices`}
+              role="listbox"
+              id="connection-model-choices"
+              aria-label={t('models')}
+              ref={list}
+            >
+              {choices.map((choice, index) => (
+                <button
+                  type="button"
+                  role="option"
+                  id={`connection-choice-${index}`}
+                  tabIndex={-1}
+                  key={(choice.listed ? 'model:' : 'use:') + choice.id}
+                  aria-selected={index === chosenIndex}
+                  className={rowClass({ selected: index === chosenIndex })}
+                  onClick={() => setFocus(index)}
+                >
+                  <span className={ROW_PARTS.body}>
+                    <span className={ROW_PARTS.title}>
+                      {choice.listed
+                        ? choice.id
+                        : t('use “{model}”', { model: choice.id })}
+                    </span>
+                    <span className={ROW_PARTS.meta}>
+                      {choice.listed && probe.status === 'preset' && (
+                        <span>{t('preset')}</span>
+                      )}
+                      {choice.listed && choice.id === current.model && (
+                        <span>{t('current')}</span>
+                      )}
+                      {!choice.listed && <span>{t('not listed')}</span>}
+                    </span>
+                  </span>
+                </button>
+              ))}
+              {!choices.length && (
+                <p className="model-choices-empty">
+                  {t('no model has that name')}
+                </p>
+              )}
+            </div>
+          </>
+        ) : (
+          <>
+            {manual && !provider.protocol && (
+              <div className={FIELD_PARTS.field}>
+                <span className={FIELD_PARTS.label}>{t('kind of API')}</span>
+                <div
+                  className={`${segClass()} segmented`}
+                  role="radiogroup"
+                  aria-label={t('kind of API')}
+                >
+                  {PROTOCOLS.map((kind) => (
+                    <button
+                      type="button"
+                      role="radio"
+                      key={kind}
+                      aria-checked={protocol === kind}
+                      className={protocol === kind ? 'active' : ''}
+                      onClick={() => setProtocol(kind)}
+                    >
+                      {kind === 'openai'
+                        ? t('openai-style')
+                        : kind === 'anthropic'
+                          ? t('anthropic-style')
+                          : t('responses api')}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+            <label className={FIELD_PARTS.field}>
+              <span className={FIELD_PARTS.label}>{t('model')}</span>
+              <input
+                className={FIELD}
+                required
+                autoFocus
+                aria-label={t('connection model')}
+                placeholder={t('the model id your endpoint uses')}
+                value={typedModel}
+                onChange={(event) => setTypedModel(event.target.value)}
+              />
+            </label>
+            <p className={`${BASE.meta} panel-note`}>
+              {probe.status === 'preset'
+                ? t('Enter the deployment name from your provider console.')
+                : t(
+                    'The endpoint did not list its models, so the id is not checked: type the one your provider documents.',
+                  )}
+            </p>
+          </>
+        )}
+        {problem}
+      </div>
       {actions(t('connect'))}
     </form>
   );
@@ -834,11 +929,16 @@ export function DialogHost({
       wide={['tree', 'fork', 'editor', 'hotkeys', 'session', 'export'].includes(
         dialog ?? '',
       )}
+      confirm={dialog ? CONFIRMS[dialog] : undefined}
+      parts
     >
-      {dialog === 'external-files' && <ExternalFileAccessPanel />}
+      {dialog === 'external-files' && (
+        <div className={DIALOG_PARTS.body}>
+          <ExternalFileAccessPanel />
+        </div>
+      )}
       {dialog === 'rename' && (
         <form
-          className="form-stack"
           onSubmit={(event) => {
             event.preventDefault();
             perform(() => {
@@ -851,16 +951,19 @@ export function DialogHost({
             });
           }}
         >
-          <label>
-            {t('session name')}
-            <input
-              autoFocus
-              aria-label={t('session name')}
-              value={title}
-              onChange={(event) => setTitle(event.target.value)}
-            />
-          </label>
-          <div className="dialog-actions">
+          <div className={`${DIALOG_PARTS.body} form-stack`}>
+            <label className={FIELD_PARTS.field}>
+              <span className={FIELD_PARTS.label}>{t('session name')}</span>
+              <input
+                className={FIELD}
+                autoFocus
+                aria-label={t('session name')}
+                value={title}
+                onChange={(event) => setTitle(event.target.value)}
+              />
+            </label>
+          </div>
+          <div className={DIALOG_PARTS.foot}>
             <Button onClick={onClose} type="button">
               {t('cancel')}
             </Button>
@@ -872,22 +975,24 @@ export function DialogHost({
       )}
       {dialog === 'delete-session' && (
         <>
-          <p className="dialog-paragraph">
-            {runtime.mode === 'live'
-              ? !canArchiveSession(snapshot, target) ||
-                archiveStopsWork([target])
-                ? t(
-                    'Stop all work in “{title}”, then delete its saved conversation?',
-                    {
+          <ConfirmMain icon={<Trash2 size={18} />}>
+            <p>
+              {runtime.mode === 'live'
+                ? !canArchiveSession(snapshot, target) ||
+                  archiveStopsWork([target])
+                  ? t(
+                      'Stop all work in “{title}”, then delete its saved conversation?',
+                      {
+                        title: target.title,
+                      },
+                    )
+                  : t('Delete “{title}” and its saved conversation?', {
                       title: target.title,
-                    },
-                  )
-                : t('Delete “{title}” and its saved conversation?', {
-                    title: target.title,
-                  })
-              : `Delete “${target.title}” from this browser preview?`}
-          </p>
-          <div className="dialog-actions">
+                    })
+                : `Delete “${target.title}” from this browser preview?`}
+            </p>
+          </ConfirmMain>
+          <div className={DIALOG_PARTS.foot}>
             <Button onClick={onClose}>{t('keep session')}</Button>
             <Button
               className="danger"
@@ -939,13 +1044,15 @@ export function DialogHost({
       )}
       {dialog === 'archive-session' && (
         <>
-          <p className="dialog-paragraph">
-            {t(
-              'Close the terminal tabs and stop the tasks of “{title}”, then archive it?',
-              { title: target.title },
-            )}
-          </p>
-          <div className="dialog-actions">
+          <ConfirmMain icon={<Archive size={18} />}>
+            <p>
+              {t(
+                'Close the terminal tabs and stop the tasks of “{title}”, then archive it?',
+                { title: target.title },
+              )}
+            </p>
+          </ConfirmMain>
+          <div className={DIALOG_PARTS.foot}>
             <Button onClick={onClose}>{t('keep session')}</Button>
             <Button
               className="danger"
@@ -967,13 +1074,15 @@ export function DialogHost({
       )}
       {dialog === 'archive-workspace' && workspace && (
         <>
-          <p className="dialog-paragraph">
-            {t(
-              'Close the terminal tabs and stop the tasks in “{name}”, then archive all its sessions?',
-              { name: workspaceLabel(workspace) },
-            )}
-          </p>
-          <div className="dialog-actions">
+          <ConfirmMain icon={<Archive size={18} />}>
+            <p>
+              {t(
+                'Close the terminal tabs and stop the tasks in “{name}”, then archive all its sessions?',
+                { name: workspaceLabel(workspace) },
+              )}
+            </p>
+          </ConfirmMain>
+          <div className={DIALOG_PARTS.foot}>
             <Button onClick={onClose}>{t('cancel')}</Button>
             <Button
               className="danger"
@@ -993,28 +1102,31 @@ export function DialogHost({
         </>
       )}
       {(dialog === 'tree' || dialog === 'fork') && (
-        <>
-          <div className="list-toolbar">
-            <SearchInput
-              value={query}
-              onChange={setQuery}
-              label={t('search session tree')}
-            />
-            {dialog === 'tree' && (
-              <Switch
-                label={t('user messages only')}
-                checked={userOnly}
-                onChange={setUserOnly}
+        <div className={DIALOG_PARTS.body}>
+          <div className={`${toolbarClass()} list-toolbar`}>
+            <div className={TOOLBAR_PARTS.row}>
+              <SearchInput
+                className={TOOLBAR_PARTS.grow}
+                value={query}
+                onChange={setQuery}
+                label={t('search session tree')}
               />
-            )}
+              {dialog === 'tree' && (
+                <Switch
+                  label={t('user messages only')}
+                  checked={userOnly}
+                  onChange={setUserOnly}
+                />
+              )}
+            </div>
           </div>
-          <p className="panel-note">
+          <p className={`${BASE.meta} panel-note`}>
             {dialog === 'fork'
               ? t('Create a new session from before a user message.')
               : t('Choose what the next message continues from.')}{' '}
             {t('File changes are not reverted.')}
           </p>
-          <div className="session-tree">
+          <div className={`${listClass({ lined: true })} session-tree`}>
             {nodes.map((message) => {
               const depth = branchMessages({
                 ...current,
@@ -1022,36 +1134,45 @@ export function DialogHost({
               }).length;
               return (
                 <button
+                  type="button"
                   key={message.id}
-                  className={
-                    selectedNode === message.id
-                      ? 'tree-node selected'
-                      : 'tree-node'
-                  }
-                  style={{ paddingLeft: Math.min(depth, 6) * 12 + 10 }}
+                  className={`${rowClass({ selected: selectedNode === message.id })} tree-node`}
+                  // Each message sits under the one it follows, a step in for each turn.
+                  style={{ paddingLeft: Math.min(depth, 6) * 12 + 12 }}
                   onClick={() => {
                     setSelectedNode(message.id);
                     setLabel(message.label ?? '');
                   }}
                 >
-                  <GitBranch size={13} />
-                  <span>
-                    <strong>
-                      {ROLE_TEXT[message.role]?.() ?? message.role}
-                      {message.label ? ' · ' + message.label : ''}
-                    </strong>
-                    <p>{message.text || message.tool?.name}</p>
+                  <span className={ROW_PARTS.lead}>
+                    <GitBranch size={13} />
                   </span>
-                  {current.leafId === message.id && <Status value="active" />}
+                  <span className={ROW_PARTS.body}>
+                    <span className={ROW_PARTS.title}>
+                      {message.text || message.tool?.name}
+                    </span>
+                    <span className={ROW_PARTS.meta}>
+                      <span>
+                        {ROLE_TEXT[message.role]?.() ?? message.role}
+                        {message.label ? ' · ' + message.label : ''}
+                      </span>
+                    </span>
+                  </span>
+                  {current.leafId === message.id && (
+                    <span className={ROW_PARTS.side}>
+                      <Status value="active" />
+                    </span>
+                  )}
                 </button>
               );
             })}
           </div>
           {selectedMessage && (
             <div className="tree-selection">
-              <label>
-                {t('label')}
+              <label className={FIELD_PARTS.field}>
+                <span className={FIELD_PARTS.label}>{t('label')}</span>
                 <input
+                  className={FIELD}
                   aria-label={t('node label')}
                   value={label}
                   onChange={(event) => setLabel(event.target.value)}
@@ -1093,10 +1214,10 @@ export function DialogHost({
               </Button>
             </div>
           )}
-        </>
+        </div>
       )}
       {dialog === 'session' && (
-        <>
+        <div className={DIALOG_PARTS.body}>
           <Facts
             values={{
               [t('session')]: current.id,
@@ -1122,22 +1243,26 @@ export function DialogHost({
                   : 'not connected',
             }}
           />
-          <details className="raw-session">
-            <summary>{t('raw session and pending input')}</summary>
+          <TechDetails
+            className="raw-session"
+            summary={t('raw session and pending input')}
+          >
             <DataBlock title={t('session snapshot')} value={current} />
-          </details>
-        </>
+          </TechDetails>
+        </div>
       )}
       {dialog === 'editor' && (
         <>
-          <textarea
-            autoFocus
-            className="code-editor editor-draft"
-            aria-label={t('expanded message draft')}
-            value={editor}
-            onChange={(event) => setEditor(event.target.value)}
-          />
-          <div className="dialog-actions">
+          <div className={DIALOG_PARTS.body}>
+            <textarea
+              autoFocus
+              className={`${CODE_EDITOR} code-editor editor-draft`}
+              aria-label={t('expanded message draft')}
+              value={editor}
+              onChange={(event) => setEditor(event.target.value)}
+            />
+          </div>
+          <div className={DIALOG_PARTS.foot}>
             {runtime.mode === 'preview' && (
               <Button
                 onClick={() => {
@@ -1165,8 +1290,8 @@ export function DialogHost({
         </>
       )}
       {dialog === 'export' && runtime.mode === 'live' && (
-        <div className="form-stack">
-          <p className="dialog-paragraph">
+        <div className={`${DIALOG_PARTS.body} form-stack`}>
+          <p>
             {t(
               'Export the saved Circle conversation. JSONL includes its native checkpoint graph and receipts.',
             )}
@@ -1190,61 +1315,66 @@ export function DialogHost({
       )}
       {dialog === 'export' && runtime.mode === 'preview' && (
         <>
-          <div className="list-toolbar">
-            <label>
-              format
-              <select
-                aria-label="export format"
-                value={format}
-                onChange={(event) => setFormat(event.target.value)}
-              >
-                <option value="markdown">markdown</option>
-                <option value="html">html</option>
-                <option value="json">preview bundle</option>
-              </select>
-            </label>
-            <Button
-              onClick={async () => {
-                const plain = sessionText(current);
-                const escaped = plain
-                  .replaceAll('&', '&amp;')
-                  .replaceAll('<', '&lt;')
-                  .replaceAll('>', '&gt;');
-                const content =
-                  format === 'json'
-                    ? JSON.stringify(
-                        {
-                          schema: 'circle-workbench-preview/v1',
-                          session: current,
-                        },
-                        null,
-                        2,
-                      )
-                    : format === 'html'
-                      ? `<!doctype html><meta charset="utf-8"><title>Circle preview</title><pre>${escaped}</pre>`
-                      : plain;
-                const saved = await downloadFile(
-                  'circle-preview.' +
-                    (format === 'json'
-                      ? 'json'
-                      : format === 'html'
-                        ? 'html'
-                        : 'md'),
-                  content,
-                );
-                notify(saved ? 'preview exported' : 'export cancelled');
-              }}
-            >
-              <Download size={14} />
-              download preview
-            </Button>
+          <div className={DIALOG_PARTS.body}>
+            <div className={`${toolbarClass()} list-toolbar`}>
+              <div className={TOOLBAR_PARTS.row}>
+                <label className={FIELD_PARTS.field}>
+                  <span className={FIELD_PARTS.label}>format</span>
+                  <select
+                    className={CHOICE}
+                    aria-label="export format"
+                    value={format}
+                    onChange={(event) => setFormat(event.target.value)}
+                  >
+                    <option value="markdown">markdown</option>
+                    <option value="html">html</option>
+                    <option value="json">preview bundle</option>
+                  </select>
+                </label>
+                <Button
+                  onClick={async () => {
+                    const plain = sessionText(current);
+                    const escaped = plain
+                      .replaceAll('&', '&amp;')
+                      .replaceAll('<', '&lt;')
+                      .replaceAll('>', '&gt;');
+                    const content =
+                      format === 'json'
+                        ? JSON.stringify(
+                            {
+                              schema: 'circle-workbench-preview/v1',
+                              session: current,
+                            },
+                            null,
+                            2,
+                          )
+                        : format === 'html'
+                          ? `<!doctype html><meta charset="utf-8"><title>Circle preview</title><pre>${escaped}</pre>`
+                          : plain;
+                    const saved = await downloadFile(
+                      'circle-preview.' +
+                        (format === 'json'
+                          ? 'json'
+                          : format === 'html'
+                            ? 'html'
+                            : 'md'),
+                      content,
+                    );
+                    notify(saved ? 'preview exported' : 'export cancelled');
+                  }}
+                >
+                  <Download size={14} />
+                  download preview
+                </Button>
+              </div>
+            </div>
+            <DataBlock title="preview content" value={sessionText(current)} />
+            <p className={`${BASE.meta} panel-note`}>
+              Native Circle JSONL export and checksums need the connected
+              runtime. A preview bundle is only for this frontend.
+            </p>
           </div>
-          <DataBlock title="preview content" value={sessionText(current)} />
-          <p className="panel-note">
-            Native Circle JSONL export and checksums need the connected runtime.
-            A preview bundle is only for this frontend.
-          </p>
-          <div className="dialog-actions">
+          <div className={DIALOG_PARTS.foot}>
             <Button
               onClick={() => {
                 runtime.request('export-session', {
@@ -1285,7 +1415,6 @@ export function DialogHost({
         ))}
       {dialog === 'connect' && runtime.mode !== 'live' && (
         <form
-          className="form-stack"
           onSubmit={(event) => {
             event.preventDefault();
             perform(async () => {
@@ -1320,69 +1449,75 @@ export function DialogHost({
             });
           }}
         >
-          <div className="connection-banner">
-            <Status value="not configured" />
-            <span>{t('API URL, key and model')}</span>
+          <div className={`${DIALOG_PARTS.body} form-stack`}>
+            <div className={`${BLOCK} connection-banner`}>
+              <Status value="not configured" />
+              <span>{t('API URL, key and model')}</span>
+            </div>
+            <label className={FIELD_PARTS.field}>
+              <span className={FIELD_PARTS.label}>{t('base url')}</span>
+              <input
+                className={FIELD}
+                type="url"
+                required
+                autoFocus
+                placeholder="https://api.example.com/v1"
+                aria-label={t('base url')}
+                value={endpoint}
+                onChange={(event) => setEndpoint(event.target.value)}
+              />
+            </label>
+            <label className={FIELD_PARTS.field}>
+              <span className={FIELD_PARTS.label}>{t('protocol')}</span>
+              <select
+                className={CHOICE}
+                value={protocol}
+                onChange={(event) =>
+                  setProtocol(event.target.value as typeof protocol)
+                }
+              >
+                <option value="openai">openai</option>
+                <option value="anthropic">anthropic</option>
+                <option value="responses">responses</option>
+              </select>
+            </label>
+            <label className={FIELD_PARTS.field}>
+              <span className={FIELD_PARTS.label}>{t('api key')}</span>
+              <input
+                className={FIELD}
+                type="password"
+                autoComplete="off"
+                aria-label={t('api key')}
+                value={secret}
+                onChange={(event) => setSecret(event.target.value)}
+                placeholder="not saved or sent by this preview"
+              />
+            </label>
+            <label className={FIELD_PARTS.field}>
+              <span className={FIELD_PARTS.label}>{t('model')}</span>
+              <input
+                className={FIELD}
+                required
+                aria-label={t('connection model')}
+                placeholder={t('the model id your endpoint uses')}
+                list="connection-models"
+                value={model}
+                onChange={(event) => setModel(event.target.value)}
+              />
+              <datalist id="connection-models">
+                {snapshot.models
+                  .filter((item) => item.id !== 'not connected')
+                  .map((item) => (
+                    <option key={item.id}>{item.id}</option>
+                  ))}
+              </datalist>
+            </label>
+            <p className={`${BASE.meta} panel-note`}>
+              Credentials stay in this form and are discarded when it closes.
+              The desktop host will own the actual connection.
+            </p>
           </div>
-          <label>
-            {t('base url')}
-            <input
-              type="url"
-              required
-              autoFocus
-              placeholder="https://api.example.com/v1"
-              aria-label={t('base url')}
-              value={endpoint}
-              onChange={(event) => setEndpoint(event.target.value)}
-            />
-          </label>
-          <label>
-            {t('protocol')}
-            <select
-              value={protocol}
-              onChange={(event) =>
-                setProtocol(event.target.value as typeof protocol)
-              }
-            >
-              <option value="openai">openai</option>
-              <option value="anthropic">anthropic</option>
-              <option value="responses">responses</option>
-            </select>
-          </label>
-          <label>
-            {t('api key')}
-            <input
-              type="password"
-              autoComplete="off"
-              aria-label={t('api key')}
-              value={secret}
-              onChange={(event) => setSecret(event.target.value)}
-              placeholder="not saved or sent by this preview"
-            />
-          </label>
-          <label>
-            {t('model')}
-            <input
-              required
-              aria-label={t('connection model')}
-              placeholder={t('the model id your endpoint uses')}
-              list="connection-models"
-              value={model}
-              onChange={(event) => setModel(event.target.value)}
-            />
-            <datalist id="connection-models">
-              {snapshot.models
-                .filter((item) => item.id !== 'not connected')
-                .map((item) => (
-                  <option key={item.id}>{item.id}</option>
-                ))}
-            </datalist>
-          </label>
-          <p className="panel-note">
-            Credentials stay in this form and are discarded when it closes. The
-            desktop host will own the actual connection.
-          </p>
-          <div className="dialog-actions">
+          <div className={DIALOG_PARTS.foot}>
             <Button
               type="button"
               onClick={() => {
@@ -1400,26 +1535,31 @@ export function DialogHost({
       )}
       {dialog === 'trust' && (
         <>
-          <p className="dialog-paragraph">{workspace.path}</p>
-          <p className="dialog-paragraph">
-            {t(
-              "Circle can load this workspace's instructions, skills, commands, settings, extensions and hooks after you trust it. Extensions and hooks run code.",
-            )}
-          </p>
-          {workspace.instructions.map((item) => (
-            <details className="context-source" key={item.name}>
-              <summary>{item.name}</summary>
-              <pre>{item.content}</pre>
-            </details>
-          ))}
-          <p className="panel-note">
-            {workspace.origin === 'native'
-              ? t(
-                  'This choice is kept locally. The connected Circle runtime must enforce workspace trust before loading project code.',
-                )
-              : 'This choice applies only to the sample workspace. No folder is opened or loaded.'}
-          </p>
-          <div className="dialog-actions">
+          <div className={DIALOG_PARTS.body}>
+            <p>{workspace.path}</p>
+            <p>
+              {t(
+                "Circle can load this workspace's instructions, skills, commands, settings, extensions and hooks after you trust it. Extensions and hooks run code.",
+              )}
+            </p>
+            {workspace.instructions.map((item) => (
+              <TechDetails
+                key={item.name}
+                className="context-source"
+                summary={item.name}
+              >
+                <pre className={TECH_PRE}>{item.content}</pre>
+              </TechDetails>
+            ))}
+            <p className={`${BASE.meta} panel-note`}>
+              {workspace.origin === 'native'
+                ? t(
+                    'This choice is kept locally. The connected Circle runtime must enforce workspace trust before loading project code.',
+                  )
+                : 'This choice applies only to the sample workspace. No folder is opened or loaded.'}
+            </p>
+          </div>
+          <div className={DIALOG_PARTS.foot}>
             <Button onClick={onClose}>{t('cancel')}</Button>
             <Button
               className="primary"
@@ -1453,27 +1593,35 @@ export function DialogHost({
         </>
       )}
       {dialog === 'hotkeys' && (
-        <table className="shortcut-table">
-          <tbody>
-            {desktopShortcuts().map(([keys, what]) => (
-              <tr key={keys}>
-                <td>
-                  <kbd>{keys}</kbd>
-                </td>
-                <td>{what}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <div className={DIALOG_PARTS.body}>
+          <div className={`${tableWrapClass()} shortcut-table`}>
+            <div className={TABLE_PARTS.scroll}>
+              <table className={tableClass()}>
+                <tbody>
+                  {desktopShortcuts().map(([keys, what]) => (
+                    <tr key={keys}>
+                      <td>
+                        <kbd className={kbdClass()}>{keys}</kbd>
+                      </td>
+                      <td>{what}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
       )}
       {dialog === 'exit' && (
         <>
-          <p className="dialog-paragraph">
-            {desktopHost()
-              ? t('Quitting stops Circle and the background jobs it started.')
-              : 'Closing a real Circle process stops its owned background jobs. This preview can only record the request.'}
-          </p>
-          <div className="dialog-actions">
+          <ConfirmMain icon={<Power size={18} />}>
+            <p>
+              {desktopHost()
+                ? t('Quitting stops Circle and the background jobs it started.')
+                : 'Closing a real Circle process stops its owned background jobs. This preview can only record the request.'}
+            </p>
+          </ConfirmMain>
+          <div className={DIALOG_PARTS.foot}>
             <Button onClick={onClose}>{t('keep working')}</Button>
             <Button
               onClick={() => {
@@ -1490,15 +1638,19 @@ export function DialogHost({
       )}
       {dialog === 'job-stop' && selectedJob && (
         <>
-          <h3>
-            {selectedJob.id} · {selectedJob.title}
-          </h3>
-          <p className="dialog-paragraph">
-            {t(
-              'The runtime must confirm that the process and its children stopped. A request alone does not establish that.',
-            )}
-          </p>
-          <div className="dialog-actions">
+          <ConfirmMain icon={<CircleStop size={18} />}>
+            <p>
+              <strong>
+                {selectedJob.id} · {selectedJob.title}
+              </strong>
+            </p>
+            <p>
+              {t(
+                'The runtime must confirm that the process and its children stopped. A request alone does not establish that.',
+              )}
+            </p>
+          </ConfirmMain>
+          <div className={DIALOG_PARTS.foot}>
             <Button onClick={onClose}>{t('keep running')}</Button>
             <Button
               onClick={() => {
@@ -1514,7 +1666,6 @@ export function DialogHost({
       )}
       {dialog === 'secret' && (
         <form
-          className="form-stack"
           onSubmit={(event) => {
             event.preventDefault();
             if (!secret.trim()) {
@@ -1538,32 +1689,35 @@ export function DialogHost({
               });
           }}
         >
-          <Facts
-            values={{
-              [t('request')]: selectedSecret?.title ?? t('no pending secret'),
-              [t('destination')]: selectedSecret?.target ?? t('none'),
-            }}
-          />
-          <label>
-            {t('secret')}
-            <input
-              autoFocus
-              type="password"
-              autoComplete="off"
-              maxLength={512}
-              aria-label={t('secret value')}
-              value={secret}
-              onChange={(event) => setSecret(event.target.value)}
+          <div className={`${DIALOG_PARTS.body} form-stack`}>
+            <Facts
+              values={{
+                [t('request')]: selectedSecret?.title ?? t('no pending secret'),
+                [t('destination')]: selectedSecret?.target ?? t('none'),
+              }}
             />
-          </label>
-          <p className="panel-note">
-            {runtime.mode === 'live'
-              ? t(
-                  'The value goes directly to the pending secret request. It is excluded from the conversation.',
-                )
-              : 'This preview does not retain or transmit the value.'}
-          </p>
-          <div className="dialog-actions">
+            <label className={FIELD_PARTS.field}>
+              <span className={FIELD_PARTS.label}>{t('secret')}</span>
+              <input
+                className={FIELD}
+                autoFocus
+                type="password"
+                autoComplete="off"
+                maxLength={512}
+                aria-label={t('secret value')}
+                value={secret}
+                onChange={(event) => setSecret(event.target.value)}
+              />
+            </label>
+            <p className={`${BASE.meta} panel-note`}>
+              {runtime.mode === 'live'
+                ? t(
+                    'The value goes directly to the pending secret request. It is excluded from the conversation.',
+                  )
+                : 'This preview does not retain or transmit the value.'}
+            </p>
+          </div>
+          <div className={DIALOG_PARTS.foot}>
             <Button type="button" onClick={cancelSecret}>
               {t('cancel')}
             </Button>
@@ -1577,44 +1731,48 @@ export function DialogHost({
       )}
       {dialog === 'preview' && (
         <>
-          <Facts
-            values={{
-              version: VERSION,
-              scope: 'frontend only',
-              data: 'synthetic records and your local input',
-              runtime: 'not connected',
-              models: 'not contacted',
-              workspace: desktopHost()
-                ? 'user-selected files through granted handles'
-                : 'no real files accessed',
-            }}
-          />
-          <p className="dialog-paragraph">
-            Use the interface to review sessions, tools, branches, approvals,
-            jobs and settings. Requests remain local. Your real Circle settings
-            and sessions are not read.
-          </p>
-          {resetConfirm ? (
-            <div className="dialog-actions">
-              <Button onClick={() => setResetConfirm(false)}>
-                keep local data
+          <div className={DIALOG_PARTS.body}>
+            <Facts
+              values={{
+                version: VERSION,
+                scope: 'frontend only',
+                data: 'synthetic records and your local input',
+                runtime: 'not connected',
+                models: 'not contacted',
+                workspace: desktopHost()
+                  ? 'user-selected files through granted handles'
+                  : 'no real files accessed',
+              }}
+            />
+            <p>
+              Use the interface to review sessions, tools, branches, approvals,
+              jobs and settings. Requests remain local. Your real Circle
+              settings and sessions are not read.
+            </p>
+          </div>
+          <div className={DIALOG_PARTS.foot}>
+            {resetConfirm ? (
+              <>
+                <Button onClick={() => setResetConfirm(false)}>
+                  keep local data
+                </Button>
+                <Button
+                  className="danger"
+                  onClick={() => {
+                    runtime.reset();
+                    onClose();
+                    onSession();
+                  }}
+                >
+                  confirm reset
+                </Button>
+              </>
+            ) : (
+              <Button onClick={() => setResetConfirm(true)}>
+                reset sample data
               </Button>
-              <Button
-                className="danger"
-                onClick={() => {
-                  runtime.reset();
-                  onClose();
-                  onSession();
-                }}
-              >
-                confirm reset
-              </Button>
-            </div>
-          ) : (
-            <Button onClick={() => setResetConfirm(true)}>
-              reset sample data
-            </Button>
-          )}
+            )}
+          </div>
         </>
       )}
     </Modal>
@@ -1679,62 +1837,73 @@ export function InteractionDialog({
             : (item?.title ?? t('request'))
       }
       wide={!!item?.before || !!item?.diff}
+      parts
     >
       {item && (
         <>
-          <div className="interaction-meta">
-            <Status
-              value={item.status === 'pending' ? 'waiting' : 'recorded'}
-            />
-            {runtime.mode !== 'live' && (
-              <code>
-                {item.id} · revision {item.revision}
-              </code>
-            )}
-            <span>
-              {runtime.mode === 'live'
-                ? (item.origin?.name ?? t('Circle request'))
-                : 'sample request'}
-            </span>
-          </div>
-          {item.hookReason && (
-            <p className="panel-note">
-              {t('hook')} · {item.hookReason}
-            </p>
-          )}
-          {item.tool?.startsWith('browser_') ? (
-            <BrowserApproval input={item.input} />
-          ) : item.command ? (
-            <pre className="approval-command">{item.command}</pre>
-          ) : item.diff ? (
-            <DiffBlock diff={item.diff} path={item.target || undefined} />
-          ) : (
-            item.target && <p className="file-path">{item.target}</p>
-          )}
-          {!item.tool?.startsWith('browser_') &&
-            hasToolInput(item.input) &&
-            (item.command || item.diff ? (
-              <details className="request-input">
-                <summary>{t('tool input')}</summary>
-                <DataBlock title={t('tool input')} value={item.input} />
-              </details>
-            ) : (
-              <DataBlock title={t('tool input')} value={item.input} />
-            ))}
-          {item.before !== undefined && (
-            <div className="approval-diff">
-              <DataBlock title={t('before')} value={item.before} />
-              <DataBlock title={t('after')} value={item.after} />
+          <div className={DIALOG_PARTS.body}>
+            <div className={`${BASE.meta} interaction-meta`}>
+              <Status
+                value={item.status === 'pending' ? 'waiting' : 'recorded'}
+              />
+              {runtime.mode !== 'live' && (
+                <code>
+                  {item.id} · revision {item.revision}
+                </code>
+              )}
+              <span>
+                {runtime.mode === 'live'
+                  ? (item.origin?.name ?? t('Circle request'))
+                  : 'sample request'}
+              </span>
             </div>
-          )}
-          {item.status === 'recorded' ? (
-            <DataBlock title={t('local response')} value={item.decision} />
-          ) : item.kind === 'question' ? (
-            <>
-              <div className="question-options">
-                {item.choices?.map((choice) => (
-                  <label key={choice}>
-                    <input
+            {item.hookReason && (
+              <p className={`${BASE.meta} panel-note`}>
+                {t('hook')} · {item.hookReason}
+              </p>
+            )}
+            {item.tool?.startsWith('browser_') ? (
+              <BrowserApproval input={item.input} />
+            ) : item.command ? (
+              <pre className={`${REQUEST_PARTS.what} approval-command`}>
+                {item.command}
+              </pre>
+            ) : item.diff ? (
+              <DiffBlock diff={item.diff} path={item.target || undefined} />
+            ) : (
+              item.target && (
+                <code className={`${BASE.meta} file-path`}>{item.target}</code>
+              )
+            )}
+            {!item.tool?.startsWith('browser_') &&
+              hasToolInput(item.input) &&
+              (item.command || item.diff ? (
+                <TechDetails
+                  className="request-input"
+                  summary={t('tool input')}
+                >
+                  <DataBlock title={t('tool input')} value={item.input} />
+                </TechDetails>
+              ) : (
+                <DataBlock title={t('tool input')} value={item.input} />
+              ))}
+            {item.before !== undefined && (
+              <div className="approval-diff">
+                <DataBlock title={t('before')} value={item.before} />
+                <DataBlock title={t('after')} value={item.after} />
+              </div>
+            )}
+            {item.status === 'recorded' ? (
+              <DataBlock title={t('local response')} value={item.decision} />
+            ) : item.kind === 'question' ? (
+              <>
+                <div
+                  className={`${item.multiple ? checkGroupClass() : radioGroupClass()} question-options`}
+                >
+                  {item.choices?.map((choice) => (
+                    <OptionRow
+                      key={choice}
+                      label={choice}
                       type={item.multiple ? 'checkbox' : 'radio'}
                       name="question"
                       checked={selected.includes(choice)}
@@ -1748,124 +1917,124 @@ export function InteractionDialog({
                         )
                       }
                     />
-                    {choice}
-                  </label>
-                ))}
-              </div>
-              <label className="field-label" htmlFor="question-comment">
-                {t('your answer')}
-              </label>
-              <textarea
-                id="question-comment"
-                className="input short"
-                value={comment}
-                onChange={(event) => setComment(event.target.value)}
-              />
-              {cancelConfirm && (
-                <p className="inline-error">
-                  {t(
-                    'Cancel this answer? Press escape again or choose cancel.',
-                  )}
-                </p>
-              )}
-              <div className="dialog-actions">
-                <Button onClick={() => finish('cancelled')}>
-                  {t('cancel')}
-                </Button>
-                <Button
-                  className="primary"
-                  disabled={!selected.length && !comment.trim()}
-                  onClick={() =>
-                    finish(JSON.stringify({ choices: selected, comment }))
-                  }
-                >
-                  {t('save response')}
-                </Button>
-              </div>
-            </>
-          ) : item.kind === 'plan-exit' ? (
-            <>
-              <p id={planHeading} className="dialog-paragraph">
-                {t('the plan is ready, what next?')}
-              </p>
-              <PlanChoices
-                name={item.id}
-                choices={item.choices ?? []}
-                choice={selected[0]}
-                words={comment}
-                disabled={false}
-                labelledBy={planHeading}
-                onChoice={(choice) => setSelected([choice])}
-                onWords={setComment}
-              />
-              {cancelConfirm && (
-                <p className="inline-error">
-                  {t(
-                    'Cancel this answer? Press escape again or choose cancel.',
-                  )}
-                </p>
-              )}
-              <div className="dialog-actions">
-                <Button onClick={() => finish('cancelled')}>
-                  {t('cancel')}
-                </Button>
-                <Button
-                  className="primary"
-                  disabled={!planAnswerReady(selected[0], comment)}
-                  onClick={() => finish(planReply(selected[0]!, comment))}
-                >
-                  {t('send answer')}
-                </Button>
-              </div>
-            </>
-          ) : (
-            <>
-              <div className="approval-options">
-                <Button
-                  className="primary"
-                  onClick={() => finish('allow once')}
-                  disabled={
-                    runtime.mode === 'live' &&
-                    !item.choices?.includes('approve')
-                  }
-                >
-                  {t('allow once')}
-                </Button>
-                <Button
-                  disabled={
-                    runtime.mode === 'live' && !item.choices?.includes('always')
-                  }
-                  onClick={() => finish('allow for this session')}
-                >
-                  {t('allow for this session')}
-                </Button>
-                <Button onClick={() => finish('reject')}>{t('reject')}</Button>
-                {runtime.mode === 'live' &&
-                  item.choices?.includes('prefix') && (
-                    <Button onClick={() => finish('prefix')}>
-                      {t('allow command prefix')}
-                    </Button>
-                  )}
-              </div>
-              <label className="field-label" htmlFor="reject-reason">
-                {t('reject and explain')}
-              </label>
-              <div className="inline-actions">
-                <input
-                  id="reject-reason"
-                  className="input"
+                  ))}
+                </div>
+                <label className={FIELD_PARTS.label} htmlFor="question-comment">
+                  {t('your answer')}
+                </label>
+                <textarea
+                  id="question-comment"
+                  className={`${FIELD_BLOCK} short`}
                   value={comment}
                   onChange={(event) => setComment(event.target.value)}
                 />
-                <Button
-                  onClick={() =>
-                    finish(comment.trim() ? 'reject: ' + comment : 'reject')
-                  }
-                >
-                  {t('send rejection')}
-                </Button>
-              </div>
-            </>
+                {cancelConfirm && (
+                  <Notice tone="warn">
+                    {t(
+                      'Cancel this answer? Press escape again or choose cancel.',
+                    )}
+                  </Notice>
+                )}
+              </>
+            ) : item.kind === 'plan-exit' ? (
+              <>
+                <p id={planHeading}>{t('the plan is ready, what next?')}</p>
+                <PlanChoices
+                  name={item.id}
+                  choices={item.choices ?? []}
+                  choice={selected[0]}
+                  words={comment}
+                  disabled={false}
+                  labelledBy={planHeading}
+                  onChoice={(choice) => setSelected([choice])}
+                  onWords={setComment}
+                />
+                {cancelConfirm && (
+                  <Notice tone="warn">
+                    {t(
+                      'Cancel this answer? Press escape again or choose cancel.',
+                    )}
+                  </Notice>
+                )}
+              </>
+            ) : (
+              <>
+                <div className="approval-options">
+                  <Button
+                    className="primary"
+                    onClick={() => finish('allow once')}
+                    disabled={
+                      runtime.mode === 'live' &&
+                      !item.choices?.includes('approve')
+                    }
+                  >
+                    {t('allow once')}
+                  </Button>
+                  <Button
+                    disabled={
+                      runtime.mode === 'live' &&
+                      !item.choices?.includes('always')
+                    }
+                    onClick={() => finish('allow for this session')}
+                  >
+                    {t('allow for this session')}
+                  </Button>
+                  <Button onClick={() => finish('reject')}>
+                    {t('reject')}
+                  </Button>
+                  {runtime.mode === 'live' &&
+                    item.choices?.includes('prefix') && (
+                      <Button onClick={() => finish('prefix')}>
+                        {t('allow command prefix')}
+                      </Button>
+                    )}
+                </div>
+                <label className={FIELD_PARTS.label} htmlFor="reject-reason">
+                  {t('reject and explain')}
+                </label>
+                <div className="inline-actions">
+                  <input
+                    id="reject-reason"
+                    className={FIELD_BLOCK}
+                    value={comment}
+                    onChange={(event) => setComment(event.target.value)}
+                  />
+                  <Button
+                    onClick={() =>
+                      finish(comment.trim() ? 'reject: ' + comment : 'reject')
+                    }
+                  >
+                    {t('send rejection')}
+                  </Button>
+                </div>
+              </>
+            )}
+          </div>
+          {item.status !== 'recorded' && item.kind === 'question' && (
+            <div className={DIALOG_PARTS.foot}>
+              <Button onClick={() => finish('cancelled')}>{t('cancel')}</Button>
+              <Button
+                className="primary"
+                disabled={!selected.length && !comment.trim()}
+                onClick={() =>
+                  finish(JSON.stringify({ choices: selected, comment }))
+                }
+              >
+                {t('save response')}
+              </Button>
+            </div>
+          )}
+          {item.status !== 'recorded' && item.kind === 'plan-exit' && (
+            <div className={DIALOG_PARTS.foot}>
+              <Button onClick={() => finish('cancelled')}>{t('cancel')}</Button>
+              <Button
+                className="primary"
+                disabled={!planAnswerReady(selected[0], comment)}
+                onClick={() => finish(planReply(selected[0]!, comment))}
+              >
+                {t('send answer')}
+              </Button>
+            </div>
           )}
         </>
       )}

@@ -26,13 +26,13 @@ export async function runNativeKeyboardJourney({
     await page.keyboard.press('ControlOrMeta+p');
     await search.waitFor();
     const first = await page
-      .locator('.search-results button.selected strong')
+      .locator('.search-results button.is-selected .ch-row-title')
       .textContent();
     await search.press('ArrowDown');
     await search.press('ArrowUp');
     assert.equal(
       await page
-        .locator('.search-results button.selected strong')
+        .locator('.search-results button.is-selected .ch-row-title')
         .textContent(),
       first,
     );

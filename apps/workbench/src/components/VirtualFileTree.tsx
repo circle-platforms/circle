@@ -6,8 +6,10 @@ import {
   useRef,
   useState,
   type ReactNode,
+  type CSSProperties,
 } from 'react';
-import { ChevronDown, ChevronRight, FileText } from 'lucide-react';
+import { ChevronRight, FileText } from 'lucide-react';
+import { TREE_PARTS, treeClass } from 'circle-design/components/tree-view';
 import { treeWindow, type FileTreeRow } from '../model/virtual-file-tree';
 import { useOwnerState } from '../model/owner-state';
 import './virtual-file-tree.css';
@@ -26,6 +28,7 @@ export function VirtualFileTree({
   renderTrailing,
   renderLabel,
   rowClassName,
+  rowChange,
 }: {
   rows: readonly FileTreeRow[];
   selectedPath?: string;
@@ -39,6 +42,8 @@ export function VirtualFileTree({
   renderTrailing?: (row: FileTreeRow) => ReactNode;
   renderLabel?: (row: FileTreeRow) => ReactNode;
   rowClassName?: (row: FileTreeRow) => string;
+  /** A file's change letter (M, A): the design library's tree colours its name and letter. */
+  rowChange?: (row: FileTreeRow) => string | undefined;
 }) {
   const root = useRef<HTMLDivElement>(null);
   const prefix = useId();
@@ -115,7 +120,7 @@ export function VirtualFileTree({
   };
   return (
     <div
-      className="virtual-file-tree"
+      className={`${treeClass()} virtual-file-tree`}
       ref={root}
       role="tree"
       aria-label={ariaLabel}
@@ -191,7 +196,8 @@ export function VirtualFileTree({
                 id={`${prefix}-${index}`}
                 role="treeitem"
                 data-path={row.path}
-                className={`virtual-file-tree-row ${row.folder ? 'tree-folder' : 'tree-file'} ${row.path === selectedPath ? 'active' : ''} ${index === activeIndex ? 'tree-focused' : ''} ${rowClassName?.(row) ?? ''}`}
+                className={`${TREE_PARTS.item} ${TREE_PARTS.row} virtual-file-tree-row ${row.folder ? 'tree-folder' : 'tree-file'} ${index === activeIndex ? 'is-active tree-focused' : ''} ${rowClassName?.(row) ?? ''}`}
+                data-change={rowChange?.(row)}
                 title={row.path}
                 aria-label={row.path}
                 aria-level={row.depth + 1}
@@ -199,11 +205,14 @@ export function VirtualFileTree({
                 aria-setsize={row.setSize}
                 aria-selected={!row.folder && row.path === selectedPath}
                 aria-expanded={row.folder ? row.expanded : undefined}
-                style={{
-                  top: index * ROW_HEIGHT,
-                  height: ROW_HEIGHT,
-                  paddingInlineStart: 8 + row.depth * 14,
-                }}
+                // The design library indents a row by its level; any depth, so the level is set here too.
+                style={
+                  {
+                    top: index * ROW_HEIGHT,
+                    height: ROW_HEIGHT,
+                    '--lvl': row.depth + 1,
+                  } as CSSProperties
+                }
                 onClick={() => {
                   root.current?.focus({ preventScroll: true });
                   setActivePath(row.path);
@@ -213,15 +222,17 @@ export function VirtualFileTree({
               >
                 {renderLeading?.(row)}
                 {row.folder ? (
-                  row.expanded ? (
-                    <ChevronDown size={13} aria-hidden />
-                  ) : (
-                    <ChevronRight size={13} aria-hidden />
-                  )
+                  <ChevronRight
+                    size={13}
+                    className={TREE_PARTS.chev}
+                    aria-hidden
+                  />
                 ) : (
-                  (renderIcon?.(row) ?? <FileText size={14} aria-hidden />)
+                  <span className={TREE_PARTS.icon}>
+                    {renderIcon?.(row) ?? <FileText size={14} aria-hidden />}
+                  </span>
                 )}
-                <span className="virtual-file-tree-label">
+                <span className={`${TREE_PARTS.name} virtual-file-tree-label`}>
                   {renderLabel?.(row) ?? row.name}
                 </span>
                 {renderTrailing?.(row)}

@@ -1,3 +1,15 @@
+import { COMPOSER_PARTS } from 'circle-design/components/composer';
+import {
+  MODEL_PARTS,
+  modelClass,
+  modelMenuClass,
+} from 'circle-design/components/model-picker';
+import {
+  MENU_PARTS,
+  menuClass,
+  menuItemClass,
+} from 'circle-design/components/dropdown-menu';
+import { BASE } from 'circle-design/base';
 import { useRuntime } from '../app/context';
 import { connectionState } from '../model/connection-state';
 import { DropdownMenu } from 'radix-ui';
@@ -85,20 +97,20 @@ export function ModeMenu({
     <DropdownMenu.Root modal={false}>
       <DropdownMenu.Trigger asChild>
         <button
-          className="footbar-button mode-button"
+          className={`${COMPOSER_PARTS.chip} ${COMPOSER_PARTS.mode} footbar-button mode-button`}
           data-mode={mode}
           aria-label={t('approval mode')}
           title={MODE_TEXT[mode].detail()}
           onMouseDown={(event) => event.preventDefault()}
         >
-          <Icon size={13} />
+          <Icon size={13} className={BASE.icon} aria-hidden />
           {MODE_TEXT[mode].label()}
-          <ChevronDown size={11} />
+          <ChevronDown size={11} className={BASE.icon} aria-hidden />
         </button>
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
         <DropdownMenu.Content
-          className={`dropdown composer-menu mode-menu${side === 'bottom' ? ' home-menu' : ''}`}
+          className={`${menuClass()} composer-menu mode-menu${side === 'bottom' ? ' home-menu' : ''}`}
           side={side}
           // Home menus always open downward and scroll within the room below;
           // flipping would cover the composer they belong to.
@@ -108,23 +120,30 @@ export function ModeMenu({
           sideOffset={7}
           onCloseAutoFocus={closeMenu(onCloseFocus)}
         >
-          {MODES.map((item) => {
-            const ItemIcon = MODE_TEXT[item].icon;
-            return (
-              <DropdownMenu.Item
-                key={item}
-                data-mode={item}
-                onSelect={() => onMode(item)}
-              >
-                <ItemIcon size={14} />
-                <span>
-                  <strong>{MODE_TEXT[item].label()}</strong>
-                  <small>{MODE_TEXT[item].detail()}</small>
-                </span>
-                {item === mode && <Check size={13} />}
-              </DropdownMenu.Item>
-            );
-          })}
+          <DropdownMenu.RadioGroup value={mode}>
+            {MODES.map((item) => {
+              const ItemIcon = MODE_TEXT[item].icon;
+              return (
+                <DropdownMenu.RadioItem
+                  key={item}
+                  value={item}
+                  className={menuItemClass({ tall: true })}
+                  data-mode={item}
+                  onSelect={() => onMode(item)}
+                >
+                  <ItemIcon size={14} className={BASE.icon} aria-hidden />
+                  <span className={MENU_PARTS.text}>
+                    <span className={MENU_PARTS.label}>
+                      {MODE_TEXT[item].label()}
+                    </span>
+                    <span className={MENU_PARTS.desc}>
+                      {MODE_TEXT[item].detail()}
+                    </span>
+                  </span>
+                </DropdownMenu.RadioItem>
+              );
+            })}
+          </DropdownMenu.RadioGroup>
         </DropdownMenu.Content>
       </DropdownMenu.Portal>
     </DropdownMenu.Root>
@@ -195,12 +214,12 @@ export function ModelMenu({
   if (connection === 'stopped' || connection === 'restarting')
     return (
       <button
-        className="footbar-button attention"
+        className={`${modelClass({ attention: true })} footbar-button attention`}
         disabled={connection === 'restarting' || !runtime.restartRuntime}
         onClick={() => void perform(() => runtime.restartRuntime!())}
       >
         <i
-          className="model-status"
+          className={`${MODEL_PARTS.dot} model-status`}
           data-state={connection}
           aria-hidden="true"
         />
@@ -217,24 +236,27 @@ export function ModelMenu({
     <DropdownMenu.Root modal={false}>
       <DropdownMenu.Trigger asChild>
         <button
-          className="footbar-button"
+          className={`${modelClass()} footbar-button`}
           aria-label={t('model')}
           onMouseDown={(event) => event.preventDefault()}
         >
           <i
-            className="model-status"
+            className={`${MODEL_PARTS.dot} model-status`}
             data-state={connection}
             aria-hidden="true"
           />
-          <span className="footbar-model" title={session.model}>
+          <span
+            className={`${MODEL_PARTS.name} footbar-model`}
+            title={session.model}
+          >
             {session.model}
           </span>
-          <ChevronDown size={11} />
+          <ChevronDown size={11} className={BASE.icon} aria-hidden />
         </button>
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
         <DropdownMenu.Content
-          className={`dropdown composer-menu footbar-menu model-menu${side === 'bottom' ? ' home-menu' : ''}`}
+          className={`${menuClass()} ${modelMenuClass()} composer-menu footbar-menu model-menu${side === 'bottom' ? ' home-menu' : ''}`}
           side={side}
           // Home menus always open downward and scroll within the room below;
           // flipping would cover the composer they belong to.
@@ -253,7 +275,7 @@ export function ModelMenu({
               {model.id === session.model && <Check size={13} />}
             </DropdownMenu.Item>
           ))}
-          <DropdownMenu.Separator className="dropdown-separator" />
+          <DropdownMenu.Separator />
           <DropdownMenu.Item onSelect={onManage}>
             {t('manage models…')}
           </DropdownMenu.Item>
@@ -279,17 +301,17 @@ export function EffortMenu({
     <DropdownMenu.Root modal={false}>
       <DropdownMenu.Trigger asChild>
         <button
-          className="footbar-button"
+          className={`${modelClass()} footbar-button`}
           aria-label={t('thinking depth')}
           onMouseDown={(event) => event.preventDefault()}
         >
           {EFFORT_TEXT[session.effort]?.label() ?? session.effort}
-          <ChevronDown size={11} />
+          <ChevronDown size={11} className={BASE.icon} aria-hidden />
         </button>
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
         <DropdownMenu.Content
-          className={`dropdown composer-menu footbar-menu effort-menu${side === 'bottom' ? ' home-menu' : ''}`}
+          className={`${menuClass()} ${modelMenuClass({ effort: true })} composer-menu footbar-menu effort-menu${side === 'bottom' ? ' home-menu' : ''}`}
           side={side}
           // Home menus always open downward and scroll within the room below;
           // flipping would cover the composer they belong to.
@@ -299,21 +321,28 @@ export function EffortMenu({
           sideOffset={7}
           onCloseAutoFocus={closeMenu(onCloseFocus)}
         >
-          {(['default', ...levels] as Effort[]).map((effort) => (
-            <DropdownMenu.Item
-              key={effort}
-              // Named by the depth; the line under it describes it.
-              aria-label={EFFORT_TEXT[effort].label()}
-              aria-description={EFFORT_TEXT[effort].detail()}
-              onSelect={() => onEffort(effort)}
-            >
-              <span>
-                <strong>{EFFORT_TEXT[effort].label()}</strong>
-                <small>{EFFORT_TEXT[effort].detail()}</small>
-              </span>
-              {effort === session.effort && <Check size={13} />}
-            </DropdownMenu.Item>
-          ))}
+          <DropdownMenu.RadioGroup value={session.effort}>
+            {(['default', ...levels] as Effort[]).map((effort) => (
+              <DropdownMenu.RadioItem
+                key={effort}
+                value={effort}
+                className={menuItemClass({ tall: true })}
+                // Named by the depth; the line under it describes it.
+                aria-label={EFFORT_TEXT[effort].label()}
+                aria-description={EFFORT_TEXT[effort].detail()}
+                onSelect={() => onEffort(effort)}
+              >
+                <span className={MENU_PARTS.text}>
+                  <span className={`${MENU_PARTS.label} ${MODEL_PARTS.level}`}>
+                    {EFFORT_TEXT[effort].label()}
+                  </span>
+                  <span className={MENU_PARTS.desc}>
+                    {EFFORT_TEXT[effort].detail()}
+                  </span>
+                </span>
+              </DropdownMenu.RadioItem>
+            ))}
+          </DropdownMenu.RadioGroup>
         </DropdownMenu.Content>
       </DropdownMenu.Portal>
     </DropdownMenu.Root>

@@ -61,6 +61,47 @@ function next<T>(child: ReturnType<typeof spawn>, event: string): Promise<T> {
   });
 }
 
+test('replaying an accepted ID in a full queue costs no slot and recovery can resume in batches', async (t) => {
+  const home = scratch(t),
+    workspace = scratch(t);
+  let running = runtime(home, workspace);
+  cleanup(t, () => running.close());
+  const session = running.session.id;
+  for (let index = 0; index < 10; index++)
+    running.harness.queue('saved ' + index, 'steer', undefined, {
+      inputId: 'saved-' + index,
+    });
+  assert.equal(
+    running.harness.queue('saved 9', 'steer', undefined, {
+      inputId: 'saved-9',
+    }),
+    'saved-9',
+  );
+  assert.throws(() => running.harness.queue('overflow'), /10 messages/);
+  await running.close();
+  running = runtime(home, workspace, undefined, session);
+  const h = running.harness;
+  const fresh = h.queue('new follow-up', 'followUp');
+  const recovered = h.recoverableInputs;
+  const resume = (ids: string[]) =>
+    h.resolveInputs({
+      action: 'resume',
+      ids,
+      expectedVersion: h.recoverableInputs.version,
+      operationId: randomUUID(),
+    });
+  assert.throws(() => resume(recovered.items.map((i) => i.id)), /10 messages/);
+  assert.equal(h.recoverableInputs.items.length, 10);
+  resume(recovered.items.slice(0, 9).map((i) => i.id));
+  assert.equal(h.queuedRows[9]!.id, fresh);
+  h.removeInput(fresh);
+  resume(['saved-9']);
+  assert.deepEqual(
+    h.queuedRows.map((i) => i.id),
+    recovered.items.map((i) => i.id),
+  );
+});
+
 test('shutdown preserves exact pending payloads without placing recovered inputs in a fresh Harness or sending them with a new prompt', async (t) => {
   const home = scratch(t),
     workspace = scratch(t);

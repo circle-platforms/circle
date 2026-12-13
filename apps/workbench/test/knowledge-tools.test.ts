@@ -232,8 +232,9 @@ test('a knowledge card shows its title and item, with the JSON folded under tech
         }),
       ),
     );
+    // The call's row: its head (the title) and the item beside it.
     const headLine = html.match(
-      /<button class="tool-head"[\s\S]*?<\/button>/,
+      /<div class="ch-toolcall-row tool-row"[\s\S]*?<\/div>/,
     )![0];
     assert.ok(
       headLine.includes(language === 'zh-CN' ? '写入记忆' : 'write memory'),

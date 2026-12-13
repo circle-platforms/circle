@@ -95,7 +95,7 @@ export function sessionMenuState() {
     },
     menus: list('[role="menu"]'),
     dialogs: list('[role="dialog"], [role="alertdialog"]'),
-    tooltips: list('[role="tooltip"], .tooltip'),
+    tooltips: list('[role="tooltip"], .ch-tooltip'),
     focus: node(document.activeElement),
     target: node(target),
     center,

@@ -150,14 +150,19 @@ try {
       const list = group.querySelector('.tool-group-calls');
       return {
         rule: getComputedStyle(list).borderLeftWidth,
+        // From where the line's words start: its head reaches out by its own padding.
         indent: Math.round(
           stacks[0].getBoundingClientRect().left -
-            group.querySelector('.tool-summary').getBoundingClientRect().left,
+            (group.querySelector('.tool-summary').getBoundingClientRect().left +
+              parseFloat(
+                getComputedStyle(group.querySelector('.tool-summary'))
+                  .paddingLeft,
+              )),
         ),
         stacks: calls.map((cards) => cards.length),
         gaps,
         margins: [...new Set(calls.flat().map((card) => card.margin))],
-        frame: frame.borderTopWidth + ' ' + frame.borderTopStyle,
+        frame: frame.backgroundColor,
       };
     });
     // One frame per step: three calls, then three, with no room between the calls of a step
@@ -167,7 +172,12 @@ try {
       JSON.stringify(measured),
     );
     assert.deepEqual(measured.margins, ['0px 0px'], JSON.stringify(measured));
-    assert.equal(measured.frame, '1px solid');
+    // The step's calls stand in one block of their own.
+    assert.notEqual(
+      measured.frame,
+      'rgba(0, 0, 0, 0)',
+      JSON.stringify(measured),
+    );
     // A call's difference sits under its row with the row's margins on both sides: its
     // left edge under the row's icon, as far from the card's right edge
     const diff = await line.evaluate((group) => {
@@ -209,8 +219,8 @@ try {
       {
         text: '+1−1',
         counts: [
-          ['added', '+1'],
-          ['removed', '−1'],
+          ['is-add', '+1'],
+          ['is-del', '−1'],
         ],
         headers: 0,
       },

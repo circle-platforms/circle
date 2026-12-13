@@ -1,6 +1,17 @@
+import { FolderX } from 'lucide-react';
+import { DIALOG_PARTS } from 'circle-design/components/dialog';
+import { SECTION_PARTS, SETTING_PARTS } from 'circle-design/components/section';
+import { BASE } from 'circle-design/base';
 import { useState } from 'react';
 import { useRuntime } from '../app/context';
-import { Button, Modal, Status } from '../components/common';
+import {
+  Button,
+  ConfirmMain,
+  Modal,
+  Status,
+  SECTION,
+  SETTING,
+} from '../components/common';
 import {
   archiveStopsWork,
   removeWorkspace,
@@ -43,9 +54,9 @@ export function WorkspaceTrustSettings({
   const stops =
     !!removing && archiveStopsWork(workspaceSessions(snapshot, removing.id));
   return (
-    <section className="settings-block">
-      <h2>{t('workspace trust')}</h2>
-      <p className="panel-note">
+    <section className={`${SECTION} settings-block`}>
+      <h2 className={SECTION_PARTS.title}>{t('workspace trust')}</h2>
+      <p className={`${BASE.meta} panel-note`}>
         {t(
           'Circle reads a folder and runs in it only after you trust it. Trusting a folder lets Circle load the instructions, skills, commands and extensions that live in it.',
         )}
@@ -57,10 +68,10 @@ export function WorkspaceTrustSettings({
             trustListed(workspace, snapshot.sessions, activeId),
         )
         .map((workspace) => (
-          <div className="setting-row" key={workspace.id}>
-            <span>
+          <div className={SETTING} key={workspace.id}>
+            <span className={SETTING_PARTS.text}>
               {workspaceLabel(workspace)}
-              <small>{workspace.path}</small>
+              <small className={SETTING_PARTS.hint}>{workspace.path}</small>
             </span>
             <Status value={workspace.trusted ? 'trusted' : 'not trusted'} />
             <Button onClick={() => onReview(workspace.id)}>
@@ -88,26 +99,29 @@ export function WorkspaceTrustSettings({
         title={t('remove {name}?', {
           name: removing ? workspaceLabel(removing) : '',
         })}
+        confirm={{ tone: 'danger' }}
       >
         {removing && (
           <>
-            <p className="dialog-paragraph">{removing.path}</p>
-            <p className="dialog-paragraph">
-              {t(
-                'Circle stops trusting this folder and hides its conversations from the sidebar. The files stay where they are, and so does the history: archived sessions stay under all sessions, and opening the folder again trusts it once you confirm.',
-              )}
-            </p>
-            {stops && (
-              <p className="dialog-paragraph">
+            <ConfirmMain icon={<FolderX size={18} />}>
+              <p>{removing.path}</p>
+              <p>
                 {t(
-                  'Terminal tabs and tasks still running in these conversations stop.',
+                  'Circle stops trusting this folder and hides its conversations from the sidebar. The files stay where they are, and so does the history: archived sessions stay under all sessions, and opening the folder again trusts it once you confirm.',
                 )}
               </p>
-            )}
-            <p className="dialog-paragraph muted">
-              {tn(sessions, '{n} conversation', '{n} conversations')}
-            </p>
-            <div className="dialog-actions">
+              {stops && (
+                <p>
+                  {t(
+                    'Terminal tabs and tasks still running in these conversations stop.',
+                  )}
+                </p>
+              )}
+              <p className={BASE.meta}>
+                {tn(sessions, '{n} conversation', '{n} conversations')}
+              </p>
+            </ConfirmMain>
+            <div className={DIALOG_PARTS.foot}>
               <Button onClick={() => setRemoving(null)}>{t('cancel')}</Button>
               <Button
                 className="danger"

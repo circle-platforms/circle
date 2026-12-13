@@ -167,6 +167,26 @@ function readHead(path: string, limit: number): string {
     return '';
   }
 }
+/** A foreground command that starts by sleeping this long or longer is refused. */
+export const LONG_SLEEP_SECONDS = 25;
+const LEADING_SLEEP =
+  /^\s*(?:cd\s+(?:"[^"]*"|'[^']*'|[^\s;&|"']+)\s*(?:&&|;)\s*)*(sleep\s+(\d+(?:\.\d*)?))[ \t]*(?:(?:&&|;|\|\||\n)\s*([\s\S]*?))?\s*$/;
+/**
+ * The sleep a command starts with, after any `cd <folder> &&`, and what it goes on to run.
+ * Its time is a plain number of seconds. A sleep put in the background (`sleep 30 &`) or
+ * piped is not one: the command does not wait for it.
+ */
+export function leadingSleep(
+  command: string,
+): { seconds: number; sleep: string; rest: string } | undefined {
+  const match = LEADING_SLEEP.exec(command);
+  if (!match) return undefined;
+  return {
+    seconds: Number(match[2]),
+    sleep: match[1]!.replace(/\s+/g, ' '),
+    rest: (match[3] ?? '').trim(),
+  };
+}
 export function elapsed(job: Job): string {
   const seconds = Math.floor(((job.ended ?? Date.now()) - job.started) / 1000);
   return seconds < 60
@@ -1098,10 +1118,18 @@ export class JobRegistry {
       if (sleeping) this.changes.off('change', wake);
     }
   }
-  backgroundForeground(): number {
+  backgroundForeground(sessionId?: string): number {
     let count = 0;
     for (const entry of this.entries)
-      if ((entry.child || entry.ready) && !entry.job && !entry.stopPromise) {
+      if (
+        (entry.child || entry.ready) &&
+        !entry.job &&
+        !entry.stopPromise &&
+        (!sessionId ||
+          ((entry.owner.origin?.executionSessionId ?? entry.owner.sessionId) ===
+            sessionId &&
+            !entry.owner.parent))
+      ) {
         this.publish(entry, 'shell', 'moved to background');
         entry.interrupt?.();
         count++;

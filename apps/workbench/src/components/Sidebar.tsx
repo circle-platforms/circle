@@ -1,3 +1,12 @@
+import { WB_PARTS, wbNavClass } from 'circle-design/components/workbench-shell';
+import {
+  SESSION_PARTS,
+  sessionClass,
+} from 'circle-design/components/session-row';
+import { tooltipClass } from 'circle-design/components/tooltip';
+import { linkClass } from 'circle-design/components/link';
+import { logoClass } from 'circle-design/components/logo';
+import { BASE } from 'circle-design/base';
 import { knowledgeServerBound } from '../model/knowledge';
 import { isHubConnected } from '../model/remote-bot';
 import { KnowledgeSyncStatus } from '../features/KnowledgePage';
@@ -60,11 +69,19 @@ import {
   sessionCardVisible,
   shouldOpenSession,
 } from '../model/session-row';
-import { IconButton, usePressAction } from './common';
+import {
+  IconButton,
+  usePressAction,
+  StateDot,
+  AttentionDot,
+  LampStatus,
+} from './common';
 import { t, tn } from '../i18n';
 import { UpdateChip } from '../features/Update';
 import { SessionMenu, WorkspaceMenu } from './SessionMenus';
 const SHOWN = 8;
+// "Show more" under a list of sessions: a quiet link, indented to the rows' text.
+const SHOW_MORE = `${WB_PARTS.more} show-more`;
 /** Collapse state for the recent list. It is not a workspace id. */
 const RECENT = 'recent';
 
@@ -137,7 +154,7 @@ function RenameField({
   return (
     <input
       ref={ref}
-      className="session-rename"
+      className={`${SESSION_PARTS.rename} session-rename`}
       aria-label={label}
       defaultValue={defaultValue}
       onMouseDown={(event) => event.stopPropagation()}
@@ -163,6 +180,7 @@ export function Sidebar({
   onNavigate,
   onDialog,
   renaming = false,
+  dialog = false,
 }: {
   onSearch: () => void;
   /** Folds the whole sidebar away, as the top bar's sidebar button does. */
@@ -171,6 +189,8 @@ export function Sidebar({
   onDialog?: (dialog: DialogId, selection?: string) => void;
   /** The rename dialog is open, so a recent hover must not stay up over it. */
   renaming?: boolean;
+  /** Shown in a narrow window's navigation dialog, which frames it. */
+  dialog?: boolean;
 }) {
   const { snapshot, runtime, perform } = useRuntime();
   // The pages of the interface components that are on
@@ -607,7 +627,7 @@ export function Sidebar({
           {sessionRow(session, rowKey)}
           <button
             type="button"
-            className="session-tasks-toggle"
+            className={`${SESSION_PARTS.tasksToggle} session-tasks-toggle`}
             aria-expanded={open}
             onClick={() =>
               setTaskFold((fold) => ({
@@ -616,17 +636,27 @@ export function Sidebar({
               }))
             }
           >
-            {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+            <ChevronRight
+              size={12}
+              className={SESSION_PARTS.chev}
+              aria-hidden="true"
+            />
             <span>{tn(owned.length, '{n} task', '{n} tasks')}</span>
             {asking ? (
-              <i className="attention-dot" />
+              <i
+                className={`${SESSION_PARTS.dot} attention-dot`}
+                data-state="attention"
+              />
             ) : working ? (
-              <i className="running-dot" />
+              <i
+                className={`${SESSION_PARTS.dot} running-dot`}
+                data-state="running"
+              />
             ) : null}
           </button>
           {open && (
             <div
-              className="session-tasks"
+              className={`${SESSION_PARTS.tasks} session-tasks`}
               role="group"
               aria-label={t('tasks of {name}', {
                 name: disambiguatedSessionTitle(session, snapshot.sessions),
@@ -647,7 +677,7 @@ export function Sidebar({
   return (
     <aside
       ref={asideRef}
-      className="sidebar"
+      className={`${wbNavClass({ dialog })} sidebar`}
       onPointerMove={(event) => {
         // Moving onto 新会话 while a session card is open used to spend the
         // first click closing that card. Fold the card before the press.
@@ -681,35 +711,39 @@ export function Sidebar({
       {/* The first row is left to the window's own buttons; the name is at the foot. */}
       <header className="brand" aria-hidden="true" />
       <nav className="sidebar-primary" aria-label={t('navigation')}>
-        <button className="sidebar-item" {...newSessionPress}>
-          <Plus size={15} />
+        <button
+          type="button"
+          className={`${WB_PARTS.sitem} sidebar-item`}
+          {...newSessionPress}
+        >
+          <Plus size={15} className={BASE.icon} aria-hidden />
           <span>{t('new session')}</span>
         </button>
         {isHubConnected(snapshot) && (
           <NavLink
             to="/page/remote-bot"
             className={({ isActive }) =>
-              isActive ? 'sidebar-item active' : 'sidebar-item'
+              `${WB_PARTS.sitem} sidebar-item${isActive ? ' active' : ''}`
             }
             onClick={onNavigate}
           >
-            <MessagesSquare size={15} />
+            <MessagesSquare size={15} className={BASE.icon} aria-hidden />
             <span>{t('my bot')}</span>
           </NavLink>
         )}
         <NavLink
           to="/page/sessions"
           className={({ isActive }) =>
-            isActive ? 'sidebar-item active' : 'sidebar-item'
+            `${WB_PARTS.sitem} sidebar-item${isActive ? ' active' : ''}`
           }
           onClick={onNavigate}
         >
-          <MessagesSquare size={15} />
+          <MessagesSquare size={15} className={BASE.icon} aria-hidden />
           <span>{t('all sessions')}</span>
         </NavLink>
       </nav>
       <nav className="sidebar-primary" aria-label={t('Circle pages')}>
-        <div className="section-label">
+        <div className={`${WB_PARTS.sideLabel} section-label`}>
           <span>Circle</span>
         </div>
         {[
@@ -721,18 +755,18 @@ export function Sidebar({
             key={id}
             to={'/page/' + id}
             className={({ isActive }) =>
-              isActive ? 'sidebar-item active' : 'sidebar-item'
+              `${WB_PARTS.sitem} sidebar-item${isActive ? ' active' : ''}`
             }
             onClick={onNavigate}
           >
-            <Icon size={15} />
+            <Icon size={15} className={BASE.icon} aria-hidden />
             <span>{label}</span>
           </NavLink>
         ))}
       </nav>
       {pluginPages.length > 0 && (
         <nav className="sidebar-primary" aria-label={t('pages')}>
-          <div className="section-label">
+          <div className={`${WB_PARTS.sideLabel} section-label`}>
             <span>{t('pages')}</span>
           </div>
           {pluginPages.map(({ page }) => (
@@ -740,7 +774,7 @@ export function Sidebar({
               key={page.id}
               to={`/page/${page.id}`}
               className={({ isActive }) =>
-                isActive ? 'sidebar-item active' : 'sidebar-item'
+                `${WB_PARTS.sitem} sidebar-item${isActive ? ' active' : ''}`
               }
               onClick={onNavigate}
             >
@@ -783,9 +817,9 @@ export function Sidebar({
       >
         {recent.length > 0 && (
           <section className="project">
-            <div className="project-header">
+            <div className={`${WB_PARTS.group} project-header`}>
               <button
-                className="project-name"
+                className={`${WB_PARTS.groupName} project-name`}
                 aria-expanded={!collapsed.includes(RECENT)}
                 onClick={() => toggle(RECENT, collapsed, setCollapsed)}
               >
@@ -795,7 +829,7 @@ export function Sidebar({
             {sessionRows(recentShown, RECENT)}
             {!collapsed.includes(RECENT) && recent.length > RECENT_SHOWN && (
               <button
-                className="text-button show-more"
+                className={SHOW_MORE}
                 onClick={() => toggle(RECENT, all, setAll)}
               >
                 {all.includes(RECENT)
@@ -814,11 +848,13 @@ export function Sidebar({
           return (
             <Fragment key={workspace.id}>
               {firstTask && (
-                <div className="section-label">{t('no project')}</div>
+                <div className={`${WB_PARTS.sideLabel} section-label`}>
+                  {t('no project')}
+                </div>
               )}
               <section className="project">
                 <div
-                  className={`project-header${isAimed ? ' aimed' : ''}`}
+                  className={`${WB_PARTS.group} project-header${isAimed ? ' is-target aimed' : ''}`}
                   title={workspace.path}
                   onPointerMove={(event) =>
                     pointRow('header', { x: event.clientX, y: event.clientY })
@@ -826,17 +862,21 @@ export function Sidebar({
                   onPointerLeave={() => leaveRow('header')}
                 >
                   <button
-                    className="project-name"
+                    className={`${WB_PARTS.groupName} project-name`}
                     aria-expanded={!folded}
                     onClick={() =>
                       toggle(workspace.id, collapsed, setCollapsed)
                     }
                   >
                     {/* The folder opens with the group, the way a file list does. */}
-                    {folded ? <Folder size={13} /> : <FolderOpen size={13} />}
+                    {folded ? (
+                      <Folder size={13} className={BASE.icon} aria-hidden />
+                    ) : (
+                      <FolderOpen size={13} className={BASE.icon} aria-hidden />
+                    )}
                     <span>{label}</span>
                   </button>
-                  <div className="project-actions">
+                  <div className={`${WB_PARTS.groupActions} project-actions`}>
                     <IconButton
                       label={t('new session in {name}', { name: label })}
                       tipOpen={scrollClosed ? false : undefined}
@@ -862,7 +902,7 @@ export function Sidebar({
                 {!collapsed.includes(workspace.id) &&
                   sessions.length > SHOWN && (
                     <button
-                      className="text-button show-more"
+                      className={SHOW_MORE}
                       onClick={() => toggle(workspace.id, all, setAll)}
                     >
                       {open
@@ -875,45 +915,68 @@ export function Sidebar({
           );
         })}
       </div>
-      <UpdateChip />
       {snapshot.extensions.some((item) => item.status) && (
-        <div className="extension-status" aria-label={t('extension status')}>
+        <div
+          className={`${WB_PARTS.sideStatus} extension-status`}
+          aria-label={t('extension status')}
+        >
           {snapshot.extensions.map((item) =>
             item.status ? (
-              <span
+              <LampStatus
                 key={item.id}
-                className={`status extension-lamp-${item.status.lamp}`}
+                lamp={item.status.lamp}
                 title={item.name}
               >
-                <i />
                 {item.status.text}
-              </span>
+              </LampStatus>
             ) : null,
           )}
         </div>
       )}
-      <footer className="sidebar-footer">
-        {runtime.mode === 'live' ? (
-          <span className="sidebar-brand">
-            <span className="circle-logo" />
-            <strong>circle</strong>
+      <footer className={`${WB_PARTS.sideFoot} sidebar-footer`}>
+        <UpdateChip />
+        <div className={WB_PARTS.brand}>
+          {runtime.mode === 'live' ? (
+            <span className="sidebar-brand">
+              <span className={logoClass()} data-size="20" aria-hidden="true" />
+              <span className={WB_PARTS.word}>circle</span>
+            </span>
+          ) : (
+            // The browser layout server's preview looks the same; its name opens what
+            // the preview is.
+            <button
+              type="button"
+              className="sidebar-brand"
+              aria-label={t('frontend preview')}
+              title={t('frontend preview')}
+              onClick={() => {
+                onDialog?.('preview');
+                onNavigate?.();
+              }}
+            >
+              <span className={logoClass()} data-size="20" aria-hidden="true" />
+              <span className={WB_PARTS.word}>circle</span>
+            </button>
+          )}
+          {/* App-wide controls: search everything, settings, and folding the sidebar. */}
+          <span className="sidebar-footer-actions">
+            <IconButton label={t('search')} onClick={onSearch}>
+              <Search size={15} />
+            </IconButton>
+            <IconButton
+              label={t('settings')}
+              onClick={() => {
+                navigate('/page/settings');
+                onNavigate?.();
+              }}
+            >
+              <Settings2 size={15} />
+            </IconButton>
+            <IconButton label={t('hide sidebar')} onClick={onHide}>
+              <PanelLeftClose size={15} />
+            </IconButton>
           </span>
-        ) : (
-          // The browser layout server's preview looks the same; its name opens what
-          // the preview is.
-          <button
-            className="sidebar-brand"
-            aria-label={t('frontend preview')}
-            title={t('frontend preview')}
-            onClick={() => {
-              onDialog?.('preview');
-              onNavigate?.();
-            }}
-          >
-            <span className="circle-logo" />
-            <strong>circle</strong>
-          </button>
-        )}
+        </div>
         {/* Only a bound sync server has a line; without one, settings → sync connects it. */}
         {snapshot.knowledgeSync &&
           knowledgeServerBound(snapshot.knowledgeSync) && (
@@ -922,24 +985,6 @@ export function Sidebar({
               onClick={() => navigate('/page/sync')}
             />
           )}
-        {/* App-wide controls: search everything, settings, and folding the sidebar. */}
-        <span className="sidebar-footer-actions">
-          <IconButton label={t('search')} onClick={onSearch}>
-            <Search size={15} />
-          </IconButton>
-          <IconButton
-            label={t('settings')}
-            onClick={() => {
-              navigate('/page/settings');
-              onNavigate?.();
-            }}
-          >
-            <Settings2 size={15} />
-          </IconButton>
-          <IconButton label={t('hide sidebar')} onClick={onHide}>
-            <PanelLeftClose size={15} />
-          </IconButton>
-        </span>
       </footer>
     </aside>
   );
@@ -1059,7 +1104,7 @@ function SessionRow({
     });
   const row = (
     <div
-      className={task ? 'session-row task-row' : 'session-row'}
+      className={`${sessionClass({ nav: true })} session-row${task ? ' task-row' : ''}${editing ? ' is-renaming' : ''}`}
       data-row-key={rowKey}
       onPointerEnter={aim}
       onPointerMove={aim}
@@ -1087,7 +1132,7 @@ function SessionRow({
               linkRef(node);
             }}
             tabIndex={tabIndex}
-            className={active ? 'session-link active' : 'session-link'}
+            className={`${SESSION_PARTS.link} session-link${active ? ' active' : ''}`}
             end
             to={`/session/${session.id}`}
             onPointerDown={(event) => {
@@ -1131,17 +1176,27 @@ function SessionRow({
               } else onKeyDown(event);
             }}
           >
-            <span>{label}</span>
+            <span className={SESSION_PARTS.title}>{label}</span>
             {attention ? (
-              <i className="attention-dot" />
+              <i
+                className={`${SESSION_PARTS.dot} attention-dot`}
+                data-state="attention"
+              />
             ) : task ? (
-              <i className="task-dot" data-state={task} />
+              <i
+                className={`${SESSION_PARTS.dot} task-dot`}
+                data-state={task}
+              />
             ) : running ? (
-              <i className="running-dot" />
+              <i
+                className={`${SESSION_PARTS.dot} running-dot`}
+                data-state="running"
+              />
             ) : null}
           </NavLink>
           <SessionMenu
             session={session}
+            buttonClassName={SESSION_PARTS.more}
             buttonRef={menuButton}
             open={menuOpen}
             onOpenChange={setMenuOpen}
@@ -1232,7 +1287,7 @@ function RecentHover({
       <Tooltip.Trigger asChild>{children}</Tooltip.Trigger>
       <Tooltip.Portal>
         <Tooltip.Content
-          className="tooltip session-hover"
+          className={`${tooltipClass({ lines: true })} session-hover`}
           side="right"
           align="start"
           sideOffset={8}

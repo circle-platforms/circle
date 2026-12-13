@@ -150,7 +150,7 @@ try {
   await page.keyboard.press('ControlOrMeta+k');
   await page.evaluate(() => new Promise(requestAnimationFrame));
   assert.equal(
-    await page.locator('.dialog-content[data-state="open"]').count(),
+    await page.locator('[role="dialog"][data-state="open"]').count(),
     0,
   );
   await page.evaluate(() =>
@@ -177,10 +177,8 @@ try {
   const record = page.locator('.agent-detail');
   const recordName = record.locator('.agent-title > span');
   const openAgent = async (name) => {
-    const toggle = page.getByRole('button', {
-      name: 'subagents panel',
-      exact: true,
-    });
+    // A running count may follow the mode's name.
+    const toggle = page.getByRole('button', { name: /^subagents panel/ });
     if ((await toggle.getAttribute('aria-pressed')) !== 'true')
       await toggle.click();
     await page
@@ -215,7 +213,7 @@ try {
   const searchSession = async (title, id) => {
     await page.keyboard.press('ControlOrMeta+k');
     // A new search is usable while the previous quick-open is still exiting.
-    const dialog = page.locator('.dialog-content[data-state="open"]');
+    const dialog = page.locator('[role="dialog"][data-state="open"]');
     await dialog.waitFor();
     await dialog.evaluate((node) => {
       node.style.animationPlayState = '';
@@ -225,7 +223,9 @@ try {
       .fill(title);
     await page
       .locator('.search-results button')
-      .filter({ has: page.locator('strong').getByText(title, { exact: true }) })
+      .filter({
+        has: page.locator('.ch-row-title').getByText(title, { exact: true }),
+      })
       .click();
     await page.waitForURL((url) => url.hash === `#/session/${id}`);
     await page.getByRole('textbox', { name: 'message', exact: true }).waitFor();

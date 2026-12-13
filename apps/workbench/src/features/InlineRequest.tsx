@@ -1,3 +1,13 @@
+import { kvClass } from 'circle-design/components/description-list';
+import { FIELD_PARTS } from 'circle-design/components/text-field';
+import {
+  REQUEST_PARTS,
+  requestClass,
+} from 'circle-design/components/permission-request';
+import { ASK_PARTS, askClass } from 'circle-design/components/question-card';
+import { PLAN_PARTS } from 'circle-design/components/plan';
+import { btnClass } from 'circle-design/components/button';
+import { BASE } from 'circle-design/base';
 import { useId, useRef, useState } from 'react';
 import {
   ClipboardList,
@@ -6,7 +16,13 @@ import {
   ShieldAlert,
 } from 'lucide-react';
 import { useRuntime } from '../app/context';
-import { Button, PathLink } from '../components/common';
+import {
+  Button,
+  PathLink,
+  FIELD_BLOCK,
+  AskOption,
+  TechDetails,
+} from '../components/common';
 import { DataBlock } from '../components/ui';
 import { DiffBlock } from '../components/DiffBlock';
 import type { Interaction } from '../model/types';
@@ -68,7 +84,7 @@ export function BrowserApproval({
   const rows = browserApprovalInput(input);
   if (!rows.length) return null;
   return (
-    <dl className="browser-approval-input">
+    <dl className={`${kvClass()} browser-approval-input`}>
       {rows.map(({ key, value }) => (
         <div key={key}>
           <dt>
@@ -162,22 +178,22 @@ export function InlineRequest({
     });
   };
   const failure = error ? (
-    <p className="request-failure" role="alert">
+    <p className={`${FIELD_PARTS.error} request-failure`} role="alert">
       {t('action failed')}: {error}
     </p>
   ) : null;
   if (item.kind === 'secret')
     return (
       <section
-        className="inline-request"
+        className={`${requestClass()} inline-request`}
         data-kind="secret"
         aria-labelledby={headingId}
       >
-        <header>
-          <KeyRound size={14} />
+        <header className={REQUEST_PARTS.head}>
+          <KeyRound size={14} className={BASE.icon} aria-hidden />
           <strong id={headingId}>{item.title}</strong>
         </header>
-        <div className="request-actions">
+        <div className={`${REQUEST_PARTS.acts} request-actions`}>
           <Button className="primary" onClick={onSecret}>
             {t('enter secret')}
           </Button>
@@ -188,19 +204,25 @@ export function InlineRequest({
   if (item.kind === 'plan-exit')
     return (
       <section
-        className="inline-request"
+        className={`${PLAN_PARTS.card} inline-request`}
         data-kind="plan-exit"
         aria-labelledby={headingId}
         aria-busy={sent}
       >
-        <header>
-          <ClipboardList size={14} />
+        <header className={PLAN_PARTS.cardHead}>
+          <ClipboardList size={14} className={BASE.icon} aria-hidden />
           <strong id={headingId}>{t('the plan is ready, what next?')}</strong>
-          {item.origin?.name && <small>{item.origin.name}</small>}
+          {item.origin?.name && (
+            <small className={PLAN_PARTS.cardFrom}>{item.origin.name}</small>
+          )}
         </header>
         {onFile && plan && (
           <div className="request-source">
-            <PathLink path={plan.file} onOpen={() => onFile(plan.file)}>
+            <PathLink
+              className={PLAN_PARTS.file}
+              path={plan.file}
+              onOpen={() => onFile(plan.file)}
+            >
               <code>{plan.file.split(/[\\/]/).pop()}</code>
             </PathLink>
           </div>
@@ -216,7 +238,7 @@ export function InlineRequest({
           onWords={setComment}
         />
         {failure}
-        <div className="request-actions">
+        <div className={`${PLAN_PARTS.cardFoot} request-actions`}>
           <Button
             className="primary"
             disabled={sent || !planAnswerReady(selected[0], comment)}
@@ -230,44 +252,51 @@ export function InlineRequest({
   if (item.kind === 'question')
     return (
       <section
-        className="inline-request"
+        className={`${askClass({ multi: !!item.multiple })} inline-request`}
         data-kind="question"
         aria-labelledby={headingId}
         aria-busy={sent}
       >
-        <header>
-          <MessageCircleQuestion size={14} />
-          <strong id={headingId}>{item.title}</strong>
-          {item.origin?.name && <small>{item.origin.name}</small>}
+        <header className={ASK_PARTS.head}>
+          <MessageCircleQuestion size={14} className={BASE.icon} aria-hidden />
+          <strong className={ASK_PARTS.q} id={headingId}>
+            {item.title}
+          </strong>
+          {item.origin?.name && (
+            <small className={ASK_PARTS.from}>{item.origin.name}</small>
+          )}
         </header>
         {item.choices?.length ? (
-          <div className="request-choices" role="group">
+          <div
+            className={`${ASK_PARTS.opts} request-choices`}
+            role={item.multiple ? 'group' : 'radiogroup'}
+            aria-labelledby={headingId}
+          >
             {item.choices.map((choice) => (
-              <label key={choice}>
-                <input
-                  type={item.multiple ? 'checkbox' : 'radio'}
-                  name={item.id}
-                  disabled={sent}
-                  checked={selected.includes(choice)}
-                  onChange={(event) =>
-                    setSelected(
-                      item.multiple
-                        ? event.target.checked
-                          ? [...selected, choice]
-                          : selected.filter((value) => value !== choice)
-                        : [choice],
-                    )
-                  }
-                />
-                <span>{choice}</span>
-              </label>
+              <AskOption
+                key={choice}
+                label={choice}
+                type={item.multiple ? 'checkbox' : 'radio'}
+                name={item.id}
+                disabled={sent}
+                checked={selected.includes(choice)}
+                onChange={(event) =>
+                  setSelected(
+                    item.multiple
+                      ? event.target.checked
+                        ? [...selected, choice]
+                        : selected.filter((value) => value !== choice)
+                      : [choice],
+                  )
+                }
+              />
             ))}
           </div>
         ) : null}
         {failure}
         <textarea
           disabled={sent}
-          className="input short"
+          className={`${FIELD_BLOCK} ${ASK_PARTS.words} short`}
           aria-label={t('your answer')}
           placeholder={
             item.choices?.length
@@ -277,7 +306,7 @@ export function InlineRequest({
           value={comment}
           onChange={(event) => setComment(event.target.value)}
         />
-        <div className="request-actions">
+        <div className={`${ASK_PARTS.foot} request-actions`}>
           <Button
             className="primary"
             disabled={sent || (!selected.length && !comment.trim())}
@@ -304,21 +333,27 @@ export function InlineRequest({
     runtime.mode !== 'live' || !!item.choices?.includes(choice);
   return (
     <section
-      className="inline-request"
+      className={`${requestClass()} inline-request`}
       data-kind="approval"
       aria-labelledby={headingId}
       aria-busy={sent}
     >
-      <header>
-        <ShieldAlert size={14} />
+      <header className={REQUEST_PARTS.head}>
+        <ShieldAlert size={14} className={BASE.icon} aria-hidden />
         <strong id={headingId}>{approvalHeading(item)}</strong>
-        <span>{requestReason(item.reason)}</span>
-        {item.origin?.name && <small>{item.origin.name}</small>}
+        <span className={REQUEST_PARTS.why}>{requestReason(item.reason)}</span>
+        {item.origin?.name && (
+          <small className={REQUEST_PARTS.from}>{item.origin.name}</small>
+        )}
       </header>
       {target && (
         <div className="request-source">
           {onFile && sourcePath ? (
-            <PathLink path={target} onOpen={() => onFile(item.target!)}>
+            <PathLink
+              className={REQUEST_PARTS.path}
+              path={target}
+              onOpen={() => onFile(item.target!)}
+            >
               <code>{target}</code>
             </PathLink>
           ) : (
@@ -332,14 +367,18 @@ export function InlineRequest({
           <div className="knowledge-change-preview">
             <p>{knowledgeChangeText(change)}</p>
             {change.replaces && (
-              <p>{t('this replaces the matching team memory')}</p>
+              <p className={REQUEST_PARTS.impact}>
+                {t('this replaces the matching team memory')}
+              </p>
             )}
           </div>
         )
       ) : item.tool?.startsWith('browser_') ? (
         <BrowserApproval input={item.input} />
       ) : item.command ? (
-        <pre className="approval-command">{item.command}</pre>
+        <pre className={`${REQUEST_PARTS.what} approval-command`}>
+          {item.command}
+        </pre>
       ) : item.diff ? (
         <DiffBlock diff={item.diff} path={target || undefined} />
       ) : (
@@ -349,7 +388,7 @@ export function InlineRequest({
           )}
         </>
       )}
-      <div className="request-actions">
+      <div className={`${REQUEST_PARTS.acts} request-actions`}>
         <Button
           className="primary"
           disabled={sent || !allowed('approve')}
@@ -434,7 +473,8 @@ export function InlineRequest({
         </Button>
         {!explaining && (
           <button
-            className="text-button"
+            type="button"
+            className={btnClass({ variant: 'ghost', size: 'sm' })}
             disabled={sent}
             onClick={() => setExplaining(true)}
           >
@@ -444,7 +484,7 @@ export function InlineRequest({
       </div>
       {explaining && (
         <form
-          className="request-explain"
+          className={`${REQUEST_PARTS.explain} request-explain`}
           onSubmit={(event) => {
             event.preventDefault();
             finish(comment.trim() ? 'reject: ' + comment : 'reject');
@@ -452,7 +492,7 @@ export function InlineRequest({
         >
           <input
             autoFocus
-            className="input"
+            className={FIELD_BLOCK}
             aria-label={t('what should circle do instead?')}
             placeholder={t('what should circle do instead?')}
             value={comment}
@@ -464,16 +504,14 @@ export function InlineRequest({
         </form>
       )}
       {(item.command || item.diff) && hasToolInput(item.input) && (
-        <details className="request-input">
-          <summary>{t('tool input')}</summary>
+        <TechDetails className="request-input" summary={t('tool input')}>
           <DataBlock title={t('tool input')} value={item.input} />
-        </details>
+        </TechDetails>
       )}
       {knowledge && hasToolInput(item.input) && (
-        <details className="request-input">
-          <summary>{t('technical details')}</summary>
+        <TechDetails className="request-input" summary={t('technical details')}>
           <DataBlock title={t('tool input')} value={item.input} />
-        </details>
+        </TechDetails>
       )}
     </section>
   );

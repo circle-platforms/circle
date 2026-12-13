@@ -1,4 +1,6 @@
+import { ASK_PARTS } from 'circle-design/components/question-card';
 import { t } from '../i18n';
+import { AskOption, FIELD_BLOCK } from '../components/common';
 
 /** plan_exit's choices in the interface's words: what the core sends, and what it does. */
 const CHOICES: Record<string, [label: () => string, note: () => string]> = {
@@ -62,26 +64,26 @@ export function PlanChoices({
   return (
     <>
       <div
-        className="request-choices plan-choices"
+        className={`${ASK_PARTS.opts} plan-choices`}
         role="radiogroup"
         aria-labelledby={labelledBy}
       >
         {choices.map((value, index) => {
           const [label, note] = CHOICES[value] ?? [() => value, () => ''];
           return (
-            <label key={value}>
-              <input
-                type="radio"
-                name={name}
-                disabled={disabled}
-                checked={choice === value}
-                aria-label={label()}
-                aria-describedby={note() ? `${name}-${index}` : undefined}
-                onChange={() => onChoice(value)}
-              />
-              <span>{label()}</span>
-              {note() && <small id={`${name}-${index}`}>{note()}</small>}
-            </label>
+            <AskOption
+              key={value}
+              type="radio"
+              name={name}
+              disabled={disabled}
+              checked={choice === value}
+              aria-label={label()}
+              aria-describedby={note() ? `${name}-${index}` : undefined}
+              onChange={() => onChoice(value)}
+              label={label()}
+              hint={note()}
+              hintId={`${name}-${index}`}
+            />
           );
         })}
       </div>
@@ -89,7 +91,7 @@ export function PlanChoices({
         <textarea
           autoFocus
           disabled={disabled}
-          className="input short"
+          className={`${FIELD_BLOCK} ${ASK_PARTS.words} short`}
           aria-label={t('what should change?')}
           placeholder={t('what should change?')}
           value={words}

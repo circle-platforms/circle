@@ -34,7 +34,7 @@ try {
     page.setDefaultTimeout(4000);
     const mode = full ? 'full-workbench' : 'parent-scroller';
     await page.goto(
-      `${server.resolvedUrls.local[0]}test/windowed-mount-ui.html${full ? '?full=1' : ''}`,
+      `${server.resolvedUrls.local[0]}test/windowed-mount-ui.html${full ? '?full=1&sparse=1' : ''}`,
     );
     await page.locator('[data-windowed-count="10000"]').waitFor();
     await page.waitForTimeout(500);
@@ -97,9 +97,55 @@ try {
       'actual final text pixels intersect transcript viewport',
     );
     if (full) {
-      await page
-        .locator('.transcript')
-        .evaluate((node) => node.scrollTo({ top: 0, behavior: 'instant' }));
+      const pin = page.locator('.prompt-navigation');
+      for (const id of [9984, 9856]) {
+        await page.waitForFunction(
+          (id) =>
+            document.querySelector('.prompt-navigation')?.textContent ===
+            'history ' + id,
+          id,
+        );
+        await pin.click();
+        await page
+          .waitForFunction((id) => {
+            const row = document.querySelector(
+              '[data-message-id="' + id + '"]',
+            );
+            return (
+              row &&
+              Math.abs(
+                row.getBoundingClientRect().top -
+                  document.querySelector('.transcript').getBoundingClientRect()
+                    .top,
+              ) < 2
+            );
+          }, id)
+          .catch(async (error) => {
+            throw new Error(
+              JSON.stringify(
+                await page.evaluate((id) => {
+                  const box = document.querySelector('.transcript'),
+                    row = box.querySelector('[data-message-id="' + id + '"]');
+                  return {
+                    id,
+                    scroll: box.scrollTop,
+                    pin: document.querySelector('.prompt-navigation')
+                      ?.textContent,
+                    offset:
+                      row &&
+                      row.getBoundingClientRect().top -
+                        box.getBoundingClientRect().top,
+                    first:
+                      box.querySelector('[data-message-id]')?.dataset.messageId,
+                  };
+                }, id),
+              ),
+              { cause: error },
+            );
+          });
+      }
+      await page.locator('.transcript').hover();
+      await page.mouse.wheel(0, -2_000_000);
       await page.waitForTimeout(150);
       await page.waitForFunction(() =>
         Boolean(

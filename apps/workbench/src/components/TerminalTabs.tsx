@@ -1,3 +1,6 @@
+import { DRAWER_PARTS, drawerBarClass } from 'circle-design/components/drawer';
+import { menuClass, MENU_PARTS } from 'circle-design/components/dropdown-menu';
+import { StateDot } from './common';
 import {
   useCallback,
   useLayoutEffect,
@@ -6,8 +9,9 @@ import {
   type ReactNode,
 } from 'react';
 import { ContextMenu, DropdownMenu } from 'radix-ui';
-import { Check, ChevronDown, X } from 'lucide-react';
+import { ChevronDown, X } from 'lucide-react';
 import { t } from '../i18n';
+import { ICON_BUTTON } from './ui';
 import { terminalKeyboardClaimed } from '../model/terminal-keyboard';
 import '../styles/terminal-tabs.css';
 
@@ -140,10 +144,10 @@ export function TerminalTabs({
     return () => observer.disconnect();
   }, [active, measureOverflow, tabsSignature, overflowing]);
   return (
-    <div className="term-tabbar" ref={bar}>
+    <div className={`${drawerBarClass({ tight: true })} term-tabbar`} ref={bar}>
       {leading}
       <div
-        className="term-tabs"
+        className={`${DRAWER_PARTS.tabs} term-tabs`}
         ref={strip}
         role="tablist"
         aria-label={t('terminal tabs')}
@@ -166,7 +170,7 @@ export function TerminalTabs({
           const body = (
             <div
               key={tab.key}
-              className={`term-tab${on ? ' on' : ''}${tab.onClose ? ' closable' : ''}`}
+              className={`${DRAWER_PARTS.tab} term-tab${on ? ' on' : ''}${tab.onClose ? ' closable' : ''}`}
               draggable={!!tab.onMove}
               onPointerDown={() => {
                 pressed.current = tab.key;
@@ -244,14 +248,20 @@ export function TerminalTabs({
                 }}
               >
                 {tab.state && (
-                  <i className="term-dot" data-state={tab.state} aria-hidden />
+                  <StateDot
+                    className="term-dot"
+                    state={tab.state}
+                    aria-hidden
+                  />
                 )}
-                <span className="term-tab-label">{tab.label}</span>
+                <span className={`${DRAWER_PARTS.tabName} term-tab-label`}>
+                  {tab.label}
+                </span>
               </button>
               {tab.onClose && (
                 <button
                   type="button"
-                  className="term-tab-x"
+                  className={`${DRAWER_PARTS.tabClose} term-tab-x`}
                   aria-label={tab.closeLabel}
                   title={tab.closeLabel}
                   onClick={() => tab.onClose?.()}
@@ -267,15 +277,12 @@ export function TerminalTabs({
               <ContextMenu.Trigger asChild>{body}</ContextMenu.Trigger>
               <ContextMenu.Portal>
                 <ContextMenu.Content
-                  className="dropdown session-menu"
+                  className={`${menuClass()} session-menu`}
                   onCloseAutoFocus={keepSurfaceFocus}
                 >
                   {tab.menu.map((item, place) =>
                     item.separator ? (
-                      <ContextMenu.Separator
-                        key={`sep-${tab.key}-${place}`}
-                        className="dropdown-separator"
-                      />
+                      <ContextMenu.Separator key={`sep-${tab.key}-${place}`} />
                     ) : (
                       <ContextMenu.Item
                         key={item.label}
@@ -303,7 +310,7 @@ export function TerminalTabs({
             <button
               ref={more}
               type="button"
-              className="icon-button term-tabs-more"
+              className={`${ICON_BUTTON} term-tabs-more`}
               aria-label={t('all terminals')}
               title={t('all terminals')}
             >
@@ -312,7 +319,7 @@ export function TerminalTabs({
           </DropdownMenu.Trigger>
           <DropdownMenu.Portal>
             <DropdownMenu.Content
-              className="dropdown term-tabs-menu"
+              className={`${menuClass()} term-tabs-menu`}
               align="start"
               sideOffset={6}
               onCloseAutoFocus={(event) => {
@@ -334,30 +341,27 @@ export function TerminalTabs({
                 return (
                   <DropdownMenu.Item
                     key={tab.key}
-                    className={`term-tabs-menu-item${on ? ' on' : ''}`}
+                    className="term-tabs-menu-item"
+                    aria-current={on || undefined}
                     onSelect={() => {
                       menuPicked.current = tab.key;
                       onSelect(tab.key);
                     }}
                   >
-                    <span className="term-tabs-menu-mark" aria-hidden>
+                    <span
+                      className={`${MENU_PARTS.mark} term-tabs-menu-mark`}
+                      aria-hidden
+                    >
                       {tab.state && (
-                        <i className="term-dot" data-state={tab.state} />
+                        <StateDot className="term-dot" state={tab.state} />
                       )}
                     </span>
                     <span
-                      className="term-tabs-menu-label"
+                      className={`${MENU_PARTS.label} term-tabs-menu-label`}
                       title={tab.title ?? tab.label}
                     >
                       {tab.label}
                     </span>
-                    {on && (
-                      <Check
-                        size={13}
-                        className="term-tabs-menu-check"
-                        aria-hidden
-                      />
-                    )}
                   </DropdownMenu.Item>
                 );
               })}
@@ -366,7 +370,7 @@ export function TerminalTabs({
         </DropdownMenu.Root>
       )}
       {menu}
-      <span className="term-tabbar-end">
+      <span className={`${DRAWER_PARTS.barEnd} term-tabbar-end`}>
         {actions}
         {end}
       </span>

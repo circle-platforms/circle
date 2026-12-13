@@ -1,3 +1,5 @@
+import { SETTING_PARTS } from 'circle-design/components/section';
+import { kbdClass } from 'circle-design/components/kbd';
 import { useEffect, useState } from 'react';
 import { useRuntime } from '../app/context';
 import { t } from '../i18n';
@@ -12,7 +14,7 @@ import {
   validateKeybindings,
   type KeyAction,
 } from '../model/shortcuts';
-import { Button } from '../components/common';
+import { Button, SETTING } from '../components/common';
 
 const LABELS: Record<KeyAction, () => string> = {
   interrupt: () => t('stop the turn, or clear the box'),
@@ -119,9 +121,9 @@ export function KeybindingsEditor() {
   return (
     <div className="keybinding-list">
       {fixed.map(([label, chord]) => (
-        <div className="setting-row" key={chord}>
-          <span>{label}</span>
-          <kbd>{formatChord(chord)}</kbd>
+        <div className={SETTING} key={chord}>
+          <span className={SETTING_PARTS.text}>{label}</span>
+          <kbd className={kbdClass({ plain: true })}>{formatChord(chord)}</kbd>
         </div>
       ))}
       {(Object.keys(KEY_ACTIONS) as KeyAction[]).map((action) => {
@@ -130,9 +132,9 @@ export function KeybindingsEditor() {
         const chord = typeof keys === 'string' ? keys : keys[0]!;
         const custom = Object.hasOwn(saved, action);
         return (
-          <div className="setting-row" key={action}>
-            <span>{LABELS[action]()}</span>
-            <kbd>
+          <div className={SETTING} key={action}>
+            <span className={SETTING_PARTS.text}>{LABELS[action]()}</span>
+            <kbd className={kbdClass({ plain: true })}>
               {capturing === action
                 ? t('press the new key')
                 : formatChord(chord)}

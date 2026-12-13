@@ -8,6 +8,3 @@
 .recovered-inputs .recovered-input-confirm {
   align-items: center;
 }
-.recovered-inputs .recovered-input-confirm > span {
-  color: var(--secondary);
-}

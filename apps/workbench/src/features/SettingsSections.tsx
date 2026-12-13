@@ -1,3 +1,5 @@
+import { SECTION_PARTS, SETTING_PARTS } from 'circle-design/components/section';
+import { BASE } from 'circle-design/base';
 import { useState } from 'react';
 import {
   setTerminalAccessibility,
@@ -14,7 +16,16 @@ import { UpdateControl } from './Update';
 import { VERSION } from '../../../../src/version';
 import { useRuntime } from '../app/context';
 import { taskWorkspaceIds } from '../model/session-management';
-import { Page, Button, Choice, Facts, Switch } from '../components/common';
+import {
+  Page,
+  Button,
+  Choice,
+  Facts,
+  Switch,
+  FIELD_BLOCK,
+  SECTION,
+  SETTING,
+} from '../components/common';
 import { TEXT_SIZES, textSizes } from '../theme';
 import { LANGUAGES, languageChoice, setLanguage, t } from '../i18n';
 import type { DialogId, TextSize } from '../model/types';
@@ -136,7 +147,7 @@ export function BehaviorSection() {
           })
         }
       />
-      <div className="setting-row">
+      <div className={SETTING}>
         <Switch
           label={t('hide thinking in new sessions')}
           checked={settings.hideThinking}
@@ -195,7 +206,7 @@ export function AboutSection() {
               : t('this browser only'),
         }}
       />
-      <div className="setting-row">
+      <div className={SETTING}>
         <Switch
           label={t('check for updates')}
           checked={settings.updateCheck}
@@ -233,12 +244,12 @@ export function HooksSection() {
         'Hooks run shell commands you configured. A deny overrides every approval mode, including auto.',
       )}
     >
-      <p className="panel-note">
+      <p className={`${BASE.meta} panel-note`}>
         {t(
           'Hooks are written under hooks in settings.json, in a pack, or in a skill. A skill hook runs after that skill is loaded in this session.',
         )}
       </p>
-      <div className="setting-row">
+      <div className={SETTING}>
         <Switch
           label={t('show hook allowed notices')}
           checked={settings.showHookAllow === true}
@@ -250,26 +261,26 @@ export function HooksSection() {
         />
       </div>
       {settings.hooksDisabled && (
-        <p className="panel-note">
+        <p className={`${BASE.meta} panel-note`}>
           {t('Hooks are off: disableAllHooks is set.')}
         </p>
       )}
       {settings.hooksUntrusted && (
-        <p className="panel-note">
+        <p className={`${BASE.meta} panel-note`}>
           {t('Project hooks are not running until this folder is trusted.')}
         </p>
       )}
       {(settings.hooks ?? []).length === 0 ? (
-        <p className="panel-note">{t('no hooks')}</p>
+        <p className={`${BASE.meta} panel-note`}>{t('no hooks')}</p>
       ) : (
         settings.hooks!.map((hook) => (
           <div
-            className="setting-row"
+            className={SETTING}
             key={`${hook.source}:${hook.event}:${hook.matcher}:${hook.name}:${hook.command}`}
           >
-            <span>
+            <span className={SETTING_PARTS.text}>
               {hook.name}
-              <small>
+              <small className={SETTING_PARTS.hint}>
                 {hook.source === 'user'
                   ? t('user')
                   : hook.source === 'project'
@@ -309,12 +320,14 @@ export function WorkspaceSection({
       title={t('workspace')}
       description={t('The folder Circle starts in, and the folders it trusts.')}
     >
-      <section className="settings-block">
-        <h2>{t('default workspace')}</h2>
-        <div className="setting-row">
-          <span>
+      <section className={`${SECTION} settings-block`}>
+        <h2 className={SECTION_PARTS.title}>{t('default workspace')}</h2>
+        <div className={SETTING}>
+          <span className={SETTING_PARTS.text}>
             {t('folder')}
-            <small>{settings.workspaceFolder}</small>
+            <small className={SETTING_PARTS.hint}>
+              {settings.workspaceFolder}
+            </small>
           </span>
           {runtime.mode === 'live' && (
             <Button
@@ -329,13 +342,13 @@ export function WorkspaceSection({
             </Button>
           )}
         </div>
-        <p className="panel-note">
+        <p className={`${BASE.meta} panel-note`}>
           {t(
             'changing the folder does not move your files; the new folder still needs trust',
           )}
         </p>
         {settings.oldWorkspaceFolder && (
-          <p className="panel-note">
+          <p className={`${BASE.meta} panel-note`}>
             {t(
               'the old default folder {path} keeps its sessions until you delete it by hand',
               { path: settings.oldWorkspaceFolder },
@@ -344,12 +357,14 @@ export function WorkspaceSection({
         )}
       </section>
       {!!settings.taskFolder && (
-        <section className="settings-block">
-          <h2>{t('tasks with no project')}</h2>
-          <div className="setting-row">
-            <span>
+        <section className={`${SECTION} settings-block`}>
+          <h2 className={SECTION_PARTS.title}>{t('tasks with no project')}</h2>
+          <div className={SETTING}>
+            <span className={SETTING_PARTS.text}>
               {t('folder')}
-              <small>{settings.taskFolder}</small>
+              <small className={SETTING_PARTS.hint}>
+                {settings.taskFolder}
+              </small>
             </span>
             {runtime.mode === 'live' && (
               <Button
@@ -364,7 +379,7 @@ export function WorkspaceSection({
               </Button>
             )}
           </div>
-          <p className="panel-note">
+          <p className={`${BASE.meta} panel-note`}>
             {t(
               'a task you start outside a project gets a folder of its own here, and is listed apart from your projects',
             )}
@@ -392,7 +407,7 @@ export function GitSection() {
         'Whether the commits and pull requests Circle makes credit Circle.',
       )}
     >
-      <div className="setting-row">
+      <div className={SETTING}>
         <Switch
           label={t('credit Circle in commits and pull requests')}
           checked={snapshot.settings.attribution}
@@ -403,7 +418,7 @@ export function GitSection() {
           }
         />
       </div>
-      <p className="panel-note">
+      <p className={`${BASE.meta} panel-note`}>
         {t(
           'When enabled in a Git repository, Circle asks the model to credit Circle in commits and pull requests. The commit author follows your attribution settings.',
         )}
@@ -424,9 +439,9 @@ export function FilesSection({
         'Files a session may read outside a project, and name-based protections for sensitive files.',
       )}
     >
-      <section className="settings-block">
-        <h2>{t('external file access')}</h2>
-        <p className="panel-note">
+      <section className={`${SECTION} settings-block`}>
+        <h2 className={SECTION_PARTS.title}>{t('external file access')}</h2>
+        <p className={`${BASE.meta} panel-note`}>
           {t(
             'Exact-file permissions belong to the current session, not global preferences.',
           )}
@@ -470,7 +485,7 @@ export function LaunchSection() {
     <Page title={t('launch options')}>
       <textarea
         aria-label={t('launch arguments')}
-        className="input short"
+        className={`${FIELD_BLOCK} short`}
         value={launch}
         onChange={(event) => setLaunch(event.target.value)}
       />

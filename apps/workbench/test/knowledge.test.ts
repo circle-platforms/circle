@@ -21,6 +21,7 @@ import {
   KnowledgePage,
   KnowledgeShareRefusalNotice,
   KnowledgeSyncStatus,
+  knowledgeStateTone,
 } from '../src/features/KnowledgePage.tsx';
 import { PreviewRuntime } from '../src/model/state.ts';
 import { RuntimeProvider } from '../src/app/context.tsx';
@@ -96,27 +97,60 @@ test('sync settings has its own section and plugin pages cannot replace the new 
       /reserved/,
     );
 });
-test('knowledge CSS follows the pane boundary, token surfaces and independent status text/dots', () => {
+test("knowledge CSS keeps the pane boundary, the detail column is the library's, and no state colours of its own", () => {
   const css = readFileSync(
     new URL('../src/features/knowledge.css', import.meta.url),
     'utf8',
   );
   assert.match(css, /380px/);
   assert.match(css, /max-width:\s*1179px/);
-  assert.match(css, /var\(--drawer\)/);
-  assert.match(css, /var\(--status-pass-text\)/);
-  assert.match(css, /var\(--positive\)/);
-  // Pending verification is the design system's muted hollow dot, not a warning.
-  assert.match(
-    css,
-    /\.knowledge-state\.unverified > i \{\s*background: transparent;\s*box-shadow: inset 0 0 0 1\.5px var\(--status-muted\);/,
+  // The regions' grounds and the lines between them are the design library's frame regions.
+  const page = readFileSync(
+    new URL('../src/features/KnowledgePage.tsx', import.meta.url),
+    'utf8',
   );
+  assert.match(page, /\$\{WB_PARTS\.detail\} knowledge-inspector`/);
+  assert.match(page, /\$\{WB_PARTS\.pageTop\} knowledge-page-header`/);
+  // An item's state is the library's entry, memory or status (see the tone test), never a rule here.
+  assert.doesNotMatch(css, /knowledge-state/);
+  // What is left is the page's layout: sizes, scrolling and spacing; every region's ground and line and every
+  // component's colours, type, corners and shadows are the library's.
   assert.doesNotMatch(
     css,
-    /\.unverified\)? > i,?\s*[^{]*\{\s*background: var\(--status-warn\)/,
+    /(?:^|[{;\s])(?:color|background(?:-color)?|border(?:-[a-z]+)?|font(?:-[a-z]+)?|box-shadow|text-decoration)\s*:/m,
   );
   assert.doesNotMatch(css, /#[0-9a-f]{3,8}\b/i);
 });
+test('an item waiting for verification takes the hollow ring, never a warning; a conflict or unreadable files warn', () => {
+  const row = (patch: Record<string, unknown>) =>
+    ({
+      id: 'synthetic',
+      token: 'synthetic',
+      kind: 'entry',
+      title: 'synthetic',
+      path: '/',
+      status: 'verified',
+      sources: 0,
+      ...patch,
+    }) as Parameters<typeof knowledgeStateTone>[0];
+  assert.equal(knowledgeStateTone(row({ status: 'unverified' })), 'pending');
+  assert.equal(knowledgeStateTone(row({ status: 'conflicted' })), 'warn');
+  assert.equal(knowledgeStateTone(row({ status: 'verified' })), 'pass');
+  assert.equal(
+    knowledgeStateTone(row({ kind: 'memory', status: 'enabled' })),
+    'pass',
+  );
+  assert.equal(
+    knowledgeStateTone(row({ kind: 'workflow', availability: 'unavailable' })),
+    'warn',
+  );
+  assert.equal(
+    knowledgeStateTone(row({ kind: 'skill', availability: 'manifest-only' })),
+    undefined,
+  );
+  assert.equal(knowledgeStateTone(row({ status: 'deleted' })), undefined);
+});
+
 test('boundary errors are localized without echoing raw host errors or paths', () => {
   setLanguage('zh-CN', storage);
   const message = knowledgeError(
@@ -323,7 +357,7 @@ for (const section of ['knowledge', 'memory'] as const)
       setLanguage(language, storage);
       const html = render(),
         scopes = html.match(
-          /class="segmented knowledge-scopes"[\s\S]*?<\/div>/,
+          /class="ch-seg segmented knowledge-scopes"[\s\S]*?<\/div>/,
         )![0];
       assert.equal((scopes.match(/<button/g) ?? []).length, 1);
       assert.match(scopes, /aria-pressed="true"/);
@@ -345,7 +379,7 @@ for (const section of ['knowledge', 'memory'] as const)
       assert.doesNotMatch(line, /Hub/);
       status.bound = true;
       const connected = render().match(
-        /class="segmented knowledge-scopes"[\s\S]*?<\/div>/,
+        /class="ch-seg segmented knowledge-scopes"[\s\S]*?<\/div>/,
       )![0];
       assert.equal((connected.match(/<button/g) ?? []).length, 3);
       assert.ok(

@@ -42,6 +42,7 @@ import {
 } from './helpers/native-terminal-journey.mjs';
 import { openNativeProjectFile } from './helpers/native-project-file.mjs';
 import { holdMenuExit } from './helpers/menu-exit.mjs';
+import { designComponent } from './helpers/design.mjs';
 import { runNativeKeyboardJourney } from './helpers/native-keyboard-journey.mjs';
 import { runNativeInputRecovery } from './helpers/native-input-recovery.mjs';
 import { runNativeBrowserStream } from './helpers/native-browser-stream.mjs';
@@ -61,6 +62,7 @@ import {
 } from './helpers/native-journey-platform.mjs';
 // Real renderer interactions; RPC is limited to fixture preparation and effect queries.
 import { _electron as electron } from 'playwright';
+
 import assert from 'node:assert/strict';
 import {
   mkdtemp,
@@ -83,6 +85,9 @@ import { patience } from './helpers/patience.mjs';
 import { saveWithShortcut } from './helpers/native-editor-save.mjs';
 import { listenForBrowser } from '../../../tests/browser-port.mjs';
 import { expectedSessionChanges } from './helpers/native-changes-oracle.mjs';
+
+// The library's diff marks an added and a removed row with these
+const { DIFF_PARTS } = await designComponent('diff');
 const require = createRequire(import.meta.url);
 const root = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const packaged = !!process.env.CIRCLE_DESKTOP_EXECUTABLE;
@@ -266,11 +271,11 @@ const until = async (predicate, label, ms = 20000) => {
 // Chooses a settings option. The settings page can re-render the whole row
 // while the runtime publishes state, so a click can keep landing on a button
 // that was just replaced: aim each try briefly and check the result, which is
-// the button pressed, not the click.
+// the option checked, not the click. The options are the design library's radios.
 const choose = async (button, label) => {
   const deadline = Date.now() + patience(15000);
   while (
-    (await button.getAttribute('aria-pressed').catch(() => null)) !== 'true'
+    (await button.getAttribute('aria-checked').catch(() => null)) !== 'true'
   ) {
     assert(Date.now() < deadline, label);
     await button.click({ timeout: 2000 }).catch(() => {});
@@ -687,8 +692,9 @@ try {
     }
   };
   // The work drawer's modes, by the buttons in the top bar.
+  // A mode's button by its name; a running count may follow it.
   const modeButton = (kind) =>
-    page.getByRole('button', { name: `${kind} panel`, exact: true });
+    page.getByRole('button', { name: new RegExp(`^${kind} panel(, |$)`) });
   const openMode = async (kind) => {
     const toggle = modeButton(kind);
     if ((await toggle.getAttribute('aria-pressed')) !== 'true')
@@ -1309,7 +1315,7 @@ try {
             .getByText(path, { exact: true })
             .waitFor();
           await file
-            .locator('.changes-diff span.added')
+            .locator(`.changes-diff .${DIFF_PARTS.add}`)
             .filter({ hasText: line })
             .waitFor();
         };
@@ -1328,7 +1334,7 @@ try {
           .getByText('changes-deleted.txt', { exact: true })
           .waitFor();
         await file
-          .locator('.changes-diff span.removed')
+          .locator(`.changes-diff .${DIFF_PARTS.del}`)
           .filter({ hasText: 'JOURNEY_DELETED_LINE' })
           .waitFor();
         // A deleted file is only named: its path opens nothing
@@ -2211,14 +2217,14 @@ try {
           .getByRole('button', { name: /^(settings|设置)$/, exact: true })
           .click();
         await choose(
-          page.getByRole('button', {
+          page.getByRole('radio', {
             name: locale === 'en' ? 'English' : '简体中文',
             exact: true,
           }),
           'language chosen',
         );
         await choose(
-          page.getByRole('button', {
+          page.getByRole('radio', {
             name: theme === 'dark' ? /^(dark|深色)$/ : /^(light|浅色)$/,
             exact: true,
           }),
@@ -2441,11 +2447,11 @@ try {
           .last()
           .click();
         await choose(
-          page.getByRole('button', { name: language, exact: true }),
+          page.getByRole('radio', { name: language, exact: true }),
           'language chosen',
         );
         await choose(
-          page.getByRole('button', {
+          page.getByRole('radio', {
             name: theme === 'dark' ? /^(dark|深色)$/ : /^(light|浅色)$/,
           }),
           'theme chosen',

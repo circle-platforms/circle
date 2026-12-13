@@ -1,11 +1,12 @@
 .virtual-file-tree {
+  /* The scroller of a virtual list: the rows are placed in its space by their index. */
   position: relative;
   flex: 1;
+  display: block;
   min-height: 120px;
   height: 100%;
   overflow: auto;
   scrollbar-gutter: stable;
-  outline: none;
 }
 .virtual-file-tree-space {
   position: relative;
@@ -15,87 +16,12 @@
   position: absolute;
   inset-inline: 0;
   box-sizing: border-box;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  padding-block: 0;
-  padding-inline-end: 8px;
-  white-space: nowrap;
-  cursor: pointer;
-  border-radius: 4px;
-}
-.virtual-file-tree-row > svg {
-  flex: none;
-}
-/* A folder is a row like the files beside it, in their size and colour. */
-.virtual-file-tree .virtual-file-tree-row.tree-folder {
-  color: inherit;
-  font-size: inherit;
-}
-.virtual-file-tree-label {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.virtual-file-tree-row:hover {
-  background: var(--hover);
-}
-.virtual-file-tree-row.active {
-  background: var(--active);
-}
-.virtual-file-tree:focus-visible .tree-focused {
-  outline: 1px solid var(--focus-ring);
-  outline-offset: -1px;
-}
-.virtual-file-tree-row small {
-  color: var(--muted);
 }
 .files-panel > .virtual-file-tree {
   min-height: 120px;
 }
 
+/* The line under the tree is the Circle design library's tree status line. */
 .file-listing-status {
-  display: flex;
   flex: none;
-  flex-wrap: wrap;
-  gap: 4px 10px;
-  padding: 6px;
-  font-size: var(--ui-small);
-  color: var(--muted);
-}
-.file-listing-status[role='alert'] {
-  color: var(--negative-text);
-}
-
-/* A changed file's name takes the colour of its change, with its letter at the end; a
-   folder with a changed file somewhere beneath it carries a small dot. */
-.virtual-file-tree-row.changed-M .virtual-file-tree-label {
-  color: var(--status-warn-text);
-}
-.virtual-file-tree-row.changed-A .virtual-file-tree-label {
-  color: var(--status-pass-text);
-}
-.virtual-file-tree-row .file-letter {
-  flex: none;
-  width: 12px;
-  font-family: var(--mono);
-  font-size: var(--ui-tiny, 11px);
-  font-weight: 600;
-  text-align: center;
-}
-.virtual-file-tree-row .file-letter[data-letter='M'] {
-  color: var(--status-warn-text);
-}
-.virtual-file-tree-row .file-letter[data-letter='A'] {
-  color: var(--status-pass-text);
-}
-.virtual-file-tree-row .file-dot {
-  flex: none;
-  width: 5px;
-  height: 5px;
-  margin-inline: 4px;
-  border-radius: 50%;
-  background: var(--attention);
 }

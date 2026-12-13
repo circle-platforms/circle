@@ -124,6 +124,7 @@ export interface Message {
   };
   label?: string;
   attachments?: Attachment[];
+  automationNotice?: import('../../../../src/session_automation_text').AutomationNotice;
   runtimeNotice?: import('../../../../src/runtime_notice').GitHubRuntimeNotice;
   /** A runtime notice, separate from user/model text, for interface translation. */
   planCompleted?: number;
@@ -209,7 +210,13 @@ export interface Session {
   hiddenIds: string[];
   undoStack: string[][];
   attachments: Attachment[];
-  queue: { id: string; text: string; kind: 'steering' | 'follow-up' }[];
+  queue: {
+    id: string;
+    text: string;
+    display?: string;
+    editText?: string;
+    kind: 'steering' | 'follow-up';
+  }[];
   queueVersion?: number;
   state: 'idle' | 'waiting' | 'paused';
   controlWaiting?: boolean;
@@ -623,6 +630,8 @@ export interface VersionRequirementView {
   status: 'pending' | 'updating' | 'dismissed';
 }
 export interface CommandResult {
+  openQueue?: boolean;
+  automationNotice?: Message['automationNotice'];
   openSession?: boolean;
   /** Ctrl+N / new session: the empty conversation should take the keyboard. */
   focusComposer?: boolean;
@@ -679,9 +688,13 @@ export interface RuntimePort {
    * Record a command's one-line answer in the conversation that asked for it, and
    * keep it there: a toast the person missed must not leave the answer nowhere.
    */
-  appendNotice: (sessionId: string, text: string) => void;
+  appendNotice: (
+    sessionId: string,
+    text: string,
+    automationNotice?: Message['automationNotice'],
+  ) => void;
   send: (
-    kind?: 'steering' | 'follow-up',
+    kind?: 'steering' | 'follow-up' | 'now',
   ) => CommandResult | Promise<CommandResult>;
   command: (
     name: string,

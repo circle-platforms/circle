@@ -925,3 +925,71 @@ test('a background command that ends during a turn reaches the endpoint in the r
     await runtime.close();
   }
 });
+test('a reply the endpoint streams in a loop is stopped, and the next request of the turn reads it without its repeats and ends with the note', async (t) => {
+  const root = scratch(t);
+  const home = join(root, 'home');
+  const bodies: { messages: { role: string; content: unknown }[] }[] = [];
+  const opening = '日志确认：导出按天分片，不会自动建目录。\n\n';
+  const round =
+    '`export settings split daily enable` 默认启用，需要先建目录。\n\n`export index rebuild all` 重建全部导出索引。\n\n';
+  const delta = (content: string, finish: string | null = null) => ({
+    choices: [{ index: 0, delta: { content }, finish_reason: finish }],
+  });
+  const base = await server(t, async (_request, response, body) => {
+    response.writeHead(200, { 'Content-Type': 'text/event-stream' });
+    // A request without tools is a side request (a title), no step of the turn
+    if (!(body.tools as unknown[] | undefined)?.length)
+      sse(response, delta('title', 'stop'));
+    else {
+      bodies.push(body as (typeof bodies)[number]);
+      if (bodies.length === 1) {
+        sse(response, delta(opening));
+        // The endpoint would go on for as long as it is read, and sends no finish
+        for (let sent = 0; sent < 80 && !response.destroyed; sent++)
+          sse(response, delta(round));
+      } else sse(response, delta('证书已导入', 'stop'));
+    }
+    response.end('data: [DONE]\n\n');
+  });
+  const settings = defaultSettings();
+  settings.auth = {
+    ...settings.auth,
+    base_url: base + '/v1',
+    model: 'gateway',
+  };
+  saveCredentials({ api_key: 'test-key' }, home);
+  const runtime = new AgentRuntime({
+    workspace: root,
+    home,
+    userHome: root,
+    localContext: true,
+    headless: true,
+    model: new GatewayModel(settings, home),
+    settings,
+  });
+  const times = (text: unknown) =>
+    String(text).split('export index rebuild all').length - 1;
+  try {
+    assert.equal((await runtime.harness.run('log in')).answer, '证书已导入');
+    assert.equal(bodies.length, 2);
+    // History keeps what the endpoint wrote until it was stopped
+    const stored = runtime.store
+      .messages(runtime.session.id)
+      .find((message) => message.role === 'assistant')!;
+    assert.equal(stored.completion?.client_stop, 'repetition');
+    assert.ok(times(stored.content) >= 4, String(times(stored.content)));
+    // The request after it reads what came before the loop and one round of it
+    const next = bodies[1]!.messages;
+    const sent = next.find((message) => message.role === 'assistant')!;
+    assert.ok(String(sent.content).startsWith(opening));
+    assert.equal(times(sent.content), 1);
+    // and ends with the note, a message of the user's turn
+    assert.equal(next.at(-1)!.role, 'user');
+    assert.match(
+      String(next.at(-1)!.content),
+      /^<system-reminder data-source="repetition-guard">\nYour previous response was stopped because it began repeating the same text\. The repeated part was not kept and is not part of this conversation\./,
+    );
+  } finally {
+    await runtime.close();
+  }
+});

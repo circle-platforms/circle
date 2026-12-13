@@ -26,7 +26,8 @@
     "@xterm/addon-fit": "0.11.0",
     "@xterm/addon-search": "0.16.0",
     "@xterm/xterm": "6.0.0",
-    "dompurify": "3.4.17",
+    "circle-design": "https://github.com/circle-platforms/circle-design/releases/download/v0.20.2/circle-design-0.20.2.tgz",
+    "dompurify": "3.5.0",
     "lucide-react": "1.55.0",
     "monaco-editor": "0.57.0",
     "radix-ui": "1.7.0",
@@ -54,6 +55,6 @@
     "fsevents": true
   },
   "overrides": {
-    "dompurify": "3.4.17"
+    "dompurify": "3.5.0"
   }
 }

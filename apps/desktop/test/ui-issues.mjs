@@ -226,8 +226,8 @@ try {
     location.hash = '/page/settings';
   });
   await page
-    .getByRole('group', { name: 'language', exact: true })
-    .getByRole('button', { name: '简体中文', exact: true })
+    .getByRole('radiogroup', { name: 'language', exact: true })
+    .getByRole('radio', { name: '简体中文', exact: true })
     .click();
   await page.evaluate((id) => {
     location.hash = '/session/' + id;
@@ -248,7 +248,7 @@ try {
   await page.evaluate(() => {
     location.hash = '/page/settings';
   });
-  await page.getByRole('button', { name: 'English', exact: true }).click();
+  await page.getByRole('radio', { name: 'English', exact: true }).click();
   await page.evaluate((id) => {
     location.hash = '/session/' + id;
   }, finished.activeSessionId);
@@ -308,8 +308,12 @@ try {
     await childRequest.locator('header small').innerText(),
     'general-purpose',
   );
+  // The count on the subagents button is read after its name.
   const subagentsBadge = page
-    .getByRole('button', { name: 'subagents panel', exact: true })
+    .getByRole('button', {
+      name: 'subagents panel, running a subagent',
+      exact: true,
+    })
     .locator('.drawer-mode-badge');
   assert.equal(await subagentsBadge.innerText(), '1');
   const subagentRow = inProgress.locator('.overview-row').filter({

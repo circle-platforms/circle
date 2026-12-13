@@ -153,7 +153,7 @@ try {
       .filter({ hasText: 'legacy-retry.ts' })
       .click();
     await page
-      .locator('.changes-file header')
+      .locator('.changes-file .diff-head')
       .getByText(/legacy-retry/)
       .waitFor();
     assert.equal(await page.locator('.changes-file .path-link').count(), 0);

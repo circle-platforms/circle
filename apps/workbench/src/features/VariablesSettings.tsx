@@ -1,6 +1,15 @@
+import { DIALOG_PARTS } from 'circle-design/components/dialog';
+import {
+  TABLE_PARTS,
+  tableClass,
+  tableWrapClass,
+} from 'circle-design/components/data-table';
+import { SECTION_PARTS } from 'circle-design/components/section';
+import { FIELD_PARTS } from 'circle-design/components/text-field';
+import { BASE } from 'circle-design/base';
 import { useState } from 'react';
 import { useRuntime } from '../app/context';
-import { Button, Modal } from '../components/common';
+import { Button, Modal, FIELD, OptionRow, SECTION } from '../components/common';
 import { t } from '../i18n';
 
 const NAME = /^[A-Z][A-Z0-9_]{0,63}$/;
@@ -101,9 +110,9 @@ export function VariablesSettings() {
     });
   };
   return (
-    <section className="settings-block">
-      <h2>{t('variables')}</h2>
-      <p className="panel-note">
+    <section className={`${SECTION} settings-block`}>
+      <h2 className={SECTION_PARTS.title}>{t('variables')}</h2>
+      <p className={`${BASE.meta} panel-note`}>
         {document.documentElement.dataset.desktop === 'win32'
           ? t(
               "Written as Windows writes environment variables: %NAME% in a tool's arguments takes the value when the tool runs. The model also reads the values.",
@@ -122,8 +131,8 @@ export function VariablesSettings() {
         onEdit={(name) => open('variable', name)}
         onDelete={(name) => remove('variable', name)}
       />
-      <h3>{t('secrets')}</h3>
-      <p className="panel-note">
+      <h3 className={SECTION_PARTS.label}>{t('secrets')}</h3>
+      <p className={`${BASE.meta} panel-note`}>
         {document.documentElement.dataset.desktop === 'win32'
           ? t(
               'Variables whose values the model never sees: it knows the name, and reads %NAME% wherever a value shows in output. A saved value is not shown again.',
@@ -157,57 +166,60 @@ export function VariablesSettings() {
               ? t('edit variable')
               : t('new variable')
         }
+        parts
       >
         {editing && (
           <form
-            className="form-stack"
             onSubmit={(event) => {
               event.preventDefault();
               submit(editing);
             }}
           >
-            <label>
-              {t('variable name')}
-              <input
-                required
-                autoFocus
-                spellCheck={false}
-                value={editing.name}
-                onChange={(event) => {
-                  const name = event.target.value.toUpperCase();
-                  setEditing({
-                    ...editing,
-                    name,
-                    secret:
-                      editing.kind === 'secret' ||
-                      (editing.chosen
-                        ? editing.secret
-                        : SECRET_NAME.test(name)),
-                  });
-                }}
-              />
-            </label>
-            <label>
-              {t('variable value')}
-              <input
-                type={editing.secret ? 'password' : 'text'}
-                autoComplete="off"
-                spellCheck={false}
-                required={editing.kind === 'variable' || !editing.previous}
-                placeholder={
-                  editing.kind === 'secret' && editing.previous
-                    ? t('leave empty to keep the value')
-                    : undefined
-                }
-                value={editing.value}
-                onChange={(event) =>
-                  setEditing({ ...editing, value: event.target.value })
-                }
-              />
-            </label>
-            <label className="check-label variable-secret">
-              <input
+            <div className={`${DIALOG_PARTS.body} form-stack`}>
+              <label className={FIELD_PARTS.field}>
+                <span className={FIELD_PARTS.label}>{t('variable name')}</span>
+                <input
+                  className={FIELD}
+                  required
+                  autoFocus
+                  spellCheck={false}
+                  value={editing.name}
+                  onChange={(event) => {
+                    const name = event.target.value.toUpperCase();
+                    setEditing({
+                      ...editing,
+                      name,
+                      secret:
+                        editing.kind === 'secret' ||
+                        (editing.chosen
+                          ? editing.secret
+                          : SECRET_NAME.test(name)),
+                    });
+                  }}
+                />
+              </label>
+              <label className={FIELD_PARTS.field}>
+                <span className={FIELD_PARTS.label}>{t('variable value')}</span>
+                <input
+                  className={FIELD}
+                  type={editing.secret ? 'password' : 'text'}
+                  autoComplete="off"
+                  spellCheck={false}
+                  required={editing.kind === 'variable' || !editing.previous}
+                  placeholder={
+                    editing.kind === 'secret' && editing.previous
+                      ? t('leave empty to keep the value')
+                      : undefined
+                  }
+                  value={editing.value}
+                  onChange={(event) =>
+                    setEditing({ ...editing, value: event.target.value })
+                  }
+                />
+              </label>
+              <OptionRow
                 type="checkbox"
+                label={t('secret: the model never sees the value')}
                 checked={editing.secret}
                 // A secret's value is not known here, so it cannot become plain again
                 disabled={editing.kind === 'secret'}
@@ -219,9 +231,8 @@ export function VariablesSettings() {
                   })
                 }
               />
-              {t('secret: the model never sees the value')}
-            </label>
-            <div className="dialog-actions">
+            </div>
+            <div className={DIALOG_PARTS.foot}>
               <Button type="button" onClick={() => setEditing(null)}>
                 {t('cancel')}
               </Button>
@@ -260,39 +271,46 @@ function VariableTable({
   const current = rows.some(([name]) => name === selected) ? selected : null;
   return (
     <div className="variable-table">
-      <div className="variable-table-frame">
-        <table aria-label={label}>
-          <thead>
-            <tr>
-              <th>{nameHeading ?? t('variable')}</th>
-              <th>{t('value')}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.length === 0 && (
-              <tr className="variable-empty-row">
-                <td className="variable-empty" colSpan={2}>
-                  {empty}
-                </td>
+      <div
+        className={`${tableWrapClass({ fixed: true })} variable-table-frame`}
+      >
+        <div className={TABLE_PARTS.scroll}>
+          <table className={tableClass()} aria-label={label}>
+            <thead>
+              <tr>
+                <th>{nameHeading ?? t('variable')}</th>
+                <th>{t('value')}</th>
               </tr>
-            )}
-            {rows.map(([name, value]) => (
-              <tr
-                key={name}
-                tabIndex={0}
-                aria-selected={name === current}
-                onClick={() => onSelect(name)}
-                onDoubleClick={() => onEdit(name)}
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter') onEdit(name);
-                }}
-              >
-                <td>{name}</td>
-                <td>{value}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {rows.length === 0 && (
+                <tr className={`${TABLE_PARTS.empty} variable-empty-row`}>
+                  <td className="variable-empty" colSpan={2}>
+                    {empty}
+                  </td>
+                </tr>
+              )}
+              {rows.map(([name, value]) => (
+                <tr
+                  key={name}
+                  className={
+                    name === current ? TABLE_PARTS.selected : undefined
+                  }
+                  tabIndex={0}
+                  aria-selected={name === current}
+                  onClick={() => onSelect(name)}
+                  onDoubleClick={() => onEdit(name)}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter') onEdit(name);
+                  }}
+                >
+                  <td className={BASE.mono}>{name}</td>
+                  <td className={BASE.mono}>{value}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       </div>
       <div className="variable-table-actions">
         <Button type="button" onClick={onNew}>
