@@ -851,26 +851,29 @@ try {
   await main.evaluate(() => {
     location.hash = '#/page/settings';
   });
-  const themes = main.getByRole('group', { name: 'theme', exact: true });
-  const sizes = main.getByRole('group', { name: 'text size', exact: true });
+  const themes = main.getByRole('radiogroup', { name: 'theme', exact: true });
+  const sizes = main.getByRole('radiogroup', {
+    name: 'text size',
+    exact: true,
+  });
   for (const theme of ['dark', 'light']) {
-    await themes.getByRole('button', { name: theme, exact: true }).click();
+    await themes.getByRole('radio', { name: theme, exact: true }).click();
     await until(
       async () => (await look(popped)).theme === theme,
       `the window turns ${theme}`,
     );
   }
-  await sizes.getByRole('button', { name: 'larger', exact: true }).click();
+  await sizes.getByRole('radio', { name: 'larger', exact: true }).click();
   await until(
     async () => (await look(popped)).size === '17px',
     'the window takes the larger text',
   );
-  await sizes.getByRole('button', { name: 'default', exact: true }).click();
+  await sizes.getByRole('radio', { name: 'default', exact: true }).click();
   await until(
     async () => (await look(popped)).size === '14px',
     'and the default text again',
   );
-  await themes.getByRole('button', { name: 'auto', exact: true }).click();
+  await themes.getByRole('radio', { name: 'auto', exact: true }).click();
   for (const scheme of ['dark', 'light']) {
     await popped.emulateMedia({ colorScheme: scheme });
     await until(
@@ -1541,16 +1544,16 @@ try {
   const shown = (await look(liveTerminal)).theme;
   const other = shown === 'dark' ? 'light' : 'dark';
   await live
-    .getByRole('group', { name: 'theme', exact: true })
-    .getByRole('button', { name: other, exact: true })
+    .getByRole('radiogroup', { name: 'theme', exact: true })
+    .getByRole('radio', { name: other, exact: true })
     .click();
   await until(
     async () => (await look(liveTerminal)).theme === other,
     'the terminal window follows the theme',
   );
   await live
-    .getByRole('group', { name: 'text size', exact: true })
-    .getByRole('button', { name: 'large', exact: true })
+    .getByRole('radiogroup', { name: 'text size', exact: true })
+    .getByRole('radio', { name: 'large', exact: true })
     .click();
   await until(
     async () => (await look(liveTerminal)).size === '15px',

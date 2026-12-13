@@ -518,10 +518,10 @@ async function chromeControls() {
     () =>
       document.activeElement?.getAttribute('aria-label') === 'browser address',
   );
+  // The tab is the button that selects it; its close button stands beside it.
   await page
     .getByRole('tab')
     .filter({ hasText: 'Chrome controls fixture' })
-    .getByRole('button')
     .first()
     .click();
   await until(
@@ -531,10 +531,10 @@ async function chromeControls() {
   const shownTab = (await state()).tab;
   await key('Tab', ['control']);
   await until(async () => (await state()).tab !== shownTab, 'ctrl+tab');
+  // The tab is the button that selects it; its close button stands beside it.
   await page
     .getByRole('tab')
     .filter({ hasText: 'Chrome controls fixture' })
-    .getByRole('button')
     .first()
     .click();
   await until(async () => (await state()).tab === shownTab, 'tab shown again');
@@ -974,8 +974,9 @@ try {
   // and the browser's own menu.
   const hiddenViews = (views) =>
     views.length > 0 && views.every((view) => !view.visible);
+  // A mode's button by its name; a running count may follow it.
   const modeButton = (name) =>
-    page.getByRole('button', { name: `${name} panel`, exact: true });
+    page.getByRole('button', { name: new RegExp(`^${name} panel(, |$)`) });
   const browserMenu = page.getByRole('button', {
     name: 'browser menu',
     exact: true,
@@ -1040,7 +1041,7 @@ try {
       );
     }, 'full view did not resize the native page');
     await page
-      .getByRole('button', { name: 'exit full view', exact: true })
+      .getByRole('button', { name: 'full view', pressed: true, exact: true })
       .click();
     await waitHttp(matchesBox, 'leaving full view did not restore the page');
   }
@@ -1119,7 +1120,7 @@ try {
   );
   await page.screenshot({ path: join(output, 'desktop-light.png') });
   await route('/page/settings');
-  await page.getByRole('button', { name: 'dark', exact: true }).click();
+  await page.getByRole('radio', { name: 'dark', exact: true }).click();
   await page.waitForFunction(
     () => document.documentElement.dataset.theme === 'dark',
   );
@@ -1129,9 +1130,9 @@ try {
   // Close the drawer, which lies over the conversation in a narrow window: a second
   // press on the shown mode's button
   for (const mode of ['files', 'changes', 'browser', 'subagents', 'terminal']) {
+    // A running count may follow a mode's name (subagents while one works).
     const button = page.getByRole('button', {
-      name: `${mode} panel`,
-      exact: true,
+      name: new RegExp(`^${mode} panel(, |$)`),
     });
     if ((await button.getAttribute('aria-pressed')) === 'true')
       await button.click();
@@ -1336,23 +1337,23 @@ try {
     'browser pane',
   ].map((title) => `enable ${title} interface`);
   assert.equal(
-    await page.getByRole('checkbox').count(),
+    await page.getByRole('switch').count(),
     expectedInterfaces.length,
   );
   for (const name of expectedInterfaces)
     assert.equal(
-      await page.getByRole('checkbox', { name, exact: true }).count(),
+      await page.getByRole('switch', { name, exact: true }).count(),
       1,
-      `the interface list contains exactly one ${name} checkbox`,
+      `the interface list contains exactly one ${name} switch`,
     );
   await page
-    .getByRole('checkbox', {
+    .getByRole('switch', {
       name: 'enable file and diff inspector interface',
       exact: true,
     })
     .uncheck();
   await page
-    .getByRole('checkbox', {
+    .getByRole('switch', {
       name: 'enable file and diff inspector interface',
       exact: true,
     })

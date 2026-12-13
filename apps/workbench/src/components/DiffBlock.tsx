@@ -1,3 +1,5 @@
+import { DIFF_PARTS, diffClass } from 'circle-design/components/diff';
+import { Fragment, type ReactNode } from 'react';
 import type { DiffView } from '../model/types';
 import { tn } from '../i18n';
 
@@ -36,54 +38,65 @@ export function diffRowParts(
 export function DiffBlock({
   diff,
   path,
+  lead,
   compact = false,
   header = true,
 }: {
   diff: DiffView;
   path?: string;
+  /** What the head says first, in place of a plain path: the changes mode's letter and path. */
+  lead?: ReactNode;
   compact?: boolean;
   /** Off where the row above already says the path and the summary, as a tool call's does. */
   header?: boolean;
 }) {
   const parts = diffRowParts(diff.rows);
+  // The design library's change in the form a copy keeps: each row with its sign and
+  // number, one row a line.
   return (
-    <div className={`diff-block${compact ? ' compact' : ''}`}>
+    <figure
+      className={`${diffClass({ compact, copy: true })} diff-block${compact ? ' compact' : ''}`}
+    >
       {header && (
-        <header>
-          {path && <code>{path}</code>}
+        <figcaption className={`${DIFF_PARTS.head} diff-head`}>
+          {lead}
+          {path && <code className={DIFF_PARTS.path}>{path}</code>}
           <DiffSummary text={diff.summary} />
-        </header>
+        </figcaption>
       )}
       {diff.rows.length > 0 && (
-        <pre>
+        <pre className={`${DIFF_PARTS.body} ${DIFF_PARTS.rows}`}>
           {diff.rows.map((row, index) => {
             const part = parts[index]!;
+            const tone =
+              row.tone === 'added'
+                ? ` ${DIFF_PARTS.add}`
+                : row.tone === 'removed'
+                  ? ` ${DIFF_PARTS.del}`
+                  : '';
             return (
-              <span
-                key={index}
-                className={
-                  row.tone ?? (row.text.startsWith('@@') ? 'hunk' : 'context')
-                }
-              >
-                {part.gutter !== undefined && (
-                  <span className="diff-gutter">{part.gutter}</span>
+              <Fragment key={index}>
+                {index ? '\n' : null}
+                {part.gutter === undefined ? (
+                  <span className={DIFF_PARTS.hunk}>
+                    <span className="diff-text diff-whole">{part.text}</span>
+                  </span>
+                ) : (
+                  <span className={`${DIFF_PARTS.row}${tone}`}>
+                    <span className={`${DIFF_PARTS.gutter} diff-gutter`}>
+                      {part.gutter}
+                    </span>
+                    <span className={`${DIFF_PARTS.code} diff-text`}>
+                      {part.text}
+                    </span>
+                  </span>
                 )}
-                <span
-                  className={
-                    part.gutter === undefined
-                      ? 'diff-text diff-whole'
-                      : 'diff-text'
-                  }
-                >
-                  {part.text}
-                  {'\n'}
-                </span>
-              </span>
+              </Fragment>
             );
           })}
         </pre>
       )}
-    </div>
+    </figure>
   );
 }
 /**
@@ -94,9 +107,9 @@ export function DiffBlock({
 export function DiffSummary({ text }: { text: string }) {
   const counts = /^\+(\d+) -(\d+)$/.exec(text);
   return counts ? (
-    <span className="diff-count">
-      <span className="added">+{counts[1]}</span>
-      <span className="removed">−{counts[2]}</span>
+    <span className={`${DIFF_PARTS.stat} diff-count`}>
+      <span className={DIFF_PARTS.add}>+{counts[1]}</span>
+      <span className={DIFF_PARTS.del}>−{counts[2]}</span>
     </span>
   ) : (
     <span>{summary(text)}</span>

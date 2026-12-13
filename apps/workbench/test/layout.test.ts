@@ -22,33 +22,39 @@ test('hiding the sidebar does not leave a zero-width track', () => {
 });
 
 test('the rename field keeps the menu slot beside the row highlight', () => {
-  const field =
-    css.match(/\.session-row > \.session-rename\s*\{[^}]*\}/)?.[0] ?? '';
-  assert.match(field, /width:\s*auto/);
-  assert.match(field, /min-width:\s*0/);
-  assert.doesNotMatch(field, /width:\s*100%/);
-  const button =
-    sessionCss.match(/\.session-row > \.icon-button\s*\{[^}]*\}/)?.[0] ?? '';
+  // The design library's rename field flexes beside the slot; the workbench gives it no
+  // width of its own.
+  assert.doesNotMatch(css, /\.session-rename\s*\{[^}]*width:\s*100%/);
+  // The slot is as wide as the menu button, the library's small icon button.
   const gap = sessionCss.match(/\.session-menu-gap\s*\{[^}]*\}/)?.[0] ?? '';
-  assert.match(button, /width:\s*24px/);
-  assert.match(gap, /flex:\s*0 0 24px/);
-  assert.match(gap, /width:\s*24px/);
+  assert.match(gap, /flex:\s*0 0 var\(--control-height-xs\)/);
+  assert.match(gap, /width:\s*var\(--control-height-xs\)/);
 });
 
 test('an empty variable or secret row does not highlight on hover', () => {
-  const hover = css.indexOf('.variable-table tbody tr:hover');
-  const empty = css.indexOf('.variable-table tbody tr.variable-empty-row');
-  assert.ok(hover > 0 && empty > hover);
-  const block = css.slice(empty).match(/\{[^}]*\}/)?.[0] ?? '';
-  assert.match(block, /background:\s*transparent/);
-  assert.match(block, /cursor:\s*default/);
+  // The design library's table lights a row's cells on hover; its empty row, which the
+  // variables and secrets use, keeps its cells as they are.
   const table = readFileSync(
     fileURLToPath(
       new URL('../src/features/VariablesSettings.tsx', import.meta.url),
     ),
     'utf8',
   );
-  assert.match(table, /<tr className="variable-empty-row">/);
+  assert.match(
+    table,
+    /<tr className=\{`\$\{TABLE_PARTS\.empty\} variable-empty-row`\}>/,
+  );
+  const library = readFileSync(
+    fileURLToPath(import.meta.resolve('circle-design/workbench.css')),
+    'utf8',
+  );
+  const rule = library.indexOf('.ch-table tbody tr.ch-table-empty:hover td');
+  assert.ok(rule > 0);
+  assert.match(
+    library.slice(rule).match(/\{[^}]*\}/)?.[0] ?? '',
+    /background:\s*transparent/,
+  );
+  assert.doesNotMatch(css, /variable-empty-row/);
 });
 
 test('a session column keeps the composer inside the window', () => {
@@ -95,7 +101,9 @@ test('search, settings and hide are icons at the end of the sidebar footer', () 
     'utf8',
   );
   const footer = sidebar.slice(
-    sidebar.indexOf('<footer className="sidebar-footer">'),
+    sidebar.indexOf(
+      '<footer className={`${WB_PARTS.sideFoot} sidebar-footer`}>',
+    ),
   );
   const actions = footer.slice(footer.indexOf('sidebar-footer-actions'));
   assert.ok(

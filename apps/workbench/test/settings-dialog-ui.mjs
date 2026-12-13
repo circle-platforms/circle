@@ -158,8 +158,8 @@ async function open(width, theme, language) {
   await settings(page).waitFor();
   const zh = language === 'zh-CN';
   await page
-    .getByRole('group', { name: zh ? '主题' : 'theme', exact: true })
-    .getByRole('button', {
+    .getByRole('radiogroup', { name: zh ? '主题' : 'theme', exact: true })
+    .getByRole('radio', {
       name: zh ? (theme === 'dark' ? '深色' : '浅色') : theme,
       exact: true,
     })
@@ -271,7 +271,9 @@ try {
       [0, 'N/A'],
       [0, '0.0%'],
     ]) {
-      await page.evaluate(
+      // The meters go into the stored state before the page's own script reads it: once the page runs, its first
+      // layout (the web fonts arrive after the first render) can store the whole state again and drop them.
+      await page.addInitScript(
         ({ cacheRead, cache }) => {
           const key = 'circle.workbench.preview.v1';
           const state = JSON.parse(localStorage.getItem(key));
@@ -288,10 +290,12 @@ try {
             contextWindow: 1000,
           };
           localStorage.setItem(key, JSON.stringify(state));
-          location.hash = '/page/models';
         },
         { cacheRead, cache },
       );
+      await page.evaluate(() => {
+        location.hash = '/page/models';
+      });
       await page.reload();
       const fact = settings(page)
         .locator('dt')
@@ -429,16 +433,16 @@ try {
     // Appearance applies as it is clicked: there is nothing to save.
     await pick(page, 'appearance');
     await page
-      .getByRole('group', { name: 'theme', exact: true })
-      .getByRole('button', { name: 'dark', exact: true })
+      .getByRole('radiogroup', { name: 'theme', exact: true })
+      .getByRole('radio', { name: 'dark', exact: true })
       .click();
     await page.waitForFunction(
       () => document.documentElement.dataset.theme === 'dark',
     );
     assert.equal((await stored(page)).theme, 'dark');
     await page
-      .getByRole('group', { name: 'theme', exact: true })
-      .getByRole('button', { name: 'light', exact: true })
+      .getByRole('radiogroup', { name: 'theme', exact: true })
+      .getByRole('radio', { name: 'light', exact: true })
       .click();
     await page.waitForFunction(
       () => document.documentElement.dataset.theme === 'light',
@@ -449,8 +453,8 @@ try {
     // Sessions: the double Esc alone, with no model setting among them.
     await pick(page, 'sessions');
     await page
-      .getByRole('group', { name: 'double Esc', exact: true })
-      .getByRole('button', { name: 'fork the session', exact: true })
+      .getByRole('radiogroup', { name: 'double Esc', exact: true })
+      .getByRole('radio', { name: 'fork the session', exact: true })
       .click();
     await page.waitForFunction(
       () =>
@@ -477,8 +481,8 @@ try {
         }),
       });
     await defaults
-      .getByRole('group', { name: 'thinking depth', exact: true })
-      .getByRole('button', { name: 'low', exact: true })
+      .getByRole('radiogroup', { name: 'thinking depth', exact: true })
+      .getByRole('radio', { name: 'low', exact: true })
       .click();
     await page.waitForFunction(
       () =>
@@ -497,7 +501,7 @@ try {
 
     // Git: crediting Circle is its own switch, and not the version's.
     await pick(page, 'git');
-    const credit = page.getByRole('checkbox', {
+    const credit = page.getByRole('switch', {
       name: 'credit Circle in commits and pull requests',
       exact: true,
     });
@@ -521,11 +525,11 @@ try {
     await credit.setChecked(before);
     await pick(page, 'about & updates');
     assert.equal(
-      await page.getByRole('checkbox', { name: /credit Circle/ }).count(),
+      await page.getByRole('switch', { name: /credit Circle/ }).count(),
       0,
     );
     await page
-      .getByRole('checkbox', { name: 'check for updates', exact: true })
+      .getByRole('switch', { name: 'check for updates', exact: true })
       .waitFor();
     checks.push('crediting Circle is under git, not about');
 
@@ -558,7 +562,9 @@ try {
       .getByRole('button', { name: 'quit and replace', exact: true })
       .click();
     await page.getByRole('dialog', { name: 'quit and replace' }).waitFor();
-    assert.equal(await page.getByRole('dialog').count(), 2);
+    // The confirmation is a modal over the settings dialog, which stays open behind it,
+    // hidden from assistive technology while the confirmation is open.
+    assert.equal(await page.locator('[role="dialog"]').count(), 2);
     await confirmLinuxUpdate(page);
     await page.waitForFunction(() =>
       window.updateFixtureActions.includes('install'),

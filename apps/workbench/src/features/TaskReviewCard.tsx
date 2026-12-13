@@ -1,7 +1,14 @@
+import {
+  REQUEST_PARTS,
+  requestClass,
+} from 'circle-design/components/permission-request';
+import { FIELD_PARTS } from 'circle-design/components/text-field';
+import { linkClass } from 'circle-design/components/link';
+import { BASE } from 'circle-design/base';
 import { ClipboardCheck } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import type { TaskRecord } from '../../../desktop/src/workspace/task-store';
-import { Button } from '../components/common';
+import { Button, FIELD, OptionRow } from '../components/common';
 import { TaskEvidence } from './TaskEvidence';
 import { t, tn } from '../i18n';
 import { taskEvidence } from '../model/task-evidence';
@@ -151,19 +158,25 @@ function ReviewForm({
   const files = evidence?.paths.length ?? 0;
   return (
     <section
-      className="inline-request task-review-card"
+      className={`${requestClass()} inline-request task-review-card`}
       data-kind="review"
       aria-busy={busy}
     >
-      <header>
-        <ClipboardCheck size={14} />
+      <header className={REQUEST_PARTS.head}>
+        <ClipboardCheck size={14} className={BASE.icon} aria-hidden />
         <strong>{t('needs review')}</strong>
-        <span>{name}</span>
-        <small>{t('attempt {n}', { n: task.attempt })}</small>
+        <span className={REQUEST_PARTS.why}>{name}</span>
+        <small className={REQUEST_PARTS.from}>
+          {t('attempt {n}', { n: task.attempt })}
+        </small>
       </header>
       {files > 0 && (
         <p className="task-review-files">
-          <button type="button" className="text-button" onClick={onChanges}>
+          <button
+            type="button"
+            className={linkClass({ size: 'sm' })}
+            onClick={onChanges}
+          >
             {tn(files, '{n} file changed', '{n} files changed')}
           </button>
         </p>
@@ -196,21 +209,20 @@ function ReviewForm({
       {criteria.map((criterion) => {
         const value = checks[criterion] ?? { checked: false, evidence: '' };
         return (
-          <label key={criterion} className="task-review-criterion">
-            <span className="task-check">
-              <input
-                type="checkbox"
-                checked={value.checked}
-                onChange={(event) =>
-                  setChecks((previous) => ({
-                    ...previous,
-                    [criterion]: { ...value, checked: event.target.checked },
-                  }))
-                }
-              />
-              {criterion}
-            </span>
+          <div key={criterion} className="task-review-criterion">
+            <OptionRow
+              type="checkbox"
+              label={criterion}
+              checked={value.checked}
+              onChange={(event) =>
+                setChecks((previous) => ({
+                  ...previous,
+                  [criterion]: { ...value, checked: event.target.checked },
+                }))
+              }
+            />
             <textarea
+              className={FIELD}
               aria-label={t('review evidence for {criterion}', { criterion })}
               placeholder={t('what you checked and what you saw')}
               value={value.evidence}
@@ -221,11 +233,11 @@ function ReviewForm({
                 }))
               }
             />
-          </label>
+          </div>
         );
       })}
       {error && (
-        <p role="alert" className="request-failure">
+        <p role="alert" className={`${FIELD_PARTS.error} request-failure`}>
           {error}
         </p>
       )}
@@ -238,18 +250,19 @@ function ReviewForm({
               decide('reject', { reason: reason.trim() });
           }}
         >
-          <label>
-            <span className="task-review-label">
+          <label className={FIELD_PARTS.field}>
+            <span className={FIELD_PARTS.label}>
               {t('reason for sending it back')}
             </span>
             <textarea
+              className={FIELD}
               autoFocus
               aria-label={t('reason for sending it back')}
               value={reason}
               onChange={(event) => setReason(event.target.value)}
             />
           </label>
-          <div className="request-actions">
+          <div className={`${REQUEST_PARTS.acts} request-actions`}>
             <Button
               type="submit"
               className="primary"
@@ -267,7 +280,7 @@ function ReviewForm({
           </div>
         </form>
       ) : (
-        <div className="request-actions">
+        <div className={`${REQUEST_PARTS.acts} request-actions`}>
           <Button
             className="primary"
             disabled={!ready || busy}

@@ -1,82 +1,30 @@
-/* Conversation requests share the work drawer's quiet, label-first surfaces. */
-.inline-request {
-  border-color: var(--border);
-  border-inline-start: 2px solid var(--attention);
-  border-radius: 10px;
-  background: var(--surface);
-  gap: 12px;
-}
-.inline-request > header {
-  align-items: baseline;
-  flex-wrap: wrap;
-  row-gap: 4px;
-}
-.inline-request > header svg {
-  align-self: center;
-}
-.inline-request > header strong {
-  font-family: inherit;
-  font-size: var(--ui-small);
-  line-height: 1.5;
-  overflow-wrap: anywhere;
-}
-.inline-request > header small {
-  overflow-wrap: anywhere;
-}
+/* What a request is about: its file or target, a long one wrapping as a plain path does. */
 .request-source {
   display: flex;
-  align-items: center;
-  gap: 8px;
   min-width: 0;
 }
 .request-source code {
   min-width: 0;
-  flex: 1;
-  color: var(--secondary);
   overflow-wrap: anywhere;
-  font-size: var(--ui-small);
 }
-/* The path opens its file; a long one wraps as the plain path does */
 .request-source .path-link {
-  flex: 0 1 auto;
   white-space: normal;
 }
-/* A knowledge change in words: what it does, where, and how long. */
+/* A knowledge change in words: what it does, where, and how long; what it replaces is the
+   design library's request impact. A failure is the library's field error. Here only their
+   room. */
 .knowledge-change-preview p {
   margin: 0;
-  color: var(--fg);
   overflow-wrap: anywhere;
 }
 .knowledge-change-preview p + p {
   margin-top: 4px;
-  color: var(--secondary);
 }
 .request-failure {
-  margin: 0;
-  color: var(--negative-text);
-  overflow-wrap: anywhere;
-}
-.inline-request .request-explain {
-  flex-wrap: wrap;
-}
-.inline-request .approval-command {
-  white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 .inline-request[aria-busy='true'] {
   cursor: progress;
-}
-.tool-summary {
-  min-width: 0;
-  text-align: start;
-  gap: 8px;
-}
-.tool-group[data-waiting] .tool-summary {
-  color: var(--fg);
-}
-.tool-summary > .attention-dot {
-  flex: 0 0 auto;
-  align-self: center;
 }
 
 /* A finished task waits for your review, at the end of the task's own conversation. */
@@ -84,79 +32,20 @@
   display: flex;
   flex-direction: column;
 }
-.task-review-card .task-review-files {
-  margin: 0;
-  font-size: var(--ui-small);
-}
 .task-review-card .task-review-criterion {
   display: flex;
   flex-direction: column;
   gap: 6px;
 }
-.task-review-card .task-check {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  font-size: var(--ui-size);
-  line-height: 1.5;
-}
-.task-review-card input[type='checkbox'] {
-  flex: none;
-  width: auto;
-  margin: 3px 0 0;
-  padding: 0;
-  accent-color: var(--accent);
-}
 .task-review-card textarea {
   width: 100%;
   min-height: 52px;
-  padding: 7px 10px;
-  border: 1px solid var(--control-border);
-  border-radius: 7px;
-  background: var(--bg);
-  color: var(--fg);
-  font: inherit;
-  font-size: var(--ui-size);
-  resize: vertical;
 }
+/* Sending it back stands under the criteria in the card's own rhythm, as the library's
+   request card lays out its parts, with no line of its own; here its column. */
 .task-review-card .task-review-reject {
   display: flex;
   flex-direction: column;
   gap: 10px;
   padding-top: 10px;
-  border-top: 1px solid var(--border);
-}
-.task-review-card .task-review-reject label {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.task-review-card .task-review-label {
-  color: var(--secondary);
-  font-size: var(--ui-small);
-}
-
-/* A project hooks file waiting for approval: one row per hook, its command whole. */
-.hook-changes {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  font-size: var(--ui-small);
-}
-.hook-changes li {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-.hook-changes li[data-mark='changed'] strong,
-.hook-changes li[data-mark='removed'] strong {
-  color: var(--attention);
-}
-.hook-changes li[data-mark='unchanged'] {
-  color: var(--secondary);
 }

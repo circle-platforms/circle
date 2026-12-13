@@ -1,9 +1,13 @@
+import { SECTION_PARTS } from 'circle-design/components/section';
+import { FIELD_PARTS } from 'circle-design/components/text-field';
+import { WB_PARTS } from 'circle-design/components/workbench-shell';
+import { BASE } from 'circle-design/base';
 import { useEffect, useRef, useState } from 'react';
 import type { WorkspaceService } from '../../../desktop/src/workspace-protocol';
 import { workspaceCall } from '../model/workspace-client';
 import { recoveredDraft, type RecoveredInput } from '../model/recovered-input';
 import { useRuntime } from '../app/context';
-import { Button } from '../components/common';
+import { Button, TechDetails, TECH_PRE } from '../components/common';
 import { t, tn, dateLocale } from '../i18n';
 import './task-panel.css';
 import './recovered-inputs.css';
@@ -135,33 +139,36 @@ export function RecoveredInputs({ sessionId }: { sessionId: string }) {
   if (recovery?.items.length === 0 && !error && !notice) return null;
   return (
     <section
-      className="recovered-inputs task-recovery"
+      className={`${WB_PARTS.pageFoot} recovered-inputs task-recovery`}
       aria-label={t('unsent messages')}
     >
-      <header className="task-section-heading">
-        <strong>{t('unsent messages')}</strong>
+      <header className={`${SECTION_PARTS.head} task-section-heading`}>
+        <strong className={SECTION_PARTS.label}>{t('unsent messages')}</strong>
       </header>
-      <p className="panel-note">
+      <p className={`${BASE.meta} panel-note`}>
         {t(
           'these were waiting when Circle closed. nothing is sent until you choose.',
         )}
       </p>
       {error && (
         <div role="alert">
-          <p>
+          <p className={FIELD_PARTS.error}>
             {error.includes(
               t('added to the message box, but it could not be saved'),
             )
               ? error
               : t('could not restore unsent messages')}
           </p>
-          <details className="task-technical">
-            <summary>{t('details')}</summary>
-            <pre>{error}</pre>
-          </details>
+          <TechDetails className="task-technical" summary={t('details')}>
+            <pre className={TECH_PRE}>{error}</pre>
+          </TechDetails>
         </div>
       )}
-      {notice && <p role="status">{notice}</p>}
+      {notice && (
+        <p className={BASE.meta} role="status">
+          {notice}
+        </p>
+      )}
       {memoryOnly.length > 0 && (
         <Button onClick={retrySaving}>{t('try saving again')}</Button>
       )}
@@ -170,33 +177,39 @@ export function RecoveredInputs({ sessionId }: { sessionId: string }) {
         const shown = (input.payload.text || input.payload.display).trim();
         const attachments = input.payload.attachments?.length ?? 0;
         return (
-          <article key={input.id}>
-            <div className="task-recovery-title">
-              <strong className="recovered-input-text" title={shown}>
+          <article key={input.id} className={SECTION_PARTS.item}>
+            <div className={`${SECTION_PARTS.itemHead} task-recovery-title`}>
+              <strong
+                className={`${SECTION_PARTS.itemTitle} recovered-input-text`}
+                title={shown}
+              >
                 {shown.split('\n')[0]}
               </strong>
-              <small>
+              <small className={SECTION_PARTS.itemMeta}>
                 {new Date(input.createdAt).toLocaleString(dateLocale())}
                 {attachments > 0 &&
                   ' · ' + tn(attachments, '{n} attachment', '{n} attachments')}
               </small>
             </div>
-            <details className="task-technical">
-              <summary>{t('show full message')}</summary>
-              <pre>{input.payload.text}</pre>
+            <TechDetails
+              className="task-technical"
+              summary={t('show full message')}
+            >
+              <pre className={TECH_PRE}>{input.payload.text}</pre>
               {Object.entries(input.payload.pastes ?? {}).map(([id, text]) => (
-                <details key={id}>
-                  <summary>{t('pasted text')}</summary>
-                  <pre>{text}</pre>
-                </details>
+                <TechDetails key={id} summary={t('pasted text')}>
+                  <pre className={TECH_PRE}>{text}</pre>
+                </TechDetails>
               ))}
               {input.payload.attachments?.map((media, index) => (
                 <p key={index}>{media.filename}</p>
               ))}
-            </details>
+            </TechDetails>
             {discarding === input.id ? (
               <div className="tasks-actions recovered-input-confirm">
-                <span>{t('discard this message?')}</span>
+                <span className={SECTION_PARTS.text}>
+                  {t('discard this message?')}
+                </span>
                 <Button
                   className="danger"
                   disabled={busy}

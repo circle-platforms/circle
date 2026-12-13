@@ -12,7 +12,15 @@ import {
   type ReactNode,
 } from 'react';
 import { useSessionDisclosure } from '../model/presentation';
-import { Brain, ChevronDown, ChevronRight, LoaderCircle } from 'lucide-react';
+import { THINK_PARTS, thinkClass } from 'circle-design/components/thinking';
+import {
+  TOOLGROUP_PARTS,
+  toolGroupClass,
+} from 'circle-design/components/tool-group';
+import { toolCallsClass } from 'circle-design/components/tool-call';
+import { STREAM_PARTS } from 'circle-design/components/streaming';
+import { DIFF_PARTS } from 'circle-design/components/diff';
+import { Brain, ChevronRight } from 'lucide-react';
 import type { Message, Session } from '../model/types';
 import { toolSummary } from '../model/tool-summary';
 import { TurnClock } from './TurnClock';
@@ -133,48 +141,66 @@ function ToolGroupRow({
     return null;
   return (
     <div
-      className="tool-group"
+      className={`${toolGroupClass()} tool-group`}
+      data-state={
+        waiting ? 'waiting' : busy ? 'running' : failed ? 'failed' : 'done'
+      }
       data-busy={busy || undefined}
       data-waiting={waiting || undefined}
     >
       <button
-        className="tool-summary"
+        type="button"
+        className={`${TOOLGROUP_PARTS.head} tool-summary`}
         aria-expanded={open}
         aria-controls={open ? detailsId : undefined}
         onClick={() => setOpen(!open)}
       >
         {waiting ? (
-          <i className="attention-dot" aria-label={t('waiting for you')} />
+          <i
+            className={`${TOOLGROUP_PARTS.wait} attention-dot`}
+            aria-label={t('waiting for you')}
+          />
         ) : runningTool || turn ? (
-          <LoaderCircle size={13} className="spin" />
+          <i className={TOOLGROUP_PARTS.spin} aria-hidden="true" />
         ) : null}
-        <span className="tool-summary-text">
+        <span className={`${TOOLGROUP_PARTS.sum} tool-summary-text`}>
           {summary.segments.map((segment, index) => (
-            <span key={index} className={segment.failed ? 'failed' : undefined}>
+            <span
+              key={index}
+              className={
+                segment.failed ? `${TOOLGROUP_PARTS.fail} failed` : undefined
+              }
+            >
               {index > 0 && separator}
               {segment.text}
             </span>
           ))}
         </span>
         {(summary.added > 0 || summary.removed > 0) && (
-          <span className="diff-count">
-            <span className="added">+{summary.added}</span>
-            <span className="removed">−{summary.removed}</span>
+          <span className={`${TOOLGROUP_PARTS.diff} diff-count`}>
+            <span className={`${DIFF_PARTS.add} added`}>+{summary.added}</span>
+            <span className={`${DIFF_PARTS.del} removed`}>
+              −{summary.removed}
+            </span>
           </span>
         )}
         {failed > 0 && (
-          <span className="failed">
+          <span className={`${TOOLGROUP_PARTS.fail} failed`}>
             {tn(failed, '{n} failed', '{n} failed')}
           </span>
         )}
         {cancelled > 0 && (
-          <span>{tn(cancelled, '{n} cancelled', '{n} cancelled')}</span>
+          <span className={TOOLGROUP_PARTS.note}>
+            {tn(cancelled, '{n} cancelled', '{n} cancelled')}
+          </span>
         )}
         {rejected > 0 && (
-          <span>{tn(rejected, '{n} rejected', '{n} rejected')}</span>
+          <span className={TOOLGROUP_PARTS.note}>
+            {tn(rejected, '{n} rejected', '{n} rejected')}
+          </span>
         )}
         {running && !open && (
-          <code className="tool-running">
+          <code className={`${TOOLGROUP_PARTS.run} tool-running`}>
             {String(
               running.input.command ??
                 running.input.file_path ??
@@ -184,12 +210,16 @@ function ToolGroupRow({
           </code>
         )}
         {!open && shots.length > 0 && (
-          <span className="tool-shots-count">
+          <span className={`${TOOLGROUP_PARTS.note} tool-shots-count`}>
             {tn(shots.length, '{n} picture', '{n} pictures')}
           </span>
         )}
-        {turn && <TurnClock turn={turn} />}
-        {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+        {turn && <TurnClock turn={turn} className={TOOLGROUP_PARTS.clock} />}
+        <ChevronRight
+          size={14}
+          className={TOOLGROUP_PARTS.chev}
+          aria-hidden="true"
+        />
       </button>
       {!open && agents.length > 0 && (
         <AgentToolLinks agents={agents} onAgent={onAgent} />
@@ -197,18 +227,24 @@ function ToolGroupRow({
       {open && (
         <>
           {shots.length > 0 && (
-            <div className="tool-shots">
+            <div className={`${TOOLGROUP_PARTS.shots} tool-shots`}>
               {shots.map((shot) => (
                 <ImageThumb key={shot.id} attachment={shot} />
               ))}
             </div>
           )}
-          <div id={detailsId} className="tool-group-calls">
+          <div
+            id={detailsId}
+            className={`${TOOLGROUP_PARTS.list} tool-group-calls`}
+          >
             {stackedCalls(rows, showThinking).map((part) =>
               part.thinking ? (
                 <GroupThinking key={part.thinking.id} row={part.thinking} />
               ) : (
-                <div className="tool-stack" key={part.calls[0]!.id}>
+                <div
+                  className={`${toolCallsClass({ stack: true })} tool-stack`}
+                  key={part.calls[0]!.id}
+                >
                   {part.calls.map((row) => (
                     <div key={row.id} data-message-id={row.id}>
                       <GroupCall
@@ -280,7 +316,7 @@ function GroupThinking({ row }: { row: Message }) {
   return (
     <details
       data-message-id={row.id}
-      className="thinking group-thinking"
+      className={`${thinkClass()} thinking group-thinking`}
       open={opens && open}
       data-heading-only={opens ? undefined : true}
     >
@@ -290,14 +326,19 @@ function GroupThinking({ row }: { row: Message }) {
           if (opens) setOpen(!open);
         }}
       >
-        <Brain size={13} />
-        <span>{t('thinking')}</span>
-        <span className="thinking-preview">
+        <ChevronRight
+          size={12}
+          className={`${THINK_PARTS.chev} thinking-chevron`}
+          aria-hidden="true"
+        />
+        <Brain size={13} className={THINK_PARTS.icon} aria-hidden="true" />
+        <span className={THINK_PARTS.label}>{t('thinking')}</span>
+        <span className={`${THINK_PARTS.line} thinking-preview`}>
           {thinkingHeadline(row.thinking)}
         </span>
       </summary>
       {opens && (
-        <div className="thinking-body">
+        <div className={`${THINK_PARTS.body} thinking-body`}>
           <Markdown text={cleanThinking(row.thinking)} />
         </div>
       )}
@@ -308,11 +349,9 @@ function GroupThinking({ row }: { row: Message }) {
 /** The turn under way before its first tool: Circle's turning ring and the clock. */
 export function TurnRow({ turn }: { turn: NonNullable<Session['turn']> }) {
   return (
-    <div className="tool-group" data-busy>
-      <div className="tool-summary">
-        <span className="turn-ring" />
-        <TurnClock turn={turn} />
-      </div>
+    <div className={`${STREAM_PARTS.bar} turn-row`} data-busy>
+      <span className={`${STREAM_PARTS.ring} turn-ring`} aria-hidden="true" />
+      <TurnClock turn={turn} className={STREAM_PARTS.status} />
     </div>
   );
 }

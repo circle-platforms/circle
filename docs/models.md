@@ -30,6 +30,8 @@ The protocol is set by setup, never guessed from a model name: a model called `c
 
 On the OpenAI protocol, a tool call's `extra_content` is kept with the call in the session and sent back with it. Gemini's OpenAI-compatible endpoint puts its thought signature there (`extra_content.google.thought_signature`, on the first call of each step) and refuses the next request of the turn with HTTP 400 when it is missing. Like encrypted reasoning, it goes back only to the same API URL, key and model that wrote it. A turn that still holds a step without a signature this connection can send (one written by another model or key, or before Circle kept them) is refused that way once: Circle sends the request again with the value Google documents for a call its API did not write (`skip_thought_signature_validator`) on such steps, and that connection does so from then on. An endpoint that answers HTTP 400 naming `extra_content` gets the request once more without it, and that connection leaves it out from then on. In a stream whose calls carry no `index`, as Gemini's do, a new call id, or a name or arguments after a call that is already whole, starts the next call.
 
+Also on the OpenAI protocol, a response's reasoning is sent back with it as `reasoning_content` to the endpoints that ask for the whole response back: Moonshot's and the Kimi coding plans', as the model catalog lists them, whose Kimi K3 models always think. It goes back only to the same API URL, key and model that wrote it, so reasoning written before a model switch, or stored before Circle recorded whose it was, is not sent. An endpoint that answers HTTP 400 or 422 naming `reasoning_content` gets the request once more without it, and that connection leaves it out from then on. `replay_reasoning` in a model's [settings](settings.md) turns this on for another endpoint, or off for these.
+
 ## Switch models
 
 ```text
@@ -116,7 +118,7 @@ The wait between tries doubles each time up to a cap (2 minutes for rate limits,
 
 Additional checks protect a turn:
 
-- A model that repeats itself while thinking is sent again with a reminder, twice at most. One that repeats itself in its answer is stopped.
+- A model that repeats itself while thinking is sent again with a reminder, twice at most. One that repeats itself in its answer is stopped: its tool calls are not run, and the turn goes on with one more request, which ends with a note that the repeats were not kept. A second response stopped that way in the same turn ends the turn as a failure. History keeps the response as it was written; later requests and summaries read what came before the repeats and one round of them.
 - A response that ends without a complete finish signal, reaches its output limit, is filtered, pauses, or ends with an unknown reason is kept as incomplete and reported as a failure. Partial text stays in history. Tool calls in that response are not run, even if their arguments parse; matching error results keep the history balanced.
 - A normally ended response with neither text nor tool calls is reported as empty. Circle does not automatically continue or resend it. You can continue with another message.
 - Provider finish reasons, the actual output limit where one was sent, and client repetition stops are stored with new responses. Older records stay unchanged; a missing field is not inferred from token counts.

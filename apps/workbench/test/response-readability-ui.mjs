@@ -52,6 +52,8 @@ try {
           exact: true,
         });
         await table.waitFor();
+        // The table's columns are measured with the fonts they are drawn in.
+        await page.evaluate(() => document.fonts.ready);
         const words = await table.evaluate((element) => {
           const walker = document.createTreeWalker(
             element,
@@ -89,14 +91,21 @@ try {
           name: '结果',
           exact: true,
         });
-        const heading = await resultHeading.evaluate((el) => ({
-          whiteSpace: getComputedStyle(el).whiteSpace,
-          height: el.getBoundingClientRect().height,
-          lineHeight: parseFloat(getComputedStyle(el).lineHeight),
-        }));
+        // One line of words inside the cell's own padding.
+        const heading = await resultHeading.evaluate((el) => {
+          const style = getComputedStyle(el);
+          return {
+            whiteSpace: style.whiteSpace,
+            height:
+              el.getBoundingClientRect().height -
+              parseFloat(style.paddingTop) -
+              parseFloat(style.paddingBottom),
+            lineHeight: parseFloat(style.lineHeight),
+          };
+        });
         assert.equal(heading.whiteSpace, 'nowrap');
         assert.ok(
-          heading.height <= heading.lineHeight + 16,
+          heading.height <= heading.lineHeight + 2,
           'short result header stays on one line',
         );
         assert.equal(
@@ -118,9 +127,10 @@ try {
           await table.focus();
           for (let step = 0; step < 4; step++)
             await page.keyboard.press('ArrowRight');
+          // The keys scroll smoothly: measure once the scroll has come to its end.
           await page.waitForFunction(() => {
             const el = document.querySelector('.markdown-table-scroll');
-            return el.scrollLeft >= el.scrollWidth - el.clientWidth - 1;
+            return el.scrollLeft >= el.scrollWidth - el.clientWidth - 0.5;
           });
           const visibleResult = await resultHeading.evaluate((el) => {
             const bounds = el.getBoundingClientRect();
@@ -146,7 +156,7 @@ try {
         assert.equal(await summary.locator('.thinking-chevron').count(), 1);
         const before = await summary
           .locator('.thinking-chevron')
-          .evaluate((el) => getComputedStyle(el).transform);
+          .evaluate((el) => getComputedStyle(el).rotate);
         await summary.focus();
         await page.keyboard.press('Enter');
         assert.equal(
@@ -159,7 +169,7 @@ try {
         );
         const after = await summary
           .locator('.thinking-chevron')
-          .evaluate((el) => getComputedStyle(el).transform);
+          .evaluate((el) => getComputedStyle(el).rotate);
         assert.notEqual(after, before);
         await page.keyboard.press('Enter');
         assert.equal(

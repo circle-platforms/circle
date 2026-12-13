@@ -1,6 +1,6 @@
 import {
   buildPalette,
-  DEFAULT_DARK,
+  DESKTOP_DARK,
   DESKTOP_LIGHT,
   mix,
 } from '../../../src/ink/theme.js';
@@ -29,7 +29,8 @@ export interface WarningPage {
   nonce: string;
 }
 
-/** Chrome's privacy error, in Circle's colours: one page the user and the model both use. */
+/** Chrome's privacy error, in Circle's colours (the design library's text and ground, light and
+ * dark): one page the user and the model both use. */
 export function warningPage({
   token,
   certificate,
@@ -38,7 +39,7 @@ export function warningPage({
   lang,
   nonce,
 }: WarningPage): string {
-  const p = buildPalette(...(dark ? DEFAULT_DARK : DESKTOP_LIGHT));
+  const p = buildPalette(...(dark ? DESKTOP_DARK : DESKTOP_LIGHT));
   const rgb = (stop: number) => `rgb(${p.rainbow_stops[stop]![1].join(',')})`;
   const host = escape(certificate.host);
   const fill = (value: string) => escape(text(value)).replace('{host}', host);

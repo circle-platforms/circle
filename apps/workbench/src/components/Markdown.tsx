@@ -1,4 +1,10 @@
-import { memo } from 'react';
+import { PROSE } from 'circle-design/components/response';
+import {
+  TABLE_PARTS,
+  tableClass,
+  tableWrapClass,
+} from 'circle-design/components/data-table';
+import { Fragment, memo } from 'react';
 import { Code } from 'lucide-react';
 import { splitAutolink } from '../../../../src/autolink.ts';
 import { t, useLocale } from '../i18n';
@@ -7,7 +13,12 @@ import ReactMarkdown, { defaultUrlTransform } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { useSources, sourceLocation } from './SourceNavigation';
 import { remarkSourceLinks } from '../model/markdown-source-links';
-import { highlight } from './highlight';
+import { highlight, type HighlightToken } from './highlight';
+import {
+  CODE_PARTS,
+  CODE_TOKENS,
+  codeClass,
+} from 'circle-design/components/code-block';
 import { CopyButton } from './ui';
 
 const LANGUAGE_NAMES: Record<string, string> = {
@@ -40,31 +51,61 @@ function languageName(language?: string): string {
   );
 }
 
+// The highlighter's kinds, as the design library's token classes.
+const TOKEN_CLASS: Record<HighlightToken['kind'], string | undefined> = {
+  plain: undefined,
+  comment: CODE_TOKENS.comment,
+  string: CODE_TOKENS.string,
+  number: CODE_TOKENS.number,
+  keyword: CODE_TOKENS.keyword,
+  call: CODE_TOKENS.call,
+};
+
+/** The tokens cut into lines: the design library's code block draws one span a line. */
+function tokenLines(tokens: HighlightToken[]): HighlightToken[][] {
+  const lines: HighlightToken[][] = [[]];
+  for (const token of tokens) {
+    const parts = token.text.split('\n');
+    parts.forEach((text, index) => {
+      if (index) lines.push([]);
+      if (text) lines[lines.length - 1]!.push({ ...token, text });
+    });
+  }
+  if (lines.length > 1 && !lines[lines.length - 1]!.length) lines.pop();
+  return lines;
+}
+
+/** A reply's code, as the design library's code block: the language and the copy
+ * button in its head, one numbered line a line. */
 function CodeBlock({ language, code }: { language?: string; code: string }) {
-  const tokens = highlight(code, language);
+  const lines = tokenLines(highlight(code, language));
   return (
-    <div className="code-block">
-      <div className="code-block-bar">
-        <span className="code-lang">
-          <Code size={12} aria-hidden="true" />
-          {languageName(language)}
+    <figure className={codeClass()}>
+      <figcaption className={CODE_PARTS.head}>
+        <Code size={14} className={CODE_PARTS.icon} aria-hidden="true" />
+        <span className={CODE_PARTS.lang}>{languageName(language)}</span>
+        <span className={CODE_PARTS.tools}>
+          <CopyButton text={code} label={t('copy code')} code />
         </span>
-        <CopyButton text={code} label={t('copy code')} />
-      </div>
-      <pre>
+      </figcaption>
+      <pre className={CODE_PARTS.body}>
         <code>
-          {tokens.map((token, index) =>
-            token.kind === 'plain' ? (
-              <span key={index}>{token.text}</span>
-            ) : (
-              <span key={index} className={`token-${token.kind}`}>
-                {token.text}
+          {lines.map((line, index) => (
+            // A newline between the lines keeps them in copied text; the lines are blocks, so it takes no room.
+            <Fragment key={index}>
+              {index ? '\n' : null}
+              <span className={CODE_PARTS.line}>
+                {line.map((token, at) => (
+                  <span key={at} className={TOKEN_CLASS[token.kind]}>
+                    {token.text}
+                  </span>
+                ))}
               </span>
-            ),
-          )}
+            </Fragment>
+          ))}
         </code>
       </pre>
-    </div>
+    </figure>
   );
 }
 
@@ -116,7 +157,7 @@ export const Markdown = memo(function Markdown({ text }: { text: string }) {
   useLocale();
   const sources = useSources();
   return (
-    <div className="markdown">
+    <div className={`${PROSE} markdown`}>
       <ReactMarkdown
         remarkPlugins={
           sources
@@ -128,13 +169,15 @@ export const Markdown = memo(function Markdown({ text }: { text: string }) {
         }
         components={{
           table: ({ children }) => (
-            <div
-              className="markdown-table-scroll"
-              role="region"
-              aria-label={t('response table')}
-              tabIndex={0}
-            >
-              <table>{children}</table>
+            <div className={tableWrapClass()}>
+              <div
+                className={`${TABLE_PARTS.scroll} markdown-table-scroll`}
+                role="region"
+                aria-label={t('response table')}
+                tabIndex={0}
+              >
+                <table className={tableClass()}>{children}</table>
+              </div>
             </div>
           ),
           a: ({ children, href }) => (

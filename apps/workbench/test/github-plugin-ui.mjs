@@ -64,7 +64,7 @@ try {
           });
         const primaries = () =>
           detail
-            .locator('button.primary')
+            .locator('button.ch-btn--primary')
             .evaluateAll((nodes) => nodes.map((node) => node.textContent));
         // The dialog the details are shown in takes the keyboard when it opens, into its
         // search box; the switch is used after that, not under it.
@@ -73,12 +73,12 @@ try {
         );
         // The switch sits in the summary itself, not behind a fold.
         await detail.getByText(turnOn, { exact: true }).waitFor();
-        const toggle = detail.getByRole('checkbox', { name: 'enable GitHub' });
+        const toggle = detail.getByRole('switch', { name: 'enable GitHub' });
         // Switch accessibility label is translated while the plugin id remains literal.
         const control =
           language === 'en'
             ? toggle
-            : detail.getByRole('checkbox', { name: /GitHub/ });
+            : detail.getByRole('switch', { name: /GitHub/ });
         assert.equal(await control.isChecked(), false);
         await control.focus();
         await page.keyboard.press('Space');
@@ -154,11 +154,10 @@ try {
         for (const summary of await detail
           .locator('.context-source > summary')
           .all())
+          // The design library's technical details draw their own arrow.
           assert.equal(
-            await summary.evaluate(
-              (element) => getComputedStyle(element).display,
-            ),
-            'list-item',
+            await summary.locator('.ch-tech-chev').isVisible(),
+            true,
             'existing disclosure arrows stay visible',
           );
         assert.deepEqual(
@@ -263,13 +262,15 @@ try {
         assert.equal(await tryButton.isEnabled(), true);
         assert.equal(
           await tryButton.evaluate((button) =>
-            button.classList.contains('primary'),
+            button.classList.contains('ch-btn--primary'),
           ),
           false,
           'the example is a secondary action',
         );
         assert.equal(
-          await detail.locator('.github-summary button.primary').count(),
+          await detail
+            .locator('.github-summary button.ch-btn--primary')
+            .count(),
           0,
           'connected: nothing in the summary competes as a primary action',
         );
@@ -279,7 +280,7 @@ try {
               name: label('disconnect', '断开连接'),
               exact: true,
             })
-            .evaluate((button) => button.classList.contains('danger')),
+            .evaluate((button) => button.classList.contains('ch-btn--danger')),
           true,
         );
         // What Circle can do is listed in plain words, not folded.
@@ -389,7 +390,7 @@ try {
         await link.waitFor();
         await link.click();
         await detail.waitFor();
-        const off = detail.getByRole('checkbox', { name: /GitHub/ });
+        const off = detail.getByRole('switch', { name: /GitHub/ });
         await off.uncheck();
         const offIndex = await page.evaluate(
           () => window.githubPluginFixture.commands.length - 1,

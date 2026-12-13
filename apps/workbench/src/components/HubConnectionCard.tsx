@@ -1,10 +1,14 @@
+import { CARD_PARTS, cardClass } from 'circle-design/components/card';
+import { ERROR_PARTS, errorClass } from 'circle-design/components/error-state';
+import { FIELD_PARTS } from 'circle-design/components/text-field';
 import './HubConnectionCard.css';
+import { CircleAlert } from 'lucide-react';
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { useRuntime } from '../app/context';
 import { t, tn } from '../i18n';
 import { HUB_SERVER, mcpDisplayStatus } from '../model/remote-bot';
 import type { CertificateChallenge, McpServer } from '../model/types';
-import { Badge, Button, Switch } from './common';
+import { Badge, Button, Switch, FIELD } from './common';
 import {
   CertificateTrustPrompt,
   hubErrorText,
@@ -235,10 +239,12 @@ export function HubConnectionCard({
       id="hub-connection"
       aria-labelledby="hub-connection-title"
     >
-      <div className="hub-summary">
-        <div className="hub-summary-head">
-          <div className="hub-summary-title">
-            <h2 id="hub-connection-title">{t('Hub connection')}</h2>
+      <div className={`${cardClass()} hub-summary`}>
+        <div className={`${CARD_PARTS.head} hub-summary-head`}>
+          <div className={`${CARD_PARTS.titles} hub-summary-title`}>
+            <h2 className={CARD_PARTS.title} id="hub-connection-title">
+              {t('Hub connection')}
+            </h2>
             <span role="status">
               <Badge tone={chip.tone}>{chip.text}</Badge>
             </span>
@@ -249,162 +255,191 @@ export function HubConnectionCard({
             onChange={integration.onToggle}
           />
         </div>
-        {integration.feedback}
-        {!row && (
-          <p className="hub-status">
-            {t(
-              'Type your Hub’s IP address. Circle then opens the Hub’s page, where you sign in with your Hub user name and password.',
-            )}
-          </p>
-        )}
-        {available && !row && (
-          <form className="hub-address" onSubmit={connect}>
-            <label htmlFor="hub-address">{t('hub IP address')}</label>
-            <div className="hub-address-row">
-              <input
-                id="hub-address"
-                value={address}
-                onChange={(event) => setAddress(event.target.value)}
-                placeholder="192.0.2.10"
-                autoComplete="off"
-                spellCheck={false}
-                maxLength={2048}
-                disabled={busy}
-              />
-              <Button
-                className="primary"
-                type="submit"
-                disabled={busy || !address.trim()}
-              >
-                {busy ? t('connecting…') : t('connect')}
-              </Button>
-            </div>
-            <div className="hub-credentials-row">
-              <div className="hub-field">
-                <label htmlFor="hub-username">{t('user name')}</label>
+        <div
+          className={`${CARD_PARTS.body} ${CARD_PARTS.stack} hub-summary-body`}
+        >
+          {integration.feedback}
+          {!row && (
+            <p className="hub-status">
+              {t(
+                'Type your Hub’s IP address. Circle then opens the Hub’s page, where you sign in with your Hub user name and password.',
+              )}
+            </p>
+          )}
+          {available && !row && (
+            <form className="hub-address" onSubmit={connect}>
+              <label className={FIELD_PARTS.label} htmlFor="hub-address">
+                {t('hub IP address')}
+              </label>
+              <div className="hub-address-row">
                 <input
-                  id="hub-username"
-                  value={username}
-                  onChange={(event) => setUsername(event.target.value)}
-                  autoComplete="username"
+                  className={FIELD}
+                  id="hub-address"
+                  value={address}
+                  onChange={(event) => setAddress(event.target.value)}
+                  placeholder="192.0.2.10"
+                  autoComplete="off"
                   spellCheck={false}
-                  maxLength={512}
-                  disabled={busy}
-                />
-              </div>
-              <div className="hub-field">
-                <label htmlFor="hub-password">{t('password')}</label>
-                <input
-                  id="hub-password"
-                  type="password"
-                  value={password}
-                  onChange={(event) => setPassword(event.target.value)}
-                  autoComplete="current-password"
                   maxLength={2048}
                   disabled={busy}
                 />
+                <Button
+                  className="primary"
+                  type="submit"
+                  disabled={busy || !address.trim()}
+                >
+                  {busy ? t('connecting…') : t('connect')}
+                </Button>
               </div>
-            </div>
-          </form>
-        )}
-        {row && (
-          <p className="hub-status">
-            {t('Hub at {address}', { address: hubAddress(row.url) })}
-            {(row.status === 'connected' || row.mcpConnected) &&
-              ' · ' +
-                tn(
-                  row.tools.length,
-                  '{n} tool available',
-                  '{n} tools available',
-                )}
-          </p>
-        )}
-        {mustChangeNotice && (
-          <p className="hub-status" role="note">
-            {mustChangeNotice}
-          </p>
-        )}
-        {leftOut.length > 0 && (
-          <p className="hub-status" role="note">
-            {t('Hub components left out: {list}', { list: leftOut.join('; ') })}
-          </p>
-        )}
-        {available && signIn && (
-          <HubSignInGuidance signIn={signIn} statusClassName="hub-status" />
-        )}
-        {available && activeCertificate && !signIn && (
-          <CertificateTrustPrompt
-            certificate={activeCertificate}
-            busy={busy}
-            connectAfterTrust={!row && !!pendingCert}
-            onTrust={(permanent) => void trustAndConnect(permanent)}
-            onCancel={
-              !row && pendingCert ? () => setPendingCert(null) : undefined
-            }
-          />
-        )}
-        {available && row?.loginRequired && !signIn && !activeCertificate && (
-          <HubReloginForm
-            username={row.loginRequired.username}
-            address={row.url}
-          />
-        )}
-        {available &&
-          row?.status === 'error' &&
-          !signIn &&
-          !row.certificate &&
-          !row.loginRequired &&
-          row.error && (
-            <div className="hub-alert" role="alert">
-              {!row.mcpConnected && (
-                <p>{t('The Hub could not be connected.')}</p>
+              <div className="hub-credentials-row">
+                <div className={FIELD_PARTS.field}>
+                  <label className={FIELD_PARTS.label} htmlFor="hub-username">
+                    {t('user name')}
+                  </label>
+                  <input
+                    className={FIELD}
+                    id="hub-username"
+                    value={username}
+                    onChange={(event) => setUsername(event.target.value)}
+                    autoComplete="username"
+                    spellCheck={false}
+                    maxLength={512}
+                    disabled={busy}
+                  />
+                </div>
+                <div className={FIELD_PARTS.field}>
+                  <label className={FIELD_PARTS.label} htmlFor="hub-password">
+                    {t('password')}
+                  </label>
+                  <input
+                    className={FIELD}
+                    id="hub-password"
+                    type="password"
+                    value={password}
+                    onChange={(event) => setPassword(event.target.value)}
+                    autoComplete="current-password"
+                    maxLength={2048}
+                    disabled={busy}
+                  />
+                </div>
+              </div>
+            </form>
+          )}
+          {row && (
+            <p className="hub-status">
+              {t('Hub at {address}', { address: hubAddress(row.url) })}
+              {(row.status === 'connected' || row.mcpConnected) &&
+                ' · ' +
+                  tn(
+                    row.tools.length,
+                    '{n} tool available',
+                    '{n} tools available',
+                  )}
+            </p>
+          )}
+          {mustChangeNotice && (
+            <p className="hub-status" role="note">
+              {mustChangeNotice}
+            </p>
+          )}
+          {leftOut.length > 0 && (
+            <p className="hub-status" role="note">
+              {t('Hub components left out: {list}', {
+                list: leftOut.join('; '),
+              })}
+            </p>
+          )}
+          {available && signIn && (
+            <HubSignInGuidance signIn={signIn} statusClassName="hub-status" />
+          )}
+          {available && activeCertificate && !signIn && (
+            <CertificateTrustPrompt
+              certificate={activeCertificate}
+              busy={busy}
+              connectAfterTrust={!row && !!pendingCert}
+              onTrust={(permanent) => void trustAndConnect(permanent)}
+              onCancel={
+                !row && pendingCert ? () => setPendingCert(null) : undefined
+              }
+            />
+          )}
+          {available && row?.loginRequired && !signIn && !activeCertificate && (
+            <HubReloginForm
+              username={row.loginRequired.username}
+              address={row.url}
+            />
+          )}
+          {available &&
+            row?.status === 'error' &&
+            !signIn &&
+            !row.certificate &&
+            !row.loginRequired &&
+            row.error && (
+              <div
+                className={`${errorClass({ inline: true, framed: true })} hub-alert`}
+                role="alert"
+              >
+                <CircleAlert
+                  size={16}
+                  className={ERROR_PARTS.icon}
+                  aria-hidden="true"
+                />
+                <div className={ERROR_PARTS.body}>
+                  {!row.mcpConnected && (
+                    <p className={ERROR_PARTS.title}>
+                      {t('The Hub could not be connected.')}
+                    </p>
+                  )}
+                  <div className={ERROR_PARTS.server}>
+                    <p>{row.error}</p>
+                  </div>
+                </div>
+              </div>
+            )}
+          {error && (
+            <p className="hub-message" role="alert">
+              {error}
+            </p>
+          )}
+          {available && row && (
+            <div className="hub-actions">
+              {signIn && (
+                <HubSignInButtons signIn={signIn} onOpenError={setError} />
               )}
-              <pre tabIndex={0}>{row.error}</pre>
+              {(row.status === 'error' ||
+                row.status === 'reload required' ||
+                row.status === 're-authorization required') &&
+                !row.loginRequired &&
+                !signIn && (
+                  <Button
+                    disabled={busy}
+                    onClick={() =>
+                      void run(
+                        row.status === 're-authorization required'
+                          ? 'mcp.reload-server'
+                          : 'reload',
+                        row.status === 're-authorization required'
+                          ? { name: HUB_SERVER }
+                          : {},
+                      )
+                    }
+                  >
+                    {t('retry')}
+                  </Button>
+                )}
+              <Button
+                className="hub-disconnect"
+                disabled={busy}
+                onClick={() => {
+                  setMustChangeNotice('');
+                  void run('hub-disconnect');
+                }}
+              >
+                {t('disconnect')}
+              </Button>
             </div>
           )}
-        {error && (
-          <p className="hub-message" role="alert">
-            {error}
-          </p>
-        )}
-        {available && row && (
-          <div className="hub-actions">
-            {signIn && (
-              <HubSignInButtons signIn={signIn} onOpenError={setError} />
-            )}
-            {(row.status === 'error' ||
-              row.status === 'reload required' ||
-              row.status === 're-authorization required') &&
-              !row.loginRequired &&
-              !signIn && (
-                <Button
-                  disabled={busy}
-                  onClick={() =>
-                    void run(
-                      row.status === 're-authorization required'
-                        ? 'mcp.reload-server'
-                        : 'reload',
-                      row.status === 're-authorization required'
-                        ? { name: HUB_SERVER }
-                        : {},
-                    )
-                  }
-                >
-                  {t('retry')}
-                </Button>
-              )}
-            <Button
-              className="hub-disconnect"
-              disabled={busy}
-              onClick={() => {
-                setMustChangeNotice('');
-                void run('hub-disconnect');
-              }}
-            >
-              {t('disconnect')}
-            </Button>
-          </div>
-        )}
+        </div>
       </div>
     </section>
   );

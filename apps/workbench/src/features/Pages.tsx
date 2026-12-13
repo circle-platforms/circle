@@ -1,3 +1,22 @@
+import { codeClass } from 'circle-design/components/code-block';
+import { linkClass } from 'circle-design/components/link';
+import { CARD_PARTS, cardClass } from 'circle-design/components/card';
+import { WB_PARTS } from 'circle-design/components/workbench-shell';
+import {
+  ACCORDION_PARTS,
+  accordionClass,
+} from 'circle-design/components/accordion';
+import {
+  listClass,
+  rowClass,
+  ROW_PARTS,
+} from 'circle-design/components/list-row';
+import { TOOLBAR_PARTS, toolbarClass } from 'circle-design/components/toolbar';
+import { dotClass } from 'circle-design/components/badge';
+import { SECTION_PARTS, SETTING_PARTS } from 'circle-design/components/section';
+import { FIELD_PARTS, controlClass } from 'circle-design/components/text-field';
+import { segClass } from 'circle-design/components/segmented';
+import { BASE } from 'circle-design/base';
 import { recordedDecision, recordedTitle } from '../model/decisions';
 import { usePlugins } from '../plugins/context';
 import { pairedSwitch, pairing } from '../plugins/registry';
@@ -31,7 +50,6 @@ import {
   BookOpen,
   Folder,
   Monitor,
-  Code,
   Plug,
   MessageSquare,
 } from 'lucide-react';
@@ -75,6 +93,16 @@ import {
   PreviewNotice,
   EmptyState,
   usePressAction,
+  CHOICE,
+  FIELD,
+  FIELD_BLOCK,
+  SECTION,
+  SETTING,
+  BLOCK,
+  OptionRow,
+  TechDetails,
+  TECH_PRE,
+  CodeLines,
 } from '../components/common';
 import { connectionChip } from '../components/HubConnectionCard';
 import { Markdown } from '../components/Markdown';
@@ -89,6 +117,9 @@ import { openHome } from './home-selection';
 import { BUILTIN_TOOL_INFO } from '../model/tool-info';
 import { mcpDisplayStatus } from '../model/remote-bot';
 import { t, tn } from '../i18n';
+
+// A draft typed as it is: the design library's text box in its code face.
+const CODE_EDITOR = controlClass({ block: true, code: true });
 interface Props {
   page: PageId;
   onSession: () => void;
@@ -142,86 +173,99 @@ function SessionsPage({ onSession, onDialog }: Props) {
         </Button>
       }
     >
-      <div className="list-toolbar">
-        <SearchInput
-          value={search}
-          onChange={setSearch}
-          label={t('search sessions')}
-        />
-        <Switch label={t('all workspaces')} checked={all} onChange={setAll} />
-        <Switch
-          label={t('archived sessions')}
-          checked={archived}
-          onChange={setArchived}
-        />
+      <div className={`${toolbarClass()} list-toolbar`}>
+        <div className={TOOLBAR_PARTS.row}>
+          <SearchInput
+            className={TOOLBAR_PARTS.grow}
+            value={search}
+            onChange={setSearch}
+            label={t('search sessions')}
+          />
+          <Switch label={t('all workspaces')} checked={all} onChange={setAll} />
+          <Switch
+            label={t('archived sessions')}
+            checked={archived}
+            onChange={setArchived}
+          />
+        </div>
       </div>
-      <div className="records">
+      <ul className={`${listClass({ lined: true })} records`}>
         {sessions.map((session) => (
-          <div className="record-row" key={session.id}>
-            <button
-              className="record-main"
-              onClick={() =>
-                perform(async () => {
-                  await runtime.selectSession(session.id);
-                  onSession();
-                })
-              }
-            >
+          <li className={`${rowClass()} record-row`} key={session.id}>
+            <span className={ROW_PARTS.lead}>
               <MessageSquare size={17} />
-              <span>
-                <strong>{sessionTitle(session.title)}</strong>
-                <small>
+            </span>
+            <div className={ROW_PARTS.body}>
+              <button
+                type="button"
+                className={`${ROW_PARTS.title} record-main`}
+                onClick={() =>
+                  perform(async () => {
+                    await runtime.selectSession(session.id);
+                    onSession();
+                  })
+                }
+              >
+                {sessionTitle(session.title)}
+              </button>
+              <div className={ROW_PARTS.meta}>
+                <span>
                   {workspaceLabel(
                     snapshot.workspaces.find(
                       (workspace) => workspace.id === session.workspaceId,
                     ) ?? { name: '' },
                   )}{' '}
                   · {shownTime(sessionActivityAt(session))}
-                </small>
-              </span>
-              {session.id === current.id && (
-                <span className="viewing-tag">{t('viewing')}</span>
-              )}
+                </span>
+              </div>
+            </div>
+            <div className={ROW_PARTS.side}>
+              {session.id === current.id && <Badge>{t('viewing')}</Badge>}
               {session.archivedAt && <Badge>{t('archived')}</Badge>}
-            </button>
-            <IconButton
-              label={t('pin {title}', { title: session.title })}
-              onClick={() =>
-                perform(() =>
-                  runtime.change((state) => {
-                    const target = state.sessions.find(
-                      (item) => item.id === session.id,
-                    )!;
-                    target.pinned = !target.pinned;
-                  }),
-                )
-              }
-            >
-              <Pin size={14} fill={session.pinned ? 'currentColor' : 'none'} />
-            </IconButton>
-            <SessionMenu session={session} onDialog={onDialog} />
-            <IconButton
-              label={t('rename {title}', { title: session.title })}
-              onClick={() => onDialog('rename', session.id)}
-            >
-              <FileText size={14} />
-            </IconButton>
-            <IconButton
-              label={t('delete {title}', { title: session.title })}
-              disabled={
-                session.lifecycle === 'deleting' ||
-                session.occupied ||
-                (runtime.mode !== 'live' &&
-                  (session.id === current.id ||
-                    !canArchiveSession(snapshot, session)))
-              }
-              onClick={() => onDialog('delete-session', session.id)}
-            >
-              <Trash2 size={14} />
-            </IconButton>
-          </div>
+              <span className={`${ROW_PARTS.actions} ${ROW_PARTS.shown}`}>
+                <IconButton
+                  label={t('pin {title}', { title: session.title })}
+                  onClick={() =>
+                    perform(() =>
+                      runtime.change((state) => {
+                        const target = state.sessions.find(
+                          (item) => item.id === session.id,
+                        )!;
+                        target.pinned = !target.pinned;
+                      }),
+                    )
+                  }
+                >
+                  <Pin
+                    size={14}
+                    fill={session.pinned ? 'currentColor' : 'none'}
+                  />
+                </IconButton>
+                <SessionMenu session={session} onDialog={onDialog} />
+                <IconButton
+                  label={t('rename {title}', { title: session.title })}
+                  onClick={() => onDialog('rename', session.id)}
+                >
+                  <FileText size={14} />
+                </IconButton>
+                <IconButton
+                  label={t('delete {title}', { title: session.title })}
+                  disabled={
+                    session.lifecycle === 'deleting' ||
+                    session.occupied ||
+                    (runtime.mode !== 'live' &&
+                      (session.id === current.id ||
+                        !canArchiveSession(snapshot, session)))
+                  }
+                  onClick={() => onDialog('delete-session', session.id)}
+                >
+                  <Trash2 size={14} />
+                </IconButton>
+              </span>
+            </div>
+          </li>
         ))}
-      </div>
+      </ul>
     </Page>
   );
 }
@@ -298,29 +342,35 @@ export function ModelsPage({ onDialog }: { onDialog: Props['onDialog'] }) {
         </div>
       }
     >
-      <div className="connection-banner">
+      <div className={`${BLOCK} connection-banner`}>
         <span>
-          <i />
+          <span className={dotClass()} aria-hidden="true" />
           {runtime.mode === 'live' && snapshot.runtime?.configured
             ? t('configured')
             : t('not connected')}
         </span>
-        <code>{snapshot.settings.endpoint || t('no endpoint configured')}</code>
+        <code className={BASE.meta}>
+          {snapshot.settings.endpoint || t('no endpoint configured')}
+        </code>
       </div>
       {unlisted && (
-        <p className="panel-note" role="status">
+        <p className={`${BASE.meta} panel-note`} role="status">
           {t(
             'The endpoint did not list its models ({detail}). Search for the model id below and use it.',
             { detail: unlisted },
           )}
         </p>
       )}
-      <section className="settings-block first">
-        <h2>{t('defaults for new sessions')}</h2>
-        <div className="setting-row">
-          <span>
+      <section className={`${SECTION} settings-block first`}>
+        <h2 className={SECTION_PARTS.title}>
+          {t('defaults for new sessions')}
+        </h2>
+        <div className={SETTING}>
+          <span className={SETTING_PARTS.text}>
             {t('model')}
-            <small>{t('change it with “save as default” below')}</small>
+            <small className={SETTING_PARTS.hint}>
+              {t('change it with “save as default” below')}
+            </small>
           </span>
           <code>{snapshot.settings.defaultModel}</code>
         </div>
@@ -342,96 +392,112 @@ export function ModelsPage({ onDialog }: { onDialog: Props['onDialog'] }) {
           }
         />
       </section>
-      <section className="settings-block">
-        <h2>{t('this session')}</h2>
-        <div className="list-toolbar">
-          <SearchInput
-            value={query}
-            onChange={setQuery}
-            label={t('search models')}
-          />
-          <Switch
-            label={t('save as default')}
-            checked={saveDefault}
-            onChange={setSaveDefault}
-          />
+      <section className={`${SECTION} settings-block`}>
+        <h2 className={SECTION_PARTS.title}>{t('this session')}</h2>
+        <div className={`${toolbarClass()} list-toolbar`}>
+          <div className={TOOLBAR_PARTS.row}>
+            <SearchInput
+              className={TOOLBAR_PARTS.grow}
+              value={query}
+              onChange={setQuery}
+              label={t('search models')}
+            />
+            <Switch
+              label={t('save as default')}
+              checked={saveDefault}
+              onChange={setSaveDefault}
+            />
+          </div>
         </div>
-        <div className="model-list">
+        <ul className={`${listClass({ lined: true })} model-list`}>
           {models.map((model) => (
-            <div
-              className={
-                model.id === selected ? 'model-row selected' : 'model-row'
-              }
+            <li
+              className={`${rowClass({ selected: model.id === selected })} model-row`}
               key={model.id}
             >
-              <button onClick={() => setSelected(model.id)}>
-                <span className="model-glyph">
-                  <Blocks size={17} />
-                </span>
-                <span>
-                  <strong>{model.id}</strong>
-                  <small>{model.provider}</small>
-                </span>
-                <span>
-                  {t('{size} context', {
-                    size: model.contextWindow?.toLocaleString() ?? 'N/A',
-                  })}
-                </span>
-                <span>{model.vision ? t('text + image') : t('text')}</span>
+              <span className={ROW_PARTS.lead}>
+                <Blocks size={17} />
+              </span>
+              <div className={ROW_PARTS.body}>
+                <button
+                  type="button"
+                  className={ROW_PARTS.title}
+                  onClick={() => setSelected(model.id)}
+                >
+                  {model.id}
+                </button>
+                <div className={ROW_PARTS.meta}>
+                  <span>{model.provider}</span>
+                  <span>
+                    {t('{size} context', {
+                      size: model.contextWindow?.toLocaleString() ?? 'N/A',
+                    })}
+                  </span>
+                  <span>{model.vision ? t('text + image') : t('text')}</span>
+                </div>
+              </div>
+              <div className={ROW_PARTS.side}>
                 {session.model === model.id && <Badge>{t('current')}</Badge>}
-              </button>
-              <label
-                title={t('include in model cycling')}
-                className="check-label"
-              >
-                <input
-                  type="checkbox"
-                  aria-label={t('cycle {model}', { model: model.id })}
-                  checked={
-                    !snapshot.settings.enabledModels.length ||
-                    snapshot.settings.enabledModels.includes(model.id)
-                  }
-                  onChange={(event) =>
-                    perform(() =>
-                      runtime.change((state) => {
-                        const enabled = state.settings.enabledModels.length
-                          ? state.settings.enabledModels
-                          : state.models.map((item) => item.id);
-                        state.settings.enabledModels = event.target.checked
-                          ? [...new Set([...enabled, model.id])]
-                          : enabled.filter((id) => id !== model.id);
-                      }),
-                    )
-                  }
-                />
-              </label>
-              <Button
-                disabled={session.state === 'waiting'}
-                onClick={() => choose(model.id)}
-              >
-                {t('use model')}
-              </Button>
-            </div>
+                <span className={`${ROW_PARTS.actions} ${ROW_PARTS.shown}`}>
+                  <OptionRow
+                    type="checkbox"
+                    label={null}
+                    title={t('include in model cycling')}
+                    aria-label={t('cycle {model}', { model: model.id })}
+                    checked={
+                      !snapshot.settings.enabledModels.length ||
+                      snapshot.settings.enabledModels.includes(model.id)
+                    }
+                    onChange={(event) =>
+                      perform(() =>
+                        runtime.change((state) => {
+                          const enabled = state.settings.enabledModels.length
+                            ? state.settings.enabledModels
+                            : state.models.map((item) => item.id);
+                          state.settings.enabledModels = event.target.checked
+                            ? [...new Set([...enabled, model.id])]
+                            : enabled.filter((id) => id !== model.id);
+                        }),
+                      )
+                    }
+                  />
+                  <Button
+                    disabled={session.state === 'waiting'}
+                    onClick={() => choose(model.id)}
+                  >
+                    {t('use model')}
+                  </Button>
+                </span>
+              </div>
+            </li>
           ))}
           {!snapshot.modelsListed && !models.length && query.trim() && (
-            <Button onClick={() => choose(query.trim(), false)}>
-              {t('use “{model}”', { model: query.trim() })}
-            </Button>
+            <li className={rowClass()}>
+              <Button onClick={() => choose(query.trim(), false)}>
+                {t('use “{model}”', { model: query.trim() })}
+              </Button>
+            </li>
           )}
-        </div>
+        </ul>
       </section>
-      <section className="settings-block">
-        <h2>{t('thinking depth')}</h2>
-        <p>
+      <section className={`${SECTION} settings-block`}>
+        <h2 className={SECTION_PARTS.title}>{t('thinking depth')}</h2>
+        <p className={SECTION_PARTS.text}>
           {t(
             'Applied to the current session. The connected runtime will report which levels the model accepts.',
           )}
         </p>
-        <div className="effort-options">
+        <div
+          className={`${segClass()} segmented effort-options`}
+          role="group"
+          aria-label={t('thinking depth')}
+        >
           {modelEfforts(snapshot.models, session.model).map((effort) => (
             <button
               key={effort}
+              type="button"
               className={session.effort === effort ? 'active' : ''}
+              aria-pressed={session.effort === effort}
               disabled={session.state === 'waiting'}
               onClick={() =>
                 perform(() =>
@@ -447,8 +513,8 @@ export function ModelsPage({ onDialog }: { onDialog: Props['onDialog'] }) {
           ))}
         </div>
       </section>
-      <section className="settings-block">
-        <h2>{t('usage')}</h2>
+      <section className={`${SECTION} settings-block`}>
+        <h2 className={SECTION_PARTS.title}>{t('usage')}</h2>
         <Facts
           values={{
             [t('input price')]: price(usageModel?.inputPrice),
@@ -593,7 +659,7 @@ export function SkillsPage() {
       }
     >
       {snapshot.legacySkillPacks?.length ? (
-        <p className="panel-note" role="status">
+        <p className={`${BASE.meta} panel-note`} role="status">
           {t(
             'Found Hub packs from earlier installs in ~/.agents/skills ({packs}). Desktop now installs packs under the app data folder, so reinstall or move them into Desktop if needed.',
             { packs: snapshot.legacySkillPacks.join(', ') },
@@ -608,34 +674,34 @@ export function SkillsPage() {
             addSkill();
           }}
         >
-          <label className="field-label" htmlFor="skill-name">
+          <label className={FIELD_PARTS.label} htmlFor="skill-name">
             {t('skill name')}
           </label>
           <input
             id="skill-name"
-            className="input"
+            className={FIELD_BLOCK}
             value={draft.name}
             onChange={(event) =>
               setDraft({ ...draft, name: event.target.value })
             }
           />
-          <label className="field-label" htmlFor="skill-description">
+          <label className={FIELD_PARTS.label} htmlFor="skill-description">
             {t('skill description')}
           </label>
           <input
             id="skill-description"
-            className="input"
+            className={FIELD_BLOCK}
             value={draft.description}
             onChange={(event) =>
               setDraft({ ...draft, description: event.target.value })
             }
           />
-          <label className="field-label" htmlFor="skill-body">
+          <label className={FIELD_PARTS.label} htmlFor="skill-body">
             {t('skill instructions')}
           </label>
           <textarea
             id="skill-body"
-            className="input short"
+            className={`${FIELD_BLOCK} short`}
             value={draft.body}
             onChange={(event) =>
               setDraft({ ...draft, body: event.target.value })
@@ -648,7 +714,7 @@ export function SkillsPage() {
       )}
       {snapshot.skills.length ? (
         <div className="catalog-layout">
-          <div>
+          <div className={WB_PARTS.catalog}>
             <SearchInput
               value={query}
               onChange={setQuery}
@@ -660,27 +726,30 @@ export function SkillsPage() {
               )
               .map((skill) => (
                 <button
-                  className={
-                    skill.id === id ? 'catalog-row active' : 'catalog-row'
-                  }
+                  type="button"
+                  className={`${rowClass({ selected: skill.id === id })} catalog-row`}
                   key={skill.id}
                   onClick={() => setId(skill.id)}
                 >
-                  <BookOpen size={16} />
-                  <span>
-                    <strong>{skill.name}</strong>
-                    <small>{scopeLabel(skill.scope)}</small>
+                  <span className={ROW_PARTS.lead}>
+                    <BookOpen size={16} />
+                  </span>
+                  <span className={ROW_PARTS.body}>
+                    <span className={ROW_PARTS.title}>{skill.name}</span>
+                    <span className={ROW_PARTS.meta}>
+                      <span>{scopeLabel(skill.scope)}</span>
+                    </span>
                   </span>
                 </button>
               ))}
           </div>
-          <div className="catalog-detail">
+          <div className={`${WB_PARTS.catalogDetail} catalog-detail`}>
             {selected && (
               <>
-                <div className="detail-title">
+                <div className={`${SECTION_PARTS.head} detail-title`}>
                   <div>
-                    <h2>{selected.name}</h2>
-                    <p>{selected.description}</p>
+                    <h2 className={SECTION_PARTS.title}>{selected.name}</h2>
+                    <p className={SECTION_PARTS.text}>{selected.description}</p>
                   </div>
                   <Button
                     disabled={currentSession(snapshot).state === 'waiting'}
@@ -692,23 +761,25 @@ export function SkillsPage() {
                     {t('add to session')}
                   </Button>
                 </div>
-                <code className="file-path">{selected.path}</code>
+                <code className={`${BASE.meta} file-path`}>
+                  {selected.path}
+                </code>
                 {selected.allowedTools?.length ? (
-                  <p className="panel-note">
+                  <p className={`${BASE.meta} panel-note`}>
                     {t('allowed-tools: {tools}', {
                       tools: selected.allowedTools.join(', '),
                     })}
                   </p>
                 ) : null}
                 {selected.disallowedTools?.length ? (
-                  <p className="panel-note">
+                  <p className={`${BASE.meta} panel-note`}>
                     {t('disallowed-tools: {tools}', {
                       tools: selected.disallowedTools.join(', '),
                     })}
                   </p>
                 ) : null}
                 {selected.toolProblems?.map((line) => (
-                  <p className="panel-note" key={line}>
+                  <p className={`${BASE.meta} panel-note`} key={line}>
                     {formatSkillToolProblem(line)}
                   </p>
                 ))}
@@ -766,7 +837,7 @@ export function CommandsPage() {
     >
       {snapshot.commands.length ? (
         <div className="catalog-layout">
-          <div>
+          <div className={WB_PARTS.catalog}>
             <SearchInput
               value={query}
               onChange={setQuery}
@@ -778,32 +849,35 @@ export function CommandsPage() {
               )
               .map((command) => (
                 <button
+                  type="button"
                   key={command.name}
-                  className={
-                    command.name === id ? 'catalog-row active' : 'catalog-row'
-                  }
+                  className={`${rowClass({ selected: command.name === id })} catalog-row`}
                   onClick={() => {
                     setId(command.name);
                     setEditing(false);
                   }}
                 >
-                  <Command size={15} />
-                  <span>
-                    <strong>/{command.name}</strong>
-                    <small>{command.scope}</small>
+                  <span className={ROW_PARTS.lead}>
+                    <Command size={15} />
+                  </span>
+                  <span className={ROW_PARTS.body}>
+                    <span className={ROW_PARTS.title}>/{command.name}</span>
+                    <span className={ROW_PARTS.meta}>
+                      <span>{t(command.scope)}</span>
+                    </span>
                   </span>
                 </button>
               ))}
           </div>
-          <div className="catalog-detail">
+          <div className={`${WB_PARTS.catalogDetail} catalog-detail`}>
             {selected && (
               <>
-                <div className="detail-title">
+                <div className={`${SECTION_PARTS.head} detail-title`}>
                   <div>
-                    <h2>
+                    <h2 className={SECTION_PARTS.title}>
                       /{selected.name} {selected.arguments}
                     </h2>
-                    <p>{selected.description}</p>
+                    <p className={SECTION_PARTS.text}>{selected.description}</p>
                   </div>
                   <Button
                     onClick={() => {
@@ -818,7 +892,7 @@ export function CommandsPage() {
                   <>
                     <textarea
                       aria-label={t('command template')}
-                      className="code-editor short"
+                      className={`${CODE_EDITOR} code-editor short`}
                       value={selectedTemplate}
                       onChange={(event) => setTemplate(event.target.value)}
                     />
@@ -843,9 +917,11 @@ export function CommandsPage() {
                     </Button>
                   </>
                 ) : (
-                  <pre className="source-preview">{selected.template}</pre>
+                  <figure className={codeClass({ plain: true, wrap: true })}>
+                    <CodeLines text={selected.template} />
+                  </figure>
                 )}
-                <p className="panel-note">
+                <p className={`${BASE.meta} panel-note`}>
                   {t(
                     'Shell snippets remain plain text in this frontend. A connected runtime must expand and execute a custom command.',
                   )}
@@ -937,43 +1013,52 @@ export function McpPage() {
         </EmptyState>
       )}
       {servers.length > 0 && (
-        <div className="records">
+        <ul className={`${listClass({ lined: true })} records`}>
           {servers.map((item) => (
-            <div key={item.id} className="record-row">
-              <button
-                className="record-main"
-                onClick={() => setSelected(item.id)}
-              >
+            <li key={item.id} className={`${rowClass()} record-row`}>
+              <span className={ROW_PARTS.lead}>
                 <Plug size={18} />
-                <span>
-                  <strong>{item.name}</strong>
-                  <small>
+              </span>
+              <div className={ROW_PARTS.body}>
+                <button
+                  type="button"
+                  className={`${ROW_PARTS.title} record-main`}
+                  onClick={() => setSelected(item.id)}
+                >
+                  {item.name}
+                </button>
+                <div className={ROW_PARTS.meta}>
+                  <span>
                     {item.transport} ·{' '}
                     {tn(item.tools.length, '{n} tool', '{n} tools')}
                     {item.error ? ' · ' + item.error : ''}
-                  </small>
-                </span>
+                  </span>
+                </div>
+              </div>
+              <div className={ROW_PARTS.side}>
                 <Status value={mcpDisplayStatus(item)} />
-              </button>
-              <Button onClick={() => setEditing(structuredClone(item))}>
-                {t('configure')}
-              </Button>
-              <Switch
-                label={t('enable {name}', { name: item.name })}
-                checked={item.enabled}
-                onChange={(enabled) =>
-                  perform(() =>
-                    runtime.change((state) => {
-                      state.mcp.find(
-                        (server) => server.id === item.id,
-                      )!.enabled = enabled;
-                    }),
-                  )
-                }
-              />
-            </div>
+                <span className={`${ROW_PARTS.actions} ${ROW_PARTS.shown}`}>
+                  <Button onClick={() => setEditing(structuredClone(item))}>
+                    {t('configure')}
+                  </Button>
+                  <Switch
+                    label={t('enable {name}', { name: item.name })}
+                    checked={item.enabled}
+                    onChange={(enabled) =>
+                      perform(() =>
+                        runtime.change((state) => {
+                          state.mcp.find(
+                            (server) => server.id === item.id,
+                          )!.enabled = enabled;
+                        }),
+                      )
+                    }
+                  />
+                </span>
+              </div>
+            </li>
           ))}
-        </div>
+        </ul>
       )}
       <Modal
         open={!!server}
@@ -1025,17 +1110,29 @@ export function McpPage() {
                 {t('reconnect')}
               </Button>
             </div>
-            {server.tools.map((tool) => (
-              <details key={tool.name} className="tool-definition">
-                <summary>
-                  {tool.name}
-                  <span>{tool.description}</span>
-                </summary>
-                <DataBlock title={t('input schema')} value={tool.schema} />
-              </details>
-            ))}
+            <div className={`${accordionClass({ sm: true })} tool-catalog`}>
+              {server.tools.map((tool) => (
+                <details
+                  key={tool.name}
+                  className={`${ACCORDION_PARTS.item} tool-definition`}
+                >
+                  <summary>
+                    <ChevronRight
+                      size={14}
+                      className={ACCORDION_PARTS.chev}
+                      aria-hidden="true"
+                    />
+                    <code className={ACCORDION_PARTS.title}>{tool.name}</code>
+                    <span className={BASE.meta}>{tool.description}</span>
+                  </summary>
+                  <div className={ACCORDION_PARTS.body}>
+                    <DataBlock title={t('input schema')} value={tool.schema} />
+                  </div>
+                </details>
+              ))}
+            </div>
             {!server.tools.length && (
-              <p className="muted">{t('no tools discovered')}</p>
+              <p className={BASE.meta}>{t('no tools discovered')}</p>
             )}
           </>
         )}
@@ -1077,9 +1174,10 @@ export function McpPage() {
               });
             }}
           >
-            <label>
-              {t('name')}
+            <label className={FIELD_PARTS.field}>
+              <span className={FIELD_PARTS.label}>{t('name')}</span>
               <input
+                className={FIELD}
                 required
                 value={editing.name}
                 onChange={(event) =>
@@ -1087,9 +1185,10 @@ export function McpPage() {
                 }
               />
             </label>
-            <label>
-              {t('transport')}
+            <label className={FIELD_PARTS.field}>
+              <span className={FIELD_PARTS.label}>{t('transport')}</span>
               <select
+                className={CHOICE}
                 value={editing.transport}
                 onChange={(event) =>
                   setEditing({
@@ -1107,9 +1206,10 @@ export function McpPage() {
             </label>
             {editing.transport === 'stdio' ? (
               <>
-                <label>
-                  {t('command')}
+                <label className={FIELD_PARTS.field}>
+                  <span className={FIELD_PARTS.label}>{t('command')}</span>
                   <input
+                    className={FIELD}
                     required
                     value={editing.command}
                     onChange={(event) =>
@@ -1117,9 +1217,10 @@ export function McpPage() {
                     }
                   />
                 </label>
-                <label>
-                  {t('arguments')}
+                <label className={FIELD_PARTS.field}>
+                  <span className={FIELD_PARTS.label}>{t('arguments')}</span>
                   <input
+                    className={FIELD}
                     value={editing.args}
                     onChange={(event) =>
                       setEditing({ ...editing, args: event.target.value })
@@ -1128,9 +1229,10 @@ export function McpPage() {
                 </label>
               </>
             ) : (
-              <label>
-                {t('url')}
+              <label className={FIELD_PARTS.field}>
+                <span className={FIELD_PARTS.label}>{t('url')}</span>
                 <input
+                  className={FIELD}
                   required
                   type="url"
                   value={editing.url}
@@ -1141,7 +1243,7 @@ export function McpPage() {
               </label>
             )}
             {runtime.mode !== 'live' && (
-              <p className="panel-note">
+              <p className={`${BASE.meta} panel-note`}>
                 Environment secrets will be supplied by the runtime. This
                 preview does not collect them.
               </p>
@@ -1258,7 +1360,7 @@ export function ExtensionsPage() {
       action.phase === 'save-error' || action.phase === 'load-error';
     return (
       <div role={failed ? 'alert' : 'status'}>
-        <p className="panel-note">
+        <p className={`${BASE.meta} panel-note`}>
           {action.phase === 'saving'
             ? action.target
               ? t('saving extension enable request')
@@ -1280,10 +1382,12 @@ export function ExtensionsPage() {
                         : t('extension disabled')}
         </p>
         {failed && action.error && (
-          <details className="context-source">
-            <summary>{t('technical details')}</summary>
-            <pre>{action.error}</pre>
-          </details>
+          <TechDetails
+            className="context-source"
+            summary={t('technical details')}
+          >
+            <pre className={TECH_PRE}>{action.error}</pre>
+          </TechDetails>
         )}
       </div>
     );
@@ -1374,21 +1478,31 @@ export function ExtensionsPage() {
       {reloadError && (
         <div role="alert">
           <p>{t('extension could not be loaded')}</p>
-          <details className="context-source">
-            <summary>{t('technical details')}</summary>
-            <pre>{reloadError}</pre>
-          </details>
+          <TechDetails
+            className="context-source"
+            summary={t('technical details')}
+          >
+            <pre className={TECH_PRE}>{reloadError}</pre>
+          </TechDetails>
         </div>
       )}
-      <div className="segmented page-tabs">
+      <div
+        className={`${segClass()} segmented page-tabs`}
+        role="group"
+        aria-label={t('extensions')}
+      >
         <button
+          type="button"
           className={tab === 'runtime' ? 'active' : ''}
+          aria-pressed={tab === 'runtime'}
           onClick={() => setTab('runtime')}
         >
           {t('runtime extensions')}
         </button>
         <button
+          type="button"
           className={tab === 'interface' ? 'active' : ''}
+          aria-pressed={tab === 'interface'}
           onClick={() => setTab('interface')}
         >
           {t('interface components')}
@@ -1425,14 +1539,17 @@ export function ExtensionsPage() {
               ...(server?.tools.map((tool) => tool.name) ?? []),
             ];
             return (
-              <article className="extension-card" key={extension.id}>
-                <div className="detail-title">
-                  <span className="extension-icon">
-                    <Icon size={21} />
+              <article
+                className={`${cardClass()} extension-card`}
+                key={extension.id}
+              >
+                <div className={`${CARD_PARTS.head} extension-card-head`}>
+                  <span className={`${CARD_PARTS.mark} extension-icon`}>
+                    <Icon size={21} aria-hidden="true" />
                   </span>
-                  <div>
-                    <h2>{extension.name}</h2>
-                    <p>
+                  <div className={CARD_PARTS.titles}>
+                    <h2 className={CARD_PARTS.title}>{extension.name}</h2>
+                    <p className={CARD_PARTS.meta}>
                       {scopeLabel(extension.scope)} · {extension.version}
                     </p>
                   </div>
@@ -1454,61 +1571,65 @@ export function ExtensionsPage() {
                     }
                   />
                 </div>
-                {registry.plugins.find(
-                  (plugin) =>
-                    plugin.runtimeExtension === extension.name && plugin.detail,
-                ) && (
-                  <NavLink
-                    to={
-                      '/page/extensions?plugin=' +
-                      registry.plugins.find(
-                        (plugin) =>
-                          plugin.runtimeExtension === extension.name &&
-                          plugin.detail,
-                      )!.id
-                    }
-                  >
-                    {t('plugin details')}
-                  </NavLink>
-                )}
-                {feedback(extension.name)}
-                {extension.error && !actions[extension.name] && (
-                  <div role="alert">
-                    <p>{extensionErrorText(extension.error)}</p>
-                    <details className="context-source">
-                      <summary>{t('technical details')}</summary>
-                      <pre>{extension.error}</pre>
-                    </details>
+                <div className={`${CARD_PARTS.body} ${CARD_PARTS.stack}`}>
+                  {registry.plugins.find(
+                    (plugin) =>
+                      plugin.runtimeExtension === extension.name &&
+                      plugin.detail,
+                  ) && (
+                    <NavLink
+                      to={
+                        '/page/extensions?plugin=' +
+                        registry.plugins.find(
+                          (plugin) =>
+                            plugin.runtimeExtension === extension.name &&
+                            plugin.detail,
+                        )!.id
+                      }
+                    >
+                      {t('plugin details')}
+                    </NavLink>
+                  )}
+                  {feedback(extension.name)}
+                  {extension.error && !actions[extension.name] && (
+                    <div role="alert">
+                      <p>{extensionErrorText(extension.error)}</p>
+                      <TechDetails
+                        className="context-source"
+                        summary={t('technical details')}
+                      >
+                        <pre className={TECH_PRE}>{extension.error}</pre>
+                      </TechDetails>
+                    </div>
+                  )}
+                  <div className={`${BASE.meta} extension-contributions`}>
+                    <span>{tn(tools.length, '{n} tool', '{n} tools')}</span>
+                    <span>
+                      {tn(
+                        extension.commands.length,
+                        '{n} command',
+                        '{n} commands',
+                      )}
+                    </span>
+                    <span>
+                      {tn(
+                        extension.events.length,
+                        '{n} event handler',
+                        '{n} event handlers',
+                      )}
+                    </span>
                   </div>
-                )}
-                <div className="extension-contributions">
-                  <span>{tn(tools.length, '{n} tool', '{n} tools')}</span>
-                  <span>
-                    {tn(
-                      extension.commands.length,
-                      '{n} command',
-                      '{n} commands',
-                    )}
-                  </span>
-                  <span>
-                    {tn(
-                      extension.events.length,
-                      '{n} event handler',
-                      '{n} event handlers',
-                    )}
-                  </span>
+                  <TechDetails summary={t('contributions')}>
+                    <DataBlock
+                      title={t('registered items')}
+                      value={{
+                        tools,
+                        commands: extension.commands,
+                        events: extension.events,
+                      }}
+                    />
+                  </TechDetails>
                 </div>
-                <details>
-                  <summary>{t('contributions')}</summary>
-                  <DataBlock
-                    title={t('registered items')}
-                    value={{
-                      tools,
-                      commands: extension.commands,
-                      events: extension.events,
-                    }}
-                  />
-                </details>
               </article>
             );
           })}
@@ -1518,12 +1639,17 @@ export function ExtensionsPage() {
           {registry.plugins.map((plugin) => {
             const Icon = plugin.mark ?? plugin.icon;
             return (
-              <article className="extension-card" key={plugin.id}>
-                <div className="detail-title">
-                  <Icon size={20} />
-                  <div>
-                    <h2>{plugin.title}</h2>
-                    <p>{plugin.description}</p>
+              <article
+                className={`${cardClass()} extension-card`}
+                key={plugin.id}
+              >
+                <div className={`${CARD_PARTS.head} extension-card-head`}>
+                  <span className={`${CARD_PARTS.mark} extension-icon`}>
+                    <Icon size={21} aria-hidden="true" />
+                  </span>
+                  <div className={CARD_PARTS.titles}>
+                    <h2 className={CARD_PARTS.title}>{plugin.title}</h2>
+                    <p className={CARD_PARTS.meta}>{plugin.description}</p>
                   </div>
                   <Switch
                     label={t('enable {name} interface', {
@@ -1559,25 +1685,27 @@ export function ExtensionsPage() {
                     }}
                   />
                 </div>
-                {plugin.detail && (
-                  <NavLink to={'/page/extensions?plugin=' + plugin.id}>
-                    {t('plugin details')}
-                  </NavLink>
-                )}
-                {plugin.runtimeExtension && feedback(plugin.runtimeExtension)}
-                <p className="panel-note">
-                  {plugin.runtimeExtension
-                    ? t('paired with runtime extension {name} · {version}', {
-                        name: plugin.runtimeExtension,
-                        version: plugin.version,
-                      }) +
-                      (pairing(plugin, snapshot.extensions).reason
-                        ? ' · ' + pairing(plugin, snapshot.extensions).reason
-                        : '')
-                    : t('bundled first-party component · {version}', {
-                        version: plugin.version,
-                      })}
-                </p>
+                <div className={`${CARD_PARTS.body} ${CARD_PARTS.stack}`}>
+                  {plugin.detail && (
+                    <NavLink to={'/page/extensions?plugin=' + plugin.id}>
+                      {t('plugin details')}
+                    </NavLink>
+                  )}
+                  {plugin.runtimeExtension && feedback(plugin.runtimeExtension)}
+                  <p className={`${BASE.meta} panel-note`}>
+                    {plugin.runtimeExtension
+                      ? t('paired with runtime extension {name} · {version}', {
+                          name: plugin.runtimeExtension,
+                          version: plugin.version,
+                        }) +
+                        (pairing(plugin, snapshot.extensions).reason
+                          ? ' · ' + pairing(plugin, snapshot.extensions).reason
+                          : '')
+                      : t('bundled first-party component · {version}', {
+                          version: plugin.version,
+                        })}
+                  </p>
+                </div>
               </article>
             );
           })}
@@ -1609,7 +1737,7 @@ export function ToolsPage() {
         onChange={setQuery}
         label={t('search tools')}
       />
-      <div className="tool-catalog">
+      <div className={`${accordionClass({ sm: true })} tool-catalog`}>
         {(runtime.mode === 'live' ? (snapshot.tools ?? []) : BUILTIN_TOOL_INFO)
           .filter((tool) =>
             (tool.name + ' ' + tool.description).includes(query),
@@ -1626,17 +1754,30 @@ export function ToolsPage() {
               tool.description.split(/(?<=\.)\s|\n/)[0]!.slice(0, 160)
             ).replaceAll('**', '');
             return (
-              <details className="tool-definition" key={tool.name}>
+              <details
+                className={`${ACCORDION_PARTS.item} tool-definition`}
+                key={tool.name}
+              >
                 <summary>
-                  <Code size={15} />
-                  <code>{tool.name}</code>
-                  <span>{line}</span>
-                  <Badge>{TOOL_KIND[tool.kind]?.() ?? tool.kind}</Badge>
+                  <ChevronRight
+                    size={14}
+                    className={ACCORDION_PARTS.chev}
+                    aria-hidden="true"
+                  />
+                  <code className={ACCORDION_PARTS.title}>{tool.name}</code>
+                  <span className={BASE.meta}>{line}</span>
+                  <span className={ACCORDION_PARTS.meta}>
+                    <Badge>{TOOL_KIND[tool.kind]?.() ?? tool.kind}</Badge>
+                  </span>
                 </summary>
-                <p>{(known?.detail ?? tool.detail).replaceAll('**', '')}</p>
-                {runtime.mode === 'live' && (
-                  <pre className="tool-prompt">{tool.description}</pre>
-                )}
+                <div className={ACCORDION_PARTS.body}>
+                  <p>{(known?.detail ?? tool.detail).replaceAll('**', '')}</p>
+                  {runtime.mode === 'live' && (
+                    <pre className={`${TECH_PRE} tool-prompt`}>
+                      {tool.description}
+                    </pre>
+                  )}
+                </div>
               </details>
             );
           })}
@@ -1655,7 +1796,11 @@ export function ApprovalsPage() {
       title={t('approvals')}
       description={t('Allow rules belong to the current session.')}
     >
-      <div className="segmented" role="group" aria-label={t('approval mode')}>
+      <div
+        className={`${segClass()} segmented`}
+        role="group"
+        aria-label={t('approval mode')}
+      >
         {MODES.map((mode) => (
           <button
             key={mode}
@@ -1673,37 +1818,45 @@ export function ApprovalsPage() {
           </button>
         ))}
       </div>
-      <p className="panel-note">{MODE_TEXT[sessionMode(session)].detail()}</p>
+      <p className={`${BASE.meta} panel-note`}>
+        {MODE_TEXT[sessionMode(session)].detail()}
+      </p>
       {rules.length ? (
-        <div className="records">
+        <ul className={`${listClass({ lined: true })} records`}>
           {rules.map((rule) => (
-            <div className="record-row" key={rule.id}>
-              <div className="record-main">
+            <li className={`${rowClass()} record-row`} key={rule.id}>
+              <span className={ROW_PARTS.lead}>
                 <ShieldCheck size={16} />
-                <span>
-                  <strong>{rule.description}</strong>
-                  <small>
+              </span>
+              <div className={`${ROW_PARTS.body} record-main`}>
+                <span className={ROW_PARTS.title}>{rule.description}</span>
+                <div className={ROW_PARTS.meta}>
+                  <span>
                     {rule.kind} · {t('this session')}
-                  </small>
+                  </span>
+                </div>
+              </div>
+              <div className={ROW_PARTS.side}>
+                <span className={`${ROW_PARTS.actions} ${ROW_PARTS.shown}`}>
+                  <Button
+                    onClick={() =>
+                      perform(() => {
+                        runtime.change((state) => {
+                          state.approvalRules = state.approvalRules.filter(
+                            (item) => item.id !== rule.id,
+                          );
+                        });
+                        runtime.request('revoke-approval', { ruleId: rule.id });
+                      })
+                    }
+                  >
+                    {t('revoke')}
+                  </Button>
                 </span>
               </div>
-              <Button
-                onClick={() =>
-                  perform(() => {
-                    runtime.change((state) => {
-                      state.approvalRules = state.approvalRules.filter(
-                        (item) => item.id !== rule.id,
-                      );
-                    });
-                    runtime.request('revoke-approval', { ruleId: rule.id });
-                  })
-                }
-              >
-                {t('revoke')}
-              </Button>
-            </div>
+            </li>
           ))}
-        </div>
+        </ul>
       ) : (
         <EmptyState
           title={t('no session rules')}
@@ -1711,25 +1864,42 @@ export function ApprovalsPage() {
         />
       )}
       <section
-        className={rules.length ? 'settings-block' : 'settings-block first'}
+        className={`${SECTION} settings-block${rules.length ? '' : ' first'}`}
       >
-        <h2>{t('recent decisions')}</h2>
+        <h2 className={SECTION_PARTS.title}>{t('recent decisions')}</h2>
         {!snapshot.interactions.some(
           (item) => item.sessionId === session.id && item.status === 'recorded',
-        ) && <p className="muted">{t('no decisions in this session yet')}</p>}
-        {snapshot.interactions
-          .filter(
-            (item) =>
-              item.sessionId === session.id && item.status === 'recorded',
-          )
-          .map((item) => (
-            <div className="decision-row" key={item.id}>
-              <span>{recordedTitle(item)}</span>
-              <strong>{recordedDecision(item.decision, item.kind)}</strong>
-            </div>
-          ))}
+        ) && (
+          <p className={BASE.meta}>{t('no decisions in this session yet')}</p>
+        )}
+        {snapshot.interactions.some(
+          (item) => item.sessionId === session.id && item.status === 'recorded',
+        ) && (
+          <div className={SECTION_PARTS.items}>
+            {snapshot.interactions
+              .filter(
+                (item) =>
+                  item.sessionId === session.id && item.status === 'recorded',
+              )
+              .map((item) => (
+                <div
+                  className={`${SECTION_PARTS.item} decision-row`}
+                  key={item.id}
+                >
+                  <div className={SECTION_PARTS.itemHead}>
+                    <span className={SECTION_PARTS.itemTitle}>
+                      {recordedTitle(item)}
+                    </span>
+                    <span className={SECTION_PARTS.itemMeta}>
+                      {recordedDecision(item.decision, item.kind)}
+                    </span>
+                  </div>
+                </div>
+              ))}
+          </div>
+        )}
         {runtime.mode !== 'live' && (
-          <p className="panel-note">
+          <p className={`${BASE.meta} panel-note`}>
             Preview decisions do not grant permissions to a running agent.
           </p>
         )}
@@ -1762,20 +1932,24 @@ export function HelpPage({
         onChange={setQuery}
         label={t('search built-in commands')}
       />
-      <div className="command-table">
+      <div className={`${listClass({ lined: true })} command-table`}>
         {BUILTIN_SLASH.filter((command) =>
           (
             command.name +
             ' ' +
+            slashText(command.name, command.description) +
+            ' ' +
             command.description +
             ' ' +
-            command.aliases?.join(' ')
+            (command.aliases?.join(' ') ?? '')
           )
             .toLowerCase()
             .includes(query.toLowerCase()),
         ).map((command) => (
           <button
             key={command.name}
+            type="button"
+            className={rowClass()}
             onClick={() => {
               // A command that opens another group of settings stays here; any other
               // runs in view of the conversation it acts on, not behind this dialog.
@@ -1784,26 +1958,37 @@ export function HelpPage({
               act(() => runtime.command(command.name));
             }}
           >
-            <code>/{command.name}</code>
-            <span>{slashText(command.name, command.description)}</span>
-            <small>
-              {command.aliases?.map((alias) => '/' + alias).join(' ')}
-            </small>
-            <ChevronRight size={13} />
+            <span className={ROW_PARTS.body}>
+              <code className={ROW_PARTS.title}>/{command.name}</code>
+              <span className={ROW_PARTS.meta}>
+                <span>{slashText(command.name, command.description)}</span>
+                {!!command.aliases?.length && (
+                  <span>
+                    {command.aliases.map((alias) => '/' + alias).join(' ')}
+                  </span>
+                )}
+              </span>
+            </span>
+            <span className={ROW_PARTS.side}>
+              <ChevronRight size={13} className={BASE.icon} aria-hidden />
+            </span>
           </button>
         ))}
       </div>
       <div className="help-links">
         <a
+          className={linkClass({ standalone: true, out: true, size: 'sm' })}
           href="https://github.com/circle-platforms/circle/tree/main/docs"
           target="_blank"
           rel="noreferrer"
         >
           {t('Circle documentation')}
-          <ArrowUpRight size={12} />
+          <ArrowUpRight size={12} className={BASE.icon} aria-hidden />
         </a>
         {runtime.mode !== 'live' && (
-          <span>UI controls are local; no runtime effects are implied.</span>
+          <span className={BASE.meta}>
+            UI controls are local; no runtime effects are implied.
+          </span>
         )}
       </div>
     </Page>

@@ -1,3 +1,18 @@
+import { dotClass } from 'circle-design/components/badge';
+import { BROWSER_PARTS, securityClass } from 'circle-design/components/browser';
+import {
+  DRAWER_PARTS,
+  drawerBarClass,
+  drawerFrameClass,
+} from 'circle-design/components/drawer';
+import { menuClass, MENU_PARTS } from 'circle-design/components/dropdown-menu';
+import { ERROR_PARTS, errorClass } from 'circle-design/components/error-state';
+import {
+  findBarClass,
+  SEARCH_PARTS,
+} from 'circle-design/components/search-field';
+import { inputClass } from 'circle-design/components/text-field';
+import { BASE } from 'circle-design/base';
 import {
   useEffect,
   useRef,
@@ -65,7 +80,12 @@ import {
   browserShortcut,
   type BrowserKeyAction,
 } from '../../../desktop/src/browser-controls';
-import { Button, IconButton, PaneEmpty } from '../components/common';
+import {
+  Button,
+  IconButton,
+  ICON_BUTTON,
+  PaneEmpty,
+} from '../components/common';
 import { BrowserDialogPanel, CertificateChoicePanel } from './BrowserDialog';
 import { t } from '../i18n';
 import { ModeButtons, useModeChrome } from './mode-chrome';
@@ -862,8 +882,14 @@ export function NativeBrowser({
   const parts = addressParts(url);
   const showingAddress = !addressFocused && !!url && url === pageAddress();
   const zoomRow = (
-    <div className="browser-zoom-row" role="group" aria-label={t('zoom')}>
-      <span className="browser-zoom-label">{t('zoom')}</span>
+    <div
+      className={`${BROWSER_PARTS.zoom} browser-zoom-row`}
+      role="group"
+      aria-label={t('zoom')}
+    >
+      <span className={`${BROWSER_PARTS.zoomLabel} browser-zoom-label`}>
+        {t('zoom')}
+      </span>
       <DropdownMenu.Item
         className="browser-zoom-step"
         aria-label={t('zoom out')}
@@ -876,7 +902,7 @@ export function NativeBrowser({
         <Minus size={14} />
       </DropdownMenu.Item>
       <DropdownMenu.Item
-        className="browser-zoom-value"
+        className={`${BROWSER_PARTS.zoomValue} browser-zoom-value`}
         aria-label={t('reset zoom')}
         title={t('reset zoom')}
         onSelect={(event) => {
@@ -948,14 +974,15 @@ export function NativeBrowser({
     // One column the height of the panel: the page takes what the bars leave
     <div ref={root} className="native-browser" onKeyDown={onKeys}>
       {(state?.tabs?.length ?? 0) > 1 && (
-        <div className="browser-tabs" role="tablist">
+        <div
+          className={`${DRAWER_PARTS.tabs} ${BROWSER_PARTS.tabs} browser-tabs`}
+          role="tablist"
+        >
           {state?.tabs?.length ? (
             state.tabs.map((tab) => (
               <div
                 key={tab.id}
-                className={`browser-tab${tab.active ? ' active' : ''}`}
-                role="tab"
-                aria-selected={tab.active}
+                className={`${DRAWER_PARTS.tab} browser-tab${tab.active ? ' active' : ''}`}
                 title={tabTitle(tab)}
                 // The middle button closes a tab, as in Chrome
                 onMouseDown={(event) => {
@@ -968,39 +995,60 @@ export function NativeBrowser({
                 }}
               >
                 <button
+                  type="button"
+                  role="tab"
+                  aria-selected={tab.active}
                   className="browser-tab-title"
                   onClick={() => void tabs('select', tab.id)}
                 >
                   {state.dialogs?.some((dialog) => dialog.tab === tab.id) && (
-                    <i className="browser-tab-alert" />
+                    <i
+                      className={`${dotClass({ tone: 'warn' })} browser-tab-alert`}
+                    />
                   )}
-                  <span className="browser-tab-icon" aria-hidden="true">
+                  <span
+                    className={`${DRAWER_PARTS.tabIcon} browser-tab-icon`}
+                    aria-hidden="true"
+                  >
                     {tab.loading && tab.url && tab.url !== 'about:blank' ? (
-                      <LoaderCircle size={13} className="browser-tab-spinner" />
+                      <LoaderCircle
+                        size={13}
+                        className={`${BASE.spinning} browser-tab-spinner`}
+                      />
                     ) : tab.favicon ? (
                       <img src={tab.favicon} alt="" width={14} height={14} />
                     ) : (
                       <Globe size={13} />
                     )}
                   </span>
-                  <span className="browser-tab-text">{tabTitle(tab)}</span>
+                  <span className={`${DRAWER_PARTS.tabName} browser-tab-text`}>
+                    {tabTitle(tab)}
+                  </span>
                 </button>
-                <IconButton
-                  label={t('close tab')}
+                <button
+                  type="button"
+                  className={DRAWER_PARTS.tabClose}
+                  aria-label={t('close tab')}
+                  title={t('close tab')}
                   onClick={() => void tabs('close', tab.id)}
                 >
-                  <X size={12} />
-                </IconButton>
+                  <X size={12} aria-hidden />
+                </button>
               </div>
             ))
           ) : (
             // Before the page is made, the one tab it will open in
-            <div className="browser-tab active" role="tab" aria-selected>
-              <span className="browser-tab-title">
-                <span className="browser-tab-icon" aria-hidden="true">
+            <div className={`${DRAWER_PARTS.tab} browser-tab active`}>
+              <span className="browser-tab-title" role="tab" aria-selected>
+                <span
+                  className={`${DRAWER_PARTS.tabIcon} browser-tab-icon`}
+                  aria-hidden="true"
+                >
                   <Globe size={13} />
                 </span>
-                <span className="browser-tab-text">{t('new tab')}</span>
+                <span className={`${DRAWER_PARTS.tabName} browser-tab-text`}>
+                  {t('new tab')}
+                </span>
               </span>
             </div>
           )}
@@ -1012,7 +1060,7 @@ export function NativeBrowser({
           </IconButton>
         </div>
       )}
-      <div className="browser-address">
+      <div className={`${drawerBarClass({ tight: true })} browser-address`}>
         <IconButton
           label={t('go back')}
           disabled={!state?.canGoBack}
@@ -1040,25 +1088,34 @@ export function NativeBrowser({
             <RotateCw size={13} />
           </IconButton>
         )}
-        <div className="browser-url">
+        <div className={`${inputClass({ size: 'sm' })} browser-url`}>
           {connection === 'warning' ? (
-            <span className="browser-insecure" data-testid="browser-warning">
+            <span
+              className={`${securityClass({ warn: true })} browser-insecure`}
+              data-testid="browser-warning"
+            >
               <ShieldAlert size={13} />
               {t('certificate error')}
             </span>
           ) : connection === 'insecure' ? (
-            <span className="browser-insecure" data-testid="browser-insecure">
+            <span
+              className={`${securityClass({ warn: true })} browser-insecure`}
+              data-testid="browser-insecure"
+            >
               <ShieldAlert size={13} />
               {t('not secure')}
             </span>
           ) : connection === 'http' ? (
-            <span className="browser-not-secure" data-testid="browser-http">
+            <span
+              className={`${securityClass()} browser-not-secure`}
+              data-testid="browser-http"
+            >
               <ShieldAlert size={13} />
               {t('not secure')}
             </span>
           ) : connection === 'local' ? (
             <span
-              className="browser-secure"
+              className={`${securityClass()} browser-secure`}
               data-testid="browser-local"
               title={t('a file of the workspace, shown without the network')}
             >
@@ -1067,7 +1124,7 @@ export function NativeBrowser({
             </span>
           ) : connection === 'https' ? (
             <span
-              className="browser-secure"
+              className={`${securityClass()} browser-secure`}
               data-testid="browser-secure"
               role="img"
               aria-label={t('connection is secure')}
@@ -1077,7 +1134,7 @@ export function NativeBrowser({
             </span>
           ) : null}
           <div
-            className={`browser-url-field${showingAddress ? ' display' : ''}`}
+            className={`${BROWSER_PARTS.url} browser-url-field${showingAddress ? ' display' : ''}`}
           >
             <input
               ref={address}
@@ -1128,7 +1185,10 @@ export function NativeBrowser({
               }}
             />
             {showingAddress && (
-              <span className="browser-url-display" aria-hidden="true">
+              <span
+                className={`${BROWSER_PARTS.urlDisplay} browser-url-display`}
+                aria-hidden="true"
+              >
                 {parts.host && <b>{parts.host}</b>}
                 <span>{parts.rest}</span>
               </span>
@@ -1141,7 +1201,7 @@ export function NativeBrowser({
             >
               <DropdownMenu.Trigger asChild>
                 <button
-                  className="icon-button browser-zoom-indicator"
+                  className={`${ICON_BUTTON} browser-zoom-indicator`}
                   aria-label={t('zoom {percent}%', { percent: zoomLevel })}
                   title={t('zoom {percent}%', { percent: zoomLevel })}
                 >
@@ -1154,7 +1214,7 @@ export function NativeBrowser({
               </DropdownMenu.Trigger>
               <DropdownMenu.Portal>
                 <DropdownMenu.Content
-                  className="dropdown browser-menu"
+                  className={`${menuClass()} browser-menu`}
                   align="end"
                   sideOffset={6}
                   onCloseAutoFocus={(event) => event.preventDefault()}
@@ -1167,7 +1227,7 @@ export function NativeBrowser({
           {finding && (
             // Chrome's find bar, over the end of the address bar: the page keeps its size
             <div
-              className="browser-find"
+              className={`${findBarClass()} browser-find`}
               role="search"
               aria-label={t('find in page')}
             >
@@ -1193,7 +1253,7 @@ export function NativeBrowser({
                 }}
               />
               <span
-                className="browser-find-count"
+                className={`${SEARCH_PARTS.count} browser-find-count`}
                 data-testid="browser-find-count"
                 aria-label={
                   findCount
@@ -1236,13 +1296,13 @@ export function NativeBrowser({
           onOpenChange={(open) => openMenu('main', open)}
         >
           <DropdownMenu.Trigger asChild>
-            <button className="icon-button" aria-label={t('browser menu')}>
+            <button className={ICON_BUTTON} aria-label={t('browser menu')}>
               <EllipsisVertical size={14} />
             </button>
           </DropdownMenu.Trigger>
           <DropdownMenu.Portal>
             <DropdownMenu.Content
-              className="dropdown app-menu browser-menu"
+              className={`${menuClass()} app-menu browser-menu`}
               align="end"
               sideOffset={6}
               // What an item focuses (the address, the find field) keeps the keyboard
@@ -1252,14 +1312,18 @@ export function NativeBrowser({
                 onSelect={() => void tabs('new').then(focusAddress)}
               >
                 <span>{t('new tab')}</span>
-                <kbd aria-hidden="true">{formatChord('mod+t')}</kbd>
+                <kbd className={MENU_PARTS.kbd} aria-hidden="true">
+                  {formatChord('mod+t')}
+                </kbd>
               </DropdownMenu.Item>
-              <DropdownMenu.Separator className="dropdown-separator" />
+              <DropdownMenu.Separator />
               {zoomRow}
-              <DropdownMenu.Separator className="dropdown-separator" />
+              <DropdownMenu.Separator />
               <DropdownMenu.Item disabled={!pageReady} onSelect={openFind}>
                 <span>{t('find…')}</span>
-                <kbd aria-hidden="true">{formatChord('mod+f')}</kbd>
+                <kbd className={MENU_PARTS.kbd} aria-hidden="true">
+                  {formatChord('mod+f')}
+                </kbd>
               </DropdownMenu.Item>
               <DropdownMenu.Item
                 disabled={!pageReady}
@@ -1279,19 +1343,21 @@ export function NativeBrowser({
                     ? t('close developer tools')
                     : t('developer tools')}
                 </span>
-                <kbd aria-hidden="true">
+                <kbd className={MENU_PARTS.kbd} aria-hidden="true">
                   {platform() === 'darwin'
                     ? formatChord('alt+mod+i')
                     : formatChord('ctrl+shift+i')}
                 </kbd>
               </DropdownMenu.Item>
-              <DropdownMenu.Separator className="dropdown-separator" />
+              <DropdownMenu.Separator />
               <DropdownMenu.Item
                 disabled={!state?.tab}
                 onSelect={() => run('close-tab')}
               >
                 <span>{t('close tab')}</span>
-                <kbd aria-hidden="true">{formatChord('mod+w')}</kbd>
+                <kbd className={MENU_PARTS.kbd} aria-hidden="true">
+                  {formatChord('mod+w')}
+                </kbd>
               </DropdownMenu.Item>
             </DropdownMenu.Content>
           </DropdownMenu.Portal>
@@ -1299,9 +1365,16 @@ export function NativeBrowser({
         <ModeButtons popOut />
       </div>
       <div
-        className={`native-browser-frame${
+        className={`${drawerFrameClass({ page: true })} native-browser-frame${
           ring === 'driving' || ring === 'pending' ? ' driving' : ''
         }${ring === 'awaiting' ? ' awaiting' : ''}`}
+        data-state={
+          ring === 'driving' || ring === 'pending'
+            ? 'run'
+            : ring === 'awaiting'
+              ? 'wait'
+              : undefined
+        }
         data-testid={
           ring === 'user'
             ? 'browser-user'
@@ -1324,27 +1397,36 @@ export function NativeBrowser({
             <CertificateChoicePanel sessionId={id} choice={choice} />
           ) : failure ? (
             <div
-              className="browser-error-page"
+              className={`${errorClass()} browser-error-page`}
               data-testid="browser-load-failure"
             >
-              <Globe size={30} />
-              <h3>{t('cannot reach this site')}</h3>
-              <p>{failure.url}</p>
-              <code>{failure.error}</code>
-              <Button onClick={() => void navigate(failure.url)}>
-                {t('reload page')}
-              </Button>
+              <span className={ERROR_PARTS.art}>
+                <Globe size={30} />
+              </span>
+              <h3 className={ERROR_PARTS.title}>
+                {t('cannot reach this site')}
+              </h3>
+              <p className={ERROR_PARTS.text}>{failure.url}</p>
+              <code className={BROWSER_PARTS.errorCode}>{failure.error}</code>
+              <div className={ERROR_PARTS.actions}>
+                <Button onClick={() => void navigate(failure.url)}>
+                  {t('reload page')}
+                </Button>
+              </div>
             </div>
           ) : !opened ? (
-            <PaneEmpty icon={Globe} className="browser-empty" title={t('web')}>
-              <p>{t('browse and control pages in the built-in browser')}</p>
-            </PaneEmpty>
+            <PaneEmpty
+              icon={Globe}
+              className="browser-empty"
+              title={t('web')}
+              text={t('browse and control pages in the built-in browser')}
+            />
           ) : pick ? (
             // The page, as a picture the person points at: what is under the cursor is
             // ringed, and the click that commits asks the page what it really is.
             <div
               ref={pickLayer}
-              className="browser-pick"
+              className={`${BROWSER_PARTS.pick} browser-pick`}
               data-testid="browser-pick"
               role="application"
               aria-label={t('pick an element')}
@@ -1376,12 +1458,12 @@ export function NativeBrowser({
               />
               {hoverStyle && (
                 <div
-                  className="browser-pick-box"
+                  className={`${BROWSER_PARTS.pickBox} browser-pick-box`}
                   data-testid="browser-pick-box"
                   style={hoverStyle}
                 />
               )}
-              <div className="browser-pick-hint">
+              <div className={`${BROWSER_PARTS.pickHint} browser-pick-hint`}>
                 <Crosshair size={13} />
                 <span data-testid="browser-pick-label">
                   {hover
@@ -1400,9 +1482,13 @@ export function NativeBrowser({
       </div>
       {state?.chooser && (
         // A click of Circle's opened the page's file chooser: either of you can answer it
-        <div className="browser-chooser" data-testid="browser-chooser">
+        <div
+          className={`${BROWSER_PARTS.ask} browser-chooser`}
+          data-testid="browser-chooser"
+        >
           <FileUp size={14} />
-          <span>
+          {/* Read out when it appears; the answer follows it in Tab order. */}
+          <span role="status">
             {state.chooser.multiple
               ? t('The page asks for files')
               : t('The page asks for a file')}
@@ -1422,11 +1508,11 @@ export function NativeBrowser({
         // The page asks as it would in a browser: only the person answers
         <div
           key={request.id}
-          className="browser-chooser"
+          className={`${BROWSER_PARTS.ask} browser-chooser`}
           data-testid="browser-permission"
         >
           <ShieldQuestion size={14} />
-          <span>
+          <span role="status">
             {t('{site} wants to {what}', {
               site: request.origin,
               what: permissionText(request.kinds),
@@ -1450,11 +1536,18 @@ export function NativeBrowser({
         </div>
       ))}
       {!!state?.downloads?.length && (
-        <ul className="browser-downloads" data-testid="browser-downloads">
+        <ul
+          className={`${BROWSER_PARTS.downloads} browser-downloads`}
+          data-testid="browser-downloads"
+        >
           {[...state.downloads].reverse().map((download) => (
             <li key={download.id}>
               <Download size={13} />
-              <span className="browser-download-name">{download.name}</span>
+              <span
+                className={`${BROWSER_PARTS.downloadName} browser-download-name`}
+              >
+                {download.name}
+              </span>
               <span className="browser-download-state">
                 {download.state === 'failed'
                   ? t('failed')

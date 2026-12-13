@@ -1,6 +1,10 @@
+import { ERROR_PARTS, errorClass } from 'circle-design/components/error-state';
+import { SECTION_PARTS } from 'circle-design/components/section';
+import { BASE } from 'circle-design/base';
+import { CircleAlert } from 'lucide-react';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { workspaceCall } from '../model/workspace-client';
-import { Button } from '../components/common';
+import { Button, FIELD, SECTION, SETTING } from '../components/common';
 import { t } from '../i18n';
 import './task-panel.css';
 
@@ -59,11 +63,11 @@ export function TaskLimitsSettings({ sessionId }: { sessionId: string }) {
   const valid = Number.isInteger(value) && value >= 1 && value <= 32;
   return (
     <section
-      className="settings-block task-limits-settings"
+      className={`${SECTION} settings-block task-limits-settings`}
       aria-label={t('parallel tasks')}
     >
-      <h2>{t('parallel tasks')}</h2>
-      <div className="setting-row">
+      <h2 className={SECTION_PARTS.title}>{t('parallel tasks')}</h2>
+      <div className={SETTING}>
         <label htmlFor={id}>
           {t('agents at once')}
           <small>
@@ -72,7 +76,7 @@ export function TaskLimitsSettings({ sessionId }: { sessionId: string }) {
         </label>
         <input
           id={id}
-          className="input task-limits-input"
+          className={`${FIELD} task-limits-input`}
           type="number"
           min={1}
           max={32}
@@ -110,7 +114,7 @@ export function TaskLimitsSettings({ sessionId }: { sessionId: string }) {
         </Button>
       </div>
       {saved && !problem && !error && (
-        <p role="status" className="panel-note">
+        <p role="status" className={`${BASE.meta} panel-note`}>
           {t('saved')}
         </p>
       )}
@@ -132,15 +136,29 @@ export function TaskLimitsSettings({ sessionId }: { sessionId: string }) {
         </p>
       )}
       {problem && (
-        <p role="alert" className="task-limits-problem">
-          {t('the saved limit could not be read; save a value to fix it')}
-          <small>{problem}</small>
-        </p>
+        <div
+          role="alert"
+          className={`${errorClass({ inline: true })} task-limits-problem`}
+        >
+          <CircleAlert size={16} className={ERROR_PARTS.icon} aria-hidden />
+          <div className={ERROR_PARTS.body}>
+            <p className={ERROR_PARTS.title}>
+              {t('the saved limit could not be read; save a value to fix it')}
+            </p>
+            <p className={ERROR_PARTS.text}>{problem}</p>
+          </div>
+        </div>
       )}
       {error && (
-        <p role="alert" className="task-limits-problem">
-          {error}
-        </p>
+        <div
+          role="alert"
+          className={`${errorClass({ inline: true })} task-limits-problem`}
+        >
+          <CircleAlert size={16} className={ERROR_PARTS.icon} aria-hidden />
+          <div className={ERROR_PARTS.body}>
+            <p className={ERROR_PARTS.title}>{error}</p>
+          </div>
+        </div>
       )}
     </section>
   );

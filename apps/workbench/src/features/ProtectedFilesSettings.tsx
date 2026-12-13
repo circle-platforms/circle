@@ -1,10 +1,14 @@
+import { SECTION_PARTS } from 'circle-design/components/section';
+import { FIELD_PARTS } from 'circle-design/components/text-field';
+import { tagClass, tagsClass } from 'circle-design/components/tag';
+import { BASE } from 'circle-design/base';
 import { useState } from 'react';
 import {
   DEFAULT_CREDENTIAL_FILES,
   matchPattern,
 } from '../../../../src/file_patterns';
 import { useRuntime } from '../app/context';
-import { Button, Fold } from '../components/common';
+import { Button, Fold, FIELD_BLOCK, SECTION } from '../components/common';
 import { t, tn } from '../i18n';
 
 // Windows file names are not case sensitive, and src/approvals.ts matches a
@@ -61,16 +65,16 @@ export function ProtectedFilesSettings() {
       )
     : undefined;
   return (
-    <section className="settings-block">
-      <h2>{t('protected files')}</h2>
-      <p className="panel-note">
+    <section className={`${SECTION} settings-block`}>
+      <h2 className={SECTION_PARTS.title}>{t('protected files')}</h2>
+      <p className={`${BASE.meta} panel-note`}>
         {t(
           'File tools skip or refuse matching names, and shell commands that name one are denied. Commands that reach a file indirectly are not blocked. * is any run of characters and ? is one character, and only the name counts: write *.key, never secrets/*.key.',
         )}
       </p>
       <div className="pattern-add">
         <input
-          className="input"
+          className={FIELD_BLOCK}
           aria-label={t('new file pattern')}
           placeholder={t('for example *.key')}
           spellCheck={false}
@@ -91,36 +95,42 @@ export function ProtectedFilesSettings() {
         </Button>
       </div>
       {problem && (
-        <p className="field-problem" role="status">
+        <p className={`${FIELD_PARTS.error} field-problem`} role="status">
           {problem}
         </p>
       )}
       {patterns.length ? (
-        <ul className="pattern-list">
+        <ul className={`${SECTION_PARTS.items} pattern-list`}>
           {patterns.map((pattern) => (
-            <li key={pattern}>
-              <code>{pattern}</code>
-              <Button
-                onClick={() => save(patterns.filter((row) => row !== pattern))}
-              >
-                {t('remove {pattern}', { pattern })}
-              </Button>
+            <li key={pattern} className={SECTION_PARTS.item}>
+              <div className={SECTION_PARTS.itemHead}>
+                <code className={SECTION_PARTS.itemTitle}>{pattern}</code>
+                <Button
+                  onClick={() =>
+                    save(patterns.filter((row) => row !== pattern))
+                  }
+                >
+                  {t('remove {pattern}', { pattern })}
+                </Button>
+              </div>
             </li>
           ))}
         </ul>
       ) : (
-        <p className="panel-note">{t('no extra patterns yet')}</p>
+        <p className={`${BASE.meta} panel-note`}>
+          {t('no extra patterns yet')}
+        </p>
       )}
-      <p className="panel-note">
+      <p className={`${BASE.meta} panel-note`}>
         {tn(patterns.length, '{n} extra pattern', '{n} extra patterns')} ·{' '}
         {t(
           'Circle reads these when it starts, so restart the application for a change to take effect.',
         )}
       </p>
-      <label className="field-label">
-        {t('check a file name')}
+      <label className={FIELD_PARTS.field}>
+        <span className={FIELD_PARTS.label}>{t('check a file name')}</span>
         <input
-          className="input"
+          className={FIELD_BLOCK}
           placeholder={t('for example deploy.key')}
           spellCheck={false}
           value={probe}
@@ -128,7 +138,7 @@ export function ProtectedFilesSettings() {
         />
       </label>
       {checked && (
-        <p className="panel-note" role="status">
+        <p className={`${BASE.meta} panel-note`} role="status">
           {hit
             ? t('{name} is protected by {pattern}', {
                 name: checked,
@@ -149,9 +159,14 @@ export function ProtectedFilesSettings() {
             "Circle's own list. An extra pattern adds to it and can never take a name away from it.",
           )}
         </p>
-        <div className="pattern-chips">
+        <div className={`${tagsClass()} pattern-chips`}>
           {DEFAULT_CREDENTIAL_FILES.map((pattern) => (
-            <code key={pattern}>{pattern}</code>
+            <code
+              key={pattern}
+              className={tagClass({ mono: true, size: 'sm' })}
+            >
+              {pattern}
+            </code>
           ))}
         </div>
       </Fold>

@@ -212,10 +212,8 @@ try {
       exact: true,
     });
     const corner = await copyCommand.evaluate((button) => {
-      const block = button
-        .closest('.copyable')
-        .querySelector('pre')
-        .getBoundingClientRect();
+      // The corner of the command's block: its title row holds the button.
+      const block = button.closest('.ch-code').getBoundingClientRect();
       const box = button.getBoundingClientRect();
       return {
         top: Math.round(box.top - block.top),
@@ -236,7 +234,7 @@ try {
     assert.equal((await copied()).at(-1), command);
     // The code of an answer copies from its bar, with the same icon
     await page
-      .locator('.code-block')
+      .locator('.markdown .ch-code')
       .getByRole('button', { name: word('copy code', '复制代码'), exact: true })
       .click();
     await page.waitForFunction(

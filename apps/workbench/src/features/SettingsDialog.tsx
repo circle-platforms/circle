@@ -132,6 +132,7 @@ export function SettingsDialog({
       }}
       title={t('settings')}
       className="settings-dialog"
+      long
       restoreFocus
       onEscapeKeyDown={(event) => {
         // In the search box with something typed in it, `esc` only empties the box.

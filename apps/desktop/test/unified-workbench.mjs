@@ -421,7 +421,7 @@ try {
   // shown in the drawer: the composer, its draft and the unsaved editor are the same
   await drawer.getByRole('button', { name: 'full view', exact: true }).click();
   await drawer
-    .getByRole('button', { name: 'exit full view', exact: true })
+    .getByRole('button', { name: 'full view', pressed: true, exact: true })
     .click();
   assert.equal(await composer.inputValue(), 'unsent conversation draft');
   assert.equal(await composerNode.evaluate((node) => node.isConnected), true);
@@ -477,7 +477,7 @@ try {
     beforeIndexDrag,
   );
   await drawer
-    .getByRole('button', { name: 'exit full view', exact: true })
+    .getByRole('button', { name: 'full view', pressed: true, exact: true })
     .click();
   assert.equal(await editorNode.evaluate((node) => node.isConnected), true);
   assert.equal(await composer.inputValue(), 'unsent conversation draft');
@@ -625,8 +625,8 @@ try {
     await settingsSearch.fill('appearance');
     await page.locator('.settings-index-list button').first().click();
     await page
-      .getByRole('group', { name: 'theme', exact: true })
-      .getByRole('button', { name: theme, exact: true })
+      .getByRole('radiogroup', { name: 'theme', exact: true })
+      .getByRole('radio', { name: theme, exact: true })
       .click();
     await page.waitForFunction(
       (theme) => document.documentElement.dataset.theme === theme,
@@ -690,7 +690,7 @@ try {
       animations: 'disabled',
     });
     await drawer
-      .getByRole('button', { name: 'exit full view', exact: true })
+      .getByRole('button', { name: 'full view', pressed: true, exact: true })
       .click();
   }
   check(

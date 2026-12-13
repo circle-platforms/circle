@@ -222,6 +222,10 @@ export class InputParser {
           });
           continue;
         }
+        if (body === '13;5u' || body === '27;5;13~') {
+          events.push(key('ctrl+enter'));
+          continue;
+        }
         if (/^13;(?:2|3|4)u$/.test(body)) {
           events.push(key('shift+enter'));
           continue;

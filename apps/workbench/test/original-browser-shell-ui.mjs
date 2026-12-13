@@ -244,7 +244,7 @@ try {
             sawClosedTools = true;
           }
           const iconSizes = await page
-            .locator('.native-browser .icon-button')
+            .locator('.native-browser .ch-icon-btn')
             .evaluateAll((buttons) =>
               buttons
                 .filter((button) => button.getClientRects().length)
@@ -537,8 +537,8 @@ try {
   // What the message box shows
   const chips = () =>
     page
-      .locator('.composer .attachment-strip .file-chip > button:first-child')
-      .allInnerTexts();
+      .locator('.composer .attachment-strip .file-chip .ch-file-name')
+      .allTextContents();
   const address = page.getByRole('textbox', {
     name: 'browser address',
     exact: true,
@@ -562,9 +562,7 @@ try {
   await page.evaluate(() => window.__browserCaptureFixture.tabs());
   await capture.click();
   await waitCaptureCount(2);
-  await page
-    .getByRole('button', { name: 'other fixture', exact: true })
-    .click();
+  await page.getByRole('tab', { name: 'other fixture', exact: true }).click();
   await page.evaluate(() => window.__browserCaptureFixture.resolve(1, 12, 1));
   await settle();
   assert.deepEqual(await stored(), [], 'late old-tab capture cannot reappear');

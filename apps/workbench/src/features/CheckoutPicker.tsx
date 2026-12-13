@@ -1,3 +1,15 @@
+import { KV_PARTS, kvClass } from 'circle-design/components/description-list';
+import { FIELD_PARTS } from 'circle-design/components/text-field';
+import { WB_PARTS } from 'circle-design/components/workbench-shell';
+import { DIALOG_PARTS } from 'circle-design/components/dialog';
+import {
+  listClass,
+  rowClass,
+  ROW_PARTS,
+} from 'circle-design/components/list-row';
+import { btnClass } from 'circle-design/components/button';
+import { MENU_PARTS, menuClass } from 'circle-design/components/dropdown-menu';
+import { BASE } from 'circle-design/base';
 import { useEffect, useRef, useState } from 'react';
 import {
   Check,
@@ -98,21 +110,21 @@ export function SessionCheckoutMenu({
       <DropdownMenu.Trigger asChild>
         <button
           type="button"
-          className="project-chip"
+          className={`${WB_PARTS.where} project-chip`}
           aria-label={t('branch {branch}', { branch })}
           title={`${project} · ${branch}
 ${path}`}
         >
-          <Folder size={12} />
+          <Folder size={13} className={BASE.icon} aria-hidden />
           <span>{project}</span>
-          <GitBranch size={11} />
+          <GitBranch size={13} className={BASE.icon} aria-hidden />
           <span>{branch}</span>
-          <ChevronDown size={11} />
+          <ChevronDown size={12} className={BASE.icon} aria-hidden />
         </button>
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
         <DropdownMenu.Content
-          className="dropdown checkout-menu"
+          className={`${menuClass()} checkout-menu`}
           align="start"
           sideOffset={6}
         >
@@ -131,13 +143,16 @@ ${path}`}
             <SquareTerminal size={14} />
             {t('open in terminal')}
           </DropdownMenu.Item>
-          <DropdownMenu.Separator className="dropdown-separator" />
+          <DropdownMenu.Separator />
           <DropdownMenu.Item disabled={!!status?.reason} onSelect={onMove}>
             <GitBranch size={14} />
             {t('continue in worktree…')}
           </DropdownMenu.Item>
           {status?.reason && (
-            <p role="status" className="checkout-menu-reason">
+            <p
+              role="status"
+              className={`${MENU_PARTS.desc} checkout-menu-reason`}
+            >
               {moveError(status.reason)}
             </p>
           )}
@@ -236,104 +251,117 @@ export function MoveCheckoutDialog({
       title={t('continue in worktree…')}
       className="checkout-dialog"
       restoreFocus
+      parts
     >
-      {target ? (
-        <>
-          <dl className="checkout-locations">
-            <dt>{t('current location')}</dt>
-            <dd>
-              <bdi>{source.branch}</bdi>
-              <small title={source.path}>
-                <bdi dir="ltr">{source.path}</bdi>
-              </small>
-            </dd>
-            <dt>{t('destination')}</dt>
-            <dd>
-              {target === 'new' ? (
-                t('new worktree from {branch}', { branch: source.branch })
-              ) : (
-                <>
-                  <bdi>{target.branch}</bdi>
-                  <small title={target.path}>
-                    <bdi dir="ltr">{target.path}</bdi>
-                  </small>
-                </>
+      <div className={DIALOG_PARTS.body}>
+        {target ? (
+          <>
+            <dl className={`${kvClass()} checkout-locations`}>
+              <dt>{t('current location')}</dt>
+              <dd>
+                <bdi>{source.branch}</bdi>
+                <small className={KV_PARTS.muted} title={source.path}>
+                  <bdi dir="ltr">{source.path}</bdi>
+                </small>
+              </dd>
+              <dt>{t('destination')}</dt>
+              <dd>
+                {target === 'new' ? (
+                  t('new worktree from {branch}', { branch: source.branch })
+                ) : (
+                  <>
+                    <bdi>{target.branch}</bdi>
+                    <small className={KV_PARTS.muted} title={target.path}>
+                      <bdi dir="ltr">{target.path}</bdi>
+                    </small>
+                  </>
+                )}
+              </dd>
+            </dl>
+            <p className={`${BASE.meta} checkout-move-note`}>
+              {t(
+                'only future execution moves; uncommitted changes stay in their checkout',
               )}
-            </dd>
-          </dl>
-          <p className="checkout-move-note">
-            {t(
-              'only future execution moves; uncommitted changes stay in their checkout',
-            )}
-          </p>
-        </>
-      ) : reason ? (
-        <p className="dialog-paragraph" role="status">
-          {reason}
-        </p>
-      ) : rows ? (
-        <>
-          <SearchInput
-            label={t('search worktrees')}
-            placeholder={t('search worktrees')}
-            value={search}
-            onChange={setSearch}
-            autoFocus
-          />
-          <ul className="checkout-choices">
-            {visible?.map((row) => {
-              const ambiguous = rows.some(
-                (other) => other.id !== row.id && other.branch === row.branch,
-              );
-              return (
-                <li key={row.id}>
-                  <button
-                    type="button"
-                    title={row.path}
-                    aria-current={row.current ? 'true' : undefined}
-                    disabled={row.current}
-                    onClick={() => setTarget(row)}
+            </p>
+          </>
+        ) : reason ? (
+          <p role="status">{reason}</p>
+        ) : rows ? (
+          <>
+            <SearchInput
+              label={t('search worktrees')}
+              placeholder={t('search worktrees')}
+              value={search}
+              onChange={setSearch}
+              autoFocus
+            />
+            <ul className={`${listClass({ dense: true })} checkout-choices`}>
+              {visible?.map((row) => {
+                const ambiguous = rows.some(
+                  (other) => other.id !== row.id && other.branch === row.branch,
+                );
+                return (
+                  <li
+                    key={row.id}
+                    className={rowClass({ selected: row.current })}
                   >
-                    <GitBranch size={14} />
-                    <span>
-                      <bdi>{row.branch}</bdi>
-                      {ambiguous && (
-                        <small>
-                          <bdi>{row.path}</bdi>
-                        </small>
-                      )}
+                    <span className={ROW_PARTS.lead}>
+                      <GitBranch size={14} />
                     </span>
-                    {row.current && <Check size={14} />}
-                  </button>
+                    <div className={ROW_PARTS.body}>
+                      <button
+                        type="button"
+                        className={ROW_PARTS.title}
+                        title={row.path}
+                        aria-current={row.current ? 'true' : undefined}
+                        disabled={row.current}
+                        onClick={() => setTarget(row)}
+                      >
+                        <bdi>{row.branch}</bdi>
+                      </button>
+                      {ambiguous && (
+                        <div className={ROW_PARTS.meta}>
+                          <span>
+                            <bdi>{row.path}</bdi>
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                    {row.current && (
+                      <div className={ROW_PARTS.side}>
+                        <Check size={14} aria-hidden="true" />
+                      </div>
+                    )}
+                  </li>
+                );
+              })}
+              {!visible?.length && (
+                <li className={`${BASE.meta} checkout-move-note`}>
+                  {t('no matching worktrees')}
                 </li>
-              );
-            })}
-            {!visible?.length && (
-              <li className="checkout-move-note">
-                {t('no matching worktrees')}
-              </li>
+              )}
+            </ul>
+            {!query && (
+              <button
+                className={`${btnClass({ variant: 'ghost', size: 'sm', block: true })} checkout-create`}
+                type="button"
+                onClick={() => setTarget('new')}
+              >
+                <Plus size={14} />
+                {t('create worktree')}
+              </button>
             )}
-          </ul>
-          {!query && (
-            <button
-              className="checkout-create"
-              type="button"
-              onClick={() => setTarget('new')}
-            >
-              <Plus size={14} />
-              {t('create worktree')}
-            </button>
-          )}
-        </>
-      ) : !error ? (
-        <p role="status">{t('loading…')}</p>
-      ) : null}
-      {error && (
-        <p role="alert" className="checkout-move-note">
-          {error}
-        </p>
-      )}
-      <div className="dialog-actions">
+          </>
+        ) : !error ? (
+          <p role="status">{t('loading…')}</p>
+        ) : null}
+        {error && (
+          <p role="alert" className={`${FIELD_PARTS.error} checkout-move-note`}>
+            {error}
+          </p>
+        )}
+      </div>
+      <div className={DIALOG_PARTS.foot}>
         {target ? (
           <>
             <Button

@@ -1,8 +1,16 @@
+import { BROWSER_PARTS } from 'circle-design/components/browser';
+import { DIALOG_PARTS, dialogClass } from 'circle-design/components/dialog';
+import { radioGroupClass } from 'circle-design/components/radio';
+import {
+  REQUEST_PARTS,
+  requestClass,
+} from 'circle-design/components/permission-request';
+import { BASE } from 'circle-design/base';
 import { useEffect, useId, useRef, useState } from 'react';
 import { Globe, KeyRound } from 'lucide-react';
 import { desktopHost } from '../host';
 import { useRuntime } from '../app/context';
-import { Button } from '../components/common';
+import { Button, FIELD_BLOCK, OptionRow } from '../components/common';
 import { dialogSource } from '../model/browser';
 import type {
   BrowserCertificateChoice,
@@ -81,7 +89,7 @@ function Fields({
   if (dialog.type === 'prompt')
     return (
       <input
-        className="input"
+        className={FIELD_BLOCK}
         aria-label={t('dialog answer')}
         value={text}
         disabled={busy}
@@ -94,7 +102,7 @@ function Fields({
   return (
     <div className="browser-dialog-fields">
       <input
-        className="input"
+        className={FIELD_BLOCK}
         aria-label={t('user name')}
         placeholder={t('user name')}
         autoComplete="off"
@@ -105,7 +113,7 @@ function Fields({
         onKeyDown={enter}
       />
       <input
-        className="input"
+        className={FIELD_BLOCK}
         type="password"
         aria-label={t('password')}
         placeholder={t('password')}
@@ -125,14 +133,21 @@ const Buttons = ({
   busy,
   ok,
   cancel,
+  className,
+  note,
 }: {
   dialog: BrowserDialog;
   answer: (accept: boolean) => void;
   busy: boolean;
   ok?: React.Ref<HTMLButtonElement>;
   cancel?: React.Ref<HTMLButtonElement>;
+  /** The dialog's foot in the panel, the request's actions in the conversation. */
+  className: string;
+  /** A line at the start of the row: Circle answering. */
+  note?: React.ReactNode;
 }) => (
-  <div className="browser-dialog-actions">
+  <div className={className}>
+    {note}
     {dialog.type !== 'alert' && (
       <Button ref={cancel} disabled={busy} onClick={() => answer(false)}>
         {dialog.type === 'beforeunload' ? t('stay') : t('cancel')}
@@ -216,36 +231,52 @@ export function BrowserDialogPanel({
   }, [dialog.answering]);
   return (
     <div
-      className="browser-dialog-layer"
+      className={`${BROWSER_PARTS.held} browser-dialog-layer`}
       ref={area}
       data-testid="browser-page-dialog"
     >
-      {screen && <img className="browser-dialog-screen" src={screen} alt="" />}
+      {screen && (
+        <img
+          className={`${BROWSER_PARTS.heldScreen} browser-dialog-screen`}
+          src={screen}
+          alt=""
+        />
+      )}
       <div
-        className="browser-dialog-box"
+        className={`${dialogClass({ size: 'sm' })} browser-dialog-box`}
         role="alertdialog"
         aria-label={title(dialog)}
       >
-        <strong>{title(dialog)}</strong>
-        {body(dialog) && <p>{body(dialog)}</p>}
-        <Fields dialog={dialog} form={form} focus />
+        <div className={DIALOG_PARTS.head}>
+          <strong className={DIALOG_PARTS.title}>{title(dialog)}</strong>
+        </div>
+        <div className={DIALOG_PARTS.body}>
+          {body(dialog) && (
+            <p className="browser-dialog-message">{body(dialog)}</p>
+          )}
+          <Fields dialog={dialog} form={form} focus />
+        </div>
         <Buttons
           dialog={dialog}
           answer={answer}
           busy={busy}
           ok={ok}
           cancel={cancel}
+          className={DIALOG_PARTS.foot}
+          note={
+            dialog.answering && (
+              <span className={DIALOG_PARTS.note}>
+                {t('Circle is answering')}
+              </span>
+            )
+          }
         />
-        {dialog.answering && (
-          <small className="browser-dialog-note">
-            {t('Circle is answering')}
-          </small>
-        )}
       </div>
       {pointer && (
         <svg
-          className={`browser-dialog-pointer${pointer.pressed ? ' pressed' : ''}`}
-          style={{ transform: `translate(${pointer.x}px, ${pointer.y}px)` }}
+          className={`${BROWSER_PARTS.pointer} browser-dialog-pointer${pointer.pressed ? ' is-pressed pressed' : ''}`}
+          // Moved with translate, which the press's scale leaves alone, so the tip stays put.
+          style={{ translate: `${pointer.x}px ${pointer.y}px` }}
           viewBox="0 0 24 24"
           width="24"
           height="24"
@@ -270,18 +301,25 @@ export function BrowserDialogRequest({
   const { answer, busy } = form;
   return (
     <section
-      className="inline-request"
+      className={`${requestClass()} inline-request`}
       data-kind="browser-dialog"
       data-testid="browser-dialog-request"
     >
-      <header>
-        <Globe size={14} />
+      <header className={REQUEST_PARTS.head}>
+        <Globe size={14} className={BASE.icon} aria-hidden />
         <strong>{title(dialog)}</strong>
-        <span>{t('the page in the browser waits for an answer')}</span>
+        <span className={REQUEST_PARTS.why}>
+          {t('the page in the browser waits for an answer')}
+        </span>
       </header>
       {body(dialog) && <p className="browser-dialog-message">{body(dialog)}</p>}
       <Fields dialog={dialog} form={form} />
-      <Buttons dialog={dialog} answer={answer} busy={busy} />
+      <Buttons
+        dialog={dialog}
+        answer={answer}
+        busy={busy}
+        className={`${REQUEST_PARTS.acts} request-actions`}
+      />
     </section>
   );
 }
@@ -302,21 +340,21 @@ export function BrowserHandoffRequest({
   const [busy, setBusy] = useState(false);
   return (
     <section
-      className="inline-request"
+      className={`${requestClass()} inline-request`}
       data-kind="browser-handoff"
       data-testid="browser-handoff-request"
     >
-      <header>
-        <Globe size={14} />
+      <header className={REQUEST_PARTS.head}>
+        <Globe size={14} className={BASE.icon} aria-hidden />
         <strong>{t('you have the browser')}</strong>
-        <span>
+        <span className={REQUEST_PARTS.why}>
           {auto
             ? t('Circle goes on by itself once you are done')
             : t('When you are done, continue here or send a message')}
         </span>
       </header>
       {reason && <p className="browser-dialog-message">{reason}</p>}
-      <div className="request-actions">
+      <div className={`${REQUEST_PARTS.acts} request-actions`}>
         <Button
           className="primary"
           disabled={busy}
@@ -357,14 +395,14 @@ function useChoice(sessionId: string, choice: BrowserCertificateChoice) {
 }
 
 /** The certificates the person can identify themselves with, one to pick. */
-function CertificateChoiceBody({
+function CertificateChoices({
   choice,
   form,
 }: {
   choice: BrowserCertificateChoice;
   form: ReturnType<typeof useChoice>;
 }) {
-  const { picked, setPicked, answer, busy } = form;
+  const { picked, setPicked, busy } = form;
   // The panel and the conversation show the same request: each its own group
   const group = useId();
   return (
@@ -375,44 +413,53 @@ function CertificateChoiceBody({
         })}
       </p>
       <div
-        className="browser-certificates"
+        className={`${radioGroupClass()} browser-certificates`}
         role="radiogroup"
         aria-label={t('certificates')}
       >
         {choice.certificates.map((certificate, index) => (
-          <label key={index} className="browser-certificate-option">
-            <input
-              type="radio"
-              name={group}
-              checked={picked === index}
-              disabled={busy}
-              onChange={() => setPicked(index)}
-            />
-            <span>
-              <strong>{certificate.subject}</strong>
-              <small>
-                {t('issued by')} {certificate.issuer} · {t('valid until')}{' '}
-                {new Date(certificate.validExpiry * 1000)
-                  .toISOString()
-                  .slice(0, 10)}
-              </small>
-            </span>
-          </label>
+          <OptionRow
+            key={index}
+            type="radio"
+            name={group}
+            checked={picked === index}
+            disabled={busy}
+            onChange={() => setPicked(index)}
+            label={certificate.subject}
+            hint={`${t('issued by')} ${certificate.issuer} · ${t('valid until')} ${new Date(
+              certificate.validExpiry * 1000,
+            )
+              .toISOString()
+              .slice(0, 10)}`}
+          />
         ))}
       </div>
-      <div className="browser-dialog-actions">
-        <Button disabled={busy} onClick={() => answer(null)}>
-          {t('send none')}
-        </Button>
-        <Button
-          className="primary"
-          disabled={busy}
-          onClick={() => answer(picked)}
-        >
-          {t('OK')}
-        </Button>
-      </div>
     </>
+  );
+}
+
+function CertificateButtons({
+  form,
+  className,
+}: {
+  form: ReturnType<typeof useChoice>;
+  /** The dialog's foot in the panel, the request's actions in the conversation. */
+  className: string;
+}) {
+  const { picked, answer, busy } = form;
+  return (
+    <div className={className}>
+      <Button disabled={busy} onClick={() => answer(null)}>
+        {t('send none')}
+      </Button>
+      <Button
+        className="primary"
+        disabled={busy}
+        onClick={() => answer(picked)}
+      >
+        {t('OK')}
+      </Button>
+    </div>
   );
 }
 
@@ -427,16 +474,23 @@ export function CertificateChoicePanel({
   const form = useChoice(sessionId, choice);
   return (
     <div
-      className="browser-dialog-layer"
+      className={`${BROWSER_PARTS.held} browser-dialog-layer`}
       data-testid="browser-certificate-choice"
     >
       <div
-        className="browser-dialog-box"
+        className={`${dialogClass({ size: 'sm' })} browser-dialog-box`}
         role="dialog"
         aria-label={t('select a certificate')}
       >
-        <strong>{t('select a certificate')}</strong>
-        <CertificateChoiceBody choice={choice} form={form} />
+        <div className={DIALOG_PARTS.head}>
+          <strong className={DIALOG_PARTS.title}>
+            {t('select a certificate')}
+          </strong>
+        </div>
+        <div className={DIALOG_PARTS.body}>
+          <CertificateChoices choice={choice} form={form} />
+        </div>
+        <CertificateButtons form={form} className={DIALOG_PARTS.foot} />
       </div>
     </div>
   );
@@ -453,16 +507,22 @@ export function CertificateChoiceRequest({
   const form = useChoice(sessionId, choice);
   return (
     <section
-      className="inline-request"
+      className={`${requestClass()} inline-request`}
       data-kind="browser-dialog"
       data-testid="browser-certificate-request"
     >
-      <header>
-        <KeyRound size={14} />
+      <header className={REQUEST_PARTS.head}>
+        <KeyRound size={14} className={BASE.icon} aria-hidden />
         <strong>{t('select a certificate')}</strong>
-        <span>{t('Circle waits for your choice')}</span>
+        <span className={REQUEST_PARTS.why}>
+          {t('Circle waits for your choice')}
+        </span>
       </header>
-      <CertificateChoiceBody choice={choice} form={form} />
+      <CertificateChoices choice={choice} form={form} />
+      <CertificateButtons
+        form={form}
+        className={`${REQUEST_PARTS.acts} request-actions`}
+      />
     </section>
   );
 }

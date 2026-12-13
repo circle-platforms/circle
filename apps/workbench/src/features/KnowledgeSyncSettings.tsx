@@ -1,6 +1,21 @@
+import { DIALOG_PARTS } from 'circle-design/components/dialog';
+import { FIELD_PARTS } from 'circle-design/components/text-field';
+import { kvClass } from 'circle-design/components/description-list';
+import { dotClass, statusClass } from 'circle-design/components/badge';
+import { REFUSAL_PARTS, refusalClass } from 'circle-design/components/refusal';
+import { BASE } from 'circle-design/base';
+import { Ban } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { useRuntime } from '../app/context';
-import { Button, CopyButton, Modal } from '../components/common';
+import {
+  Button,
+  CopyButton,
+  Modal,
+  Notice,
+  Page,
+  CHOICE,
+} from '../components/common';
+import { knowledgeSyncTone } from './KnowledgePage';
 import { desktopHost } from '../host';
 import { t } from '../i18n';
 import { shownTime } from '../model/time';
@@ -35,7 +50,16 @@ function ServerAnswer({
   return (
     <div className="knowledge-server-answer" role={live ? 'status' : undefined}>
       {sync?.detail && (
-        <p>{t('the server refused: {detail}', { detail: sync.detail })}</p>
+        <div className={refusalClass({ line: true })}>
+          <Ban
+            size={14}
+            className={`${BASE.icon} ${REFUSAL_PARTS.icon}`}
+            aria-hidden="true"
+          />
+          <p className={REFUSAL_PARTS.text}>
+            {t('the server refused: {detail}', { detail: sync.detail })}
+          </p>
+        </div>
       )}
       {confirmation && (
         <>
@@ -120,11 +144,11 @@ export function KnowledgeSyncSettings() {
   const statusVisible =
     !localOnly || sync?.clearing || sync?.condition === 'login-required';
   return (
-    <section className="knowledge-sync-settings">
-      <h1>{t('sync')}</h1>
-      <label className="knowledge-field">
-        {t('MCP connection')}
+    <Page title={t('sync')} className="knowledge-sync-settings">
+      <label className={`${FIELD_PARTS.field} knowledge-field`}>
+        <span className={FIELD_PARTS.label}>{t('MCP connection')}</span>
         <select
+          className={CHOICE}
           aria-label={t('MCP connection')}
           value={server}
           onChange={(e) => setServer(e.target.value)}
@@ -155,7 +179,7 @@ export function KnowledgeSyncSettings() {
           </Button>
         )}
       </div>
-      <dl className="knowledge-sync-facts">
+      <dl className={`${kvClass({ wide: true })} knowledge-sync-facts`}>
         <div>
           <dt>{t('connection')}</dt>
           <dd>
@@ -168,8 +192,12 @@ export function KnowledgeSyncSettings() {
           <div>
             <dt>{t('status')}</dt>
             <dd>
-              <span className={'knowledge-state ' + sync?.condition}>
-                <i />
+              <span
+                className={statusClass({
+                  tone: knowledgeSyncTone(sync?.condition),
+                })}
+              >
+                <span className={dotClass()} aria-hidden="true" />
                 {knowledgeSyncLine(sync)}
               </span>
             </dd>
@@ -199,15 +227,15 @@ export function KnowledgeSyncSettings() {
         </div>
       </dl>
       {sync?.clearing && (
-        <p role="status">
+        <Notice tone="info" role="status">
           {t(
             'personal copies are being removed; local copies and team copies remain',
           )}
-        </p>
+        </Notice>
       )}
       <ServerAnswer sync={sync} />
       {sync?.server && sync.discovery === 'fallback' && (
-        <p className="knowledge-note">
+        <p className={`${BASE.meta} panel-note knowledge-note`}>
           {t(
             'this server publishes no discovery document: it syncs on the fixed v1 paths; team sharing and team memory are not available',
           )}
@@ -252,9 +280,11 @@ export function KnowledgeSyncSettings() {
         )}
       </div>
       {error && (
-        <p className="knowledge-error" role="alert">
-          {error}
-        </p>
+        <div className="knowledge-error">
+          <Notice tone="fail" role="alert">
+            {error}
+          </Notice>
+        </div>
       )}
       <Modal
         open={!!preview}
@@ -271,13 +301,16 @@ export function KnowledgeSyncSettings() {
         restoreFocus
         dismissOutside={false}
         className="knowledge-dialog"
+        parts
       >
         {preview && (
           <>
-            <div className="knowledge-dialog-body">
+            <div className={`${DIALOG_PARTS.body} knowledge-dialog-body`}>
               {preview.impact ? (
                 <>
-                  <dl className="knowledge-sync-facts">
+                  <dl
+                    className={`${kvClass({ wide: true })} knowledge-sync-facts`}
+                  >
                     <div>
                       <dt>{t('personal content')}</dt>
                       <dd>
@@ -331,10 +364,14 @@ export function KnowledgeSyncSettings() {
                   )}
                 </>
               )}
-              {error && <p role="alert">{error}</p>}
+              {error && (
+                <Notice tone="fail" role="alert">
+                  {error}
+                </Notice>
+              )}
               {error && <ServerAnswer sync={sync} live={false} />}
             </div>
-            <footer className="knowledge-dialog-actions">
+            <footer className={DIALOG_PARTS.foot}>
               <Button onClick={cancel}>{t('cancel')}</Button>
               <Button
                 className={
@@ -377,6 +414,6 @@ export function KnowledgeSyncSettings() {
           </>
         )}
       </Modal>
-    </section>
+    </Page>
   );
 }

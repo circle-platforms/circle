@@ -604,7 +604,7 @@ try {
   await page.evaluate(() => {
     location.hash = '/page/settings';
   });
-  await page.getByRole('button', { name: '简体中文', exact: true }).click();
+  await page.getByRole('radio', { name: '简体中文', exact: true }).click();
   await page.evaluate((id) => {
     location.hash = '/session/' + id;
   }, snapshot.activeSessionId);

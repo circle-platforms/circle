@@ -504,7 +504,8 @@ try {
     'Chinese two-character search reaches the local index through renderer and IPC',
   );
   await choose('本机副本与团队副本彼此独立');
-  await button('open original').click();
+  // The link names the source it opens, as the design library's source block says.
+  await button('open original: 合成检查记录.txt').click();
   assert.equal(
     await page.locator('.knowledge-original').textContent(),
     raw.toString('utf8'),
@@ -816,13 +817,13 @@ try {
       const settingsDialog = page.locator('.settings-dialog');
       await settingsDialog.waitFor();
       await settingsDialog
-        .getByRole('button', {
+        .getByRole('radio', {
           name: language === 'en' ? 'English' : '简体中文',
           exact: true,
         })
         .click();
       await settingsDialog
-        .getByRole('button', {
+        .getByRole('radio', {
           name: theme === 'dark' ? /^(dark|深色)$/ : /^(light|浅色)$/,
           exact: true,
         })
@@ -1177,11 +1178,11 @@ try {
   await route('settings');
   await page
     .locator('.settings-dialog')
-    .getByRole('button', { name: '简体中文', exact: true })
+    .getByRole('radio', { name: '简体中文', exact: true })
     .click();
   await page
     .locator('.settings-dialog')
-    .getByRole('button', { name: /^(light|浅色)$/, exact: true })
+    .getByRole('radio', { name: /^(light|浅色)$/, exact: true })
     .click();
   await route('sync');
   await button('断开连接').click();
@@ -1237,11 +1238,11 @@ try {
   await route('settings');
   await page
     .locator('.settings-dialog')
-    .getByRole('button', { name: 'English', exact: true })
+    .getByRole('radio', { name: 'English', exact: true })
     .click();
   await page
     .locator('.settings-dialog')
-    .getByRole('button', { name: /^(dark|深色)$/, exact: true })
+    .getByRole('radio', { name: /^(dark|深色)$/, exact: true })
     .click();
   await closeNativeSettings(page);
   await route('knowledge');

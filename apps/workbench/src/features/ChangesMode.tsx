@@ -1,7 +1,13 @@
+import { DRAWER_PARTS, drawerBarClass } from 'circle-design/components/drawer';
+import { DIFF_PARTS } from 'circle-design/components/diff';
+import { TREE_PARTS, treeClass } from 'circle-design/components/tree-view';
+import { OVERVIEW_PARTS } from 'circle-design/components/overview-panel';
+import { segClass } from 'circle-design/components/segmented';
+import { BASE } from 'circle-design/base';
 import { FileDiff } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { useRuntime } from '../app/context';
-import { PaneEmpty, PathLink } from '../components/common';
+import { PaneEmpty } from '../components/common';
 import { DiffBlock } from '../components/DiffBlock';
 import { t } from '../i18n';
 import {
@@ -31,10 +37,58 @@ const LETTER_TITLE = {
 function Counts({ row }: { row: ChangeRow }) {
   if (row.added === null && row.removed === null) return null;
   return (
-    <span className="changes-counts">
-      {!!row.added && <span className="add">+{row.added}</span>}
-      {!!row.removed && <span className="del">−{row.removed}</span>}
+    <span className={`${DIFF_PARTS.stat} changes-counts`}>
+      {!!row.added && <span className={DIFF_PARTS.add}>+{row.added}</span>}
+      {!!row.removed && <span className={DIFF_PARTS.del}>−{row.removed}</span>}
     </span>
+  );
+}
+
+/**
+ * The chosen file's letter and path at the start of its difference's head: its folder in the
+ * quiet colour, cut first, then its name. A file still there opens by its path; a deleted
+ * one is only named.
+ */
+function ChangeHead({
+  row,
+  onFile,
+}: {
+  row: ChangeRow;
+  onFile: (path: string) => void;
+}) {
+  const cut = row.path.lastIndexOf('/') + 1;
+  const path = (
+    <>
+      {cut > 0 && (
+        <span className={DIFF_PARTS.dir}>{row.path.slice(0, cut)}</span>
+      )}
+      {row.path.slice(cut)}
+    </>
+  );
+  return (
+    <>
+      <span
+        className={`${OVERVIEW_PARTS.letter} overview-letter`}
+        data-letter={row.letter}
+        title={LETTER_TITLE[row.letter]()}
+      >
+        {row.letter}
+      </span>
+      {row.letter === 'D' ? (
+        <span className={`${DIFF_PARTS.path} changes-path`} title={row.path}>
+          {path}
+        </span>
+      ) : (
+        <button
+          type="button"
+          className={`${DIFF_PARTS.path} path-link changes-path`}
+          title={row.path}
+          onClick={() => onFile(row.path)}
+        >
+          {path}
+        </button>
+      )}
+    </>
   );
 }
 
@@ -146,8 +200,12 @@ export function ChangesMode({
 
   return (
     <section className="changes-mode">
-      <header className="mode-toolbar">
-        <div className="segmented" role="group" aria-label={t('changes')}>
+      <header className={`${drawerBarClass()} mode-toolbar`}>
+        <div
+          className={`${segClass()} segmented`}
+          role="group"
+          aria-label={t('changes')}
+        >
           {(
             [
               ['session', t('this session')],
@@ -165,7 +223,7 @@ export function ChangesMode({
             </button>
           ))}
         </div>
-        <span className="mode-toolbar-end">
+        <span className={`${DRAWER_PARTS.barEnd} mode-toolbar-end`}>
           <ModeButtons />
         </span>
       </header>
@@ -174,23 +232,26 @@ export function ChangesMode({
           icon={FileDiff}
           className="changes-empty"
           title={t('changes')}
-        >
-          <p>{t('every change in the working folder')}</p>
-        </PaneEmpty>
+          text={t('every change in the working folder')}
+        />
       ) : (
         <>
-          <ul className="changes-list" aria-label={t('changed files')}>
+          <ul
+            className={`${treeClass()} ${DRAWER_PARTS.list} changes-list`}
+            aria-label={t('changed files')}
+          >
             {rows.map((row) => (
               <li key={row.path}>
                 <button
                   type="button"
-                  className="changes-row"
+                  className={`${TREE_PARTS.row} ${TREE_PARTS.item} changes-row`}
+                  data-change={row.letter}
                   aria-current={row.path === current?.path || undefined}
                   title={row.path}
                   onClick={() => setChosen(row.path)}
                 >
                   <span
-                    className="overview-letter"
+                    className={`${TREE_PARTS.change} overview-letter`}
                     data-letter={row.letter}
                     title={LETTER_TITLE[row.letter]()}
                   >
@@ -198,7 +259,9 @@ export function ChangesMode({
                   </span>
                   <span className="changes-name">{row.name}</span>
                   {row.folder && (
-                    <small className="changes-folder">{row.folder}</small>
+                    <small className={`${OVERVIEW_PARTS.path} changes-folder`}>
+                      {row.folder}
+                    </small>
                   )}
                   <Counts row={row} />
                 </button>
@@ -207,37 +270,21 @@ export function ChangesMode({
           </ul>
           {current && (
             <div className="changes-file">
-              <header>
-                <span
-                  className="overview-letter"
-                  data-letter={current.letter}
-                  title={LETTER_TITLE[current.letter]()}
-                >
-                  {current.letter}
-                </span>
-                {/* A file still there opens by its name; a deleted one is only named */}
-                {current.letter === 'D' ? (
-                  <span className="changes-path" title={current.path}>
-                    {current.path}
-                  </span>
-                ) : (
-                  <PathLink
-                    className="changes-path"
-                    path={current.path}
-                    onOpen={() => onFile(current.path)}
-                  />
-                )}
-              </header>
               <div className="changes-diff">
-                {diff ? (
-                  <DiffBlock diff={diff} compact />
-                ) : live && !sessionDiff ? (
-                  <p className="panel-note" role="status">
+                {/* The file's letter and path lead the difference's own head, as the design
+                    library's diff draws it, also while the difference is being read. */}
+                <DiffBlock
+                  diff={diff ?? { rows: [], summary: '' }}
+                  compact
+                  lead={<ChangeHead row={current} onFile={onFile} />}
+                />
+                {!diff && live && !sessionDiff && (
+                  <p className={`${BASE.meta} panel-note`} role="status">
                     {patch.key === key && patch.error
                       ? t('could not read the difference')
                       : t('reading the difference…')}
                   </p>
-                ) : null}
+                )}
               </div>
             </div>
           )}

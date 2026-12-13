@@ -81,7 +81,7 @@ try {
         const footerGeometry = () =>
           dialog.evaluate((element) => {
             const box = element.getBoundingClientRect();
-            const fields = element.querySelector('.native-service-fields');
+            const fields = element.querySelector('.ch-dialog-body');
             return {
               viewport: { width: innerWidth, height: innerHeight },
               dialog: box.toJSON(),
@@ -90,7 +90,7 @@ try {
                 scrollHeight: fields.scrollHeight,
               },
               buttons: [
-                ...element.querySelectorAll('.native-service-actions button'),
+                ...element.querySelectorAll('.ch-dialog-foot button'),
               ].map((button) => ({
                 text: button.textContent,
                 rect: button.getBoundingClientRect().toJSON(),
@@ -464,7 +464,7 @@ try {
       await allTerminals.waitFor();
       await allTerminals.click();
       const overflowItems = page.locator(
-        '.dropdown.term-tabs-menu [role="menuitem"]',
+        '.ch-menu.term-tabs-menu [role="menuitem"]',
       );
       assert.equal(await overflowItems.count(), 10);
       await overflowItems.filter({ hasText: /^terminal 1$/ }).click();
@@ -478,7 +478,7 @@ try {
         const active = document.activeElement;
         return (
           active?.closest('#terminal-terminal-1') &&
-          !document.querySelector('.dropdown.term-tabs-menu')
+          !document.querySelector('.ch-menu.term-tabs-menu')
         );
       });
       // Also verify picking an already-mounted (non-evicted) tab from all terminals keeps focus
@@ -486,7 +486,7 @@ try {
       await allTerminals.click();
       await overflowItems.filter({ hasText: /^terminal 9$/ }).click();
       await page.waitForFunction(
-        () => !document.querySelector('.dropdown.term-tabs-menu'),
+        () => !document.querySelector('.ch-menu.term-tabs-menu'),
       );
       await page.evaluate(
         () => new Promise((done) => setTimeout(() => setTimeout(done, 0), 0)),
@@ -501,7 +501,7 @@ try {
       await allTerminals.click();
       await overflowItems.filter({ hasText: /^terminal 1$/ }).click();
       await page.waitForFunction(
-        () => !document.querySelector('.dropdown.term-tabs-menu'),
+        () => !document.querySelector('.ch-menu.term-tabs-menu'),
       );
       await page.evaluate(
         () => new Promise((done) => setTimeout(() => setTimeout(done, 0), 0)),
@@ -692,7 +692,7 @@ try {
         // At narrow widths navigation closes its dialog. A visible exiting sidebar
         // is not the next session's navigation surface; wait for actual unmount.
         await page
-          .locator('.dialog-content:has(.sidebar)')
+          .locator('[role="dialog"]:has(.sidebar)')
           .waitFor({ state: 'detached' });
       };
       // The row reads A's list again when A is shown again.
@@ -750,8 +750,12 @@ try {
       await page.evaluate(() =>
         window.terminalTabsFixture.showManagedProcess(),
       );
+      // The count on the background jobs button is read after its name.
       const jobsBadge = page
-        .getByRole('button', { name: 'background jobs panel', exact: true })
+        .getByRole('button', {
+          name: 'background jobs panel, 1 job running',
+          exact: true,
+        })
         .locator('.drawer-mode-badge');
       await jobsBadge.waitFor();
       assert.equal(await jobsBadge.textContent(), '1');

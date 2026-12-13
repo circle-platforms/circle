@@ -115,14 +115,14 @@ try {
         // MCP servers: the Hub is the extension's, not listed here
         await open('/page/mcp');
         await page
-          .getByRole('checkbox', {
+          .getByRole('switch', {
             name: label('enable files-server', '启用 files-server'),
             exact: true,
           })
           .waitFor();
         assert.equal(
           await page
-            .getByRole('checkbox', {
+            .getByRole('switch', {
               name: label('enable Hub', '启用 Hub'),
               exact: true,
             })
@@ -254,13 +254,13 @@ try {
           .locator('.record-row')
           .filter({ hasText: 'files-server' });
         await filesRow
-          .locator('.status')
+          .locator('[data-status]')
           .getByText(label('connected', '已连接'), { exact: true })
           .waitFor();
         await filesRow.locator('.record-main').click();
         await page
           .getByRole('dialog')
-          .locator('.facts dd')
+          .locator('.ch-kv dd')
           .getByText('connected', { exact: true })
           .waitFor();
         await open('/page/extensions?plugin=hub');

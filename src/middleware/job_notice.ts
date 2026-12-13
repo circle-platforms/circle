@@ -22,6 +22,9 @@ export function pollingJobReminder(
   jobs: Job[],
   raw: Message[],
 ): Message | undefined {
+  // A subagent's job starts no turn of the conversation's when it ends: the reminder
+  // speaks of the jobs that do
+  jobs = jobs.filter((job) => !job.parent);
   if (!jobs.length || lastBeforeInstructions(raw)?.role !== 'tool')
     return undefined;
   const lastUser = raw.findLastIndex(
@@ -44,10 +47,12 @@ export function pollingJobReminder(
         /^\s*sleep\s/.test(String(call.args.command ?? ''))),
   );
   if (polls.length < 2) return undefined;
+  const one = jobs.length === 1;
+  const named = jobs.map((job) => `${job.id} (${job.title})`).join(', ');
   return {
     id: randomUUID(),
     role: 'user',
     internal: 'job_poll_reminder',
-    content: `<system-reminder data-source="circle-jobs">\nYou are waiting for background jobs by polling. A notice arrives when ${jobs.map((job) => `${job.id} (${job.title})`).join(', ')} ends and can start a turn while idle. End your turn instead of polling or sleeping.\n</system-reminder>`,
+    content: `<system-reminder data-source="circle-jobs">\n${one ? 'You are polling a background job that is still running' : 'You are polling background jobs that are still running'}: ${named}. End your turn now: you will be notified when ${one ? 'it' : 'each'} ends, and you continue the task from there. Do not poll, sleep, or re-read ${one ? 'its' : 'their'} output while you wait.\n</system-reminder>`,
   };
 }

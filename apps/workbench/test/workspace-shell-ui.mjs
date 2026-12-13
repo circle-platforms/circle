@@ -19,6 +19,7 @@ const server = await createServer({
 await server.listen();
 let browser;
 const receipts = [];
+const layouts = [];
 const MODES = [
   ['overview', '概览'],
   ['files', '文件'],
@@ -27,12 +28,14 @@ const MODES = [
   ['subagents', '子代理'],
   ['terminal', '终端'],
 ];
+// A mode's button by its name; a running count may follow it, after a comma.
 const button = (page, kind, zh) =>
   page.getByRole('button', {
-    name: zh
-      ? `${MODES.find(([name]) => name === kind)[1]} 面板`
-      : `${kind} panel`,
-    exact: true,
+    name: new RegExp(
+      zh
+        ? `^${MODES.find(([name]) => name === kind)[1]} 面板(，|$)`
+        : `^${kind} panel(, |$)`,
+    ),
   });
 async function actualTheme(page, theme) {
   await page.waitForFunction(
@@ -100,18 +103,15 @@ async function platformFonts(page, selector) {
     await cdp.detach();
   }
 }
-// The system's own face: SF Pro on macOS, Segoe UI Variable on Windows 11 and Segoe UI
-// before it, with PingFang or Microsoft YaHei for Chinese. Linux keeps its own.
-const SYSTEM_FACES = {
-  darwin: { latin: /\((\.SFNS|SFPro)/, chinese: /\(PingFang/ },
-  win32: { latin: /Segoe ?UI/i, chinese: /\(MicrosoftYaHei/i },
-}[process.platform];
+// The library's faces, bundled with the app (owner, 2026-12-09): IBM Plex Sans for Latin text and
+// IBM Plex Sans SC for Chinese, the same on every desktop. The PostScript names say which file drew it.
+const FACES = { latin: /\(IBMPlexSans[-)]/, chinese: /\(IBMPlexSansSC[-)]/ };
 async function checkFaces(page, zh) {
-  if (!SYSTEM_FACES) return;
+  await page.evaluate(() => document.fonts.ready);
   const latin = await platformFonts(page, '.session-title span');
   assert.ok(
-    latin.some((name) => SYSTEM_FACES.latin.test(name)),
-    `the title is in the system's face: ${latin}`,
+    latin.some((name) => FACES.latin.test(name)),
+    `the title is in IBM Plex Sans: ${latin}`,
   );
   if (!zh) return;
   await page.evaluate(() => {
@@ -126,10 +126,11 @@ async function checkFaces(page, zh) {
         break;
       }
   });
+  await page.evaluate(() => document.fonts.ready);
   const chinese = await platformFonts(page, '[data-face-probe]');
   assert.ok(
-    chinese.some((name) => SYSTEM_FACES.chinese.test(name)),
-    `Chinese is in the system's Chinese face: ${chinese}`,
+    chinese.some((name) => FACES.chinese.test(name)),
+    `Chinese is in IBM Plex Sans SC: ${chinese}`,
   );
 }
 async function captureModes(page, locale, theme, width) {
@@ -289,6 +290,34 @@ async function captureModes(page, locale, theme, width) {
     // The pointer leaves the button it last pressed, so no button looks pressed in the
     // picture but the ones that are.
     await page.mouse.move(0, 0);
+    // Where the conversation stands in its picture, for a comparison that differs
+    if (width === 1280 && kind === 'overview')
+      layouts.push({
+        locale,
+        theme,
+        width,
+        layout: await page.evaluate(() => {
+          const box = document.querySelector('.transcript');
+          const column = document.querySelector('.transcript-column');
+          const area = document.querySelector('.composer-area');
+          const rect = (node) => {
+            const r = node.getBoundingClientRect();
+            return [Math.round(r.top), Math.round(r.height)];
+          };
+          return {
+            top: box.scrollTop,
+            height: box.scrollHeight,
+            viewport: box.clientHeight,
+            composer: area && rect(area),
+            composerChildren: area
+              ? [...area.children].map((n) => [n.className, ...rect(n)])
+              : [],
+            tail: [...column.children]
+              .slice(-8)
+              .map((n) => [n.className, ...rect(n)]),
+          };
+        }),
+      });
     await page.screenshot({
       animations: 'disabled',
       path: `${output}/${locale}-${theme}-${width}-${kind}.png`,
@@ -343,7 +372,7 @@ try {
       await page.goto(server.resolvedUrls.local[0] + '#/page/settings');
       // Change the mounted owner's settings. A second PreviewRuntime followed
       // by reload races the original conversation's pagehide persistence.
-      await page.getByRole('button', { name: theme, exact: true }).click();
+      await page.getByRole('radio', { name: theme, exact: true }).click();
       await actualTheme(page, theme);
       await page.goto(server.resolvedUrls.local[0] + '#/session/session1');
       await page
@@ -375,8 +404,8 @@ try {
           badges: [...node.querySelectorAll('.drawer-mode-badge')].map(
             (item) => item.textContent,
           ),
-          // What they look like: a thin line in the border colour, and a filled pill in
-          // the accent colour on the corner of its icon.
+          // What they look like: a thin line in the border colour, and the design library's
+          // count on the corner of its icon, filled in the information colour.
           divider: (() => {
             const item = node.querySelector('.drawer-mode-divider');
             const style = getComputedStyle(item);
@@ -389,6 +418,9 @@ try {
           })(),
           pill: (() => {
             const item = node.querySelector('.drawer-mode-badge');
+            // The count fades between colours; a theme set after the first paint may still be
+            // fading it, so read it settled.
+            for (const animation of item.getAnimations()) animation.finish();
             const style = getComputedStyle(item);
             const box = item.getBoundingClientRect();
             const owner = item.parentElement.getBoundingClientRect();
@@ -405,20 +437,22 @@ try {
             document.body.append(probe);
             probe.style.color = 'var(--border)';
             const border = getComputedStyle(probe).color;
-            probe.style.color = 'var(--accent)';
-            const accent = getComputedStyle(probe).color;
+            probe.style.color = 'var(--status-info)';
+            const info = getComputedStyle(probe).color;
             probe.remove();
-            return { border, accent };
+            return { border, info };
           })(),
         }));
+      // A running count is read after the button's name, as the design library's icon
+      // button says.
       assert.deepEqual(bar.names, [
         'overview panel',
         '|',
         'files panel',
         'changes panel',
         'browser panel',
-        'subagents panel',
-        'background jobs panel',
+        'subagents panel, running a subagent',
+        'background jobs panel, 1 job running',
         'terminal panel',
       ]);
       assert.deepEqual(bar.badges, ['1', '1']);
@@ -448,7 +482,7 @@ try {
       );
       assert.equal(bar.divider.painted, bar.tokens.border);
       assert.deepEqual(bar.pill, {
-        painted: bar.tokens.accent,
+        painted: bar.tokens.info,
         italic: false,
         onCorner: true,
       });
@@ -608,7 +642,7 @@ try {
     }
   await writeFile(
     `${output}/receipt.json`,
-    JSON.stringify({ native: false, receipts }, null, 2),
+    JSON.stringify({ native: false, receipts, layouts }, null, 2),
   );
   console.log(JSON.stringify({ passed: true, receipts, output }));
 } finally {

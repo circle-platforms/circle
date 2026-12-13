@@ -1,7 +1,14 @@
+import { REQUEST_PARTS } from 'circle-design/components/permission-request';
+import {
+  ROW_PARTS,
+  listClass,
+  rowClass,
+} from 'circle-design/components/list-row';
+import { BASE } from 'circle-design/base';
 import { useEffect, useRef, useState } from 'react';
 import { FileKey2, RefreshCw, ShieldCheck, Trash2 } from 'lucide-react';
 import { useRuntime } from '../app/context';
-import { Button } from '../components/common';
+import { Button, Notice } from '../components/common';
 import { desktopHost } from '../host';
 import { t } from '../i18n';
 import type { NativeExternalFileGrant } from '../../../desktop/src/contracts';
@@ -29,7 +36,9 @@ export function ExternalFileAccessPanel() {
   const sessionId = snapshot.activeSessionId;
   if (!sessionId)
     return (
-      <p className="panel-note">{t('open a session to manage file access')}</p>
+      <p className={`${BASE.meta} panel-note`}>
+        {t('open a session to manage file access')}
+      </p>
     );
   return (
     <SessionFileAccess
@@ -200,19 +209,19 @@ function SessionFileAccess({ sessionId }: { sessionId: string }) {
       data-session-id={sessionId}
       aria-busy={busy}
     >
-      <div className="external-file-scope">
-        <ShieldCheck size={16} />
+      <div className={`${REQUEST_PARTS.scope} external-file-scope`}>
+        <ShieldCheck size={16} className={BASE.icon} aria-hidden />
         <span>
           {t('current session only')}
           <strong>{session?.title || sessionId}</strong>
         </span>
       </div>
-      <p className="panel-note">
+      <p className={`${BASE.meta} panel-note`}>
         {t(
           'Choose one exact file outside the workspace. Access expires when the app closes or the session is deleted or archived. Forks do not inherit it.',
         )}
       </p>
-      <p className="panel-note">
+      <p className={`${BASE.meta} panel-note`}>
         {t(
           'To work with a project folder, open it as a workspace from home and start a session there. This access does not cover folders or shell commands.',
         )}
@@ -240,22 +249,22 @@ function SessionFileAccess({ sessionId }: { sessionId: string }) {
         </Button>
       </div>
       {!live ? (
-        <p className="panel-note">
+        <p className={`${BASE.meta} panel-note`}>
           {t('file access requires the connected desktop runtime')}
         </p>
       ) : !host?.requestExternalFileGrant ? (
-        <p className="panel-note">
+        <p className={`${BASE.meta} panel-note`}>
           {t('native file selection is unavailable')}
         </p>
       ) : !canGrant ? (
-        <p className="panel-note">
+        <p className={`${BASE.meta} panel-note`}>
           {t('this session cannot grant new file access')}
         </p>
       ) : null}
       {error && (
-        <p className="error-text" role="alert">
+        <Notice tone="fail" role="alert">
           {error}
-        </p>
+        </Notice>
       )}
       {notice && (
         <p className="external-file-notice" role="status">
@@ -263,37 +272,45 @@ function SessionFileAccess({ sessionId }: { sessionId: string }) {
         </p>
       )}
       {!error && live && !loaded && (
-        <p className="panel-note" role="status">
+        <p className={`${BASE.meta} panel-note`} role="status">
           {t('loading file access…')}
         </p>
       )}
       {loaded && !grants.length && (
-        <p className="panel-note">{t('no external files authorized')}</p>
+        <p className={`${BASE.meta} panel-note`}>
+          {t('no external files authorized')}
+        </p>
       )}
       {loaded && grants.length > 0 && (
-        <ul className="external-file-grants">
+        <ul className={`${listClass({ lined: true })} external-file-grants`}>
           {grants.map((item) => (
             <li
               key={item.id}
-              className="external-file-grant"
+              className={`${rowClass()} external-file-grant`}
               data-grant-id={item.id}
             >
-              <div>
-                <code title={item.path}>{item.path}</code>
-                <small>
-                  {item.access === 'read'
-                    ? t('read-only')
-                    : t('read and write')}{' '}
-                  · {t('current session only')}
-                </small>
+              <div className={ROW_PARTS.body}>
+                <code className={ROW_PARTS.title} title={item.path}>
+                  {item.path}
+                </code>
+                <span className={ROW_PARTS.meta}>
+                  <span>
+                    {item.access === 'read'
+                      ? t('read-only')
+                      : t('read and write')}{' '}
+                    · {t('current session only')}
+                  </span>
+                </span>
               </div>
-              <Button
-                disabled={busy || !live}
-                onClick={() => void revoke(item.id)}
-              >
-                <Trash2 size={13} />
-                {t('revoke access')}
-              </Button>
+              <span className={ROW_PARTS.side}>
+                <Button
+                  disabled={busy || !live}
+                  onClick={() => void revoke(item.id)}
+                >
+                  <Trash2 size={13} />
+                  {t('revoke access')}
+                </Button>
+              </span>
             </li>
           ))}
         </ul>

@@ -1,9 +1,23 @@
-import { useEffect, useRef, useState } from 'react';
+import {
+  BANNER_PARTS,
+  bannerActionClass,
+  bannerClass,
+} from 'circle-design/components/banner';
+import { DIALOG_PARTS } from 'circle-design/components/dialog';
+import { SECTION_PARTS } from 'circle-design/components/section';
+import { FIELD_PARTS } from 'circle-design/components/text-field';
+import { WB_PARTS } from 'circle-design/components/workbench-shell';
+import {
+  PROGRESS_PARTS,
+  progressClass,
+} from 'circle-design/components/progress';
+import { BASE } from 'circle-design/base';
+import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { ArrowDownToLine, RotateCw } from 'lucide-react';
 import type { UpdateAction, UpdateState } from '../../../desktop/src/contracts';
 import { desktopHost } from '../host';
 import { useRuntime } from '../app/context';
-import { Button } from '../components/common';
+import { Button, ConfirmMain, CopyableText, Modal } from '../components/common';
 import { t } from '../i18n';
 import { updateActions } from './update-actions';
 
@@ -114,46 +128,68 @@ export function VersionRequirementBanner() {
             : '';
   return (
     <div
-      className="version-requirement-banner"
+      className={`${bannerClass({ tone: 'info', page: true })} version-requirement-banner`}
       role="region"
       aria-label={t('Circle update')}
     >
-      <div className="version-requirement-banner-text">
-        <span role="status">{text}</span>
-        {meta && (
-          <span className="version-requirement-banner-meta">{meta}</span>
-        )}
-      </div>
-      <div className="version-requirement-banner-actions">
-        {requirement.status === 'pending' && requirement.mode !== 'auto' && (
-          <>
-            <Button
-              className="primary"
-              onClick={() =>
-                void runtime.request('confirm-version-upgrade', {})
-              }
+      <div className={BANNER_PARTS.in}>
+        <ArrowDownToLine
+          className={BANNER_PARTS.icon}
+          size={16}
+          aria-hidden="true"
+        />
+        <p className={`${BANNER_PARTS.body} version-requirement-banner-text`}>
+          <span className={BANNER_PARTS.title} role="status">
+            {text}
+          </span>
+          {meta && (
+            <span
+              className={`${BANNER_PARTS.text} version-requirement-banner-meta`}
             >
-              {t('update now')}
-            </Button>
+              {meta}
+            </span>
+          )}
+        </p>
+        <div
+          className={`${BANNER_PARTS.actions} version-requirement-banner-actions`}
+        >
+          {requirement.status === 'pending' && requirement.mode !== 'auto' && (
+            <>
+              <Button
+                className={bannerActionClass({ main: true })}
+                onClick={() =>
+                  void runtime.request('confirm-version-upgrade', {})
+                }
+              >
+                {t('update now')}
+              </Button>
+              <Button
+                className={bannerActionClass()}
+                onClick={() =>
+                  void runtime.request('dismiss-version-requirement', {})
+                }
+              >
+                {t('later')}
+              </Button>
+            </>
+          )}
+          {state?.phase === 'available' && state.page && (
             <Button
-              onClick={() =>
-                void runtime.request('dismiss-version-requirement', {})
-              }
+              className={bannerActionClass()}
+              onClick={() => window.open(state.page!, '_blank')}
             >
-              {t('later')}
+              {t('open release page')}
             </Button>
-          </>
-        )}
-        {state?.phase === 'available' && state.page && (
-          <Button onClick={() => window.open(state.page!, '_blank')}>
-            {t('open release page')}
-          </Button>
-        )}
-        {state?.phase === 'ready' && (
-          <Button className="primary" onClick={() => act('install')}>
-            {t('restart to update')}
-          </Button>
-        )}
+          )}
+          {state?.phase === 'ready' && (
+            <Button
+              className={bannerActionClass({ main: true })}
+              onClick={() => act('install')}
+            >
+              {t('restart to update')}
+            </Button>
+          )}
+        </div>
       </div>
     </div>
   );
@@ -181,29 +217,29 @@ function LinuxGuide({
   const commands = sandboxCommands(folder);
   if (after)
     return (
-      <div className="linux-update-steps">
+      <div className={`${SECTION_PARTS.text} linux-update-steps`}>
         <p>
           {t(
             'Circle was updated. Give chrome-sandbox to root again, or it will not start:',
           )}
         </p>
-        <pre>{commands}</pre>
+        <CopyableText text={commands} label={t('copy command')} />
       </div>
     );
   if (!manual)
     return sandbox ? (
-      <div className="linux-update-steps">
+      <div className={`${SECTION_PARTS.text} linux-update-steps`}>
         <p>
           {t(
             'This copy will quit and replace {folder}. It will not start again until chrome-sandbox belongs to root.',
             { folder },
           )}
         </p>
-        <pre>{commands}</pre>
+        <CopyableText text={commands} label={t('copy command')} />
       </div>
     ) : null;
   return (
-    <ol className="linux-update-steps">
+    <ol className={`${SECTION_PARTS.text} linux-update-steps`}>
       <li>{t('Quit Circle before replacing it.')}</li>
       <li>
         {t(
@@ -213,7 +249,7 @@ function LinuxGuide({
       {sandbox && (
         <li>
           {t('Give chrome-sandbox to root again, or Circle will not start:')}
-          <pre>{commands}</pre>
+          <CopyableText text={commands} label={t('copy command')} />
         </li>
       )}
       <li>{t('Then start Circle.')}</li>
@@ -232,28 +268,33 @@ function ReplaceConfirm({
   onConfirm: () => void;
 }) {
   return (
-    <div className="linux-replace-backdrop">
-      <div
-        className="linux-replace-dialog"
-        role="dialog"
-        aria-labelledby="linux-replace-title"
-      >
-        <h3 id="linux-replace-title">{t('quit and replace')}</h3>
+    <Modal
+      open
+      onOpenChange={(open) => {
+        if (!open) onCancel();
+      }}
+      title={t('quit and replace')}
+      confirm={{}}
+    >
+      <ConfirmMain icon={<RotateCw size={18} />}>
         <p>
           {t(
             'This copy will quit and replace {folder}. It will not start again until chrome-sandbox belongs to root.',
             { folder },
           )}
         </p>
-        <pre>{sandboxCommands(folder)}</pre>
-        <div className="linux-replace-actions">
-          <Button onClick={onCancel}>{t('cancel')}</Button>
-          <Button className="primary" onClick={onConfirm}>
-            {t('quit and replace')}
-          </Button>
-        </div>
+        <CopyableText
+          text={sandboxCommands(folder)}
+          label={t('copy command')}
+        />
+      </ConfirmMain>
+      <div className={DIALOG_PARTS.foot}>
+        <Button onClick={onCancel}>{t('cancel')}</Button>
+        <Button className="primary" onClick={onConfirm}>
+          {t('quit and replace')}
+        </Button>
       </div>
-    </div>
+    </Modal>
   );
 }
 
@@ -294,12 +335,22 @@ export function UpdateControl() {
   return (
     <div className="update-control" data-phase={state.phase}>
       {line && (
-        <span className="update-line" role="status">
+        <span
+          className={`${state.phase === 'failed' ? FIELD_PARTS.error : BASE.meta} update-line`}
+          role="status"
+        >
           {line}
         </span>
       )}
       {state.phase === 'downloading' && (
-        <progress max={100} value={percent(state)} aria-hidden />
+        <span className={progressClass()} data-state="running" aria-hidden>
+          <span className={PROGRESS_PARTS.track}>
+            <span
+              className={PROGRESS_PARTS.fill}
+              style={{ '--v': `${percent(state)}%` } as CSSProperties}
+            />
+          </span>
+        </span>
       )}
       {'linux' in state &&
         state.linux &&
@@ -402,7 +453,8 @@ export function UpdateChip() {
   return (
     <>
       <button
-        className="update-chip"
+        type="button"
+        className={`${WB_PARTS.update} update-chip`}
         data-phase={state.phase}
         disabled={state.phase === 'downloading' || state.phase === 'installing'}
         onClick={() => {

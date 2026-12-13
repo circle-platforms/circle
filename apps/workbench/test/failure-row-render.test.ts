@@ -47,7 +47,7 @@ test('a failed turn restored from the history is the same failure line as when i
     assert.match(markup, /class="line-row failure-row" role="alert"/);
     assert.match(
       markup,
-      /<span class="runtime-failure-cause">✖ model output limit reached; response incomplete<\/span>/,
+      /<span class="ch-stream-cause runtime-failure-cause">✖ model output limit reached; response incomplete<\/span>/,
     );
     assert.match(markup, /aria-expanded="false"/);
   }
@@ -60,7 +60,7 @@ test('a failed turn restored from the history is the same failure line as when i
     at: '2026-11-09T00:00:00Z',
   });
   assert.doesNotMatch(quoted, /role="alert"/);
-  assert.match(quoted, /class="transcript-notice"/);
+  assert.match(quoted, /class="ch-stream-note transcript-notice"/);
 });
 
 test("a compaction's outcome marks only success; a failure keeps its one cross", () => {
@@ -220,6 +220,6 @@ test('quota and network model failures show localized cause and fix guidance whi
   });
   assert.match(
     plain404,
-    /<span class="runtime-failure-cause">✖ 404 status code \(no body\)<\/span>/,
+    /<span class="ch-stream-cause runtime-failure-cause">✖ 404 status code \(no body\)<\/span>/,
   );
 });

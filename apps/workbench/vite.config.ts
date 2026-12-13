@@ -43,6 +43,8 @@ export default defineConfig({
   },
   build: {
     sourcemap: true,
+    // The workbench runs only in the Electron build's Chromium: keep modern CSS (light-dark(), nesting) as written.
+    cssTarget: 'chrome144',
     rolldownOptions: {
       output: {
         codeSplitting: {

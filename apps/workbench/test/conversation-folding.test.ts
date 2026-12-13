@@ -112,7 +112,10 @@ test('a failed part of the line is marked and the rest is not', () => {
     toolRow({ id: 'a' }),
     toolRow({ id: 'b', status: 'error', output: 'exit 1' }),
   ]);
-  assert.match(html, /<span class="failed">failed to run a command<\/span>/);
+  assert.match(
+    html,
+    /<span class="ch-toolgroup-fail failed">failed to run a command<\/span>/,
+  );
   assert.match(html, /<span>, ran a command<\/span>/);
 });
 

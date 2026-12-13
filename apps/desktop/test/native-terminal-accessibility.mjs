@@ -288,15 +288,15 @@ try {
     'trusted native true/false/true updates existing xterm without recreating DOM or PID; actual AX listitems/text; selection and scroll retained; all 600 CJK lines copied once',
   );
   await page.getByRole('button', { name: 'settings', exact: true }).click();
-  const choices = page.getByRole('group', {
+  const choices = page.getByRole('radiogroup', {
     name: 'terminal screen reader',
     exact: true,
   });
-  await choices.getByRole('button', { name: 'always on', exact: true }).click();
+  await choices.getByRole('radio', { name: 'always on', exact: true }).click();
   assert.equal(
     await choices
-      .getByRole('button', { name: 'always on', exact: true })
-      .getAttribute('aria-pressed'),
+      .getByRole('radio', { name: 'always on', exact: true })
+      .getAttribute('aria-checked'),
     'true',
   );
   await app.evaluate(({ app }) => app.setAccessibilitySupportEnabled(false));
@@ -323,8 +323,8 @@ try {
   );
   await page.getByRole('button', { name: 'settings', exact: true }).click();
   await page
-    .getByRole('group', { name: 'terminal screen reader', exact: true })
-    .getByRole('button', { name: 'follow system', exact: true })
+    .getByRole('radiogroup', { name: 'terminal screen reader', exact: true })
+    .getByRole('radio', { name: 'follow system', exact: true })
     .click();
   await page.screenshot({ path: join(output, 'original-settings.png') });
   report.checks.push(

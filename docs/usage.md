@@ -65,13 +65,29 @@ A fenced code block names its language and colours keywords, strings, numbers an
 
 You can type while Circle works. Press `enter` and the turn goes on; the model reads your message after its current step, before it decides what to do next. The message is listed above the input box as `steering: …` until the model reads it. It then appears in the conversation at the point where the model read it. If the model was about to finish, it reads the message first and goes on.
 
-To have the model read it at once, press `enter` again on the empty input box. The step under way stops: the reply the model was writing is dropped, and a command or subagent that is running is stopped and reported to the model as interrupted. Tool results that were already in stay. A compaction under way finishes first. The model then reads your message and the turn goes on; nothing is marked `✖ Interrupted`.
+To have the model read through the last waiting steering message at once, press `enter` again on the empty input box. A foreground command can continue in the background. Circle interrupts a reply in progress or a tool that cannot move to the background. Completed tool results stay in the conversation. A compaction under way finishes first.
 
 If you stop the turn with `esc` or `ctrl+c`, the messages still waiting are sent next, one turn each, steering first. Take them back first if you would rather change them.
 
 `ctrl+q` instead of `enter` queues a follow-up: the model does not see it during the turn, and it is sent as a new turn when the turn ends. Waiting messages are listed above the input box as `steering: …` or `follow-up: …`.
 
+### Manage the queue
+
+A conversation can hold ten waiting messages, counting steering and follow-ups together. When it is full, the next message and its attachments stay in the input box. Open `/queue` to select any row. Press Enter to send through that row, Ctrl+R to edit it, or Ctrl+K to remove it. On desktop the same actions are in each row's menu above the input box.
+
+For example, queue A, B, C and D. Choose **send through here** on B. The model receives A and B in order as separate messages in its next request. C and D stay editable and follow their original delivery timing. The draft stays in the box. Ctrl+Enter includes the draft after the waiting messages and sends through it. On an empty box it sends the entire queue. Use `/queue` in terminals that report Ctrl+Enter as Enter.
+
+Sending through a row or using Ctrl+Enter moves a running foreground shell command to the background when possible. Other foreground tools and in-flight model replies can be interrupted. Finished results stay in the conversation. If Circle says “waiting for the build” and only a background process is running, type a question and press Enter. The model can answer before the build finishes, including when a steering message arrived while the previous turn was ending.
+
 To change or drop a waiting message, take it back into the input box. `↑` in an empty box takes back the last one listed; send it again with `enter`, or clear the box with `ctrl+u` to drop it, and `↑` takes back the one before. `alt+↑` takes back all of them at once, ahead of what you were typing. Long pastes stay folded when they come back.
+
+## Goals
+
+Use `/goal finish the refactor and show the passing test result` to work toward a condition across turns. After each work turn, the current model receives a separate review request with the objective and the recorded conversation evidence. It can report completion, request more work, identify missing input or judge the objective impossible. The review has no tools. Read its reason in the conversation or with `/goal`.
+
+Use `/goal pause`, `/goal resume` or `/goal clear` to control it. Pausing or clearing cancels further goal turns. Use the normal interrupt control to stop a work turn already under way. A new objective replaces the current one. For a token budget, use `/goal --budget 50000 <objective>`. Both work and review requests count. Usage reported for a request already under way counts even if you pause the goal before the reply arrives. A request already in progress can take the total past the budget. Circle pauses for a blocker or repeated turns without tool progress. After reopening a conversation, resume its goal explicitly. You can steer while a review is pending.
+
+For a check that should run on a clock in this conversation, see [session loops](scheduled-tasks.md#loops-in-an-open-conversation).
 
 ## Modes
 

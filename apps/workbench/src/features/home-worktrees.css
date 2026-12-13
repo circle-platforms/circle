@@ -4,33 +4,23 @@
 .home-composer .composer-footbar > div:first-child:has(.home-worktree) {
   flex-wrap: wrap;
 }
-.home-worktree {
-  cursor: pointer;
-}
-.home-worktree:has(:disabled) {
-  cursor: default;
-  color: var(--muted);
-}
-.home-worktree input {
-  accent-color: var(--accent);
-  width: 13px;
-  height: 13px;
-  margin: 0;
-  cursor: inherit;
+/* The worktree choice is the design library's chip with a checkbox, and a location's value
+   the library's menu meta; here only their room. */
+.home-worktree .ch-check-box {
+  margin-top: 0;
 }
 .home-worktree small,
 .project-location-trigger small {
   min-width: 0;
   max-width: 110px;
   overflow: hidden;
-  color: var(--muted);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .home-worktree small {
   max-width: clamp(90px, 15vw, 164px);
 }
-.dropdown.home-menu.home-git-project-menu {
+.ch-menu.home-menu.home-git-project-menu {
   display: flex;
   flex-direction: column;
 }
@@ -42,10 +32,10 @@
   overflow-y: auto;
   overscroll-behavior: contain;
 }
-.dropdown.home-menu.project-menu .project-location-trigger > span {
+.ch-menu.home-menu.project-menu .project-location-trigger > span {
   white-space: nowrap;
 }
-.dropdown.home-menu.project-menu.project-location-menu {
+.ch-menu.home-menu.project-menu.project-location-menu {
   display: flex;
   flex-direction: column;
   width: min(320px, var(--home-menu-width));

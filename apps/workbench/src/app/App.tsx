@@ -1,3 +1,14 @@
+import { BANNER_PARTS, bannerClass } from 'circle-design/components/banner';
+import { WB_PARTS } from 'circle-design/components/workbench-shell';
+import {
+  listClass,
+  rowClass,
+  ROW_PARTS,
+} from 'circle-design/components/list-row';
+import { toastClass, TOAST_PARTS } from 'circle-design/components/toast';
+import { menuClass } from 'circle-design/components/dropdown-menu';
+import { BASE } from 'circle-design/base';
+import { EMPTY_PARTS } from 'circle-design/components/empty-state';
 import { RemoteBotChat } from '../features/RemoteBotChat';
 import { HubReloginForm } from '../components/HubSignIn';
 import {
@@ -56,6 +67,7 @@ import {
   FileText,
   Command,
   ChevronDown,
+  TriangleAlert,
 } from 'lucide-react';
 import { useRuntime } from './context';
 import { currentSession, sessionText, sessionTitle } from '../model/state';
@@ -82,6 +94,7 @@ import {
   SearchInput,
   DataBlock,
   EmptyState,
+  EMPTY_STATE,
 } from '../components/common';
 import { Conversation } from '../features/Conversation';
 import { Home } from '../features/Home';
@@ -817,6 +830,7 @@ export function App() {
     sessionSelection.current.pending = pending;
     return pending;
   };
+  const [queueRequest, setQueueRequest] = useState(0);
   const onSession = (focusComposer = false) => {
     sourceOpener.current.cancel();
     setFile(null);
@@ -1387,6 +1401,10 @@ export function App() {
     input.click();
   };
   setRouter((result) => {
+    if (result.openQueue) {
+      onSession();
+      setQueueRequest((value) => value + 1);
+    }
     if (result.openSession) onSession(result.focusComposer);
     if (result.focusComposer) sealComposerFocus();
     if (result.page) navigate('/page/' + result.page);
@@ -1536,8 +1554,8 @@ export function App() {
       <pluginPage.page.component sessionId={session.id} />
     </PluginBoundary>
   ) : page && installedPage ? (
-    <div className="empty-state">
-      <h3>{t('plugin disabled')}</h3>
+    <div className={`${EMPTY_STATE} empty-state`}>
+      <h3 className={EMPTY_PARTS.title}>{t('plugin disabled')}</h3>
       <p>{t('Records and execution state have been preserved.')}</p>
       <Button onClick={() => navigate('/page/extensions')}>
         {t('manage interface components')}
@@ -1569,6 +1587,7 @@ export function App() {
       <div className="session-resource-view">
         <NativeResourceBoundary name={t('conversation')} resetKey={session.id}>
           <Conversation
+            queueRequest={queueRequest}
             focusComposer={
               location.pathname === `/session/${session.id}`
                 ? (location.state as { focusComposer?: number } | null)
@@ -1782,7 +1801,7 @@ export function App() {
             />
           </div>
           <main className="workspace">
-            <header className="topbar">
+            <header className={`${WB_PARTS.head} topbar`}>
               <div className="topbar-title">
                 <IconButton
                   label={t('show or hide the sidebar')}
@@ -1791,22 +1810,32 @@ export function App() {
                   <PanelLeft size={16} />
                 </IconButton>
                 {page || home ? (
-                  <span className="page-title">
+                  <span className={`${WB_PARTS.pageTitle} page-title`}>
                     {home ? t('new session') : shellPageTitle(page!)}
                   </span>
                 ) : (
                   <DropdownMenu.Root>
                     <h1 className="session-title">
                       <DropdownMenu.Trigger asChild>
-                        <button title={sessionTitle(session.title)}>
-                          <span>{sessionTitle(session.title)}</span>
-                          <ChevronDown size={14} />
+                        <button
+                          type="button"
+                          className={WB_PARTS.title}
+                          title={sessionTitle(session.title)}
+                        >
+                          <span className={WB_PARTS.titleText}>
+                            {sessionTitle(session.title)}
+                          </span>
+                          <ChevronDown
+                            size={14}
+                            className={BASE.icon}
+                            aria-hidden
+                          />
                         </button>
                       </DropdownMenu.Trigger>
                     </h1>
                     <DropdownMenu.Portal>
                       <DropdownMenu.Content
-                        className="dropdown"
+                        className={menuClass()}
                         align="start"
                         sideOffset={6}
                       >
@@ -1840,7 +1869,7 @@ export function App() {
                     />
                   ) : (
                     <span
-                      className="project-chip"
+                      className={`${WB_PARTS.where} project-chip`}
                       title={
                         taskWorkspaceIds(
                           snapshot.sessions,
@@ -1850,18 +1879,22 @@ export function App() {
                           : workspace.path
                       }
                     >
-                      <Folder size={12} />
+                      <Folder size={13} className={BASE.icon} aria-hidden />
                       {workspaceLabel(workspace, snapshot.agents)}
                       {workspace.branch && (
                         <>
-                          <GitBranch size={11} />
+                          <GitBranch
+                            size={13}
+                            className={BASE.icon}
+                            aria-hidden
+                          />
                           {workspace.branch}
                         </>
                       )}
                     </span>
                   ))}
               </div>
-              <div className="topbar-actions">
+              <div className={`${WB_PARTS.headEnd} topbar-actions`}>
                 {!page && !home && (
                   <PanelButtons
                     panel={panel}
@@ -1896,14 +1929,23 @@ export function App() {
                   : undefined;
               return hubConnection?.loginRequired && !hubConnection.signIn ? (
                 <div
-                  className="hub-relogin-banner"
+                  className={`${bannerClass({ tone: 'warn' })} hub-relogin-banner`}
                   role="region"
                   aria-label={t('Hub connection')}
                 >
-                  <HubReloginForm
-                    username={hubConnection.loginRequired.username}
-                    address={hubConnection.url}
-                  />
+                  <div className={BANNER_PARTS.in}>
+                    <TriangleAlert
+                      className={BANNER_PARTS.icon}
+                      size={16}
+                      aria-hidden="true"
+                    />
+                    <div className={BANNER_PARTS.body}>
+                      <HubReloginForm
+                        username={hubConnection.loginRequired.username}
+                        address={hubConnection.url}
+                      />
+                    </div>
+                  </div>
                 </div>
               ) : null;
             })()}
@@ -1925,7 +1967,11 @@ export function App() {
               }}
             >
               {whole && (
-                <div className="inspector-full" ref={wholeBox} tabIndex={-1} />
+                <div
+                  className={`${WB_PARTS.drawer} inspector-full`}
+                  ref={wholeBox}
+                  tabIndex={-1}
+                />
               )}
               <div
                 ref={columnsBox}
@@ -1992,8 +2038,8 @@ export function App() {
                     defaultSize={overviewShown ? OVERVIEW_WIDTH : 0}
                     className={
                       narrow
-                        ? 'inspector-column inspector-overlay'
-                        : 'inspector-column'
+                        ? `${WB_PARTS.drawer} inspector-column inspector-overlay`
+                        : `${WB_PARTS.drawer} inspector-column`
                     }
                     style={{
                       display:
@@ -2066,6 +2112,7 @@ export function App() {
             title={t('navigation')}
           >
             <Sidebar
+              dialog
               onSearch={() => {
                 setSidebarOpen(false);
                 setSearchOpen(true);
@@ -2127,14 +2174,15 @@ export function App() {
                   : t('sessions, files, pages or past messages')
               }
             />
-            <div className="search-results">
+            <div className={`${listClass()} search-results`}>
               {search.trim() && searchItems.length === 0 ? (
                 <EmptyState title={t('no results')} />
               ) : (
                 searchItems.map((item, index) => (
                   <button
+                    type="button"
                     key={item.id}
-                    className={index === searchCursor ? 'selected' : undefined}
+                    className={rowClass({ selected: index === searchCursor })}
                     onMouseEnter={() => setSearchCursor(index)}
                     onClick={() => {
                       restoreSearchFocus.current = false;
@@ -2143,12 +2191,18 @@ export function App() {
                       setSearch('');
                     }}
                   >
-                    <Search size={14} />
-                    <span>
-                      <strong>{item.label}</strong>
-                      <small>{item.detail}</small>
+                    <span className={ROW_PARTS.lead}>
+                      <Search size={14} />
                     </span>
-                    <ArrowUpRight size={12} />
+                    <span className={ROW_PARTS.body}>
+                      <span className={ROW_PARTS.title}>{item.label}</span>
+                      <span className={ROW_PARTS.meta}>
+                        <span>{item.detail}</span>
+                      </span>
+                    </span>
+                    <span className={ROW_PARTS.side}>
+                      <ArrowUpRight size={12} />
+                    </span>
                   </button>
                 ))
               )}
@@ -2174,19 +2228,22 @@ export function App() {
             }}
           />
           {notice && (
-            <div className="toast" role="status">
-              {notice}
+            <div
+              className={`${toastClass()} toast`}
+              data-tone="neutral"
+              role="status"
+            >
+              <div className={TOAST_PARTS.body}>
+                <p className={TOAST_PARTS.text}>{notice}</p>
+              </div>
               {noticeAction && (
-                <>
-                  {' · '}
-                  <button
-                    type="button"
-                    className="toast-action"
-                    onClick={noticeAction.run}
-                  >
-                    {noticeAction.label}
-                  </button>
-                </>
+                <button
+                  type="button"
+                  className={TOAST_PARTS.action}
+                  onClick={noticeAction.run}
+                >
+                  {noticeAction.label}
+                </button>
               )}
             </div>
           )}

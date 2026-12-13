@@ -85,7 +85,7 @@ try {
   await route('/page/extensions?plugin=hub');
   const card = page.locator('#hub-connection');
   await card.getByRole('heading', { name: 'Hub connection' }).waitFor();
-  const toggle = card.getByRole('checkbox', {
+  const toggle = card.getByRole('switch', {
     name: 'enable Hub',
     exact: true,
   });
@@ -169,9 +169,7 @@ try {
     .getByRole('heading', { name: 'no MCP servers yet', exact: true })
     .waitFor();
   assert.equal(
-    await page
-      .getByRole('checkbox', { name: 'enable Hub', exact: true })
-      .count(),
+    await page.getByRole('switch', { name: 'enable Hub', exact: true }).count(),
     0,
   );
   checks.push(
@@ -180,7 +178,7 @@ try {
 
   // The extension's switch is the Hub's connection's: off drops it, on brings it back on the same sign-in
   await route('/page/extensions');
-  const listedSwitch = listed.getByRole('checkbox', {
+  const listedSwitch = listed.getByRole('switch', {
     name: 'enable hub',
     exact: true,
   });

@@ -1,3 +1,31 @@
+import { SEARCH_PARTS } from 'circle-design/components/search-field';
+import {
+  BANNER_PARTS,
+  bannerActionClass,
+  bannerClass,
+} from 'circle-design/components/banner';
+import { modelClass } from 'circle-design/components/model-picker';
+import {
+  MENU_PARTS,
+  menuClass,
+  menuItemClass,
+} from 'circle-design/components/dropdown-menu';
+import {
+  COMPOSER_PARTS,
+  composerClass,
+} from 'circle-design/components/composer';
+import { SLASH_PARTS, slashClass } from 'circle-design/components/slash-menu';
+import {
+  MENTION_PARTS,
+  mentionClass,
+} from 'circle-design/components/mention-picker';
+import { WAIT_PARTS, waitClass } from 'circle-design/components/waiting';
+import { btnClass } from 'circle-design/components/button';
+import { REPLY_PARTS } from 'circle-design/components/response';
+import { linkClass } from 'circle-design/components/link';
+import { WB_PARTS } from 'circle-design/components/workbench-shell';
+import { BASE } from 'circle-design/base';
+import { logoClass } from 'circle-design/components/logo';
 import { RemoteBotLink } from './RemoteBotChat';
 import { SafeFileUndo } from './SafeFileUndo';
 import { CompactionRow } from './CompactionStatus';
@@ -21,16 +49,18 @@ import {
   Square,
   Play,
   MoreHorizontal,
-  Search,
   Brain,
   Code,
   FileText,
   X,
   ArrowRight,
   ChevronDown,
-  ChevronUp,
   Pencil,
   Trash2,
+  Clock,
+  Pause,
+  CircleAlert,
+  Info,
 } from 'lucide-react';
 import { Item, Menu } from '../components/SessionMenus';
 import { DropdownMenu } from 'radix-ui';
@@ -43,7 +73,14 @@ import { composerActivity } from '../model/composer-activity';
 import { workspaceLabel } from '../model/workspace-label';
 import { fullTime, shownTime } from '../model/time';
 import type { Attachment, DialogId, Message, PanelId } from '../model/types';
-import { Button, IconButton, FileChip, Status } from '../components/common';
+import {
+  Button,
+  IconButton,
+  FileChip,
+  Status,
+  FIELD,
+  SearchInput,
+} from '../components/common';
 import { Markdown } from '../components/Markdown';
 import { ToolGroup, TurnRow } from '../components/ToolGroup';
 import { RecoveredInputs } from './RecoveredInputs';
@@ -89,6 +126,7 @@ import {
 import { terminalKeyboardClaimed } from '../model/terminal-keyboard';
 interface Props {
   focusComposer?: number;
+  queueRequest?: number;
   onDialog: (dialog: DialogId, selection?: string) => void;
   onPanel: (panel: PanelId, selection?: string) => void;
   onAgent: (id: string) => void;
@@ -121,6 +159,9 @@ function revealIn(scroller: HTMLElement, target: Element): void {
 }
 const mediaFiles = (files: FileList): File[] =>
   Array.from(files).filter((file) => MEDIA_TYPES.has(file.type));
+// An instruction file under the welcome: the library's quiet small link, its name opening it.
+const WELCOME_FILE = linkClass({ quiet: true, size: 'sm' });
+const PROMPT_LINK = linkClass({ quiet: true });
 // A transcript item: a message, or the tool calls of one model step, folded together.
 export type TranscriptItem =
   | { kind: 'message'; message: Message }
@@ -191,12 +232,14 @@ function TranscriptList({
   renderItem,
   scrollRef,
   revealIndex,
+  onWindowChange,
   initialAnchor,
 }: {
   items: TranscriptItem[];
   renderItem: (item: TranscriptItem, index: number) => ReactNode;
   scrollRef: RefObject<HTMLElement | null>;
   revealIndex?: number;
+  onWindowChange?: () => void;
   initialAnchor?: { index: number; offset: number };
 }) {
   return items.length < 500 ? (
@@ -208,11 +251,13 @@ function TranscriptList({
       renderItem={renderItem}
       scrollRef={scrollRef}
       revealIndex={revealIndex}
+      onWindowChange={onWindowChange}
       initialAnchor={initialAnchor}
     />
   );
 }
 export function Conversation({
+  queueRequest,
   focusComposer,
   onDialog,
   onPanel,
@@ -251,6 +296,9 @@ export function Conversation({
   const column = useRef<HTMLDivElement>(null);
   // The queued messages are listed until folded, as Claude shows them.
   const [queueOpen, setQueueOpen] = useState(true);
+  useEffect(() => {
+    if (queueRequest) setQueueOpen(true);
+  }, [queueRequest]);
   const [editingQueue, setEditingQueue] = useState<{
     id: string;
     text: string;
@@ -455,6 +503,13 @@ export function Conversation({
   // against the height of its last follow, so content that grows before a scroll event
   // arrives does not count as scrolling away, and it does not wait for a frame to be drawn:
   // a window behind others gets no frames.
+  const [jumpId, setJumpId] = useState<string>();
+  const navigationTarget = useRef<string | undefined>(undefined);
+  const jumpTo = (id?: string) => {
+    navigationTarget.current = id;
+    setJumpId(id);
+  };
+  const [reading, setReading] = useState<SessionScroll['anchor']>();
   const stuck = useRef(true);
   const position = useRef<SessionScroll>({ top: 0, follow: true });
   // The desired manual position survives temporary layout clamps. Applied geometry
@@ -466,6 +521,28 @@ export function Conversation({
     viewport: box.clientHeight,
   });
   const applied = useRef<ReturnType<typeof geometry> | undefined>(undefined);
+  const mountedWindow = useStableCallback(() => {
+    const box = scroller.current;
+    if (!box || stuck.current) return;
+    if (navigationTarget.current) {
+      restoreTranscriptAnchor(box, {
+        messageId: navigationTarget.current,
+        offset: 0,
+      });
+      applied.current = geometry(box);
+      return;
+    }
+    const live = transcriptScroll(box, false);
+    if (live.anchor) {
+      position.current = live;
+      setReading((previous) =>
+        previous?.messageId === live.anchor?.messageId &&
+        previous?.offset === live.anchor?.offset
+          ? previous
+          : live.anchor,
+      );
+    }
+  });
   const follow = (force = false) => {
     const box = scroller.current;
     if (!box) return;
@@ -485,6 +562,10 @@ export function Conversation({
     const content = column.current;
     if (!box || !content) return;
     const scrolled = () => {
+      if (navigationTarget.current) {
+        follow();
+        return;
+      }
       const now = geometry(box),
         previous = applied.current;
       if (
@@ -499,7 +580,9 @@ export function Conversation({
       // Our own compensation and the browser's clamp are observations, not input.
       if (previous && Math.abs(now.top - previous.top) <= 0.5) return;
       stuck.current = now.height - now.top - now.viewport <= 1;
+      if (stuck.current) content.style.removeProperty('margin-bottom');
       position.current = transcriptScroll(box, stuck.current);
+      setReading(position.current.anchor);
       applied.current = now;
     };
     box.addEventListener('scroll', scrolled, { passive: true });
@@ -517,6 +600,9 @@ export function Conversation({
   useLayoutEffect(() => {
     const box = scroller.current;
     const saved = session.presentation?.scroll;
+    jumpTo();
+    setReading(saved?.follow ? undefined : saved?.anchor);
+    column.current?.style.removeProperty('margin-bottom');
     stuck.current = saved?.follow ?? true;
     if (box) {
       box.scrollTo({
@@ -542,8 +628,14 @@ export function Conversation({
     const sent =
       count.current.sessionId === session.id &&
       messages.length > count.current.length &&
-      lastRole === 'user';
+      lastRole === 'user' &&
+      !navigationTarget.current;
     count.current = { sessionId: session.id, length: messages.length };
+    if (sent) {
+      jumpTo();
+      setReading(undefined);
+      column.current?.style.removeProperty('margin-bottom');
+    }
     follow(sent);
   }, [session.id, messages.length, lastRole, lastSize, session.state]);
   useEffect(() => setFinding(false), [session.id, messages.length]);
@@ -702,6 +794,13 @@ export function Conversation({
   );
   // A page's dialog while Circle works also waits here, to be answered from the conversation.
   const browser = useBrowserState(session.id);
+  // What the box's ring shows: a turn at work, or one that waits on the person.
+  const activity = composerActivity(
+    session,
+    pending,
+    browser?.waiting === true || browser?.control === 'user',
+    session.controlWaiting,
+  );
   // Approvals sit under the call they wait for; the rest after the last message.
   const toolIds = new Set(
     messages.flatMap((message) => (message.tool ? [message.tool.id] : [])),
@@ -729,6 +828,71 @@ export function Conversation({
     () => groupMessages(messages, { showThinking: session.showThinking }),
     [messages, session.showThinking],
   );
+  const userPrompts = useMemo(
+    () =>
+      items.flatMap((item, index) =>
+        item.kind === 'message' &&
+        item.message.role === 'user' &&
+        !item.message.shell
+          ? [{ index, message: item.message }]
+          : [],
+      ),
+    [items],
+  );
+  const readingIndex = reading
+    ? items.findIndex((item) =>
+        item.kind === 'tools'
+          ? item.rows.some((row) => row.id === reading.messageId)
+          : item.message.id === reading.messageId,
+      )
+    : -1;
+  const pinned =
+    readingIndex < 0
+      ? userPrompts.at(-1)
+      : (userPrompts.findLast(
+          (prompt) =>
+            prompt.index < readingIndex ||
+            (prompt.index === readingIndex && reading!.offset < -1),
+        ) ?? userPrompts[0]);
+  const jumpIndex = jumpId
+    ? userPrompts.find((prompt) => prompt.message.id === jumpId)?.index
+    : undefined;
+  useLayoutEffect(() => {
+    const box = scroller.current,
+      content = column.current;
+    if (!jumpId || !box || !content) return;
+    if (jumpIndex === undefined) {
+      jumpTo();
+      return;
+    }
+    const anchor = { messageId: jumpId, offset: 0 };
+    stuck.current = false;
+    position.current = { top: box.scrollTop, follow: false, anchor };
+    setReading(anchor);
+    const align = () => {
+      const row = content.querySelector<HTMLElement>(
+        `[data-message-id="${CSS.escape(jumpId)}"]`,
+      );
+      if (!row) return false;
+      // A short last turn needs space below it to reach the top of the viewport.
+      content.style.marginBottom =
+        Math.max(
+          0,
+          box.clientHeight -
+            (content.getBoundingClientRect().bottom -
+              row.getBoundingClientRect().top),
+        ) + 'px';
+      restoreTranscriptAnchor(box, anchor);
+      position.current.top = box.scrollTop;
+      applied.current = geometry(box);
+      return true;
+    };
+    const mounted = new MutationObserver(() => {
+      if (align()) mounted.disconnect();
+    });
+    if (!align()) mounted.observe(content, { childList: true, subtree: true });
+    return () => mounted.disconnect();
+  }, [jumpId, jumpIndex, session.id]);
   const savedAnchor = sessionScrollAnchor(session.presentation?.scroll?.anchor);
   const initialAnchor = useMemo(() => {
     if (!savedAnchor || session.presentation?.scroll?.follow) return undefined;
@@ -805,28 +969,32 @@ export function Conversation({
   return (
     <section className="conversation">
       {finding && (
-        <div className="find-bar">
-          <Search size={14} />
-          <input
+        <div className={`${SEARCH_PARTS.band} find-bar`}>
+          <SearchInput
+            size="sm"
+            className="find-field"
             autoFocus
-            aria-label={t('find text')}
+            label={t('find text')}
             placeholder={t('find in conversation')}
             value={find}
-            onChange={(event) => {
-              setFind(event.target.value);
+            onChange={(value) => {
+              setFind(value);
               setFindIndex(0);
             }}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter') {
-                event.preventDefault();
-                setFindIndex(
-                  (value) => value + (event.shiftKey ? -1 : 1) + matches.length,
-                );
-              }
-              if (event.key === 'Escape') setFinding(false);
+            inputProps={{
+              onKeyDown: (event) => {
+                if (event.key === 'Enter') {
+                  event.preventDefault();
+                  setFindIndex(
+                    (value) =>
+                      value + (event.shiftKey ? -1 : 1) + matches.length,
+                  );
+                }
+                if (event.key === 'Escape') setFinding(false);
+              },
             }}
           />
-          <span>
+          <span className={SEARCH_PARTS.count}>
             {find
               ? `${matches.length ? (findIndex % matches.length) + 1 : 0} / ${matches.length}`
               : t('type to search')}
@@ -842,35 +1010,57 @@ export function Conversation({
           </IconButton>
         </div>
       )}
+      {pinned && (
+        <div className={`${BASE.meta} prompt-navigation`}>
+          <button
+            type="button"
+            className={PROMPT_LINK}
+            title={pinned.message.text}
+            aria-label={t('jump to message: {text}', {
+              text: pinned.message.text,
+            })}
+            onClick={() => jumpTo(pinned.message.id)}
+          >
+            {pinned.message.text ||
+              pinned.message.attachments?.map((a) => a.name).join(', ')}
+          </button>
+        </div>
+      )}
       <div
         className="transcript"
+        onWheel={() => jumpTo()}
+        onKeyDown={() => jumpTo()}
+        onPointerDown={() => jumpTo()}
         ref={scroller}
         style={{ overflowAnchor: 'none' }}
       >
         <div className="transcript-column" ref={column}>
           {messages.length === 0 ? (
             <div className="welcome">
-              <span className="circle-logo large" />
-              <h2>{t('what are we working on?')}</h2>
+              <span className={logoClass()} data-size="40" aria-hidden="true" />
+              <h2 className={WB_PARTS.greet}>{t('what are we working on?')}</h2>
               <RemoteBotLink />
               <button
                 onClick={() => onDialog('trust')}
-                className="workspace-trust"
+                className={`${WB_PARTS.where} workspace-trust`}
                 title={workspace.path}
               >
                 <Status value={workspace.trusted ? 'trusted' : 'not trusted'} />
-                <strong>{workspaceLabel(workspace)}</strong>
-                <span>{workspace.path}</span>
+                <span>{workspaceLabel(workspace)}</span>
+                <span className={`${BASE.meta} workspace-trust-path`}>
+                  <bdi dir="ltr">{workspace.path}</bdi>
+                </span>
               </button>
-              <div className="welcome-context">
+              <div className={`${BASE.meta} welcome-context`}>
                 {workspace.instructions.map((item) => (
                   <button
                     key={item.name}
+                    className={WELCOME_FILE}
                     disabled={!item.path}
                     title={item.path}
                     onClick={() => item.path && onFile(item.path)}
                   >
-                    <FileText size={13} />
+                    <FileText size={12} className={BASE.icon} aria-hidden />
                     {item.name}
                   </button>
                 ))}
@@ -881,9 +1071,11 @@ export function Conversation({
               key={session.id}
               items={items}
               initialAnchor={initialAnchor}
+              onWindowChange={mountedWindow}
               scrollRef={scroller}
               revealIndex={
-                find && matches.length
+                jumpIndex ??
+                (find && matches.length
                   ? items.findIndex((item) =>
                       item.kind === 'tools'
                         ? item.rows.some(
@@ -894,7 +1086,7 @@ export function Conversation({
                         : item.message.id ===
                           matches[findIndex % matches.length]?.id,
                     )
-                  : undefined
+                  : undefined)
               }
               renderItem={(item, index) =>
                 item.kind === 'tools' ? (
@@ -919,7 +1111,7 @@ export function Conversation({
                       {requestsOf(item.rows)}
                     </ToolGroup>
                     {fileUndo(index) && (
-                      <div className="message-meta turn-foot">
+                      <div className={`${REPLY_PARTS.foot} message-meta`}>
                         {fileUndo(index)}
                       </div>
                     )}
@@ -932,7 +1124,7 @@ export function Conversation({
                       find &&
                       matches[findIndex % matches.length]?.id ===
                         item.message.id
-                        ? 'find-match'
+                        ? `${SEARCH_PARTS.match} find-match`
                         : ''
                     }
                   >
@@ -947,7 +1139,7 @@ export function Conversation({
                           onMessage={() => input.current?.focus()}
                         />
                         {fileUndo(index) && (
-                          <div className="message-meta turn-foot">
+                          <div className={`${REPLY_PARTS.foot} message-meta`}>
                             {fileUndo(index)}
                           </div>
                         )}
@@ -1017,11 +1209,23 @@ export function Conversation({
           {/* A compaction under way: its line where the next message goes */}
           <CompactionRow state={session.compaction} />
           {session.state === 'waiting' && runtime.mode !== 'live' && (
-            <div className="pending-message">
-              <i />
-              {t('waiting for runtime connection')}
+            <div
+              className={`${waitClass()} pending-message`}
+              data-state="waiting"
+              role="status"
+            >
+              <span className={WAIT_PARTS.mark}>
+                <Clock size={14} className={BASE.icon} aria-hidden />
+              </span>
+              <span className={WAIT_PARTS.text}>
+                {t('waiting for runtime connection')}
+              </span>
               {runtime.mode === 'preview' && (
-                <button onClick={() => onDialog('connect')}>
+                <button
+                  type="button"
+                  className={btnClass({ variant: 'ghost', size: 'xs' })}
+                  onClick={() => onDialog('connect')}
+                >
                   {t('connection settings')}
                   <ArrowRight size={12} />
                 </button>
@@ -1029,8 +1233,13 @@ export function Conversation({
             </div>
           )}
           {session.state === 'paused' && (
-            <div className="pending-message">
-              {t('local conversation paused · remote state unverified')}
+            <div className={`${waitClass()} pending-message`} role="status">
+              <span className={WAIT_PARTS.mark}>
+                <Pause size={14} className={BASE.icon} aria-hidden />
+              </span>
+              <span className={WAIT_PARTS.text}>
+                {t('local conversation paused · remote state unverified')}
+              </span>
             </div>
           )}
           <RuntimeWaitRow sessionId={session.id} />
@@ -1043,31 +1252,74 @@ export function Conversation({
         </div>
       </div>
       {(session.lifecycle === 'deleting' || session.occupied) && (
-        <div className="archive-banner" role="status">
-          {session.lifecycle === 'deleting'
-            ? session.deletionFailed
-              ? t('could not delete the session: {reason}', {
-                  reason: session.deletionFailed,
-                })
-              : t('stopping work before deletion…')
-            : t('open in another terminal; view only')}
+        <div
+          className={`${bannerClass({
+            tone:
+              session.lifecycle !== 'deleting'
+                ? 'neutral'
+                : session.deletionFailed
+                  ? 'fail'
+                  : 'info',
+            page: true,
+          })} archive-banner`}
+          role="status"
+        >
+          <div className={BANNER_PARTS.in}>
+            {session.lifecycle === 'deleting' && session.deletionFailed ? (
+              <CircleAlert
+                className={BANNER_PARTS.icon}
+                size={16}
+                aria-hidden="true"
+              />
+            ) : (
+              <Info
+                className={BANNER_PARTS.icon}
+                size={16}
+                aria-hidden="true"
+              />
+            )}
+            <p className={BANNER_PARTS.body}>
+              <span className={BANNER_PARTS.text}>
+                {session.lifecycle === 'deleting'
+                  ? session.deletionFailed
+                    ? t('could not delete the session: {reason}', {
+                        reason: session.deletionFailed,
+                      })
+                    : t('stopping work before deletion…')
+                  : t('open in another terminal; view only')}
+              </span>
+            </p>
+          </div>
         </div>
       )}
       {session.archivedAt && (
-        <div className="archive-banner" data-testid="archive-banner">
-          <span>{t('archived conversation · read only')}</span>
-          <Button
-            onClick={() =>
-              perform(async () => {
-                await runtime.request('archive-session', {
-                  id: session.id,
-                  archived: false,
-                });
-              })
-            }
-          >
-            {t('restore conversation')}
-          </Button>
+        <div
+          className={`${bannerClass({ page: true })} archive-banner`}
+          data-testid="archive-banner"
+        >
+          <div className={BANNER_PARTS.in}>
+            <Info className={BANNER_PARTS.icon} size={16} aria-hidden="true" />
+            <p className={BANNER_PARTS.body}>
+              <span className={BANNER_PARTS.text}>
+                {t('archived conversation · read only')}
+              </span>
+            </p>
+            <div className={BANNER_PARTS.actions}>
+              <Button
+                className={bannerActionClass()}
+                onClick={() =>
+                  perform(async () => {
+                    await runtime.request('archive-session', {
+                      id: session.id,
+                      archived: false,
+                    });
+                  })
+                }
+              >
+                {t('restore conversation')}
+              </Button>
+            </div>
+          </div>
         </div>
       )}
       {composerWritable && (
@@ -1076,9 +1328,12 @@ export function Conversation({
             <RecoveredInputs key={session.id} sessionId={session.id} />
           )}
           {pending.length > 0 && (
-            <button className="interaction-summary" onClick={showRequest}>
-              {/* The line already says it waits; a second "waiting" word repeated it. */}
-              <i className="attention-dot" />
+            <button
+              type="button"
+              className={`${COMPOSER_PARTS.pending} interaction-summary`}
+              onClick={showRequest}
+            >
+              {/* The line already says it waits (its dot); a second "waiting" word repeated it. */}
               <span>
                 {tn(
                   pending.length,
@@ -1086,7 +1341,7 @@ export function Conversation({
                   '{n} requests waiting for you',
                 )}
               </span>
-              <ArrowRight size={13} />
+              <ArrowRight size={13} className={BASE.icon} aria-hidden />
             </button>
           )}
           {editingQueue &&
@@ -1096,6 +1351,7 @@ export function Conversation({
                   {t('queued message was consumed; your edit is preserved')}
                 </p>
                 <textarea
+                  className={FIELD}
                   aria-label={t('edit queued message')}
                   value={editingQueue.text}
                   onChange={(event) =>
@@ -1105,7 +1361,7 @@ export function Conversation({
                     })
                   }
                 />
-                <div>
+                <div className={BASE.actions}>
                   <Button
                     onClick={() => {
                       setDraft(
@@ -1126,13 +1382,13 @@ export function Conversation({
             )}
           {session.queue.length > 0 && (
             <section
-              className="queue"
+              className={`${COMPOSER_PARTS.queue} queue`}
               aria-label={t('queued messages')}
               data-open={queueOpen || undefined}
             >
               <button
                 type="button"
-                className="queue-heading"
+                className={`${COMPOSER_PARTS.queueHead} queue-heading`}
                 aria-expanded={queueOpen}
                 onClick={() => setQueueOpen((open) => !open)}
               >
@@ -1143,20 +1399,17 @@ export function Conversation({
                     '{n} messages queued',
                   )}
                 </span>
-                {queueOpen ? (
-                  <ChevronUp size={15} />
-                ) : (
-                  <ChevronDown size={15} />
-                )}
+                <ChevronDown size={15} className={BASE.icon} aria-hidden />
               </button>
               {queueOpen && (
                 <>
-                  <ul className="queue-list">
+                  <ul className={`${COMPOSER_PARTS.queueList} queue-list`}>
                     {session.queue.map((item) => (
                       <li key={item.id}>
                         {editingQueue?.id === item.id ? (
                           <div className="queue-editor">
                             <textarea
+                              className={FIELD}
                               aria-label={t('edit queued message')}
                               value={editingQueue.text}
                               onChange={(event) =>
@@ -1172,7 +1425,7 @@ export function Conversation({
                                 }
                               }}
                             />
-                            <div>
+                            <div className={BASE.actions}>
                               <Button
                                 disabled={!editingQueue.text.trim()}
                                 onClick={() => {
@@ -1182,10 +1435,7 @@ export function Conversation({
                                       await runtime.request(
                                         'edit-queued',
                                         {
-                                          kind: item.kind,
-                                          index: Number(
-                                            item.id.split('-').at(-1),
-                                          ),
+                                          id: item.id,
                                           text: editingQueue.original,
                                           expectedQueueVersion:
                                             editingQueue.version,
@@ -1225,7 +1475,7 @@ export function Conversation({
                           </div>
                         ) : (
                           <>
-                            <p>{item.text}</p>
+                            <p>{item.display ?? item.text}</p>
                             <Menu
                               side="top"
                               label={t('queued message actions')}
@@ -1236,10 +1486,26 @@ export function Conversation({
                                 onSelect={() =>
                                   setEditingQueue({
                                     id: item.id,
-                                    text: item.text,
+                                    text:
+                                      item.editText ??
+                                      item.display ??
+                                      item.text,
                                     original: item.text,
                                     version: session.queueVersion,
                                   })
+                                }
+                              />
+                              <Item
+                                icon={ArrowUp}
+                                label={t('send through here')}
+                                onSelect={() =>
+                                  perform(async () =>
+                                    runtime.request(
+                                      'send-queued',
+                                      { id: item.id },
+                                      session.id,
+                                    ),
+                                  )
                                 }
                               />
                               <Item
@@ -1262,10 +1528,10 @@ export function Conversation({
                       </li>
                     ))}
                   </ul>
-                  <footer>
-                    <button
+                  <footer className={COMPOSER_PARTS.queueFoot}>
+                    <Button
                       type="button"
-                      className="text-button danger"
+                      className="danger"
                       onClick={() =>
                         perform(() =>
                           runtime.change((state) => {
@@ -1275,22 +1541,23 @@ export function Conversation({
                       }
                     >
                       {t('clear all')}
-                    </button>
+                    </Button>
                   </footer>
                 </>
               )}
             </section>
           )}
           <div
-            className="composer"
+            className={`${composerClass()} composer`}
             data-mode={sessionMode(session)}
-            data-state={session.state}
-            data-activity={composerActivity(
-              session,
-              pending,
-              browser?.waiting === true || browser?.control === 'user',
-              session.controlWaiting,
-            )}
+            data-state={
+              session.state === 'paused'
+                ? 'paused'
+                : activity === 'idle'
+                  ? undefined
+                  : activity
+            }
+            data-activity={activity}
             onDragOver={(event) => {
               if (Array.from(event.dataTransfer.types).includes('Files'))
                 event.preventDefault();
@@ -1304,27 +1571,50 @@ export function Conversation({
           >
             {!dismissed && completions.length > 0 && (
               <div
-                className="completion-list"
+                className={`${menuClass()} ${mention !== undefined && !slash ? mentionClass() : slashClass()} completion-list`}
                 role="listbox"
                 aria-label={t('input completions')}
               >
                 {completions.map((item, index) => (
                   <button
+                    type="button"
                     key={item.name}
                     role="option"
                     aria-selected={index === completionIndex}
-                    className={index === completionIndex ? 'selected' : ''}
+                    className={`${menuItemClass()}${index === completionIndex ? ' selected' : ''}`}
                     onMouseDown={(event) => event.preventDefault()}
                     onClick={() => chooseCompletion(index)}
                   >
-                    <span>{item.name}</span>
-                    <small>{item.description}</small>
+                    {mention !== undefined && !slash ? (
+                      <>
+                        <span
+                          className={`${MENU_PARTS.label} ${MENTION_PARTS.path}`}
+                        >
+                          {item.name}
+                        </span>
+                        <span className={MENTION_PARTS.lang}>
+                          {item.description}
+                        </span>
+                      </>
+                    ) : (
+                      <>
+                        <span
+                          className={`${MENU_PARTS.label} ${SLASH_PARTS.cmd}`}
+                        >
+                          {item.name}
+                        </span>
+                        <span className={SLASH_PARTS.desc}>
+                          {item.description}
+                        </span>
+                      </>
+                    )}
                   </button>
                 ))}
               </div>
             )}
             <textarea
               ref={input}
+              className={COMPOSER_PARTS.input}
               style={{ fieldSizing: 'content' }}
               rows={1}
               aria-label={t('message')}
@@ -1360,6 +1650,11 @@ export function Conversation({
               }}
               onKeyDown={(event) => {
                 if (event.nativeEvent.isComposing) return;
+                if (event.ctrlKey && event.key === 'Enter') {
+                  event.preventDefault();
+                  act(() => runtime.send('now'));
+                  return;
+                }
                 if (!dismissed && completions.length) {
                   if (['ArrowDown', 'ArrowUp'].includes(event.key)) {
                     event.preventDefault();
@@ -1487,7 +1782,7 @@ export function Conversation({
               }}
             />
             {session.attachments.length > 0 && (
-              <div className="attachment-strip">
+              <div className={`${COMPOSER_PARTS.atts} attachment-strip`}>
                 {session.attachments.map((file) => (
                   <FileChip
                     key={file.id}
@@ -1510,10 +1805,13 @@ export function Conversation({
                 ))}
               </div>
             )}
-            <div className="composer-send">
+            <div className={`${COMPOSER_PARTS.keys} composer-send`}>
               {session.state === 'waiting' ? (
-                <IconButton
-                  label={t('pause conversation')}
+                <button
+                  type="button"
+                  className={COMPOSER_PARTS.pause}
+                  aria-label={t('pause conversation')}
+                  title={t('pause conversation')}
                   onClick={() => {
                     perform(() =>
                       runtime.change((state) => {
@@ -1523,11 +1821,18 @@ export function Conversation({
                     runtime.request('abort');
                   }}
                 >
-                  <Square size={13} />
-                </IconButton>
+                  <Square
+                    size={12}
+                    className={`${BASE.icon} ${COMPOSER_PARTS.stop}`}
+                    aria-hidden
+                  />
+                </button>
               ) : session.state === 'paused' ? (
-                <IconButton
-                  label={t('resume conversation')}
+                <button
+                  type="button"
+                  className={COMPOSER_PARTS.pause}
+                  aria-label={t('resume conversation')}
+                  title={t('resume conversation')}
                   onClick={() => {
                     perform(() =>
                       runtime.change((state) => {
@@ -1537,22 +1842,27 @@ export function Conversation({
                     runtime.request('resume');
                   }}
                 >
-                  <Play size={14} />
-                </IconButton>
+                  <Play
+                    size={14}
+                    className={`${BASE.icon} ${COMPOSER_PARTS.play}`}
+                    aria-hidden
+                  />
+                </button>
               ) : null}
               <button
-                className="send"
+                type="button"
+                className={`${COMPOSER_PARTS.send} send`}
                 aria-label={t('send message')}
                 disabled={!session.draft.trim()}
                 onClick={() => act(() => runtime.send())}
               >
-                <ArrowUp size={16} />
+                <ArrowUp size={16} className={BASE.icon} aria-hidden />
               </button>
             </div>
           </div>
           {/* Under the box, as Claude has it: attach and mode on the left, model and
             thinking depth on the right. Nothing else sits above or below the box. */}
-          <div className="composer-footbar">
+          <div className={`${COMPOSER_PARTS.bar} composer-footbar`}>
             <div>
               <IconButton label={t('attach files')} onClick={onAttach}>
                 <Plus size={16} />
@@ -1567,7 +1877,7 @@ export function Conversation({
             <div>
               {runtime.mode === 'live' && !snapshot.runtime?.configured ? (
                 <button
-                  className="footbar-button attention"
+                  className={`${modelClass({ attention: true })} footbar-button attention`}
                   onClick={() => onDialog('connect')}
                 >
                   {t('connect a model')}

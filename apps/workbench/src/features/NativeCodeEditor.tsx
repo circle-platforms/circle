@@ -1,3 +1,4 @@
+import { drawerFileMarkClass } from 'circle-design/components/drawer';
 import { useLayoutEffect, useRef } from 'react';
 import { cssColorHex } from '../../../../src/ink/theme.ts';
 import type { GutterMark } from '../model/gutter-marks';
@@ -171,8 +172,9 @@ export function retainedModel(
 }
 type Range = monaco.IRange;
 /**
- * The marks beside the line numbers, as decorations the editor moves with the text. A
- * deletion past the last line is drawn under it.
+ * The marks beside the line numbers, as decorations the editor moves with the text: the
+ * Circle design library's file marks (the old class names stay for the tests). A deletion
+ * past the last line is drawn under it.
  */
 function markDecorations(
   marks: GutterMark[],
@@ -182,6 +184,7 @@ function markDecorations(
   return marks.flatMap((mark) => {
     const below = mark.kind === 'deleted' && mark.start > last;
     if (mark.start > last && !below) return [];
+    const kind = below ? 'deleted-below' : mark.kind;
     return [
       {
         range: new monaco.Range(
@@ -192,7 +195,7 @@ function markDecorations(
         ),
         options: {
           isWholeLine: true,
-          linesDecorationsClassName: `change-mark change-mark-${below ? 'deleted-below' : mark.kind}`,
+          linesDecorationsClassName: `${drawerFileMarkClass(kind)} change-mark change-mark-${kind}`,
         },
       },
     ];
@@ -292,19 +295,20 @@ export function NativeCodeEditor({
         'editorHoverWidget.background': '--surface',
         'editorHoverWidget.foreground': '--fg',
         'editorHoverWidget.border': '--border',
-        'editorSuggestWidget.background': '--surface',
-        'editorSuggestWidget.foreground': '--fg',
-        'editorSuggestWidget.border': '--border',
-        'editorSuggestWidget.selectedBackground': '--active',
-        'editorSuggestWidget.selectedForeground': '--fg',
-        'editorSuggestWidget.highlightForeground': '--accent',
+        // The suggest list and the context menu are the library's floating menus.
+        'editorSuggestWidget.background': '--surface-3',
+        'editorSuggestWidget.foreground': '--text-primary',
+        'editorSuggestWidget.border': '--line-hairline',
+        'editorSuggestWidget.selectedBackground': '--surface-pressed',
+        'editorSuggestWidget.selectedForeground': '--text-primary',
+        'editorSuggestWidget.highlightForeground': '--area-knowledge',
         focusBorder: '--focus-ring',
-        'menu.background': '--surface',
-        'menu.foreground': '--fg',
-        'menu.border': '--border',
-        'menu.selectionBackground': '--active',
-        'menu.selectionForeground': '--fg',
-        'menu.separatorBackground': '--border',
+        'menu.background': '--surface-3',
+        'menu.foreground': '--text-primary',
+        'menu.border': '--line-hairline',
+        'menu.selectionBackground': '--surface-pressed',
+        'menu.selectionForeground': '--text-primary',
+        'menu.separatorBackground': '--line-hairline',
         'input.background': '--input',
         'input.foreground': '--fg',
         'input.border': '--control-border',

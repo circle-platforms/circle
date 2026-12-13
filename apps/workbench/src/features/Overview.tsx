@@ -1,3 +1,18 @@
+import { linkClass } from 'circle-design/components/link';
+import { btnClass } from 'circle-design/components/button';
+import { menuClass } from 'circle-design/components/dropdown-menu';
+import {
+  OVERVIEW_PARTS,
+  overviewClass,
+} from 'circle-design/components/overview-panel';
+import { CTX_PARTS } from 'circle-design/components/context-meter';
+import {
+  CHANGES_PARTS,
+  changesStateClass,
+} from 'circle-design/components/file-changes';
+import { METER_PARTS, meterClass } from 'circle-design/components/meter';
+import { BASE } from 'circle-design/base';
+import { DIFF_PARTS } from 'circle-design/components/diff';
 import { DropdownMenu } from 'radix-ui';
 import {
   Bot,
@@ -14,9 +29,10 @@ import {
   Activity,
   type LucideIcon,
 } from 'lucide-react';
-import { useState, type ReactNode } from 'react';
+import { useState, type CSSProperties, type ReactNode } from 'react';
 import { useRuntime } from '../app/context';
 import { FileIcon } from '../components/FileIcon';
+import { ICON_BUTTON } from '../components/ui';
 import { PendingOperations } from './PendingOperations';
 import { useSources } from '../components/SourceNavigation';
 import { copyText, desktopHost } from '../host';
@@ -40,6 +56,9 @@ import { workspaceLabel } from '../model/workspace-label';
 import { SAMPLE_PULL_REQUESTS } from '../preview/pull-requests';
 import type { PullRequestSummary } from '../../../desktop/src/workspace/pulls-types';
 import { jobDot, sessionJobs } from '../model/jobs';
+
+// The context bar's state: near its limit when the usage is high, past it when the context is full.
+const METER_STATE = { '': undefined, high: 'near', full: 'over' } as const;
 import '../styles/overview.css';
 
 const OUTPUTS_SHOWN = 3;
@@ -74,27 +93,32 @@ function Card({
 }) {
   const heading = `overview-${id}`;
   return (
-    <section className="overview-card" aria-labelledby={heading}>
+    <section
+      className={`${OVERVIEW_PARTS.card} overview-card`}
+      aria-labelledby={heading}
+    >
       <h3 id={heading}>
         <button
           type="button"
+          className={OVERVIEW_PARTS.head}
           aria-expanded={open}
           aria-controls={`${heading}-body`}
           onClick={onToggle}
         >
           <span>{title}</span>
-          {open ? (
-            <ChevronDown size={14} aria-hidden />
-          ) : (
-            <ChevronRight size={14} aria-hidden />
-          )}
+          <ChevronDown size={14} className={OVERVIEW_PARTS.chev} aria-hidden />
           {summary !== undefined && (
-            <span className="overview-summary">{summary}</span>
+            <span className={`${OVERVIEW_PARTS.summary} overview-summary`}>
+              {summary}
+            </span>
           )}
         </button>
       </h3>
       {open && (
-        <div id={`${heading}-body`} className="overview-body">
+        <div
+          id={`${heading}-body`}
+          className={`${OVERVIEW_PARTS.body} overview-body`}
+        >
           {children}
         </div>
       )}
@@ -102,6 +126,8 @@ function Card({
   );
 }
 
+// A file or memory named in the overview's facts opens from its name: the library's quiet link.
+const OVERVIEW_LINK = linkClass({ quiet: true });
 function Row({
   icon: Icon,
   onClick,
@@ -110,6 +136,7 @@ function Row({
   end,
   kind,
   current,
+  done,
 }: {
   icon?: LucideIcon;
   onClick?: () => void;
@@ -121,14 +148,18 @@ function Row({
   kind?: 'agent' | 'plan';
   /** The plan step under way, or the next one. */
   current?: boolean;
+  /** A finished plan step: the library's done row, its name in the quiet colour. */
+  done?: boolean;
 }) {
-  const className = kind ? `overview-row overview-${kind}` : 'overview-row';
+  const className = `${OVERVIEW_PARTS.row}${done ? ' is-done' : ''} overview-row${kind ? ` overview-${kind}` : ''}`;
   const step = current ? ('step' as const) : undefined;
   const body = (
     <>
-      {Icon && <Icon size={16} aria-hidden />}
+      {Icon && <Icon size={16} className={BASE.icon} aria-hidden />}
       {children}
-      {end !== undefined && <span className="overview-end">{end}</span>}
+      {end !== undefined && (
+        <span className={`${OVERVIEW_PARTS.end} overview-end`}>{end}</span>
+      )}
     </>
   );
   return onClick ? (
@@ -152,18 +183,27 @@ function Row({
  * step under way (or the next one), a ring for one still to do. */
 function PlanMark({ step, current }: { step: Todo; current: boolean }) {
   return (
-    <span className="overview-plan-mark" aria-hidden>
+    <span className={`${OVERVIEW_PARTS.mark} overview-plan-mark`} aria-hidden>
       {step.status === 'completed' ? (
         <Check size={12} />
       ) : (
-        <i className="overview-dot" data-state={current ? 'run' : 'pending'} />
+        <i
+          className={`${OVERVIEW_PARTS.dot} overview-dot`}
+          data-state={current ? 'run' : 'pending'}
+        />
       )}
     </span>
   );
 }
 
 function Dot({ state }: { state: 'run' | 'wait' | 'fail' | 'done' | 'idle' }) {
-  return <i className="overview-dot" data-state={state} aria-hidden />;
+  return (
+    <i
+      className={`${OVERVIEW_PARTS.dot} overview-dot`}
+      data-state={state}
+      aria-hidden
+    />
+  );
 }
 
 /** The words a background job's row ends with: its time while it runs, then how it ended. */
@@ -226,7 +266,18 @@ function PullRequestStatus({ pull }: { pull: PullRequestSummary }) {
       {checks && (
         <>
           {' · '}
-          <span data-checks={pull.checks}>{checks}</span>
+          <span
+            className={changesStateClass(
+              pull.checks === 'failing'
+                ? 'fail'
+                : pull.checks === 'running'
+                  ? 'run'
+                  : undefined,
+            )}
+            data-checks={pull.checks}
+          >
+            {checks}
+          </span>
         </>
       )}
     </>
@@ -258,7 +309,7 @@ function SessionMemory({
       : []),
   ].join(locale() === 'zh-CN' ? '、' : ', ');
   return (
-    <details className="overview-memory">
+    <details className={`${CTX_PARTS.memory} overview-memory`}>
       <summary>
         {counts} ·{' '}
         {partial
@@ -270,7 +321,7 @@ function SessionMemory({
           <li key={index}>
             <button
               type="button"
-              className="overview-link"
+              className={`${OVERVIEW_LINK} overview-link`}
               disabled={!onMemory}
               onClick={() => onMemory?.(item.scope)}
             >
@@ -430,7 +481,10 @@ export function Overview({
   };
 
   return (
-    <aside className="overview" aria-label={t('overview')}>
+    <aside
+      className={`${overviewClass()} ${OVERVIEW_PARTS.list} overview`}
+      aria-label={t('overview')}
+    >
       {/* Operations an interrupted run left for you to settle: shown only while there are any. */}
       {runtime.mode === 'live' && (
         <PendingOperations key={session.id} sessionId={session.id} card />
@@ -445,18 +499,18 @@ export function Overview({
         {/* The folder and branch the conversation runs in: another checkout of the
           project's repository once it was moved there. */}
         <Row icon={Folder} title={session.executionPath ?? workspace?.path}>
-          <span className="overview-name">
+          <span className={`${OVERVIEW_PARTS.name} overview-name`}>
             {workspace ? workspaceLabel(workspace, snapshot.agents) : ''}
           </span>
           {(session.executionPath ?? workspace?.path) && (
-            <small className="overview-path">
+            <small className={`${OVERVIEW_PARTS.path} overview-path`}>
               <bdi dir="ltr">{session.executionPath ?? workspace?.path}</bdi>
             </small>
           )}
         </Row>
         {(session.executionBranch || workspace?.branch) && (
           <Row icon={GitBranch}>
-            <span className="overview-name">
+            <span className={`${OVERVIEW_PARTS.name} overview-name`}>
               {session.executionBranch || workspace?.branch}
             </span>
           </Row>
@@ -474,17 +528,33 @@ export function Overview({
           ) : (
             <>
               {Math.round(usage.percent)}%
-              <progress
-                className={`overview-meter ${usage.level}`}
-                max={100}
-                value={Math.min(100, usage.percent)}
-                aria-label={t('context')}
-              />
+              <span
+                className={`${meterClass({ thin: true })} overview-meter`}
+                data-state={METER_STATE[usage.level]}
+              >
+                <span
+                  className={METER_PARTS.track}
+                  role="meter"
+                  aria-label={t('context')}
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={Math.min(100, Math.round(usage.percent))}
+                >
+                  <span
+                    className={METER_PARTS.fill}
+                    style={
+                      {
+                        '--v': `${Math.min(100, usage.percent)}%`,
+                      } as CSSProperties
+                    }
+                  />
+                </span>
+              </span>
             </>
           )
         }
       >
-        <dl className="overview-facts">
+        <dl className={`${OVERVIEW_PARTS.facts} overview-facts`}>
           <dt>{t('tokens')}</dt>
           <dd>{usage.fill}</dd>
           {usage.cost && (
@@ -505,7 +575,7 @@ export function Overview({
                   <button
                     type="button"
                     key={item.path ?? item.name}
-                    className="overview-link"
+                    className={`${OVERVIEW_LINK} overview-link`}
                     disabled={!item.path}
                     title={item.path}
                     onClick={() => item.path && sources?.openFile(item.path)}
@@ -555,6 +625,7 @@ export function Overview({
                         key={step.id}
                         kind="plan"
                         current={current}
+                        done={step.status === 'completed'}
                         title={step.text}
                         end={
                           index === 0 ? (
@@ -563,7 +634,10 @@ export function Overview({
                         }
                       >
                         <PlanMark step={step} current={current} />
-                        <span className="overview-name" data-step={step.status}>
+                        <span
+                          className={`${OVERVIEW_PARTS.name} overview-name`}
+                          data-step={step.status}
+                        >
                           {step.text}
                         </span>
                       </Row>
@@ -572,7 +646,7 @@ export function Overview({
                   {plan.steps.length > folded && (
                     <button
                       type="button"
-                      className="overview-more"
+                      className={`${OVERVIEW_PARTS.more} overview-more`}
                       onClick={() => setMorePlan((on) => !on)}
                     >
                       {morePlan
@@ -612,9 +686,13 @@ export function Overview({
                   </>
                 }
               >
-                <span className="overview-name">{label.name}</span>
+                <span className={`${OVERVIEW_PARTS.name} overview-name`}>
+                  {label.name}
+                </span>
                 {label.detail && (
-                  <small className="overview-detail">{label.detail}</small>
+                  <small className={`${OVERVIEW_PARTS.detail} overview-detail`}>
+                    {label.detail}
+                  </small>
                 )}
               </Row>
             );
@@ -632,7 +710,9 @@ export function Overview({
                   </>
                 }
               >
-                <span className="overview-name">{task.agent.name}</span>
+                <span className={`${OVERVIEW_PARTS.name} overview-name`}>
+                  {task.agent.name}
+                </span>
               </Row>
             );
           })}
@@ -662,14 +742,16 @@ export function Overview({
                   </>
                 }
               >
-                <span className="overview-name">{job.title}</span>
+                <span className={`${OVERVIEW_PARTS.name} overview-name`}>
+                  {job.title}
+                </span>
               </Row>
             );
           })}
           {endedJobs.length > ENDED_JOBS_SHOWN && (
             <button
               type="button"
-              className="overview-more"
+              className={`${OVERVIEW_PARTS.more} overview-more`}
               onClick={() => setMoreJobs((on) => !on)}
             >
               {moreJobs
@@ -698,7 +780,7 @@ export function Overview({
                 onClick={() => onPanel('changes', row.path)}
                 end={
                   <span
-                    className="overview-letter"
+                    className={`${OVERVIEW_PARTS.letter} overview-letter`}
                     data-letter={row.letter}
                     title={
                       row.letter === 'A'
@@ -712,15 +794,17 @@ export function Overview({
                   </span>
                 }
               >
-                <FileIcon name={row.name} size={16} />
-                <span className="overview-name">{row.name}</span>
+                <FileIcon name={row.name} />
+                <span className={`${OVERVIEW_PARTS.name} overview-name`}>
+                  {row.name}
+                </span>
               </Row>
             ),
           )}
           {outputs.length > OUTPUTS_SHOWN && (
             <button
               type="button"
-              className="overview-more"
+              className={`${OVERVIEW_PARTS.more} overview-more`}
               onClick={() => setMoreOutputs((on) => !on)}
             >
               {moreOutputs
@@ -739,14 +823,20 @@ export function Overview({
           onToggle={() => toggle('changes')}
         >
           <Row icon={FileDiff}>
-            <span className="overview-name">{repo}</span>
+            <span className={`${OVERVIEW_PARTS.name} overview-name`}>
+              {repo}
+            </span>
             {counted.files > 0 ? (
-              <span className="overview-counts">
-                <span className="add">+{counted.additions}</span>
-                <span className="del">−{counted.deletions}</span>
+              <span className={`${CHANGES_PARTS.n} overview-counts`}>
+                <span className={`${DIFF_PARTS.add} add`}>
+                  +{counted.additions}
+                </span>
+                <span className={`${DIFF_PARTS.del} del`}>
+                  −{counted.deletions}
+                </span>
               </span>
             ) : (
-              <small className="overview-detail">
+              <small className={`${OVERVIEW_PARTS.detail} overview-detail`}>
                 {git && (git.ahead > 0 || overview?.current)
                   ? t('everything is committed')
                   : t('no changes')}
@@ -755,7 +845,7 @@ export function Overview({
             {action && (
               <button
                 type="button"
-                className="overview-action"
+                className={`${btnClass({ size: 'sm' })} overview-action`}
                 disabled={session.state !== 'idle'}
                 onClick={() => onStartPullRequest(action)}
               >
@@ -771,7 +861,7 @@ export function Overview({
               end={
                 <>
                   <span
-                    className="overview-letter"
+                    className={`${OVERVIEW_PARTS.letter} overview-letter`}
                     data-letter={row.letter}
                     title={
                       row.letter === 'A'
@@ -784,29 +874,37 @@ export function Overview({
                     {row.letter}
                   </span>
                   {(row.added !== null || row.removed !== null) && (
-                    <span className="overview-counts">
+                    <span className={`${CHANGES_PARTS.n} overview-counts`}>
                       {row.added !== null && (
-                        <span className="add">+{row.added}</span>
+                        <span className={`${DIFF_PARTS.add} add`}>
+                          +{row.added}
+                        </span>
                       )}
                       {row.removed !== null && (
-                        <span className="del">−{row.removed}</span>
+                        <span className={`${DIFF_PARTS.del} del`}>
+                          −{row.removed}
+                        </span>
                       )}
                     </span>
                   )}
                 </>
               }
             >
-              <FileIcon name={row.name} size={16} />
-              <span className="overview-name">{row.name}</span>
+              <FileIcon name={row.name} />
+              <span className={`${OVERVIEW_PARTS.name} overview-name`}>
+                {row.name}
+              </span>
               {row.folder && (
-                <small className="overview-detail">{row.folder}</small>
+                <small className={`${OVERVIEW_PARTS.detail} overview-detail`}>
+                  {row.folder}
+                </small>
               )}
             </Row>
           ))}
           {changed.length > FILES_SHOWN && (
             <button
               type="button"
-              className="overview-more"
+              className={`${OVERVIEW_PARTS.more} overview-more`}
               onClick={() => setMoreFiles((on) => !on)}
             >
               {moreFiles
@@ -816,17 +914,20 @@ export function Overview({
           )}
           {(morePulls ? pulls : pulls.slice(0, PULL_REQUESTS_SHOWN)).map(
             (pull) => (
-              <div className="overview-pull" key={pull.number}>
-                <GitPullRequest size={16} aria-hidden />
-                <span className="overview-pull-text">
+              <div
+                className={`${OVERVIEW_PARTS.row} ${CHANGES_PARTS.pr} overview-pull`}
+                key={pull.number}
+              >
+                <GitPullRequest size={16} className={BASE.icon} aria-hidden />
+                <span className={`${OVERVIEW_PARTS.two} overview-pull-text`}>
                   <button
                     type="button"
-                    className="overview-pull-title"
+                    className={`${CHANGES_PARTS.title} overview-pull-title`}
                     onClick={() => openExternal(pull.url)}
                   >
                     {pull.title}
                   </button>
-                  <small>
+                  <small className={OVERVIEW_PARTS.sub}>
                     {repo} #{pull.number} · <PullRequestStatus pull={pull} />
                   </small>
                 </span>
@@ -834,7 +935,7 @@ export function Overview({
                   <DropdownMenu.Trigger asChild>
                     <button
                       type="button"
-                      className="icon-button"
+                      className={ICON_BUTTON}
                       aria-label={t('pull request #{number} actions', {
                         number: pull.number,
                       })}
@@ -844,7 +945,7 @@ export function Overview({
                   </DropdownMenu.Trigger>
                   <DropdownMenu.Portal>
                     <DropdownMenu.Content
-                      className="dropdown"
+                      className={menuClass()}
                       align="end"
                       sideOffset={6}
                     >
@@ -879,7 +980,7 @@ export function Overview({
           {pulls.length > PULL_REQUESTS_SHOWN && (
             <button
               type="button"
-              className="overview-more"
+              className={`${OVERVIEW_PARTS.more} overview-more`}
               onClick={() => setMorePulls((on) => !on)}
             >
               {morePulls

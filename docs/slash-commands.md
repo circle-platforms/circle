@@ -12,7 +12,7 @@ A message that looks like a command but is not one, such as `/modles`, is **not 
 
 Most commands wait until the turn ends and answer `Busy · wait for the current turn to finish`. These work at any time:
 
-`/help`, `/hotkeys`, `/exit`, `/yolo`, `/mode`, `/settings`, `/approvals`, `/jobs`, `/terminals`, `/session`, `/name`, `/tree`, `/themes`, `/thinking`, `/details`, `/agents`, `/copy`, `/export`, `/share`, `/unshare`, `/logout`, `/mcp` (listing only), `/bot`, `/skill` and `/extensions` (listing only: `/skill <name>` and `/extensions reload` wait)
+`/help`, `/hotkeys`, `/exit`, `/goal`, `/loop`, `/queue`, `/yolo`, `/mode`, `/settings`, `/approvals`, `/jobs`, `/terminals`, `/session`, `/name`, `/tree`, `/themes`, `/thinking`, `/details`, `/agents`, `/copy`, `/export`, `/share`, `/unshare`, `/logout`, `/mcp` (listing only), `/bot`, `/skill` and `/extensions` (listing only: `/skill <name>` and `/extensions reload` wait)
 
 Going back with `/tree` while a turn runs stops the turn first. A [custom command](custom-commands.md) also works: its text is queued like any message.
 
@@ -20,6 +20,9 @@ Going back with `/tree` while a turn runs stops the turn first. A [custom comman
 
 | Command | Aliases | What it does |
 |---|---|---|
+| `/queue` | | Open the [waiting messages](usage.md#manage-the-queue) for this conversation. |
+| `/goal [condition]` | | Start or inspect a [goal](usage.md#goals). Accepts `pause`, `resume`, `clear`, or `--budget TOKENS <condition>`. |
+| `/loop [interval] <prompt>` | | Repeat a prompt in this [open conversation](scheduled-tasks.md#loops-in-an-open-conversation). Use `/loop` to list or `/loop stop ID` to cancel. |
 | `/new` | `/clear` | Start a new session. |
 | `/resume [n\|id]` | `/sessions` | Choose a session from a list, or open one by its number in that list or the end of its id. The list can show every folder's sessions, rename and delete; it asks for the new name, and before deleting, on its own line. |
 | `/continue` | | Switch back to the previous session. With none remembered and this session still empty, open the latest saved session in this folder. |

@@ -256,7 +256,9 @@ async function openReviewer(page, parentId, reviewerId, state, until) {
   await search.fill(title);
   await page
     .locator('.search-results button')
-    .filter({ has: page.locator('strong').getByText(title, { exact: true }) })
+    .filter({
+      has: page.locator('.ch-row-title').getByText(title, { exact: true }),
+    })
     .click();
   await until(
     async () => (await state()).activeSessionId === reviewerId,

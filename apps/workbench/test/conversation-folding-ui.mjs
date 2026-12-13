@@ -96,7 +96,11 @@ try {
         assert(line.out <= 1, `${where}: the line leaves by ${line.out}px`);
         assert(line.kids <= 1, `${where}: a piece leaves by ${line.kids}px`);
         assert.equal(line.overflow, 'ellipsis', where);
-        assert.equal(line.first, 'failed', `${where}: the failure comes first`);
+        assert.match(
+          line.first,
+          /(^| )failed( |$)/,
+          `${where}: the failure comes first`,
+        );
         assert.notEqual(line.color, line.rest, `${where}: failure not marked`);
         assert(!line.words.includes('write_todos'), where);
 

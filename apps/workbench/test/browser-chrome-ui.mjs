@@ -329,8 +329,10 @@ try {
   assert.equal(
     await page
       .locator('.native-browser')
-      .evaluate((node) => node.firstElementChild.className),
-    'browser-address',
+      .evaluate((node) =>
+        node.firstElementChild.classList.contains('browser-address'),
+      ),
+    true,
   );
   await setState({ tabs: twoTabs });
   await tabs.nth(1).waitFor();
@@ -949,8 +951,10 @@ try {
         });
         assert.deepEqual(overlap, { out: false, crossing: false }, name);
         if (mode === 'full') {
+          // One name in both states; pressed while the mode is whole.
           const exit = toolbar.getByRole('button', {
-            name: language === 'en' ? 'exit full view' : '退出完整视图',
+            name: language === 'en' ? 'full view' : '完整视图',
+            pressed: true,
             exact: true,
           });
           assert.equal(await exit.getAttribute('aria-pressed'), 'true');

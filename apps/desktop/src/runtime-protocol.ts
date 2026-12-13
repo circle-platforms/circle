@@ -8,6 +8,8 @@ export type RuntimeCommandName =
   | 'state'
   | 'prompt'
   | 'abort'
+  | 'session-automation'
+  | 'send-queued'
   | 'clear-queue'
   | 'background'
   | 'new-session'
@@ -149,6 +151,8 @@ export const runtimeCommands = new Set<RuntimeCommandName>([
   'state',
   'prompt',
   'abort',
+  'session-automation',
+  'send-queued',
   'clear-queue',
   'background',
   'new-session',

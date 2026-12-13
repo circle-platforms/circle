@@ -158,7 +158,7 @@ test(
       await page.getByRole('link', { name: 'all sessions' }).click();
       await composer.waitFor({ state: 'detached' });
       await page
-        .locator('.page-heading')
+        .locator('.ch-page-head')
         .getByRole('button', { name: 'new session', exact: true })
         .click();
       await page.waitForFunction(() =>

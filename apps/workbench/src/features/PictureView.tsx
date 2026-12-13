@@ -1,7 +1,10 @@
+import { DRAWER_PARTS } from 'circle-design/components/drawer';
+import { EMPTY_PARTS } from 'circle-design/components/empty-state';
+import { BASE } from 'circle-design/base';
 import { Image as ImageIcon, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useRuntime } from '../app/context';
-import { IconButton } from '../components/common';
+import { IconButton, EMPTY_STATE } from '../components/common';
 import { t } from '../i18n';
 import { formatBytes } from '../model/format';
 import { currentSession } from '../model/state';
@@ -73,14 +76,14 @@ export function PictureView({
   const name = path.split('/').pop() ?? path;
   const folder = path.split('/').slice(0, -1).join('/');
   return (
-    <section className="file-view picture-view">
-      <header className="file-view-heading">
-        <div className="file-view-title">
-          <div className="file-view-filename">
+    <section className={`${DRAWER_PARTS.file} file-view picture-view`}>
+      <header className={`${DRAWER_PARTS.fileHead} file-view-heading`}>
+        <div className={`${DRAWER_PARTS.fileTitles} file-view-title`}>
+          <div className={`${DRAWER_PARTS.fileName} file-view-filename`}>
             <ImageIcon size={15} aria-hidden />
             <strong title={path}>{name}</strong>
           </div>
-          <div className="file-source-summary">
+          <div className={`${DRAWER_PARTS.fileFrom} file-source-summary`}>
             {folder && (
               <span className="file-source-folder" title={folder}>
                 {folder}
@@ -95,7 +98,7 @@ export function PictureView({
             )}
           </div>
         </div>
-        <span className="mode-toolbar-end">
+        <span className={`${DRAWER_PARTS.barEnd} mode-toolbar-end`}>
           <ModeButtons />
           <IconButton label={t('close file')} onClick={onClose}>
             <X size={15} />
@@ -104,7 +107,7 @@ export function PictureView({
       </header>
       {shown.source ? (
         <div
-          className="picture-view-body"
+          className={`${DRAWER_PARTS.filePicture} picture-view-body`}
           role="region"
           aria-label={name}
           tabIndex={0}
@@ -122,11 +125,16 @@ export function PictureView({
           />
         </div>
       ) : (
-        <div className="empty-state" role={shown.error ? 'alert' : 'status'}>
+        <div
+          className={`${EMPTY_STATE} empty-state`}
+          role={shown.error ? 'alert' : 'status'}
+        >
           {shown.error ? (
             <>
-              <p>{t('{file} could not be opened', { file: name })}</p>
-              <p className="panel-note">{shown.error}</p>
+              <p className={EMPTY_PARTS.title}>
+                {t('{file} could not be opened', { file: name })}
+              </p>
+              <p className={`${BASE.meta} panel-note`}>{shown.error}</p>
             </>
           ) : (
             t('opening file…')

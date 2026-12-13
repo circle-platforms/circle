@@ -35,6 +35,7 @@ import {
 import { tokenLen } from './middleware/tool_result_prune.js';
 import { compactionPoint } from './middleware/context_notice.js';
 import { redact } from './redact.js';
+import { leaveOutRepetition } from './text_repetition.js';
 
 const POLICY = 'complete-history-v1';
 /** The headings a summary is asked for. */
@@ -195,7 +196,9 @@ export function summaryTranscript(message: Message): string {
   if (message.role === 'user' && message.internal === 'restored')
     return '[skills, files and the plan given again after an earlier summary]';
   const rows = [`[${message.role}${message.name ? ` ${message.name}` : ''}]`];
-  if (message.content) rows.push(message.content);
+  // A response stopped for repeating itself is summarized as later requests read it
+  const content = leaveOutRepetition(message).content;
+  if (content) rows.push(content);
   for (const call of message.tool_calls ?? [])
     rows.push(
       `[tool call ${call.id} ${call.name}]\n${JSON.stringify(call.args)}${call.argument_error ? `\n[invalid arguments: ${call.argument_error}]` : ''}`,
@@ -210,7 +213,7 @@ export function summaryTranscript(message: Message): string {
     );
   if (message.completion && completionFailure(message))
     rows.push(
-      `[incomplete response: ${message.completion.provider_reason ?? message.completion.reason}]`,
+      `[incomplete response: ${message.completion.client_stop === 'repetition' ? 'stopped after repeating' : (message.completion.provider_reason ?? message.completion.reason)}]`,
     );
   if (message.interrupted) rows.push('[interrupted; completion is unverified]');
   for (const item of message.attachments ?? [])

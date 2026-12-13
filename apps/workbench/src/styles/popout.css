@@ -4,9 +4,9 @@ html[data-popout] body,
 html[data-popout] #root {
   height: 100%;
 }
+/* The mode is the design library's drawer column (ch-wb-drawer), as tall as the window. */
 .inspector.popout {
   height: 100%;
-  background: var(--bg);
 }
 /* A notice sits on the mode's own bar, on one line: under that bar a browser's page is
    drawn over the window and would hide it. */
@@ -15,10 +15,4 @@ html[data-popout] .toast {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-.popout-empty {
-  margin: 0;
-  padding: 24px;
-  color: var(--muted);
-  font-size: var(--ui-size);
 }

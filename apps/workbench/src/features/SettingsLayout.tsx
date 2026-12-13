@@ -1,3 +1,6 @@
+import { DIALOG_PARTS } from 'circle-design/components/dialog';
+import { WB_PARTS } from 'circle-design/components/workbench-shell';
+import { BASE } from 'circle-design/base';
 import {
   useEffect,
   useId,
@@ -71,7 +74,10 @@ export function SettingsLayout({
   };
   return (
     <div className="settings-layout">
-      <nav className="settings-index" aria-label={t('settings sections')}>
+      <nav
+        className={`${DIALOG_PARTS.index} settings-index`}
+        aria-label={t('settings sections')}
+      >
         <SearchInput
           autoFocus
           label={t('search settings')}
@@ -101,13 +107,17 @@ export function SettingsLayout({
               role="group"
               aria-labelledby={`${prefix}-${group.id}`}
             >
-              <p className="settings-group-label" id={`${prefix}-${group.id}`}>
+              <p
+                className={`${WB_PARTS.sideLabel} settings-group-label`}
+                id={`${prefix}-${group.id}`}
+              >
                 {group.label}
               </p>
               {group.sections.map((section) => (
                 <button
                   key={section.id}
                   type="button"
+                  className={WB_PARTS.sitem}
                   aria-current={active === section.id ? 'page' : undefined}
                   onClick={() => onSelect(section.id)}
                 >
@@ -117,7 +127,7 @@ export function SettingsLayout({
             </div>
           ))}
           {!shown.length && (
-            <p className="muted" role="status">
+            <p className={BASE.meta} role="status">
               {t('no matching settings')}
             </p>
           )}

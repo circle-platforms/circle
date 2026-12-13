@@ -1,25 +1,8 @@
-.markdown-table-scroll {
-  max-width: 100%;
-  overflow-x: auto;
-  margin: 10px 0;
-}
-.markdown-table-scroll:focus-visible {
-  outline: 1px solid var(--focus-ring);
-  outline-offset: 2px;
-}
+/* A reply's table keeps a readable width and scrolls inside its frame. */
 .markdown-table-scroll > table {
   min-width: 32em;
 }
 .markdown-table-scroll td {
   overflow-wrap: normal;
   word-break: normal;
-}
-.markdown-table-scroll th {
-  white-space: nowrap;
-}
-.thinking-chevron {
-  flex: 0 0 auto;
-}
-.thinking[open] .thinking-chevron {
-  transform: rotate(90deg);
 }

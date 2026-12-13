@@ -1,11 +1,4 @@
 /* One composer surface and bounded menus for home and active conversations. */
-.compaction-progress {
-  margin-bottom: 8px;
-  color: var(--muted);
-  font-size: var(--ui-small);
-  line-height: 1.5;
-  overflow-wrap: anywhere;
-}
 .composer-menu {
   max-height: min(360px, var(--radix-dropdown-menu-content-available-height));
   overflow-y: auto;
@@ -14,15 +7,14 @@
 .home-composer .composer {
   min-height: 108px;
 }
+/* The remote bot's box has its own row of buttons and no round keys. */
+.remote-composer {
+  --keys: 18px;
+}
 .home-composer .completion-list {
   max-height: min(320px, 35vh);
   overflow-y: auto;
   overscroll-behavior: contain;
-}
-.composer-footbar button:focus-visible,
-.composer .completion-list button:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 2px;
 }
 .composer .attachment-strip {
   overflow-x: auto;

@@ -77,7 +77,7 @@ try {
   };
   for (const theme of ['light', 'dark']) {
     await route('/page/settings');
-    await page.getByRole('button', { name: theme, exact: true }).click();
+    await page.getByRole('radio', { name: theme, exact: true }).click();
     await page.waitForFunction(
       (theme) => document.documentElement.dataset.theme === theme,
       theme,

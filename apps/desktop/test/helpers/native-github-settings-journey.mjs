@@ -103,7 +103,7 @@ export async function runNativeGitHubSettingsJourney({
     });
     if (!(await detail.isVisible())) await openPlugin();
     // The switch is in the connection summary itself, not behind a fold.
-    return detail.getByRole('checkbox', { name: 'enable GitHub', exact: true });
+    return detail.getByRole('switch', { name: 'enable GitHub', exact: true });
   };
   const verifyDisabled = (snapshot) => {
     const item = extension(snapshot);
@@ -382,7 +382,7 @@ export async function runNativeGitHubSettingsJourney({
         ].map((node) => node.textContent),
       }))
       .catch((error) => ({ error: String(error) }));
-    const failedToggle = page.getByRole('checkbox', {
+    const failedToggle = page.getByRole('switch', {
       name: 'enable GitHub',
       exact: true,
     });

@@ -225,7 +225,7 @@ try {
     );
     const settings = page.locator('.settings-dialog');
     await settings
-      .getByRole('button', {
+      .getByRole('radio', {
         name: theme === 'light' ? '浅色' : '深色',
         exact: true,
       })

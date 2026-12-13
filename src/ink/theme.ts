@@ -6,7 +6,7 @@ export type RGB = [number, number, number];
 export const DEFAULT_DARK: [string, string] = ['#d6dee6', '#10151a'];
 export const DEFAULT_LIGHT: [string, string] = ['#3c4148', '#f7f8fa'];
 // Desktop semantic slots, dark then light. Keep every colour here; the renderer only
-// maps names. Tests bind these values to the versioned design-system tokens.json.
+// maps names. Tests bind these values to the tokens.json of the pinned circle-design package.
 const DESKTOP_TOKENS = {
   'surface-0': ['#111316', '#f3f4f6'],
   'surface-1': ['#15181c', '#ffffff'],

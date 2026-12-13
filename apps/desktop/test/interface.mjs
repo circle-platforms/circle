@@ -92,13 +92,14 @@ async function checkHomeMenu(name, menu) {
         document.activeElement?.getAttribute('aria-label') ===
         'search projects',
     );
-  await menu.getByRole('menuitem').first().focus();
+  // Plain items and the mode and effort menus' radio items alike
+  await menu.locator('[role^="menuitem"]').first().focus();
   await page.keyboard.press('End');
   const { sample } = await waitDesktopReady(
     () =>
       menu.evaluate((content) => {
         const rect = content.getBoundingClientRect();
-        const items = content.querySelectorAll('[role="menuitem"]');
+        const items = content.querySelectorAll('[role^="menuitem"]');
         const last = items[items.length - 1];
         const item = last.getBoundingClientRect();
         const style = getComputedStyle(content);
@@ -181,7 +182,7 @@ async function checkHomeMenu(name, menu) {
 }
 async function homeTheme(theme) {
   await route('/page/settings');
-  await page.getByRole('button', { name: theme, exact: true }).click();
+  await page.getByRole('radio', { name: theme, exact: true }).click();
   await page.waitForFunction(
     (value) => document.documentElement.dataset.theme === value,
     theme,
@@ -448,7 +449,7 @@ try {
   );
   await recentActive.focus();
   await page.waitForFunction(() => {
-    const tips = document.querySelectorAll('.tooltip');
+    const tips = document.querySelectorAll('.ch-tooltip');
     const cards = document.querySelectorAll('.session-hover');
     return tips.length === 1 && cards.length === 1;
   });
@@ -469,7 +470,7 @@ try {
   await recentActive.focus();
   await page.keyboard.press('ArrowRight');
   await page.waitForFunction(() => {
-    const tips = document.querySelectorAll('.tooltip');
+    const tips = document.querySelectorAll('.ch-tooltip');
     return (
       // The ⋯ shows no tip (owner's layout rules); its name is still read out.
       document.activeElement?.getAttribute('aria-label') ===
@@ -483,7 +484,7 @@ try {
   await page.waitForFunction(() => document.querySelector('.session-hover'));
   await page.keyboard.press('ArrowRight');
   await page.waitForFunction(() => {
-    const tips = [...document.querySelectorAll('.tooltip')];
+    const tips = [...document.querySelectorAll('.ch-tooltip')];
     return (
       document.activeElement?.getAttribute('aria-label') ===
         'session actions for Fix the reconnect race' && tips.length === 0
@@ -561,7 +562,7 @@ try {
     .waitFor();
   await page.keyboard.press('Escape');
   await page.waitForFunction(() => {
-    const tips = [...document.querySelectorAll('.tooltip')];
+    const tips = [...document.querySelectorAll('.ch-tooltip')];
     return (
       tips.length === 0 &&
       document.activeElement?.getAttribute('aria-label') ===
@@ -573,7 +574,7 @@ try {
     await away.hover();
     await row.hover();
     await page.waitForFunction(() => {
-      const tips = [...document.querySelectorAll('.tooltip')];
+      const tips = [...document.querySelectorAll('.ch-tooltip')];
       return tips.length === 1 && tips[0].classList.contains('session-hover');
     });
   };
@@ -636,7 +637,7 @@ try {
       document.activeElement
         ?.getAttribute('aria-label')
         ?.startsWith('session actions') &&
-      document.querySelectorAll('.tooltip').length === 0,
+      document.querySelectorAll('.ch-tooltip').length === 0,
   );
   await recentRows.nth(0).locator('a.session-link').hover();
   await page.mouse.wheel(0, 240);
@@ -645,7 +646,7 @@ try {
     return (
       node instanceof HTMLElement &&
       node.scrollTop > 0 &&
-      document.querySelectorAll('.tooltip').length === 0
+      document.querySelectorAll('.ch-tooltip').length === 0
     );
   });
   checks.push('the sidebar list scrolls');
@@ -745,7 +746,8 @@ try {
         assert.equal(snapshot.sessions[0].showThinking, false);
       else if (command.name === 'details')
         await page
-          .getByRole('heading', { name: 'output', exact: true })
+          // The library's code block names its figure by its caption
+          .getByRole('figure', { name: 'output', exact: true })
           .first()
           .waitFor();
       else if (command.name === 'compact')
@@ -850,6 +852,21 @@ try {
           0,
           'no message box of a bot that cannot be reached',
         );
+      } else if (command.name === 'queue')
+        // Nothing is queued after a reset: the window says so, as the terminal's /queue does
+        await page
+          .getByRole('status')
+          .filter({ hasText: 'no queued messages' })
+          .waitFor();
+      // The preview keeps a goal or a loop as a request for the runtime and says so
+      else if (command.name === 'goal' || command.name === 'loop') {
+        assert.equal(snapshot.requests[0].kind, 'session-automation');
+        assert.equal(snapshot.requests[0].payload.name, command.name);
+        await page
+          .getByRole('status')
+          .filter({ hasText: 'recorded in preview' })
+          .first()
+          .waitFor();
       } else throw Error('missing UI assertion for ' + command.name);
     }
     checks.push('/' + command.name);
@@ -1019,11 +1036,11 @@ try {
   // are paired with their runtime extensions and stay off in preview. The activity and
   // device terminal components went with their panels: the overview and the
   // terminal mode, which are Circle's own, hold that work now.
-  assert.equal(await page.getByRole('checkbox').count(), 4);
+  assert.equal(await page.getByRole('switch').count(), 4);
   for (const name of ['file and diff inspector', 'browser pane'])
     assert.equal(
       await page
-        .getByRole('checkbox', {
+        .getByRole('switch', {
           name: `enable ${name} interface`,
           exact: true,
         })
@@ -1034,7 +1051,7 @@ try {
   for (const name of ['GitHub', 'Hub'])
     assert.equal(
       await page
-        .getByRole('checkbox', {
+        .getByRole('switch', {
           name: `enable ${name} interface`,
           exact: true,
         })
@@ -1077,7 +1094,7 @@ try {
     has: page.getByRole('heading', { name: 'workspace trust', exact: true }),
   });
   const docsRow = trust
-    .locator('.setting-row')
+    .locator('.ch-setting')
     .filter({ has: page.getByText('docs-site') });
   await docsRow.getByRole('button', { name: 'remove…', exact: true }).click();
   const removeDialog = page.getByRole('dialog', {
@@ -1097,7 +1114,7 @@ try {
   await docsRow.waitFor({ state: 'hidden' });
   assert.equal(
     await trust
-      .locator('.setting-row')
+      .locator('.ch-setting')
       .filter({ has: page.getByText('orbit-api') })
       .getByRole('button', { name: 'remove…', exact: true })
       .isDisabled(),
@@ -1164,7 +1181,7 @@ try {
     .locator('.settings-index-list')
     .getByRole('button', { name: 'shortcuts', exact: true })
     .click();
-  const modelsKey = page.locator('.keybinding-list .setting-row', {
+  const modelsKey = page.locator('.keybinding-list .ch-setting', {
     has: page.getByText('models', { exact: true }),
   });
   await modelsKey
@@ -1240,17 +1257,19 @@ try {
   await modeMenu.waitFor();
   assert.equal(await modeMenu.getAttribute('data-side'), 'bottom');
   await checkHomeMenu('mode', modeMenu);
-  await page.getByRole('menuitem', { name: /^manual/ }).waitFor();
+  await page.getByRole('menuitemradio', { name: /^manual/ }).waitFor();
   await page.keyboard.press('Escape');
   await page.waitForFunction(
     () => document.activeElement?.getAttribute('aria-label') === 'message',
   );
   await thinking.click();
-  const effortMenu = page.locator('.dropdown.footbar-menu');
+  const effortMenu = page.locator('[role="menu"].footbar-menu');
   await effortMenu.waitFor();
   assert.equal(await effortMenu.getAttribute('data-side'), 'bottom');
   await checkHomeMenu('effort', effortMenu);
-  await page.getByRole('menuitem', { name: 'minimal', exact: true }).waitFor();
+  await page
+    .getByRole('menuitemradio', { name: 'minimal', exact: true })
+    .waitFor();
   await page.keyboard.press('Escape');
   await page.waitForFunction(
     () => document.activeElement?.getAttribute('aria-label') === 'message',
@@ -1259,7 +1278,7 @@ try {
     'home menus open downward and escape returns focus to the composer',
   );
   await page.getByRole('button', { name: 'model', exact: true }).click();
-  const homeModelMenu = page.locator('.dropdown.footbar-menu');
+  const homeModelMenu = page.locator('[role="menu"].footbar-menu');
   await homeModelMenu.waitFor();
   await checkHomeMenu('model', homeModelMenu);
   await page.keyboard.press('Escape');
@@ -1267,7 +1286,9 @@ try {
     () => document.activeElement?.getAttribute('aria-label') === 'message',
   );
   await thinking.click();
-  await page.getByRole('menuitem', { name: 'very high', exact: true }).click();
+  await page
+    .getByRole('menuitemradio', { name: 'very high', exact: true })
+    .click();
   assert.match(await thinking.innerText(), /very high/);
   checks.push('home composer has the session controls');
   const projectButton = page.getByRole('button', {
@@ -1302,8 +1323,8 @@ try {
   await homeTheme('dark');
   for (const [name, label, selector] of [
     ['mode', 'approval mode', '.mode-menu'],
-    ['effort', 'thinking depth', '.dropdown.footbar-menu'],
-    ['model', 'model', '.dropdown.footbar-menu'],
+    ['effort', 'thinking depth', '[role="menu"].footbar-menu'],
+    ['model', 'model', '[role="menu"].footbar-menu'],
     ['project', 'choose a project', '.project-menu'],
   ]) {
     await page.getByRole('button', { name: label, exact: true }).click();
@@ -1724,7 +1745,10 @@ try {
       .getByRole('textbox', { name: 'message', exact: true })
       .fill(draft);
     await page.screenshot({ path: join(output, 'inspector-full-view.png') });
-    await wholeButton('exit full view').click();
+    // The same button, pressed: the full view has one name in both states.
+    await page
+      .getByRole('button', { name: 'full view', pressed: true, exact: true })
+      .click();
     const back = await boxes();
     assert.ok(back.panel.width < back.content.width - 100, 'the split returns');
     assert.ok(back.transcript.shown, 'the record comes back');

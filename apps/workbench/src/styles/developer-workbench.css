@@ -2,14 +2,6 @@
   max-height: 75vh;
   overflow: auto;
 }
-.source-preview img {
-  display: block;
-  width: auto;
-  max-width: 100%;
-  max-height: 70vh;
-  object-fit: contain;
-  margin: auto;
-}
 .queue-editor {
   display: flex;
   flex-direction: column;
@@ -19,54 +11,13 @@
 .queue-editor textarea {
   min-height: 60px;
   width: 100%;
-  background: var(--bg);
-  color: var(--fg);
-  border: 1px solid var(--control-border);
-  padding: 8px;
-}
-.search-results button.selected {
-  background: var(--hover);
-  outline: 1px solid var(--border);
-}
-
-.status-needs_review i,
-.status-blocked i,
-.status-preparing i,
-.status-cancelling i,
-.status-stopping i {
-  background: var(--status-warn);
-}
-.status-cancelled,
-.status-interrupted,
-.status-rejected {
-  color: var(--secondary);
 }
 
 .native-resource-error {
+  /* It takes the place of the view that failed: the whole of it, scrolling when the stack is long. */
   height: 100%;
   min-height: 160px;
   overflow: auto;
-  padding: 18px;
-  border: 1px solid var(--border);
-  background: var(--surface);
-  color: var(--fg);
-}
-.native-resource-error h3 {
-  font-size: var(--ui-size);
-  margin: 0 0 10px;
-}
-.native-resource-error p {
-  color: var(--secondary);
-}
-.native-resource-error details {
-  margin-top: 14px;
-}
-.native-resource-error pre {
-  max-height: 180px;
-  overflow: auto;
-  font-size: var(--ui-small);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
 }
 
 .recovered-inputs.task-recovery {
@@ -80,7 +31,6 @@
   scrollbar-gutter: stable;
   scroll-padding-block: 10px;
   padding: 10px 0 14px;
-  border-top: 1px solid var(--border);
   overflow-wrap: anywhere;
   margin-bottom: 10px;
 }
@@ -90,11 +40,7 @@
   justify-content: space-between;
   gap: 8px;
 }
-.recovered-inputs article {
-  padding: 8px 0;
-  border-top: 1px solid var(--border);
-}
-.recovered-inputs pre {
+.recovered-inputs pre:not(.ch-code-body) {
   max-height: 180px;
   overflow: auto;
   white-space: pre-wrap;
@@ -183,5 +129,4 @@
   min-height: 36px;
   height: auto;
   padding: 4px 10px;
-  border-bottom: 1px solid var(--border);
 }
