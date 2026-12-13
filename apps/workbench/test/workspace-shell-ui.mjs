@@ -19,6 +19,7 @@ const server = await createServer({
 await server.listen();
 let browser;
 const receipts = [];
+const layouts = [];
 const MODES = [
   ['overview', '概览'],
   ['files', '文件'],
@@ -289,6 +290,34 @@ async function captureModes(page, locale, theme, width) {
     // The pointer leaves the button it last pressed, so no button looks pressed in the
     // picture but the ones that are.
     await page.mouse.move(0, 0);
+    // Where the conversation stands in its picture, for a comparison that differs
+    if (width === 1280 && kind === 'overview')
+      layouts.push({
+        locale,
+        theme,
+        width,
+        layout: await page.evaluate(() => {
+          const box = document.querySelector('.transcript');
+          const column = document.querySelector('.transcript-column');
+          const area = document.querySelector('.composer-area');
+          const rect = (node) => {
+            const r = node.getBoundingClientRect();
+            return [Math.round(r.top), Math.round(r.height)];
+          };
+          return {
+            top: box.scrollTop,
+            height: box.scrollHeight,
+            viewport: box.clientHeight,
+            composer: area && rect(area),
+            composerChildren: area
+              ? [...area.children].map((n) => [n.className, ...rect(n)])
+              : [],
+            tail: [...column.children]
+              .slice(-8)
+              .map((n) => [n.className, ...rect(n)]),
+          };
+        }),
+      });
     await page.screenshot({
       animations: 'disabled',
       path: `${output}/${locale}-${theme}-${width}-${kind}.png`,
@@ -613,7 +642,7 @@ try {
     }
   await writeFile(
     `${output}/receipt.json`,
-    JSON.stringify({ native: false, receipts }, null, 2),
+    JSON.stringify({ native: false, receipts, layouts }, null, 2),
   );
   console.log(JSON.stringify({ passed: true, receipts, output }));
 } finally {

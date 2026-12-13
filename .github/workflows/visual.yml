@@ -7,7 +7,8 @@ name: Desktop appearance
 # When the comparison fails, or when a manual run asks for it, the job draws the whole set again
 # with --update-snapshots=all, uploads it as the artifact visual-baseline-candidates and, for a
 # pull request of this repository or a manual run, pushes it to the branch
-# visual-candidates/<pull request or run>, one commit over what was compared. The candidates
+# visual-candidates/<pull request or run>, one commit over what was compared, with the failed
+# comparison's actual and diff images under apps/workbench/test/visual/comparison. The candidates
 # are for review: the owner confirms their appearance before they are copied into
 # apps/workbench/test/visual/baselines in a pull request. CI never commits them to one.
 on:
@@ -71,6 +72,18 @@ jobs:
           name: visual-comparison
           path: apps/workbench/artifacts/visual/
           if-no-files-found: ignore
+      # Kept for the candidates' branch too: the images that differ, their differences and
+      # the scenarios' receipts, where an artifact is hard to reach
+      - name: Keep the comparison's differences
+        if: steps.compare.outcome == 'failure'
+        working-directory: apps/workbench/artifacts/visual/results
+        run: |
+          mkdir -p "$RUNNER_TEMP/comparison"
+          find . \( -name '*-actual.png' -o -name '*-diff.png' -o -name 'receipt.json' \) -print |
+            while read -r file; do
+              mkdir -p "$RUNNER_TEMP/comparison/$(dirname "$file")"
+              cp "$file" "$RUNNER_TEMP/comparison/$file"
+            done
       - name: Draw candidate baselines
         if: steps.compare.outcome == 'failure' || inputs.update
         timeout-minutes: 12
@@ -93,6 +106,11 @@ jobs:
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git checkout -B "$BRANCH"
+          if [ -d "$RUNNER_TEMP/comparison" ]; then
+            rm -rf apps/workbench/test/visual/comparison
+            cp -R "$RUNNER_TEMP/comparison" apps/workbench/test/visual/comparison
+            git add -A apps/workbench/test/visual/comparison
+          fi
           git add -A apps/workbench/test/visual/baselines
           git commit -m "Candidate appearance baselines drawn on macOS 15" -m "$RUN_URL" || true
           git push --force origin "$BRANCH"
