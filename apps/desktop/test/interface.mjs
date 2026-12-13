@@ -1077,7 +1077,7 @@ try {
     has: page.getByRole('heading', { name: 'workspace trust', exact: true }),
   });
   const docsRow = trust
-    .locator('.setting-row')
+    .locator('.ch-setting')
     .filter({ has: page.getByText('docs-site') });
   await docsRow.getByRole('button', { name: 'remove…', exact: true }).click();
   const removeDialog = page.getByRole('dialog', {
@@ -1097,7 +1097,7 @@ try {
   await docsRow.waitFor({ state: 'hidden' });
   assert.equal(
     await trust
-      .locator('.setting-row')
+      .locator('.ch-setting')
       .filter({ has: page.getByText('orbit-api') })
       .getByRole('button', { name: 'remove…', exact: true })
       .isDisabled(),
@@ -1164,7 +1164,7 @@ try {
     .locator('.settings-index-list')
     .getByRole('button', { name: 'shortcuts', exact: true })
     .click();
-  const modelsKey = page.locator('.keybinding-list .setting-row', {
+  const modelsKey = page.locator('.keybinding-list .ch-setting', {
     has: page.getByText('models', { exact: true }),
   });
   await modelsKey
