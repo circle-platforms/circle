@@ -743,10 +743,6 @@ textarea.short {
     padding: 0 12px 8px;
     max-height: 60%;
   }
-  /* A phone does not zoom into a box whose words are 16 pixels. */
-  .composer textarea {
-    font-size: 16px;
-  }
   .composer-toolbar {
     gap: 5px;
   }
