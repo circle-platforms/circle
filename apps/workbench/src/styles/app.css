@@ -186,8 +186,10 @@ pre:not(.ch-code-body) {
   padding: 4px 28px;
 }
 .prompt-navigation > button {
+  /* The whole strip jumps, as before the library took its text and link. */
   display: block;
-  max-width: 100%;
+  width: 100%;
+  text-align: start;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
