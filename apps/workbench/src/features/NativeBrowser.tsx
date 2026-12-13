@@ -1486,7 +1486,8 @@ export function NativeBrowser({
           data-testid="browser-chooser"
         >
           <FileUp size={14} />
-          <span>
+          {/* Read out when it appears; the answer follows it in Tab order. */}
+          <span role="status">
             {state.chooser.multiple
               ? t('The page asks for files')
               : t('The page asks for a file')}
@@ -1510,7 +1511,7 @@ export function NativeBrowser({
           data-testid="browser-permission"
         >
           <ShieldQuestion size={14} />
-          <span>
+          <span role="status">
             {t('{site} wants to {what}', {
               site: request.origin,
               what: permissionText(request.kinds),
