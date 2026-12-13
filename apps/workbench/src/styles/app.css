@@ -9,8 +9,6 @@
 @import 'circle-design/fonts.css';
 
 :root {
-  /* The corner of a plain field, which the library's element defaults read. */
-  --radius: 7px;
   /* The design library's type follows the text-size setting. */
   --type-base: var(--ui-size, 13px);
   /* The code face the editor and the terminal read. */
