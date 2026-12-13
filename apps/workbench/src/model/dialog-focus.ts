@@ -1,3 +1,11 @@
+import { btnClass } from 'circle-design/components/button';
+
+// A dialog's main action: the design library's primary or danger button, by the classes the
+// library gives them (the Button component turns a primary or danger name into those).
+const MAIN_ACTION = (['primary', 'danger'] as const)
+  .map((variant) => 'button.' + btnClass({ variant }).split(' ').join('.'))
+  .join(', ');
+
 /** Radix focuses the first tab stop. In a dialog that is the close button. */
 export function focusMarkedField(
   root: { querySelector(selector: string): { focus(): void } | null },
@@ -50,7 +58,7 @@ export function focusDialogField(
     placeFocus(field);
     return;
   }
-  const primary = content.querySelector('button.primary, button.danger');
+  const primary = content.querySelector(MAIN_ACTION);
   if (primary instanceof HTMLButtonElement && !primary.disabled) {
     placeFocus(primary);
     return;

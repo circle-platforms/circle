@@ -968,8 +968,11 @@ export function DataBlock({
   const text =
     typeof value === 'string' ? value : JSON.stringify(value, null, 2);
   return (
+    // Named by its title alone: the caption also holds the copy button, whose name would
+    // otherwise run into the figure's
     <figure
       className={`${codeClass({ plain: true, wrap: wrap !== false })} data-block`}
+      aria-label={title}
     >
       <figcaption className={CODE_PARTS.head}>
         <span className={CODE_PARTS.lang}>{title}</span>

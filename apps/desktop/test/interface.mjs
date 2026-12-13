@@ -92,13 +92,14 @@ async function checkHomeMenu(name, menu) {
         document.activeElement?.getAttribute('aria-label') ===
         'search projects',
     );
-  await menu.getByRole('menuitem').first().focus();
+  // Plain items and the mode and effort menus' radio items alike
+  await menu.locator('[role^="menuitem"]').first().focus();
   await page.keyboard.press('End');
   const { sample } = await waitDesktopReady(
     () =>
       menu.evaluate((content) => {
         const rect = content.getBoundingClientRect();
-        const items = content.querySelectorAll('[role="menuitem"]');
+        const items = content.querySelectorAll('[role^="menuitem"]');
         const last = items[items.length - 1];
         const item = last.getBoundingClientRect();
         const style = getComputedStyle(content);
@@ -1256,7 +1257,7 @@ try {
   await modeMenu.waitFor();
   assert.equal(await modeMenu.getAttribute('data-side'), 'bottom');
   await checkHomeMenu('mode', modeMenu);
-  await page.getByRole('menuitem', { name: /^manual/ }).waitFor();
+  await page.getByRole('menuitemradio', { name: /^manual/ }).waitFor();
   await page.keyboard.press('Escape');
   await page.waitForFunction(
     () => document.activeElement?.getAttribute('aria-label') === 'message',
@@ -1266,7 +1267,9 @@ try {
   await effortMenu.waitFor();
   assert.equal(await effortMenu.getAttribute('data-side'), 'bottom');
   await checkHomeMenu('effort', effortMenu);
-  await page.getByRole('menuitem', { name: 'minimal', exact: true }).waitFor();
+  await page
+    .getByRole('menuitemradio', { name: 'minimal', exact: true })
+    .waitFor();
   await page.keyboard.press('Escape');
   await page.waitForFunction(
     () => document.activeElement?.getAttribute('aria-label') === 'message',
@@ -1283,7 +1286,9 @@ try {
     () => document.activeElement?.getAttribute('aria-label') === 'message',
   );
   await thinking.click();
-  await page.getByRole('menuitem', { name: 'very high', exact: true }).click();
+  await page
+    .getByRole('menuitemradio', { name: 'very high', exact: true })
+    .click();
   assert.match(await thinking.innerText(), /very high/);
   checks.push('home composer has the session controls');
   const projectButton = page.getByRole('button', {
