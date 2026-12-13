@@ -173,7 +173,11 @@ try {
     );
     assert.deepEqual(measured.margins, ['0px 0px'], JSON.stringify(measured));
     // The step's calls stand in one block of their own.
-    assert.notEqual(measured.frame, 'rgba(0, 0, 0, 0)', JSON.stringify(measured));
+    assert.notEqual(
+      measured.frame,
+      'rgba(0, 0, 0, 0)',
+      JSON.stringify(measured),
+    );
     // A call's difference sits under its row with the row's margins on both sides: its
     // left edge under the row's icon, as far from the card's right edge
     const diff = await line.evaluate((group) => {

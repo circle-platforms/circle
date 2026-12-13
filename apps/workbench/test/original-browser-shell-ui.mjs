@@ -562,9 +562,7 @@ try {
   await page.evaluate(() => window.__browserCaptureFixture.tabs());
   await capture.click();
   await waitCaptureCount(2);
-  await page
-    .getByRole('tab', { name: 'other fixture', exact: true })
-    .click();
+  await page.getByRole('tab', { name: 'other fixture', exact: true }).click();
   await page.evaluate(() => window.__browserCaptureFixture.resolve(1, 12, 1));
   await settle();
   assert.deepEqual(await stored(), [], 'late old-tab capture cannot reappear');
