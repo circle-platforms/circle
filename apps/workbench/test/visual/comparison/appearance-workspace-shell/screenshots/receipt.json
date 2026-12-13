@@ -1,0 +1,365 @@
+{
+  "native": false,
+  "receipts": [
+    {
+      "theme": "dark",
+      "width": 290,
+      "geometry": {
+        "left": 0,
+        "width": 290,
+        "right": 290
+      },
+      "themeVerified": true,
+      "passed": true
+    },
+    {
+      "theme": "light",
+      "width": 290,
+      "geometry": {
+        "left": 0,
+        "width": 290,
+        "right": 290
+      },
+      "themeVerified": true,
+      "passed": true
+    },
+    {
+      "theme": "dark",
+      "width": 500,
+      "geometry": {
+        "left": 0,
+        "width": 500,
+        "right": 500
+      },
+      "themeVerified": true,
+      "passed": true
+    },
+    {
+      "theme": "light",
+      "width": 500,
+      "geometry": {
+        "left": 0,
+        "width": 500,
+        "right": 500
+      },
+      "themeVerified": true,
+      "passed": true
+    },
+    {
+      "theme": "dark",
+      "width": 1280,
+      "geometry": {
+        "left": 900,
+        "width": 380,
+        "right": 1280
+      },
+      "themeVerified": true,
+      "passed": true
+    },
+    {
+      "theme": "light",
+      "width": 1280,
+      "geometry": {
+        "left": 900,
+        "width": 380,
+        "right": 1280
+      },
+      "themeVerified": true,
+      "passed": true
+    }
+  ],
+  "layouts": [
+    {
+      "locale": "en",
+      "theme": "dark",
+      "width": 1280,
+      "layout": {
+        "top": 775,
+        "height": 1457,
+        "viewport": 682,
+        "composer": [
+          760,
+          140
+        ],
+        "composerChildren": [
+          [
+            "ch-composer-pending interaction-summary",
+            760,
+            32
+          ],
+          [
+            "ch-composer composer",
+            801,
+            46
+          ],
+          [
+            "ch-composer-bar composer-footbar",
+            854,
+            32
+          ]
+        ],
+        "tail": [
+          [
+            "",
+            -679,
+            94
+          ],
+          [
+            "",
+            -563,
+            86
+          ],
+          [
+            "",
+            -469,
+            60
+          ],
+          [
+            "",
+            -391,
+            186
+          ],
+          [
+            "ch-request inline-request",
+            -183,
+            158
+          ],
+          [
+            "ch-ask ch-ask--multi inline-request",
+            -11,
+            269
+          ],
+          [
+            "ch-plan-card inline-request",
+            272,
+            340
+          ],
+          [
+            "ch-request inline-request",
+            626,
+            84
+          ]
+        ]
+      }
+    },
+    {
+      "locale": "zh",
+      "theme": "dark",
+      "width": 1280,
+      "layout": {
+        "top": 775,
+        "height": 1457,
+        "viewport": 682,
+        "composer": [
+          760,
+          140
+        ],
+        "composerChildren": [
+          [
+            "ch-composer-pending interaction-summary",
+            760,
+            32
+          ],
+          [
+            "ch-composer composer",
+            801,
+            46
+          ],
+          [
+            "ch-composer-bar composer-footbar",
+            854,
+            32
+          ]
+        ],
+        "tail": [
+          [
+            "",
+            -679,
+            94
+          ],
+          [
+            "",
+            -563,
+            86
+          ],
+          [
+            "",
+            -469,
+            60
+          ],
+          [
+            "",
+            -391,
+            186
+          ],
+          [
+            "ch-request inline-request",
+            -183,
+            158
+          ],
+          [
+            "ch-ask ch-ask--multi inline-request",
+            -11,
+            269
+          ],
+          [
+            "ch-plan-card inline-request",
+            272,
+            340
+          ],
+          [
+            "ch-request inline-request",
+            626,
+            84
+          ]
+        ]
+      }
+    },
+    {
+      "locale": "en",
+      "theme": "light",
+      "width": 1280,
+      "layout": {
+        "top": 775,
+        "height": 1457,
+        "viewport": 682,
+        "composer": [
+          760,
+          140
+        ],
+        "composerChildren": [
+          [
+            "ch-composer-pending interaction-summary",
+            760,
+            32
+          ],
+          [
+            "ch-composer composer",
+            801,
+            46
+          ],
+          [
+            "ch-composer-bar composer-footbar",
+            854,
+            32
+          ]
+        ],
+        "tail": [
+          [
+            "",
+            -679,
+            94
+          ],
+          [
+            "",
+            -563,
+            86
+          ],
+          [
+            "",
+            -469,
+            60
+          ],
+          [
+            "",
+            -391,
+            186
+          ],
+          [
+            "ch-request inline-request",
+            -183,
+            158
+          ],
+          [
+            "ch-ask ch-ask--multi inline-request",
+            -11,
+            269
+          ],
+          [
+            "ch-plan-card inline-request",
+            272,
+            340
+          ],
+          [
+            "ch-request inline-request",
+            626,
+            84
+          ]
+        ]
+      }
+    },
+    {
+      "locale": "zh",
+      "theme": "light",
+      "width": 1280,
+      "layout": {
+        "top": 775,
+        "height": 1457,
+        "viewport": 682,
+        "composer": [
+          760,
+          140
+        ],
+        "composerChildren": [
+          [
+            "ch-composer-pending interaction-summary",
+            760,
+            32
+          ],
+          [
+            "ch-composer composer",
+            801,
+            46
+          ],
+          [
+            "ch-composer-bar composer-footbar",
+            854,
+            32
+          ]
+        ],
+        "tail": [
+          [
+            "",
+            -679,
+            94
+          ],
+          [
+            "",
+            -563,
+            86
+          ],
+          [
+            "",
+            -469,
+            60
+          ],
+          [
+            "",
+            -391,
+            186
+          ],
+          [
+            "ch-request inline-request",
+            -183,
+            158
+          ],
+          [
+            "ch-ask ch-ask--multi inline-request",
+            -11,
+            269
+          ],
+          [
+            "ch-plan-card inline-request",
+            272,
+            340
+          ],
+          [
+            "ch-request inline-request",
+            626,
+            84
+          ]
+        ]
+      }
+    }
+  ]
+}
