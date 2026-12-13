@@ -1,17 +1,7 @@
-/* The action sits on the row of the turn's time and usage; what it opens takes a row of its own. */
+/* The action sits on the row of the turn's time and usage; what it opens takes a row of its
+   own. It is the design library's reply actions: an older turn's waits for the pointer. */
 .safe-file-undo {
   display: contents;
-}
-.safe-file-undo > .ch-link {
-  transition: opacity 0.15s ease;
-}
-.safe-file-undo[data-quiet] > .ch-link {
-  opacity: 0;
-}
-.message:hover .safe-file-undo[data-quiet] > .ch-link,
-.turn-foot:hover .safe-file-undo[data-quiet] > .ch-link,
-.safe-file-undo[data-quiet] > .ch-link:focus-visible {
-  opacity: 1;
 }
 /* What it opens is the design library's block: its words the section's text, the paths
    listed, quiet lines and its two buttons in a row; here only their places. */

@@ -1,4 +1,5 @@
 import { linkClass } from 'circle-design/components/link';
+import { replyActionsClass } from 'circle-design/components/response';
 import { SECTION_PARTS } from 'circle-design/components/section';
 import { FIELD_PARTS } from 'circle-design/components/text-field';
 import { useEffect, useRef, useState } from 'react';
@@ -130,9 +131,8 @@ export function SafeFileUndo({
   }
   return (
     <div
-      className="safe-file-undo"
+      className={`${replyActionsClass({ quiet: quiet && !preview && !restored && !error })} safe-file-undo`}
       aria-busy={busy}
-      data-quiet={(quiet && !preview && !restored && !error) || undefined}
     >
       <button
         type="button"
