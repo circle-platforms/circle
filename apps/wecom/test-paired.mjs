@@ -382,6 +382,10 @@ if (hubSourceDir) {
     identityIssuer,
   } = await moduleAt('hub/server/personal-bot.ts');
   const { recordReaderFor } = await moduleAt('hub/server/readers.ts');
+  // A Hub from before decision 230 has no bind codes; the section that binds by a code is then left out.
+  const bindCodes = await moduleAt('hub/server/bind-codes.ts').catch(
+    () => null,
+  );
   const realHub = await createTestServer();
   const a = await realHub.createUser('合成甲');
   const b = await realHub.createUser('合成乙');
@@ -400,6 +404,7 @@ if (hubSourceDir) {
     identityIssuer,
     recordReaderFor,
     realHub,
+    bindCodesOf: bindCodes?.bindCodesOf,
   };
   hub = {
     mode: 'real',
@@ -859,10 +864,45 @@ try {
   );
   assert.equal(inputs.includes('revoked'), false);
   assert.equal(sent[9].chatid, 'a');
-  assert.match(sent[9].markdown.content, /尚未绑定机器人或访问权限已停用/);
+  // A Hub that gives codes answers with one (the code notice); one that does not, with the plain refusal. Both say the account is not bound.
+  assert.match(
+    sent[9].markdown.content,
+    /这个企业微信账号还没有绑定控制台账户/,
+  );
   assert.equal(sent[9].markdown.content.includes('Hub'), false);
+  let boundByCode = false;
+  if (realHubHelpers?.bindCodesOf) {
+    // Without the self-built application (decision 230): the Hub hands the adapter no identity and the sender id goes to the Hub as
+    // it is. A person nobody is bound to gets a code from the bot; the member types it on the console (here: what the console does
+    // with it), and the bot tells the person they are bound.
+    const { realHub, identityProfileName, bindCodesOf } = realHubHelpers;
+    await realHub.records.vault.remove(identityProfileName);
+    adapter.configure(channel);
+    await until(() => sockets.length === 2);
+    sockets[1].send(frame('c', 'p6', 'hello'));
+    await until(() => sent.length === 11);
+    assert.equal(sent[10].chatid, 'c');
+    const code = /填写绑定码 ([0-9]{6})/.exec(sent[10].markdown.content)?.[1];
+    assert.ok(code, sent[10].markdown.content);
+    const target = bindCodesOf(realHub.deps).take(hub.b.principal.id, code);
+    assert.equal(target?.subject, 'c');
+    await realHub.records.principals.bindExternalIdentity(
+      hub.b.principal,
+      target.issuer,
+      target.subject,
+    );
+    assert.equal(await adapter.notify('c', hub.b.principal.name), true);
+    await until(() => sent.length === 12);
+    assert.equal(sent[11].chatid, 'c');
+    assert.match(sent[11].markdown.content, /^已绑定控制台账户 /);
+    sockets[1].send(frame('c', 'p7', 'after-bind'));
+    await until(() => inputs.includes('after-bind') && sent.length === 13);
+    assert.equal(sent[12].chatid, 'c');
+    assert.match(sent[12].markdown.content, /reply after-bind/);
+    boundByCode = true;
+  }
   console.log(
-    `Paired synthetic check passed (${hub.mode}): official SDK private frames, two members, group exclusion, deduplication, shared history, notice localization, inbound/outbound file transfer, scoped outbound receipts and disabled account.`,
+    `Paired synthetic check passed (${hub.mode}): official SDK private frames, two members, group exclusion, deduplication, shared history, notice localization, inbound/outbound file transfer, scoped outbound receipts and disabled account${boundByCode ? ', and a code from the bot without a self-built application' : ''}.`,
   );
 } finally {
   await adapter.close();

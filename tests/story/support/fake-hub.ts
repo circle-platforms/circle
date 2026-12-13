@@ -866,15 +866,18 @@ export interface FakeHubBot {
   channel?: FakeHubChannel;
 }
 
-/** What the administrator saves for the channel: the bot of the messaging service and the application that scans the code. */
+/** What the administrator saves for the channel: the bot of the messaging service and, where there is one, the application that scans the code. */
 export interface FakeHubChannelOptions {
   /** The bot's id on the messaging service, and the secret its long connection is made with. */
   bot: string;
   botSecret: string;
-  /** The enterprise's id, the application that scans the code, and its secret: the identity the Hub keeps for binding. */
-  tenant: string;
-  application: string;
-  applicationSecret: string;
+  /**
+   * The enterprise's id, the application that scans the code, and its secret: the identity the Hub keeps for binding. Left out all
+   * three where the Hub has no such application: its word to the adapter has no identity then, and an account is bound by a code.
+   */
+  tenant?: string;
+  application?: string;
+  applicationSecret?: string;
 }
 
 /** One request of the adapter to the channel door, and how the Hub answered it. */
@@ -897,6 +900,12 @@ export interface FakeHubChannel {
   disable(): void;
   /** The member scans the code on the Hub's web page: this account of the messaging service is his from now on. */
   bind(subject: string, member: string): void;
+  /**
+   * The member enters in the console the code the adapter told them (the Hub issued it to their account when the adapter asked for one, at their
+   * first message): the account is theirs from now on, and the Hub asks the adapter to tell them so, over its socket. False when the Hub holds
+   * no such code or it has run out, with nothing bound and nobody told; else whether the adapter said that it told them.
+   */
+  enterCode(member: string, code: string): Promise<boolean>;
   /** The administrator unbinds the account. */
   unbind(subject: string): void;
   /** Every request of the adapter, in order. */
@@ -2051,7 +2060,7 @@ function createBotSurface(
   }
 
   // ---- the channel door -----------------------------------------------------------------------------------------------------
-  // POST /api/bot-channel/v1 (authorize, inbound, decide, next, receipt) and GET or PUT /api/bot-channel/v1/files/<sha256>: what the
+  // POST /api/bot-channel/v1 (authorize, inbound, decide, next, receipt, bind-code) and GET or PUT /api/bot-channel/v1/files/<sha256>: what the
   // adapter of the messaging service (WeChat Work) reaches of the Hub. Written from the Hub's own sources, never from the adapter's
   // reading of them:
   //  - hub/server/personal-bot.ts: handleBotChannel (a POST of JSON with no Origin, the channel token, the channel saved and
@@ -2068,6 +2077,14 @@ function createBotSurface(
   const stagingDirOfId = (id: string) =>
     join(hostDir, 'channel-staging', ownerHash(id));
   const bindings = new Map<string, string>();
+  // The binding codes the Hub issued, each for the account that was refused as unbound, and the one that still waits for each account
+  interface IssuedCode {
+    code: string;
+    subject: string;
+    expires: number;
+  }
+  const bindCodes = new Map<string, IssuedCode>();
+  const codeOfSubject = new Map<string, IssuedCode>();
   const intents = new Map<
     string,
     { member: string; subject: string; fileSha256: string | null }
@@ -2134,6 +2151,12 @@ function createBotSurface(
       value.name !== '..';
     switch (input.action) {
       case 'authorize':
+        return shape(['action', 'subject'], ['action', 'subject']) &&
+          channelWord(input.subject)
+          ? input
+          : undefined;
+      // Written from the brief of the change that adds it: the operation is a subject and nothing else
+      case 'bind-code':
         return shape(['action', 'subject'], ['action', 'subject']) &&
           channelWord(input.subject)
           ? input
@@ -2770,6 +2793,23 @@ function createBotSurface(
     }
 
     const subject = String(op.subject);
+    if (action === 'bind-code') {
+      // The code for an account the adapter was refused for, to be entered in the console: the one that still waits for the account,
+      // else a new one that is good for ten minutes. 200 { code, expires_at }
+      let issued = codeOfSubject.get(subject);
+      if (issued === undefined || issued.expires <= Date.now()) {
+        let code: string;
+        do code = String(100000 + (randomBytes(4).readUInt32BE() % 900000));
+        while (bindCodes.has(code));
+        issued = { code, subject, expires: Date.now() + 600_000 };
+        bindCodes.set(code, issued);
+        codeOfSubject.set(subject, issued);
+      }
+      return channelReply(response, action, subject, 200, {
+        code: issued.code,
+        expires_at: new Date(issued.expires).toISOString(),
+      });
+    }
     const member = bindings.get(subject);
     if (!member)
       return channelReply(
@@ -2984,8 +3024,9 @@ function createBotSurface(
     });
 
   function enableChannel(options: FakeHubChannelOptions): FakeHubChannel {
+    // Without an application the bot itself stands for the enterprise
     const issuer = sha256Of(
-      JSON.stringify(['bot-identity-v1', options.tenant]),
+      JSON.stringify(['bot-identity-v1', options.tenant ?? options.bot]),
     );
     const state = {
       options,
@@ -2997,11 +3038,15 @@ function createBotSurface(
     channelState = state;
     const configureFrame = () => ({
       action: 'configure',
-      identity: {
-        tenant: options.tenant,
-        application: options.application,
-        secret: options.applicationSecret,
-      },
+      ...(options.tenant !== undefined
+        ? {
+            identity: {
+              tenant: options.tenant,
+              application: options.application,
+              secret: options.applicationSecret,
+            },
+          }
+        : {}),
       channel: {
         bot: options.bot,
         secret: options.botSecret,
@@ -3025,6 +3070,23 @@ function createBotSurface(
       },
       bind(subject, member) {
         bindings.set(subject, idOf(member));
+      },
+      async enterCode(member, code) {
+        const issued = bindCodes.get(code);
+        if (issued === undefined || issued.expires <= Date.now()) return false;
+        bindCodes.delete(code);
+        codeOfSubject.delete(issued.subject);
+        bindings.set(issued.subject, idOf(member));
+        const told = await callChannelSocket({
+          action: 'notify',
+          subject: issued.subject,
+          code: 'bound',
+          member,
+        });
+        return (
+          told.status === 200 &&
+          (told.body as { sent?: unknown } | null)?.sent === true
+        );
       },
       unbind(subject) {
         bindings.delete(subject);
