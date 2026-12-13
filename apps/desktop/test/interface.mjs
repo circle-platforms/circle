@@ -745,7 +745,8 @@ try {
         assert.equal(snapshot.sessions[0].showThinking, false);
       else if (command.name === 'details')
         await page
-          .getByRole('heading', { name: 'output', exact: true })
+          // The library's code block names its figure by its caption
+          .getByRole('figure', { name: 'output', exact: true })
           .first()
           .waitFor();
       else if (command.name === 'compact')

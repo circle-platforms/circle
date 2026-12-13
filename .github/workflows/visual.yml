@@ -1,0 +1,83 @@
+name: Desktop appearance
+# The appearance comparison of apps/workbench/test/visual on the runner that draws its baselines
+# (macOS 15, Apple silicon), for a pull request that changes the design library's version, the
+# workbench's styles or the comparison itself (#670). A change of the library changes the class
+# names and the look together, so this is where both show.
+#
+# When the comparison fails, or when a manual run asks for it, the job draws the whole set again
+# with --update-snapshots=all and uploads it as the artifact visual-baseline-candidates. The
+# candidates are for review: the owner confirms their appearance before they are copied into
+# apps/workbench/test/visual/baselines in a pull request. CI never commits them.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - 'apps/workbench/package.json'
+      - 'apps/workbench/package-lock.json'
+      - 'apps/workbench/src/styles/**'
+      - 'apps/workbench/test/visual/**'
+      - '.github/workflows/visual.yml'
+  workflow_dispatch:
+    inputs:
+      update:
+        description: Draw the whole set again and upload it as candidates, whether or not the comparison passes
+        type: boolean
+        default: true
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  appearance:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    # The organization runs five macOS jobs at a time, shared with main and releases.
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24.21.0'
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            apps/workbench/package-lock.json
+            apps/desktop/package-lock.json
+      - run: npm ci
+      - run: npm --prefix apps/workbench ci
+      - uses: ./.github/actions/electron-cache
+      # The terminal scenarios import the desktop terminal manager and its node-pty
+      - run: npm --prefix apps/desktop ci
+      - uses: actions/cache@v6
+        with:
+          path: ~/Library/Caches/ms-playwright
+          key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/workbench/package-lock.json') }}
+      - run: node apps/workbench/node_modules/playwright/cli.js install chromium
+      - name: Compare with the baselines
+        id: compare
+        continue-on-error: true
+        timeout-minutes: 12
+        run: npm --prefix apps/workbench run test:visual
+      # Before drawing again, which clears the comparison's expected, actual and diff images
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: visual-comparison
+          path: apps/workbench/artifacts/visual/
+          if-no-files-found: ignore
+      - name: Draw candidate baselines
+        if: steps.compare.outcome == 'failure' || inputs.update
+        timeout-minutes: 12
+        run: npm --prefix apps/workbench run test:visual -- --update-snapshots=all
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.compare.outcome == 'failure' || inputs.update
+        with:
+          name: visual-baseline-candidates
+          path: apps/workbench/test/visual/baselines/
+          if-no-files-found: error
+      - name: Fail when the appearance changed
+        if: steps.compare.outcome == 'failure'
+        run: |
+          echo "::error::The appearance differs from the baselines. The comparison's images are in the artifact visual-comparison, and a set drawn on this runner is in visual-baseline-candidates for the owner's review."
+          exit 1
