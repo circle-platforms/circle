@@ -539,7 +539,8 @@ test('paste feedback requires actual trusted clipboard bytes and records no orig
   }
   const r = renderer();
   let chips = [];
-  r.document.querySelectorAll = () => chips;
+  r.document.querySelectorAll = (selector) =>
+    selector === '.attachment-strip .file-chip button' ? chips : [];
   r.install({
     clipboardAttachment: 'pasted original',
     clipboardText: 'original',
@@ -559,7 +560,10 @@ test('paste feedback requires actual trusted clipboard bytes and records no orig
   );
   chips = [
     {
-      textContent: 'pasted original',
+      // The library's chip lays the name out in two boxes: its button carries the name whole
+      textContent: 'pastedoriginal',
+      getAttribute: (name) =>
+        name === 'aria-label' ? 'pasted original' : null,
       closest: () => null,
       getBoundingClientRect: () => ({ width: 100, height: 30 }),
     },
