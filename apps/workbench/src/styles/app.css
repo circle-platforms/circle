@@ -594,6 +594,11 @@ textarea.short {
 .ch-menu {
   z-index: 90;
 }
+/* So are the popovers Radix places (a device's quick connect, over the terminal): above the
+   panels, as the menus. A native [popover] is in the top layer already. */
+.ch-popover:not([popover]) {
+  z-index: 95;
+}
 /* The project menu opens over the greeting: above the page, on the library's floating ground. */
 .ch-menu.project-menu {
   z-index: 120;

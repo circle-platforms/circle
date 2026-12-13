@@ -42,6 +42,7 @@ import {
 } from './helpers/native-terminal-journey.mjs';
 import { openNativeProjectFile } from './helpers/native-project-file.mjs';
 import { holdMenuExit } from './helpers/menu-exit.mjs';
+import { designComponent } from './helpers/design.mjs';
 import { runNativeKeyboardJourney } from './helpers/native-keyboard-journey.mjs';
 import { runNativeInputRecovery } from './helpers/native-input-recovery.mjs';
 import { runNativeBrowserStream } from './helpers/native-browser-stream.mjs';
@@ -61,6 +62,7 @@ import {
 } from './helpers/native-journey-platform.mjs';
 // Real renderer interactions; RPC is limited to fixture preparation and effect queries.
 import { _electron as electron } from 'playwright';
+
 import assert from 'node:assert/strict';
 import {
   mkdtemp,
@@ -83,6 +85,9 @@ import { patience } from './helpers/patience.mjs';
 import { saveWithShortcut } from './helpers/native-editor-save.mjs';
 import { listenForBrowser } from '../../../tests/browser-port.mjs';
 import { expectedSessionChanges } from './helpers/native-changes-oracle.mjs';
+
+// The library's diff marks an added and a removed row with these
+const { DIFF_PARTS } = await designComponent('diff');
 const require = createRequire(import.meta.url);
 const root = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const packaged = !!process.env.CIRCLE_DESKTOP_EXECUTABLE;
@@ -1310,7 +1315,7 @@ try {
             .getByText(path, { exact: true })
             .waitFor();
           await file
-            .locator('.changes-diff span.added')
+            .locator(`.changes-diff .${DIFF_PARTS.add}`)
             .filter({ hasText: line })
             .waitFor();
         };
@@ -1329,7 +1334,7 @@ try {
           .getByText('changes-deleted.txt', { exact: true })
           .waitFor();
         await file
-          .locator('.changes-diff span.removed')
+          .locator(`.changes-diff .${DIFF_PARTS.del}`)
           .filter({ hasText: 'JOURNEY_DELETED_LINE' })
           .waitFor();
         // A deleted file is only named: its path opens nothing

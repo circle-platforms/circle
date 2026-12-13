@@ -259,7 +259,7 @@ try {
   assert.equal(await page.title(), 'Circle');
   // Circle's name is at the foot of the sidebar; the first row is the window's.
   assert.equal(
-    await page.locator('.sidebar-brand strong').innerText(),
+    await page.locator('.sidebar-brand').innerText(),
     'circle',
   );
   assert.equal(info.runtimeConnected, true);
