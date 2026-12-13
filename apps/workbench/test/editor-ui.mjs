@@ -329,7 +329,7 @@ try {
   );
   await sanitizer.waitForFunction(() => window.sanitizerResult);
   const sanitized = await sanitizer.evaluate(() => window.sanitizerResult);
-  assert.equal(sanitized.version, '3.4.17');
+  assert.equal(sanitized.version, '3.5.0');
   assert.ok(sanitized.calls > 0, 'Monaco uses the patched DOMPurify instance');
   assert.match(sanitized.html, /<strong>kept<\/strong>/);
   assert.match(sanitized.html, /href="https:\/\/example\.com\/"/);
