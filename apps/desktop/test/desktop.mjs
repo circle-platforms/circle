@@ -1130,9 +1130,9 @@ try {
   // Close the drawer, which lies over the conversation in a narrow window: a second
   // press on the shown mode's button
   for (const mode of ['files', 'changes', 'browser', 'subagents', 'terminal']) {
+    // A running count may follow a mode's name (subagents while one works).
     const button = page.getByRole('button', {
-      name: `${mode} panel`,
-      exact: true,
+      name: new RegExp(`^${mode} panel(, |$)`),
     });
     if ((await button.getAttribute('aria-pressed')) === 'true')
       await button.click();
