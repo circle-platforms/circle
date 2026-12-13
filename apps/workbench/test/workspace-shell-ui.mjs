@@ -133,8 +133,34 @@ async function checkFaces(page, zh) {
     `Chinese is in IBM Plex Sans SC: ${chinese}`,
   );
 }
+// The pictures show the conversation at its end. Two loads of the same page on the same
+// runner sometimes left it 44px short of the end, the room under its last card, and then the
+// pictures differed by that much; a person reading there sees the end.
+async function atEnd(page) {
+  await page.evaluate(
+    () =>
+      new Promise((resolve) => {
+        const box = document.querySelector('.transcript');
+        if (!box) return resolve();
+        let still = 0,
+          frames = 0;
+        const step = () => {
+          box.scrollTo({ top: box.scrollHeight, behavior: 'instant' });
+          requestAnimationFrame(() => {
+            const end =
+              box.scrollHeight - box.scrollTop - box.clientHeight <= 1;
+            still = end ? still + 1 : 0;
+            if (still >= 2 || ++frames > 60) resolve();
+            else step();
+          });
+        };
+        step();
+      }),
+  );
+}
 async function captureModes(page, locale, theme, width) {
   const zh = locale === 'zh';
+  await atEnd(page);
   if (width === 1280) await checkFaces(page, zh);
   const titleGeometry = await page.locator('.topbar').evaluate((node) => ({
     titleRight: node
