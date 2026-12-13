@@ -17,6 +17,11 @@ import { segClass } from 'circle-design/components/segmented';
 import { switchClass, switchCtlClass } from 'circle-design/components/switch';
 import { FILE_PARTS, fileClass } from 'circle-design/components/file-chip';
 import { TECH_PARTS, techClass } from 'circle-design/components/tech-details';
+import {
+  PAGE_HEAD_PARTS,
+  pageHeadClass,
+} from 'circle-design/components/page-header';
+import { kvClass } from 'circle-design/components/description-list';
 import { ChevronRight, FileText, Search, X } from 'lucide-react';
 import { Button, IconButton, ICON_BUTTON, EMPTY_STATE, SETTING } from './ui';
 import { SETTING_PARTS } from 'circle-design/components/section';
@@ -67,11 +72,13 @@ export function Page({
 }) {
   return (
     <section className={`page ${className}`.trim()}>
-      <header className="ch-page-head">
-        <div className="ch-page-head-top">
-          <div className="ch-page-head-main">
-            <h1 className="ch-page-head-title">{title}</h1>
-            {description && <p className="ch-page-head-facts">{description}</p>}
+      <header className={pageHeadClass()}>
+        <div className={PAGE_HEAD_PARTS.top}>
+          <div className={PAGE_HEAD_PARTS.main}>
+            <h1 className={PAGE_HEAD_PARTS.title}>{title}</h1>
+            {description && (
+              <p className={PAGE_HEAD_PARTS.facts}>{description}</p>
+            )}
           </div>
           {action}
         </div>
@@ -139,7 +146,7 @@ export function Facts({
   notes?: readonly string[];
 }) {
   return (
-    <dl className="ch-kv">
+    <dl className={kvClass()}>
       {Object.entries(values).map(([key, value]) => (
         <div key={key}>
           <dt>{key}</dt>

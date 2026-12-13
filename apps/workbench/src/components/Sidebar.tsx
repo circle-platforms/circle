@@ -5,6 +5,7 @@ import {
 } from 'circle-design/components/session-row';
 import { tooltipClass } from 'circle-design/components/tooltip';
 import { linkClass } from 'circle-design/components/link';
+import { logoClass } from 'circle-design/components/logo';
 import { knowledgeServerBound } from '../model/knowledge';
 import { isHubConnected } from '../model/remote-bot';
 import { KnowledgeSyncStatus } from '../features/KnowledgePage';
@@ -936,7 +937,7 @@ export function Sidebar({
         <div className={WB_PARTS.brand}>
           {runtime.mode === 'live' ? (
             <span className="sidebar-brand">
-              <span className="ch-logo" data-size="20" aria-hidden="true" />
+              <span className={logoClass()} data-size="20" aria-hidden="true" />
               <span className={WB_PARTS.word}>circle</span>
             </span>
           ) : (
@@ -952,7 +953,7 @@ export function Sidebar({
                 onNavigate?.();
               }}
             >
-              <span className="ch-logo" data-size="20" aria-hidden="true" />
+              <span className={logoClass()} data-size="20" aria-hidden="true" />
               <span className={WB_PARTS.word}>circle</span>
             </button>
           )}
