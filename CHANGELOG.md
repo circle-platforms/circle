@@ -4,6 +4,9 @@ All notable changes to Circle are listed here, newest first. Circle generally fo
 
 ## Unreleased
 
+### Fixed
+- **The model's name under the desktop application's message box shows its letters whole.** The design library set the button's line to the height of its letters and cut the name off at it, so the parts of g, j, p, q and y below the line were missing, as in `gpt-6-luna`.
+
 ## 1.23.0 - 2026-12-14
 
 ### Added

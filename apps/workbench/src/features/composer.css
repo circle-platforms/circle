@@ -20,3 +20,9 @@
   overflow-x: auto;
   overscroll-behavior-x: contain;
 }
+/* The design library sets the model button's line to the height of its letters and clips the
+   name to that line, which cut off the parts of g, j, p, q and y below it. The name gets a
+   line its letters fit in; the button keeps its height. */
+.ch-model-name {
+  line-height: calc(16px + var(--type-shift));
+}
