@@ -133,6 +133,7 @@ test('the component gate preserves prior journeys and includes each native regre
           'runtime-wait-ui.mjs',
           'skills-page-ui.mjs',
           'remote-bot-chat-ui.mjs',
+          'composer-frame-ui.mjs',
         ].includes(name),
     ),
     original,
@@ -208,9 +209,10 @@ test('the component gate preserves prior journeys and includes each native regre
     'terminal-tab-menu-ui.mjs',
     'skills-page-ui.mjs',
     'remote-bot-chat-ui.mjs',
+    'composer-frame-ui.mjs',
   ])
     assert.equal(COMPONENT_SUITES.filter((item) => item === name).length, 1);
-  assert.equal(new Set(COMPONENT_SUITES).size, 78);
+  assert.equal(new Set(COMPONENT_SUITES).size, 79);
 });
 
 test('safe file undo remains a required component journey', () => {

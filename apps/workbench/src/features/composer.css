@@ -20,3 +20,21 @@
   overflow-x: auto;
   overscroll-behavior-x: contain;
 }
+/* The design library sets the model button's line to the height of its letters and clips the
+   name to that line, which cut off the parts of g, j, p, q and y below it. The name gets a
+   line its letters fit in; the button keeps its height. */
+.ch-model-name {
+  line-height: calc(16px + var(--type-shift));
+}
+/* While a turn works or waits on the person, the ring of the brand colours is the box's only
+   frame in every approval mode, as it is in manual; the design library keeps a mode's colour
+   round the frame and runs the ring inside it, which read as two frames. When the turn ends the
+   mode's colour is the frame again. */
+.ch-composer:is([data-state='working'], [data-state='waiting']) {
+  --bw: 2px;
+  --edge: transparent;
+}
+.ch-composer:is([data-state='working'], [data-state='waiting'])::before {
+  inset: calc(var(--bw) * -1);
+  border-radius: inherit;
+}

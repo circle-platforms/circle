@@ -84,6 +84,7 @@ export const COMPONENT_SUITES = Object.freeze([
   'terminal-tab-menu-ui.mjs',
   'skills-page-ui.mjs',
   'remote-bot-chat-ui.mjs',
+  'composer-frame-ui.mjs',
 ]);
 
 /**
