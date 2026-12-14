@@ -4,6 +4,8 @@ All notable changes to Circle are listed here, newest first. Circle generally fo
 
 ## Unreleased
 
+## 1.23.1 - 2026-12-14
+
 ### Fixed
 - **While a turn works, the desktop application's message box has one frame, the ring of Circle's colours, in every approval mode.** In accept edits, plan and auto the mode's colour stayed round the box and the ring ran inside it, which read as two frames. The mode's colour is the frame again when the turn ends, and the mode's word under the box keeps its colour throughout.
 - **The model's name under the desktop application's message box shows its letters whole.** The design library set the button's line to the height of its letters and cut the name off at it, so the parts of g, j, p, q and y below the line were missing, as in `gpt-6-luna`.
