@@ -277,12 +277,25 @@ try {
   await page.locator('details.thinking > summary').click();
   // The transcript takes a scroll in the same frame as a change of its size for
   // that change, and keeps the reader's place: let the open fold be drawn and
-  // measured before scrolling, as it is for a person (#202).
+  // measured before scrolling, as it is for a person (#202). The design library's
+  // fold opens over its slow duration, so its height settles some frames later:
+  // a scroll during the opening was taken for the fold's own growth and put back.
   await page.evaluate(
     () =>
-      new Promise((done) =>
-        requestAnimationFrame(() => requestAnimationFrame(done)),
-      ),
+      new Promise((done) => {
+        const box = document.querySelector('.transcript');
+        let height = -1,
+          still = 0,
+          frames = 0;
+        const step = () =>
+          requestAnimationFrame(() => {
+            still = box.scrollHeight === height ? still + 1 : 0;
+            height = box.scrollHeight;
+            if (still >= 3 || ++frames > 120) done();
+            else step();
+          });
+        step();
+      }),
   );
   await page.evaluate(() => {
     const box = document.querySelector('.transcript');
