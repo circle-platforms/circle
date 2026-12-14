@@ -4,6 +4,8 @@ All notable changes to Circle are listed here, newest first. Circle generally fo
 
 ## Unreleased
 
+## 1.23.0 - 2026-12-14
+
 ### Added
 - **Up to ten waiting messages, each of which you can edit, remove or send with the ones before it.** Messages you send while Circle works wait in a queue, in the terminal and in the desktop application. `/queue` lists them: send through a row (the model receives it and every earlier one, in order, as separate messages), edit it with `ctrl+r` or remove it with `ctrl+k`; on the desktop the same actions are in each row's menu above the input box. `ctrl+enter` sends through the draft, or the whole queue from an empty box, and moves a running foreground command to the background where it can. With only a background job running, a new message starts a turn at once. `/queue` with nothing waiting says so. See [Manage the queue](docs/usage.md#manage-the-queue).
 - **`/goal` works toward a condition across turns.** After each turn of work a separate request without tools reviews the conversation against the objective and says whether it is met, needs more work, needs something from you or cannot be met. `/goal pause`, `/goal resume` and `/goal clear` control it, `--budget TOKENS` caps what it spends, and a conversation reopened with a goal waits for `/goal resume`. See [Goals](docs/usage.md#goals).
