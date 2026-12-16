@@ -134,6 +134,8 @@ export interface CommandHost {
   createSession?(): Promise<boolean | void>;
   openSession?(id: string): Promise<void>;
   deleteSession?(id: string): Promise<void>;
+  /** Opens this conversation again in the folder typed, asking for trust when it has none. */
+  moveSession?(typed: string): Promise<void>;
   selected?(): boolean;
   refreshConnection?(): void;
   sessionStatus?(id: string): string | undefined;
@@ -2469,6 +2471,17 @@ async function openSession(host: CommandHost, id: string): Promise<void> {
       : `Forked ${id} from ${shortPath(source?.workspace ?? '')} → ${host.runtime.session.id}`,
   );
 }
+// /cd <path>: this conversation goes on in another folder, its history with it.
+async function cd(host: CommandHost, args: string): Promise<void> {
+  if (!args.trim()) {
+    host.notice(
+      `folder ${shortPath(host.workspace)} · /cd <path> moves this session to another`,
+    );
+    return;
+  }
+  if (!host.moveSession) throw new Error('/cd needs the full-screen terminal');
+  await host.moveSession(args);
+}
 // /resume [n|id]: a list of this folder's sessions, or one by its number there or the end of
 // its id.
 async function resume(host: CommandHost, args: string): Promise<void> {
@@ -2975,6 +2988,7 @@ const HANDLERS: Record<string, Handler> = {
   new: newSession,
   continue: continueSession,
   resume,
+  cd,
   tree: (host, args) => tree(host, args, false),
   fork: (host, args) => tree(host, args, true),
   clone,

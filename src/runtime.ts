@@ -6672,6 +6672,22 @@ export class AgentRuntime {
     if (previous !== session.id) this.store.releaseSession(previous);
     this.refreshFallbackTitle();
   }
+  /** Throws unless the conversation can be opened again in another folder now, with nothing lost. */
+  requireMovable(): void {
+    if (this.viewOnly) throw new Error(occupiedSessionMessage(this.session.id));
+    if (this.runOptions.no_session)
+      throw new Error('a conversation that is not saved cannot be moved');
+    this.requireIdleSession();
+    if (this.activeCompaction) throw new Error('a compaction is running');
+    if (this.userShells.busy) throw new Error('a user command is running');
+    if (this.automation?.live)
+      throw new Error('a goal or a loop is active; stop it first');
+    if (
+      this.harness.pendingMessageCount ||
+      this.harness.recoverableInputs.items.length
+    )
+      throw new Error('send or remove the queued messages first');
+  }
   private requireIdleSession(): void {
     if (this.ownershipError) throw this.ownershipError;
     if (this.closing || this.deleting) throw new Error('session is closing');

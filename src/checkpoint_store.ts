@@ -587,7 +587,12 @@ export class CheckpointStore {
   ): void {
     this.writing([sessionId], () => {
       const current = this.get(sessionId);
-      if (!current || current.workspace !== normalizeWorkspace(expected))
+      // `expected` is the stored name itself, which may lead to another folder by now
+      if (
+        !current ||
+        (current.workspace !== expected &&
+          current.workspace !== normalizeWorkspace(expected))
+      )
         throw Error('session execution location changed');
       const target = normalizeWorkspace(workspace);
       const project = origin

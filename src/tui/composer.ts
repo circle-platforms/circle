@@ -38,7 +38,7 @@ export interface CompletionItem {
 }
 /** The list of what `/part` or `@part` can become, above the input box. */
 export interface Completion {
-  kind: 'command' | 'file';
+  kind: 'command' | 'file' | 'folder';
   start: number;
   items: CompletionItem[];
   focus: number;
@@ -62,6 +62,8 @@ export interface ComposerHost {
   /** Everything that can follow `/`, with a description. */
   commands(): Map<string, string>;
   files(partial: string, limit: number): string[];
+  /** The folders a path after `/cd` can become. */
+  folders?(partial: string, limit: number): string[];
 }
 
 function cellWidth(char: string): number {
@@ -224,7 +226,9 @@ export function completionRows(
     Math.max(0, items.length - COMPLETION_ROWS),
   );
   const window = items.slice(top, top + COMPLETION_ROWS);
-  const title = completion.kind === 'command' ? 'commands' : 'files';
+  const title = { command: 'commands', file: 'files', folder: 'folders' }[
+    completion.kind
+  ];
   return popupRows(
     title +
       (items.length > window.length ? ` · ${focus + 1}/${items.length}` : ''),
@@ -520,8 +524,21 @@ export class Composer {
     const chars = this.chars;
     const cursor = this.cursor;
     let next: Completion | undefined;
+    const folder = /^\/cd\s+(.*)$/s.exec(value);
     if (value === this.dismissed) next = undefined;
-    else if (
+    else if (folder && cursor === chars.length) {
+      const typed = folder[1]!;
+      const paths = this.host.folders?.(typed, 50) ?? [];
+      if (paths.length && !(paths.length === 1 && paths[0] === typed))
+        next = {
+          kind: 'folder',
+          start: chars.length - Array.from(typed).length,
+          items: paths.map((path) => ({ value: path, label: path, meta: '' })),
+          focus: 0,
+          value,
+          cursor,
+        };
+    } else if (
       value.startsWith('/') &&
       cursor === chars.length &&
       !/\s/.test(value)
@@ -596,6 +613,11 @@ export class Composer {
       return true;
     }
     if (key !== 'tab' && key !== 'enter') return false;
+    // A folder is complete as typed, however many lie in it: enter goes there, tab goes on
+    if (key === 'enter' && list.kind === 'folder') {
+      this.state.completion = undefined;
+      return false;
+    }
     const chosen = list.items[list.focus]!.value;
     this.state.completion = undefined;
     if (list.kind === 'command') {

@@ -16,6 +16,7 @@ This page also lists what the current version does not do. Read [What does not c
 | `/resume` (`/sessions`) | Pick a session from a list. See [Pick a session](#pick-a-session). |
 | `/resume <n or id>` | Open a session by its place in that list or by the end of its id. |
 | `/continue` | Switch back to the previous session. With none remembered and this session still empty, open the latest saved session in this folder. |
+| `/cd <path>` | Move this session to another folder. See [Move to another folder](#move-to-another-folder). |
 | `/name <title>` | Give the session a title. `/rename` does the same. Until you do, Circle uses a short title from the first message (a leading "please" is dropped, `@file` mentions are left out, and a long line is cut without splitting a number such as `1500`). A model may replace that title once the message is three units or more, counted together: each Chinese character is one unit and each other word is one, so `what is TCP`, `解释 React hooks`, and `什么是 Rust` are sent. Two units or fewer stay as typed, and so does a greeting or acknowledgement such as `hi`, `hi there`, `thanks`, or `你好`. The title request asks for a short answer and uses the lowest listed depth on an always-thinking model. On a Messages endpoint that allows disabling thinking it requests that instead. It wraps the message in `<conversation>` tags, asks for the title in the user's language, and uses only the answer text; reasoning is never the title. A Chinese sentence is counted by characters, so a prompt without spaces is still sent. A reply that answers the person, asks a question, is more than one sentence, or runs past 6 English words, 12 CJK characters, or 60 characters is discarded and the short title stays. A reply that is only digits, or that cuts a longer number from the message (`150` from `1500`), is discarded too. A prompt that is too short to title keeps that short title and says nothing; the skip is logged only when debugging. Every other skip or rejection says `title failed` and the reason. A failure to reach the endpoint is tried once more, and the reason then is `could not reach the endpoint`. The title is a natural topic, such as `尾递归解释` or `罗马帝国简介`, with no parentheses. A reply that only changes capitalization or punctuation, such as `What is TCP` for `what is TCP`, is asked once more for a noun phrase such as `TCP overview`. If that reply is the same kind of copy, the short title stays. It uses `请求` or `request` only when a plain title would read as if a rejected or unfinished action were already done, as in `hello.txt creation request`. A stopped turn is still titled. Opening a session replaces a stored title that is reasoning text (`The user wants me to generate a title…`, `The user is asking…`) or a bare number such as `150` with the short title from the first message. Opening one that already has an assistant reply asks again when the stored title is still that short title, a prefix or cut of the first message (including a cut that lands inside a word, a cut that matches only after case and punctuation are folded and a leading please is dropped, or the shown line when the stored prompt is longer), several of your messages stuck together (including a first message glued on, such as `hi` stored as `hiFib demo`), or a title that reads as done such as `Creating hello.txt with hi`. At startup the three recent rows are asked in the background, one at a time, when they already have a reply and the name is not locked. A title set with `/name` is left as it is, including when it looks like one of those. |
 | `/session` | Show the session's id and title, its folder and model, where it is kept, how many messages and tool calls it holds, and the tokens this run has used. |
 
@@ -69,6 +70,19 @@ A reopened session is drawn again from its saved messages: your messages, the an
 
 The terminal starts none of these while any session is working or a background job runs.
 
+## Move to another folder
+
+`/cd <path>` moves the conversation you are in to another folder, for example after a project was renamed or when the work turns out to belong elsewhere. The path can be relative, start with `~`, be in quotes or be dragged into the terminal; a list offers the folders under what you typed, and `tab` takes one.
+
+- The history, mode, model, thinking depth and plan come along. The session is listed under the new folder from then on, and no copy stays behind. Files and uncommitted changes stay where they are.
+- The new folder's settings, hooks, MCP servers, skills, subagents and instruction files apply at once, and those of the old folder no longer do. The model is told that it moved.
+- A folder you have not trusted is asked about first, with what it holds. Staying changes nothing.
+- The session has to be at rest: no turn, background job, goal, loop or queued message. What you allowed for this session is asked again.
+
+In the desktop application, **move to folder…** is in the session's ⋯ menu and in the conversation's title menu, and `/cd` opens the same dialog. The folder is always chosen in the system's dialog; a path typed after `/cd` there is not used.
+
+Other sessions of the old folder stay in its list; move each one that should come along.
+
 ## When the folder is gone
 
 A conversation outlives its folder. When the workspace folder is deleted, renamed, replaced by a file or closed to you while the conversation is open, the conversation goes on:
@@ -81,7 +95,7 @@ A conversation outlives its folder. When the workspace folder is deleted, rename
 
 When a folder is back under the same path, the conversation works in it again, without a question and without a restart. Trust goes by the path, so another folder made there is worked in too. A path that now leads to a different folder, through a link, is not followed by the desktop application.
 
-The desktop application shows a banner over the message box for as long as the folder is gone. Its other commands, such as settings, secrets and signing out, do not depend on the folder, and the conversation can still be read, renamed, archived and deleted. A conversation whose [worktree](desktop.md#another-checkout-of-the-project) was deleted goes back to its project's own folder and says so.
+The desktop application shows a banner over the message box for as long as the folder is gone. Its other commands, such as settings, secrets and signing out, do not depend on the folder, and the conversation can still be read, renamed, archived and deleted. **choose folder…** in the banner [moves the conversation](#move-to-another-folder) to where the project is now. A conversation whose [worktree](desktop.md#another-checkout-of-the-project) was deleted goes back to its project's own folder and says so.
 
 ## Undo and redo
 
