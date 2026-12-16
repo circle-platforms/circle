@@ -1,7 +1,12 @@
 import { randomBytes } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { isAbsolute, posix, relative, resolve, sep, win32 } from 'node:path';
-import { AUTO_MEMORY_FOLDER, canonicalPath, expandUser } from './paths.js';
+import {
+  AUTO_MEMORY_FOLDER,
+  canonicalPath,
+  expandUser,
+  normalizeWorkspace,
+} from './paths.js';
 import {
   classifyCommand,
   DEFAULT_CREDENTIAL_FILES,
@@ -122,7 +127,13 @@ export class Sandbox {
     readonly offloadRoot?: string,
     readonly credentialFiles = DEFAULT_CREDENTIAL_FILES,
   ) {
-    this.workspace = canonicalPath(workspace);
+    try {
+      this.workspace = canonicalPath(workspace);
+    } catch {
+      // The folder lies under what is a file now, or is closed: a conversation there still
+      // opens, under the folder's own name, and every path in it is refused as it is used
+      this.workspace = normalizeWorkspace(workspace);
+    }
   }
   resolvePath(raw: string): string {
     if (raw.replace(/\\/g, '/').split('/').includes('..')) {

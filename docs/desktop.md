@@ -112,6 +112,8 @@ In a conversation, the project and branch in the top bar show where it runs. The
 
 The moved conversation keeps its history, plan, mode, model and thinking depth. Files, commands, new terminals, changes and project instructions use the target checkout. Uncommitted changes stay in the source checkout, and external file grants must be given again. The conversation stays under its project in the sidebar and keeps its execution location after Circle restarts.
 
+When the worktree a conversation runs in has been deleted, the conversation goes back to its project's own folder the next time you open it or send a message. It says so, and the model is told that it now changes the project itself. For any other folder that is gone, see [When the folder is gone](sessions.md#when-the-folder-is-gone).
+
 ## Asking and answering
 
 When Circle wants to change a file or run a command, the request appears in the conversation, right under the call it is for: the command, or the change as a diff with line numbers. Answer it there:

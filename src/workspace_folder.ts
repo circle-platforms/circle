@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { accessSync, constants, existsSync, statSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 
@@ -38,6 +39,9 @@ export function folderProblemText(
 /** A workspace folder that cannot be worked in, as an error that says so. */
 export class WorkspaceFolderError extends Error {
   readonly code = 'WORKSPACE_FOLDER';
+  /** For the window, which says it in its own language. */
+  readonly detail: string;
+  readonly reason: FolderProblem;
   constructor(
     readonly path: string,
     readonly problem: FolderProblem,
@@ -46,6 +50,8 @@ export class WorkspaceFolderError extends Error {
     super(
       folderProblemText(path, problem) + (consequence ? ` ${consequence}` : ''),
     );
+    this.detail = path;
+    this.reason = problem;
   }
 }
 
@@ -97,10 +103,47 @@ export function folderChangeForPerson(
   return parts.join(' · ');
 }
 
+/** What the model is told when its conversation went back from a deleted worktree to the project. */
+export function lostWorktreeForModel(worktree: string, project: string) {
+  return {
+    // Read by the notice of a folder that goes away: this one is there
+    id: `workspace-folder:there:${randomUUID()}`,
+    role: 'user' as const,
+    internal: 'workspace-folder',
+    content: `[Circle system] The worktree ${worktree} this conversation worked in no longer exists. The conversation goes on in the project itself, ${project}, without a worktree of its own: what you change now is changed in the project. Uncommitted changes of the worktree are gone; read a file again before you rely on it.`,
+  };
+}
+export function lostWorktreeForPerson(
+  worktree: string,
+  project: string,
+  chinese = false,
+): string {
+  return chinese
+    ? `工作树已不存在 · ${worktree} · 会话改在项目中继续 · ${project}`
+    : `worktree is gone · ${worktree} · this conversation goes on in the project · ${project}`;
+}
+
 /** Throws when the folder cannot be worked in. `consequence` says what did not happen. */
 export function requireFolder(path: string, consequence = ''): void {
   const problem = folderProblem(path);
   if (problem) throw new WorkspaceFolderError(path, problem, consequence);
+}
+
+/**
+ * The folder Circle was started in. Asked only where it is needed: a shell can stand in a
+ * folder another one deleted, and `circle --version` or a folder named in full need none.
+ */
+export function startedIn(): string {
+  try {
+    return process.cwd();
+  } catch (error) {
+    const { code } = error as NodeJS.ErrnoException;
+    throw new Error(
+      code === 'ENOENT'
+        ? 'The current folder no longer exists (it was deleted or moved). Start Circle from a folder that exists.'
+        : `The current folder cannot be read (${code ?? String(error)}). Start Circle from another folder.`,
+    );
+  }
 }
 
 /**

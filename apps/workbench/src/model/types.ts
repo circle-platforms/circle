@@ -200,6 +200,8 @@ export interface Session {
   executionWorkspaceId?: string;
   executionWorkspaceTrusted?: boolean;
   executionPath?: string;
+  /** Why the folder it works in cannot be worked in now. */
+  folderProblem?: WorkspaceFolderState;
   executionBranch?: string;
   model: string;
   effort: Effort;
@@ -263,10 +265,14 @@ export interface Session {
   shared: boolean;
   updatedAt: string;
 }
+/** A folder that is gone, is a file now, is closed to this user, or whose path leads to another one. */
+export type WorkspaceFolderState =
+  'missing' | 'not-a-folder' | 'unreadable' | 'elsewhere';
 export interface Workspace {
   id: string;
   name: string;
   path: string;
+  folderProblem?: WorkspaceFolderState;
   branch: string;
   trusted: boolean;
   origin?: 'native' | 'preview';
