@@ -5107,6 +5107,7 @@ export class AgentRuntime {
         {
           workspace: this.options.workspace,
           home: this.options.home,
+          origin: () => this.session.origin_workspace ?? undefined,
           ...(this.sandbox.confinement
             ? { confinement: this.sandbox.confinement }
             : {}),
