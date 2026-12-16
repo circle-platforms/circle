@@ -13,6 +13,7 @@ import { FailureRow } from './FailureRow';
 import { CompactionOutcome } from '../features/CompactionStatus';
 import { Brain, ChevronRight } from 'lucide-react';
 import type { Message } from '../model/types';
+import { elapsedText } from '../model/elapsed';
 import { formatBusyElapsed } from '../model/format';
 import { fullTime, shownTime } from '../model/time';
 import { Button, CopyButton, FileChip } from './common';
@@ -109,7 +110,9 @@ export const MessageView = memo(function MessageView({
               {message.thinkingSeconds === undefined
                 ? t('thinking')
                 : t('thinking {time}', {
-                    time: formatBusyElapsed(message.thinkingSeconds),
+                    time: elapsedText(
+                      formatBusyElapsed(message.thinkingSeconds),
+                    ),
                   })}
             </span>
             <span className={`${THINK_PARTS.line} thinking-preview`}>
@@ -219,7 +222,7 @@ export const MessageView = memo(function MessageView({
 
 const usageText = (usage: NonNullable<Message['usage']>) =>
   [
-    usage.elapsed,
+    elapsedText(usage.elapsed),
     `↑ ${usage.unreported && !usage.input ? t('N/A') : usage.input.toLocaleString() + (usage.unreported ? '+' : '')}`,
     `↓ ${usage.unreported && !usage.output ? t('N/A') : usage.output.toLocaleString() + (usage.unreported ? '+' : '')}`,
     usage.cost === undefined

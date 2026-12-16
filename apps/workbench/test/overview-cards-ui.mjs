@@ -22,6 +22,7 @@ const WORDS = {
     waitingApproval: 'needs approval',
     waiting: 'waiting for you',
     done: 'done',
+    elapsed: '7m 27s',
     failed: 'failed',
     stopped: 'stopped',
     twoMore: 'show 2 more',
@@ -41,6 +42,7 @@ const WORDS = {
     waitingApproval: '等待批准中',
     waiting: '等待回应中',
     done: '完成',
+    elapsed: '7 分 27 秒',
     failed: '失败',
     stopped: '已停止',
     twoMore: '再显示 2 个',
@@ -155,12 +157,22 @@ try {
       '1',
     );
     assert.deepEqual(await jobEnds(), [
-      { name: 'Verify suite', end: '7m 27s', tooltip: '7m 27s', dot: 'run' },
+      {
+        name: 'Verify suite',
+        end: words.elapsed,
+        tooltip: words.elapsed,
+        dot: 'run',
+      },
     ]);
     await setJobs([{ id: 'suite', state: 'completed' }]);
     await jobsCard.getByText(words.done, { exact: true }).waitFor();
     assert.deepEqual(await jobEnds(), [
-      { name: 'Verify suite', end: words.done, tooltip: '7m 27s', dot: 'done' },
+      {
+        name: 'Verify suite',
+        end: words.done,
+        tooltip: words.elapsed,
+        dot: 'done',
+      },
     ]);
     assert.equal(
       await jobsCard.locator('.overview-summary').count(),
@@ -180,7 +192,7 @@ try {
     assert.deepEqual(
       (await jobEnds()).map((row) => [row.name, row.end, row.dot]),
       [
-        ['Verify six', '7m 27s', 'run'],
+        ['Verify six', words.elapsed, 'run'],
         ['Verify five', words.done, 'done'],
         ['Verify four', words.failed, 'fail'],
         ['Verify three', words.stopped, 'idle'],
