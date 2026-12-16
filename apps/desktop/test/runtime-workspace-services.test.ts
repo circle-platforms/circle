@@ -676,7 +676,10 @@ test('task bridge runs isolated writers and read-only reviewer while task approv
 });
 
 test('a replaced trusted root cannot redirect an existing session into another trusted repository', async (t) => {
-  const f = await setup(t, [{ message: assistant('opened') }]);
+  const f = await setup(t, [
+    { message: assistant('opened') },
+    { message: assistant('opened again') },
+  ]);
   await writeFile(join(f.workspace, 'marker.txt'), 'A');
   const first = f.controller.snapshot().activeSessionId;
   const other = join(f.root, 'other');
@@ -752,32 +755,38 @@ test('a replaced trusted root cannot redirect an existing session into another t
   );
   assert.equal(independent.ok, true, independent.error);
   assert.equal((independent.data as any).content, 'B');
+  // Another folder made at the same path is the folder the person trusts now: work goes on
+  // in it without a question, as after a restart, and nothing prepared against the old one
+  // is written into it.
   await moveAside(other);
   await mkdir(other);
-  await writeFile(join(other, 'marker.txt'), 'replacement inode');
+  await writeFile(join(other, 'marker.txt'), 'made again');
+  const stale = await f.service(
+    'documents',
+    'save',
+    {
+      path: 'marker.txt',
+      content: 'from before',
+      expectedRevision: (independent.data as any).revision,
+    },
+    reopened,
+  );
+  assert.equal(stale.ok, false);
   const replaced = await f.service(
     'documents',
     'read',
     { path: 'marker.txt' },
     reopened,
   );
-  assert.equal(replaced.ok, false);
-  assert.match(replaced.error!, /workspace root changed/);
-  // A new conversation from home cannot start in the replaced folder either.
-  const sessions = f.controller.snapshot().sessions.length;
-  const refused = await f.call('begin-session', {
+  assert.equal(replaced.ok, true, replaced.error);
+  assert.equal((replaced.data as any).content, 'made again');
+  const again = await f.call('begin-session', {
     workspaceId: (opened.data as { workspaceId: string }).workspaceId,
     text: 'start over',
     display: 'start over',
   });
-  assert.equal(refused.ok, false);
-  assert.match(refused.error!, /workspace root changed/);
-  assert.equal(f.controller.snapshot().sessions.length, sessions);
-  assert.equal(f.model.requests.length, 1);
-  assert.equal(
-    await readFile(join(other, 'marker.txt'), 'utf8'),
-    'replacement inode',
-  );
+  assert.equal(again.ok, true, again.error);
+  assert.equal(await readFile(join(other, 'marker.txt'), 'utf8'), 'made again');
 });
 
 const alive = (pid: number) => {

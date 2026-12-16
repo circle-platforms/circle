@@ -132,6 +132,12 @@ import {
 import { viewedFileWords } from './read_only_command.js';
 import { desktopChinese, desktopRuntime } from './locale.js';
 import {
+  folderChangeForModel,
+  folderChangeForPerson,
+  folderProblem,
+  requireFolder,
+} from './workspace_folder.js';
+import {
   externalImportsChoice,
   recordExternalImports,
 } from './project_choices.js';
@@ -1818,6 +1824,7 @@ export class AgentRuntime {
           this.refreshSystemPrompt();
         this.tellInstructionSize();
         this.instructionHooks();
+        this.tellFolder();
         this.userShells.flush();
         const messages = this.jobs.takeNotices(this.harness.sessionId);
         if (messages.length)
@@ -3992,6 +3999,44 @@ export class AgentRuntime {
     if (notice)
       this.bus.emit('info', { payload: { instructions_notice: notice } });
   }
+  /** Whether the conversation was last told that its folder is away; undefined until its history was asked. */
+  private folderAway?: { session: string; away: boolean };
+  /**
+   * Tells the model and the person when the workspace folder has gone away under the open
+   * conversation, and when it is back: once for each change, also across a restart.
+   */
+  private tellFolder(): void {
+    const session = this.session.id;
+    const workspace = this.options.workspace;
+    const problem = folderProblem(workspace);
+    if (this.folderAway?.session !== session) this.folderAway = undefined;
+    if (!problem && this.folderAway?.away === false) return;
+    const prefix = 'workspace-folder:';
+    const told = this.store
+      .projectedMessages(session)
+      .findLast((message) => message.internal === 'workspace-folder');
+    const last = told?.id.slice(prefix.length).split(':')[0] ?? 'there';
+    const now = problem ?? 'there';
+    this.folderAway = { session, away: problem !== undefined };
+    if (now === last) return;
+    this.store.append(session, [
+      {
+        id: `${prefix}${now}:${randomUUID()}`,
+        role: 'user',
+        internal: 'workspace-folder',
+        content: folderChangeForModel(workspace, problem),
+      },
+    ]);
+    this.bus.emit('info', {
+      payload: {
+        folder_notice: folderChangeForPerson(
+          shownPath(workspace),
+          problem,
+          desktopChinese(),
+        ),
+      },
+    });
+  }
   /**
    * Reads the instruction and memory files again, for a person who changed one and wants the
    * conversation to go by it now: `/reload` and `/memory refresh`.
@@ -5107,6 +5152,7 @@ export class AgentRuntime {
         {
           workspace: this.options.workspace,
           home: this.options.home,
+          origin: () => this.session.origin_workspace ?? undefined,
           ...(this.sandbox.confinement
             ? { confinement: this.sandbox.confinement }
             : {}),
@@ -6494,8 +6540,12 @@ export class AgentRuntime {
         !this.ownershipError &&
         !this.busy &&
         !this.harness.pendingMessageCount,
-      run: (source, prompt) =>
-        this.harness.run(prompt, undefined, undefined, source),
+      // Nobody asked for this turn now: it is not spent on a folder that is gone. A loop
+      // stops and a goal pauses, and both say why.
+      run: async (source, prompt) => {
+        requireFolder(this.options.workspace);
+        return this.harness.run(prompt, undefined, undefined, source);
+      },
       notice: (message) =>
         this.bus.emit('info', { payload: { automation_notice: message } }),
     });

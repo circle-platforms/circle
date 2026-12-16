@@ -157,6 +157,7 @@ Circle writes one JSON object to standard input:
 - `permission_mode` is `default` (manual, and a print, line or rpc run without `--yolo`), `acceptEdits`, `plan` (read-only) or `bypassPermissions` (auto). A subagent whose definition sets [`permissionMode: dontAsk`](agents.md#permission-modes) is `dontAsk`, and one in a mode of its own is told that mode, also in the `SubagentStart` and `SubagentStop` hooks about it.
 - Circle keeps sessions in a database, so there is no `transcript_path`. `Stop` and `SubagentStop` give the last answer as `last_assistant_message`.
 - `paths` is Circle's own: the paths the call names, canonical.
+- `cwd` is the folder of the call, and the hook runs there. When that folder is gone (deleted, renamed, replaced by a file or closed to you), the hook runs in the first of these it can start in: the project's folder, the project a worktree conversation came from, your home folder, the temporary folder. `cwd` still names the folder of the call, and `hooks.log` says where it ran as `ran_in`.
 
 The fields of each event:
 
@@ -241,7 +242,7 @@ The matching hooks of an event run at the same time, and Circle waits for all of
 
 A hook fails when it cannot start, times out, exits with another code than 0 or 2 without a JSON answer, or answers with output that cannot be read. A hook whose own process has ended while something it started still holds its output open is read for 10 more seconds; then its output is not trusted, which blocks a `PreToolUse` or `PermissionRequest` call. A hook that starts something in the background prints its answer first and sends that program's output elsewhere (`> log 2>&1 &`). By default the action goes ahead, and the transcript says `hook failed · name · why`; the model is told only that the hook failed. With `"onFailure": "block"` the failure blocks as an exit 2 would, and on `PermissionRequest` it denies. It has no effect on `Stop`, `SubagentStop` and background hooks.
 
-A hook that guards something should set `onFailure: "block"`, and exit 2 or answer with JSON to refuse.
+A hook that guards something should set `onFailure: "block"`, and exit 2 or answer with JSON to refuse. A script kept inside the project goes with the folder when that is deleted, and a hook whose script is gone has failed: only `onFailure: "block"` still stops the call then.
 
 ### The format before this one
 

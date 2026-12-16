@@ -551,9 +551,21 @@ test('invalid saved limits leave history and manual editing available and repair
     'an explicit start retains the authorization for the same granted directory after restart',
   );
   assert.equal(model.requests.length, 2);
-  await controller.close();
-  // The same canonical string with another inode must require a new explicit confirmation.
+  // The same canonical string with another inode must require a new explicit confirmation,
+  // while Circle runs and after a restart.
   const { rename } = await import('node:fs/promises');
+  await service('list');
+  await rename(f.workspace, `${f.workspace}-first`);
+  await mkdir(f.workspace);
+  const swapped = await service('settings');
+  assert.equal(swapped.ok, true, swapped.error);
+  assert.equal(
+    (swapped.data as { requiresStart: boolean }).requiresStart,
+    true,
+  );
+  assert.equal(taskServiceCount(controller), 0);
+  assert.equal(model.requests.length, 2);
+  await controller.close();
   await rename(f.workspace, `${f.workspace}-original`);
   await mkdir(f.workspace);
   controller = new RuntimeController({ ...f.options, model });

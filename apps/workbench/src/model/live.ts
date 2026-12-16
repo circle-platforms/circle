@@ -43,6 +43,7 @@ import { SessionActionError } from './action-error';
 import { desktopAutomationText, runtimeStoppedNotice } from './runtime-notice';
 import { armComposerFocus, cancelComposerFocus } from './composer-focus';
 import { sessionHasContent } from './session-management';
+import { folderErrorText, folderProblemText } from './folder-problem';
 
 const LOCAL_SESSION = [
   'draft',
@@ -741,11 +742,16 @@ export class LiveRuntime implements RuntimePort {
           );
         throw Object.assign(
           Error(
-            reply.error
-              ? localError
-                ? t(reply.error)
-                : reply.error
-              : t('runtime action failed'),
+            folderErrorText(
+              reply.errorCode,
+              reply.errorReason,
+              reply.errorDetail,
+            ) ??
+              (reply.error
+                ? localError
+                  ? t(reply.error)
+                  : reply.error
+                : t('runtime action failed')),
           ),
           {
             ...(reply.errorStatus !== undefined
@@ -1074,6 +1080,8 @@ export class LiveRuntime implements RuntimePort {
       );
       if (!workspace)
         throw Error(t('open the workspace through the native folder dialog'));
+      if (workspace.folderProblem)
+        throw Error(folderProblemText(workspace.folderProblem, workspace.path));
       if (!workspace.trusted) return { dialog: 'trust' };
     }
     // First commands use exactly the session composer dispatch path. Prepare

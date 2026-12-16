@@ -1,7 +1,12 @@
 import { randomBytes } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { isAbsolute, posix, relative, resolve, sep, win32 } from 'node:path';
-import { AUTO_MEMORY_FOLDER, canonicalPath, expandUser } from './paths.js';
+import {
+  AUTO_MEMORY_FOLDER,
+  canonicalPath,
+  expandUser,
+  normalizeWorkspace,
+} from './paths.js';
 import {
   classifyCommand,
   DEFAULT_CREDENTIAL_FILES,
@@ -11,6 +16,12 @@ import { decodeOutput } from './output_encoding.js';
 import { PLAN_FOLDER } from './plan_file.js';
 import { shellProgram, type ProcessConfinement } from './confinement.js';
 import { taskkillTree } from './process_group.js';
+import {
+  COMMAND_NOT_RUN,
+  folderProblem,
+  requireFolder,
+  WorkspaceFolderError,
+} from './workspace_folder.js';
 /** The folder of a project's workflow runs in its data folder, which the model names `/workflow_runs/…`. */
 export const WORKFLOW_RUNS_FOLDER = 'workflow_runs';
 /**
@@ -117,7 +128,13 @@ export class Sandbox {
     readonly offloadRoot?: string,
     readonly credentialFiles = DEFAULT_CREDENTIAL_FILES,
   ) {
-    this.workspace = canonicalPath(workspace);
+    try {
+      this.workspace = canonicalPath(workspace);
+    } catch {
+      // The folder lies under what is a file now, or is closed: a conversation there still
+      // opens, under the folder's own name, and every path in it is refused as it is used
+      this.workspace = normalizeWorkspace(workspace);
+    }
   }
   resolvePath(raw: string): string {
     if (raw.replace(/\\/g, '/').split('/').includes('..')) {
@@ -153,7 +170,14 @@ export class Sandbox {
       full = isHostAbsolutePath(raw)
         ? resolve(expandUser(raw))
         : resolve(this.workspace, virtual);
-    const target = resolvedTarget(full);
+    let target: string;
+    try {
+      target = resolvedTarget(full);
+    } catch (error) {
+      // A file cannot be looked for under a workspace that is a file now, or closed
+      if (within(this.workspace, full)) requireFolder(this.workspace);
+      throw error;
+    }
     if (
       this.confined &&
       !within(this.workspace, target) &&
@@ -164,6 +188,25 @@ export class Sandbox {
         `Denied: ${raw} is outside the workspace, and this bot works only in its own member's workspace`,
       );
     return target;
+  }
+  /**
+   * Refuses to read or search a path of a workspace that is gone. Without this a search there
+   * finds nothing, and the model concludes that the code does not exist.
+   */
+  checkFolder(path: string): void {
+    if (within(this.workspace, path)) requireFolder(this.workspace);
+  }
+  /**
+   * Whether a path to write lies in a workspace folder that has to be made again for it. Throws
+   * when that cannot be done: a file has the folder's name, or the folder is closed. Windows says
+   * of a path under a file only that it is missing, so resolving the path does not tell.
+   */
+  makesFolder(path: string): boolean {
+    if (!within(this.workspace, path)) return false;
+    const problem = folderProblem(this.workspace);
+    if (problem && problem !== 'missing')
+      throw new WorkspaceFolderError(this.workspace, problem);
+    return problem === 'missing';
   }
   /**
    * Set by a runtime that keeps a memory for the model between sessions (auto_memory.ts): the
@@ -407,6 +450,7 @@ export class Sandbox {
     if (found.verdict === 'DENY')
       throw new Error(found.message || found.reason);
     signal.throwIfAborted();
+    requireFolder(this.workspace, COMMAND_NOT_RUN);
     const confined = this.confinement?.wrap({
       ...shellProgram(command),
       env: identityEnvironment(identity),

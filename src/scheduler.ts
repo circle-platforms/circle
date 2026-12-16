@@ -16,6 +16,7 @@ import { pathToFileURL } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { circleHome, schedulesRoot } from './paths.js';
 import { UsageError } from './usage_error.js';
+import { folderProblem, folderProblemText } from './workspace_folder.js';
 import {
   FAILURE_PAUSE_AFTER,
   RUN_LIMIT_MS,
@@ -133,10 +134,21 @@ export const defaultExecute: Execute = (job, signal) =>
       }
       done(outcome);
     };
+    // Never in another folder: the run trusts the folder it works in, and one whose name has a
+    // space in it would be read as a second message
+    const problem = folderProblem(job.record.workspace);
+    if (problem) {
+      const error = folderProblemText(job.record.workspace, problem);
+      try {
+        writeSync(fd, `${error}\n`);
+      } catch {
+        /* said in the outcome too */
+      }
+      finish({ status: 'failed', exit_code: null, error });
+      return;
+    }
     const child = spawn(launch.command, args, {
-      cwd: existsSync(job.record.workspace)
-        ? job.record.workspace
-        : schedulesRoot(circleHome()),
+      cwd: job.record.workspace,
       env: { ...process.env, CIRCLE_NO_TUI: '1' },
       stdio: ['ignore', fd, fd],
       detached: process.platform !== 'win32',

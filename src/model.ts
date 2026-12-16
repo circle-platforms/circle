@@ -167,6 +167,7 @@ const INTERNAL_REMINDERS = new Set([
   'instructions',
   'restored',
   'mode-boundary',
+  'workspace-folder',
   'model-retry',
   'skill',
   'turn_limit',

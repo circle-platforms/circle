@@ -34,14 +34,18 @@ export function canonicalPath(path: string): string {
       : join(canonicalPath(parent), basename(absolute));
   }
 }
+const UNRESOLVED = new Set(['ENOENT', 'ENOTDIR', 'EACCES', 'EPERM']);
 export function normalizeWorkspace(path: string): string {
   const absolute = resolve(expandUser(path));
   try {
     return realpathSync.native(absolute);
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-    // Workspace names may be recorded before their directory exists. Keep that
-    // stable lexical identity; file targets use canonicalPath's existing parent.
+    // Workspace names may be recorded before their directory exists, and outlive it: a
+    // folder can be deleted, lie under what became a file, or be closed to this user. Its
+    // name is still its identity. Keep that stable lexical one; file targets use
+    // canonicalPath, which stays strict about everything but a missing tail.
+    if (!UNRESOLVED.has((error as NodeJS.ErrnoException).code ?? ''))
+      throw error;
     return absolute;
   }
 }

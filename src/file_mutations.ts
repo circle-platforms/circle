@@ -2,6 +2,7 @@ import { planPatch, patchFilePaths, patchSummary } from './apply_patch.js';
 import type { Sandbox } from './sandbox.js';
 import type { Tool, ToolContext } from './types.js';
 import { oldStringMissing } from './edit_miss.js';
+import { folderMadeAgainText } from './workspace_folder.js';
 
 export interface FileMutationSnapshot {
   /** Canonical absolute path in the granted workspace or an exact-file grant. */
@@ -150,6 +151,10 @@ export class FileMutationTools {
     }
   }
 
+  private madeAgain(again: boolean): string {
+    return again ? `\n${folderMadeAgainText(this.sandbox.workspace)}` : '';
+  }
+
   readonly prepareWrite: NonNullable<Tool['prepare']> = async (
     args,
     context,
@@ -159,8 +164,9 @@ export class FileMutationTools {
     const original = await this.snapshot(path, context);
     const changes = [{ path, content, expectedRevision: original.revision }];
     return async (_args, approved) => {
+      const again = this.sandbox.makesFolder(path);
       await this.commit(changes, approved);
-      return `Wrote ${path}`;
+      return `Wrote ${path}` + this.madeAgain(again);
     };
   };
 
@@ -169,6 +175,7 @@ export class FileMutationTools {
     context,
   ) => {
     const path = this.sandbox.resolvePath(argument(args, 'file_path', 'path'));
+    this.sandbox.checkFolder(path);
     const original = await this.snapshot(path, context, true);
     const content = original.content;
     if (content === null) throw Error('cannot edit a missing file');
@@ -224,8 +231,9 @@ export class FileMutationTools {
       expectedRevision: snapshots.get(path)!.revision,
     }));
     return async (_args, approved) => {
+      const again = paths.some((path) => this.sandbox.makesFolder(path));
       await this.commit(changes, approved);
-      return patchSummary(planned);
+      return patchSummary(planned) + this.madeAgain(again);
     };
   };
 }

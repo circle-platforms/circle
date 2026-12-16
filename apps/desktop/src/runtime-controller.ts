@@ -182,6 +182,15 @@ import {
   runtimeTerminalOptions,
   type TerminalPort,
 } from '../../../src/terminal/tools.js';
+import {
+  folderProblem,
+  lostWorktreeForModel,
+  lostWorktreeForPerson,
+  requireFolder,
+  WorkspaceFolderError,
+  type FolderProblem,
+} from '../../../src/workspace_folder.js';
+import { desktopChinese } from '../../../src/locale.js';
 import { onboardingTools } from '../../../src/onboarding_tools.js';
 import { TrustedHostKeys } from '../../../src/terminal/hostkeys.js';
 import {
@@ -319,6 +328,91 @@ import {
   type RuntimeTokenDelta,
 } from './runtime-protocol';
 
+/** A folder as it was when the person opened it. */
+interface WorkspaceBinding {
+  canonical: string;
+  dev: number;
+  ino: number;
+}
+const WORKSPACE_ELSEWHERE =
+  'workspace root changed; reopen and authorize the folder';
+/** The window's own business, or the stored conversation's: the same with and without a folder. */
+const WITHOUT_FOLDER = new Set<string>([
+  'state',
+  'close',
+  'abort',
+  'answer',
+  'select-session',
+  'new-session',
+  // Starts in the workspace it names and checks that root itself.
+  'begin-session',
+  'open-workspace',
+  'set-default-workspace',
+  'set-task-folder',
+  'create-checkout',
+  'delete-session',
+  'archive-session',
+  'archive-workspace',
+  'remove-workspace',
+  'rename-session',
+  'label-branch',
+  'stop-job',
+  'background',
+  'clear-queue',
+  'remove-queued',
+  'edit-queued',
+  'revoke-approval',
+  'share',
+  'unshare',
+  'save-settings',
+  'trust',
+  'export',
+  'configure',
+  'probe-connection',
+  'discover-models',
+  'chatgpt-sign-in',
+  'chatgpt-connect',
+  'logout',
+  'save-secret',
+  'remove-secret',
+  'check-update',
+  'dismiss-whats-new',
+  'confirm-version-upgrade',
+  'dismiss-version-requirement',
+  'link-opened',
+  'launch-options',
+  'hub-connect',
+  'hub-login',
+  'hub-disconnect',
+  'trust-certificate',
+]);
+/** Commands that write into the folder or say what is in it. */
+const IN_FOLDER = new Set<string>([
+  'init',
+  'create-skill',
+  'preview-file-undo',
+  'restore-turn-files',
+]);
+/**
+ * What a command needs of the conversation's folder before it runs: nothing, that its path
+ * does not lead to another folder, or the folder itself. The commands between check for the
+ * folder where they use it, and a message goes out without one.
+ */
+function folderNeed(
+  name: string,
+  payload: Record<string, unknown>,
+): 'none' | 'path' | 'needed' {
+  if (WITHOUT_FOLDER.has(name)) return 'none';
+  if (name === 'save-command')
+    return payload.scope === 'project' ? 'needed' : 'none';
+  // A goal or a loop is looked at and stopped anywhere, and started only where a message may go
+  if (
+    name === 'session-automation' &&
+    /^(?:stop|pause|clear)?(?:\s|$)/.test(String(payload.args ?? '').trim())
+  )
+    return 'none';
+  return IN_FOLDER.has(name) ? 'needed' : 'path';
+}
 const identity = (path: string) =>
   createHash('sha256').update(path).digest('hex').slice(0, 24);
 const text = (value: unknown, label: string, max = 1_000_000) => {
@@ -687,10 +781,7 @@ export class RuntimeController {
     ReturnType<typeof createTaskVerifier>
   >();
   private taskWorkspaces = new Map<string, string>();
-  private workspaceRoots = new Map<
-    string,
-    { canonical: string; dev: number; ino: number }
-  >();
+  private workspaceRoots = new Map<string, WorkspaceBinding>();
   private taskRuntimes = new Map<string, AgentRuntime>();
   private jobWakes = new WeakMap<AgentRuntime, JobWake>();
   private jobOutputs = new Map<string, JobOutput>();
@@ -783,27 +874,21 @@ export class RuntimeController {
     this.metadata = new SessionMetadata(this.home);
     this.store = new CheckpointStore(this.home);
     this.store.repairStaleTitles();
-    for (const session of this.store.list(undefined, true)) {
+    for (const folder of this.storedFolders())
       try {
-        this.bindWorkspace(session.workspace);
+        // A stored folder is named by its real path: one that leads elsewhere now is another
+        if (!this.workspaceNow(folder).elsewhere) this.bindWorkspace(folder);
       } catch {
-        /* Deleted histories require explicitly reopening an existing folder. */
+        /* Gone: bound when it is back. */
       }
-    }
     this.whatsNew = pendingWhatsNew(this.home);
     const saved = this.savedLocation();
     const settings = loadSettings(this.home);
+    // The last conversation's folder may be gone, a file or closed by now: the window still
+    // opens, on the next folder there is, and that conversation is in the list
     const workspace =
-      options.workspace ??
-      saved?.workspace ??
-      this.configuredWorkspace(settings) ??
-      join(this.home, 'workspace');
+      options.workspace ?? saved?.workspace ?? this.startFolder(settings);
     mkdirSync(workspace, { recursive: true });
-    // The empty, app-owned scratch workspace is safe to initialize without user files.
-    if (workspace === join(this.home, 'workspace'))
-      saveSettingsChange(this.home, (saved) => {
-        Object.assign(saved, trustFolder(saved, workspace));
-      });
     // The Hub extension's entry names the placeholders a Hub's skills use; one connected before it did gets them
     if (keepHubPlaceholders(settings))
       saveSettingsChange(this.home, keepHubPlaceholders);
@@ -882,8 +967,7 @@ export class RuntimeController {
     if (!settings.workspace_folder) return undefined;
     try {
       const target = realpathSync.native(settings.workspace_folder);
-      if (!statSync(target).isDirectory() || this.isScratch(target))
-        return undefined;
+      if (folderProblem(target) || this.isScratch(target)) return undefined;
       return this.acceptableDefaultFolder(target) ? target : undefined;
     } catch {
       return undefined;
@@ -990,6 +1074,18 @@ export class RuntimeController {
     };
     return this.defaultFolder;
   }
+  /** Where the window works when no conversation says: the default workspace, made if it is the built-in one. */
+  private startFolder(settings = loadSettings(this.home)): string {
+    const configured = this.configuredWorkspace(settings);
+    if (configured) return configured;
+    const scratch = this.scratchPath();
+    mkdirSync(scratch, { recursive: true });
+    // The empty, app-owned scratch workspace is safe to initialize without user files.
+    saveSettingsChange(this.home, (saved) => {
+      Object.assign(saved, trustFolder(saved, scratch));
+    });
+    return scratch;
+  }
   private savedLocation():
     { workspace: string; sessionId: string } | undefined {
     try {
@@ -997,10 +1093,14 @@ export class RuntimeController {
         readFileSync(join(this.home, 'desktop-session.json'), 'utf8'),
       );
       if (
-        typeof data.workspace === 'string' &&
-        existsSync(data.workspace) &&
-        typeof data.sessionId === 'string'
+        typeof data.workspace !== 'string' ||
+        typeof data.sessionId !== 'string' ||
+        folderProblem(data.workspace)
       )
+        return undefined;
+      // The path may lead to another folder by now, where this conversation does not belong
+      const row = this.store.get(data.sessionId);
+      if (!row || row.workspace === realpathSync.native(data.workspace))
         return data;
     } catch {
       /* First launch has no active session. */
@@ -1284,42 +1384,101 @@ export class RuntimeController {
         void runtime.cancel({ keepQueue: false }).catch(() => {});
     if (!this.closing) this.publish();
   }
-  private bindWorkspace(workspace: string): void {
-    const canonical = realpathSync.native(workspace);
-    const directory = statSync(canonical);
-    if (!directory.isDirectory()) throw Error('workspace must be a directory');
-    const previous = this.workspaceRoots.get(workspace);
-    if (
-      previous &&
-      (previous.canonical !== canonical ||
-        previous.dev !== directory.dev ||
-        previous.ino !== directory.ino)
-    )
-      throw Error('workspace root changed; reopen and authorize the folder');
-    const canonicalBinding = this.workspaceRoots.get(canonical);
-    if (
-      canonicalBinding &&
-      (canonicalBinding.dev !== directory.dev ||
-        canonicalBinding.ino !== directory.ino)
-    )
-      throw Error('workspace root changed; reopen and authorize the folder');
-    const binding = { canonical, dev: directory.dev, ino: directory.ino };
-    if (!previous) this.workspaceRoots.set(workspace, binding);
-    if (!canonicalBinding) this.workspaceRoots.set(canonical, binding);
-  }
-  private workspaceRoot(workspace: string): string {
+  /**
+   * What stands at a workspace's path now. A conversation outlives its folder: it can be gone,
+   * come back as another folder of the same name, or its path can lead somewhere else.
+   */
+  private workspaceNow(workspace: string): {
+    bound?: WorkspaceBinding;
+    now?: WorkspaceBinding;
+    problem?: FolderProblem;
+    /** The path leads to another folder than the one opened there: never followed. */
+    elsewhere: boolean;
+  } {
     const bound = this.workspaceRoots.get(workspace);
-    if (!bound)
-      throw Error('workspace authorization is missing; reopen the folder');
+    const problem = folderProblem(workspace);
+    let now: WorkspaceBinding | undefined;
+    try {
+      const canonical = realpathSync.native(workspace);
+      const { dev, ino } = statSync(canonical);
+      now = { canonical, dev, ino };
+    } catch {
+      /* Nothing there, or nothing this user may look at. */
+    }
+    return {
+      bound,
+      now,
+      problem,
+      elsewhere: !!now && now.canonical !== (bound?.canonical ?? workspace),
+    };
+  }
+  private bindWorkspace(workspace: string): void {
+    requireFolder(workspace);
     const canonical = realpathSync.native(workspace);
-    const directory = statSync(canonical);
-    if (
-      canonical !== bound.canonical ||
-      directory.dev !== bound.dev ||
-      directory.ino !== bound.ino
-    )
-      throw Error('workspace root changed; reopen and authorize the folder');
-    return bound.canonical;
+    const { dev, ino } = statSync(canonical);
+    const now = { canonical, dev, ino };
+    for (const name of [workspace, canonical]) {
+      const bound = this.workspaceRoots.get(name);
+      if (bound && bound.canonical !== canonical)
+        throw Error(WORKSPACE_ELSEWHERE);
+    }
+    const bound = this.workspaceRoots.get(canonical);
+    if (bound && (bound.dev !== dev || bound.ino !== ino))
+      this.adoptWorkspace(now);
+    for (const name of [workspace, canonical])
+      if (!this.workspaceRoots.has(name)) this.workspaceRoots.set(name, now);
+  }
+  /**
+   * The folder at a workspace's path was deleted and another made in its place. The person
+   * trusts the path, as a restart has always taken it, so work goes on in the new folder. A
+   * task's own worktree is Circle's, never made again by anyone else, and stays refused.
+   */
+  private adoptWorkspace(now: WorkspaceBinding): void {
+    if (this.managedTaskCheckout(now.canonical))
+      throw Error(WORKSPACE_ELSEWHERE);
+    for (const [name, bound] of this.workspaceRoots)
+      if (bound.canonical === now.canonical) this.workspaceRoots.set(name, now);
+    this.workspaceServices.get(now.canonical)?.adoptRoot();
+    // A task queue that waits for an explicit start was started for the folder before this one
+    const tasks = this.taskServices.get(now.canonical);
+    if (tasks && this.taskStartRequired(now.canonical)) {
+      this.taskServices.delete(now.canonical);
+      void tasks.close().catch(() => {});
+    }
+  }
+  /** Every folder a stored conversation works in, and the project a worktree's came from. */
+  private storedFolders(): Set<string> {
+    return new Set(
+      this.store
+        .list(undefined, true, true)
+        .flatMap((row) =>
+          row.origin_workspace
+            ? [row.workspace, row.origin_workspace]
+            : [row.workspace],
+        ),
+    );
+  }
+  /** The folder itself, for work that needs it. One that is gone is named in the error. */
+  private workspaceRoot(workspace: string): string {
+    const { bound, now, problem, elsewhere } = this.workspaceNow(workspace);
+    if (!bound && !this.storedFolders().has(workspace))
+      throw Error('workspace authorization is missing; reopen the folder');
+    if (elsewhere) throw Error(WORKSPACE_ELSEWHERE);
+    if (problem || !now)
+      throw new WorkspaceFolderError(workspace, problem ?? 'missing');
+    // Gone when Circle started, and back since
+    if (!bound) this.bindWorkspace(workspace);
+    else if (bound.dev !== now.dev || bound.ino !== now.ino)
+      this.adoptWorkspace(now);
+    return now.canonical;
+  }
+  /**
+   * For what a conversation can do without its folder: that may be gone, but its path may not
+   * lead to another one, whose files and settings would come into the conversation.
+   */
+  private workspacePath(workspace: string): void {
+    if (this.workspaceNow(workspace).elsewhere)
+      throw Error(WORKSPACE_ELSEWHERE);
   }
   private trustedWorkspace(workspace: string): string {
     const canonical = this.workspaceRoot(workspace);
@@ -1329,13 +1488,33 @@ export class RuntimeController {
       throw Error('trust this workspace first');
     return canonical;
   }
-  private validWorkspaceRoot(workspace: string): boolean {
-    try {
-      this.workspaceRoot(workspace);
-      return true;
-    } catch {
-      return false;
-    }
+  /** Trust alone, for what is not in the folder: that may be gone, but its path may not lead elsewhere. */
+  private trustedPath(workspace: string): void {
+    this.workspacePath(workspace);
+    const origin = this.taskWorkspaces.get(workspace) ?? workspace;
+    if (!isFolderTrusted(loadSettings(this.home), origin))
+      throw Error('trust this workspace first');
+  }
+  /** Whether a write may make a deleted folder again: one the person trusts, never a task's worktree. */
+  private canMakeFolder(workspace: string): boolean {
+    return (
+      folderProblem(workspace) === 'missing' &&
+      !this.managedTaskCheckout(workspace) &&
+      isFolderTrusted(loadSettings(this.home), workspace)
+    );
+  }
+  /** Why a conversation's folder cannot be worked in, for the window; looks only. */
+  private workspaceProblem(
+    workspace: string,
+  ): FolderProblem | 'elsewhere' | undefined {
+    const { bound, now, problem, elsewhere } = this.workspaceNow(workspace);
+    if (elsewhere) return 'elsewhere';
+    if (problem || !now) return problem ?? 'missing';
+    return bound &&
+      (bound.dev !== now.dev || bound.ino !== now.ino) &&
+      this.managedTaskCheckout(now.canonical)
+      ? 'elsewhere'
+      : undefined;
   }
   private githubProfile?: NativeGitHubConnection;
   private githubLeases = new Map<string, number>();
@@ -1841,6 +2020,9 @@ export class RuntimeController {
           this.authorizeExternal(owner, path, 'read');
           return this.externalRegistry().read(owner.session.id, path, signal);
         }
+        // Nothing is in a deleted folder: a write there finds no file and makes the folder
+        if (where === 'workspace' && this.canMakeFolder(workspace))
+          return { path, content: null, revision: null };
         const documents = documentsAt(where);
         const document = await documents.snapshot(
           inDocuments(documents, path),
@@ -1865,6 +2047,15 @@ export class RuntimeController {
             signal,
           );
         }
+        if (
+          where === 'workspace' &&
+          this.canMakeFolder(workspace) &&
+          changes.every(
+            (change) =>
+              change.content !== null && change.expectedRevision === null,
+          )
+        )
+          mkdirSync(workspace, { recursive: true });
         const documents = documentsAt(where);
         const result = await documents.applyChanges(
           changes.map((change) => ({
@@ -2476,8 +2667,10 @@ export class RuntimeController {
         this.home,
         text(request.params?.path, 'path', 4096),
       );
-    const workspace = this.trustedWorkspace(row.workspace);
     if (request.service === 'operations') {
+      // The record of what was done is Circle's own: it is read and acknowledged also when the
+      // folder is gone
+      this.trustedPath(row.workspace);
       const ledger = await this.ledger();
       if (request.method === 'list')
         return ledger.list({ ...request.params, sessionId: id });
@@ -2495,6 +2688,7 @@ export class RuntimeController {
         note: text(request.params?.note, 'review note', 4096),
       });
     }
+    const workspace = this.trustedWorkspace(row.workspace);
     if (request.service === 'events')
       return this.services(workspace).replay(
         request.params?.after as { offset: number; seq: number } | undefined,
@@ -2582,7 +2776,8 @@ export class RuntimeController {
     task?: TaskRecord,
     role: 'worker' | 'reviewer' = 'worker',
   ): AgentRuntime {
-    this.bindWorkspace(workspace);
+    // A saved conversation opens without its folder: its history is read, deleted or moved
+    if (!sessionId || !folderProblem(workspace)) this.bindWorkspace(workspace);
     const settings = settingsForRun(this.home, workspace).settings;
     const taskPrefix = role === 'reviewer' ? 'review: ' : '';
     const taskSuffix = task && task.attempt > 1 ? ` · #${task.attempt}` : '';
@@ -3651,7 +3846,8 @@ export class RuntimeController {
           )
         : [];
       const history = this.sessionHistory(row.id, row.head, historyInputs, row);
-      const executionRootValid = this.validWorkspaceRoot(row.workspace);
+      const unusable = this.workspaceProblem(row.workspace);
+      const executionRootValid = !unusable;
       return {
         id: row.id,
         archivedAt: this.metadata.archivedAt(row.id),
@@ -3668,6 +3864,7 @@ export class RuntimeController {
         title: row.title || 'new session',
         workspaceId: identity(row.origin_workspace ?? row.workspace),
         executionPath: row.workspace,
+        ...(unusable ? { folderProblem: unusable } : {}),
         executionWorkspaceId: identity(row.workspace),
         executionWorkspaceTrusted:
           executionRootValid && isFolderTrusted(savedSettings, row.workspace),
@@ -3747,38 +3944,48 @@ export class RuntimeController {
           this.workspaceStreamFailures.values().next().value ??
           this.taskProjectionErrors.values().next().value?.message,
       },
-      workspaces: paths.map((path) => ({
-        id: identity(path),
-        name: this.isScratch(path) ? 'circle' : basename(path),
-        path,
-        branch: this.validWorkspaceRoot(path) ? this.branch(path) : '',
-        trusted:
-          this.validWorkspaceRoot(path) &&
-          isFolderTrusted(savedSettings, this.taskWorkspaces.get(path) ?? path),
-        origin: 'native' as const,
-        // The default circle folder is a project the person can pick. Scratch is
-        // work without one: a task's own folder, or the shared unscoped folder.
-        kind:
-          this.isUnscoped(path) || isTaskWorkspace(path, taskRoot)
-            ? ('scratch' as const)
-            : ('project' as const),
-        ...(isTaskWorkspace(path, taskRoot) ? { task: true } : {}),
-        instructions:
-          !inspecting &&
-          this.validWorkspaceRoot(path) &&
-          isFolderTrusted(savedSettings, this.taskWorkspaces.get(path) ?? path)
-            ? ((runtime.options.workspace === path
-                ? runtime
-                : [...this.runtimes.values()].find(
-                    (owner) => owner.options.workspace === path,
-                  )
-              )?.loadedInstructions.map((file) => ({
-                name: file.path,
-                path: file.path,
-                content: file.content,
-              })) ?? [])
-            : [],
-      })),
+      workspaces: paths.map((path) => {
+        const unusable = this.workspaceProblem(path);
+        return {
+          id: identity(path),
+          name: this.isScratch(path) ? 'circle' : basename(path),
+          path,
+          ...(unusable ? { folderProblem: unusable } : {}),
+          branch: !unusable ? this.branch(path) : '',
+          trusted:
+            !unusable &&
+            isFolderTrusted(
+              savedSettings,
+              this.taskWorkspaces.get(path) ?? path,
+            ),
+          origin: 'native' as const,
+          // The default circle folder is a project the person can pick. Scratch is
+          // work without one: a task's own folder, or the shared unscoped folder.
+          kind:
+            this.isUnscoped(path) || isTaskWorkspace(path, taskRoot)
+              ? ('scratch' as const)
+              : ('project' as const),
+          ...(isTaskWorkspace(path, taskRoot) ? { task: true } : {}),
+          instructions:
+            !inspecting &&
+            !unusable &&
+            isFolderTrusted(
+              savedSettings,
+              this.taskWorkspaces.get(path) ?? path,
+            )
+              ? ((runtime.options.workspace === path
+                  ? runtime
+                  : [...this.runtimes.values()].find(
+                      (owner) => owner.options.workspace === path,
+                    )
+                )?.loadedInstructions.map((file) => ({
+                  name: file.path,
+                  path: file.path,
+                  content: file.content,
+                })) ?? [])
+              : [],
+        };
+      }),
       sessions,
       files: [],
       agents: [
@@ -4403,6 +4610,21 @@ export class RuntimeController {
         id: `instructions-${randomUUID()}`,
         after: runtime.store.get(id)?.head ?? null,
         text: event.payload.instructions_notice,
+        at: event.ts,
+      });
+      this.notices.set(id, rows);
+    }
+    if (
+      event.kind === 'info' &&
+      !event.tags?.subagent &&
+      typeof event.payload.folder_notice === 'string'
+    ) {
+      // The folder went away under the conversation, or is back: said once each time, in the window's language
+      const rows = this.notices.get(id) ?? [];
+      rows.push({
+        id: `folder-${randomUUID()}`,
+        after: runtime.store.get(id)?.head ?? null,
+        text: event.payload.folder_notice,
         at: event.ts,
       });
       this.notices.set(id, rows);
@@ -5260,7 +5482,12 @@ export class RuntimeController {
         'wait for workspace actions to finish before moving this session',
       );
     await this.assertArchivable(id, row.workspace, 'moving');
-    const runtime = this.runtimes.get(id);
+    this.assertNothingQueued(this.runtimes.get(id));
+    return { row, origin };
+  }
+  private assertNothingQueued(
+    runtime: AgentRuntime | undefined,
+  ): asserts runtime is AgentRuntime {
     if (!runtime || runtime.isClosing || runtime.viewOnly)
       throw Error('stop this session before moving it');
     if (
@@ -5271,7 +5498,121 @@ export class RuntimeController {
       throw Error(
         'finish or remove queued messages before switching checkouts',
       );
-    return { row, origin };
+  }
+  /**
+   * Opens an idle conversation again in another folder, with its mode, model, thinking level
+   * and plan. `origin` is the project it is listed under. When the move fails the conversation
+   * is opened where it was.
+   */
+  private async relocate(
+    runtime: AgentRuntime,
+    target: string,
+    origin: string,
+    check: () => void = () => {},
+  ): Promise<AgentRuntime> {
+    const id = runtime.session.id;
+    const row = this.store.get(id)!;
+    this.services(target);
+    const mode = runtime.mode;
+    const model = runtime.harness.model.model;
+    const effort = runtime.options.settings.default_thinking;
+    const plan = runtime.plan();
+    this.jobWakes.get(runtime)?.snooze();
+    this.externalBlocked.add(id);
+    try {
+      await this.externalFiles?.revokeSession(id);
+      this.externalGrantOwners.delete(id);
+      const owner = await this.runtimes.replace(
+        id,
+        target,
+        () => {
+          check();
+          this.store.bindExecution(id, row.workspace, target, origin);
+        },
+        () => {
+          const current = this.store.get(id)!;
+          if (current.workspace !== row.workspace)
+            this.store.bindExecution(
+              id,
+              current.workspace,
+              row.workspace,
+              row.origin_workspace,
+            );
+        },
+      );
+      this.workspaceSessions.delete(row.workspace);
+      this.workspaceSessions.set(target, id);
+      if (this.selectedSessionId === id) this.selectRuntime(owner);
+      if (owner.harness.model.model !== model) owner.setModel(model);
+      if (effort) owner.setThinkingLevel(effort);
+      owner.setMode(mode);
+      if (plan?.text) writeFileSync(owner.planFile.path, plan.text);
+      if (this.selectedSessionId !== id) owner.yieldLease();
+      this.persistLocation();
+      return owner;
+    } catch (error) {
+      const restored = this.runtimes.get(id);
+      if (restored && !restored.isClosing) {
+        if (this.selectedSessionId === id) this.selectRuntime(restored);
+        else restored.yieldLease();
+      }
+      throw error;
+    } finally {
+      this.externalBlocked.delete(id);
+    }
+  }
+  /**
+   * A conversation whose worktree was deleted goes on in its project, where it came from, and
+   * both the person and the model are told that it is not apart from the project any more.
+   */
+  private async leaveLostWorktree(id: string): Promise<void> {
+    const row = this.store.get(id);
+    const origin = row?.origin_workspace;
+    if (
+      !row ||
+      row.parent_id ||
+      !origin ||
+      origin === row.workspace ||
+      this.workspaceProblem(row.workspace) !== 'missing' ||
+      this.workspaceProblem(origin) ||
+      this.movingCheckouts.has(id) ||
+      this.metadata.archivedAt(id) ||
+      this.managedTaskCheckout(row.workspace) ||
+      this.sourceTask(id) ||
+      !isFolderTrusted(loadSettings(this.home), origin)
+    )
+      return;
+    const runtime = this.runtimes.get(id);
+    this.movingCheckouts.add(id);
+    try {
+      if (runtime) {
+        // Work under way ends where it is; the next message asks again
+        try {
+          await this.assertArchivable(id, row.workspace, 'moving');
+          this.assertNothingQueued(runtime);
+        } catch {
+          return;
+        }
+        await this.relocate(runtime, origin, origin);
+      } else {
+        if (sessionOccupied(this.home, id)) return;
+        this.store.bindExecution(id, row.workspace, origin, origin);
+      }
+      // Its own store holds the lease when the conversation is open
+      (this.runtimes.get(id)?.store ?? this.store).append(id, [
+        lostWorktreeForModel(row.workspace, origin),
+      ]);
+      const rows = this.notices.get(id) ?? [];
+      rows.push({
+        id: `folder-${randomUUID()}`,
+        after: this.store.get(id)?.head ?? null,
+        text: lostWorktreeForPerson(row.workspace, origin, desktopChinese()),
+        at: new Date().toISOString(),
+      });
+      this.notices.set(id, rows);
+    } finally {
+      this.movingCheckouts.delete(id);
+    }
   }
   private async discardCheckout(
     origin: string,
@@ -5735,34 +6076,23 @@ export class RuntimeController {
       return this.externalFiles?.list(ownerId) ?? [];
     }
     let runtime = this.active;
-    const navigation = [
-      'state',
-      'close',
-      'abort',
-      'answer',
-      'select-session',
-      'new-session',
-      // Starts in the workspace it names and checks that root itself.
-      'begin-session',
-      'open-workspace',
-      'set-default-workspace',
-      'delete-session',
-      'archive-session',
-      'archive-workspace',
-      'remove-workspace',
-      'rename-session',
-      'stop-job',
-      'save-settings',
-      'trust',
-      'export',
-    ];
-    if (!navigation.includes(command.name)) {
-      this.workspaceRoot(runtime.options.workspace);
-      const viewed = this.viewedSessionId
-        ? this.store.get(this.viewedSessionId)
-        : undefined;
-      if (viewed) this.workspaceRoot(viewed.workspace);
+    const folder = folderNeed(command.name, p);
+    if (command.name === 'select-session')
+      await this.leaveLostWorktree(text(p.id, 'session', 200));
+    else if (folder !== 'none') {
+      await this.leaveLostWorktree(this.selectedSessionId);
+      runtime = this.active;
     }
+    const viewed = this.viewedSessionId
+      ? this.store.get(this.viewedSessionId)
+      : undefined;
+    if (folder !== 'none')
+      for (const workspace of [
+        runtime.options.workspace,
+        ...(viewed ? [viewed.workspace] : []),
+      ])
+        if (folder === 'needed') this.workspaceRoot(workspace);
+        else this.workspacePath(workspace);
     if (
       this.viewedSessionId &&
       ![
@@ -5794,7 +6124,7 @@ export class RuntimeController {
         throw Error('task conversations use their own worktree');
       // This acquires a lease only after the previous writer released it. A live
       // foreign writer rejects the action without touching the selected history.
-      this.workspaceRoot(row.workspace);
+      this.workspacePath(row.workspace);
       runtime = this.runtimes.open(row.workspace, row.id);
       this.active = runtime;
       this.viewedSessionId = undefined;
@@ -5863,7 +6193,6 @@ export class RuntimeController {
         this.movingCheckouts.add(id);
         let generated: GeneratedCheckout | undefined;
         let origin: string | undefined;
-        let blockedExternal = false;
         try {
           const eligibility = await this.assertCheckoutMove(id);
           const { row } = eligibility;
@@ -5901,60 +6230,16 @@ export class RuntimeController {
           saveSettingsChange(this.home, (settings) =>
             Object.assign(settings, trustFolder(settings, target.path)),
           );
-          this.services(target.path);
-          const mode = runtime.mode;
-          const model = runtime.harness.model.model;
-          const effort = runtime.options.settings.default_thinking;
-          const plan = runtime.plan();
-          this.jobWakes.get(runtime)?.snooze();
-          this.externalBlocked.add(id);
-          blockedExternal = true;
-          await this.externalFiles?.revokeSession(id);
-          this.externalGrantOwners.delete(id);
-          const owner = await this.runtimes.replace(
-            id,
-            target.path,
-            () => {
-              if (expectedTargetBranch !== undefined)
-                this.conversationCheckoutTarget(
-                  eligibility.origin,
-                  target.id,
-                  expectedTargetBranch,
-                );
-              this.store.bindExecution(
-                id,
-                row.workspace,
-                target.path,
+          await this.relocate(runtime, target.path, eligibility.origin, () => {
+            if (expectedTargetBranch !== undefined)
+              this.conversationCheckoutTarget(
                 eligibility.origin,
+                target.id,
+                expectedTargetBranch,
               );
-            },
-            () => {
-              const current = this.store.get(id)!;
-              if (current.workspace !== row.workspace)
-                this.store.bindExecution(
-                  id,
-                  current.workspace,
-                  row.workspace,
-                  row.origin_workspace,
-                );
-            },
-          );
-          this.workspaceSessions.delete(row.workspace);
-          this.workspaceSessions.set(target.path, id);
-          if (this.selectedSessionId === id) this.selectRuntime(owner);
-          if (owner.harness.model.model !== model) owner.setModel(model);
-          if (effort) owner.setThinkingLevel(effort);
-          owner.setMode(mode);
-          if (plan?.text) writeFileSync(owner.planFile.path, plan.text);
-          if (this.selectedSessionId !== id) owner.yieldLease();
-          this.persistLocation();
+          });
           return { ...target, switched: true, changesMoved: false };
         } catch (error) {
-          const restored = this.runtimes.get(id);
-          if (restored && !restored.isClosing) {
-            if (this.selectedSessionId === id) this.selectRuntime(restored);
-            else restored.yieldLease();
-          }
           if (
             generated &&
             origin &&
@@ -5963,7 +6248,6 @@ export class RuntimeController {
             return await this.discardCheckout(origin, generated, error);
           throw error;
         } finally {
-          if (blockedExternal) this.externalBlocked.delete(id);
           this.movingCheckouts.delete(id);
         }
       }
@@ -6135,13 +6419,13 @@ export class RuntimeController {
       case 'background':
         return runtime.jobs.backgroundForeground();
       case 'new-session': {
-        this.workspaceRoot(this.selectedWorkspace);
         const previous = this.selectedSessionId;
         // Work with no project of its own gets a task folder; a project keeps its
         // own sessions together. The draft conversation the app fell back to is not
         // this task's, so it stays where it was, ready for the next loose question.
         const task = await this.projectlessTask(runtime, previous);
         if (task) return { sessionId: task.session.id };
+        this.workspaceRoot(this.selectedWorkspace);
         if ((await this.unusedSession(previous)) && !this.viewedSessionId)
           return { sessionId: previous };
         const owner = this.runtimes.create(this.selectedWorkspace);
@@ -6164,6 +6448,7 @@ export class RuntimeController {
         if (id === this.selectedSessionId && !this.viewedSessionId)
           return { sessionId: id };
         const previous = this.selectedSessionId;
+        if (!this.runtimes.get(id)) this.workspacePath(row.workspace);
         try {
           const owner = this.runtimes.open(row.workspace, id);
           await this.reloadTrustedRuntime(owner);
@@ -6198,7 +6483,7 @@ export class RuntimeController {
             throw Error('confirm stopping this task before deleting it');
           await this.releaseSessionResources(id, row.workspace);
         }
-        if (!this.runtimes.get(id)) this.workspaceRoot(row.workspace);
+        if (!this.runtimes.get(id)) this.workspacePath(row.workspace);
         const owner =
           this.runtimes.get(id) ?? this.runtimes.open(row.workspace, id);
         const owned = new Set([id]);
@@ -6281,18 +6566,28 @@ export class RuntimeController {
           this.workspaceSessions.delete(row.workspace);
         this.pendingTrustReloads.delete(owner);
         if (!this.closing && this.active === owner) {
-          const fallback = this.store
-            .list(row.workspace, false, true)
-            .find(
-              (item) =>
-                !this.metadata.archivedAt(item.id) &&
-                (this.runtimes.get(item.id) ||
-                  !sessionOccupied(this.home, item.id)),
-            );
+          const unusable = this.workspaceProblem(row.workspace);
+          const fallback =
+            unusable === 'elsewhere'
+              ? undefined
+              : this.store
+                  .list(row.workspace, false, true)
+                  .find(
+                    (item) =>
+                      !this.metadata.archivedAt(item.id) &&
+                      (this.runtimes.get(item.id) ||
+                        !sessionOccupied(this.home, item.id)),
+                  );
+          // No conversation starts in a folder that is gone
           this.active = fallback
             ? this.runtimes.open(row.workspace, fallback.id)
-            : this.runtimes.create(row.workspace);
-          this.workspaceSessions.set(row.workspace, this.active.session.id);
+            : unusable
+              ? this.runtime(this.startFolder())
+              : this.runtimes.create(row.workspace);
+          this.workspaceSessions.set(
+            this.active.options.workspace,
+            this.active.session.id,
+          );
         }
         return { sessionId: this.selectedSessionId };
       }

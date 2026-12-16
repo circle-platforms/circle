@@ -1196,6 +1196,10 @@ button.sidebar-brand {
   padding: 0 28px 14px;
   flex: 0 0 auto;
 }
+/* The other banners stand in the message box's place; this one is over it. */
+.folder-banner {
+  margin-bottom: 10px;
+}
 .composer-area > * {
   width: 100%;
   max-width: 1280px;

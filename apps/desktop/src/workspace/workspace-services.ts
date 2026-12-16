@@ -135,26 +135,53 @@ export class WorkspaceServices {
         });
       },
     );
-    this.git = exec(
+    this.git = this.openGit();
+    this.delivery = this.openDelivery();
+  }
+  private openGit(): Promise<GitWorkspaceService> {
+    const { workspaceRoot } = this.options;
+    const git = exec(
       'git',
-      ['-C', options.workspaceRoot, 'rev-parse', '--show-toplevel'],
+      ['-C', workspaceRoot, 'rev-parse', '--show-toplevel'],
       { encoding: 'utf8' },
     ).then(async ({ stdout }) => {
-      const root = await realpath(options.workspaceRoot);
+      const root = await realpath(workspaceRoot);
       if ((await realpath(stdout.trim())) !== root)
         throw Error('open the repository root to grant Git workspace access');
       return new GitWorkspaceService(root);
     });
-    this.git.catch(() => {});
-    this.delivery = this.git.then(
+    git.catch(() => {});
+    return git;
+  }
+  private openDelivery(): Promise<DeliveryService> {
+    const { ghPath, credentialStore, githubConnection } = this.options;
+    const delivery = this.git.then(
       (g) =>
-        (this.activeDelivery = new DeliveryService(g.root, options.ghPath, {
+        (this.activeDelivery = new DeliveryService(g.root, ghPath, {
           spawn: (file, args, opts) => spawnPty(file, args, opts),
-          credentialStore: options.credentialStore,
-          connection: options.githubConnection,
+          credentialStore,
+          connection: githubConnection,
         })),
     );
-    this.delivery.catch(() => {});
+    delivery.catch(() => {});
+    return delivery;
+  }
+  /**
+   * Go on with the folder that is at the workspace's path now, made in place of the one that
+   * was deleted: its files and its repository are looked at again. Terminals are left alone,
+   * since the command that made the folder again may be one of them.
+   */
+  adoptRoot(): void {
+    if (this.closed) return;
+    this.documents.adoptRoot();
+    const previous = this.delivery;
+    this.git = this.openGit();
+    this.delivery = this.openDelivery();
+    this.pullRequests = undefined;
+    void previous.then(
+      (service) => service.dispose(),
+      () => {},
+    );
   }
   /** Trusted extension adapter only; not exposed by the renderer method router. */
   deliveryAdapter() {

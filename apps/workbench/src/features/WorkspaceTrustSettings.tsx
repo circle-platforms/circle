@@ -20,6 +20,7 @@ import {
 } from '../model/session-management';
 import { currentSession } from '../model/state';
 import { workspaceLabel } from '../model/workspace-label';
+import { folderProblemText } from '../model/folder-problem';
 import type { Workspace } from '../model/types';
 import { t, tn } from '../i18n';
 
@@ -71,10 +72,19 @@ export function WorkspaceTrustSettings({
           <div className={SETTING} key={workspace.id}>
             <span className={SETTING_PARTS.text}>
               {workspaceLabel(workspace)}
-              <small className={SETTING_PARTS.hint}>{workspace.path}</small>
+              <small className={SETTING_PARTS.hint}>
+                {workspace.folderProblem
+                  ? folderProblemText(workspace.folderProblem, workspace.path)
+                  : workspace.path}
+              </small>
             </span>
-            <Status value={workspace.trusted ? 'trusted' : 'not trusted'} />
-            <Button onClick={() => onReview(workspace.id)}>
+            {!workspace.folderProblem && (
+              <Status value={workspace.trusted ? 'trusted' : 'not trusted'} />
+            )}
+            <Button
+              disabled={!!workspace.folderProblem}
+              onClick={() => onReview(workspace.id)}
+            >
               {t('review')}
             </Button>
             <Button

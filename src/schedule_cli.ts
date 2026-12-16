@@ -3,6 +3,7 @@
 import { existsSync, statSync } from 'node:fs';
 import { circleHome, expandUser, normalizeWorkspace } from './paths.js';
 import { UsageError } from './usage_error.js';
+import { startedIn } from './workspace_folder.js';
 import {
   addSchedule,
   advanceRun,
@@ -147,7 +148,7 @@ export async function runSchedule(
           'circle schedule add NAME PROMPT --every 15m | --daily 09:30 | --cron "30 9 * * *" | --at "2026-10-29 09:00"',
         );
       const [name, ...promptWords] = parsed.words;
-      const workspaceRaw = parsed.flags.workspace ?? io.cwd ?? process.cwd();
+      const workspaceRaw = parsed.flags.workspace ?? io.cwd ?? startedIn();
       const workspace = normalizeWorkspace(expandUser(workspaceRaw));
       if (!existsSync(workspace) || !statSync(workspace).isDirectory())
         throw new UsageError(`no such folder: ${workspaceRaw}`);

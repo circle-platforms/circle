@@ -36,6 +36,7 @@ import {
   shellEnvironment,
 } from './sandbox.js';
 import { isRecord } from './settings.js';
+import { startableFolder } from './workspace_folder.js';
 import {
   NO_MATCHER,
   TOOL_EVENTS,
@@ -1374,6 +1375,8 @@ export interface HookRunnerOptions {
   closeGraceMs?: number;
   /** Where the bot of a member runs: a hook is started through it, or not at all. */
   confinement?: ProcessConfinement;
+  /** The project a worktree conversation came from: where its hooks run once the worktree is gone. */
+  origin?: () => string | undefined;
 }
 
 /** The names the format before this one gave the events. */
@@ -1733,19 +1736,29 @@ export class HookRunner {
           : defaultTimeoutMs(request.event);
       const launch = hookLaunch(hook, env, platform);
       const run = this.options.run ?? runHookCommand;
+      // A hook starts whether or not the folder of the call is still there: one that guards a call must judge the
+      // write that would create the folder again. `cwd` in its input keeps the folder's name. A confined hook's
+      // folder is chosen by its confinement.
+      const folder = this.options.confinement
+        ? request.cwd
+        : startableFolder(
+            request.cwd,
+            this.options.workspace,
+            this.options.origin?.(),
+          );
       let result: CommandResult;
       try {
         const confined = this.options.confinement?.wrap({
           file: launch.file,
           args: launch.args,
           env,
-          cwd: request.cwd,
+          cwd: folder,
         });
         result = await run(
           confined
             ? { ...launch, file: confined.file, args: confined.args }
             : launch,
-          confined?.cwd ?? request.cwd,
+          confined?.cwd ?? folder,
           stdin,
           timeoutMs,
           hook.async ? undefined : signal,
@@ -1782,7 +1795,7 @@ export class HookRunner {
           launch.fallback === true,
         ),
       };
-      this.log(request, outcome, secrets);
+      this.log(request, outcome, secrets, folder);
       // `once`: gone after a run that did not fail, block or time out
       if (hook.once && !outcome.failed && !outcome.blocking && !outcome.stopped)
         this.spent.add(hook.id);
@@ -1868,6 +1881,7 @@ export class HookRunner {
     request: HookRunRequest,
     outcome: HookOutcome,
     secrets: Record<string, string>,
+    folder: string,
   ): void {
     const answer = outcome.answer;
     const decision = outcome.blocking
@@ -1885,6 +1899,8 @@ export class HookRunner {
       name: outcome.hook.name,
       command: [outcome.hook.command, ...(outcome.hook.args ?? [])].join(' '),
       tool: request.toolName,
+      // Only when the folder of the call could not be started in
+      ...(folder === request.cwd ? {} : { ran_in: folder }),
       exit_code: outcome.exitCode,
       decision,
       timed_out: outcome.timedOut,

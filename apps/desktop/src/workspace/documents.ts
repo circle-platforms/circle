@@ -211,7 +211,7 @@ function errorMessage(error: unknown): string {
  */
 export class WorkspaceDocuments {
   readonly root: string;
-  private readonly rootIdentity: string;
+  private rootIdentity: string;
   private readonly options: Required<Omit<WorkspaceDocumentsOptions, 'access'>>;
   private readonly access?: WorkspaceDocumentAccess;
   private identities = new Map<string, string>();
@@ -229,6 +229,7 @@ export class WorkspaceDocuments {
   }>();
   private watcher?: FSWatcher;
   private poll?: NodeJS.Timeout;
+  private pollIntervalMs?: number;
   private debounce?: NodeJS.Timeout;
   private pacer?: ScanPacer;
   private closed = false;
@@ -254,6 +255,24 @@ export class WorkspaceDocuments {
       ignoredDirectories: options.ignoredDirectories ?? ignoredDirectories,
       platform: options.platform ?? process.platform,
     };
+  }
+
+  /**
+   * Go on with the folder that is at this path now: the host has seen that the one granted was
+   * deleted and another made in its place. Every file is compared by its content, so a change
+   * prepared against the old folder still conflicts here.
+   */
+  adoptRoot(): void {
+    if (this.closed) throw Error('workspace documents are closed');
+    const info = statSync(this.root, { bigint: true });
+    if (!info.isDirectory() || realpathSync.native(this.root) !== this.root)
+      throw new DocumentPathError('workspace is not a folder');
+    this.rootIdentity = `${info.dev}:${info.ino}`;
+    // The system's watcher still holds the deleted folder
+    if (!this.poll) return;
+    this.stopWatching();
+    this.startWatching();
+    this.pacer?.request();
   }
 
   /** Keep a cached workspace service aligned with saved approval settings. */
@@ -1043,43 +1062,48 @@ export class WorkspaceDocuments {
     options.signal?.addEventListener('abort', close, { once: true });
     if (options.signal?.aborted) close();
     if (this.listeners.size && !this.poll) {
-      const pacer = new ScanPacer(() =>
-        this.refresh()
-          .then(() => undefined)
-          .catch((error) => {
-            this.notifyError(
-              error instanceof Error ? error : Error(String(error)),
-            );
-          }),
-      );
-      this.pacer = pacer;
-      const refresh = () => pacer.request();
-      try {
-        this.watcher = watch(
-          this.root,
-          { recursive: true, persistent: false },
-          () => {
-            clearTimeout(this.debounce);
-            this.debounce = setTimeout(refresh, 40);
-            this.debounce.unref();
-          },
-        );
-        this.watcher.on('error', (error) => {
-          this.notifyError(error);
-          this.watcher?.close();
-          this.watcher = undefined;
-        });
-      } catch {
-        /* Polling is also needed for dropped or unsupported native events. */
-      }
-      this.poll = setInterval(
-        refresh,
-        // With native events a poll only catches the ones that were dropped.
-        Math.max(40, options.pollIntervalMs ?? (this.watcher ? 5000 : 1000)),
-      );
-      this.poll.unref();
+      this.pollIntervalMs = options.pollIntervalMs;
+      this.startWatching();
     }
     return { ready: this.refresh({ signal: options.signal }), close };
+  }
+
+  private startWatching(): void {
+    const pacer = new ScanPacer(() =>
+      this.refresh()
+        .then(() => undefined)
+        .catch((error) => {
+          this.notifyError(
+            error instanceof Error ? error : Error(String(error)),
+          );
+        }),
+    );
+    this.pacer = pacer;
+    const refresh = () => pacer.request();
+    try {
+      this.watcher = watch(
+        this.root,
+        { recursive: true, persistent: false },
+        () => {
+          clearTimeout(this.debounce);
+          this.debounce = setTimeout(refresh, 40);
+          this.debounce.unref();
+        },
+      );
+      this.watcher.on('error', (error) => {
+        this.notifyError(error);
+        this.watcher?.close();
+        this.watcher = undefined;
+      });
+    } catch {
+      /* Polling is also needed for dropped or unsupported native events. */
+    }
+    this.poll = setInterval(
+      refresh,
+      // With native events a poll only catches the ones that were dropped.
+      Math.max(40, this.pollIntervalMs ?? (this.watcher ? 5000 : 1000)),
+    );
+    this.poll.unref();
   }
 
   private stopWatching(): void {

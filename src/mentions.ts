@@ -41,12 +41,20 @@ export function mention(path: string): string {
     ? `@"${path}"`
     : '@' + path.replace(/ /g, '\\ ');
 }
+/** The folder itself, links resolved. One that is gone or closed keeps its name: the message still goes, and no name leads to a file there. */
+function realRoot(root: string): string {
+  try {
+    return realpathSync(root);
+  } catch {
+    return root;
+  }
+}
 export function attachFiles(
   text: string,
   root: string,
   allowed: (path: string) => boolean = () => true,
 ): string {
-  root = realpathSync(root);
+  root = realRoot(root);
   const seen = new Set<string>();
   const blocks: string[] = [];
   for (const raw of mentions(text)) {
@@ -101,7 +109,7 @@ export async function attachPrompt(
   saved: number;
   problems: string[];
 }> {
-  root = realpathSync(root);
+  root = realRoot(root);
   const attachments: MediaAttachment[] = [];
   const problems: string[] = [];
   const scaled: string[] = [];

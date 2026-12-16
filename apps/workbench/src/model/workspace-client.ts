@@ -1,4 +1,5 @@
 import { desktopHost } from '../host';
+import { folderErrorText } from './folder-problem';
 import { presentHostError } from './host-error';
 import type {
   WorkspaceService,
@@ -29,7 +30,10 @@ export async function workspaceCall<T>(
     payload: { service, method, params },
   });
   if (!reply.ok)
-    throw Error(presentHostError(reply.error ?? 'workspace operation failed'));
+    throw Error(
+      folderErrorText(reply.errorCode, reply.errorReason, reply.errorDetail) ??
+        presentHostError(reply.error ?? 'workspace operation failed'),
+    );
   return reply.data as T;
 }
 const listeners = new Set<(event: WorkspaceServiceEvent) => void>();

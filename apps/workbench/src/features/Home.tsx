@@ -53,6 +53,7 @@ import {
   RuntimeWaitRow,
 } from '../components/CommandFailure';
 import { commandCompletions, ownsHomeSubmission } from './composer-interaction';
+import { folderProblemText } from '../model/folder-problem';
 import {
   HomeWorktreeMenus,
   WorktreeCheckbox,
@@ -301,6 +302,8 @@ export function Home({
     setSubmitting(true);
     perform(async () => {
       try {
+        if (project?.folderProblem)
+          throw Error(folderProblemText(project.folderProblem, project.path));
         if (project && !project.trusted) {
           pendingSend.current = true;
           const anchor = snapshot.sessions.find(

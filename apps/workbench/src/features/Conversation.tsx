@@ -81,6 +81,7 @@ import {
   FIELD,
   SearchInput,
 } from '../components/common';
+import { FolderBanner } from '../components/FolderBanner';
 import { Markdown } from '../components/Markdown';
 import { ToolGroup, TurnRow } from '../components/ToolGroup';
 import { RecoveredInputs } from './RecoveredInputs';
@@ -1042,10 +1043,16 @@ export function Conversation({
               <RemoteBotLink />
               <button
                 onClick={() => onDialog('trust')}
+                disabled={!!workspace.folderProblem}
                 className={`${WB_PARTS.where} workspace-trust`}
                 title={workspace.path}
               >
-                <Status value={workspace.trusted ? 'trusted' : 'not trusted'} />
+                {/* Trusting a folder that is gone would change nothing: the banner says what is wrong */}
+                {!workspace.folderProblem && (
+                  <Status
+                    value={workspace.trusted ? 'trusted' : 'not trusted'}
+                  />
+                )}
                 <span>{workspaceLabel(workspace)}</span>
                 <span className={`${BASE.meta} workspace-trust-path`}>
                   <bdi dir="ltr">{workspace.path}</bdi>
@@ -1291,6 +1298,12 @@ export function Conversation({
             </p>
           </div>
         </div>
+      )}
+      {session.folderProblem && !session.archivedAt && (
+        <FolderBanner
+          state={session.folderProblem}
+          path={session.executionPath ?? workspace.path}
+        />
       )}
       {session.archivedAt && (
         <div
