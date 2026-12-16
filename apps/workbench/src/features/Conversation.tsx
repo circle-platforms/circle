@@ -1303,6 +1303,7 @@ export function Conversation({
         <FolderBanner
           state={session.folderProblem}
           path={session.executionPath ?? workspace.path}
+          onChoose={() => onDialog('move-session', session.id)}
         />
       )}
       {session.archivedAt && (

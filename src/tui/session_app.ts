@@ -45,6 +45,7 @@ import { agentName } from './strip_rows.js';
 import type { CircleSettings } from '../settings.js';
 import {
   applyProjectSettings,
+  loadSettings,
   saveCredentials,
   saveSettingsChange,
   trustFolder,
@@ -129,9 +130,18 @@ import { UndoHistory, type ScreenSnapshot } from './undo_history.js';
 import { editorCommand } from './external_editor.js';
 import { GatewayModel } from '../model.js';
 import { discoverCustomCommands } from '../commands.js';
-import { complete, pastedFiles } from '../mentions.js';
+import { complete, completeFolder, pastedFiles } from '../mentions.js';
 import { mediaType } from '../media.js';
-import { projectDataDir } from '../paths.js';
+import { normalizeWorkspace, projectDataDir } from '../paths.js';
+import { CheckpointStore } from '../checkpoint_store.js';
+import {
+  keepConversation,
+  movedForModel,
+  movedForPerson,
+  typedFolder,
+} from '../conversation_move.js';
+import { folderProblem } from '../workspace_folder.js';
+import { folderInventory, folderItemText } from './folder_inventory.js';
 import { VERSION } from '../version.js';
 import {
   availableUpdate,
@@ -194,6 +204,8 @@ interface DialogPending {
 }
 interface SessionView {
   runtime?: AgentRuntime;
+  /** The folder Circle works in while this conversation is on screen: /cd gives it another. */
+  folder: string;
   state: ScreenState;
   plan: PlanPanel;
   undo: UndoHistory;
@@ -526,10 +538,12 @@ export class SessionApp {
     else this.exit(0);
   };
   constructor(
-    readonly workspace: string,
+    // Where Circle was started; each conversation has its own from then on
+    private readonly startFolder: string,
     readonly home: string,
     public settings: CircleSettings,
   ) {
+    this.settingsFolder = startFolder;
     const keys = loadRemap(home);
     this.remap = keys.remap;
     this.keyProblems = keys.problems;
@@ -545,9 +559,15 @@ export class SessionApp {
     this.completion = new Promise((resolve) => {
       this.done = resolve;
     });
-    this.welcomeState = new WelcomeState(workspace);
+    this.welcomeState = new WelcomeState(startFolder);
     this.whatsNew = pendingWhatsNew(home);
   }
+  /** The folder of the conversation on screen, or of the one an action is for. */
+  get workspace(): string {
+    return this.view?.folder ?? this.startFolder;
+  }
+  /** The folder whose project settings lie over the saved ones in `settings`. */
+  private settingsFolder: string;
   /** Upgrade notes still waiting. Shown under the welcome on an empty session. */
   private whatsNew?: WhatsNewNotice;
   /** The notice was painted on the home page. Dismiss or a real prompt marks it seen. */
@@ -562,9 +582,8 @@ export class SessionApp {
     this.whatsNew = undefined;
     this.repaint();
   }
-  private makeView(): SessionView {
+  private makeView(folder = this.workspace): SessionView {
     const settings = this.settings;
-    const workspace = this.workspace;
     const state: ScreenState = {
       messages: [],
       notices: [],
@@ -573,7 +592,7 @@ export class SessionApp {
       draft: '',
       draftCursor: 0,
       model: settings.auth.model || '',
-      workspace,
+      workspace: folder,
       version: VERSION,
       busy: false,
       waiting: false,
@@ -592,6 +611,7 @@ export class SessionApp {
       hiddenTurns: 0,
     };
     const view = {
+      folder,
       state,
       plan: new PlanPanel(),
       undo: new UndoHistory(),
@@ -660,6 +680,8 @@ export class SessionApp {
       flash: (text) => this.flash(text),
       commands: () => this.completionCommands(),
       files: (partial, limit) => complete(partial, this.workspace, limit),
+      folders: (partial, limit) =>
+        completeFolder(partial, this.workspace, limit),
     });
     return view;
   }
@@ -1385,7 +1407,7 @@ export class SessionApp {
   applyRunSettings(modelOverride?: string): void {
     const { problems } = applyProjectSettings(
       this.settings,
-      this.workspace,
+      this.settingsFolder,
       this.home,
     );
     if (modelOverride) this.settings.auth.model = modelOverride;
@@ -1399,6 +1421,18 @@ export class SessionApp {
       this.theme.mode = this.settings.theme;
       this.theme.apply();
     }
+  }
+  /**
+   * The settings and the header go by the folder of the conversation on screen: the saved
+   * settings, that project's own over them, then `--model`.
+   */
+  private useFolder(folder: string): void {
+    if (folder === this.settingsFolder) return;
+    this.settingsFolder = folder;
+    this.settings = loadSettings(this.home);
+    this.welcomeState = new WelcomeState(folder);
+    if (isFolderTrusted(this.settings, folder))
+      this.applyRunSettings(this.runtimeOptions?.modelOverride);
   }
   async attach(
     options: Omit<RuntimeOptions, 'approve' | 'question'> & {
@@ -1417,7 +1451,7 @@ export class SessionApp {
           continue: false,
           fork: undefined,
         },
-        this.makeView(),
+        this.makeView(workspace),
       ),
     );
     // `circle -c` on a session another terminal holds opens it view only. The other
@@ -1989,6 +2023,7 @@ export class SessionApp {
     }
     this.view = this.views.get(runtime)!;
     this.selectedView = this.view;
+    this.useFolder(this.view.folder);
     this.noticeSignIns(this.view);
     this.maybePromptHubRelogin(this.view);
     if (old && old !== runtime.session.id) this.previousSession = old;
@@ -2011,7 +2046,7 @@ export class SessionApp {
             continue: false,
             fork: undefined,
           },
-          this.makeView(),
+          this.makeView(workspace),
         ),
       );
       this.sessions.register(runtime);
@@ -2027,9 +2062,14 @@ export class SessionApp {
     const work = this.selecting.then(async () => {
       let runtime: AgentRuntime;
       try {
-        runtime = id
-          ? this.sessions!.open(this.workspace, id)
-          : this.sessions!.create(this.workspace);
+        // One already open here is shown where it works, which /cd may have made another folder
+        const open = id ? this.sessions!.get(id) : undefined;
+        runtime =
+          open && this.sessions!.lifecycle(id!) === 'open'
+            ? open
+            : id
+              ? this.sessions!.open(this.workspace, id)
+              : this.sessions!.create(this.workspace);
       } catch (error) {
         if (!(error instanceof SessionOccupiedError) || !id) throw error;
         runtime = this.openOccupied(id);
@@ -2059,6 +2099,126 @@ export class SessionApp {
       this.makeView(),
     );
     return this.ensureSessions().register(runtime);
+  }
+  /** Lets go of what a conversation's view held, once its runtime is closed or deleted. */
+  private async dropView(runtime: AgentRuntime): Promise<void> {
+    const view = this.views.get(runtime);
+    view?.interactions.close();
+    view?.selection.close();
+    if (view?.flashTimer) clearTimeout(view.flashTimer);
+    this.subscriptions.get(runtime)?.();
+    this.subscriptions.delete(runtime);
+    await this.browsers.get(runtime)?.close();
+    this.browsers.delete(runtime);
+    this.terminals.get(runtime)?.close();
+    this.terminals.delete(runtime);
+    this.views.delete(runtime);
+  }
+  /**
+   * /cd: the conversation on screen goes on in another folder, its history with it, under that
+   * folder's settings, hooks, MCP servers, skills and instructions. A folder without trust is
+   * asked about first, and a no leaves everything as it is.
+   */
+  private async moveSession(typed: string): Promise<void> {
+    const sessions = this.ensureSessions();
+    const runtime = this.runtime!;
+    const from = this.workspace;
+    const target = normalizeWorkspace(typedFolder(typed, from));
+    const problem = folderProblem(target);
+    if (problem)
+      throw new Error(
+        problem === 'missing'
+          ? `No such folder: ${target}`
+          : problem === 'not-a-folder'
+            ? `Not a folder: ${target}`
+            : `Cannot open ${target}: permission denied`,
+      );
+    if (target === from) {
+      this.flash('Already there');
+      return;
+    }
+    runtime.requireMovable();
+    if (!isFolderTrusted(loadSettings(this.home), target)) {
+      const loads = folderInventory(target).map(folderItemText).join(' · ');
+      const answer = await this.askChoice(
+        'trust',
+        `${target}\nThis folder can supply instructions, skills, commands, extensions and hooks. Extensions and hooks execute code.${loads ? `\nIt holds: ${loads}` : ''}`,
+        ['trust this folder', 'stay here'],
+      );
+      if (answer !== 'trust this folder') {
+        this.notice(`Stayed in ${from}`);
+        return;
+      }
+      saveSettingsChange(this.home, (saved) => {
+        saved.trusted_folders = trustFolder(saved, target).trusted_folders;
+      });
+      // Something may have started while the question was up
+      runtime.requireMovable();
+    }
+    const id = runtime.session.id;
+    const row = this.stored((store) => store.get(id));
+    const previous = this.previousSession;
+    let owner: AgentRuntime;
+    try {
+      this.useFolder(target);
+      if (!row) {
+        // Nothing was said in it: there is no history to take along, and the new one is empty too
+        owner = sessions.create(target);
+        await this.selectRuntime(owner);
+        await this.deleteSession(id);
+      } else {
+        const restore = keepConversation(runtime);
+        // Closed from here on: what is drawn meanwhile is what it held, not its closed store
+        const view = this.view;
+        view.state.messages = [...runtime.harness.messages];
+        view.runtime = undefined;
+        owner = await sessions.replace(
+          id,
+          target,
+          () =>
+            this.stored((store) =>
+              store.bindExecution(id, row.workspace, target, target),
+            ),
+          () => {
+            // The manager opens it again where it was, under that folder's settings
+            this.useFolder(from);
+            this.stored((store) => {
+              const now = store.get(id)!;
+              if (now.workspace !== row.workspace)
+                store.bindExecution(
+                  id,
+                  now.workspace,
+                  row.workspace,
+                  row.origin_workspace,
+                );
+            });
+          },
+        );
+        restore(owner);
+        owner.store.append(id, [movedForModel(from, target)]);
+        await this.selectRuntime(owner);
+        await this.dropView(runtime);
+      }
+    } catch (error) {
+      // The manager opened it again where it was
+      const back = sessions.get(id);
+      this.useFolder(from);
+      if (back && back !== runtime) {
+        await this.selectRuntime(back);
+        await this.dropView(runtime);
+      } else if (back) this.views.get(runtime)!.runtime = runtime;
+      throw error;
+    }
+    this.previousSession = previous === id ? '' : previous;
+    this.notice(movedForPerson(from, target));
+  }
+  private stored<T>(act: (store: CheckpointStore) => T): T {
+    const store = new CheckpointStore(this.home);
+    try {
+      return act(store);
+    } finally {
+      store.close();
+    }
   }
   private async deleteSession(id: string): Promise<boolean> {
     this.ensureSessions();
@@ -2095,15 +2255,7 @@ export class SessionApp {
           )?.session.id
         : undefined);
     await this.sessions!.delete(id, { confirmed: true });
-    view.interactions.close();
-    view.selection.close();
-    if (view.flashTimer) clearTimeout(view.flashTimer);
-    this.subscriptions.get(runtime)?.();
-    this.subscriptions.delete(runtime);
-    this.browsers.delete(runtime);
-    this.terminals.get(runtime)?.close();
-    this.terminals.delete(runtime);
-    this.views.delete(runtime);
+    await this.dropView(runtime);
     if (this.previousSession === id) this.previousSession = '';
     if (this.selectedView === view) {
       let next: AgentRuntime;
@@ -4048,6 +4200,10 @@ export class SessionApp {
       deleteSession: async (id) => {
         if (await this.deleteSession(id)) owner = this.selectedView;
       },
+      moveSession: async (typed) => {
+        await this.moveSession(typed);
+        owner = this.selectedView;
+      },
       selected: () => owner === this.selectedView,
       refreshConnection: () => this.refreshConnections(),
       watchLease: () => this.watchLease(),
@@ -4082,14 +4238,7 @@ export class SessionApp {
           if (sessions.get(previousId) === runtime)
             sessions.reindex(runtime, previousId);
           await sessions.delete(runtime.session.id, { confirmed: true });
-          this.views.get(runtime)?.interactions.close();
-          this.subscriptions.get(runtime)?.();
-          this.subscriptions.delete(runtime);
-          await this.browsers.get(runtime)?.close();
-          this.browsers.delete(runtime);
-          this.terminals.get(runtime)?.close();
-          this.terminals.delete(runtime);
-          this.views.delete(runtime);
+          await this.dropView(runtime);
           throw error;
         }
       },

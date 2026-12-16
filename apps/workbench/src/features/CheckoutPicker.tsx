@@ -25,42 +25,10 @@ import { useRuntimeActions } from '../app/context';
 import { Button, Modal, SearchInput } from '../components/common';
 import { copyText } from '../host';
 import { t } from '../i18n';
+import { moveError } from '../model/move-error';
 import type { Checkout } from '../../../desktop/src/checkouts';
 
 type MoveStatus = { reason?: string };
-
-function moveError(message: string) {
-  switch (message) {
-    case 'restore this session before continuing':
-      return t('restore this session before continuing');
-    case 'task conversations use their own worktree':
-      return t('task conversations use their own worktree');
-    case "stop this session's native resources and tasks before moving it":
-      return t(
-        "stop this session's native resources and tasks before moving it",
-      );
-    case "stop this session's tasks before moving it":
-      return t("stop this session's tasks before moving it");
-    case 'stop this session before moving it':
-      return t('stop this session before moving it');
-    case 'finish or remove queued messages before switching checkouts':
-      return t('finish or remove queued messages before switching checkouts');
-    case 'execution location changed; reopen the worktree menu':
-      return t('execution location changed; reopen the worktree menu');
-    case 'execution branch changed; reopen the worktree menu':
-      return t('execution branch changed; reopen the worktree menu');
-    case 'destination branch changed; reopen the worktree menu':
-      return t('destination branch changed; reopen the worktree menu');
-    case 'wait for the worktree switch to finish':
-      return t('wait for the worktree switch to finish');
-    case 'wait for workspace actions to finish before moving this session':
-      return t(
-        'wait for workspace actions to finish before moving this session',
-      );
-    default:
-      return message;
-  }
-}
 
 /** The current project and branch stay in the top bar's single row. */
 export function SessionCheckoutMenu({

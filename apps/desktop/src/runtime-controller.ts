@@ -191,6 +191,11 @@ import {
   type FolderProblem,
 } from '../../../src/workspace_folder.js';
 import { desktopChinese } from '../../../src/locale.js';
+import {
+  keepConversation,
+  movedForModel,
+  movedForPerson,
+} from '../../../src/conversation_move.js';
 import { onboardingTools } from '../../../src/onboarding_tools.js';
 import { TrustedHostKeys } from '../../../src/terminal/hostkeys.js';
 import {
@@ -355,6 +360,8 @@ const WITHOUT_FOLDER = new Set<string>([
   'archive-workspace',
   'remove-workspace',
   'rename-session',
+  // Leaves the folder behind, whatever became of it
+  'move-session',
   'label-branch',
   'stop-job',
   'background',
@@ -5292,6 +5299,7 @@ export class RuntimeController {
             'select-session',
             'delete-session',
             'rename-session',
+            'move-session',
             'archive-session',
             'answer',
             'terminal-tab-run',
@@ -5513,10 +5521,7 @@ export class RuntimeController {
     const id = runtime.session.id;
     const row = this.store.get(id)!;
     this.services(target);
-    const mode = runtime.mode;
-    const model = runtime.harness.model.model;
-    const effort = runtime.options.settings.default_thinking;
-    const plan = runtime.plan();
+    const restore = keepConversation(runtime);
     this.jobWakes.get(runtime)?.snooze();
     this.externalBlocked.add(id);
     try {
@@ -5543,10 +5548,7 @@ export class RuntimeController {
       this.workspaceSessions.delete(row.workspace);
       this.workspaceSessions.set(target, id);
       if (this.selectedSessionId === id) this.selectRuntime(owner);
-      if (owner.harness.model.model !== model) owner.setModel(model);
-      if (effort) owner.setThinkingLevel(effort);
-      owner.setMode(mode);
-      if (plan?.text) writeFileSync(owner.planFile.path, plan.text);
+      restore(owner);
       if (this.selectedSessionId !== id) owner.yieldLease();
       this.persistLocation();
       return owner;
@@ -5559,6 +5561,59 @@ export class RuntimeController {
       throw error;
     } finally {
       this.externalBlocked.delete(id);
+    }
+  }
+  /**
+   * `/cd`: a conversation goes on in another trusted folder, listed under that folder from then
+   * on. What its old folder has become does not matter: this is the way out of one that is gone.
+   */
+  private async moveSession(id: string, target: string): Promise<void> {
+    const row = this.store.get(id);
+    if (!row || row.parent_id) throw Error('session not found');
+    if (this.managedTaskCheckout(row.workspace) || this.sourceTask(id))
+      throw Error('task conversations use their own worktree');
+    if (this.managedTaskCheckout(target))
+      throw Error('this folder belongs to a task');
+    if (this.metadata.archivedAt(id))
+      throw Error('restore this session before continuing');
+    if (this.movingCheckouts.has(id))
+      throw Error('wait for the worktree switch to finish');
+    if (this.activeWorkspaceMutations.has(id))
+      throw Error(
+        'wait for workspace actions to finish before moving this session',
+      );
+    if (
+      target === row.workspace &&
+      (row.origin_workspace ?? row.workspace) === target
+    )
+      throw Error('the conversation is in this folder already');
+    this.movingCheckouts.add(id);
+    try {
+      await this.assertArchivable(id, row.workspace, 'moving');
+      const runtime = this.runtimes.get(id);
+      if (runtime) {
+        this.assertNothingQueued(runtime);
+        runtime.requireMovable();
+        await this.relocate(runtime, target, target);
+      } else {
+        await this.externalFiles?.revokeSession(id);
+        this.externalGrantOwners.delete(id);
+        this.store.bindExecution(id, row.workspace, target, target);
+      }
+      // Its own store holds the lease when the conversation is open
+      (this.runtimes.get(id)?.store ?? this.store).append(id, [
+        movedForModel(row.workspace, target),
+      ]);
+      const rows = this.notices.get(id) ?? [];
+      rows.push({
+        id: `folder-${randomUUID()}`,
+        after: this.store.get(id)?.head ?? null,
+        text: movedForPerson(row.workspace, target, desktopChinese()),
+        at: new Date().toISOString(),
+      });
+      this.notices.set(id, rows);
+    } finally {
+      this.movingCheckouts.delete(id);
     }
   }
   /**
@@ -6108,6 +6163,7 @@ export class RuntimeController {
         'archive-workspace',
         'remove-workspace',
         'rename-session',
+        'move-session',
         'answer',
         'stop-job',
         'export',
@@ -6250,6 +6306,15 @@ export class RuntimeController {
         } finally {
           this.movingCheckouts.delete(id);
         }
+      }
+      case 'move-session': {
+        // The folder was chosen in the native dialog, which made it one the window knows
+        const target = this.trustedWorkspace(
+          this.workspaceById(text(p.workspaceId, 'workspace', 200)),
+        );
+        const id = text(p.id, 'session', 200);
+        await this.moveSession(id, target);
+        return { sessionId: id, workspaceId: identity(target) };
       }
       case 'begin-session': {
         const promptText = text(p.text, 'prompt');

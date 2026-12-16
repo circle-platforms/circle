@@ -1627,6 +1627,7 @@ export function App() {
     [() => t('session details'), () => onDialog('session')],
     [() => t('find in conversation'), () => setFinding(true)],
     [() => t('session tree'), () => onDialog('tree')],
+    [() => t('move to folder…'), () => onDialog('move-session', session.id)],
     [() => t('fork'), () => act(() => runtime.command('fork'))],
     [() => t('clone'), () => act(() => runtime.command('clone'))],
     [() => t('compact context'), () => act(() => runtime.command('compact'))],

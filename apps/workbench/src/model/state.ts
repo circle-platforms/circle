@@ -120,6 +120,7 @@ export const COMMAND_UI: Record<string, string> = {
   new: 'sessions',
   resume: 'sessions',
   continue: 'sessions',
+  cd: 'move-session',
   name: 'rename',
   session: 'session',
   models: 'models',
@@ -705,6 +706,7 @@ export class PreviewRuntime implements RuntimePort {
       share: 'export',
       editor: 'editor',
       trust: 'trust',
+      cd: 'move-session',
       exit: 'exit',
     };
     if (name === 'new') {

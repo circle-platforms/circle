@@ -218,6 +218,8 @@ const expected = {
   new: ['heading', 'new session'],
   resume: ['heading', 'sessions'],
   continue: ['heading', 'Fix the reconnect race'],
+  // The system's folder dialog opens first, and is answered by the stub below
+  cd: ['dialog', 'move to another folder'],
   name: ['dialog', 'rename session'],
   session: ['dialog', 'session details'],
   models: ['heading', 'models'],
@@ -723,6 +725,13 @@ try {
   await list.evaluate((node) => node.dispatchEvent(new Event('scroll')));
   await setViewport(application, page, restored);
   checks.push('sending a message keeps the row at the top of the sidebar');
+  // /cd asks the system for a folder at once: no dialog may open over the check
+  await application.evaluate(({ dialog }, folder) => {
+    dialog.showOpenDialog = async () => ({
+      canceled: false,
+      filePaths: [folder],
+    });
+  }, root);
   for (const command of sourceCommands) {
     await reset();
     await page

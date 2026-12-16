@@ -125,6 +125,10 @@ export const BUILTIN_SLASH: SlashCommand[] = [
   },
   { name: 'continue', description: 'Resume the previous session' },
   {
+    name: 'cd',
+    description: 'Move this session to another folder: /cd <path>',
+  },
+  {
     name: 'name',
     description: 'Set session display name: /name <title>',
     aliases: ['rename'],

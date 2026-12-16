@@ -21,6 +21,7 @@ import { segClass } from 'circle-design/components/segmented';
 import { kbdClass } from 'circle-design/components/kbd';
 import { BASE } from 'circle-design/base';
 import { ExternalFileAccessPanel } from './ExternalFileAccess';
+import { MoveSession } from './MoveSession';
 import { desktopHost, saveExport } from '../host';
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
@@ -115,6 +116,7 @@ const NAMES: Record<DialogId, () => string> = {
   editor: () => t('draft editor'),
   connect: () => t('connection'),
   trust: () => t('workspace trust'),
+  'move-session': () => t('move to another folder'),
   preview: () => t('frontend preview'),
   hotkeys: () => t('keyboard shortcuts'),
   exit: () => t('close session'),
@@ -1591,6 +1593,9 @@ export function DialogHost({
             </Button>
           </div>
         </>
+      )}
+      {dialog === 'move-session' && (
+        <MoveSession key={target.id} session={target} onClose={onClose} />
       )}
       {dialog === 'hotkeys' && (
         <div className={DIALOG_PARTS.body}>

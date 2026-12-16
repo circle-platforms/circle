@@ -4,6 +4,7 @@ import {
   readdirSync,
   realpathSync,
   statSync,
+  type Dirent,
 } from 'node:fs';
 import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -253,6 +254,49 @@ export function pastedFiles(
     paths.push(path);
   }
   return paths;
+}
+/** The folders a path typed after `/cd` can become, written as it was typed so far. */
+export function completeFolder(
+  partial: string,
+  root: string,
+  limit = 20,
+): string[] {
+  if (/^["']/.test(partial)) return [];
+  if (partial === '~') return ['~/'];
+  const cut =
+    Math.max(
+      partial.lastIndexOf('/'),
+      process.platform === 'win32' ? partial.lastIndexOf('\\') : -1,
+    ) + 1;
+  const typed = partial.slice(0, cut);
+  const prefix = partial.slice(cut);
+  const same = (name: string): boolean =>
+    process.platform === 'linux'
+      ? name.startsWith(prefix)
+      : name.toLowerCase().startsWith(prefix.toLowerCase());
+  const folder = resolve(root, expandUser(typed || '.'));
+  const isFolder = (entry: Dirent): boolean => {
+    if (!entry.isSymbolicLink()) return entry.isDirectory();
+    try {
+      return statSync(join(folder, entry.name)).isDirectory();
+    } catch {
+      return false;
+    }
+  };
+  try {
+    return readdirSync(folder, { withFileTypes: true })
+      .filter(
+        (entry) =>
+          same(entry.name) &&
+          (!entry.name.startsWith('.') || prefix.startsWith('.')) &&
+          isFolder(entry),
+      )
+      .map((entry) => `${typed}${entry.name}/`)
+      .sort((a, b) => a.localeCompare(b))
+      .slice(0, limit);
+  } catch {
+    return [];
+  }
 }
 export function complete(partial: string, root: string, limit = 20): string[] {
   const slash = partial.lastIndexOf('/');

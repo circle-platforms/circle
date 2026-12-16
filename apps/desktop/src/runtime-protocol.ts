@@ -19,6 +19,7 @@ export type RuntimeCommandName =
   | 'checkout-move-status'
   | 'create-checkout'
   | 'switch-checkout'
+  | 'move-session'
   | 'select-session'
   | 'delete-session'
   | 'rename-session'
@@ -162,6 +163,7 @@ export const runtimeCommands = new Set<RuntimeCommandName>([
   'checkout-move-status',
   'create-checkout',
   'switch-checkout',
+  'move-session',
   'select-session',
   'delete-session',
   'rename-session',

@@ -1,5 +1,11 @@
 import { FolderX } from 'lucide-react';
-import { BANNER_PARTS, bannerClass } from 'circle-design/components/banner';
+import {
+  bannerActionClass,
+  BANNER_PARTS,
+  bannerClass,
+} from 'circle-design/components/banner';
+import { t } from '../i18n';
+import { Button } from './common';
 import {
   folderConsequenceText,
   folderProblemText,
@@ -10,9 +16,12 @@ import type { WorkspaceFolderState } from '../model/types';
 export function FolderBanner({
   state,
   path,
+  onChoose,
 }: {
   state: WorkspaceFolderState;
   path: string;
+  /** Moves the conversation to a folder the person chooses. */
+  onChoose: () => void;
 }) {
   return (
     <div
@@ -27,6 +36,11 @@ export function FolderBanner({
             {folderProblemText(state, path)} · {folderConsequenceText(state)}
           </span>
         </p>
+        <div className={BANNER_PARTS.actions}>
+          <Button className={bannerActionClass()} onClick={onChoose}>
+            {t('choose folder…')}
+          </Button>
+        </div>
       </div>
     </div>
   );

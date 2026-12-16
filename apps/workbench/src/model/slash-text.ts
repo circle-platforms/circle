@@ -29,6 +29,7 @@ const SLASH_TEXT: Record<string, () => string> = {
   new: () => t('Start a new session'),
   resume: () => t('Choose a session to open: /resume [n|id]'),
   continue: () => t('Resume the previous session'),
+  cd: () => t('Move this session to another folder'),
   name: () => t('Set session display name: /name <title>'),
   session: () => t('Show the session: id, title, messages, tokens'),
   models: () => t('Choose a model: /models [name]'),

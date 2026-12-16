@@ -45,6 +45,7 @@ This page lists what does not work as you might expect in the current version, w
 
 ## Sessions
 
+- **`/cd` moves one session at a time, and no rule restricts it.** Permission rules cannot name folders a session may or may not be moved to, and no `CwdChanged` hook runs; the sessions left in the old folder are moved one by one.
 - **Going back with `/tree` does not undo file changes.** It changes what the model remembers, not your files.
 - **`/rewind` undoes the text tools only.** `write_file`, `edit_file` and `apply_patch` are journaled in the session's database for the last 40 turns; what `execute`, the `delete` tool, an MCP server or another program changed is outside it, and so is a background subagent that writes after its turn ended. A turn that touched a binary or a file over 2 MB is dropped whole rather than half-offered. Tracking: issue #373.
 - **`/undo` does not make the model forget, and does not revert files.**
