@@ -15,6 +15,7 @@ import { tmpdir } from 'node:os';
 import { glob } from 'glob';
 import type { Tool, ToolContext } from './types.js';
 import { Sandbox, identityEnvironment } from './sandbox.js';
+import { folderMadeAgainText } from './workspace_folder.js';
 import { loadToolPrompt } from './system_prompt.js';
 import { applyPatch, patchFilePaths, patchSummary } from './apply_patch.js';
 import { QUESTION_SCHEMA } from './questions.js';
@@ -330,6 +331,7 @@ export function buildTools(sandbox: Sandbox, hooks: ToolHooks = {}): Tool[] {
         string(args, 'file_path', 'filePath', 'path'),
       );
       sandbox.checkCredentialPath(path);
+      sandbox.checkFolder(path);
       const native = await authorizeRead(path, context);
       if (statSync(path).isDirectory()) {
         await authorizeSearch(sandbox, mutations, path, context);
@@ -409,6 +411,7 @@ export function buildTools(sandbox: Sandbox, hooks: ToolHooks = {}): Tool[] {
       const content = memory
         ? memoryFileText(string(args, 'content'))
         : string(args, 'content');
+      const again = sandbox.makesFolder(path);
       const write = (): void => {
         mkdirSync(dirname(path), { recursive: true });
         writeFileSync(path, content);
@@ -419,6 +422,7 @@ export function buildTools(sandbox: Sandbox, hooks: ToolHooks = {}): Tool[] {
       seen.add(path);
       return (
         `Wrote ${path}` +
+        (again ? `\n${folderMadeAgainText(sandbox.workspace)}` : '') +
         (memory
           ? memoryNotice(path, string(args, 'content'), content, context)
           : '')
@@ -448,6 +452,7 @@ export function buildTools(sandbox: Sandbox, hooks: ToolHooks = {}): Tool[] {
         !hooks.memoryIndexRead?.(path, context.sessionId)
       )
         throw new Error('read_file must be called before editing this file');
+      sandbox.checkFolder(path);
       const content = readFileSync(path, 'utf8');
       const old = string(args, 'old_string', 'oldString');
       const replacement = string(args, 'new_string', 'newString');
@@ -488,12 +493,16 @@ export function buildTools(sandbox: Sandbox, hooks: ToolHooks = {}): Tool[] {
         return (await mutations.preparePatch(args, context))(args, context);
       const seen = sessionRead(context);
       const apply = (): string => {
+        const again = paths.some((path) => sandbox.makesFolder(path));
         const changes = applyPatch(patch, sandbox);
         for (const change of changes) {
           if (change.content === null) seen.delete(change.path);
           else seen.add(change.path);
         }
-        return patchSummary(changes);
+        return (
+          patchSummary(changes) +
+          (again ? `\n${folderMadeAgainText(sandbox.workspace)}` : '')
+        );
       };
       const paths = patchFilePaths(patch, sandbox);
       // The person's files of the patch are recorded for /rewind, whatever else it writes
@@ -524,6 +533,7 @@ export function buildTools(sandbox: Sandbox, hooks: ToolHooks = {}): Tool[] {
     schema({ path: text('Directory') }),
     async (args, context) => {
       const path = sandbox.resolvePath(String(args.path || '.'));
+      sandbox.checkFolder(path);
       await authorizeSearch(sandbox, mutations, path, context);
       return readdirSync(path, { withFileTypes: true })
         .map((entry) => entry.name + (entry.isDirectory() ? '/' : ''))
@@ -551,6 +561,7 @@ export function buildTools(sandbox: Sandbox, hooks: ToolHooks = {}): Tool[] {
         throw new Error(
           `the glob pattern is matched inside path: give the folder as path and a pattern without '..', '~' or a leading '/', not ${pattern}`,
         );
+      sandbox.checkFolder(cwd);
       await authorizeSearch(sandbox, mutations, cwd, context);
       const matches = await glob(pattern, {
         cwd,
@@ -567,14 +578,11 @@ export function buildTools(sandbox: Sandbox, hooks: ToolHooks = {}): Tool[] {
     },
   );
   add('grep', 'read', GREP_SCHEMA, async (args, context) => {
-    await authorizeSearch(
-      sandbox,
-      mutations,
-      sandbox.resolvePath(
-        typeof args.path === 'string' && args.path ? args.path : '.',
-      ),
-      context,
+    const base = sandbox.resolvePath(
+      typeof args.path === 'string' && args.path ? args.path : '.',
     );
+    sandbox.checkFolder(base);
+    await authorizeSearch(sandbox, mutations, base, context);
     return grepSearch(sandbox, args, context.signal);
   });
   const execute = add(
@@ -1236,6 +1244,7 @@ export function buildTools(sandbox: Sandbox, hooks: ToolHooks = {}): Tool[] {
       context.signal.throwIfAborted();
       const path = sandbox.resolvePath(string(args, 'file_path', 'path'));
       sandbox.checkMutablePath(path);
+      sandbox.checkFolder(path);
       rmSync(path, { recursive: true });
       const seen = sessionRead(context);
       const prefix = path + sep;

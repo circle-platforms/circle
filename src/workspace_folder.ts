@@ -49,6 +49,54 @@ export class WorkspaceFolderError extends Error {
   }
 }
 
+/** What the model and the person are told about a command in a folder that cannot be worked in. */
+export const COMMAND_NOT_RUN =
+  'The command was not run. Writing a file inside a deleted folder creates it again, empty but for that file; otherwise commands work again once the folder is back.';
+
+/** Added to the answer of a write that made the workspace folder again. */
+export function folderMadeAgainText(path: string): string {
+  return `The workspace folder ${path} no longer existed. This write created it again, and it holds nothing else of what was there.`;
+}
+
+/** What the model is told once when the folder goes away under an open conversation, and once when it is back. */
+export function folderChangeForModel(
+  path: string,
+  problem: FolderProblem | undefined,
+): string {
+  if (!problem)
+    return `[Circle system] The workspace folder ${path} is there again. It may not hold what it held before: read a file again before you rely on it.`;
+  return (
+    `[Circle system] ${folderProblemText(path, problem)} Commands cannot run and its files cannot be read until it is back. ` +
+    (problem === 'missing'
+      ? 'A write inside it makes the folder again, empty but for what is written. '
+      : '') +
+    'Say so to the user, and do not make it again unless they want that.'
+  );
+}
+
+/** The same for the person, on one line. */
+export function folderChangeForPerson(
+  path: string,
+  problem: FolderProblem | undefined,
+  chinese = false,
+): string {
+  const words: Record<FolderProblem | 'back', [string, string]> = {
+    back: ['workspace folder is back', '工作区文件夹已恢复'],
+    missing: ['workspace folder is gone', '工作区文件夹已不存在'],
+    'not-a-folder': [
+      'workspace folder is now a file',
+      '工作区文件夹已变成文件',
+    ],
+    unreadable: ['workspace folder cannot be opened', '工作区文件夹打不开'],
+  };
+  const parts = [words[problem ?? 'back'][chinese ? 1 : 0], path];
+  if (problem)
+    parts.push(
+      chinese ? '恢复之前不能运行命令' : 'commands cannot run until it is back',
+    );
+  return parts.join(' · ');
+}
+
 /** Throws when the folder cannot be worked in. `consequence` says what did not happen. */
 export function requireFolder(path: string, consequence = ''): void {
   const problem = folderProblem(path);

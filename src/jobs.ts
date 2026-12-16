@@ -43,6 +43,7 @@ import {
   WindowsCommandTree,
 } from './windows_stranded.js';
 import { taskkillTree } from './process_group.js';
+import { COMMAND_NOT_RUN, requireFolder } from './workspace_folder.js';
 export function plainJobOutput(text: string): string {
   return text
     .split('\n')
@@ -763,6 +764,8 @@ export class JobRegistry {
         );
       confinement.assertAvailable();
     }
+    // Said before anything is started or kept: the system would only say that the shell is missing
+    requireFolder(this.sandbox.workspace, COMMAND_NOT_RUN);
     const env = given ?? shellEnvironment();
     const entry = this.entry(command, owner);
     owner = entry.owner;
@@ -924,6 +927,8 @@ export class JobRegistry {
       this.executionChanged(entry);
       child.once('error', (error) => {
         writeFileSync(entry.path, redact(error.message), { flag: 'a' });
+        // A command that never started has no `exit`, and a stop under way waits for one
+        entry.shellExited = true;
         entry.reason = 'spawn error';
         this.finish(entry);
       });
@@ -942,6 +947,11 @@ export class JobRegistry {
           entry.interrupt?.();
         }
       });
+    } catch (error) {
+      // Some failures to start are thrown instead: the entry ends here, or closing would wait for it for ever
+      entry.reason = 'spawn error';
+      this.finish(entry);
+      throw error;
     } finally {
       closeSync(fd);
     }

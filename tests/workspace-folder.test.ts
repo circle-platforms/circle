@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import childProcess from 'node:child_process';
+import { syncBuiltinESMExports } from 'node:module';
 import { test } from 'node:test';
 import {
   chmodSync,
@@ -191,4 +193,136 @@ process.exit(2);`,
   ) as Record<string, unknown>;
   assert.equal(logged.ran_in, homedir());
   assert.equal(logged.decision, 'block');
+});
+
+const gone = (dirs: Layout) => () =>
+  rmSync(dirs.workspace, { recursive: true, force: true });
+
+test('commands and searches in a folder that is gone say so, and nothing is found to be absent', async (t) => {
+  const dirs = layout(t);
+  const { runtime } = open(t, dirs, [
+    call('read_file', { file_path: 'a.txt' }),
+    { message: call('execute', { command: 'echo ran' }), before: gone(dirs) },
+    call('execute', { command: 'echo ran', background: true }),
+    call('grep', { pattern: 'hello' }),
+    call('glob', { pattern: '**/*' }),
+    call('ls', { path: '.' }),
+    call('read_file', { file_path: 'a.txt' }),
+    call('edit_file', {
+      file_path: 'a.txt',
+      old_string: 'one',
+      new_string: 'two',
+    }),
+    call('delete', { file_path: 'a.txt' }),
+    says('done'),
+  ]);
+  await runtime.harness.run('look around');
+  const [read, ...rest] = answers(runtime);
+  assert.match(read!, /hello one/);
+  assert.equal(rest.length, 8);
+  for (const answer of rest)
+    assert.ok(
+      answer.includes(
+        `The workspace folder ${dirs.workspace} no longer exists`,
+      ),
+      answer,
+    );
+  for (const command of rest.slice(0, 2))
+    assert.match(command, /The command was not run\./);
+  assert.equal(runtime.jobs.list().length, 0);
+  assert.equal(existsSync(dirs.workspace), false);
+});
+
+for (const [name, write] of [
+  ['write_file', { file_path: 'sub/b.txt', content: 'new' }],
+  [
+    'apply_patch',
+    {
+      patchText:
+        '*** Begin Patch\n*** Add File: sub/b.txt\n+new\n*** End Patch',
+    },
+  ],
+] as const)
+  test(`${name} makes a folder that is gone again and tells the model; commands then run`, async (t) => {
+    const dirs = layout(t);
+    const { runtime } = open(t, dirs, [
+      { message: call(name, write), before: gone(dirs) },
+      call('execute', { command: 'echo ran' }),
+      call(name, {
+        ...write,
+        ...('file_path' in write ? { file_path: 'c.txt' } : {}),
+        ...('patchText' in write
+          ? { patchText: write.patchText.replace('sub/b.txt', 'c.txt') }
+          : {}),
+      }),
+      says('done'),
+    ]);
+    await runtime.harness.run('write');
+    const [wrote, ran, again] = answers(runtime);
+    assert.match(wrote!, /no longer existed\. This write created it again/);
+    assert.match(ran!, /^ran\s/);
+    assert.doesNotMatch(again!, /created it again/);
+    assert.equal(
+      readFileSync(join(dirs.workspace, 'sub', 'b.txt'), 'utf8').trim(),
+      'new',
+    );
+  });
+
+test('a folder replaced by a file is named in every answer, and closing does not wait for a command that never started', async (t) => {
+  const dirs = layout(t);
+  const { runtime } = open(t, dirs, [
+    {
+      message: call('execute', { command: 'echo ran' }),
+      before: () => {
+        rmSync(dirs.workspace, { recursive: true });
+        writeFileSync(dirs.workspace, 'a file now');
+      },
+    },
+    call('write_file', { file_path: 'b.txt', content: 'x' }),
+    call('grep', { pattern: 'hello' }),
+    says('done'),
+  ]);
+  await runtime.harness.run('work');
+  for (const answer of answers(runtime))
+    assert.match(answer, /is not a folder any more: a file has its name/);
+  assert.equal(readFileSync(dirs.workspace, 'utf8'), 'a file now');
+  await runtime.close();
+});
+
+test('closing ends a background command whose folder went away as it started', async (t) => {
+  const dirs = layout(t);
+  const { runtime } = open(t, dirs, []);
+  const original = childProcess.spawn;
+  // The folder is there when it is looked at and gone when the system starts the shell in it
+  childProcess.spawn = ((file: string, options: object) =>
+    original(file, {
+      ...options,
+      cwd: join(dirs.root, 'nowhere'),
+    })) as typeof original;
+  syncBuiltinESMExports();
+  try {
+    const job = await runtime.jobs.startShell('echo ran', {
+      sessionId: runtime.session.id,
+    });
+    assert.equal(job.kind, 'shell');
+    // At once: the system has not yet told that the shell did not start
+    await runtime.jobs.close();
+    assert.equal(
+      runtime.jobs.list().some((row) => row.status === 'running'),
+      false,
+    );
+  } finally {
+    childProcess.spawn = original;
+    syncBuiltinESMExports();
+  }
+});
+
+test('closing does not wait for a command the system refuses to start', async (t) => {
+  const dirs = layout(t);
+  const { runtime } = open(t, dirs, []);
+  await assert.rejects(
+    runtime.jobs.startShell('echo \0', { sessionId: runtime.session.id }),
+    { code: 'ERR_INVALID_ARG_VALUE' },
+  );
+  await runtime.jobs.close();
 });
