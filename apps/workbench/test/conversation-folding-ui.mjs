@@ -107,7 +107,7 @@ try {
         // Undo sits on the finished turn's row, by its usage; an older turn's waits for the
         // pointer, and there is none under a message of yours.
         const newest = page.locator('.message-meta', {
-          has: page.getByText('6m 42s'),
+          has: page.getByText(language === 'en' ? '6m 42s' : '6 分 42 秒'),
         });
         const undo = newest.getByRole('button', {
           name: undoWord,
