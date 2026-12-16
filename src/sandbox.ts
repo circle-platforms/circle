@@ -20,6 +20,7 @@ import {
   COMMAND_NOT_RUN,
   folderProblem,
   requireFolder,
+  WorkspaceFolderError,
 } from './workspace_folder.js';
 /** The folder of a project's workflow runs in its data folder, which the model names `/workflow_runs/…`. */
 export const WORKFLOW_RUNS_FOLDER = 'workflow_runs';
@@ -195,12 +196,17 @@ export class Sandbox {
   checkFolder(path: string): void {
     if (within(this.workspace, path)) requireFolder(this.workspace);
   }
-  /** Whether a path to write lies in a workspace folder that has to be made again for it. */
+  /**
+   * Whether a path to write lies in a workspace folder that has to be made again for it. Throws
+   * when that cannot be done: a file has the folder's name, or the folder is closed. Windows says
+   * of a path under a file only that it is missing, so resolving the path does not tell.
+   */
   makesFolder(path: string): boolean {
-    return (
-      within(this.workspace, path) &&
-      folderProblem(this.workspace) === 'missing'
-    );
+    if (!within(this.workspace, path)) return false;
+    const problem = folderProblem(this.workspace);
+    if (problem && problem !== 'missing')
+      throw new WorkspaceFolderError(this.workspace, problem);
+    return problem === 'missing';
   }
   /**
    * Set by a runtime that keeps a memory for the model between sessions (auto_memory.ts): the

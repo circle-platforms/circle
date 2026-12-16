@@ -18,6 +18,7 @@ import { pathToFileURL } from 'node:url';
 import { canonicalPath, normalizeWorkspace } from '../src/paths.js';
 import { AgentRuntime, type RuntimeOptions } from '../src/runtime.js';
 import { defaultExecute } from '../src/scheduler.js';
+import { Sandbox } from '../src/sandbox.js';
 import {
   defaultSettings,
   isFolderTrusted,
@@ -289,6 +290,21 @@ test('a folder replaced by a file is named in every answer, and closing does not
     assert.match(answer, /is not a folder any more: a file has its name/);
   assert.equal(readFileSync(dirs.workspace, 'utf8'), 'a file now');
   await runtime.close();
+});
+
+test('a write under a workspace that is a file now is refused however the system words it', (t) => {
+  const dirs = layout(t);
+  const sandbox = new Sandbox(dirs.workspace);
+  assert.equal(sandbox.makesFolder(join(dirs.workspace, 'b.txt')), false);
+  rmSync(dirs.workspace, { recursive: true });
+  assert.equal(sandbox.makesFolder(join(dirs.workspace, 'b.txt')), true);
+  assert.equal(sandbox.makesFolder(join(dirs.root, 'b.txt')), false);
+  writeFileSync(dirs.workspace, 'a file now');
+  // Windows resolves the path and says only that it is missing; nothing is thrown before this
+  assert.throws(
+    () => sandbox.makesFolder(join(dirs.workspace, 'b.txt')),
+    /is not a folder any more/,
+  );
 });
 
 test('closing ends a background command whose folder went away as it started', async (t) => {
