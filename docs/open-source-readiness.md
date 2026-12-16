@@ -29,12 +29,9 @@ Apache-2.0 was chosen over MIT because it carries an express patent license and 
 
 ## Contributor terms
 
-[CONTRIBUTING.md](../CONTRIBUTING.md#contributor-terms) sets two conditions for every contribution:
+[CONTRIBUTING.md](../CONTRIBUTING.md#contributor-terms) sets one condition for every contribution, **a license to the project**: the contributor keeps the copyright and grants the project owner (qingshanfeihu, the Circle project, and whoever later takes over its maintenance) a perpetual, irrevocable, sublicensable copyright license to use and relicense the contribution under any terms, commercial, proprietary and dual-license terms included, with a patent license on the terms of section 3 of the Apache License 2.0, and confirms the right to grant all of this.
 
-- **A sign-off on every commit** (`git commit -s`), certifying the Developer Certificate of Origin 1.1: the contributor wrote the change or has the right to submit it, and knows the contribution and the sign-off are public.
-- **A license to the project**: the contributor keeps the copyright and grants the project owner (qingshanfeihu, the Circle project, and whoever later takes over its maintenance) a perpetual, irrevocable, sublicensable copyright license to use and relicense the contribution under any terms, commercial, proprietary and dual-license terms included, with a patent license on the terms of section 3 of the Apache License 2.0, and confirms the right to grant all of this.
-
-The pull request template has a checkbox for the sign-off. The terms are accepted by submitting; nothing is signed separately, and no CI check enforces the sign-off yet.
+The terms are accepted by submitting; nothing is signed separately. Until 2026-12-16 every commit also had to carry a sign-off (`git commit -s`) certifying the Developer Certificate of Origin 1.1; the project owner dropped that requirement.
 
 ## Checks
 
@@ -56,7 +53,7 @@ Nothing in the test suite reads `LICENSE` or `NOTICE` directly. What does check 
 ## Open items
 
 - **Consent of earlier contributors.** Two contributions by people other than the copyright holder (`git shortlog -s`) were made under MIT before the change. MIT work may be redistributed under Apache-2.0 with its notice kept, which `NOTICE` does; asking each of them to confirm the new terms removes any doubt.
-- **Enforcement.** Add a DCO check to CI, or a CLA service, so the sign-off and the terms are confirmed by tooling rather than by review.
+- **Enforcement.** Add a CLA service, so the terms are confirmed by tooling rather than by review.
 - **File headers.** Source files carry no SPDX or copyright header. Adding `SPDX-License-Identifier: Apache-2.0` to each would make the license survive copies of single files.
 - **Trademark registration and policy.** Register the marks that matter and publish a short trademark policy (what forks may and may not call themselves). The notice reserves the marks; it does not register them.
 - **Legal review.** The contributor terms, the trademark notice and the dual licensing of the specifications were written by the project, not by counsel. Have them reviewed before relying on them commercially.
