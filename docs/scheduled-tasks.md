@@ -91,7 +91,8 @@ The status, exit code and log line of every run are kept in the schedule's histo
 three scheduled runs of one schedule fail in a row, Circle pauses it and says why, so a
 broken endpoint or a moved folder does not burn tokens all night; fix the cause and
 `circle schedule resume NAME`. A `--at` schedule that fails its one run pauses with a note
-instead of trying again every tick; one that answers is marked done.
+instead of trying again every tick; one that answers is marked done. A run whose folder is
+gone fails without starting: it never runs in another folder.
 
 ## Safety
 

@@ -13,9 +13,11 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { canonicalPath, normalizeWorkspace } from '../src/paths.js';
 import { AgentRuntime, type RuntimeOptions } from '../src/runtime.js';
+import { defaultExecute } from '../src/scheduler.js';
 import {
   defaultSettings,
   isFolderTrusted,
@@ -461,4 +463,76 @@ test('a loop in a folder that is gone stops with the reason and asks the model n
   assert.match(await stopped, /no longer exists/);
   assert.equal(model.requests.length, 1);
   assert.equal(runtime.hasSessionAutomation, false);
+});
+
+test(
+  'started in a folder that was deleted, Circle says so, and does what needs no folder',
+  // Windows does not delete the folder a process stands in
+  { skip: process.platform === 'win32' },
+  (t) => {
+    const dirs = layout(t);
+    const stands = join(dirs.root, 'stands here');
+    mkdirSync(stands);
+    const cli = pathToFileURL(resolve('src/cli.ts')).href;
+    const ran = childProcess.spawnSync(
+      process.execPath,
+      [
+        '--import',
+        'tsx',
+        '--input-type=module',
+        '-e',
+        `import { rmdirSync } from 'node:fs';
+const { main } = await import(${JSON.stringify(cli)});
+process.chdir(${JSON.stringify(stands)});
+rmdirSync(${JSON.stringify(stands)});
+for (const argv of [
+  ['--version'],
+  ['--print-home'],
+  ['-p', 'hello'],
+  ['-p', 'hello', ${JSON.stringify(dirs.workspace)}],
+]) console.log('exit', await main(argv));`,
+      ],
+      {
+        env: { ...process.env, CIRCLE_HOME: dirs.home, CIRCLE_NO_TUI: '1' },
+        encoding: 'utf8',
+        input: '',
+        timeout: 60_000,
+      },
+    );
+    assert.equal(ran.error, undefined);
+    // The last names its folder in full: what stops it is that nothing is set up here
+    assert.deepEqual(
+      ran.stdout.match(/exit \d/g),
+      ['exit 0', 'exit 0', 'exit 1', 'exit 2'],
+      ran.stderr,
+    );
+    assert.match(ran.stdout, /^\d+\.\d+\.\d+\nexit 0\n/);
+    assert.match(
+      ran.stderr,
+      /✖ The current folder no longer exists \(it was deleted or moved\)\. Start Circle from a folder that exists\./,
+    );
+    assert.equal(ran.stderr.match(/no longer exists/g)!.length, 1);
+    assert.match(ran.stderr, /Circle is not set up yet/);
+    assert.doesNotMatch(ran.stderr, /uv_cwd/);
+  },
+);
+
+test('a scheduled run whose folder is gone fails and starts nowhere else', async (t) => {
+  const dirs = layout(t);
+  const workspace = join(dirs.root, 'my project');
+  const logPath = join(dirs.root, 'run.log');
+  const outcome = await defaultExecute(
+    {
+      id: 'run-1',
+      logPath,
+      record: { name: 'nightly', prompt: 'tidy up', workspace, yolo: true },
+    } as Parameters<typeof defaultExecute>[0],
+    new AbortController().signal,
+  );
+  assert.equal(outcome.status, 'failed');
+  assert.match(outcome.error!, /my project no longer exists/);
+  assert.match(
+    readFileSync(logPath, 'utf8').trim().split('\n').at(-1)!,
+    /my project no longer exists/,
+  );
 });

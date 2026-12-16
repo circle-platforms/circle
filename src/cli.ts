@@ -43,6 +43,7 @@ import { hangingWrap, pad, stringWidth } from './ink/string_width.js';
 import { networkSummary } from './net.js';
 import { VERSION } from './version.js';
 import { UsageError } from './usage_error.js';
+import { startedIn } from './workspace_folder.js';
 export { VERSION } from './version.js';
 export { UsageError };
 export interface CliOptions {
@@ -121,7 +122,8 @@ const VALUES: Record<string, string> = {
   '-xt': 'exclude',
   '--exclude-tools': 'exclude',
 };
-export function parseCli(argv: string[], cwd = process.cwd()): CliOptions {
+export function parseCli(argv: string[], cwd?: string): CliOptions {
+  const here = (): string => (cwd ??= startedIn());
   const options: CliOptions = {
     version: false,
     help: false,
@@ -144,7 +146,7 @@ export function parseCli(argv: string[], cwd = process.cwd()): CliOptions {
     thinking: '',
     listModels: null,
     export: null,
-    workspace: normalizeWorkspace(cwd),
+    workspace: '',
     prompts: [],
     files: [],
     run: defaultRunOptions(),
@@ -235,7 +237,10 @@ export function parseCli(argv: string[], cwd = process.cwd()): CliOptions {
   // The words are a folder, @files and messages. The first word
   // is the folder when it is one, or when it has no spaces, so a mistyped folder is an
   // error and not a message; a folder may also come last, after a message.
-  const path = (word: string): string => resolve(cwd, expandUser(word));
+  const path = (word: string): string => {
+    const full = expandUser(word);
+    return isAbsolute(full) ? resolve(full) : resolve(here(), full);
+  };
   const isDir = (word: string): boolean => {
     try {
       return statSync(path(word)).isDirectory();
@@ -259,6 +264,19 @@ export function parseCli(argv: string[], cwd = process.cwd()): CliOptions {
     options.workspace = normalizeWorkspace(path(messages.shift()!));
   else if (messages.length > 1 && isDir(messages.at(-1)!))
     options.workspace = normalizeWorkspace(path(messages.pop()!));
+  // What needs no folder answers also where the current one is gone
+  else if (
+    cwd !== undefined ||
+    !(
+      options.version ||
+      options.help ||
+      options.printHome ||
+      options.listModels !== null ||
+      options.export ||
+      options.task !== undefined
+    )
+  )
+    options.workspace = normalizeWorkspace(here());
   options.prompts = printPrompt ? [printPrompt, ...messages] : messages;
   const problem = conflict(options, printPrompt !== undefined, messages);
   if (problem) throw new UsageError(problem);
@@ -421,17 +439,22 @@ export async function pipedText(
     input.resume();
   });
 }
+function requireStartFolder(folder: string): void {
+  if (!existsSync(folder) || !statSync(folder).isDirectory())
+    throw new UsageError(`No such folder: ${folder}`);
+}
 // The @files from the command line as text for the first message. A path is looked for in
 // the current folder, then in the folder Circle works in. A file that is missing or not text
 // is a usage error.
 export function fileBlocks(
   names: string[],
   workspace: string,
-  cwd = process.cwd(),
+  cwd?: string,
 ): string {
   const blocks: string[] = [];
   for (const name of names) {
-    let path = resolve(cwd, expandUser(name));
+    const named = expandUser(name);
+    let path = isAbsolute(named) ? named : resolve(cwd ?? startedIn(), named);
     if (!existsSync(path)) {
       const inside = resolve(workspace, expandUser(name));
       if (existsSync(inside)) path = inside;
@@ -523,11 +546,7 @@ async function headlessSettings(
     if (!done) throw new Declined();
     settings = done;
   }
-  if (
-    !existsSync(options.workspace) ||
-    !statSync(options.workspace).isDirectory()
-  )
-    throw new UsageError(`No such folder: ${options.workspace}`);
+  requireStartFolder(options.workspace);
   if (!isFolderTrusted(settings, options.workspace)) {
     if (options.trust) {
       settings = trustFolder(settings, options.workspace);
@@ -657,6 +676,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     // The flag beats the variable and is never saved.
     if (options.thinking)
       process.env.CIRCLE_REASONING_EFFORT = options.thinking;
+    if (options.files.length) requireStartFolder(options.workspace);
     const attached = fileBlocks(options.files, options.workspace);
     const interactive = Boolean(
       process.stdin.isTTY &&
@@ -700,11 +720,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       modelOverride: options.model || undefined,
     };
     if (interactive) {
-      if (
-        !existsSync(options.workspace) ||
-        !statSync(options.workspace).isDirectory()
-      )
-        throw new UsageError(`No such folder: ${options.workspace}`);
+      requireStartFolder(options.workspace);
       let settings;
       try {
         settings = loadSettings(home);

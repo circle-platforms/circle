@@ -5,6 +5,7 @@
 import { realpathSync } from 'node:fs';
 import { resolve } from 'node:path';
 import type { AgentRuntime } from '../runtime.js';
+import { startedIn } from '../workspace_folder.js';
 
 // `text` as one word of a command typed into your shell: cmd or PowerShell on Windows, a
 // POSIX shell elsewhere (Python's subprocess.list2cmdline and shlex.quote).
@@ -42,12 +43,21 @@ function samePlace(a: string, b: string): boolean {
   return real(a) === real(b);
 }
 
+// The folder Circle was started in, or '' when that is gone: the command then names its folder
+function folderOrNone(): string {
+  try {
+    return startedIn();
+  } catch {
+    return '';
+  }
+}
+
 // The command, or '' when there is nothing to open again: an in-memory run (--no-session), or
 // a conversation where nothing was said or named.
 export function resumeHint(
   runtime: AgentRuntime,
   workspace: string,
-  cwd = process.cwd(),
+  cwd = folderOrNone(),
   platform = process.platform,
 ): string {
   if (runtime.runOptions.no_session) return '';
@@ -55,7 +65,7 @@ export function resumeHint(
   if (!session || (!session.title && !runtime.store.tree(session.id).length))
     return '';
   let command = `circle --session ${session.id}`;
-  if (!samePlace(cwd, workspace))
+  if (!cwd || !samePlace(cwd, workspace))
     command += ' ' + shellWord(workspace, platform);
   return `To resume this session: ${command}`;
 }
