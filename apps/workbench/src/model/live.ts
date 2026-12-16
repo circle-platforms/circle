@@ -1192,6 +1192,7 @@ export class LiveRuntime implements RuntimePort {
         'checkout-branches': 'checkout-branches',
         'checkout-move-status': 'checkout-move-status',
         'switch-checkout': 'switch-checkout',
+        'move-session': 'move-session',
         'list-external-file-grants': 'list-external-file-grants',
         'revoke-external-file-grant': 'revoke-external-file-grant',
         'configure-connection': 'configure',
@@ -1291,6 +1292,7 @@ export class LiveRuntime implements RuntimePort {
         'checkout-branches',
         'checkout-move-status',
         'switch-checkout',
+        'move-session',
         'list-external-file-grants',
         'revoke-external-file-grant',
         'run-in-terminal',
@@ -1679,6 +1681,8 @@ export class LiveRuntime implements RuntimePort {
       await native('compact', { hint: args.trim() });
       return {};
     }
+    // The folder comes from the system's own dialog: a path typed here names nothing
+    if (name === 'cd') return { dialog: 'move-session' };
     const dialogs: Record<string, CommandResult['dialog']> = {
       login: 'connect',
       trust: 'trust',

@@ -459,3 +459,110 @@ for (const when of [
       1,
     );
   });
+
+/** Chooses a folder as the native dialog does, and trusts it. */
+async function chosen(f: Fixture, path: string, trusted = true) {
+  const opened = await f.call('open-workspace', { path });
+  assert.equal(opened.ok, true, opened.error);
+  const { workspaceId } = opened.data as { workspaceId: string };
+  if (trusted) {
+    const reply = await f.call('trust', { workspaceId, enabled: true });
+    assert.equal(reply.ok, true, reply.error);
+  }
+  return workspaceId;
+}
+
+test('a conversation moves to another folder with its history, and is listed and worked in there after a restart', async (t) => {
+  const f = await setup(t, [
+    says('ready'),
+    calls('ls', { path: '.' }),
+    says('in the other'),
+    says('still there'),
+  ]);
+  await f.ask('hello');
+  await f.call('set-mode', { mode: 'accept-edits' });
+  const id = f.active();
+  const other = join(f.root, 'other');
+  mkdirSync(other);
+  writeFileSync(join(other, 'other.txt'), 'other');
+  writeFileSync(join(other, 'AGENTS.md'), 'Instructions of the other.\n');
+
+  const untrusted = await chosen(f, other, false);
+  const refused = await f.call('move-session', { id, workspaceId: untrusted });
+  assert.equal(refused.ok, false);
+  assert.match(refused.error!, /trust this workspace first/);
+  assert.equal(f.session().executionPath, f.workspace);
+
+  const workspaceId = await chosen(f, other);
+  const moved = await f.call('move-session', { id, workspaceId });
+  assert.equal(moved.ok, true, moved.error);
+  assert.equal(f.active(), id);
+  assert.equal(f.session().workspaceId, workspaceId);
+  assert.equal(f.session().executionPath, other);
+  assert.equal(f.session().mode, 'accept-edits');
+  assert.equal((await f.ask('where?')).text, 'in the other');
+  const last = f.model.requests.at(-1)!;
+  const words = last.messages.map((message) => message.content).join('\n');
+  assert.match(words, /hello/);
+  assert.match(words, /moved this conversation to another folder: .*other/);
+  assert.match(words, /other\.txt/);
+  assert.match(last.system + words, /Instructions of the other\./);
+  assert.equal(
+    f.session().messages.filter((row) => /^moved to /.test(row.text)).length,
+    1,
+  );
+  await f.restart();
+  assert.equal(f.active(), id);
+  assert.equal(f.session().workspaceId, workspaceId);
+  assert.equal((await f.ask('and now?')).text, 'still there');
+});
+
+test('a conversation whose folder was renamed, or whose path leads elsewhere, moves to where the project is now', async (t) => {
+  const f = await setup(t, [says('ready'), says('found it')]);
+  await f.ask('hello');
+  const id = f.active();
+  const now = f.workspace + '-moved';
+  renameSync(f.workspace, now);
+  await f.restart();
+  assert.notEqual(f.active(), id);
+  symlinkSync(
+    now,
+    f.workspace,
+    process.platform === 'win32' ? 'junction' : 'dir',
+  );
+  assert.equal(f.session(id).folderProblem, 'elsewhere');
+  const workspaceId = await chosen(f, now);
+  const moved = await f.call('move-session', { id, workspaceId });
+  assert.equal(moved.ok, true, moved.error);
+  assert.equal(f.session(id).folderProblem, undefined);
+  const selected = await f.call('select-session', { id });
+  assert.equal(selected.ok, true, selected.error);
+  assert.equal((await f.ask('go on')).text, 'found it');
+});
+
+test('a conversation at work is not moved, and nor is one that is there already', async (t) => {
+  const f = await setup(t, [
+    calls('execute', {
+      command: `"${process.execPath}" -e "setTimeout(() => {}, 60000)"`,
+      background: true,
+    }),
+    says('started'),
+  ]);
+  await f.call('set-mode', { mode: 'auto' });
+  await f.ask('start it');
+  const id = f.active();
+  const here = await f.call('move-session', {
+    id,
+    workspaceId: f.session().workspaceId,
+  });
+  assert.match(here.error!, /in this folder already/);
+  const other = join(f.root, 'other');
+  mkdirSync(other);
+  const busy = await f.call('move-session', {
+    id,
+    workspaceId: await chosen(f, other),
+  });
+  assert.equal(busy.ok, false);
+  assert.match(busy.error!, /stop this session before moving it/);
+  assert.equal(f.session().executionPath, f.workspace);
+});

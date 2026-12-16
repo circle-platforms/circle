@@ -17,6 +17,7 @@ import {
 import { DropdownMenu } from 'radix-ui';
 import {
   Archive,
+  FolderInput,
   FolderOpen,
   MoreHorizontal,
   Pencil,
@@ -256,6 +257,14 @@ export function SessionMenu({
           holdFocus.current = true;
           onRename();
         }}
+      />
+      <Item
+        icon={FolderInput}
+        label={t('move to folder…')}
+        disabled={
+          !!session.archivedAt || session.occupied || deletionUnderWay(session)
+        }
+        onSelect={() => onDialog('move-session', session.id)}
       />
       <Item
         icon={Archive}

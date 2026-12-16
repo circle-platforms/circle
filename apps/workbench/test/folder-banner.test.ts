@@ -9,7 +9,11 @@ import { WorkspaceFolderError } from '../../../src/workspace_folder.ts';
 
 const shown = (state: Parameters<typeof FolderBanner>[0]['state']) =>
   renderToStaticMarkup(
-    createElement(FolderBanner, { state, path: '/work/project' }),
+    createElement(FolderBanner, {
+      state,
+      path: '/work/project',
+      onChoose: () => {},
+    }),
   );
 
 test('the banner names the folder, what happened to it and what that stops', () => {

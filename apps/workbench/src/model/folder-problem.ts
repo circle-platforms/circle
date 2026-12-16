@@ -17,6 +17,14 @@ export function folderProblemText(
   return t('{path} leads to another folder now', { path });
 }
 
+/** The same beside the folder's own path, which is not said again. */
+export function folderStateText(state: WorkspaceFolderState): string {
+  if (state === 'missing') return t('gone: deleted, renamed or moved');
+  if (state === 'not-a-folder') return t('a file now, not a folder');
+  if (state === 'unreadable') return t('cannot be opened: permission denied');
+  return t('leads to another folder now');
+}
+
 /** What that means for the conversation: one line under the first. */
 export function folderConsequenceText(state: WorkspaceFolderState): string {
   return state === 'elsewhere'

@@ -191,6 +191,7 @@ export const model: Record<string, string> = {
   'Choose a session to open: /resume [n|id]':
     '选择要打开的会话：/resume [n|id]',
   'Resume the previous session': '回到上一个会话',
+  'Move this session to another folder': '把此会话移到另一个文件夹',
   'Set session display name: /name <title>': '设置会话名称：/name <标题>',
   'Show the session: id, title, messages, tokens':
     '显示会话：ID、标题、消息、token',

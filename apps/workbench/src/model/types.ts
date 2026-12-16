@@ -59,6 +59,7 @@ export type DialogId =
   | 'editor'
   | 'connect'
   | 'trust'
+  | 'move-session'
   | 'preview'
   | 'hotkeys'
   | 'exit'
