@@ -192,6 +192,15 @@ export const conversation: Record<string, string> = {
   'waits for your message after {n} turns in a row started by jobs':
     '已连续由任务触发 {n} 轮，等待下一条消息',
   'title failed · {message}': '标题失败 · {message}',
+  'folder {path} is gone: it was deleted, renamed or moved':
+    '文件夹 {path} 已不存在：被删除、改名或搬走了',
+  '{path} is not a folder any more: a file has its name':
+    '{path} 已不是文件夹：现在是一个同名文件',
+  'folder {path} cannot be opened: permission denied':
+    '文件夹 {path} 打不开：没有权限',
+  '{path} leads to another folder now': '{path} 现在指向另一个文件夹',
+  'this conversation does not go on there': '此会话不会在那里继续',
+  'commands cannot run until the folder is back': '文件夹恢复之前不能运行命令',
   'archived conversation · read only': '已归档对话 · 只读',
   'restore conversation': '恢复对话',
   // the composer

@@ -79,7 +79,9 @@ A conversation outlives its folder. When the workspace folder is deleted, rename
 - Hooks still run, from [another folder](hooks.md#what-a-hook-receives).
 - A [loop](scheduled-tasks.md#loops-in-an-open-conversation) stops and a goal pauses at their next turn, with the reason.
 
-When a folder is back under the same path, the conversation works in it again, without a question and without a restart.
+When a folder is back under the same path, the conversation works in it again, without a question and without a restart. Trust goes by the path, so another folder made there is worked in too. A path that now leads to a different folder, through a link, is not followed by the desktop application.
+
+The desktop application shows a banner over the message box for as long as the folder is gone. Its other commands, such as settings, secrets and signing out, do not depend on the folder, and the conversation can still be read, renamed, archived and deleted. A conversation whose [worktree](desktop.md#another-checkout-of-the-project) was deleted goes back to its project's own folder and says so.
 
 ## Undo and redo
 

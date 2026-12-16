@@ -292,12 +292,21 @@ export function App() {
     session.executionWorkspaceId ?? session.workspaceId;
   useEffect(
     () =>
-      runtime.mode === 'live' && snapshot.runtime?.connected
+      // A folder that is gone has no stream; it is asked for once the folder is back
+      runtime.mode === 'live' &&
+      snapshot.runtime?.connected &&
+      !session.folderProblem
         ? connectWorkspaceStreams(executionWorkspaceId, session.id, (error) =>
             notify(String(error)),
           )
         : undefined,
-    [runtime, session.id, executionWorkspaceId, snapshot.runtime?.connected],
+    [
+      runtime,
+      session.id,
+      executionWorkspaceId,
+      snapshot.runtime?.connected,
+      session.folderProblem,
+    ],
   );
   const workspace = snapshot.workspaces.find(
     (item) => item.id === session.workspaceId,
