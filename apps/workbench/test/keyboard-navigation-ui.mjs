@@ -166,6 +166,38 @@ try {
         .querySelector('.native-code-editor .view-lines')
         ?.textContent.includes('ξ'),
   );
+  // A resting pointer waits for a button's tooltip, the keyboard does not. The page's own
+  // clock is stepped, so how fast the machine is does not decide it.
+  const tipPage = await browser.newPage({
+    viewport: { width: 1280, height: 900 },
+  });
+  tipPage.setDefaultTimeout(8000);
+  tipPage.on('pageerror', (e) => errors.push(String(e)));
+  await tipPage.addInitScript(() =>
+    localStorage.setItem('circle.workbench.language', 'en'),
+  );
+  await tipPage.clock.install();
+  await tipPage.goto(server.resolvedUrls.local[0] + '#/session/session1');
+  const tipButton = tipPage.getByRole('button', {
+    name: 'hide sidebar',
+    exact: true,
+  });
+  await tipButton.waitFor();
+  await tipPage.clock.pauseAt(
+    (await tipPage.evaluate(() => Date.now())) + 1000,
+  );
+  const tip = tipPage.getByRole('tooltip');
+  await tipButton.hover();
+  await tipPage.clock.runFor(440);
+  assert.equal(await tip.count(), 0, 'no tooltip before 450 ms of hovering');
+  await tipPage.clock.runFor(20);
+  await tip.waitFor({ state: 'attached' });
+  await tipPage.mouse.move(640, 450, { steps: 10 });
+  await tipPage.clock.runFor(1000);
+  await tip.waitFor({ state: 'detached' });
+  await tipButton.focus();
+  await tip.waitFor({ state: 'attached' });
+  await tipPage.close();
   assert.deepEqual(errors, []);
   console.log(
     'original-shell quick open, file/Inspector continuity, palette focus, draft/selection and exact reading scroll passed',

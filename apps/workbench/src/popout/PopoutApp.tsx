@@ -12,6 +12,7 @@ import { desktopHost } from '../host';
 import { t } from '../i18n';
 import { DraftProvider } from '../app/draft';
 import type { AddToDraft } from '../model/draft-attachments';
+import { TOOLTIP_DELAY_MS } from '../model/tooltip';
 import { connectWorkspaceStreams } from '../model/workspace-client';
 import { applyTheme } from '../theme';
 import type { PopoutKind } from '../../../desktop/src/contracts';
@@ -123,7 +124,7 @@ export function PopoutApp({
       </div>
     );
   return (
-    <Tooltip.Provider delayDuration={300}>
+    <Tooltip.Provider delayDuration={TOOLTIP_DELAY_MS}>
       <DraftProvider value={toMainWindow}>
         <ModeChromeProvider
           value={{
