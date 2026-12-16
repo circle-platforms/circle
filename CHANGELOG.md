@@ -4,6 +4,17 @@ All notable changes to Circle are listed here, newest first. Circle generally fo
 
 ## Unreleased
 
+## 1.24.0 - 2026-12-16
+
+### Added
+- **`/cd <path>` moves the conversation you are in to another folder, its history with it.** After a project was renamed or moved, opening one of its conversations from the new place made a copy, and nothing moved one. The history, mode, model, thinking depth and plan come along, the session is listed under the new folder and no copy stays. The new folder's settings, hooks, MCP servers, skills, subagents and instruction files apply at once, and a folder you have not trusted is asked about first. The conversation has to be at rest. In the terminal the path can be relative, start with `~`, be quoted or dragged in, and `tab` completes folders; in the desktop application **move to folder…** in the session's ⋯ menu and the title menu, **choose folder…** in the banner of a folder that is gone, and `/cd` open the system's folder dialog. See [Move to another folder](docs/sessions.md#move-to-another-folder).
+
+### Fixed
+- **A hook that refuses writes still refuses them when the workspace folder is gone.** The hook was started in the folder, so once the folder was deleted or renamed it could not start, a hook that cannot start has failed, and the write went through. Hooks now run in the first folder that exists of the project's folder, the project a worktree conversation came from, your home folder and the temporary folder; `cwd` still names the folder of the call. A hook whose own script was in the deleted folder still fails, and only `"onFailure": "block"` stops the call then. See [Hooks](docs/hooks.md).
+- **A scheduled run whose folder is gone fails and says why.** It used to start in the data folder, and with a space in the path it ran the prompt there with `--trust` (and `--yolo`, when the task had it).
+- **A conversation goes on when its workspace folder is deleted, renamed, replaced by a file or closed to you.** It used to end with `ENOENT … realpath`. Now the transcript says the folder is gone and the model is told, once, and again when it is back. Commands are not run, `grep` and `glob` answer with an error that names the folder instead of "No matches found", and writing a file makes the folder again in the terminal and the desktop alike, saying so. A folder made again at the same path is worked in without a restart. In the desktop application a banner shows while the folder is gone; signing out, secrets, the update check and other commands work, and the conversation can still be read and deleted. A last folder that is a file or cannot be read no longer stops the desktop from starting, and a conversation whose worktree was deleted goes on in its project. `circle` started in a deleted folder says what to do, and `--version` answers. See [When the folder is gone](docs/sessions.md#when-the-folder-is-gone).
+- **Closing no longer waits for ever on a background command the system refused to start.**
+
 ## 1.23.1 - 2026-12-14
 
 ### Fixed
