@@ -4416,7 +4416,10 @@ export class AgentRuntime {
           active,
           { waiting: servers.waiting, trusted: servers.trusted },
         );
-        await this.syncHubLocalTools(active);
+        // A server's local tools are read and installed in the background, as when a server connects again: a pack list
+        // that is slow to come does not hold the start, a reload or the commands queued behind them. A turn still waits
+        // for them (waitForExtensionChanges), so its model request offers what was installed.
+        this.queueLocalToolsSyncs();
         this.askForProjectServers(servers.pending);
         const host = this.extensionHost(
           new Set([...base, ...this.mcp.tools].map((tool) => tool.name)),
@@ -4667,6 +4670,22 @@ export class AgentRuntime {
   private notifyExtensionChangeListeners(): void {
     for (const listener of [...this.extensionChangeListeners]) listener();
   }
+  /** The connected servers that offer a read-only `list_task_packs`: the ones whose local tools are synchronized. */
+  private localToolsServers(): string[] {
+    return this.mcp
+      .serverNames()
+      .filter(
+        (serverName) =>
+          this.mcp.hint(mcpToolName(serverName, 'list_task_packs'))
+            ?.readOnly === true,
+      );
+  }
+  /** Queues the sync of every connected server's local tools in the background. */
+  private queueLocalToolsSyncs(): void {
+    if (this.options.localContext === false || this.closing) return;
+    for (const serverName of this.localToolsServers())
+      this.queueBackgroundLocalToolsSync(serverName);
+  }
   private queueBackgroundLocalToolsSync(serverName: string): void {
     const work = this.syncHubLocalTools(
       this.integrationLifetime.signal,
@@ -4742,11 +4761,10 @@ export class AgentRuntime {
     onlyServer?: string,
   ): Promise<boolean> {
     if (this.options.localContext === false || this.closing) return false;
-    const targets = (onlyServer ? [onlyServer] : this.mcp.serverNames()).filter(
-      (serverName) =>
-        this.mcp.hint(mcpToolName(serverName, 'list_task_packs'))?.readOnly ===
-        true,
-    );
+    const offered = this.localToolsServers();
+    const targets = onlyServer
+      ? offered.filter((serverName) => serverName === onlyServer)
+      : offered;
     if (!targets.length) return false;
     let changed = false;
     const run = this.localToolsQueue.then(async () => {
@@ -5797,7 +5815,7 @@ export class AgentRuntime {
     else await this.mcp.reloadServer(name, servers.entries, reloadOptions);
     this.options.settings.mcpServers = settings.mcpServers;
     this.options.settings.projects = settings.projects;
-    await this.syncHubLocalTools(this.integrationLifetime.signal, name);
+    // The server's local tools were queued in the background when it connected again (onServerTools)
     this.harness.tools = this.withIntegrationTools(
       this.coreTools.filter((tool) => tool.name !== 'wait_jobs'),
     );
