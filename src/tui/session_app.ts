@@ -1878,6 +1878,12 @@ export class SessionApp {
             this.addNotice(event.payload.instructions_notice);
           } else if (
             event.kind === 'info' &&
+            typeof event.payload.folder_notice === 'string'
+          ) {
+            // The workspace folder went away under the conversation, or is back
+            this.addNotice(event.payload.folder_notice);
+          } else if (
+            event.kind === 'info' &&
             typeof event.payload.memory_notice === 'string'
           ) {
             // What the turn saved to the model's own memory or read from it

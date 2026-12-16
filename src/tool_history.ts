@@ -47,6 +47,7 @@ export function orderModeToolResults(messages: Message[]): Message[] {
 }
 const BATCH_NOTES = new Set([
   'mode-boundary',
+  'workspace-folder',
   'hook_notice',
   'job_notice',
   'instructions',

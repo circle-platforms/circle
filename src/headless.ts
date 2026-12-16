@@ -288,6 +288,13 @@ export class HeadlessProgress {
           `  ⎿ ${first ? Array.from(first).slice(0, 100).join('') : 'failed'}`,
         );
       }
+    } else if (
+      event.kind === 'info' &&
+      !subagent &&
+      typeof data.folder_notice === 'string'
+    ) {
+      // Always: what the run was started for is gone, or back
+      this.write(data.folder_notice);
     } else if (event.kind === 'info' && !subagent && data.model_notice) {
       const notice = data.model_notice as Record<string, unknown>;
       if (notice.event === 'retry')

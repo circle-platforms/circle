@@ -1403,6 +1403,7 @@ export class CheckpointStore {
         message.internal !== 'job_notice' &&
         message.internal !== 'hook_notice' &&
         message.internal !== 'instructions' &&
+        message.internal !== 'workspace-folder' &&
         message.internal !== 'restored',
     );
     if (!last) return false;

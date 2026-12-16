@@ -326,3 +326,139 @@ test('closing does not wait for a command the system refuses to start', async (t
   );
   await runtime.jobs.close();
 });
+
+const told = (requests: { messages: Message[] }[]): string[][] =>
+  requests.map(({ messages }) =>
+    messages
+      .filter((message) => message.internal === 'workspace-folder')
+      .map((message) => message.content),
+  );
+
+test('a conversation goes on without its folder: both sides are told once, and once more when it is back', async (t) => {
+  const dirs = layout(t);
+  const { runtime, model } = open(t, dirs, [
+    says('ready'),
+    call('execute', { command: 'echo ran' }),
+    says('it is gone'),
+    says('still gone'),
+    call('execute', { command: 'echo ran' }),
+    says('it is back'),
+  ]);
+  const notices: string[] = [];
+  runtime.bus.subscribe((event) => {
+    if (event.kind === 'info' && event.payload.folder_notice)
+      notices.push(String(event.payload.folder_notice));
+  });
+  await runtime.harness.run('hello');
+  gone(dirs)();
+  assert.equal(
+    (await runtime.harness.run('work on @a.txt')).answer,
+    'it is gone',
+  );
+  assert.equal((await runtime.harness.run('and now?')).answer, 'still gone');
+  mkdirSync(dirs.workspace);
+  assert.equal((await runtime.harness.run('now?')).answer, 'it is back');
+  const seen = told(model.requests);
+  assert.deepEqual(
+    seen.map((messages) => messages.length),
+    [0, 1, 1, 1, 2, 2],
+  );
+  assert.match(seen[1]![0]!, /no longer exists.*Commands cannot run/);
+  assert.match(seen[4]![1]!, /is there again/);
+  assert.deepEqual(
+    notices.map((notice) => notice.split(' · ')[0]),
+    ['workspace folder is gone', 'workspace folder is back'],
+  );
+  const [refused, ran] = answers(runtime);
+  assert.match(refused!, /The command was not run/);
+  assert.match(ran!, /^ran\s/);
+});
+
+test('a conversation opened again knows what it was told of its folder', async (t) => {
+  const dirs = layout(t);
+  const first = open(t, dirs, [says('ready'), says('gone')]);
+  await first.runtime.harness.run('hello');
+  gone(dirs)();
+  await first.runtime.harness.run('and now?');
+  const session = first.runtime.session.id;
+  await first.runtime.close();
+  const second = open(t, dirs, [says('still gone'), says('back')], { session });
+  await second.runtime.harness.run('still?');
+  mkdirSync(dirs.workspace);
+  await second.runtime.harness.run('now?');
+  assert.deepEqual(
+    told(second.model.requests).map((messages) => messages.length),
+    [1, 2],
+  );
+});
+
+for (const [state, away] of [
+  [
+    'replaced by a file',
+    (dirs: Layout) => {
+      rmSync(dirs.workspace, { recursive: true });
+      writeFileSync(dirs.workspace, 'a file now');
+    },
+  ],
+  [
+    'under a parent that became a file',
+    (dirs: Layout) => {
+      const parent = join(dirs.root, 'parent');
+      renameSync(parent, parent + '-moved');
+      writeFileSync(parent, 'a file now');
+    },
+  ],
+  ['closed to this user', (dirs: Layout) => chmodSync(dirs.workspace, 0o000)],
+  [
+    'under a parent closed to this user',
+    (dirs: Layout) => chmodSync(join(dirs.root, 'parent'), 0o000),
+  ],
+] as const)
+  test(
+    `a conversation goes on with its folder ${state}`,
+    { skip: state.includes('closed') && !permissionsHold },
+    async (t) => {
+      const dirs = layout(t);
+      const { runtime, model } = open(t, dirs, [
+        says('ready'),
+        call('execute', { command: 'echo ran' }),
+        call('write_file', { file_path: 'b.txt', content: 'x' }),
+        says('cannot'),
+      ]);
+      await runtime.harness.run('hello');
+      away(dirs);
+      try {
+        assert.equal(
+          (await runtime.harness.run('work on @a.txt')).answer,
+          'cannot',
+        );
+        assert.equal(told(model.requests).at(-1)!.length, 1);
+        for (const answer of answers(runtime).slice(0, 1))
+          assert.match(answer, /^The workspace folder .*was not run/);
+      } finally {
+        if (state.includes('closed')) {
+          chmodSync(join(dirs.root, 'parent'), 0o700);
+          chmodSync(dirs.workspace, 0o700);
+        }
+      }
+      assert.equal(existsSync(join(dirs.workspace, 'b.txt')), false);
+    },
+  );
+
+test('a loop in a folder that is gone stops with the reason and asks the model nothing', async (t) => {
+  const dirs = layout(t);
+  const { runtime, model } = open(t, dirs, [says('ready')]);
+  await runtime.harness.run('hello');
+  const stopped = new Promise<string>((resolve) =>
+    runtime.bus.subscribe((event) => {
+      const notice = event.payload.automation_notice as
+        { kind: string; reason?: string } | undefined;
+      if (notice?.kind === 'stopped') resolve(notice.reason ?? '');
+    }),
+  );
+  gone(dirs)();
+  runtime.sessionAutomation('loop', '5m check the build');
+  assert.match(await stopped, /no longer exists/);
+  assert.equal(model.requests.length, 1);
+  assert.equal(runtime.hasSessionAutomation, false);
+});
