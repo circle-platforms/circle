@@ -66,7 +66,7 @@ One short imperative sentence in English, capitalised, with no prefix and no ful
 
 - Keep a pull request to one change.
 - Run the tests and say so in the description.
-- Sign off every commit (`git commit -s`); see [Contributor terms](#contributor-terms).
+- Submitting a pull request accepts the [Contributor terms](#contributor-terms).
 - Fill in the checklist in the template.
 - A draft pull request runs no CI; marking it ready for review starts it. Push drafts as often as you like.
 - The merge gate is the check and a launch of the packaged desktop application on Linux, macOS and Windows. A pull request runs `check (ubuntu-24.04)`, `check (windows-latest)`, `launch (ubuntu-24.04)` and `launch (windows-latest)`; a launch packages the application and starts it: the window, the bridge to the main process, a turn against a local model and a clean quit. `check (macos-15)` and `launch (macos-15)` are skipped on the pull request and run in the merge queue, because the organization has five macOS runners shared with `main` and releases. `gh pr merge` or **Merge when ready** adds a pull request to the queue once its checks pass; the queue runs all six on top of the pull requests ahead of it before `main` moves, and a failure there takes the pull request back out.
@@ -79,17 +79,6 @@ Do not open a public issue for a vulnerability. See [SECURITY.md](SECURITY.md).
 ## Contributor terms
 
 Circle is open source today, and the people behind it may later offer it under commercial terms as well, next to the open-source version. So that this stays possible without asking every contributor again, every contribution (code, tests, documentation, design, translations) is accepted on the terms below. There is no separate form to sign: submitting a contribution means you accept them.
-
-### Sign off your commits
-
-Every commit in a pull request carries a `Signed-off-by` line with your real name and an email address you control. `git commit -s` adds it. The line is your certification of the [Developer Certificate of Origin 1.1](https://developercertificate.org/):
-
-- the contribution was created in whole or in part by you, and you have the right to submit it under the licenses of this repository; or
-- it is based on previous work that, to the best of your knowledge, is under a compatible open-source license, and you have the right to submit that work, with or without your changes, under the same licenses; or
-- it was given to you by someone who certified one of the above, and you have not changed it;
-- and you understand that the contribution, with your sign-off, is public and is kept with the project.
-
-A pull request whose commits are not signed off is not merged.
 
 ### License to the project
 
