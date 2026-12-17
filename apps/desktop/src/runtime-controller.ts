@@ -61,6 +61,11 @@ import {
 import { setTimeout as delay } from 'node:timers/promises';
 import { basename, join, relative, isAbsolute, resolve, sep } from 'node:path';
 import { AgentRuntime, type InteractionContext } from '../../../src/runtime.js';
+import { classifyModelConnectionFailure } from '../../../src/model_error.js';
+import {
+  classifyRecoverableModelPause,
+  isSpentLimit,
+} from '../../../src/model_pause.js';
 import {
   REAUTHORIZATION_REQUIRED,
   TOOLS_NOT_LISTED_AGAIN,
@@ -420,6 +425,36 @@ function folderNeed(
     return 'none';
   return IN_FOLDER.has(name) ? 'needed' : 'path';
 }
+/** Why a turn got no answer, as its failure line tells it and offers what can help. */
+function failureCauseOf(
+  payload: Record<string, unknown>,
+  protocol: string,
+): Message['failureCause'] {
+  if (payload.completion_failure) return undefined;
+  const message = String(payload.message ?? '');
+  const status =
+    typeof payload.status === 'number' ? payload.status : undefined;
+  const pause = classifyRecoverableModelPause(message, status)?.reason;
+  // Some say in their own words what a headline would hide: the date a limit ends, what a 403 is about, how to sign in
+  if (pause === 'quota' && isSpentLimit(message)) return 'spent_limit';
+  if (pause === 'auth' && protocol === 'chatgpt') return 'sign_in';
+  if (
+    pause === 'auth' &&
+    status === 403 &&
+    classifyModelConnectionFailure(message)?.kind !== 'auth'
+  )
+    return 'refused';
+  if (pause) return pause;
+  // Only what the core found to be the way to the endpoint: a refused request may name a timeout too
+  if (payload.network_failure !== true) return undefined;
+  const kind = classifyModelConnectionFailure(message, status)?.kind;
+  return kind === 'dns' ||
+    kind === 'proxy' ||
+    kind === 'tls' ||
+    kind === 'timeout'
+    ? kind
+    : 'network';
+}
 const identity = (path: string) =>
   createHash('sha256').update(path).digest('hex').slice(0, 24);
 const text = (value: unknown, label: string, max = 1_000_000) => {
@@ -634,6 +669,7 @@ interface AnchoredNotice {
   at: string;
   planCompleted?: number;
   completionFailure?: ModelCompletionFailureCode;
+  failureCause?: Message['failureCause'];
   compaction?: CompactionSnapshot;
 }
 interface SessionHistory {
@@ -726,8 +762,12 @@ export class RuntimeController {
       text: string;
       at: string;
       completionFailure?: ModelCompletionFailureCode;
+      /** Why the endpoint did not answer; a turn stopped for it is kept to go on from. */
+      failureCause?: Message['failureCause'];
     }[]
   >();
+  /** The failure line each conversation stopped at, until a turn of its starts. */
+  private stoppedAt = new Map<string, string>();
   private toolStates = new Map<
     string,
     {
@@ -3666,6 +3706,7 @@ export class RuntimeController {
         ...(failure.completionFailure
           ? { completionFailure: failure.completionFailure }
           : {}),
+        ...(failure.failureCause ? { failureCause: failure.failureCause } : {}),
         ...(typeof failure.planCompleted === 'number'
           ? { planCompleted: failure.planCompleted }
           : {}),
@@ -3901,6 +3942,7 @@ export class RuntimeController {
         mode: selected ? owner.mode : 'manual',
         meters: selected && !owner.isClosing ? this.meters(owner) : undefined,
         turn: this.turn(row.id),
+        ...(selected ? this.stopped(owner, row.head) : {}),
         compaction: history.compaction,
         changes: this.changeList(row.id),
         showThinking: !savedSettings.hide_thinking,
@@ -4667,10 +4709,17 @@ export class RuntimeController {
         this.notices.set(id, rows);
       }
     }
+    if (event.kind === 'run_start' && !event.tags.subagent)
+      this.stoppedAt.delete(id);
+    const failureCause =
+      event.kind === 'run_error' && !event.payload.interrupted
+        ? failureCauseOf(event.payload, runtime.options.settings.auth.protocol)
+        : undefined;
+    // A failed compaction has its own line; the turn it stopped has one too when the endpoint was the cause, as it can go on
     if (
       event.kind === 'run_error' &&
       !event.payload.interrupted &&
-      !event.payload.compaction_operation_id
+      (!event.payload.compaction_operation_id || failureCause)
     ) {
       const assistant = event.payload.completion_message_id
         ? runtime.store
@@ -4690,17 +4739,28 @@ export class RuntimeController {
         !event.payload.completion_failure ||
         persisted?.code !== event.payload.completion_failure
       ) {
-        const rows = this.failures.get(id) ?? [];
+        const after = runtime.store.get(id)?.head ?? null;
+        // Asked again from the same place and stopped for the same cause: the newest says it,
+        // rather than one line more each time
+        const rows = (this.failures.get(id) ?? []).filter(
+          (row) =>
+            !failureCause ||
+            row.failureCause !== failureCause ||
+            row.after !== after,
+        );
         // The endpoint's own words go under Circle's, in the details a person copies
         const provider = event.payload.provider_error as
           { code?: string; message?: string } | undefined;
         const said = provider?.message
           ? `\n${provider.code ? `${provider.code}: ` : ''}${provider.message}`
           : '';
+        const failure = `failure-${randomUUID()}`;
+        if (failureCause) this.stoppedAt.set(id, failure);
         rows.push({
-          id: `failure-${randomUUID()}`,
-          after: runtime.store.get(id)?.head ?? null,
+          id: failure,
+          after,
           text: `✖ ${String(event.payload.message ?? 'the turn failed')}${said}`,
+          ...(failureCause ? { failureCause } : {}),
           ...(event.payload.completion_failure
             ? {
                 completionFailure: event.payload
@@ -5191,11 +5251,76 @@ export class RuntimeController {
       isFolderTrusted(loadSettings(this.home), runtime!.options.workspace)
     );
   }
+  /** A kept turn refused before it starts emits no error of its own: the refusal gets a line here, and the turn stays kept. */
+  private async goOn(
+    runtime: AgentRuntime,
+    run: () => Promise<unknown>,
+  ): Promise<void> {
+    const id = runtime.session.id;
+    let started = false;
+    const off = runtime.bus.subscribe((event) => {
+      if (event.kind === 'run_start' && !event.tags.subagent) started = true;
+    });
+    try {
+      await run();
+    } catch (error) {
+      if (!started && this.cancelling.has(id)) {
+        // Stopped by the person before it started: it is not kept, and that is no failure
+        this.stoppedAt.delete(id);
+      } else if (!started && !this.closing) {
+        const after = this.store.get(id)?.head ?? null;
+        const text = `✖ ${error instanceof Error ? error.message : String(error)}`;
+        this.failures.set(id, [
+          ...(this.failures.get(id) ?? []).filter(
+            (row) => row.after !== after || row.text !== text,
+          ),
+          {
+            id: `failure-${randomUUID()}`,
+            after,
+            text,
+            at: new Date().toISOString(),
+          },
+        ]);
+      }
+      throw error;
+    } finally {
+      off();
+    }
+  }
   private maybeResumePausedTurn(runtime: AgentRuntime | undefined): boolean {
     if (!this.mayStartTurn(runtime) || !runtime!.canResumePausedTurn())
       return false;
-    this.track(runtime!.resumePausedTurn(), runtime);
+    this.track(
+      this.goOn(runtime!, () => runtime!.resumePausedTurn()),
+      runtime,
+    );
     return true;
+  }
+  /**
+   * The failure line a conversation stopped at, with nothing said after it, and whether the turn can go on from there. A
+   * rejected key or sign-in cannot: the same request would be rejected again. Replacing it goes on by itself in the open
+   * conversation.
+   */
+  private stopped(
+    runtime: AgentRuntime,
+    head: string | null,
+  ): Pick<Session, 'stopped'> {
+    const id = runtime.session.id;
+    const at = this.stoppedAt.get(id);
+    const failure = at && this.failures.get(id)?.find((row) => row.id === at);
+    if (
+      !failure ||
+      failure.after !== head ||
+      runtime.busy ||
+      this.metadata.archivedAt(id)
+    )
+      return {};
+    const resumable =
+      !['auth', 'sign_in', 'refused'].includes(failure.failureCause ?? '') &&
+      this.mayStartTurn(runtime) &&
+      (runtime.canResumePausedTurn() ||
+        runtime.canContinueNetworkInterruptedTurn());
+    return { stopped: { failure: failure.id, resumable } };
   }
   private maybeContinueInterruptedTurn(
     runtime: AgentRuntime | undefined,
@@ -5213,7 +5338,10 @@ export class RuntimeController {
       !runtime!.canContinueNetworkInterruptedTurn()
     )
       return false;
-    this.track(runtime!.continueNetworkInterruptedTurn(), runtime);
+    this.track(
+      this.goOn(runtime!, () => runtime!.continueNetworkInterruptedTurn()),
+      runtime,
+    );
     return true;
   }
   private track(
@@ -6218,6 +6346,7 @@ export class RuntimeController {
         'set-model',
         'set-auto',
         'set-effort',
+        'resume-paused-turn',
       ].includes(command.name)
     )
       throw Error('restore this session before continuing');
@@ -6606,6 +6735,7 @@ export class RuntimeController {
           this.streams.delete(target);
           this.activeRuns.delete(target);
           this.failures.delete(target);
+          this.stoppedAt.delete(target);
           this.notices.delete(target);
           this.deletionFailures.delete(target);
           this.planCompletions.delete(target);
@@ -7314,8 +7444,26 @@ export class RuntimeController {
         return {};
       }
       case 'resume-paused-turn': {
-        if (!this.maybeResumePausedTurn(runtime))
+        if (
+          !this.mayStartTurn(runtime) ||
+          (!runtime.canResumePausedTurn() &&
+            !runtime.canContinueNetworkInterruptedTurn())
+        )
           throw Error('no paused turn to resume');
+        // A key saved elsewhere meanwhile, as by `/login` in a terminal, is the one to go on with; an endpoint
+        // that changed refuses here, with the turn still kept
+        if (runtime.usesGatewayModel) {
+          const model = runtime.harness.model.model;
+          runtime.refreshConnection(runtime.options.settings);
+          if (runtime.harness.model.model !== model) runtime.setModel(model);
+        }
+        if (
+          !this.maybeResumePausedTurn(runtime) &&
+          !this.maybeContinueNetworkInterruptedTurn(runtime)
+        )
+          throw Error('no paused turn to resume');
+        // The person asked, as with a message: a turn a finished job had started is theirs now
+        this.jobWakes.get(runtime)?.personSent();
         return {};
       }
       case 'answer': {

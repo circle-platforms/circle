@@ -1,14 +1,33 @@
 import { STREAM_PARTS, streamClass } from 'circle-design/components/streaming';
 import { ChevronRight } from 'lucide-react';
-import { useState, type ReactNode } from 'react';
+import { useId, useState, type ReactNode } from 'react';
 import { t } from '../i18n';
-import { CopyButton } from './common';
+import { textParts } from '../model/text-links';
+import { CopyButton, IconButton } from './common';
+
+/** Text as it is, its `https` addresses opened in the system's browser. */
+function LinkedText({ text }: { text: string }) {
+  return (
+    <>
+      {textParts(text).map((part, index) =>
+        part.href ? (
+          <a key={index} href={part.href} target="_blank" rel="noreferrer">
+            {part.text}
+          </a>
+        ) : (
+          part.text
+        ),
+      )}
+    </>
+  );
+}
 
 /**
  * A failure in the conversation as a line of its own, as tool lines are: the cause in red,
- * its details copied from the line's end. Opened, the line shows what the endpoint or the
- * runtime said in its own words, what to check, and what can be done next. A turn that
- * failed and a command the window asked use the same line.
+ * whole, its details copied from the line's end. Under it what to check and what can be done,
+ * where the failure has either. What the endpoint or the runtime said beyond the cause is the
+ * one thing folded, and the arrow is there only for it. A turn that failed and a command the
+ * window asked use the same line.
  */
 export function FailureRow({
   label,
@@ -21,7 +40,7 @@ export function FailureRow({
 }: {
   /** The alert's name. */
   label: string;
-  /** The one line that says what failed, in the interface language. */
+  /** The line that says what failed, in the interface language. */
   cause: string;
   /** What the endpoint or the runtime said, as sent; not the cause again. */
   detail?: string;
@@ -32,37 +51,48 @@ export function FailureRow({
   testId?: string;
 }) {
   const [open, setOpen] = useState(false);
+  const said = useId();
   return (
     <section
       className="line-row failure-row"
       role="alert"
+      // The buttons come a moment after the words, once the turn has ended: the words are not read again for them
+      aria-atomic={false}
       aria-label={label}
       data-testid={testId}
-      data-open={open || undefined}
+      data-open={(detail && open) || undefined}
     >
-      {/* The design library's failed line: the cause, opened by its head; its copy beside it */}
+      {/* The design library's failed line. Its text is not a button, so that it can be selected and its addresses opened */}
       <div className={`${streamClass()} failure-row-head`} data-state="error">
         <div className={STREAM_PARTS.fail}>
-          <button
-            type="button"
-            className={`${STREAM_PARTS.failHead} failure-summary`}
-            aria-expanded={open}
-            onClick={() => setOpen(!open)}
-          >
-            <span className={`${STREAM_PARTS.cause} runtime-failure-cause`}>
-              {cause}
-            </span>
-            <ChevronRight
-              size={13}
-              className={STREAM_PARTS.chev}
-              aria-hidden="true"
-            />
-          </button>
-          {open && (
+          <div className="failure-row-line">
+            <p className={`${STREAM_PARTS.cause} runtime-failure-cause`}>
+              <LinkedText text={cause} />
+            </p>
+            {detail && (
+              <IconButton
+                label={t('error details')}
+                className="failure-summary"
+                aria-expanded={open}
+                aria-controls={open ? said : undefined}
+                onClick={() => setOpen(!open)}
+              >
+                <ChevronRight
+                  size={13}
+                  className={STREAM_PARTS.chev}
+                  aria-hidden="true"
+                />
+              </IconButton>
+            )}
+          </div>
+          {((detail && open) || note || actions) && (
             <div className={`${STREAM_PARTS.failBody} failure-row-body`}>
-              {detail && (
-                <pre className={`${STREAM_PARTS.detail} failure-row-detail`}>
-                  {detail}
+              {detail && open && (
+                <pre
+                  id={said}
+                  className={`${STREAM_PARTS.detail} failure-row-detail`}
+                >
+                  <LinkedText text={detail} />
                 </pre>
               )}
               {note && <p className={STREAM_PARTS.hint}>{note}</p>}

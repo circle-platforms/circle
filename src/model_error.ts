@@ -106,6 +106,11 @@ export function isQuotaFailureText(
   );
 }
 
+/** What the endpoint itself said, without the status before it or the JSON around it. */
+export function endpointWords(message: string): string {
+  return parseErrorPayload(message).detail.replace(/^\d{3}\s+/, '');
+}
+
 function conciseDetail(detail: string, text: string): string {
   const picked = detail && !detail.startsWith('{') ? detail : text;
   if (!picked || picked.startsWith('{')) return '';

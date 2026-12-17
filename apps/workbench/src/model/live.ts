@@ -1224,6 +1224,7 @@ export class LiveRuntime implements RuntimePort {
         'set-default-workspace': 'set-default-workspace',
         'set-task-folder': 'set-task-folder',
         reload: 'reload',
+        'resume-paused-turn': 'resume-paused-turn',
         'clear-queue': 'clear-queue',
         'edit-queued': 'edit-queued',
         'remove-queued': 'remove-queued',

@@ -54,10 +54,10 @@ try {
           exact: true,
         });
         assert.equal(await alert.count(), 1, 'the card is one alert');
-        // A line of the conversation: what failed and the runtime's cause, folded, with
-        // the copy of its details at the line's end
-        const line = alert.getByRole('button', { expanded: false });
-        const cause = (await line.textContent()) ?? '';
+        // A line of the conversation: what failed, what to check and what can be done. Only the
+        // runtime's own words are folded, with their copy at the line's end
+        const cause =
+          (await alert.locator('.runtime-failure-cause').textContent()) ?? '';
         assert.equal(
           cause.trim(),
           `✖ ${await page.evaluate(() => window.waitFixture.failure.message)}`,
@@ -73,7 +73,26 @@ try {
             .count(),
           1,
         );
-        await line.click();
+        assert.equal(
+          await alert
+            .getByText(
+              word(
+                'check whether it ran before sending it again',
+                '先确认它是否已经执行，再重新发送',
+              ),
+              { exact: true },
+            )
+            .isVisible(),
+          true,
+        );
+        assert.equal(await alert.locator('pre').count(), 0);
+        await alert
+          .getByRole('button', {
+            name: word('error details', '错误详情'),
+            exact: true,
+            expanded: false,
+          })
+          .click();
         assert.equal(
           (await alert.locator('pre').textContent()) ?? '',
           await page.evaluate(() => window.waitFixture.failure.detail),
