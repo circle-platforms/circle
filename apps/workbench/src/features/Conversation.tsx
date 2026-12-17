@@ -829,6 +829,20 @@ export function Conversation({
     () => groupMessages(messages, { showThinking: session.showThinking }),
     [messages, session.showThinking],
   );
+  // The failure line whose turn was asked to go on and has not started yet
+  const [continuing, setContinuing] = useState<string>();
+  const continueTurn = useStableCallback(() => {
+    const failure = session.stopped?.failure;
+    const settled = () =>
+      setContinuing((now) => (now === failure ? undefined : now));
+    setContinuing(failure);
+    // The button goes away with the turn's start: the keyboard is already where the next message is written
+    input.current?.focus({ preventScroll: true });
+    // A refusal is said as a failed command is, on a line of its own
+    void Promise.resolve(
+      runtime.request('resume-paused-turn', {}, session.id),
+    ).then(settled, settled);
+  });
   const userPrompts = useMemo(
     () =>
       items.flatMap((item, index) =>
@@ -1142,8 +1156,18 @@ export function Conversation({
                             ...item.message,
                             text: completionNoticeText(item.message),
                           }}
-                          onConnection={() => onDialog('connect')}
-                          onMessage={() => input.current?.focus()}
+                          onConnection={
+                            item.message.id === session.stopped?.failure
+                              ? () => onDialog('connect')
+                              : undefined
+                          }
+                          onContinue={
+                            item.message.id === session.stopped?.failure &&
+                            session.stopped.resumable
+                              ? continueTurn
+                              : undefined
+                          }
+                          continuing={continuing === item.message.id}
                         />
                         {fileUndo(index) && (
                           <div className={`${REPLY_PARTS.foot} message-meta`}>

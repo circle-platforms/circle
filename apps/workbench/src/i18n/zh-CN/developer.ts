@@ -1,14 +1,11 @@
 export const developer: Record<string, string> = {
   'response table': '回答表格',
-  'steps that finished before the error stay done; check them before you retry.':
-    '出错前已完成的步骤不会撤销，重试前请先检查。',
   'error details': '错误详情',
-  'return to message': '返回输入框',
   'review connection': '检查连接配置',
   'copy error details': '复制错误详情',
   'quota or credit balance exhausted': '模型额度或余额已用尽',
-  'Top up your account balance or open connection settings to switch to another API key or model. Steps that finished before the error stay done.':
-    '请为账户充值，或在连接配置中更换 API 密钥或切换模型；出错前已完成的步骤不会撤销。',
+  'Top up your account balance or open connection settings to switch to another API key or model.':
+    '请为账户充值，或在连接配置中更换 API 密钥或切换模型。',
   'could not resolve model endpoint (DNS)': '无法解析模型端点域名（DNS）',
   'Check your network connection, VPN, HTTPS_PROXY / HTTP_PROXY settings, and the API base URL in connection settings.':
     '请检查网络连接、VPN、HTTPS_PROXY / HTTP_PROXY 代理环境变量，以及连接配置中的 API 地址。',

@@ -3,9 +3,12 @@ import {
   type AutomationNotice,
 } from '../../../../src/session_automation_text';
 import { storedGitHubStatusNotice } from '../../../../src/runtime_notice';
-import { classifyModelConnectionFailure } from '../../../../src/model_error';
+import {
+  classifyModelConnectionFailure,
+  type ModelErrorKind,
+} from '../../../../src/model_error';
 import type { HookNotice } from '../../../../src/hooks';
-import type { Message, WorkbenchSnapshot } from './types';
+import type { FailureCause, Message, WorkbenchSnapshot } from './types';
 import { t, locale } from '../i18n';
 import { fullTime } from './time';
 
@@ -157,19 +160,26 @@ export function runtimeStoppedNotice(
   }`;
 }
 
-/** Actionable headline and fix guidance for model quota, network, DNS, proxy, timeout, TLS, and auth failures. */
+/** Actionable headline and fix guidance for text that only its words classify, such as a connection form's. */
 export function describeModelConnectionFailure(
   text: string,
   status?: number,
 ): { headline: string; note: string } | undefined {
-  const diagnosis = classifyModelConnectionFailure(text, status);
-  if (!diagnosis) return undefined;
-  switch (diagnosis.kind) {
+  return describeFailureCause(
+    classifyModelConnectionFailure(text, status)?.kind,
+  );
+}
+
+/** Headline and fix guidance for a known cause; none where the failure's own words say it best. */
+export function describeFailureCause(
+  cause: FailureCause | ModelErrorKind | undefined,
+): { headline: string; note: string } | undefined {
+  switch (cause) {
     case 'quota':
       return {
         headline: t('quota or credit balance exhausted'),
         note: t(
-          'Top up your account balance or open connection settings to switch to another API key or model. Steps that finished before the error stay done.',
+          'Top up your account balance or open connection settings to switch to another API key or model.',
         ),
       };
     case 'dns':

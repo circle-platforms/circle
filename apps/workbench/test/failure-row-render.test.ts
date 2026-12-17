@@ -20,7 +20,6 @@ const notice = (message: Message) =>
       createElement(RuntimeNotice, {
         message: { ...message, text: completionNoticeText(message) },
         onConnection: () => {},
-        onMessage: () => {},
       }),
     ),
   );
@@ -47,9 +46,13 @@ test('a failed turn restored from the history is the same failure line as when i
     assert.match(markup, /class="line-row failure-row" role="alert"/);
     assert.match(
       markup,
-      /<span class="ch-stream-cause runtime-failure-cause">✖ model output limit reached; response incomplete<\/span>/,
+      /<p class="ch-stream-cause runtime-failure-cause">✖ model output limit reached; response incomplete<\/p>/,
     );
-    assert.match(markup, /aria-expanded="false"/);
+    // Its words are all there is: nothing to open and, with no cause to cure, nothing to press
+    assert.doesNotMatch(markup, /aria-expanded/);
+    assert.doesNotMatch(markup, /resume conversation|review connection/);
+    // The buttons, where there are any, come after the words: those are not read out again for them
+    assert.match(markup, /role="alert" aria-atomic="false"/);
   }
   // An ordinary notice stays a notice
   const quoted = notice({
@@ -120,10 +123,10 @@ test('quota and network model failures show localized cause and fix guidance whi
           parentId: 'turn',
           role: 'notice',
           text: '✖ 429 {"error":{"code":"insufficient_quota","message":"You exceeded your current quota"}}',
+          failureCause: 'quota',
           at: '2026-11-27T00:00:00Z',
         },
         onConnection: () => {},
-        onMessage: () => {},
       }),
     ),
   );
@@ -137,10 +140,10 @@ test('quota and network model failures show localized cause and fix guidance whi
           parentId: 'turn',
           role: 'notice',
           text: '✖ connection failure on 127.0.0.1:9999: fetch failed; ECONNREFUSED',
+          failureCause: 'network',
           at: '2026-11-27T00:00:00Z',
         },
         onConnection: () => {},
-        onMessage: () => {},
       }),
     ),
   );
@@ -154,10 +157,10 @@ test('quota and network model failures show localized cause and fix guidance whi
           parentId: 'turn',
           role: 'notice',
           text: '✖ DNS failure on api.example.test: fetch failed; ENOTFOUND',
+          failureCause: 'dns',
           at: '2026-11-27T00:00:00Z',
         },
         onConnection: () => {},
-        onMessage: () => {},
       }),
     ),
   );
@@ -172,10 +175,10 @@ test('quota and network model failures show localized cause and fix guidance whi
           parentId: 'turn',
           role: 'notice',
           text: '✖ invalid api key',
+          failureCause: 'auth',
           at: '2026-11-27T00:00:00Z',
         },
         onConnection: () => {},
-        onMessage: () => {},
       }),
     ),
   );
@@ -194,10 +197,10 @@ test('quota and network model failures show localized cause and fix guidance whi
           parentId: 'turn',
           role: 'notice',
           text: '✖ 400 Incorrect API key',
+          failureCause: 'auth',
           at: '2026-11-27T00:00:00Z',
         },
         onConnection: () => {},
-        onMessage: () => {},
       }),
     ),
   );
@@ -220,6 +223,110 @@ test('quota and network model failures show localized cause and fix guidance whi
   });
   assert.match(
     plain404,
-    /<span class="ch-stream-cause runtime-failure-cause">✖ 404 status code \(no body\)<\/span>/,
+    /<p class="ch-stream-cause runtime-failure-cause">✖ 404 status code \(no body\)<\/p>/,
   );
+});
+
+test('a failure offers what can help with its cause, and only where it is told that it may', () => {
+  setLanguage('en');
+  const row = (
+    failure: Partial<Message> & { text: string },
+    given: Partial<Parameters<typeof RuntimeNotice>[0]> = {
+      onConnection: () => {},
+      onContinue: () => {},
+    },
+  ) => {
+    const markup = renderToStaticMarkup(
+      provided(
+        createElement(RuntimeNotice, {
+          message: {
+            id: 'failure-live',
+            parentId: 'turn',
+            role: 'notice',
+            at: '2026-12-17T00:00:00Z',
+            ...failure,
+          },
+          ...given,
+        }),
+      ),
+    );
+    return {
+      resume: /resume conversation/.test(markup),
+      connection: /review connection/.test(markup),
+      folded: /aria-expanded/.test(markup),
+    };
+  };
+  const limit: Partial<Message> & { text: string } = {
+    text: "✖ Usage limit reached · your ChatGPT plan, or Circle's limit within it · Manage usage: https://chatgpt.com/settings/usage",
+    failureCause: 'rate_limit',
+  };
+  assert.deepEqual(row(limit), {
+    resume: true,
+    connection: false,
+    folded: false,
+  });
+  assert.deepEqual(
+    row({ text: '✖ 402 insufficient_quota', failureCause: 'quota' }),
+    { resume: true, connection: true, folded: true },
+  );
+  // The cause decides, not the words: a bodiless 504 is a timeout, and a refused request that
+  // names one is not
+  assert.deepEqual(
+    row({ text: '✖ 504 status code (no body)', failureCause: 'timeout' }),
+    { resume: true, connection: true, folded: true },
+  );
+  for (const text of [
+    "✖ 400 Extra inputs are not permitted: 'timeout'",
+    '✖ 503 upstream connect error, reset reason: connection timeout',
+  ])
+    assert.deepEqual(row({ text }, { onConnection: () => {} }), {
+      resume: false,
+      connection: false,
+      folded: false,
+    });
+  // Words that say more than a headline would stay on the line: when a limit ends, where it is set, what a 403 is about
+  for (const [text, failureCause, resume] of [
+    [
+      '✖ 400 You have reached your specified API usage limits. You will regain access on 2027-01-01 at 00:00 UTC.',
+      'spent_limit',
+      true,
+    ],
+    [
+      '✖ 403 Key limit exceeded (total limit). Manage it using https://openrouter.ai/settings/keys',
+      'spent_limit',
+      true,
+    ],
+    ['✖ 403 Country, region, or territory not supported', 'refused', false],
+  ] as const)
+    assert.deepEqual(
+      row(
+        { text, failureCause },
+        {
+          onConnection: () => {},
+          ...(resume ? { onContinue: () => {} } : {}),
+        },
+      ),
+      { resume, connection: true, folded: false },
+    );
+  // A sign-in's line keeps Circle's own words, which say what to do
+  assert.deepEqual(
+    row(
+      {
+        text: '✖ ChatGPT sign-in has ended (invalid_grant) · /login signs in again',
+        failureCause: 'sign_in',
+      },
+      { onConnection: () => {} },
+    ),
+    { resume: false, connection: true, folded: false },
+  );
+  assert.deepEqual(
+    row({ text: '✖ 400 unexpected role' }, { onConnection: () => {} }),
+    { resume: false, connection: false, folded: false },
+  );
+  // The conversation went on: a line of the record
+  assert.deepEqual(row(limit, {}), {
+    resume: false,
+    connection: false,
+    folded: false,
+  });
 });

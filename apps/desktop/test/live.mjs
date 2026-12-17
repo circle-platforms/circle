@@ -123,6 +123,7 @@ const errors = [];
 const diagnosticEvents = [];
 const phases = [];
 const gatewayRequests = [];
+let quotaRefused = false;
 const titleRequests = [];
 const gatewayEvents = [];
 let largePicture;
@@ -167,6 +168,7 @@ const scenario = (text) => {
     ['what is in the picture', 'small picture'],
     ['stream a long answer', 'streaming'],
     ['refuse this', 'HTTP refusal'],
+    ['use the last of the quota', 'used-up quota'],
   ])
     if (typeof text === 'string' && text.startsWith(prefix)) return label;
   return 'other fixture input';
@@ -556,6 +558,12 @@ try {
       res.end(
         JSON.stringify({ error: { message: 'bad request from fixture' } }),
       );
+      return;
+    }
+    if (said === 'use the last of the quota' && !quotaRefused) {
+      quotaRefused = true;
+      res.writeHead(402, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: { message: 'insufficient_quota' } }));
       return;
     }
     if (said === 'stream a long answer') {
@@ -950,12 +958,42 @@ try {
   checks.push('the conversation follows a streaming answer unless scrolled up');
   // A request the endpoint refuses stays in the conversation
   await send('refuse this');
-  // One failure line; opened, it holds what the endpoint said
+  // One failure line, read without opening it: the endpoint said no more than this, and
+  // neither other settings nor the same request again would help
   const refused = page.locator('.failure-row').filter({ hasText: '✖' }).last();
   await refused.waitFor();
-  await refused.locator('.failure-summary').click();
-  assert.match(await refused.innerText(), /400/);
+  assert.match(await refused.innerText(), /400.*bad request from fixture/);
+  assert.equal(await refused.locator('.failure-summary').count(), 0);
+  assert.equal(await refused.locator('.runtime-failure-actions').count(), 0);
   checks.push('a failed turn leaves its error in the conversation');
+  // A turn the quota stopped goes on from its line, its message asked once more and not added again
+  await send('use the last of the quota');
+  const stopped = page.locator('.failure-row').last();
+  await stopped
+    .getByRole('button', { name: 'resume conversation', exact: true })
+    .click();
+  await waitFor(async () => {
+    const [session] = (await state()).sessions;
+    return (
+      session.state === 'idle' &&
+      session.messages.at(-1)?.text === 'native gateway response'
+    );
+  }, 'the stopped turn goes on');
+  const wentOn = gatewayRequests.at(-1).messages;
+  assert.equal(
+    wentOn.filter(({ role, content }) => {
+      const said = Array.isArray(content)
+        ? content.map((part) => part.text ?? '').join('')
+        : content;
+      return role === 'user' && said === 'use the last of the quota';
+    }).length,
+    1,
+  );
+  await stopped
+    .getByRole('button', { name: 'resume conversation', exact: true })
+    .waitFor({ state: 'detached' });
+  assert.equal(await stopped.locator('.runtime-failure-actions').count(), 0);
+  checks.push('a turn the quota stopped goes on from its failure line');
   // The default workspace moves only through the settings page and the native
   // dialog's grant, never through a renderer-supplied path.
   // One folder, two spellings: the app realpaths paths through the Node inside

@@ -6,7 +6,7 @@ import { MSG_PARTS, msgClass } from 'circle-design/components/user-message';
 import { REPLY_PARTS, replyClass } from 'circle-design/components/response';
 import { BASE } from 'circle-design/base';
 import {
-  describeModelConnectionFailure,
+  describeFailureCause,
   formatRuntimeNotice,
 } from '../model/runtime-notice';
 import { FailureRow } from './FailureRow';
@@ -235,11 +235,16 @@ const usageText = (usage: NonNullable<Message['usage']>) =>
 export function RuntimeNotice({
   message,
   onConnection,
-  onMessage,
+  onContinue,
+  continuing,
 }: {
   message: Message;
-  onConnection: () => void;
-  onMessage: () => void;
+  /** Opens the connection's settings; none once the conversation went on past this line. */
+  onConnection?: () => void;
+  /** Goes on with the turn this line stopped; none when it cannot. */
+  onContinue?: () => void;
+  /** The turn was asked to go on and has not started yet. */
+  continuing?: boolean;
 }) {
   // A compaction's outcome sits on the line where it ran
   if (message.compaction && message.compaction.status !== 'running')
@@ -255,33 +260,41 @@ export function RuntimeNotice({
           : t('plan completed · {n} steps', { n: message.planCompleted })}
       </div>
     );
-  // The cause in the interface language on the line; under it, what the endpoint said
+  // The cause in the interface language on the line; folded under it, what the endpoint said
   const [cause, ...said] = message.text.split('\n');
   const rawCause = cause ?? '';
   const stripped = rawCause.replace(/^✖\s*/, '');
-  const guidance = describeModelConnectionFailure(stripped);
+  const guidance = describeFailureCause(message.failureCause);
   const rest = said.join('\n').trim();
   const detail = guidance
     ? [stripped, rest].filter(Boolean).join('\n') || undefined
     : rest || undefined;
+  // The settings are offered where they can be the cure: a key, a balance or a way to the
+  // endpoint, not a plan's limit nor a request the endpoint refused
+  const connection =
+    message.failureCause && message.failureCause !== 'rate_limit'
+      ? onConnection
+      : undefined;
   return (
     <FailureRow
       label={t('action failed')}
       cause={guidance ? `✖ ${guidance.headline}` : rawCause}
       detail={detail}
       copy={message.text}
-      note={
-        guidance
-          ? guidance.note
-          : t(
-              'steps that finished before the error stay done; check them before you retry.',
-            )
-      }
+      note={guidance?.note}
       actions={
-        <>
-          <Button onClick={onMessage}>{t('return to message')}</Button>
-          <Button onClick={onConnection}>{t('review connection')}</Button>
-        </>
+        (onContinue || connection) && (
+          <>
+            {onContinue && (
+              <Button onClick={onContinue} disabled={continuing}>
+                {t('resume conversation')}
+              </Button>
+            )}
+            {connection && (
+              <Button onClick={connection}>{t('review connection')}</Button>
+            )}
+          </>
+        )
       }
     />
   );

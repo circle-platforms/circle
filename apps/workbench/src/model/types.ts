@@ -100,6 +100,21 @@ export interface ToolCall {
   /** What a running call last said of its progress, as an MCP server reports it. */
   progress?: string;
 }
+/**
+ * Why a turn got no answer. Three keep their own words on the line, which say more than a headline would: `sign_in`, a
+ * ChatGPT sign-in its plan does not take; `spent_limit`, a limit someone set on spending; `refused`, a 403 that is not
+ * about the key. `network` is any way to the endpoint that failed and has no name of its own here.
+ */
+export type FailureCause =
+  | import('../../../../src/model_pause').ModelPauseReason
+  | 'sign_in'
+  | 'spent_limit'
+  | 'refused'
+  | 'dns'
+  | 'proxy'
+  | 'timeout'
+  | 'tls'
+  | 'network';
 export interface Message {
   /** An update while the model works (`commentary`), or its answer (`final_answer`). */
   phase?: 'commentary' | 'final_answer';
@@ -133,6 +148,8 @@ export interface Message {
   hookNotice?: import('../../../../src/hooks.js').HookNotice;
   /** A core completion diagnostic; arbitrary model/provider text stays untranslated. */
   completionFailure?: ModelCompletionFailureCode;
+  /** Why the endpoint did not answer a turn: what the failure line says and offers goes by it. */
+  failureCause?: FailureCause;
   compaction?: import('../../../../src/compaction').CompactionSnapshot;
   /** The user stopped this reply, or a crash saved no reply. */
   interrupted?: boolean;
@@ -250,6 +267,9 @@ export interface Session {
     tokens: number;
     retry?: string;
   };
+  /** The failure line (its message id) the conversation stopped at, and whether its turn can go on from there. None once
+   * something was said or a turn ran. */
+  stopped?: { failure: string; resumable: boolean };
   /** Files this session changed while the app ran, each against its first version. */
   changes?: {
     path: string;
