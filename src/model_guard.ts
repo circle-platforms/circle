@@ -279,6 +279,19 @@ export function errorKind(error: unknown): RetryKind | undefined {
     return 'inband';
   return undefined;
 }
+/** Whether a request ended for an endpoint that took too long, also when its retries ran out on it. */
+export function isTimeoutFailure(error: unknown): boolean {
+  const seen = new Set<unknown>();
+  for (
+    let current = error;
+    current && !seen.has(current);
+    current = record(current).cause
+  ) {
+    seen.add(current);
+    if (errorKind(current) === 'timeout') return true;
+  }
+  return false;
+}
 export function retryAfterMs(
   error: unknown,
   now = Date.now(),

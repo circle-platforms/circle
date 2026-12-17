@@ -160,6 +160,53 @@ test('classifyRecoverableModelPause identifies quota, auth, and rate-limit pause
     undefined,
   );
   assert.equal(classifyRecoverableModelPause('fetch failed'), undefined);
+  // A spent budget under a status that says something else
+  for (const [status, message] of [
+    [403, 'Key limit exceeded (total limit)'],
+    [403, 'Budget limit exceeded (weekly limit). Contact your org admin.'],
+    [400, 'You have reached your specified API usage limits. You will'],
+    [400, 'You have reached your specified workspace API usage limits.'],
+    [429, 'You have reached your API usage limits: your organization has'],
+  ] as const)
+    assert.deepEqual(classifyRecoverableModelPause(message, status), {
+      reason: 'quota',
+      status,
+    });
+  for (const message of [
+    'not signed in to ChatGPT · /login or `circle --init` signs in again',
+    'ChatGPT sign-in has ended (invalid_grant) · /login signs in again',
+  ])
+    assert.deepEqual(classifyRecoverableModelPause(message), {
+      reason: 'auth',
+    });
+  // A refused request may quote what the person wrote
+  for (const quoted of [
+    'why does it say usage limit reached?',
+    'fix the "key limit exceeded" message',
+    'it says not signed in to ChatGPT',
+  ])
+    assert.equal(
+      classifyRecoverableModelPause(
+        `400 [{'type': 'string_type', 'msg': 'Input should be a valid string', 'input': '${quoted}'}]`,
+        400,
+      ),
+      undefined,
+      quoted,
+    );
+  assert.deepEqual(
+    classifyRecoverableModelPause(
+      '400 {"type":"error","error":{"type":"invalid_request_error","message":"You have reached your specified API usage limits. You will regain access on 2027-01-01."}}',
+      400,
+    ),
+    { reason: 'quota', status: 400 },
+  );
+  // A used-up plan said inside an accepted stream comes without a status
+  assert.deepEqual(
+    classifyRecoverableModelPause(
+      "Usage limit reached · your ChatGPT plan, or Circle's limit within it · Manage usage: https://chatgpt.com/settings/usage",
+    ),
+    { reason: 'rate_limit', status: 429 },
+  );
 
   const home = scratch(t);
   const store = new CheckpointStore(home);

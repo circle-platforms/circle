@@ -1574,16 +1574,6 @@ export class CheckpointStore {
       last && ((last.role === 'user' && !last.shell) || last.role === 'tool'),
     );
   }
-  /** Claim and delete the network-interrupt marker atomically so reopen auto-continue fires at most once. */
-  claimNetworkInterruptedContinue(sessionId: string): boolean {
-    return this.writing([sessionId], () => {
-      if (!this.canContinueNetworkInterrupted(sessionId)) return false;
-      this.db
-        .prepare('DELETE FROM network_interrupts WHERE session_id = ?')
-        .run(sessionId);
-      return true;
-    });
-  }
   setSummary(sessionId: string, at: string, summary: string): void {
     const checkpoint = this.checkpoint(at);
     if (checkpoint?.session_id !== sessionId || !checkpoint.message)

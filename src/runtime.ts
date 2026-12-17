@@ -6020,8 +6020,7 @@ export class AgentRuntime {
     this.requireIdleSession();
     if (!this.canResumePausedTurn())
       throw new Error('no paused turn to resume');
-    this.clearPausedTurn(this.session.id);
-    this.store.clearNetworkInterrupted(this.session.id);
+    // The turn's start clears the pause: refused before that, as when the connection changed elsewhere, it stays kept
     return await this.harness.run();
   }
   canContinueInterruptedTurn(): boolean {
@@ -6062,12 +6061,9 @@ export class AgentRuntime {
     usage: Usage;
   }> {
     this.requireIdleSession();
-    if (
-      !this.canContinueNetworkInterruptedTurn() ||
-      !this.store.claimNetworkInterruptedContinue(this.session.id)
-    )
+    if (!this.canContinueNetworkInterruptedTurn())
       throw new Error('no network-interrupted turn to continue');
-    this.clearPausedTurn(this.session.id);
+    // Kept until the turn starts, as a paused one is; a stop before that clears it
     return await this.harness.run();
   }
   setModel(model: string): void {
@@ -6099,10 +6095,12 @@ export class AgentRuntime {
             throw new Error('connect an API URL, key and model first');
           },
         };
-    // A user-selected depth survives a reconnect. An implicit default belongs to its protocol.
+    // A depth chosen for this conversation or saved survives a reconnect. An implicit default belongs to its protocol.
     if (
       nextModel instanceof GatewayModel &&
-      this.options.settings.default_thinking
+      (this.options.settings.default_thinking ||
+        (this.baseModel instanceof GatewayModel &&
+          this.baseModel.settings.auth.protocol === nextSettings.auth.protocol))
     )
       nextModel.effort =
         this.baseModel instanceof GatewayModel

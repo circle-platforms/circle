@@ -23,6 +23,8 @@ import {
   type SignInOptions,
 } from '../src/chatgpt_plan.js';
 import { GatewayModel } from '../src/model.js';
+import { httpStatus } from '../src/model_guard.js';
+import { classifyRecoverableModelPause } from '../src/model_pause.js';
 import { DEFAULT_CREDENTIAL_FILES } from '../src/file_patterns.js';
 import { ApprovalPolicy, ApprovalStore } from '../src/approvals.js';
 import { resolveEndpoint } from '../src/probe.js';
@@ -630,16 +632,28 @@ test('plan errors that a repeat cannot fix stop at once with what to do; tempora
   const count = () =>
     gateway.seen.filter((item) => item.path === '/v1/responses').length;
   const user: Message = { id: 'u', role: 'user', content: 'hi' };
+  // Either way it is said, the turn is kept to go on from when the limit resets
+  const limited = (error: Error) => {
+    assert.match(
+      error.message,
+      /Usage limit reached .*Manage usage: https:\/\/chatgpt\.com\/settings\/usage/,
+    );
+    assert.equal(
+      classifyRecoverableModelPause(error.message, httpStatus(error))?.reason,
+      'rate_limit',
+    );
+    return true;
+  };
   plan.push('limit');
   await assert.rejects(
     planModel(gateway.base, home).complete(ask([user])),
-    /Usage limit reached .*Manage usage: https:\/\/chatgpt\.com\/settings\/usage/,
+    limited,
   );
   assert.equal(count(), 1);
   plan.push('failed-limit');
   await assert.rejects(
     planModel(gateway.base, home).complete(ask([user])),
-    /Usage limit reached/,
+    limited,
   );
   assert.equal(count(), 2);
   plan.push('admission');

@@ -40,7 +40,7 @@ import {
   written,
   type Redactor,
 } from './secrets.js';
-import { httpStatus } from './model_guard.js';
+import { httpStatus, isTimeoutFailure } from './model_guard.js';
 import { isNetworkFailure, networkErrorReason } from './net.js';
 import {
   occupiedSessionMessage,
@@ -1762,7 +1762,10 @@ export class Harness {
             : {}),
           message: redact(runErrorMessage),
           interrupted: signal.aborted,
-          ...(networkReason ? { network_failure: true } : {}),
+          // A stream that went quiet or a gateway's 504 is a timeout too, with no connection error to name
+          ...(networkReason || (!signal.aborted && isTimeoutFailure(failure))
+            ? { network_failure: true }
+            : {}),
           // 401 or 403: the endpoint turned the key down
           status: signal.aborted ? undefined : httpStatus(failure),
           ...(!signal.aborted && failure instanceof ModelCompletionFailure
