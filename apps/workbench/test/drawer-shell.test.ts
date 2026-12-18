@@ -202,6 +202,21 @@ test(
       Math.abs(beside.height - beside.viewHeight) < 1,
       'the list is as tall as the difference beside it',
     );
+    // Only the split turns: the mode's bar stays over it in whatever container holds the
+    // mode, as the library's window frame (ch-wb) is one
+    const barOver = await page.evaluate(() => {
+      const drawer = document.querySelector<HTMLElement>('.work-drawer')!;
+      drawer.style.containerType = 'inline-size';
+      const bar = document
+        .querySelector('.changes-mode > header')!
+        .getBoundingClientRect();
+      const split = document
+        .querySelector('.ch-drawer-split')!
+        .getBoundingClientRect();
+      drawer.style.containerType = '';
+      return bar.bottom <= split.top + 1 && bar.width > split.width - 1;
+    });
+    assert.equal(barOver, true, 'the bar stays over the list and difference');
     await page.keyboard.press('Home');
     await page.setViewportSize({ width: 1520, height: 980 });
     await page
