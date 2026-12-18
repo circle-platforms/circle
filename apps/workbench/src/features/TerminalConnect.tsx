@@ -78,7 +78,7 @@ export function TerminalConnect({
             ))}
           </div>
         </div>
-        <div className="term-connect-row">
+        <div className={FIELD_PARTS.row}>
           <label className={`${FIELD_PARTS.field} term-connect-field`}>
             <span className={FIELD_PARTS.label}>{t('address')}</span>
             <input
