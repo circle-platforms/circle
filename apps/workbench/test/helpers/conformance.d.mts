@@ -2,7 +2,8 @@ import type { Page } from 'playwright';
 
 export interface KnownFinding {
   rule: string;
-  key: string;
+  key?: string;
+  keyIncludes?: string;
   issue: number;
   test?: string;
   platforms?: string[];

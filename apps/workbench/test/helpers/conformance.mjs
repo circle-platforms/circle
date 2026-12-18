@@ -26,7 +26,10 @@ const root = fileURLToPath(new URL('../../../..', import.meta.url));
 const knownFile = fileURLToPath(
   new URL('../conformance-known.json', import.meta.url),
 );
-/** Known findings: { rule, key, issue, test?, platforms? }. Without `test` an entry holds for every check. */
+/**
+ * Known findings: { rule, key | keyIncludes, issue, test?, platforms? }. Without `test` an entry holds for every check.
+ * `keyIncludes` matches every finding whose key contains it: one defect that shows between many pairs of controls.
+ */
 export const known = JSON.parse(readFileSync(knownFile, 'utf8')).known;
 
 const slash = (path) => path.split(/[\\/]/).join('/');
@@ -54,7 +57,9 @@ export function knownEntry(
   return list.find(
     (entry) =>
       entry.rule === finding.rule &&
-      entry.key === finding.key &&
+      (entry.keyIncludes !== undefined
+        ? finding.key.includes(entry.keyIncludes)
+        : entry.key === finding.key) &&
       (!entry.test || entry.test === check) &&
       (!entry.platforms || entry.platforms.includes(platform)),
   );

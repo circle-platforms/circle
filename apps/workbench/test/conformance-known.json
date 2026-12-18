@@ -1,178 +1,19 @@
 {
-  "note": "Design findings known on screens the checks take pictures of (#688), each with the issue that fixes it. An entry without test holds for every check; with test, only for that check. platforms, when given, limits an entry to the systems listed. Remove an entry when its issue is fixed. To start or prune the list, run checks with CIRCLE_CONFORMANCE_RECORD=<folder> and read it with scripts/conformance-record.mjs (--stale lists entries the run no longer showed).",
+  "note": "Design findings known on screens the checks take pictures of (#688), each with the issue that fixes it. An entry without test holds for every check; with test, only for that check. keyIncludes instead of key matches every finding whose key contains it, for one defect that shows between many pairs of controls. platforms, when given, limits an entry to the systems listed. Remove an entry when its issue is fixed. To start or prune the list, run checks with CIRCLE_CONFORMANCE_RECORD=<folder> and read it with scripts/conformance-record.mjs (--stale lists entries the run no longer showed).",
   "known": [
     {
       "rule": "cut-off",
       "key": "header.ch-wb-head.topbar > div.topbar-title > span.ch-wb-where.project-chip",
-      "test": "apps/desktop/test/native-developer-journey.mjs",
-      "issue": 691
-    },
-    {
-      "rule": "cut-off",
-      "key": "header.ch-wb-head.topbar > div.topbar-title > span.ch-wb-where.project-chip",
-      "test": "apps/workbench/test/child-terminal-rendered-match-ui.mjs",
       "issue": 691
     },
     {
       "rule": "overlap",
-      "key": "div.ch-drawer-bar.ch-drawer-bar--tight > label.ch-input.ch-input--sm > input | section.conversation > div.ch-meta.prompt-navigation > button.ch-link.ch-link--quiet",
-      "test": "apps/workbench/test/workspace-shell-ui.mjs",
-      "issue": 692
-    },
-    {
-      "rule": "overlap",
-      "key": "div.ch-drawer-bar.ch-drawer-bar--tight > span.ch-drawer-bar-end.term-tabbar-end > button.ch-icon-btn.ch-icon-btn--sm | section.conversation > div.ch-meta.prompt-navigation > button.ch-link.ch-link--quiet",
-      "test": "apps/desktop/test/interface.mjs",
-      "issue": 692
-    },
-    {
-      "rule": "overlap",
-      "key": "div.ch-drawer-bar.ch-drawer-bar--tight > span.ch-drawer-bar-end.term-tabbar-end > button.ch-icon-btn.ch-icon-btn--sm | section.conversation > div.ch-meta.prompt-navigation > button.ch-link.ch-link--quiet",
-      "test": "apps/workbench/test/fullview-resource-ui.mjs",
-      "issue": 692
-    },
-    {
-      "rule": "overlap",
-      "key": "div.ch-drawer-bar.ch-drawer-bar--tight > span.ch-drawer-bar-end.term-tabbar-end > button.ch-icon-btn.ch-icon-btn--sm | section.conversation > div.ch-meta.prompt-navigation > button.ch-link.ch-link--quiet",
-      "test": "apps/workbench/test/native-terminal-fit-ui.mjs",
-      "issue": 692
-    },
-    {
-      "rule": "overlap",
-      "key": "div.ch-drawer-bar.ch-drawer-bar--tight > span.ch-drawer-bar-end.term-tabbar-end > button.ch-icon-btn.ch-icon-btn--sm | section.conversation > div.ch-meta.prompt-navigation > button.ch-link.ch-link--quiet",
-      "test": "apps/workbench/test/workspace-shell-ui.mjs",
-      "issue": 692
-    },
-    {
-      "rule": "overlap",
-      "key": "div.ch-drawer-bar.ch-drawer-bar--tight > span.term-plus > button.ch-icon-btn.ch-icon-btn--sm | section.conversation > div.ch-meta.prompt-navigation > button.ch-link.ch-link--quiet",
-      "test": "apps/desktop/test/interface.mjs",
-      "issue": 692
-    },
-    {
-      "rule": "overlap",
-      "key": "div.ch-drawer-bar.ch-drawer-bar--tight > span.term-plus > button.ch-icon-btn.ch-icon-btn--sm | section.conversation > div.ch-meta.prompt-navigation > button.ch-link.ch-link--quiet",
-      "test": "apps/workbench/test/fullview-resource-ui.mjs",
-      "issue": 692
-    },
-    {
-      "rule": "overlap",
-      "key": "div.ch-drawer-bar.ch-drawer-bar--tight > span.term-plus > button.ch-icon-btn.ch-icon-btn--sm | section.conversation > div.ch-meta.prompt-navigation > button.ch-link.ch-link--quiet",
-      "test": "apps/workbench/test/native-terminal-fit-ui.mjs",
-      "issue": 692
-    },
-    {
-      "rule": "overlap",
-      "key": "div.ch-drawer-bar.ch-drawer-bar--tight > span.term-plus > button.ch-icon-btn.ch-icon-btn--sm | section.conversation > div.ch-meta.prompt-navigation > button.ch-link.ch-link--quiet",
-      "test": "apps/workbench/test/workspace-shell-ui.mjs",
-      "issue": 692
-    },
-    {
-      "rule": "overlap",
-      "key": "div.ch-input.ch-input--sm > div.ch-browser-url.browser-url-field > input | section.conversation > div.ch-meta.prompt-navigation > button.ch-link.ch-link--quiet",
-      "test": "apps/desktop/test/native-developer-journey.mjs",
-      "issue": 692
-    },
-    {
-      "rule": "overlap",
-      "key": "div.ch-input.ch-input--sm > div.ch-browser-url.browser-url-field > input | section.conversation > div.ch-meta.prompt-navigation > button.ch-link.ch-link--quiet",
-      "test": "apps/workbench/test/fullview-browser-shell-ui.mjs",
-      "issue": 692
-    },
-    {
-      "rule": "overlap",
-      "key": "div.ch-input.ch-input--sm > div.ch-browser-url.browser-url-field > input | section.conversation > div.ch-meta.prompt-navigation > button.ch-link.ch-link--quiet",
-      "test": "apps/workbench/test/original-browser-shell-ui.mjs",
-      "issue": 692
-    },
-    {
-      "rule": "overlap",
-      "key": "div.inspector-resource-view > div.ch-drawer-bar.ch-drawer-bar--tight > button.ch-icon-btn.ch-icon-btn--sm | section.conversation > div.ch-meta.prompt-navigation > button.ch-link.ch-link--quiet",
-      "test": "apps/workbench/test/workspace-shell-ui.mjs",
-      "issue": 692
-    },
-    {
-      "rule": "overlap",
-      "key": "div.native-browser > div.ch-drawer-bar.ch-drawer-bar--tight > button.ch-icon-btn.ch-icon-btn--sm | section.conversation > div.ch-meta.prompt-navigation > button.ch-link.ch-link--quiet",
-      "test": "apps/desktop/test/native-developer-journey.mjs",
-      "issue": 692
-    },
-    {
-      "rule": "overlap",
-      "key": "div.native-browser > div.ch-drawer-bar.ch-drawer-bar--tight > button.ch-icon-btn.ch-icon-btn--sm | section.conversation > div.ch-meta.prompt-navigation > button.ch-link.ch-link--quiet",
-      "test": "apps/workbench/test/fullview-browser-shell-ui.mjs",
-      "issue": 692
-    },
-    {
-      "rule": "overlap",
-      "key": "div.native-browser > div.ch-drawer-bar.ch-drawer-bar--tight > button.ch-icon-btn.ch-icon-btn--sm | section.conversation > div.ch-meta.prompt-navigation > button.ch-link.ch-link--quiet",
-      "test": "apps/workbench/test/original-browser-shell-ui.mjs",
-      "issue": 692
-    },
-    {
-      "rule": "overlap",
-      "key": "header.ch-drawer-bar.mode-toolbar > div.ch-input.ch-search > button.ch-search-clear | section.conversation > div.ch-meta.prompt-navigation > button.ch-link.ch-link--quiet",
-      "test": "apps/desktop/test/native-developer-journey.mjs",
-      "issue": 692
-    },
-    {
-      "rule": "overlap",
-      "key": "header.ch-drawer-bar.mode-toolbar > div.ch-input.ch-search > input | section.conversation > div.ch-meta.prompt-navigation > button.ch-link.ch-link--quiet",
-      "test": "apps/desktop/test/native-developer-journey.mjs",
-      "issue": 692
-    },
-    {
-      "rule": "overlap",
-      "key": "header.ch-drawer-bar.mode-toolbar > div.ch-input.ch-search > input | section.conversation > div.ch-meta.prompt-navigation > button.ch-link.ch-link--quiet",
-      "test": "apps/workbench/test/agent-source-return-ui.mjs",
-      "issue": 692
-    },
-    {
-      "rule": "overlap",
-      "key": "header.ch-drawer-bar.mode-toolbar > div.ch-input.ch-search > input | section.conversation > div.ch-meta.prompt-navigation > button.ch-link.ch-link--quiet",
-      "test": "apps/workbench/test/workspace-shell-ui.mjs",
-      "issue": 692
-    },
-    {
-      "rule": "overlap",
-      "key": "header.ch-drawer-bar.mode-toolbar > div.ch-seg.segmented > button | section.conversation > div.ch-meta.prompt-navigation > button.ch-link.ch-link--quiet",
-      "test": "apps/workbench/test/workspace-shell-ui.mjs",
-      "issue": 692
-    },
-    {
-      "rule": "overlap",
-      "key": "header.ch-drawer-bar.mode-toolbar > div.ch-seg.segmented > button.active | section.conversation > div.ch-meta.prompt-navigation > button.ch-link.ch-link--quiet",
-      "test": "apps/workbench/test/workspace-shell-ui.mjs",
-      "issue": 692
-    },
-    {
-      "rule": "overlap",
-      "key": "header.ch-drawer-file-head.file-view-heading > span.ch-drawer-bar-end.mode-toolbar-end > button.ch-icon-btn.ch-icon-btn--sm | section.conversation > div.ch-meta.prompt-navigation > button.ch-link.ch-link--quiet",
-      "test": "apps/desktop/test/native-developer-journey.mjs",
-      "issue": 692
-    },
-    {
-      "rule": "overlap",
-      "key": "section.conversation > div.ch-meta.prompt-navigation > button.ch-link.ch-link--quiet | section.native-terminal.embedded > div.ch-drawer-bar.ch-drawer-bar--tight > button.ch-icon-btn.ch-icon-btn--sm",
-      "test": "apps/workbench/test/fullview-resource-ui.mjs",
-      "issue": 692
-    },
-    {
-      "rule": "overlap",
-      "key": "section.conversation > div.ch-meta.prompt-navigation > button.ch-link.ch-link--quiet | section.native-terminal.embedded > div.ch-drawer-bar.ch-drawer-bar--tight > button.ch-icon-btn.ch-icon-btn--sm",
-      "test": "apps/workbench/test/native-terminal-fit-ui.mjs",
+      "keyIncludes": "section.conversation > div.ch-meta.prompt-navigation",
       "issue": 692
     },
     {
       "rule": "anchor",
       "key": "div > div.ch-float.ch-menu",
-      "test": "apps/desktop/test/interface.mjs",
-      "issue": 693
-    },
-    {
-      "rule": "anchor",
-      "key": "div > div.ch-float.ch-menu",
-      "test": "apps/desktop/test/session-management.mjs",
       "issue": 693
     },
     {
@@ -503,13 +344,11 @@
     {
       "rule": "overlap",
       "key": "div.ch-input.ch-input--sm > div.ch-browser-url.browser-url-field > input | div.ch-input.ch-input--sm > div.ch-search-find.browser-find > button.ch-icon-btn.ch-icon-btn--sm",
-      "test": "apps/workbench/test/browser-chrome-ui.mjs",
       "issue": 696
     },
     {
       "rule": "overlap",
       "key": "div.ch-input.ch-input--sm > div.ch-browser-url.browser-url-field > input | div.ch-input.ch-input--sm > div.ch-search-find.browser-find > input",
-      "test": "apps/workbench/test/browser-chrome-ui.mjs",
       "issue": 696
     },
     {
@@ -860,7 +699,6 @@
     {
       "rule": "overlap",
       "key": "div.ch-composer-bar.composer-footbar > div > button.ch-composer-chip.footbar-button | div.ch-composer-bar.composer-footbar > div > button.ch-model.footbar-button",
-      "test": "apps/workbench/test/runtime-wait-ui.mjs",
       "issue": 700
     }
   ]

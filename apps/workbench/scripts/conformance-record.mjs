@@ -39,8 +39,10 @@ for (const row of rows) {
   const isKnown = known.some(
     (k) =>
       k.rule === entry.rule &&
-      k.key === entry.key &&
-      (global ? !k.test : k.test === entry.test) &&
+      (k.keyIncludes !== undefined
+        ? entry.key.includes(k.keyIncludes)
+        : k.key === entry.key) &&
+      (!k.test || k.test === row.check) &&
       (!k.platforms || k.platforms.includes(row.platform)),
   );
   if (isKnown) continue;
@@ -66,7 +68,9 @@ if (rest.includes('--stale')) {
       !shown.some(
         (row) =>
           row.rule === k.rule &&
-          row.key === k.key &&
+          (k.keyIncludes !== undefined
+            ? row.key.includes(k.keyIncludes)
+            : row.key === k.key) &&
           (!k.test || k.test === row.check),
       ),
   );

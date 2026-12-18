@@ -56,6 +56,37 @@ test('a known finding holds for its check and systems only', () => {
   );
 });
 
+test('a keyIncludes entry holds for every finding whose key contains it', () => {
+  const list: KnownFinding[] = [
+    {
+      rule: 'overlap',
+      keyIncludes: 'section.conversation > div.prompt',
+      issue: 3,
+    },
+  ];
+  for (const key of [
+    'header.bar > input | section.conversation > div.prompt > button',
+    'section.conversation > div.prompt > button | div.drawer > button',
+  ])
+    assert.equal(
+      knownEntry({ rule: 'overlap', key }, 'any', 'win32', list)?.issue,
+      3,
+    );
+  assert.equal(
+    knownEntry({ rule: 'overlap', key: 'div.a | div.b' }, 'any', 'win32', list),
+    undefined,
+  );
+  assert.equal(
+    knownEntry(
+      { rule: 'cut-off', key: 'section.conversation > div.prompt' },
+      'any',
+      'win32',
+      list,
+    ),
+    undefined,
+  );
+});
+
 test('every known finding names its rule, key and issue', () => {
   const { known } = JSON.parse(
     readFileSync(join(here, 'conformance-known.json'), 'utf8'),
@@ -63,8 +94,10 @@ test('every known finding names its rule, key and issue', () => {
   for (const entry of known) {
     // An empty key is the page itself: what the audit finds on the body has no path to it
     assert.ok(
-      entry.rule && typeof entry.key === 'string',
-      JSON.stringify(entry),
+      entry.rule &&
+        (typeof entry.key === 'string') !==
+          (typeof entry.keyIncludes === 'string'),
+      `${JSON.stringify(entry)} needs key or keyIncludes`,
     );
     assert.ok(
       Number.isInteger(entry.issue) && entry.issue > 0,
