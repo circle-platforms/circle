@@ -280,6 +280,12 @@
       "rule": "ownership",
       "key": "settings-sections",
       "issue": 698
+    },
+    {
+      "rule": "cut-off",
+      "key": "div.ch-toolgroup.tool-group > div.ch-toolgroup-list.tool-group-calls > div.ch-toolcalls.ch-toolcalls--stack",
+      "test": "apps/workbench/test/tool-text-output-ui.mjs",
+      "issue": 705
     }
   ]
 }
