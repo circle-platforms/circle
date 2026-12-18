@@ -292,11 +292,11 @@ async function captureModes(page, locale, theme, width) {
         // The frame of a short difference ends with its last line: the room left below
         // stays empty, not inside a frame drawn down to the bottom of the drawer
         await page
-          .locator('.changes-file .diff-block pre span')
+          .locator('.ch-drawer-view .diff-block pre span')
           .last()
           .waitFor();
         const blank = await page.evaluate(() => {
-          const block = document.querySelector('.changes-file .diff-block');
+          const block = document.querySelector('.ch-drawer-view .diff-block');
           const last = block.querySelector('pre').lastElementChild;
           return (
             block.getBoundingClientRect().bottom -
@@ -355,13 +355,13 @@ async function captureModes(page, locale, theme, width) {
     // scrolls there, inside its frame
     if (kind === 'changes') {
       const long = await page.evaluate(() => {
-        const block = document.querySelector('.changes-file .diff-block');
+        const block = document.querySelector('.ch-drawer-view .diff-block');
         const pre = block.querySelector('pre');
         const row = pre.lastElementChild;
         const added = Array.from({ length: 200 }, () => row.cloneNode(true));
         pre.append(...added);
         const area = document
-          .querySelector('.changes-file')
+          .querySelector('.ch-drawer-view')
           .getBoundingClientRect();
         const frame = block.getBoundingClientRect();
         const result = {

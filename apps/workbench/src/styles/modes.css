@@ -6,70 +6,16 @@
   flex: none;
 }
 
-/* Changes: the file list beside the difference when the drawer is wide enough, the
-   design library's mode list (ch-drawer-list) whose line follows it. A long difference
-   scrolls in the height that is left; a short one ends with its last line. */
+/* Changes: the list and the difference it opens are the design library's split (ch-drawer-split):
+   the list (ch-drawer-list) over the difference, beside it where the mode is 560 pixels
+   wide or more, and the difference in the view (ch-drawer-view), filling it. Here only
+   the rows, 1px apart and as wide as the list. */
 .changes-list {
-  display: flex;
-  flex: none;
-  flex-direction: column;
   gap: 1px;
-  max-height: 40%;
-  margin: 0;
-  padding: 4px 8px 10px;
-  overflow-y: auto;
-  list-style: none;
 }
 .changes-row {
   width: 100%;
   text-align: left;
-}
-/* A changed file's name is the design library's tree name, in its change's colour; here it
-   keeps its natural width up to 60% of the row, and its folder after it gives way first. */
-.changes-row > .ch-tree-name {
-  flex: none;
-  max-width: 60%;
-}
-.changes-file {
-  display: flex;
-  flex: 1 1 0;
-  flex-direction: column;
-  min-height: 0;
-  overflow: hidden;
-  /* The file's letter and path head its difference, the design library's diff head. */
-  padding: 10px 16px 0;
-}
-.changes-file .diff-block,
-.changes-file .diff-block.compact {
-  display: flex;
-  flex: 0 1 auto;
-  flex-direction: column;
-  height: auto;
-  max-height: 100%;
-  min-height: 0;
-  overflow: hidden;
-}
-.changes-file .diff-block .ch-diff-body,
-.changes-file .diff-block.compact .ch-diff-body {
-  flex: 0 1 auto;
-  min-height: 0;
-  max-height: none;
-  overflow: auto;
-}
-@container (min-width: 560px) {
-  .changes-list {
-    width: min(240px, 38%);
-    max-height: none;
-  }
-  .changes-file {
-    flex: 1 1 0;
-    min-width: 0;
-    min-height: 0;
-  }
-  .changes-list {
-    align-self: stretch;
-    min-height: 0;
-  }
 }
 
 /* Subagents: working and finished, then the one that was opened beside the list, the design

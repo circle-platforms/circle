@@ -139,7 +139,7 @@ try {
       'true',
     );
     await page
-      .locator('.changes-file')
+      .locator('.ch-drawer-view')
       .getByText('const pending = [...session.pending];')
       .first()
       .waitFor();
@@ -170,16 +170,16 @@ try {
       .filter({ hasText: 'legacy-retry.ts' })
       .click();
     await page
-      .locator('.changes-file .diff-head')
+      .locator('.ch-drawer-view .diff-head')
       .getByText(/legacy-retry/)
       .waitFor();
-    assert.equal(await page.locator('.changes-file .path-link').count(), 0);
+    assert.equal(await page.locator('.ch-drawer-view .path-link').count(), 0);
     await page
       .locator('.changes-row')
       .filter({ hasText: 'connection.ts' })
       .click();
     // Its path opens it
-    await page.locator('.changes-file .path-link').click();
+    await page.locator('.ch-drawer-view .path-link').click();
 
     // The file opens in the files mode, whose tree marks what changed
     await page.locator('.file-view').waitFor();

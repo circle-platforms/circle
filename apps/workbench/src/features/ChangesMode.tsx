@@ -94,8 +94,9 @@ function ChangeHead({
 
 /**
  * The files that differ, as one list: those this conversation changed, or everything
- * that differs from the last commit. A file shows its difference below the list, and
- * opens in the files mode from there.
+ * that differs from the last commit. A file shows its difference below the list, or
+ * beside it in a wide drawer (the design library's split), and opens in the files mode
+ * from there.
  */
 export function ChangesMode({
   selection,
@@ -234,7 +235,7 @@ export function ChangesMode({
           text={t('every change in the working folder')}
         />
       ) : (
-        <>
+        <div className={DRAWER_PARTS.split}>
           <ul
             className={`${treeClass()} ${DRAWER_PARTS.list} changes-list`}
             aria-label={t('changed files')}
@@ -258,9 +259,7 @@ export function ChangesMode({
                   </span>
                   <span className={TREE_PARTS.name}>{row.name}</span>
                   {row.folder && (
-                    <small className={`${OVERVIEW_PARTS.path} changes-folder`}>
-                      {row.folder}
-                    </small>
+                    <small className={TREE_PARTS.dir}>{row.folder}</small>
                   )}
                   <Counts row={row} />
                 </button>
@@ -268,12 +267,13 @@ export function ChangesMode({
             ))}
           </ul>
           {current && (
-            <div className="changes-file">
+            <div className={DRAWER_PARTS.view}>
               {/* The file's letter and path lead the difference's own head, as the design
                   library's diff draws it, also while the difference is being read. */}
               <DiffBlock
                 diff={diff ?? { rows: [], summary: '' }}
                 compact
+                fill
                 lead={<ChangeHead row={current} onFile={onFile} />}
               />
               {!diff && live && !sessionDiff && (
@@ -285,7 +285,7 @@ export function ChangesMode({
               )}
             </div>
           )}
-        </>
+        </div>
       )}
     </section>
   );

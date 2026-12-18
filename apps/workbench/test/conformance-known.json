@@ -13,11 +13,6 @@
     },
     {
       "rule": "ownership",
-      "key": "changes-file",
-      "issue": 697
-    },
-    {
-      "rule": "ownership",
       "key": "task-review-reject",
       "issue": 697
     },

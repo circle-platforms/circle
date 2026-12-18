@@ -581,7 +581,7 @@ export async function runNativeChildSourceJourney({
     // The call's path opens the task's own difference of the file it wrote, and the path
     // there opens the task's copy of the file
     await source.locator('.tool-row .path-link').click();
-    const change = page.locator('.changes-file:visible');
+    const change = page.locator('.ch-drawer-view:visible');
     await change.getByText(childContent.trim()).waitFor();
     await change.locator('.changes-path.path-link').click();
     await page

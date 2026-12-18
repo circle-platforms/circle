@@ -189,7 +189,7 @@ try {
     await written
       .getByRole('button', { name: 'src/cache.ts', exact: true })
       .click();
-    const change = page.locator('.changes-file');
+    const change = page.locator('.ch-drawer-view');
     await change.waitFor();
     assert.equal(
       await change.locator('.changes-path').textContent(),

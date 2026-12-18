@@ -596,11 +596,11 @@ try {
   await savedRow.click();
   assert.equal(await savedRow.locator('.overview-letter').innerText(), 'M');
   await changesMode
-    .locator('.changes-file')
+    .locator('.ch-drawer-view')
     .getByText('editor buffer survived drawer navigation')
     .first()
     .waitFor();
-  await changesMode.locator('.changes-file .path-link').waitFor();
+  await changesMode.locator('.ch-drawer-view .path-link').waitFor();
   assert.equal((await git('diff', '--cached')).trim(), '');
   assert.equal((await git('write-tree')).trim(), originalIndex);
   assert.equal((await git('rev-parse', 'HEAD')).trim(), commit);

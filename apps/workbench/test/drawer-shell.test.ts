@@ -113,9 +113,9 @@ test(
     await page
       .getByRole('button', { name: 'all uncommitted', exact: true })
       .click();
-    await page.locator('.changes-file').waitFor();
+    await page.locator('.ch-drawer-view').waitFor();
     const filled = await page.evaluate(() => {
-      const diff = document.querySelector('.changes-file');
+      const diff = document.querySelector('.ch-drawer-view');
       const drawer = document.querySelector('.work-drawer');
       const pre = diff?.querySelector('pre');
       if (!(diff instanceof HTMLElement) || !(drawer instanceof HTMLElement))
@@ -138,6 +138,51 @@ test(
       `the diff area is only ${filled.diffHeight}px`,
     );
     assert.equal(filled.maxHeight, 'none');
+    // The design library's split: the list over the difference in a drawer narrower than
+    // 560 pixels, and beside it, as tall as it, in one as wide or wider.
+    const split = () =>
+      page.evaluate(() => {
+        const list = document
+          .querySelector('.changes-list')!
+          .getBoundingClientRect();
+        const view = document
+          .querySelector('.ch-drawer-view')!
+          .getBoundingClientRect();
+        return {
+          mode: document
+            .querySelector('.ch-drawer-split')!
+            .parentElement!.getBoundingClientRect().width,
+          beside:
+            list.right <= view.left + 1 && Math.abs(list.top - view.top) < 1,
+          over: list.bottom <= view.top + 1,
+          width: list.width,
+          height: list.height,
+          viewHeight: view.height,
+        };
+      });
+    const stacked = await split();
+    assert.ok(stacked.mode < 560, `the drawer opens ${stacked.mode}px wide`);
+    assert.equal(stacked.over, true, 'a narrow drawer has the list over it');
+    const handle = page.getByRole('separator', { name: 'resize drawer' });
+    await handle.focus();
+    await page.keyboard.press('End');
+    await page.waitForFunction(
+      () =>
+        document
+          .querySelector('.ch-drawer-split')!
+          .parentElement!.getBoundingClientRect().width >= 560,
+    );
+    const beside = await split();
+    assert.equal(beside.beside, true, `the list beside it at ${beside.mode}px`);
+    assert.ok(
+      Math.abs(beside.width - Math.min(240, beside.mode * 0.38)) < 1,
+      `the list is ${beside.width}px wide in a ${beside.mode}px drawer`,
+    );
+    assert.ok(
+      Math.abs(beside.height - beside.viewHeight) < 1,
+      'the list is as tall as the difference beside it',
+    );
+    await page.keyboard.press('Home');
     await page.setViewportSize({ width: 1520, height: 980 });
     await page
       .getByRole('button', { name: 'files panel', exact: true })

@@ -1307,7 +1307,7 @@ try {
             `${path} is listed as ${letter}`,
           );
         const row = (path) => list.locator(`.changes-row[title="${path}"]`);
-        const file = mode.locator('.changes-file');
+        const file = mode.locator('.ch-drawer-view');
         const difference = async (path, line) => {
           await row(path).click();
           await file
@@ -1849,7 +1849,7 @@ try {
           .waitFor();
         await until(
           async () =>
-            (await changes.locator('.changes-file').innerText()).includes(
+            (await changes.locator('.ch-drawer-view').innerText()).includes(
               'isolated task output',
             ),
           'the task changes show what the task wrote',
