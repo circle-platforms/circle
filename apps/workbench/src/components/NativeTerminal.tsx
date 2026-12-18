@@ -88,7 +88,9 @@ import {
 import {
   claimedKeystrokes,
   encodePaste,
+  inputBytes,
   terminalInputQueue,
+  type TerminalInputItem,
   type TerminalInputRecord,
 } from '../model/terminal-input';
 import { TerminalTabs, type TerminalTab } from './TerminalTabs';
@@ -118,6 +120,16 @@ function keepTerminalActionFocus(event: Event): void {
     event.preventDefault();
 }
 
+/** A shell being made for the person, and the keyboard it holds until it is on screen. */
+type Made = {
+  session: string;
+  /** Its id, once its reply or its own tab has named it. */
+  id: string;
+  /** The conversation's terminals when it was asked for: a new one there is this one. */
+  known: Set<string>;
+  keyboard: NewTerminalKeyboard;
+};
+
 type Controls = {
   search: (
     text: string,
@@ -126,6 +138,8 @@ type Controls = {
   ) => Promise<boolean | undefined>;
   focus: () => void;
   deliver: (text: string) => void;
+  /** Keys or a paste for this terminal's shell, after anything it already took. */
+  input: (item: TerminalInputItem) => void;
   selection: () => string;
   captureSelection: () => TerminalSelectionCapture | undefined;
 };
@@ -426,6 +440,8 @@ export function NativeTerminal({
     );
   }, [commandKey, sessionId]);
   const [terminals, setTerminals] = useState<TerminalSnapshot[]>([]);
+  const terminalsNow = useRef(terminals);
+  terminalsNow.current = terminals;
   const [selectedBySession, setSelected] = useState<Record<string, string>>({});
   const [operations, setOperations] = useState<
     Record<string, { busy?: boolean; error?: string }>
@@ -453,11 +469,9 @@ export function NativeTerminal({
   const controls = useRef(new Map<string, Controls>());
   const [hasSelection, setHasSelection] = useState<Record<string, boolean>>({});
   const focusTarget = useRef<string | null>(null);
-  // The keyboard a shell being made holds; its id once the reply has named it.
-  const madeKeyboard = useRef<{
-    id: string;
-    keyboard: NewTerminalKeyboard;
-  } | null>(null);
+  // Each shell being made for the person, with the keyboard it holds: its own, so a
+  // reply ends or lands only the hold of the request it answers.
+  const making = useRef(new Set<Made>());
   // Keys typed for a terminal that did not reach it, said once in the panel.
   const [inputNotice, setInputNotice] = useState<Record<string, string>>({});
   // What is current now, for a reply or a screen that arrives after this render.
@@ -671,30 +685,28 @@ export function NativeTerminal({
     id: string,
     pickedBefore: number,
     replaced = '',
-    keyboard?: NewTerminalKeyboard,
+    made?: Made,
   ) => {
+    if (made) made.id = id;
     const last = picked.current[session];
-    // Picking the tab a restart replaces is a wish for that shell, which is now this one.
-    // Another pick keeps the keyboard where the person put it.
-    if (last && last.count !== pickedBefore && last.key !== replaced) {
-      keyboard?.cancel();
+    // Picking the tab a restart replaces is a wish for that shell, which is now this one,
+    // and so is picking the new shell's own tab before its reply. Another pick keeps the
+    // keyboard where the person put it.
+    if (
+      last &&
+      last.count !== pickedBefore &&
+      last.key !== replaced &&
+      last.key !== `local:${id}`
+    ) {
+      made?.keyboard.end('another tab');
       return;
     }
-    // In another conversation now, the shell still comes to the front of its own, but
-    // what is typed here is not for it.
-    const here = session === sessionNow.current;
+    // Shown in another conversation now, or not shown: the shell still comes to the
+    // front of its own conversation, but what is typed now is not for it.
+    if (made && session !== sessionNow.current)
+      made.keyboard.end('another conversation');
+    if (made && !activeNow.current) made.keyboard.end('panel hidden');
     focusTarget.current = id;
-    const made = madeKeyboard.current;
-    if (keyboard && here && made?.keyboard === keyboard) made.id = id;
-    else {
-      // Let go by now (the panel went, another tab was picked), made for another
-      // conversation, or another terminal brought to the front: the hold is over.
-      keyboard?.cancel();
-      if (made && made.id !== id) {
-        made.keyboard.cancel();
-        madeKeyboard.current = null;
-      }
-    }
     setDeviceChosenBySession((previous) =>
       previous[session] ? { ...previous, [session]: '' } : previous,
     );
@@ -703,20 +715,62 @@ export function NativeTerminal({
     // reply: nothing else changes then that would hand it the keyboard.
     takeKeyboard(id);
   };
+  // Held keys that will not reach the terminal they were typed for: recorded and said,
+  // never written later.
+  const dropHeld = (made: Made, items: TerminalInputItem[], why: string) => {
+    making.current.delete(made);
+    if (!items.length) return;
+    recordTerminalInput({
+      terminal: made.id,
+      phase: 'dropped',
+      bytes: items.reduce((total, item) => total + inputBytes(item), 0),
+      reason: why,
+    });
+    setInputNotice((previous) => ({
+      ...previous,
+      [made.session]: t('what you typed for the new terminal was not sent'),
+    }));
+  };
+  const endHolds = (why: string) => {
+    for (const made of [...making.current]) made.keyboard.end(why);
+  };
+  /** The shell being made that this terminal of the conversation in view may be. */
+  const makingOf = (id: string) =>
+    [...making.current].find(
+      (made) =>
+        made.keyboard.live &&
+        made.session === sessionNow.current &&
+        (made.id ? made.id === id : !made.known.has(id)),
+    );
   // A shell being made holds the keyboard from the moment it is asked for. Its menu
   // closes at once, and would otherwise hand the keyboard back to its + button.
   const makeTerminal = async (
-    make: (keyboard: NewTerminalKeyboard) => Promise<void>,
+    make: (made: Made) => Promise<void>,
+    where: { keep?: Element | null; take?: Element | null } = {},
   ) => {
-    const keyboard = holdKeyboardForNewTerminal();
-    madeKeyboard.current?.keyboard.cancel();
-    madeKeyboard.current = { id: '', keyboard };
+    const session = sessionId;
+    setInputNotice((previous) =>
+      previous[session] ? { ...previous, [session]: '' } : previous,
+    );
+    const made: Made = {
+      session,
+      id: '',
+      known: new Set(
+        terminalsNow.current
+          .filter((item) => item.sessionId === session)
+          .map((item) => item.id),
+      ),
+      keyboard: undefined as unknown as NewTerminalKeyboard,
+    };
+    made.keyboard = holdKeyboardForNewTerminal({
+      ...where,
+      onEnd: (items, why) => dropHeld(made, items, why),
+    });
+    making.current.add(made);
     try {
-      await make(keyboard);
+      await make(made);
     } catch (reason) {
-      keyboard.cancel();
-      if (madeKeyboard.current?.keyboard === keyboard)
-        madeKeyboard.current = null;
+      made.keyboard.end('the terminal could not be made');
       throw reason;
     }
   };
@@ -736,7 +790,7 @@ export function NativeTerminal({
 
   const create = () =>
     run(() =>
-      makeTerminal(async (keyboard) => {
+      makeTerminal(async (made) => {
         const capturedSession = sessionId;
         const pickedBefore = pickCount(capturedSession);
         // A tab closed in the row still holds its number until hide lands. Wait
@@ -760,67 +814,77 @@ export function NativeTerminal({
           'create',
         );
         adopt(snapshot);
-        bringToFront(capturedSession, snapshot.id, pickedBefore, '', keyboard);
+        bringToFront(capturedSession, snapshot.id, pickedBefore, '', made);
       }),
     );
 
   const createService = () =>
     run(() =>
-      makeTerminal(async (keyboard) => {
-        const capturedSession = sessionId;
-        const pickedBefore = pickCount(capturedSession);
-        const readiness =
-          servicePort || servicePattern
-            ? {
-                ...(servicePort ? { port: Number(servicePort) } : {}),
-                ...(servicePattern ? { pattern: servicePattern } : {}),
-              }
-            : undefined;
-        const snapshot = await workspaceCall<TerminalSnapshot>(
-          capturedSession,
-          'terminal',
-          'create',
-          {
-            label:
-              serviceName.trim() ||
-              [serviceFile, ...serviceArgs].join(' ').slice(0, 200),
-            cwd: serviceCwd || '.',
-            command: { file: serviceFile, args: serviceArgs },
-            ...(readiness ? { readiness } : {}),
-          },
-        );
-        adopt(snapshot);
-        bringToFront(capturedSession, snapshot.id, pickedBefore, '', keyboard);
-        setServiceOpen(false);
-      }),
+      makeTerminal(
+        async (made) => {
+          const capturedSession = sessionId;
+          const pickedBefore = pickCount(capturedSession);
+          const readiness =
+            servicePort || servicePattern
+              ? {
+                  ...(servicePort ? { port: Number(servicePort) } : {}),
+                  ...(servicePattern ? { pattern: servicePattern } : {}),
+                }
+              : undefined;
+          const snapshot = await workspaceCall<TerminalSnapshot>(
+            capturedSession,
+            'terminal',
+            'create',
+            {
+              label:
+                serviceName.trim() ||
+                [serviceFile, ...serviceArgs].join(' ').slice(0, 200),
+              cwd: serviceCwd || '.',
+              command: { file: serviceFile, args: serviceArgs },
+              ...(readiness ? { readiness } : {}),
+            },
+          );
+          adopt(snapshot);
+          // The form goes first: its focus trap would take the keyboard back.
+          setServiceOpen(false);
+          bringToFront(capturedSession, snapshot.id, pickedBefore, '', made);
+        },
+        // Its form keeps the keyboard until it closes; moving within it is no end.
+        { keep: document.activeElement?.closest('[role="dialog"]') },
+      ),
     );
 
   const restart = () =>
     run(async () => {
       if (!selected) return;
-      await makeTerminal(async (keyboard) => {
-        const capturedSession = sessionId;
-        const pickedBefore = pickCount(capturedSession);
-        const previousId = selected.id;
-        const snapshot = await terminalRequest<TerminalSnapshot>('restart', {
-          id: previousId,
-        });
-        setTerminals((current) =>
-          mergeTerminalSnapshot(
-            current.map((item) =>
-              item.id === previousId ? { ...item, hidden: true } : item,
+      const previousId = selected.id;
+      // The screen it replaces no longer takes input; keys typed there are the new one's.
+      const old = document.getElementById(`terminal-${previousId}`);
+      await makeTerminal(
+        async (made) => {
+          const capturedSession = sessionId;
+          const pickedBefore = pickCount(capturedSession);
+          const snapshot = await terminalRequest<TerminalSnapshot>('restart', {
+            id: previousId,
+          });
+          setTerminals((current) =>
+            mergeTerminalSnapshot(
+              current.map((item) =>
+                item.id === previousId ? { ...item, hidden: true } : item,
+              ),
+              snapshot,
             ),
-            snapshot,
-          ),
-        );
-        bringToFront(
-          capturedSession,
-          snapshot.id,
-          pickedBefore,
-          `local:${previousId}`,
-          keyboard,
-        );
-      });
+          );
+          bringToFront(
+            capturedSession,
+            snapshot.id,
+            pickedBefore,
+            `local:${previousId}`,
+            made,
+          );
+        },
+        { keep: old, take: old },
+      );
     });
 
   const copyAll = () =>
@@ -950,15 +1014,20 @@ export function NativeTerminal({
       return;
     const surface = controls.current.get(id);
     if (!surface) return;
-    const made = madeKeyboard.current;
-    if (made?.id === id) {
-      madeKeyboard.current = null;
-      // The hold may have ended meanwhile (a click elsewhere): the keys typed for this
-      // shell still reach it, and the keyboard stays where the person put it.
-      if (!made.keyboard.land(surface.focus, surface.deliver)) {
-        focusTarget.current = null;
+    const made = [...making.current].find(
+      (item) => item.id === id && item.keyboard.live,
+    );
+    if (made) {
+      // A dialog still open (the form it was made from) would take the keyboard back:
+      // land once it has gone.
+      if (document.querySelector('[role="dialog"]')) {
+        requestAnimationFrame(() => {
+          if (made.keyboard.live) takeKeyboard(id);
+        });
         return;
       }
+      making.current.delete(made);
+      made.keyboard.land(surface.focus, surface.input, surface.deliver);
     } else surface.focus();
     if (document.activeElement?.closest(`#terminal-${id}`)) {
       focusTarget.current = null;
@@ -972,15 +1041,19 @@ export function NativeTerminal({
     );
     takeKeyboard(id);
   }, [inFront?.id, active, requestedTerminal]);
-  // A shell still being made when the panel goes lets the keyboard go with it.
-  // Its reply, arriving later, finds no hold to land.
-  useEffect(
-    () => () => {
-      madeKeyboard.current?.keyboard.cancel();
-      madeKeyboard.current = null;
-    },
-    [],
-  );
+  // A panel hidden, or showing another conversation, before a shell being made is on
+  // screen: its keys will not reach it promptly, and are dropped rather than written
+  // when the panel is shown again.
+  useEffect(() => {
+    if (!active) endHolds('panel hidden');
+  }, [active]);
+  useEffect(() => {
+    for (const made of [...making.current])
+      if (made.session !== sessionId) made.keyboard.end('another conversation');
+  }, [sessionId]);
+  // A shell still being made when the panel goes lets the keyboard go with it. Its
+  // reply, arriving later, finds no hold to land.
+  useEffect(() => () => endHolds('panel closed'), []);
   const selectedKey = deviceSelected
     ? `dev:${deviceSelected.id}`
     : selected
@@ -988,20 +1061,34 @@ export function NativeTerminal({
       : '';
   const selectDevice = (id: string) => {
     focusTarget.current = null;
+    // A console comes to the front after a shell being made was named by its reply or
+    // its tab: that shell will not reach the front now, so its hold ends. (Before the
+    // reply, the reply still brings the shell to the front over the console.)
+    for (const made of [...making.current])
+      if (made.session === sessionId && made.id)
+        made.keyboard.end('device console');
     setDeviceChosen(id);
+  };
+  // The person reaches the shell being made before its reply, by its tab or its screen:
+  // what was typed for it goes there first, then the keyboard.
+  const reachMade = (id: string) => {
+    const made = makingOf(id);
+    if (!made) return false;
+    made.id = id;
+    focusTarget.current = id;
+    setDeviceChosen('');
+    setSelected((previous) => ({ ...previous, [sessionId]: id }));
+    takeKeyboard(id);
+    return true;
   };
   const selectTab = (key: string, fromKeyboard = false) => {
     picked.current[sessionId] = { count: pickCount(sessionId) + 1, key };
-    // Another tab picked before a shell being made reached the front keeps the keyboard.
-    // (A pick before its reply has named it ends the hold too.)
-    const made = madeKeyboard.current;
-    if (made && key !== `local:${made.id}`) {
-      made.keyboard.cancel();
-      madeKeyboard.current = null;
-    }
     if (key.startsWith('dev:')) return selectDevice(key.slice(4));
     const id = key.slice(6);
+    if (reachMade(id)) return;
     setDeviceChosen('');
+    // Another tab: a click claims the keyboard for it, which ends a hold for a shell
+    // still being made; so does the reply finding another tab picked.
     if (!fromKeyboard) {
       claimTerminalKeyboard(
         () => {
@@ -1757,6 +1844,9 @@ export function NativeTerminal({
                     takeKeyboard(item.id);
                   } else controls.current.delete(item.id);
                 }}
+                claimKeyboard={(focus, type) => {
+                  if (!reachMade(item.id)) claimTerminalKeyboard(focus, type);
+                }}
                 onInputLost={(message) =>
                   setInputNotice((previous) => ({
                     ...previous,
@@ -2081,6 +2171,7 @@ function TerminalSurface({
   onFind,
   onRestart,
   onUserKey,
+  claimKeyboard = claimTerminalKeyboard,
   onInputLost,
 }: {
   snapshot: TerminalSnapshot;
@@ -2095,10 +2186,14 @@ function TerminalSurface({
   onRestart?: () => void;
   /** A key the person typed into this shell, before it is written. */
   onUserKey?: () => void;
+  /** A press in the screen claims the keyboard for it. */
+  claimKeyboard?: (focus: () => void, type: (text: string) => void) => void;
   /** What was typed did not reach the shell after this screen had gone. */
   onInputLost?: (message: string) => void;
 }) {
   const language = useLocale();
+  const claimKeyboardRef = useRef(claimKeyboard);
+  claimKeyboardRef.current = claimKeyboard;
   const onInputLostRef = useRef(onInputLost);
   onInputLostRef.current = onInputLost;
   const onFindRef = useRef(onFind);
@@ -2108,6 +2203,7 @@ function TerminalSurface({
   const onUserKeyRef = useRef(onUserKey);
   onUserKeyRef.current = onUserKey;
   const deliverRef = useRef<(text: string) => void>(() => {});
+  const inputRef = useRef<(item: TerminalInputItem) => void>(() => {});
   const container = useRef<HTMLDivElement>(null);
   const screenReaderMode = useTerminalScreenReader();
   const instance = useRef<{ terminal: Terminal; fit: FitAddon } | null>(null);
@@ -2390,6 +2486,10 @@ function TerminalSurface({
       inputQueue.receive({ kind: 'data', data });
     };
     deliverRef.current = deliver;
+    inputRef.current = (item) => {
+      if (!inputBlocked()) noteUserKey();
+      inputQueue.receive(item);
+    };
     let pastedData: string[] | undefined;
     // The keystroke xterm is handling, so its data can be told from a key the keyboard
     // claim already typed (the claim cancels that keydown; it should never get here).
@@ -2549,6 +2649,7 @@ function TerminalSurface({
       },
       focus: () => terminal.focus(),
       deliver: (text) => deliverRef.current(text),
+      input: (item) => inputRef.current(item),
       selection: () => terminal.getSelection(),
       captureSelection: () => {
         const text = terminal.getSelection();
@@ -2580,6 +2681,7 @@ function TerminalSurface({
       bracketed = terminal.modes.bracketedPasteMode;
       detachInput();
       deliverRef.current = () => {};
+      inputRef.current = () => {};
       pasteTarget.removeEventListener('paste', paste, true);
       selection.dispose();
       selectionChange.current(false);
@@ -2648,7 +2750,7 @@ function TerminalSurface({
           if (!term) return;
           // The click is the person's. A render after it can focus the composer
           // again before the next key; the claim types that key here instead.
-          claimTerminalKeyboard(
+          claimKeyboardRef.current(
             () => {
               if (instance.current?.terminal === term) term.focus();
             },

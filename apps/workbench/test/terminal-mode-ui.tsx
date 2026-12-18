@@ -10,19 +10,22 @@ import { setLanguage } from '../src/i18n';
 // ?empty=1 starts the conversation with no shell or command of its own. ?order=event
 // sends a new shell's creation event before the reply to create, as the main process
 // does; ?order=reply sends it after. ?sr=off is a host whose screen reader is off.
+// Conversation B has no terminals, for a create there while one in A is still on its way.
 const query = new URLSearchParams(location.search),
   data = createFixtures();
 const empty = query.get('empty') === '1';
 const order = query.get('order');
 data.settings.theme = query.get('theme') === 'dark' ? 'dark' : 'light';
-data.sessions = data.sessions.slice(0, 1).map((session) => ({
-  ...session,
-  id: 'A',
-  title: 'terminal row',
-  state: 'idle',
-  messages: [],
-  attachments: [],
-}));
+data.sessions = data.sessions.slice(0, 1).flatMap((session) =>
+  ['A', 'B'].map((id) => ({
+    ...session,
+    id,
+    title: id === 'A' ? 'terminal row' : 'another conversation',
+    state: 'idle',
+    messages: [],
+    attachments: [],
+  })),
+);
 data.activeSessionId = 'A';
 // Circle's first command in terminal 1 waits for an answer, as the runtime words it.
 data.interactions = [
@@ -78,10 +81,10 @@ let seq = 0;
 const calls: Array<{ call: string; args: unknown[] }> = [];
 const record = (call: string, ...args: unknown[]) => calls.push({ call, args });
 
-const shell = (n: number) => ({
+const shell = (n: number, session = 'A') => ({
   id: `terminal-${n}`,
-  owner: 'A',
-  sessionId: 'A',
+  owner: session,
+  sessionId: session,
   epoch: 'fixture',
   cwd: '/synthetic/orbit-api',
   shell: 'zsh',
@@ -151,7 +154,7 @@ if (empty) items = [];
 const publish = (item: any) => {
   const event = {
     workspaceId,
-    sessionId: 'A',
+    sessionId: item.sessionId,
     service: 'terminal',
     resourceId: item.id,
     epoch: 'terminal-mode-journal',
@@ -160,8 +163,8 @@ const publish = (item: any) => {
     cursor: { offset: seq, seq },
     data: {
       terminalId: item.id,
-      owner: 'A',
-      sessionId: 'A',
+      owner: item.owner,
+      sessionId: item.sessionId,
       epoch: item.epoch,
       sequence: item.lastSequence,
       kind: 'snapshot',
@@ -244,10 +247,10 @@ const pushState = () => {
     listener({ kind: 'state', state: state() });
 };
 const text = (value: string) => btoa(value);
-// A reply to create held until the check lets it go: the menu has closed, and the
-// person types into a shell that is not there yet.
-let createGate: Promise<void> | undefined;
-let releaseCreate: (() => void) | undefined;
+// Replies to create (or restart) held until the check lets each go, in the order the
+// requests come: the menu has closed, and the person types into a shell not there yet.
+const gates: Array<{ wait: Promise<void>; release: () => void }> = [];
+let nextGate = 0;
 const created: string[] = [];
 // A write held until the check lets it go: keys typed meanwhile wait behind it.
 let writeGate: Promise<void> | undefined;
@@ -401,25 +404,37 @@ window.circleDesktop = {
     if (method === 'list')
       return {
         ok: true,
-        data: command.sessionId === 'A' ? structuredClone(items) : [],
+        data: structuredClone(
+          items.filter((one) => one.sessionId === command.sessionId),
+        ),
       };
-    if (method === 'create') {
-      // The lowest number no open shell's tab is using
+    if (method === 'create' || method === 'restart') {
+      const session = command.sessionId;
+      const before =
+        method === 'restart'
+          ? items.find((one) => one.id === params?.id)
+          : undefined;
+      // The lowest number no open shell's tab is using; a restart keeps its number.
       const used = new Set(
         items
-          .filter((one) => !one.hidden && !one.managedCommand)
+          .filter(
+            (one) =>
+              one.sessionId === session && !one.hidden && !one.managedCommand,
+          )
           .map((one) => one.tabNumber),
       );
       let number = 1;
       while (used.has(number)) number++;
-      const item = { ...shell(items.length + 1), tabNumber: number };
+      const item = {
+        ...shell(items.length + 1, session),
+        tabNumber: before?.tabNumber ?? number,
+        ...(before ? { restartOf: before.id } : {}),
+      };
       items = [...items, item];
       created.push(item.id);
       // The main process sends 'created' once the shell runs, before it replies.
       if (order === 'event') publish(item);
-      const gate = createGate;
-      createGate = undefined;
-      await gate;
+      await gates[nextGate++]?.wait;
       if (order === 'reply') setTimeout(() => publish(item), 0);
       return { ok: true, data: item };
     }
@@ -460,13 +475,17 @@ Object.assign(window, {
     calls,
     /** The ids of the shells create made, in order. */
     created,
-    /** The next reply to create waits for releaseCreate. */
+    /** The next reply to create or restart waits for releaseCreate; its number. */
     holdCreate: () => {
-      createGate = new Promise<void>((resolve) => {
-        releaseCreate = resolve;
+      let release!: () => void;
+      const wait = new Promise<void>((resolve) => {
+        release = resolve;
       });
+      gates.push({ wait, release });
+      return gates.length - 1;
     },
-    releaseCreate: () => releaseCreate?.(),
+    /** Lets a held reply go: the one numbered, or the last held. */
+    releaseCreate: (index = gates.length - 1) => gates[index]?.release(),
     /** The next write waits for releaseWrite. */
     holdWrite: () => {
       writeGate = new Promise<void>((resolve) => {

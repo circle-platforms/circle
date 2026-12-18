@@ -878,6 +878,307 @@ try {
     ]);
   });
 
+  // The new terminal's own tab, picked before its reply: the keys typed before the pick
+  // go there first, then those typed after it.
+  await holdCase(
+    'pick the new tab before its reply',
+    'empty=1&order=event',
+    async (f) => {
+      const { page } = f;
+      const id = await f.makeHeld();
+      await page.keyboard.type('ab');
+      await page
+        .locator(`[role="tab"][aria-controls="terminal-${id}"]`)
+        .click();
+      await f.focusIn(id);
+      await page.keyboard.type('cd');
+      await f.release();
+      assert.equal(await f.writtenAtLeast(id, 4), 'abcd');
+      assert.deepEqual(await f.dropped(), []);
+    },
+  );
+
+  // Its screen, clicked before the reply: what was held goes before what is typed there.
+  await holdCase(
+    'click the new screen before its reply',
+    'empty=1&order=event',
+    async (f) => {
+      const { page } = f;
+      const id = await f.makeHeld();
+      await page.keyboard.type('ab');
+      await page.locator(`#terminal-${id} .native-terminal-screen`).click();
+      await f.focusIn(id);
+      await page.keyboard.type('cd');
+      await f.release();
+      assert.equal(await f.writtenAtLeast(id, 4), 'abcd');
+    },
+  );
+
+  // Another tab picked before the reply: the keys held for the new terminal are dropped,
+  // recorded and said; the keys typed after go to the tab picked.
+  await holdCase(
+    'pick another tab before the reply',
+    'order=event',
+    async (f) => {
+      const { page } = f;
+      await page.getByRole('tab', { name: 'terminal 1' }).click();
+      await f.focusIn('terminal-1');
+      const id = await f.makeHeld();
+      await page.keyboard.type('ab');
+      await page.getByRole('tab', { name: 'terminal 2' }).click();
+      await f.focusIn('terminal-2');
+      await page.keyboard.type('cd');
+      await f.release();
+      assert.equal(await f.writtenAtLeast('terminal-2', 2), 'cd');
+      assert.equal(await f.written(id), '');
+      assert.deepEqual(await f.dropped(), [
+        { bytes: 2, reason: 'another terminal' },
+      ]);
+      assert.equal(await f.notice(), NOT_SENT);
+    },
+  );
+
+  // A paste during the hold waits in its place among the keys: `cd ` ⌘V Enter is one
+  // command, not `cd`.
+  await holdCase('paste during the hold', 'empty=1&order=event', async (f) => {
+    const { page } = f;
+    const id = await f.makeHeld();
+    await page.keyboard.type('cd ');
+    await page.evaluate(() => {
+      const data = new DataTransfer();
+      data.setData('text/plain', '/synthetic/project');
+      (document.activeElement ?? document.body).dispatchEvent(
+        new ClipboardEvent('paste', {
+          clipboardData: data,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+    await page.keyboard.press('Enter');
+    await f.release();
+    await f.focusIn(id);
+    const expected = 'cd /synthetic/project\r';
+    assert.equal(await f.writtenAtLeast(id, expected.length), expected);
+  });
+
+  // Option on a Mac and AltGr type characters; they are held like any other key.
+  await holdCase(
+    'Option and AltGr during the hold',
+    'empty=1&order=event',
+    async (f) => {
+      const { page } = f;
+      const id = await f.makeHeld();
+      const cdp = await page.context().newCDPSession(page);
+      const key = async (modifiers, key, code, keyCode) => {
+        await cdp.send('Input.dispatchKeyEvent', {
+          type: 'keyDown',
+          modifiers,
+          key,
+          code,
+          text: key,
+          windowsVirtualKeyCode: keyCode,
+        });
+        await cdp.send('Input.dispatchKeyEvent', {
+          type: 'keyUp',
+          modifiers,
+          key,
+          code,
+          windowsVirtualKeyCode: keyCode,
+        });
+      };
+      await page.keyboard.type('u');
+      // ⌥L on a German Mac layout types @; Control+Alt+E is AltGr+E (€) on Windows.
+      await key(1, '@', 'KeyL', 76);
+      await key(3, '€', 'KeyE', 69);
+      await page.keyboard.type('h');
+      await f.release();
+      await f.focusIn(id);
+      assert.equal(await f.writtenAtLeast(id, 4), 'u@€h');
+    },
+  );
+
+  // The panel hidden before the keyboard lands: the hold ends, the keys are dropped and
+  // said, and nothing is written when the panel is shown again.
+  await holdCase(
+    'panel hidden before the keyboard lands',
+    'empty=1&order=event',
+    async (f) => {
+      const { page } = f;
+      const id = await f.makeHeld();
+      await page.keyboard.type('ab');
+      // Another mode takes the drawer without the person's pointer, as Circle can.
+      await page.evaluate(() =>
+        document
+          .querySelector('button[aria-label^="background jobs panel"]')
+          .click(),
+      );
+      await page.locator('.native-terminal').waitFor({ state: 'hidden' });
+      await f.release();
+      await page.keyboard.type('later');
+      await page.keyboard.press('Enter');
+      await page
+        .getByRole('button', { name: 'terminal panel', exact: true })
+        .click();
+      await page.locator('.native-terminal-input-notice').waitFor();
+      assert.equal(await f.written(id), '');
+      assert.deepEqual(await f.dropped(), [
+        { bytes: 2, reason: 'panel hidden' },
+      ]);
+      assert.equal(await f.notice(), NOT_SENT);
+    },
+  );
+
+  // Escape always ends a hold; what it held is dropped and said.
+  await holdCase('Escape ends the hold', 'empty=1&order=event', async (f) => {
+    const { page } = f;
+    const id = await f.makeHeld();
+    await page.keyboard.type('ab');
+    await page.keyboard.press('Escape');
+    await page.keyboard.type('cd');
+    await f.release();
+    await f.focusIn(id);
+    assert.equal(await f.written(id), '');
+    assert.deepEqual(await f.dropped(), [{ bytes: 2, reason: 'escape' }]);
+    assert.equal(await f.notice(), NOT_SENT);
+  });
+
+  // A new conversation (⌘N) takes the keyboard for its composer: the hold ends, and the
+  // keys typed after it are the composer's, not the terminal's.
+  await holdCase(
+    'new session during the hold',
+    'empty=1&order=event',
+    async (f) => {
+      const { page } = f;
+      const id = await f.makeHeld();
+      await page.keyboard.type('ab');
+      await page.evaluate(async () => {
+        const { armComposerFocus } =
+          await import('/src/model/composer-focus.ts');
+        armComposerFocus();
+      });
+      await page.keyboard.type('cd');
+      await f.release();
+      await f.focusIn(id);
+      assert.equal(await f.written(id), '');
+      assert.deepEqual(await f.dropped(), [
+        { bytes: 2, reason: 'new session' },
+      ]);
+    },
+  );
+
+  // A service started from its form: the keyboard goes to it once the form has closed,
+  // and moving within the form does not end the hold.
+  await holdCase('service from its form', 'order=event', async (f) => {
+    const { page } = f;
+    await page
+      .getByRole('button', { name: 'terminal menu', exact: true })
+      .click();
+    await page
+      .getByRole('menuitem', { name: 'start service', exact: true })
+      .click();
+    const dialog = page.getByRole('dialog', {
+      name: 'start service',
+      exact: true,
+    });
+    await dialog.waitFor();
+    await page.evaluate(() => window.terminalModeFixture.holdCreate());
+    await dialog.getByLabel('service executable', { exact: true }).click();
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(
+      () => window.terminalModeFixture.created.length === 1,
+    );
+    const id = await page.evaluate(() => window.terminalModeFixture.created[0]);
+    await dialog.getByLabel('service name', { exact: true }).focus();
+    await f.release();
+    await dialog.waitFor({ state: 'detached' });
+    await f.focusIn(id);
+    await page.keyboard.type('xy');
+    assert.equal(await f.writtenAtLeast(id, 2), 'xy');
+    assert.deepEqual(await f.dropped(), []);
+  });
+
+  // Enter in an exited shell's screen restarts it; keys typed there before the new
+  // shell is on screen are the new shell's, first.
+  await holdCase(
+    'restart with Enter in the exited screen',
+    // The reply before the creation event: the old screen is still there, and keeps
+    // the keyboard, until the reply replaces its tab.
+    'order=reply',
+    async (f) => {
+      const { page } = f;
+      await page.getByRole('tab', { name: 'terminal 1' }).click();
+      await f.focusIn('terminal-1');
+      await page.evaluate(() =>
+        window.circleDesktop.runtimeCommand({
+          id: 'exit-1',
+          name: 'workspace-service',
+          sessionId: 'A',
+          payload: {
+            service: 'terminal',
+            method: 'close',
+            params: { id: 'terminal-1' },
+          },
+        }),
+      );
+      await page.locator('.native-terminal-dead').waitFor();
+      await page
+        .locator('#terminal-terminal-1 .native-terminal-screen')
+        .click();
+      await f.focusIn('terminal-1');
+      await page.evaluate(() => window.terminalModeFixture.holdCreate());
+      await page.keyboard.press('Enter');
+      await page.waitForFunction(
+        () => window.terminalModeFixture.created.length === 1,
+      );
+      const id = await page.evaluate(
+        () => window.terminalModeFixture.created[0],
+      );
+      await page.keyboard.type('ab');
+      await f.release();
+      await f.focusIn(id);
+      await page.keyboard.type('cd');
+      assert.equal(await f.writtenAtLeast(id, 4), 'abcd');
+      assert.equal(await f.written('terminal-1'), '');
+    },
+  );
+
+  // A late reply from a create in another conversation ends only its own hold: the
+  // keys typed for the shell being made here still reach it.
+  await holdCase(
+    'a late reply from another conversation',
+    'empty=1&order=reply',
+    async (f) => {
+      const { page } = f;
+      const first = await f.makeHeld();
+      await page.evaluate(() => {
+        location.hash = '/session/B';
+      });
+      await page.waitForFunction(
+        () =>
+          window.terminalModeFixture.calls.filter(
+            (entry) => entry.call === 'terminal.list',
+          ).length >= 2,
+      );
+      await page
+        .getByRole('button', { name: 'new terminal or device' })
+        .waitFor();
+      const second = await f.makeHeld();
+      await page.keyboard.type('ab');
+      await f.release(0);
+      // The reply's continuation runs in the task that lets it go: one turn after it,
+      // the panel has handled it.
+      await page.evaluate(
+        () => new Promise((resolve) => setTimeout(resolve, 0)),
+      );
+      await page.keyboard.type('cd');
+      await f.release(1);
+      await f.focusIn(second);
+      assert.equal(await f.writtenAtLeast(second, 4), 'abcd');
+      assert.equal(await f.written(first), '');
+    },
+  );
+
   assert.deepEqual(failures, [], failures.join('\n'));
 } finally {
   await browser?.close();

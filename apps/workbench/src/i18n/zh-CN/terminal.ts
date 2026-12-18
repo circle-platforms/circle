@@ -9,6 +9,8 @@ export const terminal: Record<string, string> = {
   'terminal closed': '终端已关闭',
   'this terminal has exited': '这个终端已退出',
   'this terminal does not take input here': '这个终端在这里不接受输入',
+  'what you typed for the new terminal was not sent':
+    '为新终端输入的内容未发送',
   'the terminal has exited; what you typed was not sent':
     '终端已退出，输入的内容未发送',
   'press enter to restart': '按 Enter 重新启动',
