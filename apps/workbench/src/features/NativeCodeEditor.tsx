@@ -1,4 +1,7 @@
-import { drawerFileMarkClass } from 'circle-design/components/drawer';
+import {
+  DRAWER_PARTS,
+  drawerFileMarkClass,
+} from 'circle-design/components/drawer';
 import { useLayoutEffect, useRef } from 'react';
 import { cssColorHex } from '../../../../src/ink/theme.ts';
 import type { GutterMark } from '../model/gutter-marks';
@@ -452,5 +455,13 @@ export function NativeCodeEditor({
     current.editor.revealRangeInCenter(selection);
     if (visibility.current) current.editor.focus();
   }, [owner, selectionIdentity]);
-  return <div className="native-code-editor" ref={container} />;
+  // Monaco is mounted straight in the design library's editor room; hidden, as while a
+  // Markdown file is read, it keeps its model and view.
+  return (
+    <div
+      className={`${DRAWER_PARTS.fileEditor} native-code-editor`}
+      hidden={!visible}
+      ref={container}
+    />
+  );
 }

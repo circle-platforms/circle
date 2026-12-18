@@ -905,34 +905,29 @@ export function FileViewer({
           {error}
         </Notice>
       )}
-      <div
-        className={`${DRAWER_PARTS.fileEditor} file-source-editor`}
-        hidden={reading}
-      >
-        <NativeCodeEditor
-          key={`${workspaceId}:${path}`}
-          workspaceId={workspaceId}
-          sessionId={session.id}
-          path={path}
-          value={value}
-          original={
-            document.content !== value ? document.content : projected?.original
-          }
-          language={language}
-          readOnly={readOnly}
-          diff={mode === 'diff'}
-          visible={!reading}
-          selection={selection}
-          // The marks are for the text on disk: while the buffer has edits of its own the
-          // editor keeps the ones it has, moved with the text.
-          marks={dirty ? undefined : marks}
-          onChange={changed}
-          // As the save button: a conflict or a missing file is settled first.
-          onSave={() => {
-            if (!conflict && !missing) perform(() => save());
-          }}
-        />
-      </div>
+      <NativeCodeEditor
+        key={`${workspaceId}:${path}`}
+        workspaceId={workspaceId}
+        sessionId={session.id}
+        path={path}
+        value={value}
+        original={
+          document.content !== value ? document.content : projected?.original
+        }
+        language={language}
+        readOnly={readOnly}
+        diff={mode === 'diff'}
+        visible={!reading}
+        selection={selection}
+        // The marks are for the text on disk: while the buffer has edits of its own the
+        // editor keeps the ones it has, moved with the text.
+        marks={dirty ? undefined : marks}
+        onChange={changed}
+        // As the save button: a conflict or a missing file is settled first.
+        onSave={() => {
+          if (!conflict && !missing) perform(() => save());
+        }}
+      />
       {markdown && (
         <div
           key={identity}
