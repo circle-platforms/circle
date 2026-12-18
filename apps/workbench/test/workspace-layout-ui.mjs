@@ -81,7 +81,7 @@ try {
           cluster: rect('.ch-wb-drawer'),
           overview: rect('.ch-wb-overview'),
           drawer: rect('.work-drawer'),
-          handle: room('.cluster-handle'),
+          handle: room('.ch-wb-drawer > .ch-split-row > .ch-split-handle'),
         };
       });
     };
