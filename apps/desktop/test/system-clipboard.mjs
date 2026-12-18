@@ -211,6 +211,7 @@ try {
       delete env[name];
   delete env.ELECTRON_RUN_AS_NODE;
   application = await launchDesktop({
+    foreground: 'reads and writes the system clipboard in a focused window',
     executablePath:
       process.env.CIRCLE_DESKTOP_EXECUTABLE ?? require('electron'),
     args: [process.env.CIRCLE_DESKTOP_APP_PATH ?? root],

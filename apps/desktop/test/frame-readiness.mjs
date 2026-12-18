@@ -64,6 +64,7 @@ const resumeGpu = () => {
 };
 try {
   app = await launchDesktop({
+    foreground: 'measures the animation frames of a shown window',
     chromiumSandbox: true,
     executablePath:
       process.env.CIRCLE_DESKTOP_EXECUTABLE ?? require('electron'),

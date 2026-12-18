@@ -33,6 +33,8 @@ let app;
 let clipboardBefore = false;
 try {
   app = await launchDesktop({
+    foreground:
+      'sends editing keys in a focused window and uses the system clipboard',
     chromiumSandbox: true,
     executablePath:
       process.env.CIRCLE_DESKTOP_EXECUTABLE ?? require('electron'),

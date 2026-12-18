@@ -294,6 +294,8 @@ async function openNewTerminal() {
 }
 try {
   app = await launchDesktop({
+    foreground:
+      'times typing in the front window, as docs/development/native-development-loop.md says',
     executablePath: executable,
     args: [appPath],
     cwd: desktopRoot,

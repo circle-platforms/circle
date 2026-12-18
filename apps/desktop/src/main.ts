@@ -691,6 +691,8 @@ function showFromTray(): void {
     void createWindow().catch(failStartup);
     return;
   }
+  // A second launch or the Dock does not show a background check's window (background-test.ts)
+  if (backgroundTest === 'hidden') return;
   if (window.isMinimized()) window.restore();
   window.show();
   window.focus();

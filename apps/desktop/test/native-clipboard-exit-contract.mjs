@@ -47,6 +47,7 @@ let owner, outer, inner, primary;
 const receipt = { status: 'failed', cleanup: {} };
 try {
   owner = await launchDesktop({
+    foreground: 'reads and writes the system clipboard',
     executablePath:
       process.env.CIRCLE_DESKTOP_EXECUTABLE ??
       createRequire(import.meta.url)('electron'),

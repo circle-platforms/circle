@@ -15,32 +15,19 @@ const here = fileURLToPath(new URL('.', import.meta.url));
 test('each system gets the background mode that keeps the keyboard and still draws', () => {
   const none = () => false;
   const some = () => true;
-  assert.equal(
-    backgroundMode({ platform: 'darwin', env: {}, xvfb: some }),
-    'hidden',
-  );
-  assert.equal(
-    backgroundMode({ platform: 'win32', env: {}, xvfb: some }),
-    'inactive',
-  );
-  assert.equal(
-    backgroundMode({ platform: 'linux', env: { CI: 'true' }, xvfb: some }),
-    'display',
-  );
-  assert.equal(
-    backgroundMode({ platform: 'linux', env: {}, xvfb: some }),
-    'private-display',
-  );
-  assert.equal(
-    backgroundMode({ platform: 'linux', env: {}, xvfb: none }),
-    'inactive',
-  );
+  const mode = (platform, env, xvfb) => backgroundMode({ platform, env, xvfb });
+  assert.equal(mode('darwin', {}, some), 'hidden');
+  assert.equal(mode('win32', {}, some), 'foreground');
+  assert.equal(mode('linux', { CI: 'true' }, none), 'display');
+  assert.equal(mode('linux', { CI: 'false' }, some), 'private-display');
+  assert.equal(mode('linux', {}, some), 'private-display');
+  assert.equal(mode('linux', {}, none), 'foreground');
 });
 
-test('a check runs in the background only with a fixture, and says why it needs the foreground', async () => {
+test('a hidden check needs a fixture, a foreground one a reason, and the flag one value', async () => {
   await assert.rejects(
-    launchDesktop({ env: { PATH: process.env.PATH } }),
-    /without a test fixture cannot run in the background/,
+    launchDesktop({ env: { CIRCLE_WORKBENCH_BACKGROUND_TEST: '1' } }),
+    /without a test fixture cannot run hidden/,
   );
   await assert.rejects(
     launchDesktop({ foreground: '', env: {} }),
@@ -49,6 +36,10 @@ test('a check runs in the background only with a fixture, and says why it needs 
   await assert.rejects(
     launchDesktop({ foreground: true, env: {} }),
     /foreground takes the reason/,
+  );
+  await assert.rejects(
+    launchDesktop({ env: { CIRCLE_WORKBENCH_BACKGROUND_TEST: 'inactive' } }),
+    /is 1 or unset/,
   );
 });
 
@@ -66,6 +57,7 @@ test('every native check starts the application through launchDesktop (#688)', (
     }
   };
   walk(here);
+  walk(join(here, '..', 'scripts'));
   const direct = files
     .filter(
       (file) =>

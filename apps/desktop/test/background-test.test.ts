@@ -6,30 +6,26 @@ import {
   type PresentedWindow,
 } from '../src/background-test.ts';
 
-test('a background mode holds only with a test fixture, and only for the values it names', () => {
+test('the hidden mode holds only with a test fixture, and only for 1', () => {
   assert.equal(backgroundTestMode('1', true), 'hidden');
-  assert.equal(backgroundTestMode('inactive', true), 'inactive');
-  for (const value of [undefined, '', '0', 'true', 'hidden', 'INACTIVE'])
+  for (const value of [undefined, '', '0', 'true', 'hidden', 'inactive'])
     assert.equal(backgroundTestMode(value, true), undefined, String(value));
   assert.equal(backgroundTestMode('1', false), undefined);
-  assert.equal(backgroundTestMode('inactive', false), undefined);
 });
 
 function window() {
   const calls: string[] = [];
   const target: PresentedWindow = {
     show: () => calls.push('show'),
-    showInactive: () => calls.push('showInactive'),
     focus: () => calls.push('focus'),
   };
   return { target, calls };
 }
 
-test('a window comes up hidden, shown without focus, or shown as before', () => {
+test('a window comes up hidden, or shown as before', () => {
   for (const [mode, focus, expected] of [
     ['hidden', true, []],
-    ['inactive', true, ['showInactive']],
-    ['inactive', false, ['showInactive']],
+    ['hidden', false, []],
     [undefined, false, ['show']],
     [undefined, true, ['show', 'focus']],
   ] as const) {

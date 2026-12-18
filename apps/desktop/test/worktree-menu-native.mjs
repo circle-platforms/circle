@@ -162,6 +162,8 @@ try {
   );
 
   app = await launchDesktop({
+    foreground:
+      'checks where the focus of the main window goes around the branch menu',
     chromiumSandbox: true,
     executablePath:
       process.env.CIRCLE_DESKTOP_EXECUTABLE ?? require('electron'),

@@ -1,12 +1,14 @@
 // Every native check starts the desktop application here, so that it runs without taking the
-// keyboard from the person at the computer (#688). How depends on the system:
+// keyboard from the person at the computer where it can (#688):
 //   macOS    the window stays hidden and the application never becomes active
-//   Linux    the check gets an X display of its own (Xvfb), where the window shows as usual;
-//            CI already runs on one. Without Xvfb, as on Windows.
-//   Windows  the window shows without taking focus (CIRCLE_WORKBENCH_BACKGROUND_TEST=inactive)
-// A check that is about focus, keys, the clipboard or a shown window passes
-// `foreground: '<why>'` and starts as before. The background modes need a test fixture
-// (CIRCLE_WORKBENCH_TEST_PROFILE): without one the application ignores them.
+//            (CIRCLE_WORKBENCH_BACKGROUND_TEST=1, honoured only with a test fixture)
+//   Linux    the check gets an X display of its own, where the window shows as usual: CI's
+//            Xvfb, or one started here when Xvfb is installed
+//   Windows  in front, as before. A hidden window draws no frames there, and a shown one takes
+//            the focus as soon as the application moves the keyboard between its views
+//            (webContents.focus activates the window). The same on Linux without Xvfb.
+// A check that is about focus, keys, the clipboard, the mouse or what a shown window draws
+// passes `foreground: '<why>'` and starts in front on every system.
 import { _electron } from 'playwright';
 import { spawn, spawnSync } from 'node:child_process';
 
@@ -18,9 +20,9 @@ export function hasXvfb() {
 }
 
 /**
- * How a check runs on this system when it may run in the background:
- * `hidden` and `inactive` are the application's modes, `display` keeps the display the
- * check was given (CI's Xvfb), `private-display` starts an Xvfb for this process.
+ * How a check that may run in the background runs on this system: `hidden` is the
+ * application's mode, `display` keeps the display the check was given (CI's Xvfb),
+ * `private-display` starts an Xvfb for this process, `foreground` is in front as before.
  */
 export function backgroundMode({
   platform = process.platform,
@@ -29,10 +31,10 @@ export function backgroundMode({
 } = {}) {
   if (platform === 'darwin') return 'hidden';
   if (platform === 'linux') {
-    if (env.CI) return 'display';
-    return xvfb() ? 'private-display' : 'inactive';
+    if (env.CI && env.CI !== 'false') return 'display';
+    return xvfb() ? 'private-display' : 'foreground';
   }
-  return 'inactive';
+  return 'foreground';
 }
 
 let privateDisplay;
@@ -64,8 +66,8 @@ export function startPrivateDisplay(command = 'Xvfb') {
 }
 
 /**
- * `_electron.launch` with the background mode of this system. `foreground: '<why>'` starts
- * the application in front, as before.
+ * `_electron.launch` in this system's background mode. `foreground: '<why>'` starts the
+ * application in front, as before.
  */
 export async function launchDesktop({ foreground, ...options } = {}) {
   if (
@@ -74,35 +76,36 @@ export async function launchDesktop({ foreground, ...options } = {}) {
   )
     throw Error('foreground takes the reason the check needs the foreground');
   const env = { ...(options.env ?? process.env) };
-  // A check that names its own mode keeps it.
-  const mode = foreground
-    ? 'foreground'
-    : env[FLAG]
-      ? env[FLAG] === '1'
-        ? 'hidden'
-        : env[FLAG]
-      : backgroundMode();
-  if (mode !== 'foreground' && !env.CIRCLE_WORKBENCH_TEST_PROFILE)
-    throw Error(
-      'a check without a test fixture cannot run in the background: give it a fixture, or pass foreground with the reason',
-    );
-  if (mode === 'hidden') env[FLAG] = '1';
-  if (mode === 'inactive') env[FLAG] = 'inactive';
+  if (env[FLAG] !== undefined && env[FLAG] !== '1')
+    throw Error(`${FLAG} is 1 or unset, not ${JSON.stringify(env[FLAG])}`);
+  let mode;
+  if (foreground) {
+    mode = 'foreground';
+    delete env[FLAG];
+  } else if (env[FLAG] === '1')
+    mode = 'hidden'; // a check that asks for it on every system
+  else mode = backgroundMode();
+  if (mode === 'hidden') {
+    if (!env.CIRCLE_WORKBENCH_TEST_PROFILE)
+      throw Error(
+        'a check without a test fixture cannot run hidden: give it a fixture, or pass foreground with the reason',
+      );
+    env[FLAG] = '1';
+  }
   if (mode === 'private-display') {
     env.DISPLAY = await startPrivateDisplay();
     delete env.WAYLAND_DISPLAY;
   }
   const app = await _electron.launch({ ...options, env });
-  if (mode === 'hidden' || mode === 'inactive') watchFocus(app, mode);
+  if (mode === 'hidden') watchFocus(app);
   return app;
 }
 
 /**
- * In a mode that must not take the keyboard, a focused window when the check closes the
- * application fails the check. It fails through the exit code, so that it cannot replace
- * an error the check is already throwing.
+ * A hidden check whose window has the focus when it closes the application fails. It fails
+ * through the exit code, so that it cannot replace an error the check is already throwing.
  */
-function watchFocus(app, mode) {
+function watchFocus(app) {
   const close = app.close.bind(app);
   app.close = async () => {
     let focused = false;
@@ -114,7 +117,7 @@ function watchFocus(app, mode) {
     await close();
     if (focused) {
       console.error(
-        `a native check in the ${mode} background mode took the keyboard focus (#688); pass foreground with the reason if it must`,
+        'a hidden native check took the keyboard focus (#688); pass foreground with the reason if it must',
       );
       process.exitCode = 1;
     }

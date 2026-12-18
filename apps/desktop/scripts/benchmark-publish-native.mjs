@@ -5,7 +5,7 @@
 //   node --import tsx apps/desktop/scripts/benchmark-publish-native.mjs --sessions 40 --messages 1000
 // The stages in Node are in benchmark-publish.ts. It reads only what any window receives,
 // so the same script compares two builds whatever the update looks like.
-import { _electron as electron } from 'playwright';
+import { launchDesktop } from '../test/helpers/launch.mjs';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
@@ -144,7 +144,7 @@ const cpuSpent = (before, after) =>
 
 let app;
 try {
-  app = await electron.launch({
+  app = await launchDesktop({
     chromiumSandbox: true,
     executablePath: require('electron'),
     args: [appPath],
@@ -154,7 +154,6 @@ try {
   });
   const page = await app.firstWindow();
   page.setDefaultTimeout(180_000);
-  await page.bringToFront();
   await page.getByRole('textbox', { name: 'message', exact: true }).waitFor();
   // Everything below reads one thing a window receives: the update as it arrives.
   await page.evaluate(() => {
