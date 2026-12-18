@@ -248,11 +248,6 @@
     },
     {
       "rule": "ownership",
-      "key": "help-links",
-      "issue": 698
-    },
-    {
-      "rule": "ownership",
       "key": "hub-address-row",
       "issue": 698
     },

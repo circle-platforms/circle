@@ -1972,7 +1972,7 @@ export function HelpPage({
           </button>
         ))}
       </div>
-      <div className="help-links">
+      <div className={`${BASE.actions} help-links`}>
         <a
           className={linkClass({ standalone: true, out: true, size: 'sm' })}
           href="https://github.com/circle-platforms/circle/tree/main/docs"

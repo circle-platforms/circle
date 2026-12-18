@@ -528,12 +528,10 @@ button.project-chip > span:first-of-type {
   margin-top: 16px;
 }
 /* The documentation link is the design library's standalone outward link, and the
-   preview's note its quiet text; here only their row. */
+   preview's note its quiet text, in the library's actions row; here only the row's place
+   under the commands and the note at its far end. */
 .help-links {
-  display: flex;
-  align-items: center;
   justify-content: space-between;
-  gap: 15px;
   margin-top: 25px;
 }
 .dialog-overlay {
@@ -796,13 +794,6 @@ textarea.short {
   .tool-definition summary > code {
     min-width: 0;
     flex: 1;
-  }
-  .help-links {
-    display: block;
-  }
-  .help-links span {
-    display: block;
-    margin-top: 10px;
   }
   .tree-selection {
     flex-wrap: wrap;
