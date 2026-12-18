@@ -223,16 +223,6 @@
     },
     {
       "rule": "ownership",
-      "key": "add",
-      "issue": 697
-    },
-    {
-      "rule": "ownership",
-      "key": "added",
-      "issue": 697
-    },
-    {
-      "rule": "ownership",
       "key": "changes-diff",
       "issue": 697
     },
@@ -253,22 +243,7 @@
     },
     {
       "rule": "ownership",
-      "key": "del",
-      "issue": 697
-    },
-    {
-      "rule": "ownership",
-      "key": "diff-text",
-      "issue": 697
-    },
-    {
-      "rule": "ownership",
       "key": "native-code-editor",
-      "issue": 697
-    },
-    {
-      "rule": "ownership",
-      "key": "removed",
       "issue": 697
     },
     {

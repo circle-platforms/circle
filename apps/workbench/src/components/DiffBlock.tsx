@@ -78,17 +78,13 @@ export function DiffBlock({
               <Fragment key={index}>
                 {index ? '\n' : null}
                 {part.gutter === undefined ? (
-                  <span className={DIFF_PARTS.hunk}>
-                    <span className="diff-text diff-whole">{part.text}</span>
-                  </span>
+                  <span className={DIFF_PARTS.hunk}>{part.text}</span>
                 ) : (
                   <span className={`${DIFF_PARTS.row}${tone}`}>
                     <span className={`${DIFF_PARTS.gutter} diff-gutter`}>
                       {part.gutter}
                     </span>
-                    <span className={`${DIFF_PARTS.code} diff-text`}>
-                      {part.text}
-                    </span>
+                    <span className={DIFF_PARTS.code}>{part.text}</span>
                   </span>
                 )}
               </Fragment>

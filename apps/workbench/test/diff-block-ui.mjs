@@ -109,7 +109,7 @@ try {
       const lineHeight = parseFloat(getComputedStyle(pre).lineHeight);
       const textLeft = (row) =>
         Math.round(
-          row.querySelector('.diff-text').getBoundingClientRect().left,
+          row.querySelector('.ch-diff-code').getBoundingClientRect().left,
         );
       const body = rows.filter((row) => row.querySelector('.diff-gutter'));
       return {
