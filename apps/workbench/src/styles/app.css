@@ -1654,29 +1654,3 @@ button.sidebar-brand {
   flex: none;
   width: 96px;
 }
-/* A failure's cause is read whole: it wraps, where the library's line ends in an ellipsis. The
-   arrow after it opens what else the endpoint said. */
-.failure-row-line {
-  display: flex;
-  align-items: flex-start;
-  gap: 4px;
-  min-width: 0;
-}
-.failure-row-line > .ch-stream-cause {
-  padding: 4px 0;
-  overflow-wrap: anywhere;
-  white-space: pre-wrap;
-}
-.failure-row a {
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
-.failure-summary[aria-expanded='true'] .ch-stream-chev {
-  rotate: 90deg;
-}
-/* What the endpoint said, and a cause that is a whole page of it, keep their height and scroll. */
-.failure-row-detail,
-.failure-row-line > .ch-stream-cause {
-  max-height: 180px;
-  overflow: auto;
-}

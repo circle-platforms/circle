@@ -65,7 +65,7 @@ export function FailureRow({
       {/* The design library's failed line. Its text is not a button, so that it can be selected and its addresses opened */}
       <div className={`${streamClass()} failure-row-head`} data-state="error">
         <div className={STREAM_PARTS.fail}>
-          <div className="failure-row-line">
+          <div className={STREAM_PARTS.failLine}>
             <p className={`${STREAM_PARTS.cause} runtime-failure-cause`}>
               <LinkedText text={cause} />
             </p>
