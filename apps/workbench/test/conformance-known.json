@@ -287,11 +287,6 @@
       "issue": 698
     },
     {
-      "rule": "ownership",
-      "key": "sign-in-address",
-      "issue": 698
-    },
-    {
       "rule": "cut-off",
       "key": "",
       "test": "apps/workbench/test/native-editable-shortcuts-ui.mjs",

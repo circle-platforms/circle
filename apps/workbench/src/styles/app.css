@@ -1119,14 +1119,12 @@ button.sidebar-brand {
 .composer-area > * {
   width: 100%;
 }
-/* The ChatGPT sign-in address: long, wrapped anywhere, selectable as a whole. */
+/* The ChatGPT sign-in address is the design library's wrapped code block, which copies
+   itself and selects as a whole; here only its height: five lines under the block's top
+   padding, then it scrolls. */
 .sign-in-address {
-  display: block;
-  max-height: 7.5em;
-  overflow: auto;
-  overflow-wrap: anywhere;
-  white-space: normal;
-  user-select: all;
+  max-height: 5.5lh;
+  overflow-y: auto;
 }
 .footbar-menu {
   min-width: 220px;

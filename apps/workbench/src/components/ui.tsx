@@ -800,6 +800,7 @@ export function CopyableText({
   className,
   tabIndex,
   wrap,
+  selectAll,
 }: {
   text: string;
   /** What the button copies when it is not the text shown, such as a command without its `$`. */
@@ -808,9 +809,13 @@ export function CopyableText({
   className?: string;
   tabIndex?: number;
   wrap?: boolean;
+  /** A click selects the whole text, for an address or a command copied as one. */
+  selectAll?: boolean;
 }) {
   return (
-    <figure className={codeClass({ plain: true, wrap: wrap !== false })}>
+    <figure
+      className={codeClass({ plain: true, wrap: wrap !== false, selectAll })}
+    >
       <span className={CODE_PARTS.tools}>
         <CopyButton text={copy ?? text} label={label} code />
       </span>

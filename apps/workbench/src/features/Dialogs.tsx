@@ -75,6 +75,7 @@ import type { DialogId, Interaction, Session } from '../model/types';
 import {
   Button,
   ConfirmMain,
+  CopyableText,
   Modal,
   SearchInput,
   DataBlock,
@@ -494,7 +495,12 @@ function ConnectionWizard({ onClose }: { onClose: () => void }) {
                   )}
                 </span>
               </p>
-              <code className="sign-in-address">{signInUrl}</code>
+              <CopyableText
+                text={signInUrl}
+                className="sign-in-address"
+                label={t('copy link')}
+                selectAll
+              />
               <label className={FIELD_PARTS.field}>
                 <span className={FIELD_PARTS.label}>
                   {t(
