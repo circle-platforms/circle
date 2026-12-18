@@ -37,6 +37,8 @@ try {
       for (const viewport of [
         { width: 760, height: 720 },
         { width: 500, height: 520 },
+        // The narrowest window the shell is checked at: an argument's row is 214 px
+        { width: 290, height: 720 },
       ]) {
         const page = await browser.newPage({ viewport });
         currentPage = page;
@@ -138,6 +140,38 @@ try {
         const expanded = await footerGeometry();
         verifyFooter(expanded);
         assert.ok(expanded.fields.scrollHeight > expanded.fields.height);
+        // An argument's remove button stands at the end of its own field's line, however
+        // narrow the window: under the field it would read as the next argument's.
+        const argumentRows = await dialog
+          .getByRole('textbox', { name: text.argument })
+          .evaluateAll((inputs) =>
+            inputs.map((input) => {
+              const field = input.getBoundingClientRect();
+              const remove = input.parentElement
+                .querySelector('button')
+                .getBoundingClientRect();
+              return {
+                field: {
+                  top: field.top,
+                  right: field.right,
+                  bottom: field.bottom,
+                },
+                remove: {
+                  top: remove.top,
+                  left: remove.left,
+                  bottom: remove.bottom,
+                },
+              };
+            }),
+          );
+        assert.equal(argumentRows.length, 10);
+        for (const { field, remove } of argumentRows)
+          assert.ok(
+            remove.left >= field.right &&
+              remove.top >= field.top &&
+              remove.bottom <= field.bottom,
+            `an argument's remove button stands beside its field at ${viewport.width} px: ${JSON.stringify({ field, remove })}`,
+          );
         await page.screenshot({
           path: `${output}/${locale}-${theme}-${viewport.width}x${viewport.height}-service-scrolled.png`,
         });

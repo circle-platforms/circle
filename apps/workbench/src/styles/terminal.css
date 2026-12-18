@@ -45,3 +45,9 @@
   flex-direction: column;
   gap: 6px;
 }
+/* An argument and its remove button, the library's field row: the field takes what the
+   button leaves rather than starting at the row's 180 pixels, so the button never goes
+   under its field, where it would read as the next argument's. */
+.native-service-form fieldset > .ch-field-row {
+  --field-row-min: 0px;
+}
