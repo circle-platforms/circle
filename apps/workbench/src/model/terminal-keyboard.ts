@@ -252,14 +252,10 @@ export type NewTerminalKeyboard = {
   readonly live: boolean;
   /**
    * The terminal is on screen: what was typed for it goes to it first, in order, then
-   * it takes the keyboard as after a click. False, with nothing handed on, when the
-   * hold had already ended.
+   * it takes the focus. No claim outlasts that: the message box is the person's again
+   * at once. False, with nothing handed on, when the hold had already ended.
    */
-  land: (
-    focus: () => void,
-    take: (item: TerminalInputItem) => void,
-    type: (text: string) => void,
-  ) => boolean;
+  land: (focus: () => void, take: (item: TerminalInputItem) => void) => boolean;
   /** The terminal will not get the keyboard: its owner is handed what was held. */
   end: (why: string) => void;
 };
@@ -287,14 +283,14 @@ export function holdKeyboardForNewTerminal({
     get live() {
       return mine.state === 'waiting';
     },
-    land(focus, take, type) {
+    land(focus, take) {
       if (mine.state !== 'waiting') return false;
       mine.state = 'landed';
       if (waiting === mine) waiting = null;
       const items = mine.items;
       mine.items = [];
       for (const item of items) take(item);
-      claimTerminalKeyboard(focus, type);
+      focus();
       return true;
     },
     end(why) {

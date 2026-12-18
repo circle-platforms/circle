@@ -1027,7 +1027,7 @@ export function NativeTerminal({
         return;
       }
       making.current.delete(made);
-      made.keyboard.land(surface.focus, surface.input, surface.deliver);
+      made.keyboard.land(surface.focus, surface.input);
     } else surface.focus();
     if (document.activeElement?.closest(`#terminal-${id}`)) {
       focusTarget.current = null;

@@ -1179,6 +1179,38 @@ try {
     },
   );
 
+  // Once the new terminal has the keyboard, the message box is the person's again at
+  // once: text put there is kept, and the focus stays (desktop popout check, #708).
+  await holdCase(
+    'the message box right after the terminal lands',
+    'empty=1&order=event',
+    async (f) => {
+      const { page } = f;
+      await page
+        .getByRole('button', { name: 'new terminal or device' })
+        .click();
+      await page.getByRole('menuitem', { name: /new local terminal/ }).click();
+      await page.waitForFunction(
+        () => window.terminalModeFixture.created.length === 1,
+      );
+      const id = await page.evaluate(
+        () => window.terminalModeFixture.created[0],
+      );
+      await f.focusIn(id);
+      const message = page.getByRole('textbox', {
+        name: 'message',
+        exact: true,
+      });
+      await message.fill('stays in the composer');
+      assert.equal(await message.inputValue(), 'stays in the composer');
+      assert.equal(
+        await message.evaluate((node) => node === document.activeElement),
+        true,
+      );
+      assert.equal(await f.written(id), '');
+    },
+  );
+
   assert.deepEqual(failures, [], failures.join('\n'));
 } finally {
   await browser?.close();
