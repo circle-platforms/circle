@@ -87,6 +87,7 @@ import {
 } from '../model/terminal-keyboard';
 import {
   claimedKeystrokes,
+  encodePaste,
   terminalInputQueue,
   type TerminalInputRecord,
 } from '../model/terminal-input';
@@ -457,6 +458,8 @@ export function NativeTerminal({
     id: string;
     keyboard: NewTerminalKeyboard;
   } | null>(null);
+  // Keys typed for a terminal that did not reach it, said once in the panel.
+  const [inputNotice, setInputNotice] = useState<Record<string, string>>({});
   // What is current now, for a reply or a screen that arrives after this render.
   const activeNow = useRef(active);
   activeNow.current = active;
@@ -1649,6 +1652,14 @@ export function NativeTerminal({
           )}
         </div>
       )}
+      {inputNotice[sessionId] && (
+        <div
+          className={`${TERM_PARTS.error} native-terminal-error native-terminal-input-notice`}
+          role="alert"
+        >
+          {inputNotice[sessionId]}
+        </div>
+      )}
       {inFront?.readiness?.error && (
         <div
           className={`${TERM_PARTS.error} native-terminal-error`}
@@ -1746,6 +1757,12 @@ export function NativeTerminal({
                     takeKeyboard(item.id);
                   } else controls.current.delete(item.id);
                 }}
+                onInputLost={(message) =>
+                  setInputNotice((previous) => ({
+                    ...previous,
+                    [item.sessionId]: message,
+                  }))
+                }
               />
             ))}
           {(deviceRows.length > 0 || deviceChosen) && (
@@ -2064,6 +2081,7 @@ function TerminalSurface({
   onFind,
   onRestart,
   onUserKey,
+  onInputLost,
 }: {
   snapshot: TerminalSnapshot;
   request?: TerminalRequest;
@@ -2077,8 +2095,12 @@ function TerminalSurface({
   onRestart?: () => void;
   /** A key the person typed into this shell, before it is written. */
   onUserKey?: () => void;
+  /** What was typed did not reach the shell after this screen had gone. */
+  onInputLost?: (message: string) => void;
 }) {
   const language = useLocale();
+  const onInputLostRef = useRef(onInputLost);
+  onInputLostRef.current = onInputLost;
   const onFindRef = useRef(onFind);
   onFindRef.current = onFind;
   const onRestartRef = useRef(onRestart);
@@ -2322,6 +2344,20 @@ function TerminalSurface({
       snapshot.epoch,
       recordTerminalInput,
     );
+    // The paste mode the shell last asked for, for a paste written after this screen went.
+    let bracketed = false;
+    // Typed input that did not reach the shell is said in this screen's error line, or in
+    // the panel's once the screen has gone. A shell that has exited is not quiet here.
+    const inputLost = (reason: unknown) => {
+      const message =
+        statusRef.current !== 'running'
+          ? t('the terminal has exited; what you typed was not sent')
+          : presentHostError(
+              reason instanceof Error ? reason.message : String(reason),
+            );
+      if (cancelled) onInputLostRef.current?.(message);
+      else setError(message);
+    };
     const detachInput = inputQueue.attach({
       blocked: inputBlocked,
       write: async (item) => {
@@ -2330,10 +2366,14 @@ function TerminalSurface({
           return;
         }
         // Replay terminal modes before encoding paste, including after reopening.
-        await synchronize();
-        if (cancelled) return false;
+        if (!cancelled) await synchronize();
+        if (cancelled) {
+          await writeInput(encodePaste(item.text, bracketed));
+          return;
+        }
         const blocked = inputBlocked();
         if (blocked) throw Error(blocked);
+        bracketed = terminal.modes.bracketedPasteMode;
         const data: string[] = [];
         pastedData = data;
         try {
@@ -2343,7 +2383,7 @@ function TerminalSurface({
         }
         for (const part of data) await writeInput(part);
       },
-      onError: showError,
+      onError: inputLost,
     });
     const deliver = (data: string) => {
       if (!inputBlocked()) noteUserKey();
@@ -2536,7 +2576,8 @@ function TerminalSurface({
       input.dispose();
       keysTarget.removeEventListener('keydown', noteKeystroke, true);
       keysTarget.removeEventListener('keypress', noteKeystroke, true);
-      // Keys this screen has not sent stay with the terminal for its next screen.
+      // Keys this screen took and has not sent still go to its shell, now, by its id.
+      bracketed = terminal.modes.bracketedPasteMode;
       detachInput();
       deliverRef.current = () => {};
       pasteTarget.removeEventListener('paste', paste, true);

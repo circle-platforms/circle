@@ -732,6 +732,153 @@ try {
     assert.deepEqual(errors, [], label);
     await page.close();
   }
+
+  // What is typed while a terminal is being made goes only to that terminal, in the
+  // order typed, or is dropped with a record and a notice: never written later (#702).
+  // Every case runs, and the check lists each that failed.
+  const failures = [];
+  const NOT_SENT = 'what you typed for the new terminal was not sent';
+  const holdCase = async (name, query, act) => {
+    const page = await browser.newPage({
+      viewport: { width: 1680, height: 900 },
+    });
+    page.setDefaultTimeout(8000);
+    const errors = [];
+    page.on('pageerror', (error) => errors.push(String(error)));
+    try {
+      await page.goto(
+        `${server.resolvedUrls.local[0]}test/terminal-mode-ui.html?theme=light&locale=en&sr=off&${query}`,
+      );
+      await page.evaluate(() => {
+        window.__inputRecords = [];
+        window.__circleNativeTerminalInput = (record) =>
+          window.__inputRecords.push(record);
+      });
+      await page
+        .getByRole('button', { name: 'terminal panel', exact: true })
+        .click();
+      await page.locator('.term-tabs').waitFor();
+      const fixture = {
+        page,
+        written: (id) =>
+          page.evaluate(
+            (id) =>
+              window.terminalModeFixture.calls
+                .filter((entry) => entry.call === 'terminal.write')
+                .flatMap((entry) => entry.args)
+                .filter((args) => args.id === id)
+                .map((args) => args.data)
+                .join(''),
+            id,
+          ),
+        // Waits until the writes to a terminal are as long as expected, then says them.
+        writtenAtLeast: async (id, length) => {
+          await page
+            .waitForFunction(
+              ({ id, length }) =>
+                window.terminalModeFixture.calls
+                  .filter((entry) => entry.call === 'terminal.write')
+                  .flatMap((entry) => entry.args)
+                  .filter((args) => args.id === id)
+                  .map((args) => args.data)
+                  .join('').length >= length,
+              { id, length },
+            )
+            .catch(() => {});
+          return fixture.written(id);
+        },
+        dropped: () =>
+          page.evaluate(() =>
+            window.__inputRecords
+              .filter((record) => record.phase === 'dropped')
+              .map(({ bytes, reason }) => ({ bytes, reason })),
+          ),
+        notice: () =>
+          page
+            .locator('.native-terminal-input-notice')
+            .allTextContents()
+            .then((texts) => texts.join(' | ')),
+        focusIn: (id) =>
+          page.waitForFunction(
+            (id) => !!document.activeElement?.closest(`#terminal-${id}`),
+            id,
+          ),
+        // A new local terminal from the + menu, its reply held: its id.
+        makeHeld: async () => {
+          await page
+            .getByRole('button', { name: 'new terminal or device' })
+            .click();
+          const before = await page.evaluate(
+            () => window.terminalModeFixture.created.length,
+          );
+          await page.evaluate(() => window.terminalModeFixture.holdCreate());
+          await page
+            .getByRole('menuitem', { name: /new local terminal/ })
+            .click();
+          await page.waitForFunction(
+            (before) => window.terminalModeFixture.created.length > before,
+            before,
+          );
+          return page.evaluate(() => window.terminalModeFixture.created.at(-1));
+        },
+        release: (index) =>
+          page.evaluate(
+            (index) => window.terminalModeFixture.releaseCreate(index),
+            index,
+          ),
+      };
+      await act(fixture);
+      assert.deepEqual(errors, []);
+    } catch (error) {
+      failures.push(
+        `${name}: ${String(error?.message ?? error).split('\n')[0]}`,
+      );
+    } finally {
+      await page.close();
+    }
+  };
+
+  // Keys queued behind a write when the shell exits are dropped, and the screen says so:
+  // the exited state is no reason to stay quiet about input that was typed.
+  await holdCase('exited shell notice', 'order=event', async (f) => {
+    const { page } = f;
+    await page.getByRole('tab', { name: 'terminal 1' }).click();
+    await f.focusIn('terminal-1');
+    await page.evaluate(() => window.terminalModeFixture.holdWrite());
+    await page.keyboard.type('a');
+    await page.waitForFunction(() =>
+      window.terminalModeFixture.calls.some(
+        (entry) => entry.call === 'terminal.write',
+      ),
+    );
+    await page.keyboard.type('b');
+    await page.evaluate(() =>
+      window.circleDesktop.runtimeCommand({
+        id: 'exit-1',
+        name: 'workspace-service',
+        sessionId: 'A',
+        payload: {
+          service: 'terminal',
+          method: 'close',
+          params: { id: 'terminal-1' },
+        },
+      }),
+    );
+    await page.locator('.native-terminal-dead').waitFor();
+    await page.evaluate(() => window.terminalModeFixture.releaseWrite());
+    const notice = page
+      .locator('#terminal-terminal-1 .native-terminal-error')
+      .filter({
+        hasText: 'the terminal has exited; what you typed was not sent',
+      });
+    await notice.waitFor();
+    assert.equal(await f.written('terminal-1'), 'a');
+    assert.deepEqual(await f.dropped(), [
+      { bytes: 1, reason: 'terminal is not running' },
+    ]);
+  });
+
+  assert.deepEqual(failures, [], failures.join('\n'));
 } finally {
   await browser?.close();
   await server.close();

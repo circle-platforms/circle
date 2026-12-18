@@ -1,12 +1,14 @@
 // What the person types into a shell, on its way to the PTY. One queue per terminal, kept
-// here rather than in its screen: a screen can go and come back (a retry, a reload of its
-// view, a tab opened again) while a write is still on its way, and the keys typed meanwhile
-// belong to the shell, not to the screen that took them.
+// here rather than in its screen: a screen can go (a retry, a tab closed or pushed out of
+// the panel, the panel itself) while a write is still on its way, and the keys typed
+// before it went belong to the shell, not to the screen that took them.
 //
 // The queue keeps the order the keys were typed in, with one write in flight at a time
 // whichever screen writes. Keys typed while a write is in flight join the next one. A
-// screen attaches as the writer; when it goes, what it had not sent waits for the next.
-// Nothing is dropped without a record and a report.
+// screen attaches as the writer. When it goes, it goes on writing what it had taken,
+// by the terminal's id, until nothing is left: keys are never kept for a screen that
+// may come back minutes later. What cannot be written is dropped with a record and a
+// report, never written later.
 
 export type TerminalInputItem =
   | { kind: 'data'; data: string }
@@ -27,11 +29,8 @@ export type TerminalInputRecord = {
 export type TerminalInputWriter = {
   /** Why input cannot reach the shell now (it has exited, input is not allowed), if so. */
   blocked: () => string | undefined;
-  /**
-   * Sends one item. Resolves false when this writer can no longer send it (its screen
-   * went while a paste waited): the item goes back to the head for the next writer.
-   */
-  write: (item: TerminalInputItem) => Promise<boolean | void>;
+  /** Sends one item, also after its screen has gone. */
+  write: (item: TerminalInputItem) => Promise<void>;
   /** Input that was typed and did not reach the shell, failed or dropped. */
   onError: (
     reason: unknown,
@@ -40,8 +39,19 @@ export type TerminalInputWriter = {
   ) => void;
 };
 
-const size = (item: TerminalInputItem) =>
+/** How many bytes an item carries, for records that never carry the text. */
+export const inputBytes = (item: TerminalInputItem) =>
   new TextEncoder().encode(item.kind === 'data' ? item.data : item.text).length;
+
+/**
+ * A paste as xterm sends it: line ends as carriage returns, and the bracketed-paste
+ * marks around it when the shell asked for them. Used when the screen that would
+ * encode it has gone, with the last mode that screen knew.
+ */
+export function encodePaste(text: string, bracketed: boolean): string {
+  const lines = text.replace(/\r?\n/g, '\r');
+  return bracketed ? `\x1b[200~${lines}\x1b[201~` : lines;
+}
 
 export class TerminalInputQueue {
   readonly #terminal: string;
@@ -49,6 +59,8 @@ export class TerminalInputQueue {
   readonly #onIdle: () => void;
   readonly #items: TerminalInputItem[] = [];
   #writer: TerminalInputWriter | undefined;
+  /** The writer's screen has gone: it writes what is left, then lets go. */
+  #leaving = false;
   #writing = false;
 
   /**
@@ -80,7 +92,7 @@ export class TerminalInputQueue {
     return this.#writing;
   }
 
-  /** Whether a writer is attached. */
+  /** Whether a writer is attached, or still writing what its gone screen took. */
   get attached(): boolean {
     return !!this.#writer;
   }
@@ -88,7 +100,7 @@ export class TerminalInputQueue {
   /** Keys or a paste the person typed into this terminal. */
   receive(item: TerminalInputItem): void {
     if (item.kind === 'data' && !item.data) return;
-    this.#phase('received', size(item));
+    this.#phase('received', inputBytes(item));
     const tail = this.#items.at(-1);
     if (item.kind === 'data' && tail?.kind === 'data') tail.data += item.data;
     else this.#items.push({ ...item });
@@ -97,20 +109,25 @@ export class TerminalInputQueue {
 
   /**
    * The screen that writes from now on. The last one attached writes; the one it
-   * replaces stops after any write it has in flight, and what it had not sent is the new
-   * one's. Returns the detach for this writer.
+   * replaces stops after any write it has in flight. Returns the detach for this
+   * writer: its screen has gone, and it writes what is left by itself.
    */
   attach(writer: TerminalInputWriter): () => void {
     this.#writer = writer;
+    this.#leaving = false;
     this.#pump();
     return () => {
       if (this.#writer !== writer) return;
-      this.#writer = undefined;
-      this.#idle();
+      this.#leaving = true;
+      this.#pump();
     };
   }
 
   #idle(): void {
+    if (this.#leaving && !this.#writing && !this.#items.length) {
+      this.#writer = undefined;
+      this.#leaving = false;
+    }
     if (this.#writer || this.#writing || this.#items.length) return;
     try {
       this.#onIdle();
@@ -136,7 +153,7 @@ export class TerminalInputQueue {
     while (!this.#writing && this.#writer && this.#items.length) {
       const writer = this.#writer;
       const item = this.#items.shift()!;
-      const bytes = size(item);
+      const bytes = inputBytes(item);
       const blocked = writer.blocked();
       if (blocked) {
         this.#phase('dropped', bytes, blocked);
@@ -146,26 +163,17 @@ export class TerminalInputQueue {
       this.#writing = true;
       this.#phase('write-start', bytes);
       // The observer may have swapped the writer: the one attached now writes.
-      const current = this.#writer;
-      if (!current) {
-        this.#items.unshift(item);
-        this.#writing = false;
-        return;
-      }
-      let sent: Promise<boolean | void>;
+      const current = this.#writer ?? writer;
+      let sent: Promise<void>;
       try {
         sent = current.write(item);
       } catch (reason) {
         sent = Promise.reject(reason);
       }
       sent.then(
-        (result) => {
+        () => {
           this.#writing = false;
-          if (result === false) {
-            this.#items.unshift(item);
-            // The writer that could not send it has gone; wait for the next one.
-            if (this.#writer === current) this.#writer = undefined;
-          } else this.#phase('write-done', bytes);
+          this.#phase('write-done', bytes);
           this.#pump();
         },
         (reason: unknown) => {
@@ -175,7 +183,7 @@ export class TerminalInputQueue {
             bytes,
             reason instanceof Error ? reason.message : String(reason),
           );
-          (this.#writer ?? current).onError(reason, item, 'write-failed');
+          current.onError(reason, item, 'write-failed');
           this.#pump();
         },
       );

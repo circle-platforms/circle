@@ -1,10 +1,11 @@
 // What the person types into a shell reaches its PTY once, in order, with one write in
 // flight, whichever screen of the terminal writes it; what cannot reach it is recorded
-// and reported (#702). The writer is a fake whose writes the test settles itself: no
-// clock, no timers.
+// and reported, and nothing is kept to be written later (#702). The writer is a fake
+// whose writes the test settles itself: no clock, no timers.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  encodePaste,
   KeystrokeMarks,
   TerminalInputQueue,
   terminalInputQueue,
@@ -20,7 +21,7 @@ const settle = async () => {
 
 type Pending = {
   item: TerminalInputItem;
-  resolve: (value?: boolean) => void;
+  resolve: () => void;
   reject: (reason: unknown) => void;
 };
 
@@ -43,16 +44,14 @@ function host() {
       write: (item) => {
         inFlight++;
         mostInFlight = Math.max(mostInFlight, inFlight);
-        return new Promise<boolean | void>((resolve, reject) => {
+        return new Promise<void>((resolve, reject) => {
           const entry: Pending = {
             item,
-            resolve: (result) => {
+            resolve: () => {
               inFlight--;
-              if (result !== false && item.kind === 'data')
-                written.push(item.data);
-              if (result !== false && item.kind === 'paste')
-                written.push(`[paste ${item.text}]`);
-              resolve(result);
+              if (item.kind === 'data') written.push(item.data);
+              else written.push(`[paste ${item.text}]`);
+              resolve();
             },
             reject: (reason) => {
               inFlight--;
@@ -159,40 +158,48 @@ test('(b) a screen that goes while its write is in flight hands the rest on: eac
   assert.equal(pty.mostInFlight(), 1);
 });
 
-test('a screen that goes with keys unsent leaves them for the next screen', async () => {
+test('a screen that goes writes what it took at once, and a later screen never writes it', async () => {
   const pty = host();
-  const queue = new TerminalInputQueue('terminal-1');
+  const records: TerminalInputRecord[] = [];
+  const queue = new TerminalInputQueue('terminal-1', {
+    onPhase: (record) => records.push(record),
+  });
   const first = pty.writer('first', { manual: true });
   const detach = queue.attach(first.value);
   queue.receive({ kind: 'data', data: 'ls' });
+  queue.receive({ kind: 'paste', text: 'pasted' });
   queue.receive({ kind: 'data', data: ' -la\r' });
+  // Its screen goes (a retry, the tab pushed out of the panel) with a write in flight.
   detach();
   first.pending[0]!.resolve();
   await settle();
-  assert.equal(pty.written.join(''), 'ls');
-  assert.equal(queue.pending, 1, 'nothing was skipped');
-  const second = pty.writer('second');
-  queue.attach(second.value);
+  // It goes on writing, by the terminal's id, without waiting for another screen.
+  assert.equal(first.pending.length, 2);
+  first.pending[1]!.resolve();
   await settle();
-  assert.equal(pty.written.join(''), 'ls -la\r');
+  first.pending[2]!.resolve();
+  await settle();
+  assert.deepEqual(pty.written, ['ls', '[paste pasted]', ' -la\r']);
+  assert.equal(queue.pending, 0);
+  assert.equal(queue.attached, false, 'it lets go once nothing is left');
+  // A screen shown later writes only what is typed into it.
+  const later = pty.writer('later');
+  queue.attach(later.value);
+  queue.receive({ kind: 'data', data: 'pwd\r' });
+  await settle();
+  assert.deepEqual(pty.written, ['ls', '[paste pasted]', ' -la\r', 'pwd\r']);
+  assert.equal(
+    records.filter((record) => record.phase === 'write-done').length,
+    4,
+  );
 });
 
-test('a paste its screen can no longer encode goes back for the next screen', async () => {
-  const pty = host();
-  const queue = new TerminalInputQueue('terminal-1');
-  const first = pty.writer('first', { manual: true });
-  queue.attach(first.value);
-  queue.receive({ kind: 'paste', text: 'pasted' });
-  queue.receive({ kind: 'data', data: '\r' });
-  // Its screen went while the paste waited for the terminal's modes.
-  first.pending[0]!.resolve(false);
-  await settle();
-  assert.equal(pty.written.length, 0);
-  assert.equal(queue.pending, 2);
-  const second = pty.writer('second');
-  queue.attach(second.value);
-  await settle();
-  assert.deepEqual(pty.written, ['[paste pasted]', '\r']);
+test('a paste written after its screen went is encoded as xterm would, with the last mode', () => {
+  assert.equal(encodePaste('a\nb\r\nc', false), 'a\rb\rc');
+  assert.equal(
+    encodePaste('cd /tmp/project\n', true),
+    '\x1b[200~cd /tmp/project\r\x1b[201~',
+  );
 });
 
 test('(c) a failed write is reported with its keys, and later keys still go out in order', async () => {
@@ -298,19 +305,17 @@ test('every screen of one terminal shares its queue, which is let go once idle',
   one.receive({ kind: 'data', data: 'x' });
   one.receive({ kind: 'data', data: 'y' });
   detach();
+  // While the gone screen still writes, its terminal's next screen shares the queue
+  // and writes after it.
+  assert.equal(terminalInputQueue('A', 'terminal-9', 'epoch-1'), one);
   screen.pending[0]!.resolve();
   await settle();
-  // Keys still wait: the next screen of this terminal finds them.
-  const again = terminalInputQueue('A', 'terminal-9', 'epoch-1');
-  assert.equal(again, one);
-  const next = pty.writer('next');
-  const detachNext = again.attach(next.value);
+  screen.pending[1]!.resolve();
   await settle();
   assert.equal(pty.written.join(''), 'xy');
-  detachNext();
   assert.notEqual(
     terminalInputQueue('A', 'terminal-9', 'epoch-1'),
     one,
-    'an idle queue with no screen is let go',
+    'a queue with nothing left to write and no screen is let go',
   );
 });

@@ -249,6 +249,9 @@ const text = (value: string) => btoa(value);
 let createGate: Promise<void> | undefined;
 let releaseCreate: (() => void) | undefined;
 const created: string[] = [];
+// A write held until the check lets it go: keys typed meanwhile wait behind it.
+let writeGate: Promise<void> | undefined;
+let releaseWrite: (() => void) | undefined;
 
 window.circleDesktop = {
   ...(query.get('sr') === 'off'
@@ -420,6 +423,11 @@ window.circleDesktop = {
       if (order === 'reply') setTimeout(() => publish(item), 0);
       return { ok: true, data: item };
     }
+    if (method === 'write') {
+      const gate = writeGate;
+      writeGate = undefined;
+      await gate;
+    }
     const item = items.find((one) => one.id === params?.id) ?? items[0];
     if (method === 'close' || method === 'signal') {
       if (method === 'close') item.status = 'exited';
@@ -459,6 +467,13 @@ Object.assign(window, {
       });
     },
     releaseCreate: () => releaseCreate?.(),
+    /** The next write waits for releaseWrite. */
+    holdWrite: () => {
+      writeGate = new Promise<void>((resolve) => {
+        releaseWrite = resolve;
+      });
+    },
+    releaseWrite: () => releaseWrite?.(),
     /** What Circle is doing in one of your shells changes, as the runtime tells it. */
     circle: (n: number, patch: Record<string, unknown>) => {
       local = local.map((row) =>
