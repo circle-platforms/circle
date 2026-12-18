@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createServer } from 'vite';
-import { chromium } from 'playwright';
+import { launchTestBrowser } from './helpers/browser.mjs';
 import { WorkspaceDocuments } from '../../desktop/src/workspace/documents.ts';
 const temp = await mkdtemp(join(tmpdir(), 'child-owner-')),
   parent = join(temp, 'parent'),
@@ -121,7 +121,7 @@ await server.listen();
 let browser, page;
 const errors = [];
 try {
-  browser = await chromium.launch({
+  browser = await launchTestBrowser({
     headless: true,
     ...(process.env.CIRCLE_TEST_BROWSER_CHANNEL
       ? { channel: process.env.CIRCLE_TEST_BROWSER_CHANNEL }

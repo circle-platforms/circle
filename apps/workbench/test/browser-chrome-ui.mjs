@@ -5,7 +5,7 @@
 // application runs against a synthetic desktop host; what each control asks the main
 // process for is recorded and checked.
 import { createServer } from 'vite';
-import { chromium } from 'playwright';
+import { launchTestBrowser } from './helpers/browser.mjs';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -23,7 +23,7 @@ const server = await createServer({
   logLevel: 'error',
 });
 await server.listen();
-const browser = await chromium.launch({
+const browser = await launchTestBrowser({
   headless: true,
   ...(process.env.CIRCLE_TEST_BROWSER_CHANNEL
     ? { channel: process.env.CIRCLE_TEST_BROWSER_CHANNEL }

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createServer } from 'vite';
-import { chromium } from 'playwright';
+import { launchTestBrowser } from './helpers/browser.mjs';
 import {
   mkdtempSync,
   writeFileSync,
@@ -315,7 +315,7 @@ const server = await createServer({
 let browser;
 try {
   await server.listen();
-  browser = await chromium.launch({
+  browser = await launchTestBrowser({
     headless: true,
     ...(process.env.CIRCLE_TEST_BROWSER_CHANNEL
       ? { channel: process.env.CIRCLE_TEST_BROWSER_CHANNEL }

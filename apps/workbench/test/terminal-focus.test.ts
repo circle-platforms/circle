@@ -5,6 +5,7 @@ import test from 'node:test';
 import { createServer } from 'vite';
 import { workbenchCleanup } from './helpers/workbench-server.ts';
 import { chromium } from 'playwright';
+import { launchTestBrowser } from './helpers/browser.mjs';
 import { fileURLToPath } from 'node:url';
 import { testBrowserOptions } from './helpers/test-browser.ts';
 
@@ -21,7 +22,7 @@ test(
     });
     cleanup(() => server.close());
     await server.listen();
-    const browser = await chromium.launch({
+    const browser = await launchTestBrowser({
       ...browserOptions,
       headless: true,
     });
@@ -112,7 +113,7 @@ test(
     });
     cleanup(() => server.close());
     await server.listen();
-    const browser = await chromium.launch({
+    const browser = await launchTestBrowser({
       ...browserOptions,
       headless: true,
     });

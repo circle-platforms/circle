@@ -8,6 +8,7 @@ import test from 'node:test';
 import { createServer } from 'vite';
 import { warmModules, workbenchCleanup } from './helpers/workbench-server.ts';
 import { chromium } from 'playwright';
+import { launchTestBrowser } from './helpers/browser.mjs';
 import { fileURLToPath } from 'node:url';
 import { testBrowserOptions } from './helpers/test-browser.ts';
 
@@ -28,7 +29,7 @@ test(
     await server.listen();
     // The 10 s limits below are for the interface, not Vite's first compile.
     await warmModules(server);
-    const browser = await chromium.launch({
+    const browser = await launchTestBrowser({
       ...browserOptions,
       headless: true,
     });
@@ -205,7 +206,7 @@ test(
     cleanup(() => server.close());
     await server.listen();
     await warmModules(server);
-    const browser = await chromium.launch({
+    const browser = await launchTestBrowser({
       ...browserOptions,
       headless: true,
     });

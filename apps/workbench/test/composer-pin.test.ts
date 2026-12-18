@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { chromium } from 'playwright';
+import { launchTestBrowser } from './helpers/browser.mjs';
 import { testBrowserOptions } from './helpers/test-browser.ts';
 import { previewPort } from './preview-port.ts';
 import {
@@ -24,7 +25,7 @@ test(
     cleanup(() => rm(scratch, { recursive: true, force: true }));
     const port = await previewPort(process.env.CIRCLE_WORKBENCH_TEST_PORT);
     await workbenchServer(scratch, port, cleanup);
-    const browser = await chromium.launch({
+    const browser = await launchTestBrowser({
       ...browserOptions,
       headless: true,
       args: ['--no-sandbox'],

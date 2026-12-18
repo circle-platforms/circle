@@ -2,7 +2,7 @@
 // tools), GitHub's carries GitHub's mark, the MCP servers page leaves the Hub out, and the Hub's page asks for its IP
 // address, says where to sign in, and says a Hub not found in the window's language. English and Chinese, light and
 // dark, narrow and wide; a synthetic runtime, no network.
-import { chromium } from 'playwright';
+import { launchTestBrowser } from './helpers/browser.mjs';
 import { createServer } from 'vite';
 import { fileURLToPath } from 'node:url';
 import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
@@ -22,7 +22,7 @@ await mkdir(output, { recursive: true });
 let browser;
 const receipts = [];
 try {
-  browser = await chromium.launch({
+  browser = await launchTestBrowser({
     headless: true,
     ...(process.env.CIRCLE_TEST_BROWSER_CHANNEL
       ? { channel: process.env.CIRCLE_TEST_BROWSER_CHANNEL }

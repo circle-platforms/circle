@@ -11,6 +11,7 @@
 // passes `foreground: '<why>'` and starts in front on every system.
 import { _electron } from 'playwright';
 import { spawn, spawnSync } from 'node:child_process';
+import { auditScreenshots } from '../../../workbench/test/helpers/conformance.mjs';
 
 const FLAG = 'CIRCLE_WORKBENCH_BACKGROUND_TEST';
 
@@ -98,6 +99,9 @@ export async function launchDesktop({ foreground, ...options } = {}) {
   }
   const app = await _electron.launch({ ...options, env });
   if (mode === 'hidden') watchFocus(app);
+  // Every picture of a window is also judged against the design library (#688)
+  for (const page of app.windows?.() ?? []) auditScreenshots(page);
+  app.on?.('window', auditScreenshots);
   return app;
 }
 

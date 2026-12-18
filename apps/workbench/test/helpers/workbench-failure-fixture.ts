@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { createServer } from 'vite';
 import { chromium } from 'playwright';
+import { launchTestBrowser } from './browser.mjs';
 import { warmModules, workbenchCleanup } from './workbench-server.ts';
 
 test('workbench setup failure', async (t) => {
@@ -35,7 +36,7 @@ test('workbench setup failure', async (t) => {
     t.mock.method(chromium, 'launch', async () => {
       throw new Error('fixture browser launch failed');
     });
-    await chromium.launch();
+    await launchTestBrowser();
   } else {
     cleanup(async () => {
       throw new Error('fixture browser close failed');

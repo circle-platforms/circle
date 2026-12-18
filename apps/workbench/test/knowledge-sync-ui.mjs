@@ -3,7 +3,7 @@
 // document as syncing on the fixed paths with no team sharing. A refused "sync now" is said by its kind, and connecting
 // an account that never synced on this device says so. English and Chinese, light and dark, narrow and wide; a synthetic
 // runtime, no network.
-import { chromium } from 'playwright';
+import { launchTestBrowser } from './helpers/browser.mjs';
 import { createServer } from 'vite';
 import { fileURLToPath } from 'node:url';
 import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
@@ -26,7 +26,7 @@ await mkdir(output, { recursive: true });
 let browser;
 const receipts = [];
 try {
-  browser = await chromium.launch({
+  browser = await launchTestBrowser({
     headless: true,
     ...(process.env.CIRCLE_TEST_BROWSER_CHANNEL
       ? { channel: process.env.CIRCLE_TEST_BROWSER_CHANNEL }
