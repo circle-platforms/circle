@@ -125,8 +125,45 @@ try {
     0,
     'late answers cannot take focus from another session',
   );
+  // Opened in its dialog, the request's reason for a rejection and the button that sends it
+  // share a row, as they do in the conversation, and the button sends the reason as the answer
+  for (const theme of ['light', 'dark']) {
+    await page.goto(
+      `${server.resolvedUrls.local[0]}test/conversation-requests-ui.html?view=dialog&theme=${theme}`,
+    );
+    const reason = page.getByRole('textbox', {
+      name: 'reject and explain',
+      exact: true,
+    });
+    const reject = page.getByRole('button', {
+      name: 'send rejection',
+      exact: true,
+    });
+    await reject.waitFor();
+    const field = await reason.boundingBox();
+    const button = await reject.boundingBox();
+    const boxes = JSON.stringify({ theme, field, button });
+    assert.ok(
+      button.x >= field.x + field.width,
+      `the button follows the reason: ${boxes}`,
+    );
+    assert.ok(
+      button.y < field.y + field.height && field.y < button.y + button.height,
+      `on the reason's row: ${boxes}`,
+    );
+    if (theme === 'dark') {
+      await reason.fill('use the smaller patch');
+      await reject.click();
+      await page.evaluate(() => window.fixture.resolve());
+      await reject.waitFor({ state: 'detached' });
+      assert.deepEqual(await page.evaluate(() => window.fixture.calls), [
+        ['approval-local', 4, 'reject: use the smaller patch'],
+      ]);
+      assert.equal(await page.evaluate(() => window.fixture.settled()), 1);
+    }
+  }
   console.log(
-    'conversation requests: pending transport, local failure, explicit retry, source navigation, and retained draft passed',
+    'conversation requests: pending transport, local failure, explicit retry, source navigation, retained draft, and the dialog rejection row passed',
   );
 } finally {
   await browser?.close();

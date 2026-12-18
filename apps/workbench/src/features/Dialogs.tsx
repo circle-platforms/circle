@@ -1996,7 +1996,9 @@ export function InteractionDialog({
                 <label className={FIELD_PARTS.label} htmlFor="reject-reason">
                   {t('reject and explain')}
                 </label>
-                <div className={BASE.actions}>
+                {/* The reason and its button share a row, as in the inline request, and the
+                    button goes under the reason only where the dialog has no room for both */}
+                <div className={REQUEST_PARTS.explain}>
                   <input
                     id="reject-reason"
                     className={FIELD_BLOCK}
