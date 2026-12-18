@@ -1479,9 +1479,12 @@ try {
   await page.locator('.home').waitFor();
   // In a narrow window the mode would lie over the home page, which has no mode buttons to
   // close it with: it stays open but is not drawn until the conversation is back (#692).
+  const narrowHome = await page.evaluate(
+    () => matchMedia('(max-width: 1050px)').matches,
+  );
   await page
     .locator('.inspector[data-inspector-panel="browser"]')
-    .waitFor({ state: narrowWindow ? 'hidden' : 'visible' });
+    .waitFor({ state: narrowHome ? 'hidden' : 'visible' });
   assert.equal(
     await page.locator('.drawer-mode-toolbar').count(),
     0,

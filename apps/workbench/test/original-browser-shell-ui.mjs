@@ -472,6 +472,37 @@ try {
     assert.equal(await covered(), false);
     assert.equal(await composer.inputValue(), draft);
     await composer.fill('');
+    // The home page has no mode buttons to close a mode with: in a narrow window it does
+    // not draw the one left open, so its message box takes typing, and the conversation
+    // brings the mode back.
+    await browserButton.click();
+    await mode('overlay');
+    await page.evaluate(() => {
+      location.hash = '/home';
+    });
+    await page.locator('.home').waitFor();
+    await mode('closed');
+    assert.equal(
+      await covered(),
+      false,
+      `the home page is in reach at ${width}px`,
+    );
+    const homeBox = page.locator('.home').getByRole('textbox', {
+      name: 'message',
+      exact: true,
+    });
+    await homeBox.click();
+    await page.keyboard.type('home');
+    assert.equal(await homeBox.inputValue(), 'home');
+    await homeBox.fill('');
+    await page.evaluate(() => {
+      location.hash = '/session/session1';
+    });
+    await page.locator('.home').waitFor({ state: 'detached' });
+    await mode('overlay');
+    assert.equal(await browserButton.getAttribute('aria-pressed'), 'true');
+    await browserButton.click();
+    await mode('closed');
     checks.push({
       scenario: 'a narrow mode keeps the keyboard out of the conversation',
       width,
