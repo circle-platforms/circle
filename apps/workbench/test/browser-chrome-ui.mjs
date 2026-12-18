@@ -409,7 +409,7 @@ try {
 
   // Middle-click closes a tab; the close button closes it too
   await clearCalls();
-  await tabs.nth(1).locator('.browser-tab-title').click({ button: 'middle' });
+  await tabs.nth(1).locator('[role="tab"]').click({ button: 'middle' });
   await page.waitForFunction(() => window.__browser.calls.length > 0);
   assert.deepEqual(
     (await pageCalls()).filter((call) => call[0] === 'tabs'),

@@ -42,7 +42,7 @@ const open = async (browser, theme, locale) => {
 };
 const names = (page) =>
   page
-    .locator('.term-tab-main')
+    .locator('.term-tab > [role="tab"]')
     .evaluateAll((nodes) => nodes.map((node) => node.textContent.trim()));
 const calls = (page, kind) =>
   page.evaluate(
@@ -63,7 +63,7 @@ try {
   {
     const { page, errors } = await open(browser, 'light', 'en');
     await page.waitForFunction(
-      () => document.querySelectorAll('.term-tab-main').length === 4,
+      () => document.querySelectorAll('.term-tab > [role="tab"]').length === 4,
     );
     // The row follows when each tab came to be, not what kind of tab it is: a
     // console opened after a shell stands after it, not in front of it.
@@ -299,8 +299,8 @@ try {
     await confirm.getByRole('button', { name: 'disconnect' }).click();
     await page.waitForFunction(
       () =>
-        ![...document.querySelectorAll('.term-tab-main')].some((node) =>
-          node.textContent.includes('core-switch'),
+        ![...document.querySelectorAll('.term-tab > [role="tab"]')].some(
+          (node) => node.textContent.includes('core-switch'),
         ),
     );
     assert.deepEqual(await calls(page, 'terminalDisconnect'), [['t1']]);
@@ -476,7 +476,7 @@ try {
     await page.getByRole('button', { name: 'stop terminal 2' }).click();
     await page.waitForFunction(
       () =>
-        ![...document.querySelectorAll('.term-tab-main')].some(
+        ![...document.querySelectorAll('.term-tab > [role="tab"]')].some(
           (node) => node.textContent.trim() === 'terminal 2',
         ),
     );
@@ -498,8 +498,8 @@ try {
     );
     await page.waitForFunction(
       () =>
-        ![...document.querySelectorAll('.term-tab-main')].some((node) =>
-          node.textContent.includes('rack-pdu'),
+        ![...document.querySelectorAll('.term-tab > [role="tab"]')].some(
+          (node) => node.textContent.includes('rack-pdu'),
         ),
     );
     assert.equal(
@@ -516,7 +516,7 @@ try {
   ]) {
     const { page, errors } = await open(browser, theme, locale);
     await page.waitForFunction(
-      () => document.querySelectorAll('.term-tab-main').length === 4,
+      () => document.querySelectorAll('.term-tab > [role="tab"]').length === 4,
     );
     const zh = locale === 'zh-CN';
     assert.deepEqual(await names(page), [

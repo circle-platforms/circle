@@ -178,27 +178,12 @@
     },
     {
       "rule": "ownership",
-      "key": "browser-download-state",
-      "issue": 696
-    },
-    {
-      "rule": "ownership",
       "key": "browser-frozen",
       "issue": 696
     },
     {
       "rule": "ownership",
       "key": "browser-pick-picture",
-      "issue": 696
-    },
-    {
-      "rule": "ownership",
-      "key": "browser-tab-title",
-      "issue": 696
-    },
-    {
-      "rule": "ownership",
-      "key": "browser-zoom-step",
       "issue": 696
     },
     {
@@ -249,11 +234,6 @@
     {
       "rule": "ownership",
       "key": "term-plus",
-      "issue": 696
-    },
-    {
-      "rule": "ownership",
-      "key": "term-tab-main",
       "issue": 696
     },
     {

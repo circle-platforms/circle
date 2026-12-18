@@ -177,7 +177,7 @@ try {
   await button.click();
   // The console is a tab of the row, named by the device, and in front when no shell is.
   const rack = page
-    .locator('.term-tab-main')
+    .locator('.term-tab > [role="tab"]')
     .filter({ hasText: 'rack · Telnet' });
   await rack.waitFor();
   const screen = page.locator('.device-screen .xterm');

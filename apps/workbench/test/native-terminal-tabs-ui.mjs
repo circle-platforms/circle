@@ -280,7 +280,7 @@ try {
         .waitFor();
       const names = () =>
         strip
-          .locator('.term-tab-main')
+          .locator('.term-tab > [role="tab"]')
           .evaluateAll((nodes) => nodes.map((node) => node.textContent.trim()));
       const geometry = () =>
         strip.evaluate((el) => {
@@ -560,7 +560,7 @@ try {
       const manual = await geometry();
       await page.evaluate(() => window.terminalTabsFixture.log());
       await strip
-        .locator('.term-tab-main[title^="/synthetic/log-update"]')
+        .locator('.term-tab > [role="tab"][title^="/synthetic/log-update"]')
         .waitFor();
       const afterLog = await geometry();
       assert.equal(afterLog.scrollLeft, manual.scrollLeft);
@@ -651,7 +651,7 @@ try {
         .click();
       await page.waitForFunction(
         () =>
-          ![...document.querySelectorAll('.term-tab-main')].some(
+          ![...document.querySelectorAll('.term-tab > [role="tab"]')].some(
             (node) => node.textContent.trim() === 'terminal 1',
           ),
       );
@@ -728,7 +728,7 @@ try {
       // it came to be, so re-reading the list never moves one under the pointer.
       assert.equal(
         await strip
-          .locator('.term-tab-main')
+          .locator('.term-tab > [role="tab"]')
           .first()
           .getAttribute('aria-controls'),
         'terminal-terminal-2',
@@ -736,7 +736,7 @@ try {
       );
       assert.equal(
         await strip
-          .locator('.term-tab-main')
+          .locator('.term-tab > [role="tab"]')
           .last()
           .getAttribute('aria-controls'),
         'terminal-terminal-10',

@@ -894,7 +894,6 @@ export function NativeBrowser({
         {t('zoom')}
       </span>
       <DropdownMenu.Item
-        className="browser-zoom-step"
         aria-label={t('zoom out')}
         title={t('zoom out')}
         onSelect={(event) => {
@@ -916,7 +915,6 @@ export function NativeBrowser({
         {zoomLevel}%
       </DropdownMenu.Item>
       <DropdownMenu.Item
-        className="browser-zoom-step"
         aria-label={t('zoom in')}
         title={t('zoom in')}
         onSelect={(event) => {
@@ -1001,7 +999,6 @@ export function NativeBrowser({
                   type="button"
                   role="tab"
                   aria-selected={tab.active}
-                  className="browser-tab-title"
                   onClick={() => void tabs('select', tab.id)}
                 >
                   {state.dialogs?.some((dialog) => dialog.tab === tab.id) && (
@@ -1042,7 +1039,7 @@ export function NativeBrowser({
           ) : (
             // Before the page is made, the one tab it will open in
             <div className={`${DRAWER_PARTS.tab} browser-tab active`}>
-              <span className="browser-tab-title" role="tab" aria-selected>
+              <span role="tab" aria-selected>
                 <span
                   className={`${DRAWER_PARTS.tabIcon} browser-tab-icon`}
                   aria-hidden="true"
@@ -1551,7 +1548,7 @@ export function NativeBrowser({
               >
                 {download.name}
               </span>
-              <span className="browser-download-state">
+              <span>
                 {download.state === 'failed'
                   ? t('failed')
                   : download.state === 'waiting'

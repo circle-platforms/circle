@@ -217,7 +217,6 @@ export function TerminalTabs({
               <button
                 type="button"
                 role="tab"
-                className="term-tab-main"
                 aria-selected={on}
                 aria-controls={tab.controls}
                 tabIndex={on ? 0 : -1}
