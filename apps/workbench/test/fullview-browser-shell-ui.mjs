@@ -160,7 +160,7 @@ try {
                 '.inspector',
                 '[data-inspector-resource=browser]:not([hidden])',
                 '.native-browser',
-                '.native-browser-viewport',
+                '.ch-browser-page',
                 '.native-browser-frame',
                 '.browser-diagnostics',
               ];

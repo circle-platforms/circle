@@ -13,21 +13,6 @@
     },
     {
       "rule": "ownership",
-      "key": "browser-frozen",
-      "issue": 696
-    },
-    {
-      "rule": "ownership",
-      "key": "browser-pick-picture",
-      "issue": 696
-    },
-    {
-      "rule": "ownership",
-      "key": "native-browser-viewport",
-      "issue": 696
-    },
-    {
-      "rule": "ownership",
       "key": "native-service-argument",
       "issue": 696
     },

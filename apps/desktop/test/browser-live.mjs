@@ -1100,7 +1100,7 @@ try {
     const domBox = () =>
       page.evaluate(() => {
         const box = document
-          .querySelector('.native-browser-viewport')
+          .querySelector('.ch-browser-page')
           ?.getBoundingClientRect();
         return box
           ? {
@@ -1536,7 +1536,7 @@ try {
         const style = getComputedStyle(node);
         const rect = node.getBoundingClientRect();
         const view = document
-          .querySelector('.native-browser-viewport')
+          .querySelector('.ch-browser-page')
           ?.getBoundingClientRect();
         return {
           driving: node.classList.contains('driving'),

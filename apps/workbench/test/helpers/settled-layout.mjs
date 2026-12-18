@@ -7,7 +7,7 @@ export const BROWSER_LAYOUT = [
   '.browser-tabs',
   '.browser-address',
   '.native-browser-frame',
-  '.native-browser-viewport',
+  '.ch-browser-page',
   '.composer-area',
 ];
 

@@ -1479,7 +1479,7 @@ try {
       await until(async () => {
         const views = await pageViews();
         const box = await page.evaluate(() => {
-          const node = document.querySelector('.native-browser-viewport');
+          const node = document.querySelector('.ch-browser-page');
           const rect = node?.getBoundingClientRect();
           return rect
             ? {

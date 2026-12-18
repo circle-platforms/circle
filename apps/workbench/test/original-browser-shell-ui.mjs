@@ -308,7 +308,7 @@ try {
                 '.inspector',
                 '[data-inspector-resource=browser]:not([hidden])',
                 '.native-browser',
-                '.native-browser-viewport',
+                '.ch-browser-page',
                 '.native-browser-frame',
                 '.browser-diagnostics',
               ];
@@ -536,7 +536,7 @@ try {
       assert.equal(await frame.getAttribute('title'), expected);
       const ring = await frame.evaluate((node) => {
         const view = document
-          .querySelector('.native-browser-viewport')
+          .querySelector('.ch-browser-page')
           .getBoundingClientRect();
         const box = node.getBoundingClientRect();
         // The accent the theme gives, as the ring would paint it
@@ -770,7 +770,7 @@ try {
         .querySelector('.native-browser-frame')
         .getBoundingClientRect();
       const view = document
-        .querySelector('.native-browser-viewport')
+        .querySelector('.ch-browser-page')
         .getBoundingClientRect();
       const round = (value) => Math.round(value);
       return {

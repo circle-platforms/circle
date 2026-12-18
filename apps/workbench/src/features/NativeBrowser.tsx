@@ -1432,7 +1432,7 @@ export function NativeBrowser({
         aria-label={controlLabel}
         title={controlLabel}
       >
-        <div className="native-browser-viewport" ref={viewport}>
+        <div className={BROWSER_PARTS.page} ref={viewport}>
           {dialog ? (
             <BrowserDialogPanel sessionId={id} dialog={dialog} />
           ) : choice ? (
@@ -1476,7 +1476,7 @@ export function NativeBrowser({
             >
               {/* The picture takes the pointing, so the bar over it stays clickable. */}
               <img
-                className="browser-pick-picture"
+                className={BROWSER_PARTS.pickScreen}
                 src={pick.dataUrl}
                 alt=""
                 draggable={false}
@@ -1518,7 +1518,7 @@ export function NativeBrowser({
               </div>
             </div>
           ) : frozen ? (
-            <img className="browser-frozen" src={frozen} alt="" />
+            <img className={BROWSER_PARTS.still} src={frozen} alt="" />
           ) : null}
         </div>
       </div>

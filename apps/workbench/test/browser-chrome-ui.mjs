@@ -229,7 +229,7 @@ try {
   const viewportRect = () =>
     page.evaluate(() => {
       const r = document
-        .querySelector('.native-browser-viewport')
+        .querySelector('.ch-browser-page')
         .getBoundingClientRect();
       return [r.x, r.y, r.width, r.height];
     });
@@ -515,7 +515,7 @@ try {
     ),
     'the page is pictured before the menu covers it',
   );
-  await page.locator('.native-browser-viewport .browser-frozen').waitFor();
+  await page.locator('.ch-browser-page > .ch-browser-still').waitFor();
   assert.deepEqual(await viewportRect(), before);
   await page.screenshot({ path: out + '/menu-en-light-1400.png' });
   await menu.getByRole('menuitem', { name: 'zoom in', exact: true }).click();
@@ -524,7 +524,7 @@ try {
   await page.keyboard.press('Escape');
   await menu.waitFor({ state: 'hidden' });
   await page
-    .locator('.native-browser-viewport .browser-frozen')
+    .locator('.ch-browser-page > .ch-browser-still')
     .waitFor({ state: 'detached' });
   // The zoom shows in the address bar while it is not 100%, as in Chrome
   const indicator = page.getByRole('button', {

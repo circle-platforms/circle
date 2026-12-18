@@ -578,7 +578,7 @@ async function chromeControls() {
     async () => !(await shown()),
     'the page steps aside for the menu',
   );
-  await page.locator('.browser-frozen').waitFor();
+  await page.locator('.ch-browser-still').waitFor();
   await page.screenshot({ path: join(output, 'browser-menu.png') });
   await page.keyboard.press('Escape');
   await page.getByRole('menu').waitFor({ state: 'detached' });
@@ -875,7 +875,7 @@ try {
       ),
       renderer: await page.evaluate(() => {
         const rect = document
-          .querySelector('.native-browser-viewport')
+          .querySelector('.ch-browser-page')
           ?.getBoundingClientRect();
         return {
           width: innerWidth,
@@ -946,7 +946,7 @@ try {
   const matchesBox = async (views) => {
     const box = await page.evaluate(() => {
       const rect = document
-        .querySelector('.native-browser-viewport')
+        .querySelector('.ch-browser-page')
         ?.getBoundingClientRect();
       return rect && rect.width >= 1
         ? {

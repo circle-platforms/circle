@@ -72,28 +72,6 @@
     inset: 0;
   }
 }
-/* The page's picture while a menu is open over it */
-.inspector .browser-frozen {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  object-position: left top;
-  pointer-events: none;
-}
-.inspector .browser-pick-picture {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  /* The picture is the page's viewport, so filling the box keeps one scale in both
-     directions and a point in the picture a point in the page. */
-  object-fit: fill;
-  cursor: crosshair;
-  user-select: none;
-  -webkit-user-drag: none;
-}
 .inspector .native-browser-frame {
   /* Shrink with the panel so the page stays inside it, including full view,
      where the column can be shorter than the bars plus the page. The ring is
@@ -106,13 +84,7 @@
   margin: 0;
   box-sizing: border-box;
 }
-.inspector .native-browser-viewport {
-  flex: 1 1 auto;
-  min-width: 0;
-  min-height: 0;
-  margin: 0;
-}
-.inspector .native-browser-viewport > .browser-empty {
+.inspector .ch-browser-page > .browser-empty {
   position: absolute;
   inset: 0;
   gap: 6px;
@@ -164,13 +136,13 @@
 
 /* Every empty mode starts its icon at the same height and spaces its lines the same,
    whatever comes after them (the terminal's button) and whatever box holds them (the
-   browser's viewport starts under its address row). */
+   browser's page box starts under its address row). */
 .inspector .pane-empty {
   justify-content: flex-start;
   gap: 6px;
   padding: calc(50vh - 120px) 24px 24px;
 }
-.inspector .native-browser-viewport > .pane-empty.browser-empty {
+.inspector .ch-browser-page > .pane-empty.browser-empty {
   inset: -48px 0 0 0;
   gap: 6px;
   padding: calc(50vh - 120px) 24px 24px;
