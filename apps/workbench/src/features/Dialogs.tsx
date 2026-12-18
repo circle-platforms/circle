@@ -1996,7 +1996,7 @@ export function InteractionDialog({
                 <label className={FIELD_PARTS.label} htmlFor="reject-reason">
                   {t('reject and explain')}
                 </label>
-                <div className="inline-actions">
+                <div className={BASE.actions}>
                   <input
                     id="reject-reason"
                     className={FIELD_BLOCK}

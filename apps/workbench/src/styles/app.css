@@ -163,11 +163,6 @@ pre:not(.ch-code-body) {
   gap: 6px;
   flex-shrink: 0;
 }
-.inline-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
 .conversation {
   display: flex;
   flex-direction: column;
@@ -864,12 +859,6 @@ textarea.short {
   }
   .connection-banner code {
     flex-basis: 100%;
-  }
-}
-@media (max-width: 760px) {
-  .ch-page-head-top > .inline-actions {
-    flex-wrap: wrap;
-    width: 100%;
   }
 }
 :root[data-desktop='darwin'] .workbench {

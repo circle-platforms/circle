@@ -81,7 +81,9 @@ export function Page({
               <p className={PAGE_HEAD_PARTS.facts}>{description}</p>
             )}
           </div>
-          {action}
+          {action ? (
+            <div className={PAGE_HEAD_PARTS.actions}>{action}</div>
+          ) : null}
         </div>
       </header>
       {children}

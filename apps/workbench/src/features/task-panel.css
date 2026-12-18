@@ -52,13 +52,6 @@
 .settings-block > .task-limits-problem {
   margin-top: 12px;
 }
-.settings-block > p.task-limits-start {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 12px;
-  margin-top: 12px;
-}
 
 .task-evidence-checks {
   margin: 8px 0;

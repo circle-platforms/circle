@@ -314,7 +314,7 @@ export function ModelsPage({ onDialog }: { onDialog: Props['onDialog'] }) {
       title={t('models')}
       description={t('Choose the model and thinking depth for this session.')}
       action={
-        <div className="inline-actions">
+        <>
           {runtime.mode === 'live' && (
             <Button
               onClick={() =>
@@ -339,7 +339,7 @@ export function ModelsPage({ onDialog }: { onDialog: Props['onDialog'] }) {
             <Plug size={14} />
             {t('connection')}
           </Button>
-        </div>
+        </>
       }
     >
       <div className={`${BLOCK} connection-banner`}>
@@ -636,7 +636,7 @@ export function SkillsPage() {
       title={t('skills')}
       description={t('Instructions loaded into a conversation when needed.')}
       action={
-        <div className="inline-actions">
+        <>
           <Button
             onClick={() => {
               runtime.request('reload');
@@ -654,7 +654,7 @@ export function SkillsPage() {
             <Plus size={14} />
             {t('add skill')}
           </Button>
-        </div>
+        </>
       }
     >
       {snapshot.legacySkillPacks?.length ? (
@@ -971,7 +971,7 @@ export function McpPage() {
         'Separate programs Circle connects to over MCP, and the tools they offer.',
       )}
       action={
-        <div className="inline-actions">
+        <>
           <Button
             onClick={() => {
               runtime.request('mcp.reload');
@@ -1003,7 +1003,7 @@ export function McpPage() {
             <Plus size={14} />
             {t('add server')}
           </Button>
-        </div>
+        </>
       }
     >
       {!servers.length && (
@@ -1094,7 +1094,7 @@ export function McpPage() {
                 }}
               />
             )}
-            <div className="inline-actions">
+            <div className={BASE.actions}>
               <Button
                 onClick={() => {
                   runtime.request('mcp.reload-server', { name: server.name });

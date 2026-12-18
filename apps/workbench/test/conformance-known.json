@@ -58,11 +58,6 @@
     },
     {
       "rule": "ownership",
-      "key": "inline-actions",
-      "issue": 694
-    },
-    {
-      "rule": "ownership",
       "key": "line-row",
       "issue": 694
     },
@@ -124,11 +119,6 @@
     {
       "rule": "ownership",
       "key": "sidebar-primary",
-      "issue": 694
-    },
-    {
-      "rule": "ownership",
-      "key": "task-limits-start",
       "issue": 694
     },
     {
