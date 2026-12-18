@@ -9,6 +9,8 @@
 // hold lasts until the terminal is on screen, whatever order its creation event and
 // the reply arrive in. Keys typed meanwhile wait, then go to the new terminal first.
 
+import { claimedKeystrokes } from './terminal-input';
+
 const CLAIM_MS = 600;
 let until = 0;
 let focusTerm: (() => void) | null = null;
@@ -116,6 +118,7 @@ function onKey(event: KeyboardEvent): void {
     if (text === undefined) return;
     event.preventDefault();
     event.stopPropagation();
+    claimedKeystrokes.mark(event);
     waiting.held += text;
     return;
   }
@@ -131,6 +134,7 @@ function onKey(event: KeyboardEvent): void {
   }
   event.preventDefault();
   event.stopPropagation();
+  claimedKeystrokes.mark(event);
   reclaim();
   typeTerm?.(event.key);
 }

@@ -8,6 +8,7 @@ export const terminal: Record<string, string> = {
   'always on': '始终启用',
   'terminal closed': '终端已关闭',
   'this terminal has exited': '这个终端已退出',
+  'this terminal does not take input here': '这个终端在这里不接受输入',
   'press enter to restart': '按 Enter 重新启动',
 
   'session terminals': '会话终端',

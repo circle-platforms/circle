@@ -85,6 +85,11 @@ import {
   terminalKeyboardClaimed,
   type NewTerminalKeyboard,
 } from '../model/terminal-keyboard';
+import {
+  claimedKeystrokes,
+  terminalInputQueue,
+  type TerminalInputRecord,
+} from '../model/terminal-input';
 import { TerminalTabs, type TerminalTab } from './TerminalTabs';
 import {
   DeviceNotices,
@@ -174,6 +179,26 @@ function recordTerminalTiming(
     // An optional test observer must never affect terminal input or output.
   }
   return true;
+}
+
+/**
+ * Explicit test instrumentation for what the person types: how many bytes reached each
+ * step and why any did not, never the text. No work when no sink is installed.
+ */
+function recordTerminalInput(record: TerminalInputRecord): void {
+  const sink = (
+    window as Window & {
+      __circleNativeTerminalInput?: (
+        record: TerminalInputRecord & { at: number },
+      ) => void;
+    }
+  ).__circleNativeTerminalInput;
+  if (typeof sink !== 'function') return;
+  try {
+    sink({ ...record, at: Date.now() });
+  } catch {
+    // An optional test observer must never affect terminal input.
+  }
 }
 
 function status(snapshot: TerminalSnapshot): string {
@@ -2160,7 +2185,6 @@ function TerminalSurface({
       for (const check of pendingSearches) check();
     };
     notifySearchesRef.current = notifySearches;
-    let sendInput = Promise.resolve();
     const call = <T,>(method: string, params: Record<string, unknown>) =>
       requestRef.current
         ? requestRef.current<T>(method, params)
@@ -2283,89 +2307,66 @@ function TerminalSurface({
         await call('write', { id: snapshot.id, data: part });
     };
     const noteUserKey = () => onUserKeyRef.current?.();
-    type QueuedInput =
-      { kind: 'data'; data: string } | { kind: 'paste'; text: string };
-    const inputQueue: QueuedInput[] = [];
-    let drainingInput = false;
-    const drainInput = () => {
-      if (drainingInput || !inputQueue.length) return;
-      drainingInput = true;
-      sendInput = sendInput
-        .then(async () => {
-          try {
-            while (inputQueue.length) {
-              const next = inputQueue.shift()!;
-              if (
-                cancelled ||
-                statusRef.current !== 'running' ||
-                !inputAllowedRef.current
-              )
-                continue;
-              try {
-                if (next.kind === 'data') {
-                  await writeInput(next.data);
-                } else {
-                  // Replay terminal modes before encoding paste, including after reopening.
-                  await synchronize();
-                  if (
-                    cancelled ||
-                    statusRef.current !== 'running' ||
-                    !inputAllowedRef.current
-                  )
-                    continue;
-                  const data: string[] = [];
-                  pastedData = data;
-                  try {
-                    terminal.paste(next.text);
-                  } finally {
-                    pastedData = undefined;
-                  }
-                  for (const part of data) await writeInput(part);
-                }
-              } catch (reason) {
-                showError(reason);
-              }
-            }
-          } finally {
-            drainingInput = false;
-            if (inputQueue.length && !cancelled) drainInput();
-          }
-        })
-        .catch(showError);
+    // Why what the person types cannot reach this shell now, if so.
+    const inputBlocked = () =>
+      statusRef.current !== 'running'
+        ? 'terminal is not running'
+        : !inputAllowedRef.current
+          ? t('this terminal does not take input here')
+          : undefined;
+    // The terminal's one queue: this screen writes it while it is here; keys it has not
+    // sent when it goes wait for the terminal's next screen.
+    const inputQueue = terminalInputQueue(
+      snapshot.sessionId,
+      snapshot.id,
+      snapshot.epoch,
+      recordTerminalInput,
+    );
+    const detachInput = inputQueue.attach({
+      blocked: inputBlocked,
+      write: async (item) => {
+        if (item.kind === 'data') {
+          await writeInput(item.data);
+          return;
+        }
+        // Replay terminal modes before encoding paste, including after reopening.
+        await synchronize();
+        if (cancelled) return false;
+        const blocked = inputBlocked();
+        if (blocked) throw Error(blocked);
+        const data: string[] = [];
+        pastedData = data;
+        try {
+          terminal.paste(item.text);
+        } finally {
+          pastedData = undefined;
+        }
+        for (const part of data) await writeInput(part);
+      },
+      onError: showError,
+    });
+    const deliver = (data: string) => {
+      if (!inputBlocked()) noteUserKey();
+      inputQueue.receive({ kind: 'data', data });
     };
-    // Keys the claim already wrote. The same character can also arrive from xterm
-    // once focus lands in it; that copy is not a second keystroke.
-    let claimed = '';
-    let claimTimer: ReturnType<typeof setTimeout> | undefined;
-    const deliver = (data: string, fromClaim: boolean) => {
-      if (statusRef.current !== 'running' || !inputAllowedRef.current) return;
-      noteUserKey();
-      if (fromClaim) {
-        claimed += data;
-        if (claimTimer) clearTimeout(claimTimer);
-        claimTimer = setTimeout(() => {
-          claimed = '';
-        }, 50);
-      }
-      const tail = inputQueue.at(-1);
-      if (tail?.kind === 'data') tail.data += data;
-      else inputQueue.push({ kind: 'data', data });
-      drainInput();
-    };
-    deliverRef.current = (text) => deliver(text, true);
+    deliverRef.current = deliver;
     let pastedData: string[] | undefined;
+    // The keystroke xterm is handling, so its data can be told from a key the keyboard
+    // claim already typed (the claim cancels that keydown; it should never get here).
+    let keystroke: Event | undefined;
+    const noteKeystroke = (event: Event) => {
+      keystroke = event;
+    };
+    const keysTarget = container.current;
+    keysTarget.addEventListener('keydown', noteKeystroke, true);
+    keysTarget.addEventListener('keypress', noteKeystroke, true);
     const input = terminal.onData((data) => {
-      if (statusRef.current !== 'running' || !inputAllowedRef.current) return;
       if (pastedData) {
         pastedData.push(data);
         return;
       }
-      if (claimed && claimed.startsWith(data)) {
-        claimed = claimed.slice(data.length);
-        return;
-      }
-      claimed = '';
-      deliver(data, false);
+      if (claimedKeystrokes.typed(keystroke)) return;
+      deliver(data);
     });
     const paste = (event: ClipboardEvent) => {
       if (
@@ -2378,8 +2379,7 @@ function TerminalSurface({
       event.preventDefault();
       event.stopPropagation();
       noteUserKey();
-      inputQueue.push({ kind: 'paste', text });
-      drainInput();
+      inputQueue.receive({ kind: 'paste', text });
     };
     const pasteTarget = container.current;
     pasteTarget.addEventListener('paste', paste, true);
@@ -2534,7 +2534,10 @@ function TerminalSurface({
       notifySearches();
       unsubscribe();
       input.dispose();
-      if (claimTimer) clearTimeout(claimTimer);
+      keysTarget.removeEventListener('keydown', noteKeystroke, true);
+      keysTarget.removeEventListener('keypress', noteKeystroke, true);
+      // Keys this screen has not sent stay with the terminal for its next screen.
+      detachInput();
       deliverRef.current = () => {};
       pasteTarget.removeEventListener('paste', paste, true);
       selection.dispose();
