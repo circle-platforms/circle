@@ -65,7 +65,7 @@ try {
         );
         assert.equal(
           await alert
-            .locator('.failure-row-head')
+            .locator('.ch-stream-copy')
             .getByRole('button', {
               name: word('copy error details', '复制错误详情'),
               exact: true,

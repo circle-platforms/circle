@@ -58,11 +58,6 @@
     },
     {
       "rule": "ownership",
-      "key": "line-row",
-      "issue": 694
-    },
-    {
-      "rule": "ownership",
       "key": "main-stack",
       "issue": 694
     },

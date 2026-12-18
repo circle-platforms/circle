@@ -249,8 +249,10 @@ try {
       exact: true,
     });
     assert.equal(
-      await failureCopy.evaluate(
-        (button) => !!button.closest('.failure-row-head'),
+      await failureCopy.evaluate((button) =>
+        button
+          .closest('.ch-stream-copy')
+          ?.parentElement?.matches('.failure-row'),
       ),
       true,
     );
