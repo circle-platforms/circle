@@ -42,6 +42,11 @@ import {
 } from './helpers/native-terminal-journey.mjs';
 import { openNativeProjectFile } from './helpers/native-project-file.mjs';
 import { assertNoMenuExit, holdMenuExit } from './helpers/menu-exit.mjs';
+import {
+  installPtyInputRecorder,
+  readTerminalText,
+  writePtyInputEvidence,
+} from './helpers/pty-input-evidence.mjs';
 import { designComponent } from './helpers/design.mjs';
 import { runNativeKeyboardJourney } from './helpers/native-keyboard-journey.mjs';
 import { runNativeInputRecovery } from './helpers/native-input-recovery.mjs';
@@ -946,6 +951,8 @@ try {
     const panel = await openNativeTerminalInspector(page);
     const prior = new Set((await query('terminal', 'list')).map((t) => t.id));
     await page.emulateMedia({ reducedMotion: 'no-preference' });
+    // How many bytes of what is typed below each input step saw: counts, never text.
+    await installPtyInputRecorder(page);
     let finishExit;
     await chooseNewLocalTerminal(page, panel, {
       beforeSelect: async () => {
@@ -993,13 +1000,31 @@ try {
     );
     await page.keyboard.type(first.slice(4));
     for (const chunk of rest) await page.keyboard.type(chunk);
-    await until(async () => {
-      const log = await query('terminal', 'replay', {
-        id: shell.id,
-        limit: 512,
-      });
-      return JSON.stringify(log).includes('JOURNEY_ECHO:native-input');
-    }, 'PTY receives actual stdin');
+    try {
+      await until(
+        async () =>
+          (await readTerminalText(query, shell.id)).includes(
+            'JOURNEY_ECHO:native-input',
+          ),
+        'PTY receives actual stdin',
+      );
+    } catch (error) {
+      // Where the keys went: lost in the window, refused, or accepted by the main process.
+      await writePtyInputEvidence({
+        page,
+        query,
+        terminalId: shell.id,
+        file: join(output, 'pty-input-evidence.json'),
+      }).catch(() => {});
+      throw error;
+    } finally {
+      await page
+        .evaluate(() => {
+          delete window.__circleNativeTerminalInput;
+          delete window.__journeyTerminalInput;
+        })
+        .catch(() => {});
+    }
     await screenshot('03-interactive-terminal');
   });
   await check(
