@@ -1,7 +1,7 @@
 // Real sandboxed Electron → preload → worker → synthetic model/search gateways.
 // The proxy permits only the fixtures below, so this never reaches a model or search service.
 import assert from 'node:assert/strict';
-import { _electron as electron } from 'playwright';
+import { launchDesktop } from './helpers/launch.mjs';
 import { createServer as httpsServer } from 'node:https';
 import { createServer } from 'node:http';
 import { connect } from 'node:net';
@@ -317,7 +317,7 @@ try {
       process.platform === 'win32'
         ? `${process.env.SystemRoot}\\System32`
         : '/usr/bin:/bin:/usr/sbin:/sbin';
-  app = await electron.launch({
+  app = await launchDesktop({
     chromiumSandbox: true,
     executablePath:
       process.env.CIRCLE_DESKTOP_EXECUTABLE ?? require('electron'),

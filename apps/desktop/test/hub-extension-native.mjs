@@ -4,7 +4,7 @@
 // servers page leaves the Hub out, and the extension's switch drops and restores the Hub's connection; disconnecting
 // revokes the sign-in and removes the entry. Isolated data folder, scripted model and a loopback authorization server
 // that offers the device code; no real data, model or network.
-import { _electron as electron } from 'playwright';
+import { launchDesktop } from './helpers/launch.mjs';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
@@ -69,7 +69,7 @@ const route = async (path) => {
   await page.waitForURL((url) => url.hash === '#' + path);
 };
 try {
-  app = await electron.launch({
+  app = await launchDesktop({
     chromiumSandbox: true,
     executablePath:
       process.env.CIRCLE_DESKTOP_EXECUTABLE ?? require('electron'),

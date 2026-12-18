@@ -2,7 +2,7 @@
 // application starts: its sign-in page must open, and finishing it must connect the server.
 // Isolated data folder, scripted model and a loopback authorization server that approves at
 // once; no real data, model or network.
-import { _electron as electron } from 'playwright';
+import { launchDesktop } from './helpers/launch.mjs';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
@@ -62,7 +62,7 @@ async function waitFor(check, what) {
   }
 }
 try {
-  app = await electron.launch({
+  app = await launchDesktop({
     chromiumSandbox: true,
     executablePath:
       process.env.CIRCLE_DESKTOP_EXECUTABLE ?? require('electron'),

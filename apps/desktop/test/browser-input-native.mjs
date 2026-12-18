@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
-import { _electron as electron } from 'playwright';
+import { launchDesktop } from './helpers/launch.mjs';
 import { listenForBrowser } from '../../../tests/browser-port.mjs';
 
 // Use the production adapter on exactly the standalone raw probe's main/iframe scene.
@@ -239,7 +239,9 @@ try {
     };
     delete env.ELECTRON_RUN_AS_NODE;
     try {
-      app = await electron.launch({
+      app = await launchDesktop({
+        foreground:
+          'drives the production input adapter with real key events in a focused window',
         executablePath: require('electron'),
         args: [main],
         cwd: root,

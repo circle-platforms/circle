@@ -15,7 +15,7 @@ import {
  * Uses real Electron, persisted history, eight scripted streaming AgentRuntimes,
  * native PTY and disk effects. No live model, production account or fake UI state.
  */
-import { _electron as electron } from 'playwright';
+import { launchDesktop } from './helpers/launch.mjs';
 import assert from 'node:assert/strict';
 import {
   appendFile,
@@ -293,7 +293,9 @@ async function openNewTerminal() {
   return created.id;
 }
 try {
-  app = await electron.launch({
+  app = await launchDesktop({
+    foreground:
+      'times typing in the front window, as docs/development/native-development-loop.md says',
     executablePath: executable,
     args: [appPath],
     cwd: desktopRoot,

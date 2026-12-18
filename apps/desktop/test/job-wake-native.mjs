@@ -1,6 +1,6 @@
 // A background job that ends while nothing runs, through the sandboxed renderer and the
 // real worker: its row in the overview says it is done, and the model goes on by itself.
-import { _electron as electron } from 'playwright';
+import { launchDesktop } from './helpers/launch.mjs';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
@@ -93,7 +93,7 @@ if (process.env.CIRCLE_DESKTOP_EXECUTABLE)
 const errors = [];
 let app;
 try {
-  app = await electron.launch({
+  app = await launchDesktop({
     chromiumSandbox: true,
     executablePath:
       process.env.CIRCLE_DESKTOP_EXECUTABLE ?? require('electron'),

@@ -380,3 +380,22 @@ test('only the latest selection is delivered if two opens share a loading window
   assert.equal(popouts.takeTarget(made[0]!, 'terminal'), shellB);
   assert.equal(popouts.takeTarget(made[0]!, 'terminal'), null);
 });
+
+test('an open window is brought forward the way the application says, which a background check keeps unfocused (#688)', async () => {
+  const brought: FakeWindow[] = [];
+  const made: FakeWindow[] = [];
+  const popouts = new Popouts<FakeWindow>({
+    create: async (kind, session, title, hooks) => {
+      const window = new FakeWindow(kind, session, hooks);
+      made.push(window);
+      hooks.created(window);
+      return window;
+    },
+    onChange: () => {},
+    present: (window) => brought.push(window),
+  });
+  await popouts.open('browser', 's1', 'browser');
+  await popouts.open('browser', 's1', 'browser');
+  assert.deepEqual(brought, [made[0]]);
+  assert.deepEqual([made[0]!.shown, made[0]!.focused], [0, 0]);
+});

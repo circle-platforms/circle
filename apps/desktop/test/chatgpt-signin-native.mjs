@@ -1,7 +1,7 @@
 // Sign in with ChatGPT through the native connection form, restricted bridge and worker,
 // against a local stand-in for OpenAI. The test plays the system browser: the form's
 // address is followed to the loopback callback, as a browser on this machine would.
-import { _electron as electron } from 'playwright';
+import { launchDesktop } from './helpers/launch.mjs';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
@@ -50,7 +50,7 @@ if (process.env.CIRCLE_DESKTOP_EXECUTABLE)
       : '/usr/bin:/bin:/usr/sbin:/sbin';
 let application;
 try {
-  application = await electron.launch({
+  application = await launchDesktop({
     chromiumSandbox: true,
     executablePath:
       process.env.CIRCLE_DESKTOP_EXECUTABLE ?? require('electron'),

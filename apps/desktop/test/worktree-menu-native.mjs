@@ -13,7 +13,7 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { _electron as electron } from 'playwright';
+import { launchDesktop } from './helpers/launch.mjs';
 import { waitDesktopReady } from './helpers/desktop-readiness.mjs';
 import { readModelRequests } from './helpers/model-requests.mjs';
 import { closeNativeSettings } from './helpers/native-settings.mjs';
@@ -161,7 +161,9 @@ try {
     }),
   );
 
-  app = await electron.launch({
+  app = await launchDesktop({
+    foreground:
+      'checks where the focus of the main window goes around the branch menu',
     chromiumSandbox: true,
     executablePath:
       process.env.CIRCLE_DESKTOP_EXECUTABLE ?? require('electron'),

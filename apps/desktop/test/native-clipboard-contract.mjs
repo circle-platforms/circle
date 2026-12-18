@@ -1,5 +1,5 @@
 // Actual Electron ClipboardItem contract. User data stays exclusively in main memory.
-import { _electron as electron } from 'playwright';
+import { launchDesktop } from './helpers/launch.mjs';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -26,7 +26,8 @@ let app,
   error;
 const report = { kind: 'actual Electron44 ClipboardItem contract', checks: [] };
 try {
-  app = await electron.launch({
+  app = await launchDesktop({
+    foreground: 'reads and writes the system clipboard',
     executablePath: require('electron'),
     args: [entry],
     env: {

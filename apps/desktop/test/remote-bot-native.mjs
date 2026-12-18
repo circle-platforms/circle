@@ -1,4 +1,5 @@
-import { _electron as electron, request } from 'playwright';
+import { request } from 'playwright';
+import { launchDesktop } from './helpers/launch.mjs';
 import { VERSION } from '../../../src/version.ts';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -649,7 +650,7 @@ try {
   delete env.ELECTRON_RUN_AS_NODE;
 
   const launchElectron = async (language = 'en-US') => {
-    const launched = await electron.launch({
+    const launched = await launchDesktop({
       chromiumSandbox: true,
       executablePath,
       args: launchArgs,

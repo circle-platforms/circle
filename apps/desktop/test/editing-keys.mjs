@@ -2,7 +2,7 @@
 // conversation's input box, and the window's right-click menu. The keys go in as
 // trusted key events (Playwright adds macOS's editing commands for ⌘C and ⌘V, as
 // the system does for a person); the clipboard is the system's and is put back.
-import { _electron as electron } from 'playwright';
+import { launchDesktop } from './helpers/launch.mjs';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, rm } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
@@ -32,7 +32,9 @@ const checks = [];
 let app;
 let clipboardBefore = false;
 try {
-  app = await electron.launch({
+  app = await launchDesktop({
+    foreground:
+      'sends editing keys in a focused window and uses the system clipboard',
     chromiumSandbox: true,
     executablePath:
       process.env.CIRCLE_DESKTOP_EXECUTABLE ?? require('electron'),

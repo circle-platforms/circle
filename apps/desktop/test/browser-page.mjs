@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
-import { _electron as electron } from 'playwright';
+import { launchDesktop } from './helpers/launch.mjs';
 import { listenForBrowser } from '../../../tests/browser-port.mjs';
 
 // The check runs its own main script, which only the development Electron runs: a
@@ -133,7 +133,9 @@ const inputMetadata = async () => {
   };
 };
 try {
-  app = await electron.launch({
+  app = await launchDesktop({
+    foreground:
+      'runs its own main script without the workbench or a test fixture',
     executablePath: require('electron'),
     args: [main],
     env,

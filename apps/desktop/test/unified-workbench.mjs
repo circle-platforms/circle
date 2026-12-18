@@ -1,6 +1,6 @@
 // The same isolated native journey runs against the development host and a package.
 // Every model reply is scripted locally; no installed user profile is opened.
-import { _electron as electron } from 'playwright';
+import { launchDesktop } from './helpers/launch.mjs';
 import assert from 'node:assert/strict';
 import {
   mkdtemp,
@@ -212,7 +212,7 @@ const alive = (pid) => {
   }
 };
 try {
-  application = await electron.launch({
+  application = await launchDesktop({
     chromiumSandbox: true,
     executablePath:
       process.env.CIRCLE_DESKTOP_EXECUTABLE ?? require('electron'),

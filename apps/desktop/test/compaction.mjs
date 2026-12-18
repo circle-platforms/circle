@@ -1,6 +1,6 @@
 // Real native main/preload/worker/renderer, isolated data, no visible window or
 // global keyboard input. Run identically against development and packaged apps.
-import { _electron as electron } from 'playwright';
+import { launchDesktop } from './helpers/launch.mjs';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
@@ -163,7 +163,7 @@ const requestCount = async () => {
   }
 };
 async function launch() {
-  app = await electron.launch({
+  app = await launchDesktop({
     chromiumSandbox: true,
     executablePath:
       process.env.CIRCLE_DESKTOP_EXECUTABLE ?? require('electron'),

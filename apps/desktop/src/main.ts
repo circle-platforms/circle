@@ -89,6 +89,7 @@ import {
 } from './tray';
 import { circleAppVersion } from './circle-version';
 import { releaseTag, updateCheckEnabled } from '../../../src/update.js';
+import { backgroundTestMode, presentWindow } from './background-test';
 import { channelOf } from './channel';
 import {
   Popouts,
@@ -239,11 +240,12 @@ const fixtureProfile = process.env.CIRCLE_WORKBENCH_TEST_PROFILE
   ? JSON.parse(process.env.CIRCLE_WORKBENCH_TEST_PROFILE)
   : undefined;
 // Native integration checks can exercise the real window/worker without taking
-// focus from the person's running apps. This flag has no effect outside fixtures.
-const backgroundTest = Boolean(
-  fixtureProfile && process.env.CIRCLE_WORKBENCH_BACKGROUND_TEST === '1',
+// focus from the person's running apps (background-test.ts). No effect outside fixtures.
+const backgroundTest = backgroundTestMode(
+  process.env.CIRCLE_WORKBENCH_BACKGROUND_TEST,
+  Boolean(fixtureProfile),
 );
-if (backgroundTest && process.platform === 'darwin')
+if (backgroundTest === 'hidden' && process.platform === 'darwin')
   app.setActivationPolicy('prohibited');
 // The window follows the system language; checks read it in English on any machine.
 // (Chromium's --lang does not change the languages a page sees on macOS.)
@@ -674,7 +676,7 @@ async function createPopoutWindow(
     hooks.closed();
   });
   popout.once('ready-to-show', () => {
-    popout.show();
+    presentWindow(popout, backgroundTest, false);
   });
   await popout.loadURL(
     `circle://workbench/index.html#/popout/${kind}/${sessionId}`,
@@ -689,6 +691,8 @@ function showFromTray(): void {
     void createWindow().catch(failStartup);
     return;
   }
+  // A second launch or the Dock does not show a background check's window (background-test.ts)
+  if (backgroundTest === 'hidden') return;
   if (window.isMinimized()) window.restore();
   window.show();
   window.focus();
@@ -833,6 +837,7 @@ async function openWindow() {
   );
   popouts = new Popouts<BrowserWindow>({
     create: createPopoutWindow,
+    present: (target) => presentWindow(target, backgroundTest, true),
     onChange: (event) => broadcast('circle:popout-event', event),
     onTarget: (target, kind) =>
       target.webContents.send(
@@ -850,7 +855,7 @@ async function openWindow() {
   });
   installWindowChrome(window);
   window.once('ready-to-show', () => {
-    if (!backgroundTest) window?.show();
+    if (window) presentWindow(window, backgroundTest, false);
   });
   window.on('close', (event) => {
     if (shouldHideOnClose(process.platform, { quitting, tray: !!tray })) {

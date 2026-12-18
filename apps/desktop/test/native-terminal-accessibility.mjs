@@ -1,6 +1,6 @@
 // The terminal's screen-reader support on a real shell: node --import tsx
 // test/native-terminal-accessibility.mjs (Circle's TypeScript sources are imported).
-import { _electron as electron } from 'playwright';
+import { launchDesktop } from './helpers/launch.mjs';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -74,7 +74,7 @@ const until = async (predicate, label) => {
   throw Error('native accessibility timeout: ' + label);
 };
 try {
-  app = await electron.launch({
+  app = await launchDesktop({
     executablePath: process.env.CIRCLE_DESKTOP_EXECUTABLE,
     args: [root],
     cwd: root,

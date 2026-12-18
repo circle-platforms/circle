@@ -6,7 +6,7 @@
 import { captureFailure, observePage } from './helpers/diagnostics.mjs';
 import { waitDesktopReady } from './helpers/desktop-readiness.mjs';
 import { waitAnimationFrames } from './helpers/frame-readiness.mjs';
-import { _electron as electron } from 'playwright';
+import { launchDesktop } from './helpers/launch.mjs';
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
@@ -63,7 +63,8 @@ const resumeGpu = () => {
   paused = [];
 };
 try {
-  app = await electron.launch({
+  app = await launchDesktop({
+    foreground: 'measures the animation frames of a shown window',
     chromiumSandbox: true,
     executablePath:
       process.env.CIRCLE_DESKTOP_EXECUTABLE ?? require('electron'),

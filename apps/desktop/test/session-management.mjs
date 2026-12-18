@@ -1,5 +1,5 @@
 // Real renderer/preload/worker organization: archiving never deletes core history or a folder.
-import { _electron as electron } from 'playwright';
+import { launchDesktop } from './helpers/launch.mjs';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
@@ -102,7 +102,7 @@ let app;
 const errors = [];
 const checks = [];
 try {
-  app = await electron.launch({
+  app = await launchDesktop({
     chromiumSandbox: true,
     executablePath:
       process.env.CIRCLE_DESKTOP_EXECUTABLE ?? require('electron'),
@@ -674,7 +674,7 @@ try {
     'archive all removes the empty visible group and preserves workspace file bytes',
   );
   await app.close();
-  app = await electron.launch({
+  app = await launchDesktop({
     chromiumSandbox: true,
     executablePath:
       process.env.CIRCLE_DESKTOP_EXECUTABLE ?? require('electron'),

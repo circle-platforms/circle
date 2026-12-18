@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { _electron } from 'playwright';
+import { launchDesktop } from './helpers/launch.mjs';
 import { createRequire } from 'node:module';
 import { mkdtemp, mkdir, writeFile, rm, stat } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
@@ -46,7 +46,8 @@ for (const key of [
 let owner, outer, inner, primary;
 const receipt = { status: 'failed', cleanup: {} };
 try {
-  owner = await _electron.launch({
+  owner = await launchDesktop({
+    foreground: 'reads and writes the system clipboard',
     executablePath:
       process.env.CIRCLE_DESKTOP_EXECUTABLE ??
       createRequire(import.meta.url)('electron'),

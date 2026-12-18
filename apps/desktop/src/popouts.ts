@@ -128,6 +128,8 @@ export class Popouts<W extends PopoutWindow> {
         hooks: PopoutHooks<W>,
       ) => Promise<W>;
       onChange: (event: PopoutEvent) => void;
+      /** Brings an open window forward; by default it is shown and focused. */
+      present?: (window: W) => void;
       onTarget?: (window: W, kind: PopoutKind) => void;
     },
   ) {}
@@ -187,8 +189,11 @@ export class Popouts<W extends PopoutWindow> {
     const open = this.windows.get(key);
     if (open && !open.isDestroyed()) {
       open.setTitle(title);
-      open.show();
-      open.focus();
+      if (this.options.present) this.options.present(open);
+      else {
+        open.show();
+        open.focus();
+      }
       this.setTarget(open, target);
       return Promise.resolve();
     }

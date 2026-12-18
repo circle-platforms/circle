@@ -1,6 +1,6 @@
 // Real native bridge + bundled runtime, local API, and synthetic persisted history.
 // Run with root tsx; CIRCLE_DESKTOP_EXECUTABLE selects the packaged application.
-import { _electron as electron } from 'playwright';
+import { launchDesktop } from './helpers/launch.mjs';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
@@ -128,7 +128,7 @@ const ready = async (page) =>
     { label: 'native renderer route ready', timeoutMs: 15000 },
   );
 try {
-  app = await electron.launch({
+  app = await launchDesktop({
     executablePath:
       process.env.CIRCLE_DESKTOP_EXECUTABLE ?? require('electron'),
     args: [resolve(process.env.CIRCLE_DESKTOP_APP_PATH ?? root)],
@@ -244,7 +244,7 @@ try {
   );
   assert.deepEqual(errors, []);
   // Restart the native executable against the same synthetic home and resume old data.
-  app = await electron.launch({
+  app = await launchDesktop({
     executablePath:
       process.env.CIRCLE_DESKTOP_EXECUTABLE ?? require('electron'),
     args: [resolve(process.env.CIRCLE_DESKTOP_APP_PATH ?? root)],

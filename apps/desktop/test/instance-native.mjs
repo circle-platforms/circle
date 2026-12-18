@@ -15,7 +15,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { _electron as electron } from 'playwright';
+import { launchDesktop } from './helpers/launch.mjs';
 import { waitDesktopReady } from './helpers/desktop-readiness.mjs';
 
 const require = createRequire(import.meta.url);
@@ -62,7 +62,7 @@ async function launch(data) {
       onboarding_complete: true,
     }),
   );
-  const app = await electron.launch({
+  const app = await launchDesktop({
     executablePath: executable,
     args: [directory],
     cwd: root,
