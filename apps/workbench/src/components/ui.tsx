@@ -759,9 +759,12 @@ export function CopyButton({
       },
       () => notify?.(t('clipboard unavailable')),
     );
-  // Both marks are drawn; the library's copied state turns the copy mark into a check.
+  // Both marks are drawn; the library's copied state turns the copy mark into a check. A copy button never submits:
+  // in a form, such as the ChatGPT sign-in's, an untyped one would be the form's default button, and Enter in a field
+  // would copy over the clipboard.
   return code ? (
     <IconButton
+      type="button"
       className={`${CODE_PARTS.copy}${done ? ' is-copied' : ''}`}
       label={label}
       onClick={copy}
@@ -771,6 +774,7 @@ export function CopyButton({
     </IconButton>
   ) : (
     <IconButton
+      type="button"
       look={copyClass()}
       label={label}
       data-state={done ? 'copied' : undefined}
