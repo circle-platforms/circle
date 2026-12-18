@@ -1,7 +1,3 @@
-.source-preview {
-  max-height: 75vh;
-  overflow: auto;
-}
 .queue-editor {
   display: flex;
   flex-direction: column;

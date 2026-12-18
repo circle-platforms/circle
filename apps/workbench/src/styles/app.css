@@ -261,9 +261,6 @@ button.project-chip > span:first-of-type {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.checkout-move-note {
-  margin-top: 12px;
-}
 .composer-toolbar {
   display: flex;
   justify-content: space-between;

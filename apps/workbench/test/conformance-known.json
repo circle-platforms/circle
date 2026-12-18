@@ -108,11 +108,6 @@
     },
     {
       "rule": "ownership",
-      "key": "checkout-move-note",
-      "issue": 695
-    },
-    {
-      "rule": "ownership",
       "key": "context-index-content",
       "issue": 695
     },
@@ -178,26 +173,6 @@
     },
     {
       "rule": "ownership",
-      "key": "knowledge-actions",
-      "issue": 695
-    },
-    {
-      "rule": "ownership",
-      "key": "knowledge-first-sync",
-      "issue": 695
-    },
-    {
-      "rule": "ownership",
-      "key": "knowledge-server-answer",
-      "issue": 695
-    },
-    {
-      "rule": "ownership",
-      "key": "knowledge-sync-modes",
-      "issue": 695
-    },
-    {
-      "rule": "ownership",
       "key": "overview-column",
       "issue": 695
     },
@@ -224,11 +199,6 @@
     {
       "rule": "ownership",
       "key": "session-resource-view",
-      "issue": 695
-    },
-    {
-      "rule": "ownership",
-      "key": "source-preview",
       "issue": 695
     },
     {
