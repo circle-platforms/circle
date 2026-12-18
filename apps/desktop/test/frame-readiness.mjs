@@ -89,24 +89,13 @@ try {
     label: 'test native window renders animation frames',
     timeoutMs: 30000,
   });
-  const gpu = await app.evaluate(({ app }) =>
-    app
-      .getAppMetrics()
-      .filter((metric) => metric.type === 'GPU')
-      .map((metric) => metric.pid),
-  );
-  assert.ok(gpu.length > 0, 'the application runs a GPU process');
-  for (const pid of gpu) {
-    process.kill(pid, 'SIGSTOP');
-    paused.push(pid);
-  }
-  const held = Date.now();
-  resume = setTimeout(resumeGpu, holdMs);
   const button = page.getByRole('button', {
     name: 'browser panel',
     exact: true,
   });
-  // What #124's readiness samples saw: a shown window and a visible, enabled button
+  // What #124's readiness samples saw: a shown window and a visible, enabled button. Sampled just
+  // before the GPU process pauses: the pause sends nothing to the page, so the page does not change
+  // while it lasts. A sample taken during the pause put a renderer round-trip under the pause's clock (#689).
   evidence.ready = (
     await waitDesktopReady(
       async () => ({
@@ -137,9 +126,22 @@ try {
         button.enabled &&
         button.width > 0 &&
         button.height > 0,
-      { label: 'readiness without frames', timeoutMs: 2000, stableMs: 50 },
+      { label: 'readiness before the pause', stableMs: 50 },
     )
   ).sample;
+  const gpu = await app.evaluate(({ app }) =>
+    app
+      .getAppMetrics()
+      .filter((metric) => metric.type === 'GPU')
+      .map((metric) => metric.pid),
+  );
+  assert.ok(gpu.length > 0, 'the application runs a GPU process');
+  for (const pid of gpu) {
+    process.kill(pid, 'SIGSTOP');
+    paused.push(pid);
+  }
+  const held = Date.now();
+  resume = setTimeout(resumeGpu, holdMs);
   // That is not enough: without frames the original click cannot find the button stable
   await assert.rejects(
     button.click({ trial: true, timeout: 2000 }),
