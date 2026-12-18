@@ -238,11 +238,6 @@
     },
     {
       "rule": "ownership",
-      "key": "changes-name",
-      "issue": 697
-    },
-    {
-      "rule": "ownership",
       "key": "task-review-reject",
       "issue": 697
     },

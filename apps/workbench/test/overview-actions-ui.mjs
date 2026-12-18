@@ -143,10 +143,27 @@ try {
       .getByText('const pending = [...session.pending];')
       .first()
       .waitFor();
-    const letters = await page
-      .locator('.changes-row .overview-letter')
-      .evaluateAll((nodes) => nodes.map((node) => node.textContent));
-    assert.deepEqual([...letters].sort(), ['A', 'D', 'M', 'M']);
+    const rows = await page.locator('.changes-row').evaluateAll((nodes) =>
+      nodes.map((node) => {
+        const letter = node.querySelector('.overview-letter');
+        const name = node.querySelector('.ch-tree-name');
+        return {
+          letter: letter.textContent,
+          tinted:
+            getComputedStyle(name).color === getComputedStyle(letter).color,
+        };
+      }),
+    );
+    assert.deepEqual(rows.map((row) => row.letter).sort(), [
+      'A',
+      'D',
+      'M',
+      'M',
+    ]);
+    // A modified or added file's name takes its change's colour, as the design library's
+    // tree draws it; a deleted file is marked by its letter alone.
+    for (const row of rows)
+      assert.equal(row.tinted, row.letter !== 'D', `the ${row.letter} name`);
     // A deleted file has its difference and a path that opens nothing
     await page
       .locator('.changes-row')

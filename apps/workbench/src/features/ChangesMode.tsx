@@ -256,7 +256,7 @@ export function ChangesMode({
                   >
                     {row.letter}
                   </span>
-                  <span className="changes-name">{row.name}</span>
+                  <span className={TREE_PARTS.name}>{row.name}</span>
                   {row.folder && (
                     <small className={`${OVERVIEW_PARTS.path} changes-folder`}>
                       {row.folder}
