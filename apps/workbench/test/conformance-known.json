@@ -282,18 +282,6 @@
       "issue": 698
     },
     {
-      "rule": "cut-off",
-      "key": "",
-      "test": "apps/workbench/test/native-editable-shortcuts-ui.mjs",
-      "issue": 699
-    },
-    {
-      "rule": "native-control",
-      "key": "button",
-      "test": "apps/workbench/test/native-editable-shortcuts-ui.mjs",
-      "issue": 699
-    },
-    {
       "rule": "native-control",
       "key": "textarea",
       "test": "apps/workbench/test/recovered-input-ui.mjs",
