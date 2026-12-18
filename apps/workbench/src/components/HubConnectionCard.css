@@ -1,13 +1,6 @@
 /* The Hub connection, laid out as the GitHub connection is: its summary is the design
-   library's card; a certificate to verify and a sign-in to repeat are its warning banners,
-   the library's banner that holds facts or a form. */
-.hub-connector {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-  min-width: 0;
-  max-width: 760px;
-}
+   library's card in its stack of cards; a certificate to verify and a sign-in to repeat are
+   its warning banners, the library's banner that holds facts or a form. */
 .hub-summary-head > .ch-switch {
   margin-left: auto;
   padding: 0;
@@ -15,13 +8,6 @@
 .hub-status,
 .hub-message {
   overflow-wrap: anywhere;
-}
-.hub-address {
-  display: flex;
-  flex-direction: column;
-  align-self: stretch;
-  gap: 6px;
-  min-width: 0;
 }
 .hub-address-row {
   display: flex;
@@ -39,14 +25,8 @@
   gap: 8px;
   margin-top: 4px;
 }
-.hub-actions {
-  display: flex;
-  align-self: stretch;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-.hub-actions > .hub-disconnect {
+/* The actions are the design library's actions row; disconnecting stands apart at its end. */
+.hub-disconnect {
   margin-left: auto;
 }
 .hub-cert-fingerprint {

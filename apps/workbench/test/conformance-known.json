@@ -243,22 +243,7 @@
     },
     {
       "rule": "ownership",
-      "key": "github-actions",
-      "issue": 698
-    },
-    {
-      "rule": "ownership",
-      "key": "github-connector",
-      "issue": 698
-    },
-    {
-      "rule": "ownership",
       "key": "github-message",
-      "issue": 698
-    },
-    {
-      "rule": "ownership",
-      "key": "github-plugin",
       "issue": 698
     },
     {
@@ -273,32 +258,12 @@
     },
     {
       "rule": "ownership",
-      "key": "hub-actions",
-      "issue": 698
-    },
-    {
-      "rule": "ownership",
-      "key": "hub-address",
-      "issue": 698
-    },
-    {
-      "rule": "ownership",
       "key": "hub-address-row",
       "issue": 698
     },
     {
       "rule": "ownership",
-      "key": "hub-connector",
-      "issue": 698
-    },
-    {
-      "rule": "ownership",
       "key": "hub-credentials-row",
-      "issue": 698
-    },
-    {
-      "rule": "ownership",
-      "key": "hub-plugin",
       "issue": 698
     },
     {

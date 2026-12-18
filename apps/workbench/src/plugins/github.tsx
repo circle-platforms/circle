@@ -76,9 +76,8 @@ export function GitHubPluginDetails({
     }
   }
   return (
-    <section className="github-plugin" aria-label={t('GitHub plugin')}>
+    <section aria-label={t('GitHub plugin')}>
       <GitHubConnectionCard
-        embedded
         integration={{ enabled, onToggle, feedback }}
         onTry={connected ? tryExample : undefined}
         tryError={error}

@@ -13,6 +13,7 @@ import { t } from '../i18n';
 import {
   Badge,
   Button,
+  CARD_STACK,
   CopyableText,
   DeviceCode,
   Switch,
@@ -44,12 +45,10 @@ const capabilities = [
  * plugin's page; `onTry` drafts an example once an account is connected.
  */
 export function GitHubConnectionCard({
-  embedded = false,
   integration,
   onTry,
   tryError,
 }: {
-  embedded?: boolean;
   integration?: {
     enabled: boolean;
     onToggle: (value: boolean) => void;
@@ -166,7 +165,7 @@ export function GitHubConnectionCard({
   );
   return (
     <section
-      className={'github-connector' + (embedded ? ' embedded' : '')}
+      className={CARD_STACK}
       id="github-connection"
       aria-labelledby="github-connection-title"
     >
@@ -281,7 +280,7 @@ export function GitHubConnectionCard({
             </div>
           )}
           {available && (
-            <div className="github-actions">
+            <div className={BASE.actions}>
               {view.state === 'authorizing' ? (
                 <>
                   {code && view.authorization?.url && (

@@ -121,6 +121,9 @@ export const BLOCK = sectionClass({ block: true });
 export const SETTING = settingClass();
 // The shared design library's buttons at the compact sizes of the workbench's bars and rows.
 export const ICON_BUTTON = iconBtnClass({ size: 'sm' });
+// A stack of cards, one under another: the design library's card stack, the side column of its board, which stands
+// alone here. The library exports no name for it, so it is named once, here.
+export const CARD_STACK = 'ch-board-side';
 // Empty states: a whole page's centred; a pane's centred and compact. The old names stay as hooks for placement.
 export const EMPTY_STATE = emptyClass({ center: true });
 export const PANE_EMPTY = emptyClass({ center: true, compact: true });

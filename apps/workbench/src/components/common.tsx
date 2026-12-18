@@ -52,6 +52,7 @@ export {
   SECTION,
   SETTING,
   BLOCK,
+  CARD_STACK,
   OptionRow,
   AskOption,
   TechDetails,

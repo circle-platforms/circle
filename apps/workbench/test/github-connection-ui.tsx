@@ -8,6 +8,7 @@ import type { GitHubConnectionState } from '../../../src/github_connection';
 import { applyTheme } from '../src/theme';
 import { setLanguage } from '../src/i18n';
 import '../src/styles/app.css';
+import '../src/styles/developer-workbench.css';
 // This stateful component contract never accesses OAuth, a real account or storage.
 const query = new URLSearchParams(location.search);
 setLanguage(query.get('language') === 'zh-CN' ? 'zh-CN' : 'en');
@@ -243,7 +244,8 @@ createRoot(document.getElementById('root')!).render(
   <Tooltip.Provider delayDuration={0}>
     <MemoryRouter>
       <RuntimeProvider runtime={runtime}>
-        <main className="page">
+        {/* As on the plugin's page, which sets the card's width. */}
+        <main className="page plugin-detail-page">
           <GitHubConnectionCard />
         </main>
       </RuntimeProvider>
