@@ -7,10 +7,13 @@
 // A terminal made for the person (new, restarted, a service) takes the keyboard
 // before it exists: its menu or form has gone, and nothing on screen has the focus yet.
 // That hold lasts until the terminal is on screen, whatever order its creation event
-// and the reply arrive in. Keys and pastes typed meanwhile wait, then go to the new
-// terminal first, in order. A hold that ends any other way (Escape, a click or a field
-// elsewhere, another terminal, the panel hidden) hands what it held to its owner to
-// drop and report: held keys are never written later to a shell.
+// and the reply arrive in. It keeps only what it can send as typed: characters typed
+// with no modifier or with Shift, Enter, Backspace, Tab, and pastes that carry text.
+// These wait, then go to the new terminal first, in order. Any other key ends the hold
+// and goes on where it would have gone, so Circle's own shortcuts keep working. A hold
+// that ends any way but landing (another key, a click or a field elsewhere, another
+// terminal, the panel hidden) hands what it held to its owner to drop and report: held
+// keys are never written later to a shell, and never encoded beyond the plain set.
 
 import { claimedKeystrokes, type TerminalInputItem } from './terminal-input';
 
@@ -119,21 +122,46 @@ function landsBeforeTerminal(hold: Hold, target: EventTarget | null): boolean {
   );
 }
 
+/** A modifier pressed on its own, on the way to a chord or a capital: not a key yet. */
+const MODIFIERS = new Set([
+  'Alt',
+  'AltGraph',
+  'CapsLock',
+  'Control',
+  'Fn',
+  'FnLock',
+  'Hyper',
+  'Meta',
+  'NumLock',
+  'OS',
+  'ScrollLock',
+  'Shift',
+  'Super',
+  'Symbol',
+  'SymbolLock',
+]);
+
 /**
- * What a key types into a shell; nothing for other keys. A character typed with Option
- * (a Mac) or AltGr (Control and Alt on Windows) is a character; a Command or Control
- * chord is a shortcut and is left alone.
+ * What a plain key types into a shell: a character with no modifier or with Shift,
+ * Enter, Backspace or Tab. Nothing for any other key: arrows, Delete, Home and End,
+ * Control, Alt, Option, AltGr and Command chords are not encoded here.
  */
-function shellText(event: KeyboardEvent): string | undefined {
-  if (event.metaKey) return undefined;
-  if (event.key.length === 1)
-    return event.ctrlKey && !event.altKey ? undefined : event.key;
-  if (event.ctrlKey || event.altKey) return undefined;
+function plainText(event: KeyboardEvent): string | undefined {
+  if (event.ctrlKey || event.altKey || event.metaKey) return undefined;
+  if (event.getModifierState?.('AltGraph')) return undefined;
+  if (event.key.length === 1) return event.key;
   if (event.key === 'Enter') return '\r';
   if (event.key === 'Backspace') return '\x7f';
   if (event.key === 'Tab' && !event.shiftKey) return '\t';
   return undefined;
 }
+
+/** The paste chord: its paste event decides, with or without text. */
+const pasteChord = (event: KeyboardEvent) =>
+  (event.key.toLowerCase() === 'v' &&
+    (event.metaKey || event.ctrlKey) &&
+    !event.altKey) ||
+  (event.key === 'Insert' && event.shiftKey);
 
 function hold(item: TerminalInputItem): void {
   const items = waiting!.items;
@@ -164,9 +192,9 @@ function onFocusIn(event: FocusEvent): void {
  * A plain key that lands in the composer during the claim is typed into the terminal:
  * the composer is where a render puts the keyboard back, including for the first key
  * after the click. A key for any other field stays there. While a terminal is being
- * made, a key typed nowhere, on the terminal panel's buttons or in the screen it
- * replaces waits for it; Enter or Space there must not open the + menu again. Escape
- * ends the hold.
+ * made, a plain key typed nowhere, on the terminal panel's buttons or in the screen it
+ * replaces waits for it; Enter or Space there must not open the + menu again. Escape,
+ * and any other key there, ends the hold and is not stopped.
  */
 function onKey(event: KeyboardEvent): void {
   if (!terminalKeyboardClaimed() || event.isComposing) return;
@@ -176,8 +204,12 @@ function onKey(event: KeyboardEvent): void {
       return;
     }
     if (!landsBeforeTerminal(waiting, event.target)) return;
-    const text = shellText(event);
-    if (text === undefined) return;
+    if (MODIFIERS.has(event.key) || pasteChord(event)) return;
+    const text = plainText(event);
+    if (text === undefined) {
+      endHold(waiting, 'another key');
+      return;
+    }
     event.preventDefault();
     event.stopPropagation();
     claimedKeystrokes.mark(event);
@@ -201,19 +233,29 @@ function onKey(event: KeyboardEvent): void {
   typeTerm?.(event.key);
 }
 
-/** A paste while a terminal is being made waits with the keys, in its place. */
+/**
+ * A paste of text while a terminal is being made waits with the keys, in its place. A
+ * paste with no text (an image, files) is not the shell's: it goes where it would go.
+ */
 function onPaste(event: ClipboardEvent): void {
   if (!waiting || !event.clipboardData) return;
   if (!landsBeforeTerminal(waiting, event.target)) return;
+  const text = event.clipboardData.getData('text/plain');
+  if (!text) return;
   event.preventDefault();
   event.stopPropagation();
-  const text = event.clipboardData.getData('text/plain');
-  if (text) hold({ kind: 'paste', text });
+  hold({ kind: 'paste', text });
 }
 
 function onBefore(event: InputEvent): void {
   if (!terminalKeyboardClaimed()) return;
   if (!inComposer(event.target)) return;
+  // Text that reaches the message box without a key the hold took (dictation, an input
+  // method, a script) is not encoded for a shell: the hold ends and the text stays.
+  if (waiting) {
+    endHold(waiting, 'another input');
+    return;
+  }
   if (
     event.inputType !== 'insertText' &&
     event.inputType !== 'insertCompositionText'

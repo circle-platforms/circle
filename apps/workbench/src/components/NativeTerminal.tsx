@@ -678,7 +678,9 @@ export function NativeTerminal({
   // A shell made or restarted for the person comes to the front when its reply arrives.
   // Its tab is in the row before that, from the main process's event, and the person may
   // pick a tab meanwhile, even the one already in front: the tab they picked stays there.
-  const picked = useRef<Record<string, { count: number; key: string }>>({});
+  const picked = useRef<
+    Record<string, { count: number; key: string; byKeyboard?: boolean }>
+  >({});
   const pickCount = (session: string) => picked.current[session]?.count ?? 0;
   const bringToFront = (
     session: string,
@@ -690,13 +692,14 @@ export function NativeTerminal({
     if (made) made.id = id;
     const last = picked.current[session];
     // Picking the tab a restart replaces is a wish for that shell, which is now this one,
-    // and so is picking the new shell's own tab before its reply. Another pick keeps the
-    // keyboard where the person put it.
+    // and so is clicking the new shell's own tab before its reply. Another pick keeps the
+    // keyboard where the person put it, and so does reaching this tab with the arrows:
+    // the keyboard stays on the tab row.
     if (
       last &&
       last.count !== pickedBefore &&
       last.key !== replaced &&
-      last.key !== `local:${id}`
+      (last.key !== `local:${id}` || last.byKeyboard)
     ) {
       made?.keyboard.end('another tab');
       return;
@@ -1082,10 +1085,16 @@ export function NativeTerminal({
     return true;
   };
   const selectTab = (key: string, fromKeyboard = false) => {
-    picked.current[sessionId] = { count: pickCount(sessionId) + 1, key };
+    picked.current[sessionId] = {
+      count: pickCount(sessionId) + 1,
+      key,
+      byKeyboard: fromKeyboard,
+    };
     if (key.startsWith('dev:')) return selectDevice(key.slice(4));
     const id = key.slice(6);
-    if (reachMade(id)) return;
+    // A click on the new shell's tab takes its keys there. The arrows that reach it
+    // already ended the hold: the keyboard stays on the tab row.
+    if (!fromKeyboard && reachMade(id)) return;
     setDeviceChosen('');
     // Another tab: a click claims the keyboard for it, which ends a hold for a shell
     // still being made; so does the reply finding another tab picked.

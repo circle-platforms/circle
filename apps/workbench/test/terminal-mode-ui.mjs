@@ -962,7 +962,8 @@ try {
     assert.equal(await f.writtenAtLeast(id, expected.length), expected);
   });
 
-  // Option on a Mac and AltGr type characters; they are held like any other key.
+  // Option on a Mac and AltGr are not encoded during the hold: such a key ends it, and
+  // what was held is dropped and said rather than sent as the wrong bytes.
   await holdCase(
     'Option and AltGr during the hold',
     'empty=1&order=event',
@@ -994,7 +995,11 @@ try {
       await page.keyboard.type('h');
       await f.release();
       await f.focusIn(id);
-      assert.equal(await f.writtenAtLeast(id, 4), 'u@€h');
+      assert.equal(await f.written(id), '');
+      assert.deepEqual(await f.dropped(), [
+        { bytes: 1, reason: 'another key' },
+      ]);
+      assert.equal(await f.notice(), NOT_SENT);
     },
   );
 
@@ -1176,6 +1181,136 @@ try {
       await f.focusIn(second);
       assert.equal(await f.writtenAtLeast(second, 4), 'abcd');
       assert.equal(await f.written(first), '');
+    },
+  );
+
+  // Editing keys are not encoded during the hold: an arrow or a Control chord ends it,
+  // and nothing from the hold or typed after it reaches the shell.
+  for (const [name, keys, held] of [
+    [
+      'an arrow during the hold',
+      async (page) => {
+        await page.keyboard.type('ac');
+        await page.keyboard.press('ArrowLeft');
+        await page.keyboard.type('b');
+        await page.keyboard.press('Enter');
+      },
+      2,
+    ],
+    [
+      'Control+U during the hold',
+      async (page) => {
+        await page.keyboard.type('rm -rf build');
+        await page.keyboard.press('Control+u');
+        await page.keyboard.type('ls');
+        await page.keyboard.press('Enter');
+      },
+      12,
+    ],
+  ])
+    await holdCase(name, 'empty=1&order=event', async (f) => {
+      const id = await f.makeHeld();
+      await keys(f.page);
+      await f.release();
+      await f.focusIn(id);
+      assert.equal(await f.written(id), '');
+      assert.deepEqual(await f.dropped(), [
+        { bytes: held, reason: 'another key' },
+      ]);
+      assert.equal(await f.notice(), NOT_SENT);
+    });
+
+  // A Circle shortcut during the hold ends it and still does its work: Alt+T changes
+  // the thinking depth.
+  await holdCase(
+    'a Circle shortcut during the hold',
+    'empty=1&order=event',
+    async (f) => {
+      const { page } = f;
+      const depth = page.getByRole('button', { name: 'thinking depth' });
+      const before = (await depth.textContent()).trim();
+      const id = await f.makeHeld();
+      await page.keyboard.type('ab');
+      await page.keyboard.press('Alt+t');
+      await page.waitForFunction(
+        (before) =>
+          [...document.querySelectorAll('button[aria-label="thinking depth"]')]
+            .map((button) => button.textContent.trim())
+            .some((text) => text !== before),
+        before,
+      );
+      await f.release();
+      await f.focusIn(id);
+      assert.equal(await f.written(id), '');
+      assert.deepEqual(await f.dropped(), [
+        { bytes: 2, reason: 'another key' },
+      ]);
+    },
+  );
+
+  // The arrows reach the new terminal's tab before its reply: they end the hold, the
+  // keyboard stays on the tab row, and no arrow is written to the shell.
+  await holdCase(
+    'arrows onto the new tab before its reply',
+    'order=event',
+    async (f) => {
+      const { page } = f;
+      const id = await f.makeHeld();
+      const tab = page.locator(`[role="tab"][aria-controls="terminal-${id}"]`);
+      await tab.waitFor();
+      await page.getByRole('tab', { name: 'terminal 2' }).focus();
+      await page.keyboard.type('ab');
+      for (let step = 0; step < 6; step++) {
+        if (await tab.evaluate((node) => node === document.activeElement))
+          break;
+        await page.keyboard.press('ArrowRight');
+      }
+      assert.equal(
+        await tab.evaluate((node) => node === document.activeElement),
+        true,
+        'the arrows reached the new tab',
+      );
+      await f.release();
+      await page.keyboard.press('ArrowLeft');
+      assert.equal(
+        await page.evaluate(
+          () => document.activeElement?.getAttribute('role') ?? '',
+        ),
+        'tab',
+        'the keyboard stays on the tab row',
+      );
+      assert.equal(await f.written(id), '');
+      assert.deepEqual(await f.dropped(), [
+        { bytes: 2, reason: 'another key' },
+      ]);
+      assert.equal(await f.notice(), NOT_SENT);
+    },
+  );
+
+  // A paste with no text (an image, files) during the hold is not the shell's: it is
+  // not cancelled, and the hold goes on.
+  await holdCase(
+    'a paste with no text during the hold',
+    'empty=1&order=event',
+    async (f) => {
+      const { page } = f;
+      const id = await f.makeHeld();
+      const cancelled = await page.evaluate(() => {
+        const data = new DataTransfer();
+        data.items.add(new File(['png'], 'picture.png', { type: 'image/png' }));
+        const paste = new ClipboardEvent('paste', {
+          clipboardData: data,
+          bubbles: true,
+          cancelable: true,
+        });
+        (document.activeElement ?? document.body).dispatchEvent(paste);
+        return paste.defaultPrevented;
+      });
+      assert.equal(cancelled, false);
+      await page.keyboard.type('ls');
+      await f.release();
+      await f.focusIn(id);
+      assert.equal(await f.writtenAtLeast(id, 2), 'ls');
     },
   );
 
