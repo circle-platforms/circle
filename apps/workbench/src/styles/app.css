@@ -1605,17 +1605,6 @@ button.sidebar-brand {
 .brand:empty {
   height: 12px;
 }
-/* A row's actions are icons at the right end of its head. */
-.row-actions {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  gap: 2px;
-}
-/* A call's terminal opens from the right end of its row. */
-.tool-row > .row-actions {
-  margin-right: -4px;
-}
 /* A path that opens its file: the path itself, marked only when pointed at */
 /* A path link keeps to one line and ends in an ellipsis where its room ends. */
 .path-link {

@@ -87,7 +87,7 @@ export function JobsMode({
               {job.elapsed}
             </span>
           </button>
-          <span className={`${JOBS_PARTS.actions} row-actions`}>
+          <span className={JOBS_PARTS.actions}>
             {expanded && openTerminal && job.terminal && job.toolCallId && (
               <OpenInTerminalButton
                 open={(trigger) =>

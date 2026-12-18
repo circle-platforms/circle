@@ -869,9 +869,13 @@ export function DeviceCode({ prompt, code }: { prompt: string; code: string }) {
   );
 }
 
-/** A row's actions: icons at the right end of its head, never a row of buttons of their own. */
+/**
+ * A row's actions: icons at the right end of its head, never a row of buttons of their own.
+ * They are the head's own children, as the design library writes a tool row's action and a
+ * section item's button; a tool row marks its action with TOOLCALL_PARTS.act.
+ */
 export function RowActions({ children }: { children: ReactNode }) {
-  return <span className="row-actions">{children}</span>;
+  return <>{children}</>;
 }
 
 /**
@@ -915,14 +919,18 @@ export function PathLink({
 export function OpenInTerminalButton({
   open,
   onError,
+  className,
 }: {
   open: (trigger: HTMLElement) => Promise<unknown>;
   onError: (message: string) => void;
+  /** The place's own part, such as a tool row's action. */
+  className?: string;
 }) {
   const [busy, setBusy] = useState(false);
   return (
     <IconButton
       label={t('open in terminal')}
+      className={className}
       disabled={busy}
       aria-busy={busy || undefined}
       onClick={async (event) => {
@@ -955,6 +963,7 @@ export function DataBlock({
   wrap,
   copy,
   copyLabel,
+  className,
 }: {
   title: string;
   value: unknown;
@@ -964,6 +973,8 @@ export function DataBlock({
   copy?: string;
   /** The button's name; `copy` when not given. */
   copyLabel?: string;
+  /** A name the place gives the block, such as a hook for its checks. */
+  className?: string;
 }) {
   const text =
     typeof value === 'string' ? value : JSON.stringify(value, null, 2);
@@ -971,7 +982,7 @@ export function DataBlock({
     // Named by its title alone: the caption also holds the copy button, whose name would
     // otherwise run into the figure's
     <figure
-      className={`${codeClass({ plain: true, wrap: wrap !== false })} data-block`}
+      className={`${codeClass({ plain: true, wrap: wrap !== false })} data-block${className ? ` ${className}` : ''}`}
       aria-label={title}
     >
       <figcaption className={CODE_PARTS.head}>
