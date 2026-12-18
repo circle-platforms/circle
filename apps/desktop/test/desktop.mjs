@@ -1477,7 +1477,11 @@ try {
   await page.locator('.inspector[data-inspector-panel="browser"]').waitFor();
   await route('/home');
   await page.locator('.home').waitFor();
-  await page.locator('.inspector[data-inspector-panel="browser"]').waitFor();
+  // In a narrow window the mode would lie over the home page, which has no mode buttons to
+  // close it with: it stays open but is not drawn until the conversation is back (#692).
+  await page
+    .locator('.inspector[data-inspector-panel="browser"]')
+    .waitFor({ state: narrowWindow ? 'hidden' : 'visible' });
   assert.equal(
     await page.locator('.drawer-mode-toolbar').count(),
     0,
@@ -1489,6 +1493,7 @@ try {
     .waitFor();
   await browserToggle.waitFor();
   assert.equal(await browserToggle.getAttribute('aria-pressed'), 'true');
+  await page.locator('.inspector[data-inspector-panel="browser"]').waitFor();
   checks.push(
     'the home view hides the mode buttons and the drawer keeps the mode the session had open',
   );

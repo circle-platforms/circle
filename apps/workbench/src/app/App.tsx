@@ -579,7 +579,10 @@ export function App() {
   const homeRequested = homeQuery.has('workspace')
     ? (homeQuery.get('workspace') ?? '')
     : null;
-  const inspectorVisible = inspectorOpen && !page;
+  // A narrow window lays an open mode over what it opens on. The home page has no mode buttons
+  // to close it with, so there the mode stays open but is not drawn; it is back with the
+  // conversation (#692).
+  const inspectorVisible = inspectorOpen && !page && !(narrow && home);
   // Only a mode worth the whole workspace offers it: a file or a subagent that is open,
   // the changes, the browser's page and the terminal.
   const canBeWhole =
