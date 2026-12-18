@@ -1553,8 +1553,9 @@ export function App() {
   const installedPage = registry.plugins.find((plugin) =>
     plugin.pages?.some((item) => item.id === page),
   );
+  // The open file: its view is the library's drawer file, which fills the room it is given.
   const fileView = (
-    <div className="session-resource-view" hidden={!file}>
+    <>
       {file === PLAN ? (
         <PlanView onClose={closeFile} />
       ) : file?.startsWith(PLAN_FOLDER_FILE) ? (
@@ -1587,7 +1588,7 @@ export function App() {
           </NativeResourceBoundary>
         ))
       )}
-    </div>
+    </>
   );
   const content = pluginPage ? (
     <PluginBoundary key={pluginPage.page.id} name={pluginPage.plugin.title}>
@@ -1623,32 +1624,29 @@ export function App() {
       onAttach={(accept) => void pickFiles(false, accept)}
     />
   ) : (
-    <div className="session-resource-stack">
-      <div className="session-resource-view">
-        <NativeResourceBoundary name={t('conversation')} resetKey={session.id}>
-          <Conversation
-            queueRequest={queueRequest}
-            focusComposer={
-              location.pathname === `/session/${session.id}`
-                ? (location.state as { focusComposer?: number } | null)
-                    ?.focusComposer
-                : undefined
-            }
-            onDialog={onDialog}
-            onPanel={onPanel}
-            onAgent={selectAgent}
-            onFile={onFile}
-            onAttach={() => pickFiles()}
-            onCommand={() => {
-              setSearch('');
-              setSearchOpen(true);
-            }}
-            finding={finding}
-            setFinding={setFinding}
-          />
-        </NativeResourceBoundary>
-      </div>
-    </div>
+    // The conversation lays out straight in the main column
+    <NativeResourceBoundary name={t('conversation')} resetKey={session.id}>
+      <Conversation
+        queueRequest={queueRequest}
+        focusComposer={
+          location.pathname === `/session/${session.id}`
+            ? (location.state as { focusComposer?: number } | null)
+                ?.focusComposer
+            : undefined
+        }
+        onDialog={onDialog}
+        onPanel={onPanel}
+        onAgent={selectAgent}
+        onFile={onFile}
+        onAttach={() => pickFiles()}
+        onCommand={() => {
+          setSearch('');
+          setSearchOpen(true);
+        }}
+        finding={finding}
+        setFinding={setFinding}
+      />
+    </NativeResourceBoundary>
   );
   // The session's own actions, under its title as Claude has them.
   const SESSION_ACTIONS = [

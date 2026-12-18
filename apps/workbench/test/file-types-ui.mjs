@@ -76,9 +76,7 @@ try {
       await alert.locator('h3').textContent(),
       word('blob.bin is not a text file', 'blob.bin 不是文本文件'),
     );
-    const text = await page
-      .locator('.drawer-document-content > .session-resource-view')
-      .textContent();
+    const text = await page.locator('.drawer-document-content').textContent();
     assert.doesNotMatch(text, /not valid for encoding|file not found|未找到/);
     await alert
       .getByRole('button', {

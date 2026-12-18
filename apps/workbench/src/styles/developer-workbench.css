@@ -47,9 +47,7 @@
   margin: 8px 0;
 }
 
-/* The original main region and inspector own all native resources. */
-.session-resource-stack,
-.session-resource-view,
+/* The room the drawer is mounted in, which owns its native resources: a column it fills. */
 .inspector-resource-host {
   display: flex;
   flex-direction: column;
@@ -57,11 +55,6 @@
   min-width: 0;
   height: 100%;
 }
-.session-resource-view > .file-view {
-  flex: 1;
-  min-height: 0;
-}
-.session-resource-view[hidden],
 .inspector-resource-view[hidden] {
   display: none !important;
 }

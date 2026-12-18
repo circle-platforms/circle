@@ -1406,10 +1406,6 @@ button.sidebar-brand {
   min-width: 0;
   min-height: 0;
 }
-.drawer-document-content > .session-resource-view {
-  flex: 1;
-  min-height: 0;
-}
 .drawer-context-index.resizable-context-index {
   padding: 0;
   overflow: visible;

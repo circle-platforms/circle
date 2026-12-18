@@ -163,16 +163,6 @@
     },
     {
       "rule": "ownership",
-      "key": "session-resource-stack",
-      "issue": 695
-    },
-    {
-      "rule": "ownership",
-      "key": "session-resource-view",
-      "issue": 695
-    },
-    {
-      "rule": "ownership",
       "key": "work-cluster",
       "issue": 695
     },
