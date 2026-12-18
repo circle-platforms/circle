@@ -164,6 +164,39 @@ try {
           true,
           'nothing runs past the window',
         );
+        // The home page's bar wraps where its row runs out of room: no two of its
+        // buttons cover each other (#700), and its model stays at the end.
+        const bar = await page
+          .locator('.home-composer .composer-footbar')
+          .evaluate((node) => {
+            const boxes = [...node.querySelectorAll('button')]
+              .filter((button) => button.getClientRects().length)
+              .map((button) => {
+                const box = button.getBoundingClientRect();
+                return {
+                  name: button.getAttribute('aria-label') ?? button.textContent,
+                  left: box.left,
+                  right: box.right,
+                  top: box.top,
+                  bottom: box.bottom,
+                };
+              });
+            const covered = [];
+            for (const [i, a] of boxes.entries())
+              for (const b of boxes.slice(i + 1))
+                if (
+                  a.left < b.right - 0.5 &&
+                  b.left < a.right - 0.5 &&
+                  a.top < b.bottom - 0.5 &&
+                  b.top < a.bottom - 0.5
+                )
+                  covered.push([a.name, b.name]);
+            const end = node.lastElementChild.getBoundingClientRect().right;
+            const right = node.getBoundingClientRect().right;
+            const padding = parseFloat(getComputedStyle(node).paddingRight);
+            return { covered, atEnd: Math.abs(right - padding - end) <= 1 };
+          });
+        assert.deepEqual(bar, { covered: [], atEnd: true });
         await page.screenshot({
           path: `${output}/${language}-${theme}-${width}.png`,
         });

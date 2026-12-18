@@ -675,11 +675,6 @@
       "key": "textarea",
       "test": "apps/workbench/test/safe-file-undo-ui.mjs",
       "issue": 699
-    },
-    {
-      "rule": "overlap",
-      "key": "div.ch-composer-bar.composer-footbar > div > button.ch-composer-chip.footbar-button | div.ch-composer-bar.composer-footbar > div > button.ch-model.footbar-button",
-      "issue": 700
     }
   ]
 }
