@@ -1888,17 +1888,20 @@ export function App() {
                   ) : (
                     <span
                       className={`${WB_PARTS.where} project-chip`}
+                      // The whole name, cut short on the chip; a task's copy keeps its generated path hidden.
                       title={
-                        taskWorkspaceIds(
+                        workspaceLabel(workspace, snapshot.agents) +
+                        (workspace.branch ? ` · ${workspace.branch}` : '') +
+                        (taskWorkspaceIds(
                           snapshot.sessions,
                           snapshot.agents,
                         ).has(workspace.id)
-                          ? undefined
-                          : workspace.path
+                          ? ''
+                          : `\n${workspace.path}`)
                       }
                     >
                       <Folder size={13} className={BASE.icon} aria-hidden />
-                      {workspaceLabel(workspace, snapshot.agents)}
+                      <span>{workspaceLabel(workspace, snapshot.agents)}</span>
                       {workspace.branch && (
                         <>
                           <GitBranch
@@ -1906,7 +1909,7 @@ export function App() {
                             className={BASE.icon}
                             aria-hidden
                           />
-                          {workspace.branch}
+                          <span>{workspace.branch}</span>
                         </>
                       )}
                     </span>

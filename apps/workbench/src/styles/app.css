@@ -241,7 +241,7 @@ pre:not(.ch-code-body) {
   display: flex;
   flex-direction: column;
 }
-button.project-chip > span {
+.project-chip > span {
   overflow: hidden;
   text-overflow: ellipsis;
 }
