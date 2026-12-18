@@ -280,12 +280,6 @@
       "rule": "ownership",
       "key": "settings-sections",
       "issue": 698
-    },
-    {
-      "rule": "native-control",
-      "key": "textarea",
-      "test": "apps/workbench/test/recovered-input-ui.mjs",
-      "issue": 699
     }
   ]
 }
