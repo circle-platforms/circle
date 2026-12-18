@@ -47,7 +47,7 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react';
-import { createPortal } from 'react-dom';
+import { createPortal, flushSync } from 'react-dom';
 import { useNavigate, useLocation, type Location } from 'react-router-dom';
 import { Group, Panel, usePanelRef } from 'react-resizable-panels';
 import { DropdownMenu, Tooltip } from 'radix-ui';
@@ -781,6 +781,35 @@ export function App() {
   useEffect(() => {
     if (whole) wholeBox.current?.focus();
   }, [whole]);
+  // In a narrow window a mode or the overview lies over the conversation (#692). What it
+  // covers is inert, out of reach of the keyboard and the accessibility tree, until it closes.
+  const overlaid = narrow && (drawerSplit || overviewShown);
+  const mainStack = useRef<HTMLDivElement>(null);
+  const workCluster = useRef<HTMLDivElement>(null);
+  const overlayOpener = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    const active = document.activeElement;
+    const covered =
+      active === document.body ||
+      (!!active && !!mainStack.current?.contains(active));
+    if (overlaid) {
+      // Focus in the conversation would fall to the page, where esc is not heard: it moves
+      // over to what covers it, and goes back to where it was when that closes.
+      if (!covered) return;
+      overlayOpener.current =
+        active instanceof HTMLElement && active !== document.body
+          ? active
+          : null;
+      workCluster.current?.focus({ preventScroll: true });
+      return;
+    }
+    const opener = overlayOpener.current;
+    overlayOpener.current = null;
+    // A window grown wide keeps the open mode beside the conversation, and its focus there.
+    if (drawerSplit || overviewShown || !opener?.isConnected) return;
+    if (active === document.body || workCluster.current?.contains(active))
+      opener.focus({ preventScroll: true });
+  }, [overlaid]);
   // Escape leaves the full view from anywhere in the window. The panel's own
   // handler only hears keys while the panel itself is focused.
   useEffect(() => {
@@ -1640,7 +1669,9 @@ export function App() {
   // does not open it again, and what opened that terminal has the keyboard back.
   const closeDrawer = () => {
     commandRequest.current++;
-    setInspectorOpen(false);
+    // The conversation a narrow drawer covered is inert until this commits, and an inert
+    // trigger cannot take the focus back.
+    flushSync(() => setInspectorOpen(false));
     const previous = commandReturnFocus.current;
     if (
       panel === 'terminal' &&
@@ -2015,7 +2046,13 @@ export function App() {
                     defaultSize="68%"
                     minSize={narrow ? 0 : MIN_CONVERSATION}
                   >
-                    <div className="main-stack">{content}</div>
+                    <div
+                      ref={mainStack}
+                      className="main-stack"
+                      inert={overlaid}
+                    >
+                      {content}
+                    </div>
                   </Panel>
                   <Panel
                     id="inspector"
@@ -2067,7 +2104,11 @@ export function App() {
                         drawerSplit || overviewShown ? undefined : 'none',
                     }}
                   >
-                    <div className="work-cluster">
+                    <div
+                      ref={workCluster}
+                      className="work-cluster"
+                      tabIndex={-1}
+                    >
                       {overviewShown && (
                         <div className="overview-column">
                           <Overview

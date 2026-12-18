@@ -6,6 +6,10 @@
   min-width: 0;
   min-height: 0;
 }
+/* It holds the focus only while it lies over the conversation, so that esc is heard. */
+.work-cluster:focus {
+  outline: none;
+}
 /* The overview is the design library's (ch-overview), on the drawer column's ground, with
    no rule between it and the conversation. */
 .work-cluster > .overview-column {

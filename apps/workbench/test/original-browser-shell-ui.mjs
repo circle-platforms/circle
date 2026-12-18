@@ -238,6 +238,12 @@ try {
               `#workbench-columns[data-inspector-mode='${narrow ? 'overlay' : 'split'}']`,
             )
             .waitFor({ state: 'attached' });
+          // What a narrow mode lies over is inert: out of reach of the keyboard and of the
+          // accessibility tree (#692).
+          assert.equal(
+            await page.locator('.main-stack').evaluate((node) => node.inert),
+            narrow,
+          );
           // Circle does not dock its own developer tools under the page.
           if (!sawClosedTools) {
             assert.equal(await page.locator('.browser-diagnostics').count(), 0);
@@ -392,6 +398,85 @@ try {
             checks.push({ width, height, expanded, geometry });
           }
         }
+  // A mode lying over the conversation in a narrow window leaves nothing of it in reach of
+  // the keyboard (#692): the focus moves over to the mode, where esc is heard, tab never
+  // lands in the conversation, and closing gives the conversation back as it was, with its
+  // draft and, when the focus was there, the focus.
+  for (const width of [760, 290]) {
+    await page.setViewportSize({ width, height: 684 });
+    await page.goto(server.resolvedUrls.local[0] + '#/session/session1');
+    await page.locator('.workbench').waitFor();
+    await page.evaluate(async () =>
+      (await import('/src/i18n/index.ts')).setLanguage('en'),
+    );
+    const covered = () =>
+      page.locator('.main-stack').evaluate((node) => node.inert);
+    const mode = (state) =>
+      page
+        .locator(`#workbench-columns[data-inspector-mode='${state}']`)
+        .waitFor({ state: 'attached' });
+    const browserButton = page.getByRole('button', {
+      name: 'browser panel',
+      exact: true,
+    });
+    // The same page from the pictures above, with the browser they left open.
+    if ((await browserButton.getAttribute('aria-pressed')) === 'true')
+      await browserButton.click();
+    await mode('closed');
+    const composer = page.getByRole('textbox', {
+      name: 'message',
+      exact: true,
+    });
+    const draft = `draft under the browser at ${width}px`;
+    await composer.fill(draft);
+    await composer.focus();
+    // Opened from inside the conversation: a click that leaves the focus where it was.
+    await browserButton.evaluate((button) => button.click());
+    await mode('overlay');
+    assert.equal(await covered(), true);
+    assert.equal(
+      await page.evaluate(() =>
+        document.activeElement?.classList.contains('work-cluster'),
+      ),
+      true,
+      `the focus moves over to the mode at ${width}px`,
+    );
+    await page.keyboard.press('Escape');
+    await mode('closed');
+    assert.equal(await covered(), false);
+    assert.equal(
+      await composer.evaluate((node) => document.activeElement === node),
+      true,
+      `closing gives the composer its focus back at ${width}px`,
+    );
+    await browserButton.click();
+    await mode('overlay');
+    await page.locator('.browser-url-field input').focus();
+    let round = false;
+    for (let step = 0; step < 120 && !round; step++) {
+      await page.keyboard.press('Tab');
+      const where = await page.evaluate(() => ({
+        covered: !!document.activeElement?.closest('.main-stack'),
+        address: !!document.activeElement?.matches('.browser-url-field input'),
+      }));
+      assert.equal(
+        where.covered,
+        false,
+        `tab reached the covered conversation at ${width}px`,
+      );
+      round = where.address;
+    }
+    assert(round, `tab went round the window at ${width}px`);
+    await browserButton.click();
+    await mode('closed');
+    assert.equal(await covered(), false);
+    assert.equal(await composer.inputValue(), draft);
+    await composer.fill('');
+    checks.push({
+      scenario: 'a narrow mode keeps the keyboard out of the conversation',
+      width,
+    });
+  }
   // Circle driving the page is a ring, in both languages and both themes, with take over
   // in the address row while it lasts.
   for (const language of ['en', 'zh-CN'])
