@@ -1343,6 +1343,37 @@ try {
     },
   );
 
+  // The new terminal's own tab closed before its reply: the hold ends with it, and what
+  // it held is dropped and said.
+  await holdCase(
+    'close the new tab before its reply',
+    'empty=1&order=event',
+    async (f) => {
+      const { page } = f;
+      const id = await f.makeHeld();
+      await page.keyboard.type('ab');
+      await page
+        .locator(`[role="tab"][aria-controls="terminal-${id}"]`)
+        .locator('xpath=ancestor::*[contains(@class,"term-tab")][1]')
+        .locator('.term-tab-x')
+        .click();
+      await f.release();
+      const taken = await page.evaluate(() => {
+        const key = new KeyboardEvent('keydown', {
+          key: 'q',
+          bubbles: true,
+          cancelable: true,
+        });
+        document.body.dispatchEvent(key);
+        return key.defaultPrevented;
+      });
+      assert.equal(taken, false, 'nothing holds the keyboard after the close');
+      assert.equal(await f.written(id), '');
+      assert.deepEqual(await f.dropped(), [{ bytes: 2, reason: 'tab closed' }]);
+      assert.equal(await f.notice(), NOT_SENT);
+    },
+  );
+
   // A paste with no text (an image, files) during the hold is not the shell's: it is
   // not cancelled, and the hold goes on.
   await holdCase(

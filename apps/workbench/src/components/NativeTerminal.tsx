@@ -1151,12 +1151,15 @@ export function NativeTerminal({
     focusTarget.current = fromKeyboard ? null : id;
     setSelected((previous) => ({ ...previous, [sessionId]: id }));
   };
-  const closeTab = (id: string) =>
+  const closeTab = (id: string) => {
+    // The shell being made, closed before its reply: what was typed for it is dropped.
+    makingOf(id)?.keyboard.end('tab closed');
     setDismissed((previous) => {
       const next = new Set(previous).add(id);
       rememberDismissed(next);
       return next;
     });
+  };
   // The row in the person's order: the main process keeps it for every window, so a
   // reload, a visit home and a window of its own show it too. A tab it does not name
   // goes after the ones it names, in the order they came to be, and a restarted
