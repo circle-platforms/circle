@@ -28,11 +28,6 @@
     },
     {
       "rule": "ownership",
-      "key": "sidebar-brand",
-      "issue": 694
-    },
-    {
-      "rule": "ownership",
       "key": "tasks-actions",
       "issue": 694
     },

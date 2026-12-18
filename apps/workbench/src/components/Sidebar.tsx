@@ -940,16 +940,16 @@ export function Sidebar({
         <UpdateChip />
         <div className={WB_PARTS.brand}>
           {runtime.mode === 'live' ? (
-            <span className="sidebar-brand">
+            <>
               <span className={logoClass()} data-size="20" aria-hidden="true" />
               <span className={WB_PARTS.word}>circle</span>
-            </span>
+            </>
           ) : (
             // The browser layout server's preview looks the same; its name opens what
             // the preview is.
             <button
               type="button"
-              className="sidebar-brand"
+              className={WB_PARTS.brandButton}
               aria-label={t('frontend preview')}
               title={t('frontend preview')}
               onClick={() => {

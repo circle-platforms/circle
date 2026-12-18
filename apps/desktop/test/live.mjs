@@ -260,7 +260,7 @@ try {
   assert.equal(info.name, 'Circle');
   assert.equal(await page.title(), 'Circle');
   // Circle's name is at the foot of the sidebar; the first row is the window's.
-  assert.equal(await page.locator('.sidebar-brand').innerText(), 'circle');
+  assert.equal(await page.locator('.ch-wb-brand').innerText(), 'circle');
   assert.equal(info.runtimeConnected, true);
   const initial = await state();
   assert.equal(initial.sessions.length, 1);

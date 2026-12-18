@@ -300,7 +300,7 @@ try {
 
   // The application menu may open settings over an existing dialog. Closing it must
   // leave that lower dialog open and able to receive the keyboard again.
-  await page.locator('.sidebar-footer .sidebar-brand').click();
+  await page.locator('.sidebar-footer .ch-wb-brand-button').click();
   const underneath = page.getByRole('dialog', {
     name: 'frontend preview',
     exact: true,

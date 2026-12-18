@@ -780,7 +780,7 @@ try {
     });
     await page.goto(base + '#/session/session1');
     await page.locator('.composer textarea').waitFor();
-    await page.locator('.sidebar-footer .sidebar-brand').click();
+    await page.locator('.sidebar-footer .ch-wb-brand-button').click();
     const underneath = page.getByRole('dialog', {
       name: 'frontend preview',
       exact: true,

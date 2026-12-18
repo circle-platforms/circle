@@ -818,20 +818,6 @@ textarea.short {
 .session-row > .session-link {
   padding-left: 22px;
 }
-/* Circle's mark and name start the foot's brand row (a button in the browser preview);
-   search, settings and hiding the sidebar end it. */
-.sidebar-brand {
-  display: flex;
-  flex: 1;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-button.sidebar-brand {
-  padding: 0;
-  text-align: left;
-  cursor: pointer;
-}
 
 .project-chip {
   max-width: 280px;
