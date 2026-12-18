@@ -8,11 +8,6 @@
     },
     {
       "rule": "ownership",
-      "key": "browser-dialog-message",
-      "issue": 696
-    },
-    {
-      "rule": "ownership",
       "key": "native-service-argument",
       "issue": 696
     },

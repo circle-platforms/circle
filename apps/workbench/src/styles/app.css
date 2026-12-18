@@ -651,11 +651,6 @@ textarea.short {
 .browser-dialog-box {
   position: relative;
 }
-/* A page's message keeps its own line breaks. */
-.browser-dialog-message {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
 .browser-certificates {
   max-height: 240px;
   overflow: auto;
