@@ -332,16 +332,6 @@
       "issue": 695
     },
     {
-      "rule": "overlap",
-      "key": "div.ch-input.ch-input--sm > div.ch-browser-url.browser-url-field > input | div.ch-input.ch-input--sm > div.ch-search-find.browser-find > button.ch-icon-btn.ch-icon-btn--sm",
-      "issue": 696
-    },
-    {
-      "rule": "overlap",
-      "key": "div.ch-input.ch-input--sm > div.ch-browser-url.browser-url-field > input | div.ch-input.ch-input--sm > div.ch-search-find.browser-find > input",
-      "issue": 696
-    },
-    {
       "rule": "ownership",
       "key": "browser-dialog-fields",
       "issue": 696

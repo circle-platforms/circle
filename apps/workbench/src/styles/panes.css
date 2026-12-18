@@ -49,23 +49,36 @@
   min-width: 64px;
   max-width: 200px;
 }
-/* The address, the library's small input box, takes the row's room; find lies over its
-   end. The box rings while its field has the keyboard, and so does find. */
+/* The address, the library's small input box, takes the row's room; find takes the end of
+   it. The box rings while its field has the keyboard, and so does find. */
 .inspector .browser-url {
   position: relative;
   flex: 1;
   min-width: 0;
   margin-left: 4px;
+  container-type: inline-size;
 }
-/* Chrome's find bar, the library's, hangs over the end of the address bar, so the page
-   keeps its size; it covers the address, never the buttons, and only where it has to. */
+.inspector .browser-url:has(> .browser-find) {
+  padding-right: 0;
+}
+/* Chrome's find bar, the library's, at the end of the address bar and as tall as it, so the
+   page keeps its size. The address gives it the room rather than lying under it (#696):
+   nothing of the address is left under find to be clicked or focused. */
 .inspector .browser-find {
-  position: absolute;
-  z-index: 2;
-  top: 0;
-  right: 0;
-  bottom: 0;
-  width: min(330px, 100%);
+  flex: 0 1 330px;
+  align-self: stretch;
+  min-width: 0;
+}
+/* A box with no room for find and some of the address beside it is find's alone while
+   find is open (below 440 pixels the address would keep less than about 80). */
+@container (width < 440px) {
+  .inspector .browser-url > :not(.browser-find):has(~ .browser-find) {
+    display: none;
+  }
+  .inspector .browser-find {
+    position: absolute;
+    inset: 0;
+  }
 }
 /* The page's picture while a menu is open over it */
 .inspector .browser-frozen {

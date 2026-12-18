@@ -718,11 +718,14 @@ export function NativeBrowser({
         afterFrame(() => updateBounds.current());
       })
       .catch(() => {});
-  const focusAddress = () =>
+  const focusAddress = () => {
+    // Where find has the address bar to itself, the address takes it back.
+    if (finding && !address.current?.getClientRects().length) closeFind();
     requestAnimationFrame(() => {
       address.current?.focus();
       address.current?.select();
     });
+  };
   const find = (text: string, forward = true) =>
     void page('find', { text, forward });
   const openFind = () => {
@@ -1225,7 +1228,7 @@ export function NativeBrowser({
             </DropdownMenu.Root>
           )}
           {finding && (
-            // Chrome's find bar, over the end of the address bar: the page keeps its size
+            // Chrome's find bar, at the end of the address bar: the page keeps its size
             <div
               className={`${findBarClass()} browser-find`}
               role="search"

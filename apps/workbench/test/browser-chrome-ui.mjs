@@ -732,6 +732,16 @@ try {
       findBox.y + findBox.height <= toolbar.y + toolbar.height,
     'the find bar stays in the toolbar row, off the page',
   );
+  // The address gives find its room rather than lying under it (#696). The drawer's
+  // address bar is too narrow for both: find has it to itself, as wide as the bar.
+  const urlBox = await page.locator('.browser-url').boundingBox();
+  assert.equal(await page.locator('.browser-url-field').isVisible(), false);
+  assert.ok(
+    Math.abs(findBox.x - urlBox.x) <= 0.5 &&
+      Math.abs(findBox.width - urlBox.width) <= 0.5,
+    'find takes the whole address bar: ' +
+      JSON.stringify({ url: urlBox, find: findBox }),
+  );
   await page.screenshot({ path: out + '/find-en-light-1400.png' });
   await find.press('Escape');
   await find.waitFor({ state: 'detached' });
@@ -746,6 +756,23 @@ try {
   checks.push(
     'find in page counts matches, steps both ways and closes on Escape',
   );
+  // Where find has the address bar to itself, ⌘L closes it to give the address back
+  // with the keyboard in it.
+  await address.focus();
+  await page.keyboard.press('Meta+f');
+  await find.waitFor();
+  await page.waitForFunction(
+    () => document.activeElement?.getAttribute('aria-label') === 'find in page',
+  );
+  assert.equal(await address.isVisible(), false);
+  await find.press('Meta+l');
+  await find.waitFor({ state: 'detached' });
+  await page.waitForFunction(
+    () =>
+      document.activeElement?.getAttribute('aria-label') === 'browser address',
+  );
+  assert.deepEqual((await pageCalls()).at(-1), ['page', 'find-stop', null]);
+  checks.push('the address shortcut takes the address bar back from find');
 
   // Chrome's shortcuts while the panel has the keyboard
   await page.getByRole('button', { name: 'go back', exact: true }).focus();
@@ -914,15 +941,27 @@ try {
         await page.locator('.inspector').screenshot({
           path: `${out}/panel-${name}-find.png`,
         });
-        await page.locator('.browser-find input').press('Escape');
-        // Nothing in the toolbar overlaps anything else, nor leaves the panel
+        // Nothing in the toolbar overlaps anything else, nor leaves the panel, with find
+        // open. Find lies in the address box, which a containment would let through: the
+        // address field ends where find begins, or is not there at all (#696).
         const overlap = await page.evaluate(() => {
+          const field = document
+            .querySelector('.native-browser .browser-url-field')
+            .getBoundingClientRect();
+          const find = document
+            .querySelector('.native-browser .browser-find')
+            .getBoundingClientRect();
           const boxes = [
             ...document.querySelectorAll(
               '.native-browser .browser-address > *, .native-browser .browser-url > *',
             ),
           ]
-            .filter((node) => !node.classList.contains('browser-url'))
+            // What find hides is not drawn, and has no place to leave the panel from
+            .filter(
+              (node) =>
+                !node.classList.contains('browser-url') &&
+                node.getClientRects().length,
+            )
             .map((node) => node.getBoundingClientRect());
           const panel = document
             .querySelector('.native-browser')
@@ -947,9 +986,25 @@ try {
                 )
               )
                 crossing = true;
-          return { out, crossing };
+          return {
+            out,
+            crossing,
+            under: field.width > 0 && field.right > find.left + 0.5,
+            beside: field.width > 0,
+          };
         });
-        assert.deepEqual(overlap, { out: false, crossing: false }, name);
+        // The drawer's address bar is find's alone; the workspace's is wide enough for both.
+        assert.deepEqual(
+          overlap,
+          {
+            out: false,
+            crossing: false,
+            under: false,
+            beside: mode === 'full',
+          },
+          name,
+        );
+        await page.locator('.browser-find input').press('Escape');
         if (mode === 'full') {
           // One name in both states; pressed while the mode is whole.
           const exit = toolbar.getByRole('button', {
