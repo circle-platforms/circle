@@ -4,7 +4,7 @@ import { ERROR_PARTS, errorClass } from 'circle-design/components/error-state';
 import { BASE } from 'circle-design/base';
 import './GitHubConnectionCard.css';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { NavLink } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 import { Check, ChevronRight, CircleAlert } from 'lucide-react';
 import type { GitHubConnectionState } from '../../../../src/github_connection';
 import { useRuntime } from '../app/context';
@@ -201,7 +201,7 @@ export function GitHubConnectionCard({
             </p>
           )}
           {!available && !loading && !integration && (
-            <NavLink to="/page/extensions">{t('extensions')}</NavLink>
+            <Link to="/page/extensions">{t('extensions')}</Link>
           )}
           {available && code && (
             <DeviceCode

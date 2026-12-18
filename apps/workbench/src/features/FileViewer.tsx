@@ -795,7 +795,6 @@ export function FileViewer({
             <button
               key={item}
               type="button"
-              className={!reading && mode === item ? 'active' : ''}
               aria-pressed={!reading && mode === item}
               onClick={() => {
                 setReadingOwner(null);
@@ -810,7 +809,6 @@ export function FileViewer({
           {markdown && (
             <button
               type="button"
-              className={reading ? 'active' : ''}
               aria-pressed={reading}
               onClick={() => setReadingOwner(identity)}
             >

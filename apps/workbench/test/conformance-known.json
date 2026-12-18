@@ -8,11 +8,6 @@
     },
     {
       "rule": "ownership",
-      "key": "active",
-      "issue": 694
-    },
-    {
-      "rule": "ownership",
       "key": "brand",
       "issue": 694
     },

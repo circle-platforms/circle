@@ -70,7 +70,6 @@ export function TerminalConnect({
               <button
                 key={value}
                 type="button"
-                className={transport === value ? 'active' : ''}
                 aria-pressed={transport === value}
                 onClick={() => setTransport(value)}
               >

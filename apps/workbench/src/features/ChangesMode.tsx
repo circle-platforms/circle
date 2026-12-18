@@ -215,7 +215,6 @@ export function ChangesMode({
             <button
               key={id}
               type="button"
-              className={scope === id ? 'active' : ''}
               aria-pressed={scope === id}
               onClick={() => setScope(id)}
             >

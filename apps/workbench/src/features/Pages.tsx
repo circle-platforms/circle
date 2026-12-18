@@ -26,7 +26,7 @@ import {
   reconcileExtensionAction,
 } from './extension-actions';
 import { useEffect, useRef, useState } from 'react';
-import { NavLink, useLocation, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   Plus,
   Search,
@@ -496,7 +496,6 @@ export function ModelsPage({ onDialog }: { onDialog: Props['onDialog'] }) {
             <button
               key={effort}
               type="button"
-              className={session.effort === effort ? 'active' : ''}
               aria-pressed={session.effort === effort}
               disabled={session.state === 'waiting'}
               onClick={() =>
@@ -1493,7 +1492,6 @@ export function ExtensionsPage() {
       >
         <button
           type="button"
-          className={tab === 'runtime' ? 'active' : ''}
           aria-pressed={tab === 'runtime'}
           onClick={() => setTab('runtime')}
         >
@@ -1501,7 +1499,6 @@ export function ExtensionsPage() {
         </button>
         <button
           type="button"
-          className={tab === 'interface' ? 'active' : ''}
           aria-pressed={tab === 'interface'}
           onClick={() => setTab('interface')}
         >
@@ -1577,7 +1574,7 @@ export function ExtensionsPage() {
                       plugin.runtimeExtension === extension.name &&
                       plugin.detail,
                   ) && (
-                    <NavLink
+                    <Link
                       to={
                         '/page/extensions?plugin=' +
                         registry.plugins.find(
@@ -1588,7 +1585,7 @@ export function ExtensionsPage() {
                       }
                     >
                       {t('plugin details')}
-                    </NavLink>
+                    </Link>
                   )}
                   {feedback(extension.name)}
                   {extension.error && !actions[extension.name] && (
@@ -1687,9 +1684,9 @@ export function ExtensionsPage() {
                 </div>
                 <div className={`${CARD_PARTS.body} ${CARD_PARTS.stack}`}>
                   {plugin.detail && (
-                    <NavLink to={'/page/extensions?plugin=' + plugin.id}>
+                    <Link to={'/page/extensions?plugin=' + plugin.id}>
                       {t('plugin details')}
-                    </NavLink>
+                    </Link>
                   )}
                   {plugin.runtimeExtension && feedback(plugin.runtimeExtension)}
                   <p className={`${BASE.meta} panel-note`}>
@@ -1805,7 +1802,6 @@ export function ApprovalsPage() {
           <button
             key={mode}
             aria-pressed={sessionMode(session) === mode}
-            className={sessionMode(session) === mode ? 'active' : ''}
             onClick={() =>
               perform(() =>
                 runtime.change((state) => {

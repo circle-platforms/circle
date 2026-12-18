@@ -790,7 +790,6 @@ function ConnectionWizard({ onClose }: { onClose: () => void }) {
                       role="radio"
                       key={kind}
                       aria-checked={protocol === kind}
-                      className={protocol === kind ? 'active' : ''}
                       onClick={() => setProtocol(kind)}
                     >
                       {kind === 'openai'
