@@ -1,3 +1,4 @@
+import { WB_PARTS } from 'circle-design/components/workbench-shell';
 import { Tooltip } from 'radix-ui';
 import { createRoot } from 'react-dom/client';
 import { useState } from 'react';
@@ -164,7 +165,10 @@ function Fixture() {
           hidden={!open}
           style={{ flex: 1, minHeight: 0, display: open ? 'flex' : 'none' }}
         >
-          <aside className="inspector work-drawer" style={{ flex: 1 }}>
+          <aside
+            className={`${WB_PARTS.drawer} inspector work-drawer`}
+            style={{ flex: 1 }}
+          >
             <div className="inspector-body flush">
               <div
                 className="inspector-resource-view"

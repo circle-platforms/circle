@@ -6,6 +6,7 @@ import {
   TerminalSelectionPreview,
   terminalSelectionDisplay,
 } from '../src/components/TerminalSelectionPreview';
+import { TechDetails } from '../src/components/ui';
 import { applyTheme } from '../src/theme';
 import { setLanguage } from '../src/i18n';
 import '../src/styles/app.css';
@@ -58,10 +59,9 @@ createRoot(document.getElementById('root')!).render(
   <Tooltip.Provider delayDuration={0}>
     <RuntimeProvider runtime={new PreviewRuntime()}>
       <main className="page">
-        <details className="context-source" open>
-          <summary>{file.name}</summary>
+        <TechDetails className="context-source" summary={file.name} open>
           <TerminalSelectionPreview file={file} />
-        </details>
+        </TechDetails>
       </main>
     </RuntimeProvider>
   </Tooltip.Provider>,
