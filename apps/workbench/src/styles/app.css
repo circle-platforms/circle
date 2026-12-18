@@ -507,11 +507,6 @@ button.project-chip > span:first-of-type {
 .page-tabs {
   margin-bottom: 20px;
 }
-.extension-list {
-  display: grid;
-  grid-template-columns: 1fr;
-  gap: 16px;
-}
 .extension-contributions {
   display: flex;
   gap: 14px;

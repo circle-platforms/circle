@@ -238,11 +238,6 @@
     },
     {
       "rule": "ownership",
-      "key": "extension-list",
-      "issue": 698
-    },
-    {
-      "rule": "ownership",
       "key": "github-message",
       "issue": 698
     },

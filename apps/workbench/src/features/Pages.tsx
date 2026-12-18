@@ -99,6 +99,7 @@ import {
   SECTION,
   SETTING,
   BLOCK,
+  CARD_STACK,
   OptionRow,
   TechDetails,
   TECH_PRE,
@@ -1506,7 +1507,7 @@ export function ExtensionsPage() {
         </button>
       </div>
       {tab === 'runtime' ? (
-        <div className="extension-list">
+        <div className={CARD_STACK}>
           {!snapshot.extensions.length && (
             <EmptyState
               title={t('no extensions yet')}
@@ -1632,7 +1633,7 @@ export function ExtensionsPage() {
           })}
         </div>
       ) : (
-        <div className="extension-list">
+        <div className={CARD_STACK}>
           {registry.plugins.map((plugin) => {
             const Icon = plugin.mark ?? plugin.icon;
             return (
