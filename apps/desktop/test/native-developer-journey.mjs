@@ -41,7 +41,7 @@ import {
   runNativeTerminalJourney,
 } from './helpers/native-terminal-journey.mjs';
 import { openNativeProjectFile } from './helpers/native-project-file.mjs';
-import { holdMenuExit } from './helpers/menu-exit.mjs';
+import { assertNoMenuExit, holdMenuExit } from './helpers/menu-exit.mjs';
 import { designComponent } from './helpers/design.mjs';
 import { runNativeKeyboardJourney } from './helpers/native-keyboard-journey.mjs';
 import { runNativeInputRecovery } from './helpers/native-input-recovery.mjs';
@@ -971,15 +971,21 @@ try {
     );
     assert.match((await tab.innerText()).trim(), /^terminal \d+$/);
     assert.equal(await realpath(shell.cwd), await realpath(repo));
-    const terminal = panel.locator(
-      `#terminal-${shell.id} .xterm-helper-textarea`,
+    // The new shell takes the keyboard by itself once its menu has gone; nothing here
+    // gives it (#702). The menu has no exit animation, so it has gone before the input
+    // starts; with one, its exit would be finished after the first keys.
+    await until(
+      () =>
+        page.evaluate(
+          (id) => !!document.activeElement?.closest(`#terminal-${id}`),
+          shell.id,
+        ),
+      'the new shell takes the keyboard',
     );
-    await terminal.focus();
-    // Finish the real menu exit after input starts: this schedule exposed lost stdin
-    // on Linux, while fast local typing could finish before the focus-return callback.
     const [first, ...rest] = journeyShellInput();
     await page.keyboard.type(first.slice(0, 4));
     const closed = await finishExit();
+    assertNoMenuExit(closed, 'the + menu');
     assert.equal(
       closed.terminal,
       `terminal-${shell.id}`,

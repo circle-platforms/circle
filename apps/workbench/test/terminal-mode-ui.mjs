@@ -5,7 +5,10 @@ import { mkdir, mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import assert from 'node:assert/strict';
-import { holdMenuExit } from '../../desktop/test/helpers/menu-exit.mjs';
+import {
+  assertNoMenuExit,
+  holdMenuExit,
+} from '../../desktop/test/helpers/menu-exit.mjs';
 
 // The terminal mode: shells, a command Circle runs and device consoles are tabs of one
 // row, with a menu to make a terminal or reach a device, and what the tab in front can be
@@ -155,10 +158,14 @@ try {
       'one shell was made',
     );
     const target = await created.getAttribute('aria-controls');
-    const input = page.locator(`#${target} .xterm-helper-textarea`);
-    await input.focus();
+    // The new terminal takes the keyboard by itself; nothing here gives it (#702).
+    await page.waitForFunction(
+      (target) => !!document.activeElement?.closest(`#${target}`),
+      target,
+    );
     await page.keyboard.type('MENU_EXIT_');
     const closed = await finishExit();
+    assertNoMenuExit(closed, 'the + menu');
     assert.equal(
       closed.terminal,
       target,
@@ -230,7 +237,7 @@ try {
       true,
       'late dialog focus keeps the chosen executable field',
     );
-    await finishServiceExit();
+    assertNoMenuExit(await finishServiceExit(), 'the terminal menu');
     assert.equal(
       await executable.evaluate((node) => node === document.activeElement),
       true,
