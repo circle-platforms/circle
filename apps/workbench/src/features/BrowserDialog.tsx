@@ -1,6 +1,7 @@
 import { BROWSER_PARTS } from 'circle-design/components/browser';
 import { DIALOG_PARTS, dialogClass } from 'circle-design/components/dialog';
 import { radioGroupClass } from 'circle-design/components/radio';
+import { FIELD_PARTS } from 'circle-design/components/text-field';
 import {
   REQUEST_PARTS,
   requestClass,
@@ -100,7 +101,7 @@ function Fields({
     );
   if (dialog.type !== 'auth') return null;
   return (
-    <div className="browser-dialog-fields">
+    <div className={FIELD_PARTS.control}>
       <input
         className={FIELD_BLOCK}
         aria-label={t('user name')}

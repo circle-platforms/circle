@@ -950,10 +950,6 @@ textarea.short {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-.browser-dialog-fields {
-  display: grid;
-  gap: 8px;
-}
 .browser-certificates {
   max-height: 240px;
   overflow: auto;
