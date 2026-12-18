@@ -248,16 +248,6 @@
     },
     {
       "rule": "ownership",
-      "key": "task-review-criterion",
-      "issue": 697
-    },
-    {
-      "rule": "ownership",
-      "key": "task-review-files",
-      "issue": 697
-    },
-    {
-      "rule": "ownership",
       "key": "task-review-reject",
       "issue": 697
     },

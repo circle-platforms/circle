@@ -21,16 +21,9 @@
   cursor: progress;
 }
 
-/* A finished task waits for your review, at the end of the task's own conversation. */
-.task-review-card {
-  display: flex;
-  flex-direction: column;
-}
-.task-review-card .task-review-criterion {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
+/* A finished task waits for your review, at the end of the task's own conversation: the
+   design library's request card, each criterion its field and the files link its row of
+   actions. Here only the evidence boxes' room. */
 .task-review-card textarea {
   width: 100%;
   min-height: 52px;

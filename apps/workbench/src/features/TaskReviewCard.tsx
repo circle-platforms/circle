@@ -171,7 +171,7 @@ function ReviewForm({
         </small>
       </header>
       {files > 0 && (
-        <p className="task-review-files">
+        <p className={BASE.actions}>
           <button
             type="button"
             className={linkClass({ size: 'sm' })}
@@ -209,7 +209,10 @@ function ReviewForm({
       {criteria.map((criterion) => {
         const value = checks[criterion] ?? { checked: false, evidence: '' };
         return (
-          <div key={criterion} className="task-review-criterion">
+          <div
+            key={criterion}
+            className={`${FIELD_PARTS.field} task-review-criterion`}
+          >
             <OptionRow
               type="checkbox"
               label={criterion}
