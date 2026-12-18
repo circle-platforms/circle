@@ -1476,7 +1476,7 @@ try {
     await browserToggle.click();
   await page.locator('.inspector[data-inspector-panel="browser"]').waitFor();
   await route('/home');
-  await page.locator('.home').waitFor();
+  await page.locator('.ch-wb-home').waitFor();
   // In a narrow window the mode would lie over the home page, which has no mode buttons to
   // close it with: it stays open but is not drawn until the conversation is back (#692).
   const narrowHome = await page.evaluate(

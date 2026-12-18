@@ -167,7 +167,7 @@ try {
         // The home page's bar wraps where its row runs out of room: no two of its
         // buttons cover each other (#700), and its model stays at the end.
         const bar = await page
-          .locator('.home-composer .composer-footbar')
+          .locator('.ch-wb-compose--home .composer-footbar')
           .evaluate((node) => {
             const boxes = [...node.querySelectorAll('button')]
               .filter((button) => button.getClientRects().length)

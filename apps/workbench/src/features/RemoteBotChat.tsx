@@ -65,7 +65,7 @@ export function RemoteBotLink() {
   useLocale();
   const { snapshot } = useRuntime();
   return isHubConnected(snapshot) ? (
-    <Link className={`${WB_PARTS.where} workspace-trust`} to="/page/remote-bot">
+    <Link className={WB_PARTS.where} to="/page/remote-bot">
       {t('my bot')}
     </Link>
   ) : null;

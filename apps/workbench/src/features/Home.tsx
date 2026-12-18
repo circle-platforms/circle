@@ -1,6 +1,9 @@
 import { CARD_PARTS, cardClass } from 'circle-design/components/card';
 import { modelClass } from 'circle-design/components/model-picker';
-import { WB_PARTS } from 'circle-design/components/workbench-shell';
+import {
+  WB_PARTS,
+  wbComposeClass,
+} from 'circle-design/components/workbench-shell';
 import {
   COMPOSER_PARTS,
   composerClass,
@@ -381,16 +384,14 @@ export function Home({
     : '';
   const nameAt = project ? sentence.indexOf(project.name) : -1;
   return (
-    <section className="home">
-      <div className="welcome">
+    <section className={WB_PARTS.home}>
+      <div className={WB_PARTS.welcome}>
         <span className={logoClass()} data-size="40" aria-hidden="true" />
         <h2 className={WB_PARTS.greet}>
           {project && nameAt >= 0 ? (
             <>
               {sentence.slice(0, nameAt)}
-              <span className={`${WB_PARTS.greetName} home-project-name`}>
-                {project.name}
-              </span>
+              <span className={WB_PARTS.greetName}>{project.name}</span>
               {sentence.slice(nameAt + project.name.length)}
             </>
           ) : (
@@ -399,7 +400,7 @@ export function Home({
         </h2>
         <RemoteBotLink />
       </div>
-      <div className="home-composer">
+      <div className={wbComposeClass({ home: true })}>
         <div
           className={`${composerClass()} composer`}
           data-mode={mode}

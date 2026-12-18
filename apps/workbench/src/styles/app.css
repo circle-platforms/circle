@@ -245,38 +245,6 @@ button.project-chip > span:first-of-type {
   min-height: 330px;
 }
 
-.welcome {
-  display: flex;
-  align-items: center;
-  flex-direction: column;
-  justify-content: center;
-  text-align: center;
-  padding: 75px 10px 65px;
-  gap: 19px;
-}
-.welcome-context {
-  display: flex;
-  gap: 10px;
-}
-.home {
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-}
-.home .welcome {
-  padding: 12px 10px 8px;
-}
-.home-composer {
-  width: min(680px, 100%);
-  margin: 0 auto;
-  padding: 8px 28px 48px;
-}
-.home-composer .composer textarea {
-  min-height: 92px;
-}
 .whats-new {
   width: min(680px, 100%);
   margin: 0 auto;
@@ -918,20 +886,6 @@ textarea.short {
 /* A badge keeps its own width in rows whose spans grow. */
 .record-main > span.ch-badge {
   flex: 0 0 auto;
-}
-/* The folder on the welcome page, the library's where chip: its trust, its name, then
-   the path, cut at the start; never wider than the welcome, so a long path is cut rather
-   than pushed off a narrow window. */
-.workspace-trust {
-  max-width: min(560px, 100%);
-}
-.workspace-trust-path {
-  min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  direction: rtl;
-  text-align: left;
 }
 
 /* The application's own update: a line and its next step in settings, a chip in the sidebar.

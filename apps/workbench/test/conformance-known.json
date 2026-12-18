@@ -8,16 +8,6 @@
     },
     {
       "rule": "ownership",
-      "key": "home",
-      "issue": 694
-    },
-    {
-      "rule": "ownership",
-      "key": "home-composer",
-      "issue": 694
-    },
-    {
-      "rule": "ownership",
       "key": "tasks-actions",
       "issue": 694
     },
@@ -34,11 +24,6 @@
     {
       "rule": "ownership",
       "key": "variable-table-actions",
-      "issue": 694
-    },
-    {
-      "rule": "ownership",
-      "key": "welcome",
       "issue": 694
     },
     {

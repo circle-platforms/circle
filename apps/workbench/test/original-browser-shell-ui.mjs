@@ -478,14 +478,14 @@ try {
     await page.evaluate(() => {
       location.hash = '/home';
     });
-    await page.locator('.home').waitFor();
+    await page.locator('.ch-wb-home').waitFor();
     await mode('closed');
     assert.equal(
       await covered(),
       false,
       `the home page is in reach at ${width}px`,
     );
-    const homeBox = page.locator('.home').getByRole('textbox', {
+    const homeBox = page.locator('.ch-wb-home').getByRole('textbox', {
       name: 'message',
       exact: true,
     });
@@ -496,7 +496,7 @@ try {
     await page.evaluate(() => {
       location.hash = '/session/session1';
     });
-    await page.locator('.home').waitFor({ state: 'detached' });
+    await page.locator('.ch-wb-home').waitFor({ state: 'detached' });
     await mode('overlay');
     assert.equal(await browserButton.getAttribute('aria-pressed'), 'true');
     await browserButton.click();

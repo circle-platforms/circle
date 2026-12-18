@@ -1053,14 +1053,14 @@ export function Conversation({
       >
         <div className="transcript-column" ref={column}>
           {messages.length === 0 ? (
-            <div className="welcome">
+            <div className={WB_PARTS.welcome}>
               <span className={logoClass()} data-size="40" aria-hidden="true" />
               <h2 className={WB_PARTS.greet}>{t('what are we working on?')}</h2>
               <RemoteBotLink />
               <button
                 onClick={() => onDialog('trust')}
                 disabled={!!workspace.folderProblem}
-                className={`${WB_PARTS.where} workspace-trust`}
+                className={WB_PARTS.where}
                 title={workspace.path}
               >
                 {/* Trusting a folder that is gone would change nothing: the banner says what is wrong */}
@@ -1070,11 +1070,11 @@ export function Conversation({
                   />
                 )}
                 <span>{workspaceLabel(workspace)}</span>
-                <span className={`${BASE.meta} workspace-trust-path`}>
+                <span className={`${BASE.meta} ${WB_PARTS.wherePath}`}>
                   <bdi dir="ltr">{workspace.path}</bdi>
                 </span>
               </button>
-              <div className={`${BASE.meta} welcome-context`}>
+              <div className={`${BASE.meta} ${WB_PARTS.welcomeFiles}`}>
                 {workspace.instructions.map((item) => (
                   <button
                     key={item.name}
