@@ -6,6 +6,7 @@ import {
 } from 'circle-design/components/confirm-dialog';
 import { DIALOG_PARTS, dialogClass } from 'circle-design/components/dialog';
 import { tooltipClass } from 'circle-design/components/tooltip';
+import { CARD_PARTS } from 'circle-design/components/card';
 import { badgeClass, dotClass } from 'circle-design/components/badge';
 import { btnClass, type ButtonVariant } from 'circle-design/components/button';
 import { iconBtnClass } from 'circle-design/components/icon-button';
@@ -122,8 +123,8 @@ export const SETTING = settingClass();
 // The shared design library's buttons at the compact sizes of the workbench's bars and rows.
 export const ICON_BUTTON = iconBtnClass({ size: 'sm' });
 // A stack of cards, one under another: the design library's card stack, the side column of its board, which stands
-// alone here. The library exports no name for it, so it is named once, here.
-export const CARD_STACK = 'ch-board-side';
+// alone here.
+export const CARD_STACK = CARD_PARTS.boardSide;
 // Empty states: a whole page's centred; a pane's centred and compact. The old names stay as hooks for placement.
 export const EMPTY_STATE = emptyClass({ center: true });
 export const PANE_EMPTY = emptyClass({ center: true, compact: true });
