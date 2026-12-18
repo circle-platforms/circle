@@ -70,6 +70,9 @@ import {
   type HomeWorktree,
 } from './home-selection';
 
+// The menu's own list, which the library draws and owns; MENU_PARTS has no name for it yet.
+const MENU_LIST = 'ch-menu-list';
+
 export function Home({
   requestedId,
   onDialog,
@@ -576,7 +579,8 @@ export function Home({
                       onChange={(event) => setQuery(event.target.value)}
                     />
                   </div>
-                  <div className="project-picker-projects">
+                  {/* It scrolls under the search row by the product's rule on project-picker-projects */}
+                  <div className={`${MENU_LIST} project-picker-projects`}>
                     {query.trim() && projects.length === 0 && (
                       <p
                         className={`${MENU_PARTS.empty} project-picker-empty`}

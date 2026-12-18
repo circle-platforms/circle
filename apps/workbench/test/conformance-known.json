@@ -78,11 +78,6 @@
     },
     {
       "rule": "ownership",
-      "key": "project-picker-projects",
-      "issue": 694
-    },
-    {
-      "rule": "ownership",
       "key": "session-title",
       "issue": 694
     },
