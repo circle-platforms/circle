@@ -154,7 +154,11 @@ test(
         }),
       );
       await page.goto('http://127.0.0.1:9/check.html');
-      const findings = await auditNow(page);
+      // The page has none of the library's styles, so its colours and fonts are not tokens: that rule
+      // has its own test below, and this one looks at the rest
+      const notTokens = (findings: Awaited<ReturnType<typeof auditNow>>) =>
+        findings.filter((f) => f.rule !== 'token');
+      const findings = notTokens(await auditNow(page));
       assert.deepEqual(
         findings.map((f) => [f.rule, f.key, f.text, f.count ?? 1]),
         [['native-control', 'button', 'outside', 1]],
@@ -164,11 +168,51 @@ test(
         .locator(SCAFFOLD)
         .evaluate((node) => node.removeAttribute('data-check-scaffold'));
       assert.deepEqual(
-        (await auditNow(page)).map((f) => [f.rule, f.key, f.count ?? 1]),
+        notTokens(await auditNow(page)).map((f) => [
+          f.rule,
+          f.key,
+          f.count ?? 1,
+        ]),
         [
           ['native-control', 'button', 2],
           ['native-control', 'textarea', 1],
         ],
+      );
+    } finally {
+      await browser.close();
+    }
+  },
+);
+
+test(
+  'a colour that is not a token fails the check like any other rule (#688)',
+  {
+    skip: process.env.CIRCLE_CONFORMANCE_RECORD
+      ? 'a recording run answers no findings'
+      : browserOptions
+        ? false
+        : 'no supported test browser is installed',
+  },
+  async () => {
+    const browser = await launchTestBrowser({
+      ...browserOptions,
+      headless: true,
+    });
+    try {
+      const page = await browser.newPage({
+        viewport: { width: 800, height: 600 },
+      });
+      await page.route('http://127.0.0.1:9/**', (route) =>
+        route.fulfill({
+          contentType: 'text/html; charset=utf-8',
+          body: '<!doctype html><html><body style="margin:0"><div class="ch-card" style="color:#ff00ff">magenta</div></body></html>',
+        }),
+      );
+      await page.goto('http://127.0.0.1:9/check.html');
+      const tokens = (await auditNow(page)).filter((f) => f.rule === 'token');
+      assert.ok(
+        tokens.some((f) => f.key === 'color: rgb(255, 0, 255)'),
+        JSON.stringify(tokens.map((f) => f.key)),
       );
     } finally {
       await browser.close();

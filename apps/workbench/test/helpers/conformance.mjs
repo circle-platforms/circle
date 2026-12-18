@@ -1,7 +1,8 @@
 // Every picture a check takes of the workbench is also a check that the screen is drawn with the design library
 // (#688): before page.screenshot, the page's finite animations are run to their end and circle-design's
 // auditPage judges what is on screen (overflow, text past its box or cut off, controls covering each other, menus
-// away from what opened them, classes that are not the library's, bare form controls). A finding that is not in
+// away from what opened them, classes that are not the library's, bare form controls, and colours, radii and fonts
+// that are not the library's tokens). A finding that is not in
 // conformance-known.json fails the check after the picture is taken, so the picture shows it. Entries that no longer
 // appear are found by recording a run (scripts/conformance-record.mjs --stale), not by failing a check, because the
 // same screen differs between systems in fonts and scrollbars.
@@ -9,7 +10,7 @@
 // A check's own controls (the buttons, text boxes and stand-ins it drives the part under test with, #699) carry
 // data-check-scaffold, and the audit skips them and everything inside them. Never put it on the product's own markup.
 //
-//   CIRCLE_CONFORMANCE_RECORD=<folder>  record every finding (and the token report) there instead of failing,
+//   CIRCLE_CONFORMANCE_RECORD=<folder>  record every finding there instead of failing,
 //                                       one JSON line each, to start or prune conformance-known.json
 //
 // The desktop's launchDesktop and the workbench's launchTestBrowser hand every page to auditScreenshots.
@@ -109,6 +110,9 @@ export async function auditNow(page) {
       conformance,
       product: 'workbench',
       ignore: [SCAFFOLD],
+      // A colour, radius or font that is not a token fails like any other rule: the run on 0.23.0 found
+      // none on the product's screens (#688)
+      tokens: 'fail',
     });
   } catch (error) {
     // A page that closes or navigates under the check is not a finding
