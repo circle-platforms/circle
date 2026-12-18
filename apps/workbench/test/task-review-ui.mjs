@@ -115,7 +115,23 @@ try {
     await reason.fill(
       'the buffer is not emptied; the case only covers the close',
     );
+    // The design library's form for a reason: its buttons beside the reason where the
+    // card has room, under it where it has not.
+    const beside = async () => {
+      const [box, button] = await Promise.all([
+        reason.boundingBox(),
+        sendBack.boundingBox(),
+      ]);
+      return {
+        beside: button.x >= box.x + box.width,
+        under: button.y >= box.y + box.height,
+      };
+    };
+    assert.deepEqual(await beside(), { beside: true, under: false });
     await page.screenshot({ path: `${output}/reject-dark-en.png` });
+    await page.setViewportSize({ width: 420, height: 900 });
+    assert.deepEqual(await beside(), { beside: false, under: true });
+    await page.setViewportSize({ width: 1280, height: 900 });
     await card.getByRole('button', { name: 'cancel' }).click();
     assert.equal(
       await card

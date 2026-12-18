@@ -22,17 +22,10 @@
 }
 
 /* A finished task waits for your review, at the end of the task's own conversation: the
-   design library's request card, each criterion its field and the files link its row of
-   actions. Here only the evidence boxes' room. */
+   design library's request card, each criterion its field, the files link its row of
+   actions and sending it back its form for a reason (ch-request-explain), the reason
+   beside its buttons where the card has room. Here only the evidence boxes' room. */
 .task-review-card textarea {
   width: 100%;
   min-height: 52px;
-}
-/* Sending it back stands under the criteria in the card's own rhythm, as the library's
-   request card lays out its parts, with no line of its own; here its column. */
-.task-review-card .task-review-reject {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding-top: 10px;
 }

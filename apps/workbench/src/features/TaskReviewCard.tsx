@@ -246,7 +246,7 @@ function ReviewForm({
       )}
       {rejecting ? (
         <form
-          className="task-review-reject"
+          className={REQUEST_PARTS.explain}
           onSubmit={(event) => {
             event.preventDefault();
             if (shown && reason.trim())
