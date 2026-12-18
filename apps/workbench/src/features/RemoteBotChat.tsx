@@ -8,7 +8,7 @@ import { desktopHost } from '../host';
 import type { ChatFile } from '../../../../src/remote_bot_protocol';
 import type { CertificateChallenge } from '../model/types';
 import { Link } from 'react-router-dom';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { useRuntime } from '../app/context';
 import { useStableCallback } from '../app/stable-callback';
 import { MessageView } from '../components/MessageView';
@@ -238,6 +238,8 @@ function Chat({
   const [reconnecting, setReconnecting] = useState(false);
   const [epoch, setEpoch] = useState(0);
   const identity = useRef('');
+  // The box's buttons stand under it, outside the form they send
+  const form = useId();
   const cursor = useRef(0);
   const pending = useRef<
     | { request: string; text: string; conversation: string; files: ChatFile[] }
@@ -849,6 +851,7 @@ function Chat({
       </div>
       <div className={`${WB_PARTS.compose} composer-area`}>
         <form
+          id={form}
           className={`${composerClass()} composer remote-composer`}
           onSubmit={(event) => {
             event.preventDefault();
@@ -887,54 +890,56 @@ function Chat({
               ))}
             </div>
           )}
-          <div className="composer-toolbar">
-            <div>
+        </form>
+        {/* Its buttons stand under the box, as the conversation's do */}
+        <div className={COMPOSER_PARTS.bar}>
+          <div>
+            <Button
+              type="button"
+              disabled={!bot || sending}
+              onClick={async () => {
+                if (!bot) return;
+                const key = identity.current;
+                try {
+                  const selected = await desktopHost()?.attachBotFiles?.(
+                    bot.binding,
+                  );
+                  if (
+                    selected &&
+                    selected.length > 0 &&
+                    key === identity.current
+                  ) {
+                    setError('');
+                    setFiles(selected);
+                  }
+                } catch (e) {
+                  setError(errorMessage(e, t('remote bot disconnected')));
+                }
+              }}
+            >
+              {t('attach files')}
+            </Button>
+          </div>
+          <div>
+            {active && (
               <Button
                 type="button"
-                disabled={!bot || sending}
-                onClick={async () => {
-                  if (!bot) return;
-                  const key = identity.current;
-                  try {
-                    const selected = await desktopHost()?.attachBotFiles?.(
-                      bot.binding,
-                    );
-                    if (
-                      selected &&
-                      selected.length > 0 &&
-                      key === identity.current
-                    ) {
-                      setError('');
-                      setFiles(selected);
-                    }
-                  } catch (e) {
-                    setError(errorMessage(e, t('remote bot disconnected')));
-                  }
-                }}
+                disabled={sending}
+                onClick={() => void act('stop')}
               >
-                {t('attach files')}
+                {t('stop')}
               </Button>
-            </div>
-            <div>
-              {active && (
-                <Button
-                  type="button"
-                  disabled={sending}
-                  onClick={() => void act('stop')}
-                >
-                  {t('stop')}
-                </Button>
-              )}
-              <Button
-                className="primary"
-                type="submit"
-                disabled={!bot || (!text.trim() && !files.length) || sending}
-              >
-                {t('send')}
-              </Button>
-            </div>
+            )}
+            <Button
+              className="primary"
+              type="submit"
+              form={form}
+              disabled={!bot || (!text.trim() && !files.length) || sending}
+            >
+              {t('send')}
+            </Button>
           </div>
-        </form>
+        </div>
         {error && (
           <p className={FIELD_PARTS.error} role="status">
             {error}

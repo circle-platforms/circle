@@ -3,11 +3,6 @@
   "known": [
     {
       "rule": "ownership",
-      "key": "composer-toolbar",
-      "issue": 694
-    },
-    {
-      "rule": "ownership",
       "key": "transcript-column",
       "issue": 694
     },

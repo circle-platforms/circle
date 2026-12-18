@@ -166,19 +166,6 @@ button.project-chip > span:first-of-type {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.composer-toolbar {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 10px;
-  padding: 7px 10px;
-}
-.composer-toolbar > div {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
 /* The completions open right above the box, as wide as it. */
 .completion-list {
   position: absolute;
@@ -540,12 +527,6 @@ textarea.short {
   }
   .composer-area {
     max-height: 60%;
-  }
-  .composer-toolbar {
-    gap: 5px;
-  }
-  .composer-toolbar > div {
-    gap: 5px;
   }
   .tool-head,
   .tool-row,
