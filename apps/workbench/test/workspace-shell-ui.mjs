@@ -562,7 +562,9 @@ try {
         [4, 12],
       );
       await button(page, 'changes', false).click();
-      await page.locator('.changes-mode').waitFor({ state: 'visible' });
+      await page
+        .locator('[data-drawer-mode="changes"]')
+        .waitFor({ state: 'visible' });
       await settled(page);
       const geometry = await page.locator('.ch-wb-drawer').evaluate((el) => {
         const r = el.getBoundingClientRect();
@@ -587,7 +589,7 @@ try {
       // subagent opened in the meantime is not something to show here.
       const scope = (name) =>
         page
-          .locator('.changes-mode')
+          .locator('[data-drawer-mode="changes"]')
           .getByRole('button', { name, exact: true });
       await scope('all uncommitted').click();
       await scope('this session').click();
@@ -603,7 +605,9 @@ try {
         .click();
       await page.locator('.agent-detail').waitFor({ state: 'detached' });
       await button(page, 'changes', false).click();
-      await page.locator('.changes-mode').waitFor({ state: 'visible' });
+      await page
+        .locator('[data-drawer-mode="changes"]')
+        .waitFor({ state: 'visible' });
       assert.equal(
         await scope('this session').getAttribute('aria-pressed'),
         'true',
@@ -619,7 +623,9 @@ try {
           .locator('.overview-row')
           .filter({ hasText: 'connection.ts' })
           .click();
-        await page.locator('.changes-mode').waitFor({ state: 'visible' });
+        await page
+          .locator('[data-drawer-mode="changes"]')
+          .waitFor({ state: 'visible' });
         assert.equal(
           await page
             .locator('.changes-row[aria-current="true"]')

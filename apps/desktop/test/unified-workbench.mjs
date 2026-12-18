@@ -435,7 +435,7 @@ try {
     await overview.waitFor({ state: shown ? 'visible' : 'detached' });
   }
   await open('changes');
-  await drawer.locator('.changes-mode').waitFor();
+  await drawer.locator('[data-drawer-mode="changes"]').waitFor();
   await open('files');
   assert.equal(await editorNode.evaluate((node) => node.isConnected), true);
   assert.equal(await composerNode.evaluate((node) => node.isConnected), true);
@@ -586,7 +586,7 @@ try {
   // changes mode is one list of what differs from the last commit, and authors nothing.
   phase = 'changes';
   await open('changes');
-  const changesMode = drawer.locator('.changes-mode');
+  const changesMode = drawer.locator('[data-drawer-mode="changes"]');
   await changesMode
     .getByRole('button', { name: 'all uncommitted', exact: true })
     .click();

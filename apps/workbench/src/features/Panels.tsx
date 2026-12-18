@@ -27,7 +27,7 @@ import { ModeButtons, ModeChromeProvider, useModeChrome } from './mode-chrome';
 import { desktopHost } from '../host';
 import { isAgentActive } from '../model/activity';
 import { FileIcon } from '../components/FileIcon';
-import { NativeBrowser } from './NativeBrowser';
+import { BROWSER_MODE, NativeBrowser } from './NativeBrowser';
 import { usePlugins } from '../plugins/context';
 import { PluginBoundary } from '../plugins/Boundary';
 import {
@@ -588,7 +588,7 @@ function BrowserPlaceholder() {
   const { runtime, notify } = useRuntime();
   const [url, setUrl] = useState('https://app.example.test');
   return (
-    <>
+    <div className={BROWSER_MODE} data-drawer-mode="browser">
       <div className={`${drawerBarClass({ tight: true })} browser-address`}>
         <label className={`${inputClass({ size: 'sm' })} browser-url`}>
           <Globe size={13} className={BASE.icon} aria-hidden />
@@ -621,6 +621,6 @@ function BrowserPlaceholder() {
         title={t('no browser attached')}
         text={t('browser preview only')}
       />
-    </>
+    </div>
   );
 }

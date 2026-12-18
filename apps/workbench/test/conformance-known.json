@@ -23,11 +23,6 @@
     },
     {
       "rule": "ownership",
-      "key": "native-browser",
-      "issue": 696
-    },
-    {
-      "rule": "ownership",
       "key": "native-browser-viewport",
       "issue": 696
     },
@@ -58,17 +53,7 @@
     },
     {
       "rule": "ownership",
-      "key": "terminal-mode",
-      "issue": 696
-    },
-    {
-      "rule": "ownership",
       "key": "changes-file",
-      "issue": 697
-    },
-    {
-      "rule": "ownership",
-      "key": "changes-mode",
       "issue": 697
     },
     {

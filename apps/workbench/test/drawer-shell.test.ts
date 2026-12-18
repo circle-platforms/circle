@@ -104,7 +104,10 @@ test(
     await page
       .getByRole('button', { name: 'changes panel', exact: true })
       .click();
-    assert.equal(await page.locator('.changes-mode').isVisible(), true);
+    assert.equal(
+      await page.locator('[data-drawer-mode="changes"]').isVisible(),
+      true,
+    );
     // All uncommitted, in an 800px window: the diff fills the drawer, not a short band.
     await page.setViewportSize({ width: 1280, height: 800 });
     await page
@@ -308,8 +311,8 @@ test(
       .getByRole('button', { name: 'changes panel', exact: true })
       .click();
     const changes = await grid({
-      bar: '.changes-mode > .mode-toolbar',
-      control: '.changes-mode > .mode-toolbar [role="group"]',
+      bar: '[data-drawer-mode="changes"] > .mode-toolbar',
+      control: '[data-drawer-mode="changes"] > .mode-toolbar [role="group"]',
       row: '.changes-row',
       content: '.overview-letter',
     });

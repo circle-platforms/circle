@@ -594,11 +594,6 @@ textarea.short {
     flex-basis: 100%;
   }
 }
-.native-browser {
-  display: flex;
-  flex-direction: column;
-  min-height: 100%;
-}
 /* The page in the library's page frame, whose ring keeps its room whether or not it
    shows, so the page keeps its size and a screenshot stays valid. */
 .native-browser-frame {

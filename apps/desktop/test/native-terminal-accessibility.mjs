@@ -108,7 +108,9 @@ try {
     });
     if ((await toggle.getAttribute('aria-pressed')) !== 'true')
       await toggle.click();
-    const mode = page.locator('.terminal-mode .native-terminal:visible');
+    const mode = page.locator(
+      '[data-drawer-mode="terminal"] .native-terminal:visible',
+    );
     await mode.waitFor();
     return mode;
   };

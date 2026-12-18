@@ -169,7 +169,7 @@ try {
 
   // Its row in the mode opens the terminal of this one command; it has no tab of its own.
   await row.click();
-  const mode = page.locator('.jobs-mode');
+  const mode = page.locator('[data-drawer-mode="jobs"]');
   await mode.waitFor();
   await mode
     .getByRole('button', { name: 'open in terminal', exact: true })

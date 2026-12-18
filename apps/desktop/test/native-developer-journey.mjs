@@ -1090,7 +1090,7 @@ try {
       const probe = await readFile(join(repo, 'git-probe.txt'), 'utf8');
       try {
         await openMode('changes');
-        const mode = page.locator('.changes-mode:visible');
+        const mode = page.locator('[data-drawer-mode="changes"]:visible');
         const byPath = (rows) =>
           rows.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
         const expected = async () => {
@@ -1159,7 +1159,9 @@ try {
         const rendererChanges = () =>
           page
             .evaluate(() => {
-              const element = document.querySelector('.changes-mode');
+              const element = document.querySelector(
+                '[data-drawer-mode="changes"]',
+              );
               const key =
                 element &&
                 Object.keys(element).find((key) =>
@@ -1841,7 +1843,7 @@ try {
         await review
           .getByRole('button', { name: '1 file changed', exact: true })
           .click();
-        const changes = page.locator('.changes-mode:visible');
+        const changes = page.locator('[data-drawer-mode="changes"]:visible');
         await changes
           .locator('.changes-row[title="agent-result.txt"]')
           .waitFor();

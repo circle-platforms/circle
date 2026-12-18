@@ -29,10 +29,6 @@
 }
 
 /* The browser */
-.inspector .native-browser {
-  height: 100%;
-  min-height: 0;
-}
 .inspector .native-browser > .browser-tabs {
   right: calc(var(--header-end) + 6px);
   height: 28px;

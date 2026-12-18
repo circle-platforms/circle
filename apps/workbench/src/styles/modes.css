@@ -1,6 +1,7 @@
-/* The work drawer's modes. Each mode's first row is the Circle design library's drawer
-   bar (its name or tabs, its buttons at the end); Escape or the mode's own button closes
-   the drawer. */
+/* The work drawer's modes. Each mode's root is the Circle design library's mode column
+   (ch-drawer-mode), the container its lists are measured on; its first row is the drawer
+   bar (its name or tabs, its buttons at the end) and what it shows takes the rest. Escape
+   or the mode's own button closes the drawer. */
 .mode-toolbar > svg {
   flex: none;
 }
@@ -8,18 +9,6 @@
 /* Changes: the file list beside the difference when the drawer is wide enough, the
    design library's mode list (ch-drawer-list) whose line follows it. A long difference
    scrolls in the height that is left; a short one ends with its last line. */
-.changes-mode {
-  display: flex;
-  flex: 1 1 0;
-  flex-direction: column;
-  height: 100%;
-  min-height: 0;
-  overflow: hidden;
-  container-type: inline-size;
-}
-.changes-mode > .panel-note {
-  margin: 4px 16px;
-}
 .changes-list {
   display: flex;
   flex: none;
@@ -86,12 +75,6 @@
 /* Subagents: working and finished, then the one that was opened beside the list, the design
    library's detail form, whose list has its line. The list and the opened one take the
    drawer's height and scroll on their own. */
-.agents-mode {
-  display: flex;
-  flex: 1;
-  min-height: 0;
-  container-type: inline-size;
-}
 .agent-list {
   flex: 1;
   width: 100%;
@@ -100,16 +83,13 @@
   padding: 4px 8px;
   overflow-y: auto;
 }
-.agents-mode:not(.open) {
-  flex-direction: column;
-}
-.agents-mode.open > .agent-list {
+.ch-agents--detail > .agent-list {
   width: 300px;
 }
 /* A drawer too narrow for both gives the open subagent the room; the list comes back
    when it is closed. */
 @container (max-width: 619px) {
-  .agents-mode.open > .agent-list {
+  .ch-agents--detail > .agent-list {
     display: none;
   }
 }
@@ -150,23 +130,8 @@
   overflow-y: auto;
 }
 
-/* The terminal mode is as tall as the drawer, so the terminal fills it. */
-.terminal-mode {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  min-height: 0;
-  height: 100%;
-}
-
 /* Background jobs: the library's job cards, in a list that takes the mode's height and
    scrolls. */
-.jobs-mode {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  min-height: 0;
-}
 .jobs-list {
   flex: 1;
   min-height: 0;

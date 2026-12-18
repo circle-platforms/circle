@@ -234,7 +234,7 @@ try {
     assert.match(await card.innerText(), /需核对/);
     assert.match(await card.innerText(), /第 1 次执行/);
     await card.getByRole('button', { name: '改了 2 个文件' }).click();
-    await page.locator('.changes-mode').waitFor();
+    await page.locator('[data-drawer-mode="changes"]').waitFor();
     await page.screenshot({ path: `${output}/review-light-zh-CN.png` });
     assert.deepEqual(errors, []);
     await page.close();

@@ -199,7 +199,7 @@ export function ChangesMode({
   const diff = sessionDiff ?? (patch.key === key ? patch.diff : undefined);
 
   return (
-    <section className="changes-mode">
+    <section className={DRAWER_PARTS.mode} data-drawer-mode="changes">
       <header className={`${drawerBarClass()} mode-toolbar`}>
         <div
           className={`${segClass()} segmented`}

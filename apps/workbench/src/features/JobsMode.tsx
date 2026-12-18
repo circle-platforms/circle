@@ -144,7 +144,8 @@ export function JobsMode({
   };
   return (
     <section
-      className="jobs-mode"
+      className={DRAWER_PARTS.mode}
+      data-drawer-mode="jobs"
       aria-label={t('{title} panel', { title: t('background jobs') })}
     >
       <header className={`${drawerBarClass()} mode-toolbar`}>

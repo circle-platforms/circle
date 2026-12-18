@@ -109,6 +109,9 @@ const permissionText = (kinds: BrowserPermission['kinds']) =>
     : kinds.map((kind) => PERMISSIONS[kind]()).join(', ');
 
 /** A tab's name, as Chrome's tab strip shows it. */
+/** The browser mode's root: the browser's block, which the design library names ch-browser
+ *  without a constant for it, on the drawer's mode column. */
+export const BROWSER_MODE = `ch-browser ${DRAWER_PARTS.mode}`;
 const tabTitle = (tab: BrowserTab) =>
   tab.title && tab.title !== 'about:blank'
     ? tab.title
@@ -1007,7 +1010,12 @@ export function NativeBrowser({
     state?.find && state.find.text === findText ? state.find : undefined;
   return (
     // One column the height of the panel: the page takes what the bars leave
-    <div ref={root} className="native-browser" onKeyDown={onKeys}>
+    <div
+      ref={root}
+      className={`${BROWSER_MODE} native-browser`}
+      data-drawer-mode="browser"
+      onKeyDown={onKeys}
+    >
       {(state?.tabs?.length ?? 0) > 1 && (
         <div
           className={`${DRAWER_PARTS.tabs} ${BROWSER_PARTS.tabs} browser-tabs`}
