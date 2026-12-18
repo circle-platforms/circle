@@ -7,7 +7,6 @@ import {
   readdirSync,
   writeFileSync,
 } from 'node:fs';
-import { availableParallelism } from 'node:os';
 import { join } from 'node:path';
 import { Ajv } from 'ajv';
 import { EFFORT_LEVELS } from './effort.js';
@@ -34,17 +33,18 @@ function whole(value: string | undefined): number | undefined {
     ? number
     : undefined;
 }
+/** How many agents of one run work at once when nothing says otherwise. */
+export const WORKFLOW_AGENTS = 6;
 /**
- * How many agents of one run work at once (`CIRCLE_WORKFLOW_MAX_CONCURRENT_AGENTS`, 1 to 256):
- * 16, or fewer on a machine with fewer processors.
+ * How many agents of one run work at once: 6, or what `CIRCLE_WORKFLOW_MAX_CONCURRENT_AGENTS` says
+ * (1 to 256). The number does not follow the machine: what bounds a run's agents is what the model
+ * endpoint gives an account in a minute, and the processors say nothing of that.
  */
 export function maxWorkflowAgents(
   env: NodeJS.ProcessEnv = process.env,
-  processors = availableParallelism(),
 ): number {
   const set = whole(env.CIRCLE_WORKFLOW_MAX_CONCURRENT_AGENTS);
-  if (set !== undefined && set <= 256) return set;
-  return Math.min(16, Math.max(1, processors - 2));
+  return set !== undefined && set <= 256 ? set : WORKFLOW_AGENTS;
 }
 /** How many tries an agent has to return output that fits its schema (`CIRCLE_MAX_STRUCTURED_OUTPUT_RETRIES`). */
 export function structuredOutputAttempts(

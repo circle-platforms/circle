@@ -346,16 +346,14 @@ return 'checked'`,
 });
 
 test('the limits read their variables, and a schema that contradicts itself is named', () => {
-  assert.equal(maxWorkflowAgents({}, 64), 16);
-  assert.equal(maxWorkflowAgents({}, 6), 4);
-  assert.equal(maxWorkflowAgents({}, 2), 1);
+  assert.equal(maxWorkflowAgents({}), 6);
   assert.equal(
-    maxWorkflowAgents({ CIRCLE_WORKFLOW_MAX_CONCURRENT_AGENTS: '40' }, 4),
+    maxWorkflowAgents({ CIRCLE_WORKFLOW_MAX_CONCURRENT_AGENTS: '40' }),
     40,
   );
   assert.equal(
-    maxWorkflowAgents({ CIRCLE_WORKFLOW_MAX_CONCURRENT_AGENTS: '300' }, 64),
-    16,
+    maxWorkflowAgents({ CIRCLE_WORKFLOW_MAX_CONCURRENT_AGENTS: '300' }),
+    6,
   );
   assert.equal(structuredOutputAttempts({}), 5);
   assert.equal(

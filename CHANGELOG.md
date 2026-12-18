@@ -4,6 +4,9 @@ All notable changes to Circle are listed here, newest first. Circle generally fo
 
 ## Unreleased
 
+### Changed
+- **A workflow runs 6 agents at once unless you set another number.** It ran 16, or two fewer than the machine's processors, whatever the model endpoint allowed the account in a minute, and a run on a busy account had agents refused. `CIRCLE_WORKFLOW_MAX_CONCURRENT_AGENTS` sets the number as before, from 1 to 256.
+
 ## 1.24.0 - 2026-12-16
 
 ### Added
