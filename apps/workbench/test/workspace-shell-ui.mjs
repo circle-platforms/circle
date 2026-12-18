@@ -240,8 +240,8 @@ async function captureModes(page, locale, theme, width) {
             ? getComputedStyle(node.querySelector('.overview-detail')).display
             : 'none',
           state:
-            node.querySelector('.overview-end-text').scrollWidth <=
-            node.querySelector('.overview-end-text').clientWidth,
+            node.querySelector('[data-end-text]').scrollWidth <=
+            node.querySelector('[data-end-text]').clientWidth,
         }));
       assert.ok(agentRow.state, `the subagent's state is whole at ${width}px`);
       if (agentRow.card <= 300)

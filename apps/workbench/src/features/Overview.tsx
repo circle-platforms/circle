@@ -239,7 +239,7 @@ function EndText({
   title?: string;
 }) {
   return (
-    <span className="overview-end-text" title={title}>
+    <span data-end-text title={title}>
       {children}
     </span>
   );

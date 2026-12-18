@@ -187,7 +187,7 @@ try {
 
   await writeFile(gate, '');
   await row
-    .locator('.overview-end-text')
+    .locator('[data-end-text]')
     .getByText('done', { exact: true })
     .waitFor();
   assert.equal(

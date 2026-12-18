@@ -231,7 +231,7 @@ try {
     await page.getByRole('textbox', { name: 'message', exact: true }).waitFor();
   };
   const origin = () =>
-    page.locator('.file-view .file-source-origin').textContent();
+    page.locator('.file-view [data-file-source="origin"]').textContent();
   const chooseSession = async (id) => {
     const selector = `.sidebar [data-row-key="recent:${id}"] .session-link[href="#/session/${id}"]`;
     if (!(await page.locator(selector).isVisible()))

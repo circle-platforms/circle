@@ -1,14 +1,8 @@
-/* What a request is about: its file or target, a long one wrapping as a plain path does. */
-.request-source {
-  display: flex;
-  min-width: 0;
-}
-.request-source code {
-  min-width: 0;
+/* A target that is not a file, wrapping as the path of one does (the library's request path). */
+.inline-request > code {
+  align-self: flex-start;
+  max-width: 100%;
   overflow-wrap: anywhere;
-}
-.request-source .path-link {
-  white-space: normal;
 }
 /* A knowledge change in words: what it does, where, and how long; what it replaces is the
    design library's request impact. A failure is the library's field error. Here only their

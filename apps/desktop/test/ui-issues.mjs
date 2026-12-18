@@ -321,7 +321,7 @@ try {
   });
   const waitingOn = async (asked) => {
     await subagentRow.locator('.overview-dot[data-state="wait"]').waitFor();
-    const end = subagentRow.locator('.overview-end-text');
+    const end = subagentRow.locator('[data-end-text]');
     assert.equal(await end.innerText(), 'needs approval');
     assert.equal(await end.getAttribute('title'), asked);
   };

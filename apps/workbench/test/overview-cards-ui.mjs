@@ -56,7 +56,7 @@ const rowFit = (row) => {
   const box = (node) => node.getBoundingClientRect();
   const name = row.querySelector('.overview-name');
   const detail = row.querySelector('.overview-detail');
-  const end = row.querySelector('.overview-end-text');
+  const end = row.querySelector('[data-end-text]');
   return {
     overflow:
       Math.max(
@@ -115,7 +115,7 @@ try {
             : row.querySelector('.overview-plan-mark .overview-dot').dataset
                 .state,
           current: row.getAttribute('aria-current'),
-          end: row.querySelector('.overview-end-text')?.textContent ?? null,
+          end: row.querySelector('[data-end-text]')?.textContent ?? null,
         })),
       );
 
@@ -143,8 +143,8 @@ try {
       jobsCard.locator('.overview-row').evaluateAll((rows) =>
         rows.map((row) => ({
           name: row.querySelector('.overview-name').textContent,
-          end: row.querySelector('.overview-end-text').textContent,
-          tooltip: row.querySelector('.overview-end-text').title,
+          end: row.querySelector('[data-end-text]').textContent,
+          tooltip: row.querySelector('[data-end-text]').title,
           dot: row.querySelector('.overview-dot').dataset.state,
         })),
       );
@@ -445,7 +445,7 @@ try {
       'Which target should the build use?',
     );
     assert.equal(
-      await agentRow.locator('.overview-end-text').getAttribute('title'),
+      await agentRow.locator('[data-end-text]').getAttribute('title'),
       'Which target should the build use?',
       'the tooltip over the words is the request too',
     );
@@ -486,7 +486,7 @@ try {
         .getByText('general-purpose', { exact: true }),
     });
     await busyRow
-      .locator('.overview-end-text')
+      .locator('[data-end-text]')
       .getByText(activity, { exact: true })
       .waitFor();
     const busyFit = await busyRow.evaluate(rowFit);
@@ -524,7 +524,7 @@ try {
       command,
     );
     await busyRow
-      .locator('.overview-end-text')
+      .locator('[data-end-text]')
       .getByText(words.waitingApproval, { exact: true })
       .waitFor();
     const askingFit = await busyRow.evaluate(rowFit);
@@ -560,7 +560,7 @@ try {
       thinkingSummary,
     );
     await busyRow
-      .locator('.overview-end-text')
+      .locator('[data-end-text]')
       .getByText(thinkingSummary, { exact: true })
       .waitFor();
     // While a subagent is at work the button's name says so after the mode's name.

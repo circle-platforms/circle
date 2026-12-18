@@ -185,7 +185,7 @@ export function FileViewer({
       </div>
       <div className={`${DRAWER_PARTS.fileFrom} file-source-summary`}>
         {fileFolder && (
-          <span className="file-source-folder" title={fileFolder}>
+          <span data-file-source="folder" title={fileFolder}>
             {fileFolder}
           </span>
         )}
@@ -193,7 +193,7 @@ export function FileViewer({
           <Tooltip.Trigger asChild>
             <span
               tabIndex={0}
-              className="file-source-origin"
+              data-file-source="origin"
               aria-label={
                 sourceDirectory
                   ? `${sourceLabel}: ${sourceDirectory}`

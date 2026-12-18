@@ -1539,7 +1539,7 @@ button.sidebar-brand {
   height: 12px;
 }
 /* A path that opens its file: the path itself, marked only when pointed at */
-/* A path link keeps to one line and ends in an ellipsis where its room ends. */
+/* A path link keeps to one line and ends in an ellipsis where its room ends, */
 .path-link {
   display: inline-block;
   min-width: 0;
@@ -1548,6 +1548,11 @@ button.sidebar-brand {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+/* or wraps where it may break anywhere (PathLink's wrap: an approval's target, a plan's file). */
+.path-link[data-wrap] {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 /* A card's head: what it is, and its actions (copy, open) at the right end */
 .head-row {

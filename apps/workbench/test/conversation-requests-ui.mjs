@@ -32,8 +32,13 @@ try {
     1,
   );
   const before = await page.evaluate(() => window.fixture.snapshot());
-  // The approval's path opens its file
-  await page.locator('.request-source .path-link').click();
+  // The approval's path opens its file, and wraps rather than being cut where its room ends
+  const path = page.locator('.inline-request > .ch-request-path.path-link');
+  assert.equal(
+    await path.evaluate((node) => getComputedStyle(node).whiteSpace),
+    'normal',
+  );
+  await path.click();
   assert.deepEqual(await page.evaluate(() => window.fixture.opened), [
     'src/example.ts',
   ]);

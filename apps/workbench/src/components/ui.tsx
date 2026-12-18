@@ -889,17 +889,21 @@ export function PathLink({
   path,
   onOpen,
   className,
+  wrap = false,
   children,
 }: {
   path: string;
   onOpen: () => void;
   className?: string;
+  /** Wraps a long path over lines instead of cutting it: an approval's target, a plan's file. */
+  wrap?: boolean;
   children?: ReactNode;
 }) {
   return (
     <button
       type="button"
       className={`${PATH_LINK} path-link${className ? ` ${className}` : ''}`}
+      data-wrap={wrap || undefined}
       title={path}
       onClick={(event) => {
         // A row that opens or folds on a click leaves this one to the link
