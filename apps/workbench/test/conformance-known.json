@@ -2,11 +2,6 @@
   "note": "Design findings known on screens the checks take pictures of (#688), each with the issue that fixes it. An entry without test holds for every check; with test, only for that check. keyIncludes instead of key matches every finding whose key contains it, for one defect that shows between many pairs of controls. platforms, when given, limits an entry to the systems listed. Remove an entry when its issue is fixed. To start or prune the list, run checks with CIRCLE_CONFORMANCE_RECORD=<folder> and read it with scripts/conformance-record.mjs (--stale lists entries the run no longer showed).",
   "known": [
     {
-      "rule": "anchor",
-      "key": "div > div.ch-float.ch-menu",
-      "issue": 693
-    },
-    {
       "rule": "ownership",
       "key": "brand",
       "issue": 694
@@ -280,12 +275,6 @@
       "rule": "ownership",
       "key": "settings-sections",
       "issue": 698
-    },
-    {
-      "rule": "cut-off",
-      "key": "div.ch-toolgroup.tool-group > div.ch-toolgroup-list.tool-group-calls > div.ch-toolcalls.ch-toolcalls--stack",
-      "test": "apps/workbench/test/tool-text-output-ui.mjs",
-      "issue": 705
     }
   ]
 }
