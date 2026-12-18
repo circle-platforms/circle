@@ -121,14 +121,11 @@ pre:not(.ch-code-body) {
   min-height: 0;
   overflow: hidden;
 }
+/* The side column fills the frame's first track; its parts (ch-wb-side-top, -scroll and -foot) give
+   their own room. */
 .sidebar {
-  display: flex;
-  flex-direction: column;
   flex: 1 1 auto;
   height: 100%;
-  padding: 0 12px;
-  min-height: 0;
-  overflow: hidden;
 }
 .brand {
   display: flex;
@@ -783,7 +780,6 @@ textarea.short {
   }
   .dialog-content .sidebar {
     height: 70vh;
-    padding: 0;
   }
   .dialog-content .inspector {
     height: 70vh;
@@ -1041,32 +1037,10 @@ textarea.short {
 .workbench.sidebar-collapsed .desktop-sidebar {
   display: none;
 }
-.sidebar {
-  padding: 0 10px;
-  gap: 2px;
-}
-.sidebar-primary {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  padding-bottom: 10px;
-}
-.project-list {
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
-  overflow-anchor: none;
-  overscroll-behavior: contain;
-  padding-bottom: 10px;
-}
-.project {
-  margin-top: 12px;
-}
 /* A session under its project lines up with the project's name. */
 .session-row > .session-link {
   padding-left: 22px;
 }
-/* Search and settings: icons at the right end, named by their tips. */
 /* Circle's mark and name start the foot's brand row (a button in the browser preview);
    search, settings and hiding the sidebar end it. */
 .sidebar-brand {
@@ -1080,11 +1054,6 @@ button.sidebar-brand {
   padding: 0;
   text-align: left;
   cursor: pointer;
-}
-.sidebar-footer-actions {
-  display: inline-flex;
-  flex: none;
-  gap: 2px;
 }
 
 /* The top bar: the session's title and folder, the panels on the right. */

@@ -1,7 +1,3 @@
-/* Navigation, settings and catalogs use the same quiet row hierarchy. */
-.sidebar .sidebar-primary {
-  gap: 3px;
-}
 /* Settings: the design library's long dialog (a hairline under its title) with its own
    index (ch-dialog-index) at the left, the groups under their headings, and the chosen
    page at the right. Here only their sizes and spacing; every page it shows is drawn

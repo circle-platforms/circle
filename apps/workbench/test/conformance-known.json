@@ -43,11 +43,6 @@
     },
     {
       "rule": "ownership",
-      "key": "elsewhere",
-      "issue": 694
-    },
-    {
-      "rule": "ownership",
       "key": "home",
       "issue": 694
     },
@@ -68,42 +63,12 @@
     },
     {
       "rule": "ownership",
-      "key": "project",
-      "issue": 694
-    },
-    {
-      "rule": "ownership",
-      "key": "project-list",
-      "issue": 694
-    },
-    {
-      "rule": "ownership",
       "key": "session-title",
       "issue": 694
     },
     {
       "rule": "ownership",
-      "key": "session-with-tasks",
-      "issue": 694
-    },
-    {
-      "rule": "ownership",
       "key": "sidebar-brand",
-      "issue": 694
-    },
-    {
-      "rule": "ownership",
-      "key": "sidebar-footer-actions",
-      "issue": 694
-    },
-    {
-      "rule": "ownership",
-      "key": "sidebar-item",
-      "issue": 694
-    },
-    {
-      "rule": "ownership",
-      "key": "sidebar-primary",
       "issue": 694
     },
     {
