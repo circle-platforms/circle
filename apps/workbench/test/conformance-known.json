@@ -183,11 +183,6 @@
     },
     {
       "rule": "ownership",
-      "key": "virtual-file-tree-space",
-      "issue": 695
-    },
-    {
-      "rule": "ownership",
       "key": "work-cluster",
       "issue": 695
     },

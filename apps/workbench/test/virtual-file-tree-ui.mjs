@@ -38,8 +38,7 @@ try {
     await page.waitForFunction(
       () =>
         Number.parseFloat(
-          document.querySelector('.virtual-file-tree-space')?.style.height ??
-            '',
+          document.querySelector('[data-tree-space]')?.style.height ?? '',
         ) === 1503000,
     );
     assert.ok(

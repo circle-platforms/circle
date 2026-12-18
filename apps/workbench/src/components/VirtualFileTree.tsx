@@ -181,10 +181,11 @@ export function VirtualFileTree({
         event.preventDefault();
       }}
     >
+      {/* The space the rows are placed in by their index: the library leaves it to the product */}
       <div
-        className="virtual-file-tree-space"
+        data-tree-space
         role="none"
-        style={{ height: rows.length * ROW_HEIGHT }}
+        style={{ position: 'relative', height: rows.length * ROW_HEIGHT }}
       >
         {[...visible]
           .sort((a, b) => a - b)
