@@ -7,8 +7,13 @@ import { setLanguage } from '../src/i18n';
 
 // A conversation with two shells, a command Circle runs, and two device consoles, behind a
 // fake desktop host that records what the interface asks of it.
+// ?empty=1 starts the conversation with no shell or command of its own. ?order=event
+// sends a new shell's creation event before the reply to create, as the main process
+// does; ?order=reply sends it after. ?sr=off is a host whose screen reader is off.
 const query = new URLSearchParams(location.search),
   data = createFixtures();
+const empty = query.get('empty') === '1';
+const order = query.get('order');
 data.settings.theme = query.get('theme') === 'dark' ? 'dark' : 'light';
 data.sessions = data.sessions.slice(0, 1).map((session) => ({
   ...session,
@@ -57,6 +62,10 @@ data.jobs = [
     terminal: { id: 'terminal-3', epoch: 'fixture' },
   },
 ];
+if (empty) {
+  data.interactions = [];
+  data.jobs = [];
+}
 const runtime = new PreviewRuntime({
   getItem: () => JSON.stringify(data),
   setItem: () => {},
@@ -138,6 +147,7 @@ let items: any[] = [
     },
   },
 ];
+if (empty) items = [];
 const publish = (item: any) => {
   const event = {
     workspaceId,
@@ -207,7 +217,7 @@ const profiles = [
   },
 ];
 // What Circle is doing in each shell of yours, as the runtime tells the window.
-let local: any[] = [1, 2].map((n) => ({
+let local: any[] = (empty ? [] : [1, 2]).map((n) => ({
   id: `local:terminal-${n}`,
   terminal: `terminal-${n}`,
   ordinal: n,
@@ -234,8 +244,23 @@ const pushState = () => {
     listener({ kind: 'state', state: state() });
 };
 const text = (value: string) => btoa(value);
+// A reply to create held until the check lets it go: the menu has closed, and the
+// person types into a shell that is not there yet.
+let createGate: Promise<void> | undefined;
+let releaseCreate: (() => void) | undefined;
+const created: string[] = [];
 
 window.circleDesktop = {
+  ...(query.get('sr') === 'off'
+    ? {
+        nativeAccessibility: async () => ({
+          supported: true,
+          enabled: false,
+          revision: 1,
+        }),
+        onNativeAccessibility: () => () => {},
+      }
+    : {}),
   setTheme: async () => {},
   onBrowserEvent: () => () => {},
   onAction: () => () => {},
@@ -386,6 +411,13 @@ window.circleDesktop = {
       while (used.has(number)) number++;
       const item = { ...shell(items.length + 1), tabNumber: number };
       items = [...items, item];
+      created.push(item.id);
+      // The main process sends 'created' once the shell runs, before it replies.
+      if (order === 'event') publish(item);
+      const gate = createGate;
+      createGate = undefined;
+      await gate;
+      if (order === 'reply') setTimeout(() => publish(item), 0);
       return { ok: true, data: item };
     }
     const item = items.find((one) => one.id === params?.id) ?? items[0];
@@ -418,6 +450,15 @@ connectWorkspaceStreams(workspaceId, 'A');
 Object.assign(window, {
   terminalModeFixture: {
     calls,
+    /** The ids of the shells create made, in order. */
+    created,
+    /** The next reply to create waits for releaseCreate. */
+    holdCreate: () => {
+      createGate = new Promise<void>((resolve) => {
+        releaseCreate = resolve;
+      });
+    },
+    releaseCreate: () => releaseCreate?.(),
     /** What Circle is doing in one of your shells changes, as the runtime tells it. */
     circle: (n: number, patch: Record<string, unknown>) => {
       local = local.map((row) =>

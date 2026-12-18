@@ -81,7 +81,9 @@ import {
 import { presentHostError, quietWhenTerminalExited } from '../model/host-error';
 import {
   claimTerminalKeyboard,
+  holdKeyboardForNewTerminal,
   terminalKeyboardClaimed,
+  type NewTerminalKeyboard,
 } from '../model/terminal-keyboard';
 import { TerminalTabs, type TerminalTab } from './TerminalTabs';
 import {
@@ -425,6 +427,17 @@ export function NativeTerminal({
   const controls = useRef(new Map<string, Controls>());
   const [hasSelection, setHasSelection] = useState<Record<string, boolean>>({});
   const focusTarget = useRef<string | null>(null);
+  // The keyboard a shell being made holds; its id once the reply has named it.
+  const madeKeyboard = useRef<{
+    id: string;
+    keyboard: NewTerminalKeyboard;
+  } | null>(null);
+  // What is current now, for a reply or a screen that arrives after this render.
+  const activeNow = useRef(active);
+  activeNow.current = active;
+  const sessionNow = useRef(sessionId);
+  sessionNow.current = sessionId;
+  const inFrontNow = useRef<string | undefined>(undefined);
   const searchInput = useRef<HTMLInputElement>(null);
   const selectedId = selectedBySession[sessionId];
   const { snapshot: appSnapshot, notify } = useRuntime();
@@ -630,15 +643,54 @@ export function NativeTerminal({
     id: string,
     pickedBefore: number,
     replaced = '',
+    keyboard?: NewTerminalKeyboard,
   ) => {
     const last = picked.current[session];
     // Picking the tab a restart replaces is a wish for that shell, which is now this one.
-    if (last && last.count !== pickedBefore && last.key !== replaced) return;
+    // Another pick keeps the keyboard where the person put it.
+    if (last && last.count !== pickedBefore && last.key !== replaced) {
+      keyboard?.cancel();
+      return;
+    }
+    // In another conversation now, the shell still comes to the front of its own, but
+    // what is typed here is not for it.
+    const here = session === sessionNow.current;
     focusTarget.current = id;
+    const made = madeKeyboard.current;
+    if (keyboard && here && made?.keyboard === keyboard) made.id = id;
+    else {
+      // Let go by now (the panel went, another tab was picked), made for another
+      // conversation, or another terminal brought to the front: the hold is over.
+      keyboard?.cancel();
+      if (made && made.id !== id) {
+        made.keyboard.cancel();
+        madeKeyboard.current = null;
+      }
+    }
     setDeviceChosenBySession((previous) =>
       previous[session] ? { ...previous, [session]: '' } : previous,
     );
     setSelected((previous) => ({ ...previous, [session]: id }));
+    // Its screen may be in front already, drawn from the creation event before this
+    // reply: nothing else changes then that would hand it the keyboard.
+    takeKeyboard(id);
+  };
+  // A shell being made holds the keyboard from the moment it is asked for. Its menu
+  // closes at once, and would otherwise hand the keyboard back to its + button.
+  const makeTerminal = async (
+    make: (keyboard: NewTerminalKeyboard) => Promise<void>,
+  ) => {
+    const keyboard = holdKeyboardForNewTerminal();
+    madeKeyboard.current?.keyboard.cancel();
+    madeKeyboard.current = { id: '', keyboard };
+    try {
+      await make(keyboard);
+    } catch (reason) {
+      keyboard.cancel();
+      if (madeKeyboard.current?.keyboard === keyboard)
+        madeKeyboard.current = null;
+      throw reason;
+    }
   };
 
   // The request and the terminal's creation event travel separately. Select
@@ -655,85 +707,92 @@ export function NativeTerminal({
   }, [requestedTerminal, requestedTabVisible, sessionId, commandKey]);
 
   const create = () =>
-    run(async () => {
-      const capturedSession = sessionId;
-      const pickedBefore = pickCount(capturedSession);
-      // A tab closed in the row still holds its number until hide lands. Wait
-      // for that, so the shell created next takes the lowest number now free.
-      const closing = terminals.filter(
-        (item) =>
-          item.sessionId === capturedSession &&
-          dismissed.has(item.id) &&
-          !item.hidden,
-      );
-      await Promise.all(
-        closing.map((item) =>
-          terminalRequest<TerminalSnapshot>('hide', { id: item.id })
-            .then(adopt)
-            .catch(() => undefined),
-        ),
-      );
-      const snapshot = await workspaceCall<TerminalSnapshot>(
-        capturedSession,
-        'terminal',
-        'create',
-      );
-      adopt(snapshot);
-      bringToFront(capturedSession, snapshot.id, pickedBefore);
-    });
+    run(() =>
+      makeTerminal(async (keyboard) => {
+        const capturedSession = sessionId;
+        const pickedBefore = pickCount(capturedSession);
+        // A tab closed in the row still holds its number until hide lands. Wait
+        // for that, so the shell created next takes the lowest number now free.
+        const closing = terminals.filter(
+          (item) =>
+            item.sessionId === capturedSession &&
+            dismissed.has(item.id) &&
+            !item.hidden,
+        );
+        await Promise.all(
+          closing.map((item) =>
+            terminalRequest<TerminalSnapshot>('hide', { id: item.id })
+              .then(adopt)
+              .catch(() => undefined),
+          ),
+        );
+        const snapshot = await workspaceCall<TerminalSnapshot>(
+          capturedSession,
+          'terminal',
+          'create',
+        );
+        adopt(snapshot);
+        bringToFront(capturedSession, snapshot.id, pickedBefore, '', keyboard);
+      }),
+    );
 
   const createService = () =>
-    run(async () => {
-      const capturedSession = sessionId;
-      const pickedBefore = pickCount(capturedSession);
-      const readiness =
-        servicePort || servicePattern
-          ? {
-              ...(servicePort ? { port: Number(servicePort) } : {}),
-              ...(servicePattern ? { pattern: servicePattern } : {}),
-            }
-          : undefined;
-      const snapshot = await workspaceCall<TerminalSnapshot>(
-        capturedSession,
-        'terminal',
-        'create',
-        {
-          label:
-            serviceName.trim() ||
-            [serviceFile, ...serviceArgs].join(' ').slice(0, 200),
-          cwd: serviceCwd || '.',
-          command: { file: serviceFile, args: serviceArgs },
-          ...(readiness ? { readiness } : {}),
-        },
-      );
-      adopt(snapshot);
-      bringToFront(capturedSession, snapshot.id, pickedBefore);
-      setServiceOpen(false);
-    });
+    run(() =>
+      makeTerminal(async (keyboard) => {
+        const capturedSession = sessionId;
+        const pickedBefore = pickCount(capturedSession);
+        const readiness =
+          servicePort || servicePattern
+            ? {
+                ...(servicePort ? { port: Number(servicePort) } : {}),
+                ...(servicePattern ? { pattern: servicePattern } : {}),
+              }
+            : undefined;
+        const snapshot = await workspaceCall<TerminalSnapshot>(
+          capturedSession,
+          'terminal',
+          'create',
+          {
+            label:
+              serviceName.trim() ||
+              [serviceFile, ...serviceArgs].join(' ').slice(0, 200),
+            cwd: serviceCwd || '.',
+            command: { file: serviceFile, args: serviceArgs },
+            ...(readiness ? { readiness } : {}),
+          },
+        );
+        adopt(snapshot);
+        bringToFront(capturedSession, snapshot.id, pickedBefore, '', keyboard);
+        setServiceOpen(false);
+      }),
+    );
 
   const restart = () =>
     run(async () => {
       if (!selected) return;
-      const capturedSession = sessionId;
-      const pickedBefore = pickCount(capturedSession);
-      const previousId = selected.id;
-      const snapshot = await terminalRequest<TerminalSnapshot>('restart', {
-        id: previousId,
-      });
-      setTerminals((current) =>
-        mergeTerminalSnapshot(
-          current.map((item) =>
-            item.id === previousId ? { ...item, hidden: true } : item,
+      await makeTerminal(async (keyboard) => {
+        const capturedSession = sessionId;
+        const pickedBefore = pickCount(capturedSession);
+        const previousId = selected.id;
+        const snapshot = await terminalRequest<TerminalSnapshot>('restart', {
+          id: previousId,
+        });
+        setTerminals((current) =>
+          mergeTerminalSnapshot(
+            current.map((item) =>
+              item.id === previousId ? { ...item, hidden: true } : item,
+            ),
+            snapshot,
           ),
-          snapshot,
-        ),
-      );
-      bringToFront(
-        capturedSession,
-        snapshot.id,
-        pickedBefore,
-        `local:${previousId}`,
-      );
+        );
+        bringToFront(
+          capturedSession,
+          snapshot.id,
+          pickedBefore,
+          `local:${previousId}`,
+          keyboard,
+        );
+      });
     });
 
   const copyAll = () =>
@@ -850,22 +909,50 @@ export function NativeTerminal({
     (selected ? undefined : deviceRows[0]);
   // The shell or command in front: none while a device console is.
   const inFront = deviceSelected ? undefined : selected;
+  inFrontNow.current = inFront?.id;
+  // The shell made or picked for the keyboard takes it once its screen is in front:
+  // after the reply, its screen's registration and its tab coming to the front,
+  // whichever is last. A shell being made gets the keys typed for it first.
+  const takeKeyboard = (id: string) => {
+    if (
+      !activeNow.current ||
+      focusTarget.current !== id ||
+      inFrontNow.current !== id
+    )
+      return;
+    const surface = controls.current.get(id);
+    if (!surface) return;
+    const made = madeKeyboard.current;
+    if (made?.id === id) {
+      madeKeyboard.current = null;
+      // The hold may have ended meanwhile (a click elsewhere): the keys typed for this
+      // shell still reach it, and the keyboard stays where the person put it.
+      if (!made.keyboard.land(surface.focus, surface.deliver)) {
+        focusTarget.current = null;
+        return;
+      }
+    } else surface.focus();
+    if (document.activeElement?.closest(`#terminal-${id}`)) {
+      focusTarget.current = null;
+    }
+  };
   useEffect(() => {
     if (!inFront?.id) return;
     const id = inFront.id;
     setOpened((previous) =>
       [...previous.filter((item) => item !== id), id].slice(-8),
     );
-    if (active && focusTarget.current === id) {
-      const surface = controls.current.get(id);
-      if (surface) {
-        surface.focus();
-        if (document.activeElement?.closest(`#terminal-${id}`)) {
-          focusTarget.current = null;
-        }
-      }
-    }
+    takeKeyboard(id);
   }, [inFront?.id, active, requestedTerminal]);
+  // A shell still being made when the panel goes lets the keyboard go with it.
+  // Its reply, arriving later, finds no hold to land.
+  useEffect(
+    () => () => {
+      madeKeyboard.current?.keyboard.cancel();
+      madeKeyboard.current = null;
+    },
+    [],
+  );
   const selectedKey = deviceSelected
     ? `dev:${deviceSelected.id}`
     : selected
@@ -877,6 +964,13 @@ export function NativeTerminal({
   };
   const selectTab = (key: string, fromKeyboard = false) => {
     picked.current[sessionId] = { count: pickCount(sessionId) + 1, key };
+    // Another tab picked before a shell being made reached the front keeps the keyboard.
+    // (A pick before its reply has named it ends the hold too.)
+    const made = madeKeyboard.current;
+    if (made && key !== `local:${made.id}`) {
+      made.keyboard.cancel();
+      madeKeyboard.current = null;
+    }
     if (key.startsWith('dev:')) return selectDevice(key.slice(4));
     const id = key.slice(6);
     setDeviceChosen('');
@@ -1624,18 +1718,7 @@ export function NativeTerminal({
                 register={(value) => {
                   if (value) {
                     controls.current.set(item.id, value);
-                    if (
-                      focusTarget.current === item.id &&
-                      active &&
-                      inFront?.id === item.id
-                    ) {
-                      value.focus();
-                      if (
-                        document.activeElement?.closest(`#terminal-${item.id}`)
-                      ) {
-                        focusTarget.current = null;
-                      }
-                    }
+                    takeKeyboard(item.id);
                   } else controls.current.delete(item.id);
                 }}
               />
@@ -1717,6 +1800,8 @@ export function NativeTerminal({
         open={serviceOpen}
         onOpenChange={setServiceOpen}
         title={t('start service')}
+        // The service it made may already have the keyboard, or be about to take it.
+        onCloseAutoFocus={keepTerminalActionFocus}
         parts
       >
         <form
@@ -2178,66 +2263,6 @@ function TerminalSurface({
       });
       return inFlight;
     };
-    register({
-      search: async (text, previous, isCurrent) => {
-        // Pin the log end for this request. Waiting for the entire live pump
-        // could never finish while a service continuously produces output.
-        const boundary = await call<TerminalReplay>('replay', {
-          id: snapshot.id,
-          afterSequence: cursor,
-          limit: 1,
-        });
-        if (cancelled || !activeRef.current || !isCurrent()) return undefined;
-        await new Promise<void>((resolve, reject) => {
-          const check = () => {
-            if (
-              cursor >= boundary.snapshot.lastSequence ||
-              cancelled ||
-              !activeRef.current ||
-              !isCurrent()
-            ) {
-              pendingSearches.delete(check);
-              resolve();
-            }
-          };
-          pendingSearches.add(check);
-          check();
-          void synchronize().catch((reason) => {
-            pendingSearches.delete(check);
-            reject(reason);
-          });
-        });
-        if (cancelled || !activeRef.current || !isCurrent()) return undefined;
-        const found = previous
-          ? search.findPrevious(text)
-          : search.findNext(text);
-        // xterm clears selection without clearing its cached coordinates. When
-        // search selects that same range again, no change event is emitted.
-        // Read the actual selection after the programmatic selection completes.
-        selectionChange.current(terminal.hasSelection());
-        return found;
-      },
-      focus: () => terminal.focus(),
-      deliver: (text) => deliverRef.current(text),
-      selection: () => terminal.getSelection(),
-      captureSelection: () => {
-        const text = terminal.getSelection();
-        const range = terminal.getSelectionPosition();
-        if (!text || !range || cancelled || !activeRef.current) return;
-        return {
-          operationId: crypto.randomUUID(),
-          sourceSessionId: snapshot.sessionId,
-          terminalId: snapshot.id,
-          terminalEpoch: snapshot.epoch,
-          outputSequence: cursor,
-          capturedAt: new Date().toISOString(),
-          cols: terminal.cols,
-          rows: terminal.rows,
-          range: structuredClone(range),
-          text,
-        };
-      },
-    });
     const selection = terminal.onSelectionChange(() => {
       selectionChange.current(terminal.hasSelection());
     });
@@ -2441,6 +2466,67 @@ function TerminalSurface({
     theme.observe(document.documentElement, {
       attributes: true,
       attributeFilter: ['style', 'data-theme'],
+    });
+    // Last: the panel may hand this screen keys and the keyboard as it registers.
+    register({
+      search: async (text, previous, isCurrent) => {
+        // Pin the log end for this request. Waiting for the entire live pump
+        // could never finish while a service continuously produces output.
+        const boundary = await call<TerminalReplay>('replay', {
+          id: snapshot.id,
+          afterSequence: cursor,
+          limit: 1,
+        });
+        if (cancelled || !activeRef.current || !isCurrent()) return undefined;
+        await new Promise<void>((resolve, reject) => {
+          const check = () => {
+            if (
+              cursor >= boundary.snapshot.lastSequence ||
+              cancelled ||
+              !activeRef.current ||
+              !isCurrent()
+            ) {
+              pendingSearches.delete(check);
+              resolve();
+            }
+          };
+          pendingSearches.add(check);
+          check();
+          void synchronize().catch((reason) => {
+            pendingSearches.delete(check);
+            reject(reason);
+          });
+        });
+        if (cancelled || !activeRef.current || !isCurrent()) return undefined;
+        const found = previous
+          ? search.findPrevious(text)
+          : search.findNext(text);
+        // xterm clears selection without clearing its cached coordinates. When
+        // search selects that same range again, no change event is emitted.
+        // Read the actual selection after the programmatic selection completes.
+        selectionChange.current(terminal.hasSelection());
+        return found;
+      },
+      focus: () => terminal.focus(),
+      deliver: (text) => deliverRef.current(text),
+      selection: () => terminal.getSelection(),
+      captureSelection: () => {
+        const text = terminal.getSelection();
+        const range = terminal.getSelectionPosition();
+        if (!text || !range || cancelled || !activeRef.current) return;
+        return {
+          operationId: crypto.randomUUID(),
+          sourceSessionId: snapshot.sessionId,
+          terminalId: snapshot.id,
+          terminalEpoch: snapshot.epoch,
+          outputSequence: cursor,
+          capturedAt: new Date().toISOString(),
+          cols: terminal.cols,
+          rows: terminal.rows,
+          range: structuredClone(range),
+          text,
+        };
+      },
     });
     return () => {
       cancelled = true;

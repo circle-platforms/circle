@@ -608,6 +608,123 @@ try {
     assert.deepEqual(errors, []);
     await page.close();
   }
+
+  // A new local terminal takes the keyboard by itself (#702): its menu has gone at once,
+  // and nothing else has the focus. Keys typed before its reply wait for it and reach
+  // its shell first, whichever of the creation event and the reply comes first, in a
+  // conversation with or without a shell in front, with the screen reader on (as on
+  // Linux) or off. The check never focuses the terminal itself.
+  const cases = [];
+  for (const empty of [true, false])
+    for (const order of ['event', 'reply'])
+      for (const release of ['after', 'before'])
+        for (const sr of ['on', 'off'])
+          if (empty || (order === 'event' && release === 'after'))
+            cases.push({ empty, order, release, sr });
+  for (const { empty, order, release, sr } of cases) {
+    const label = `new terminal keys ${JSON.stringify({ empty, order, release, sr })}`;
+    const page = await browser.newPage({
+      viewport: { width: 1680, height: 900 },
+    });
+    page.setDefaultTimeout(8000);
+    const errors = [];
+    page.on('pageerror', (error) => errors.push(String(error)));
+    await page.goto(
+      `${server.resolvedUrls.local[0]}test/terminal-mode-ui.html?theme=light&locale=en&order=${order}&sr=${sr}${empty ? '&empty=1' : ''}`,
+    );
+    await page
+      .getByRole('button', { name: 'terminal panel', exact: true })
+      .click();
+    await page.locator('.term-tabs').waitFor();
+    if (!empty) {
+      await page.getByRole('tab', { name: 'terminal 1' }).click();
+      await page.locator('#terminal-terminal-1 .xterm').waitFor();
+    }
+    await page.getByRole('button', { name: 'new terminal or device' }).click();
+    await page.evaluate(() => window.terminalModeFixture.holdCreate());
+    await page.getByRole('menuitem', { name: /new local terminal/ }).click();
+    await page.waitForFunction(
+      () => window.terminalModeFixture.created.length === 1,
+    );
+    const id = await page.evaluate(() => window.terminalModeFixture.created[0]);
+    const written = () =>
+      page.evaluate(
+        (id) =>
+          window.terminalModeFixture.calls
+            .filter((entry) => entry.call === 'terminal.write')
+            .flatMap((entry) => entry.args)
+            .filter((args) => args.id === id)
+            .map((args) => args.data)
+            .join(''),
+        id,
+      );
+    if (release === 'before')
+      await page.evaluate(() => window.terminalModeFixture.releaseCreate());
+    await page.keyboard.type('echo A');
+    if (release === 'after')
+      await page.evaluate(() => window.terminalModeFixture.releaseCreate());
+    await page
+      .waitForFunction(
+        (id) => !!document.activeElement?.closest(`#terminal-${id}`),
+        id,
+      )
+      .catch(async () => {
+        const active = await page.evaluate(() => ({
+          tag: document.activeElement?.tagName,
+          label: document.activeElement?.getAttribute('aria-label'),
+          menu: document.querySelectorAll('[role="menu"]').length,
+        }));
+        throw Error(
+          `${label}: the new terminal never took the keyboard: ${JSON.stringify(active)}; written ${JSON.stringify(await written())}`,
+        );
+      });
+    await page.keyboard.press('Enter');
+    await page.keyboard.type('native-input');
+    await page.keyboard.press('Enter');
+    const expected = 'echo A\rnative-input\r';
+    await page
+      .waitForFunction(
+        ({ id, expected }) =>
+          window.terminalModeFixture.calls
+            .filter((entry) => entry.call === 'terminal.write')
+            .flatMap((entry) => entry.args)
+            .filter((args) => args.id === id)
+            .map((args) => args.data)
+            .join('').length >= expected.length,
+        { id, expected },
+      )
+      .catch(() => {});
+    assert.equal(
+      await written(),
+      expected,
+      `${label}: what the shell received`,
+    );
+    assert.equal(
+      (await calls(page, 'terminal.create')).length,
+      1,
+      `${label}: one shell was made`,
+    );
+    assert.equal(
+      await page.locator('[role="menu"]').count(),
+      0,
+      `${label}: no menu opened again`,
+    );
+    assert.equal(
+      await page.evaluate(
+        (id) => !!document.activeElement?.closest(`#terminal-${id}`),
+        id,
+      ),
+      true,
+      `${label}: the keyboard is in the new terminal`,
+    );
+    assert.equal(
+      (await page.locator(`#terminal-${id} .xterm-accessibility`).count()) > 0,
+      sr === 'on',
+      `${label}: screen reader mode`,
+    );
+    assert.deepEqual(errors, [], label);
+    await page.close();
+  }
 } finally {
   await browser?.close();
   await server.close();
