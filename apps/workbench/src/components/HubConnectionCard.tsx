@@ -1,6 +1,7 @@
 import { CARD_PARTS, cardClass } from 'circle-design/components/card';
 import { ERROR_PARTS, errorClass } from 'circle-design/components/error-state';
 import { FIELD_PARTS } from 'circle-design/components/text-field';
+import { FORM_PARTS } from 'circle-design/components/form';
 import { BASE } from 'circle-design/base';
 import './HubConnectionCard.css';
 import { CircleAlert } from 'lucide-react';
@@ -268,31 +269,36 @@ export function HubConnectionCard({
             </p>
           )}
           {available && !row && (
-            <form className={FIELD_PARTS.field} onSubmit={connect}>
-              <label className={FIELD_PARTS.label} htmlFor="hub-address">
-                {t('hub IP address')}
-              </label>
-              <div className="hub-address-row">
-                <input
-                  className={FIELD}
-                  id="hub-address"
-                  value={address}
-                  onChange={(event) => setAddress(event.target.value)}
-                  placeholder="192.0.2.10"
-                  autoComplete="off"
-                  spellCheck={false}
-                  maxLength={2048}
-                  disabled={busy}
-                />
-                <Button
-                  className="primary"
-                  type="submit"
-                  disabled={busy || !address.trim()}
-                >
-                  {busy ? t('connecting…') : t('connect')}
-                </Button>
+            // The form lays out as if it were not there, as the design library's Hub
+            // sign-in form does: the address field, then the user name and password, in
+            // the card's own rhythm.
+            <form className={BASE.contents} onSubmit={connect}>
+              <div className={FIELD_PARTS.field}>
+                <label className={FIELD_PARTS.label} htmlFor="hub-address">
+                  {t('hub IP address')}
+                </label>
+                <div className={FIELD_PARTS.row}>
+                  <input
+                    className={FIELD}
+                    id="hub-address"
+                    value={address}
+                    onChange={(event) => setAddress(event.target.value)}
+                    placeholder="192.0.2.10"
+                    autoComplete="off"
+                    spellCheck={false}
+                    maxLength={2048}
+                    disabled={busy}
+                  />
+                  <Button
+                    className="primary"
+                    type="submit"
+                    disabled={busy || !address.trim()}
+                  >
+                    {busy ? t('connecting…') : t('connect')}
+                  </Button>
+                </div>
               </div>
-              <div className="hub-credentials-row">
+              <div className={FORM_PARTS.row}>
                 <div className={FIELD_PARTS.field}>
                   <label className={FIELD_PARTS.label} htmlFor="hub-username">
                     {t('user name')}

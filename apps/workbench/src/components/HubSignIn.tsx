@@ -2,6 +2,7 @@ import { BANNER_PARTS, bannerClass } from 'circle-design/components/banner';
 import { kvClass } from 'circle-design/components/description-list';
 import { TriangleAlert } from 'lucide-react';
 import { FIELD_PARTS } from 'circle-design/components/text-field';
+import { FORM_PARTS } from 'circle-design/components/form';
 import { BASE } from 'circle-design/base';
 import './HubConnectionCard.css';
 import { useEffect, useId, useState, type FormEvent } from 'react';
@@ -137,7 +138,7 @@ export function HubReloginForm({
           'Your Hub sign-in expired or was revoked. Enter your password to reconnect in place without losing this conversation.',
         )}
       </p>
-      <div className="hub-credentials-row">
+      <div className={FORM_PARTS.row}>
         <div className={FIELD_PARTS.field}>
           <label className={FIELD_PARTS.label} htmlFor={userId}>
             {t('user name')}
