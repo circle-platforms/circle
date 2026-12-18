@@ -227,7 +227,7 @@ export async function restoreClipboardInIsolatedElectron(checkpoint) {
   } finally {
     await script.close();
   }
-  const { _electron } = await import('playwright');
+  const { launchDesktop } = await import('./launch.mjs');
   const env = {
     PATH: process.env.PATH,
     HOME: checkpoint.directory,
@@ -242,7 +242,8 @@ export async function restoreClipboardInIsolatedElectron(checkpoint) {
     'XDG_RUNTIME_DIR',
   ])
     if (process.env[name]) env[name] = process.env[name];
-  const recovery = await _electron.launch({
+  const recovery = await launchDesktop({
+    foreground: 'reads and writes the system clipboard',
     executablePath: checkpoint.executable,
     args: [main],
     env,

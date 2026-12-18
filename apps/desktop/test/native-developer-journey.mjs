@@ -61,7 +61,7 @@ import {
   journeyBundledNodeFromApp,
 } from './helpers/native-journey-platform.mjs';
 // Real renderer interactions; RPC is limited to fixture preparation and effect queries.
-import { _electron as electron } from 'playwright';
+import { launchDesktop } from './helpers/launch.mjs';
 
 import assert from 'node:assert/strict';
 import {
@@ -616,7 +616,7 @@ const screenshot = async (name) => {
 const desktopViewport = () =>
   setViewport(app, page, { width: 1400, height: 900 }, { show: true });
 try {
-  app = await electron.launch({
+  app = await launchDesktop({
     chromiumSandbox: true,
     executablePath:
       process.env.CIRCLE_DESKTOP_EXECUTABLE ?? require('electron'),
@@ -2073,7 +2073,7 @@ try {
       until,
       relaunch: async () => {
         await app.close();
-        app = await electron.launch({
+        app = await launchDesktop({
           chromiumSandbox: true,
           executablePath:
             process.env.CIRCLE_DESKTOP_EXECUTABLE ?? require('electron'),

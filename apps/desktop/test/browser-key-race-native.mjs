@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import { build } from 'esbuild';
-import { _electron as electron } from 'playwright';
+import { launchDesktop } from './helpers/launch.mjs';
 import { listenForBrowser } from '../../../tests/browser-port.mjs';
 
 if (process.env.CIRCLE_DESKTOP_EXECUTABLE) {
@@ -57,7 +57,8 @@ delete env.ELECTRON_RUN_AS_NODE;
 let app;
 let failed = false;
 try {
-  app = await electron.launch({
+  app = await launchDesktop({
+    foreground: 'sends browser shortcuts through the focused window',
     executablePath: require('electron'),
     args: [main],
     cwd: root,

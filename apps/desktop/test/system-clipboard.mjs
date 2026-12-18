@@ -9,7 +9,7 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { createInterface } from 'node:readline';
 import { PNG } from 'pngjs';
-import { _electron as electron } from 'playwright';
+import { launchDesktop } from './helpers/launch.mjs';
 
 if (process.platform !== 'darwin') {
   console.log('SKIP actual system clipboard: this harness verifies macOS only');
@@ -210,7 +210,7 @@ try {
     )
       delete env[name];
   delete env.ELECTRON_RUN_AS_NODE;
-  application = await electron.launch({
+  application = await launchDesktop({
     executablePath:
       process.env.CIRCLE_DESKTOP_EXECUTABLE ?? require('electron'),
     args: [process.env.CIRCLE_DESKTOP_APP_PATH ?? root],

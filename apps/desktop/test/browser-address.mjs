@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
-import { _electron as electron } from 'playwright';
+import { launchDesktop } from './helpers/launch.mjs';
 import { waitBrowserState } from './helpers/browser-state.mjs';
 import { patience } from './helpers/patience.mjs';
 import { listenForBrowser } from '../../../tests/browser-port.mjs';
@@ -45,7 +45,7 @@ let app;
 let page;
 let activeCase;
 try {
-  app = await electron.launch({
+  app = await launchDesktop({
     chromiumSandbox: true,
     executablePath:
       process.env.CIRCLE_DESKTOP_EXECUTABLE ?? require('electron'),

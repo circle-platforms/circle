@@ -1,4 +1,4 @@
-import { _electron as electron } from 'playwright';
+import { launchDesktop } from './helpers/launch.mjs';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -73,7 +73,7 @@ for (const protocol of ['anthropic', 'openai']) {
   let app, page;
   const errors = [];
   const launch = async () => {
-    app = await electron.launch({
+    app = await launchDesktop({
       executablePath:
         process.env.CIRCLE_DESKTOP_EXECUTABLE ?? require('electron'),
       args: [resolve(process.env.CIRCLE_DESKTOP_APP_PATH ?? root)],

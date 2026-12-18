@@ -1,4 +1,4 @@
-import { _electron as electron } from 'playwright';
+import { launchDesktop } from './helpers/launch.mjs';
 import assert from 'node:assert/strict';
 import {
   mkdtemp,
@@ -229,7 +229,7 @@ async function send(value) {
   phase('send click completed', metadata);
 }
 try {
-  app = await electron.launch({
+  app = await launchDesktop({
     chromiumSandbox: true,
     executablePath:
       process.env.CIRCLE_DESKTOP_EXECUTABLE ?? require('electron'),
@@ -448,7 +448,7 @@ try {
   const renderer = await rendererEvidence(root);
   await app.close();
   app = undefined;
-  app = await electron.launch({
+  app = await launchDesktop({
     chromiumSandbox: true,
     executablePath:
       process.env.CIRCLE_DESKTOP_EXECUTABLE ?? require('electron'),
@@ -596,7 +596,7 @@ try {
     CIRCLE_WORKBENCH_DATA_DIR: join(temp, 'gateway-data'),
   };
   delete gatewayEnv.CIRCLE_DESKTOP_RUNTIME_FIXTURE;
-  app = await electron.launch({
+  app = await launchDesktop({
     chromiumSandbox: true,
     executablePath:
       process.env.CIRCLE_DESKTOP_EXECUTABLE ?? require('electron'),

@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
-import { _electron as electron } from 'playwright';
+import { launchDesktop } from './helpers/launch.mjs';
 import { patience } from './helpers/patience.mjs';
 import { listenForBrowser } from '../../../tests/browser-port.mjs';
 
@@ -154,7 +154,8 @@ try {
       try {
         // Each transport/focus combination starts cold. Otherwise a failed first
         // field's wait could make a later focused combination look like a fix.
-        app = await electron.launch({
+        app = await launchDesktop({
+          foreground: 'measures where keys land with the window focused',
           executablePath: require('electron'),
           args: [main],
           cwd: root,

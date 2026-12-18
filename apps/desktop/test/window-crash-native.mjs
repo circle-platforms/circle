@@ -1,4 +1,4 @@
-import { _electron as electron } from 'playwright';
+import { launchDesktop } from './helpers/launch.mjs';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
@@ -51,7 +51,7 @@ delete env.CIRCLE_DESKTOP_RUNTIME_FIXTURE;
 let application;
 let printed = '';
 try {
-  application = await electron.launch({
+  application = await launchDesktop({
     chromiumSandbox: true,
     executablePath:
       process.env.CIRCLE_DESKTOP_EXECUTABLE ?? require('electron'),

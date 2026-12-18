@@ -1,5 +1,5 @@
 // Completion and stream visibility through the sandboxed renderer and real worker/Harness.
-import { _electron as electron } from 'playwright';
+import { launchDesktop } from './helpers/launch.mjs';
 import assert from 'node:assert/strict';
 import {
   mkdtemp,
@@ -230,7 +230,7 @@ const checks = [];
 const errors = [];
 let app;
 const launch = () =>
-  electron.launch({
+  launchDesktop({
     chromiumSandbox: true,
     executablePath:
       process.env.CIRCLE_DESKTOP_EXECUTABLE ?? require('electron'),

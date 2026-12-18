@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
-import { _electron as electron } from 'playwright';
+import { launchDesktop } from './helpers/launch.mjs';
 import { listenForBrowser } from '../../../tests/browser-port.mjs';
 import { captureFailure, observePage } from './helpers/diagnostics.mjs';
 import { patience } from './helpers/patience.mjs';
@@ -54,7 +54,7 @@ let app;
 let main;
 const errors = [];
 try {
-  app = await electron.launch({
+  app = await launchDesktop({
     executablePath:
       process.env.CIRCLE_DESKTOP_EXECUTABLE ?? require('electron'),
     args: [resolve(process.env.CIRCLE_DESKTOP_APP_PATH ?? root)],

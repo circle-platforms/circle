@@ -6,7 +6,7 @@ import {
   preserveNativeClipboard,
   restoreNativeClipboard,
 } from './helpers/native-clipboard.mjs';
-import { _electron as electron } from 'playwright';
+import { launchDesktop } from './helpers/launch.mjs';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
@@ -33,7 +33,7 @@ const env = {
   }),
 };
 delete env.ELECTRON_RUN_AS_NODE;
-const application = await electron.launch({
+const application = await launchDesktop({
   chromiumSandbox: true,
   executablePath: process.env.CIRCLE_DESKTOP_EXECUTABLE ?? require('electron'),
   args: [appPath],

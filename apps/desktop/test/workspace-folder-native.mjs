@@ -1,6 +1,6 @@
 // The real window when a conversation's folder is renamed, deleted or made again: the banner, the move to another
 // folder with the system's dialog stubbed, /cd, and a start without the folder.
-import { _electron as electron } from 'playwright';
+import { launchDesktop } from './helpers/launch.mjs';
 import assert from 'node:assert/strict';
 import {
   mkdtemp,
@@ -92,7 +92,7 @@ let app;
 let page;
 const errors = [];
 const start = async () => {
-  app = await electron.launch({
+  app = await launchDesktop({
     chromiumSandbox: true,
     executablePath:
       process.env.CIRCLE_DESKTOP_EXECUTABLE ?? require('electron'),

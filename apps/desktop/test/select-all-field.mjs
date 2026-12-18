@@ -4,7 +4,7 @@
 // the release job). xdotool windowactivate needs _NET_ACTIVE_WINDOW and fails
 // there. webContents.sendInputEvent reaches before-input-event, which is
 // where Electron matches a menu accelerator on Linux, without that focus.
-import { _electron as electron } from 'playwright';
+import { launchDesktop } from './helpers/launch.mjs';
 import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -92,7 +92,9 @@ delete env.ELECTRON_RUN_AS_NODE;
 if (!env.DISPLAY) env.DISPLAY = ':1';
 let app;
 try {
-  app = await electron.launch({
+  app = await launchDesktop({
+    foreground:
+      'sends Ctrl+A through the Edit menu, which needs the focused window',
     executablePath: require('electron'),
     args: [mainFile],
     env,

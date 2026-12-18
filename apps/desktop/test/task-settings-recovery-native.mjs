@@ -1,6 +1,6 @@
 // Run serially with the native desktop lease; node --import tsx test/task-settings-recovery-native.mjs.
 import assert from 'node:assert/strict';
-import { _electron as electron } from 'playwright';
+import { launchDesktop } from './helpers/launch.mjs';
 import {
   mkdtemp,
   mkdir,
@@ -134,7 +134,7 @@ const call = (method, params = {}) =>
     { sessionId, method, params },
   );
 const launch = async () => {
-  app = await electron.launch({
+  app = await launchDesktop({
     chromiumSandbox: true,
     executablePath:
       process.env.CIRCLE_DESKTOP_EXECUTABLE ?? require('electron'),

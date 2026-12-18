@@ -4,7 +4,7 @@
 // the runtime and starts it again. Native app, real utility process and the real kill and
 // restart; the stalled pool is stood in for by a probe that opens a FIFO no one writes to,
 // set through the test profile with a short interval.
-import { _electron as electron } from 'playwright';
+import { launchDesktop } from './helpers/launch.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises';
@@ -78,7 +78,7 @@ const checks = [];
 const errors = [];
 let application;
 try {
-  application = await electron.launch({
+  application = await launchDesktop({
     chromiumSandbox: true,
     executablePath:
       process.env.CIRCLE_DESKTOP_EXECUTABLE ?? require('electron'),

@@ -1,5 +1,5 @@
 import { openNativeProjectFile } from './helpers/native-project-file.mjs';
-import { _electron as electron } from 'playwright';
+import { launchDesktop } from './helpers/launch.mjs';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { existsSync, realpathSync } from 'node:fs';
@@ -595,7 +595,7 @@ async function launch() {
   // The process is ready when its debugger is listening and the first window
   // exists. A 45s clock expired while a busy machine was still starting Electron;
   // the message box below is the screen that says the app is up.
-  app = await electron.launch({
+  app = await launchDesktop({
     chromiumSandbox: true,
     executablePath:
       process.env.CIRCLE_DESKTOP_EXECUTABLE ?? require('electron'),

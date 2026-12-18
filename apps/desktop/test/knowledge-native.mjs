@@ -1,7 +1,7 @@
 // Development or packaged Electron acceptance with synthetic content and a loopback protocol peer.
 // The native picker fixture selects only the scratch files created below.
 import assert from 'node:assert/strict';
-import { _electron as electron } from 'playwright';
+import { launchDesktop } from './helpers/launch.mjs';
 import { createRequire } from 'node:module';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -305,7 +305,7 @@ let app,
   sessionPreferences,
   failed = false;
 async function launch() {
-  app = await electron.launch({
+  app = await launchDesktop({
     chromiumSandbox: true,
     executablePath:
       process.env.CIRCLE_DESKTOP_EXECUTABLE ?? require('electron'),

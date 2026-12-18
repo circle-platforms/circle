@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
-import { _electron as electron } from 'playwright';
+import { launchDesktop } from './helpers/launch.mjs';
 import { captureFailure } from './helpers/diagnostics.mjs';
 import { answerTitle, isTitleRequest } from './helpers/title-requests.mjs';
 import { patience } from './helpers/patience.mjs';
@@ -154,7 +154,9 @@ let app;
 let page;
 const errors = [];
 try {
-  app = await electron.launch({
+  app = await launchDesktop({
+    foreground:
+      'points at the page with the mouse, which a hidden window does not take',
     executablePath:
       process.env.CIRCLE_DESKTOP_EXECUTABLE ?? require('electron'),
     args: [resolve(process.env.CIRCLE_DESKTOP_APP_PATH ?? root)],

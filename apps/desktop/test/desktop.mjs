@@ -8,7 +8,7 @@ import {
 } from './helpers/desktop-readiness.mjs';
 import { waitAnimationFrames } from './helpers/frame-readiness.mjs';
 import { createServer } from 'node:http';
-import { _electron as electron } from 'playwright';
+import { launchDesktop } from './helpers/launch.mjs';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises';
 import { realpathSync } from 'node:fs';
@@ -692,7 +692,9 @@ const route = async (path) => {
   await page.waitForURL((url) => url.hash === '#' + path);
 };
 try {
-  app = await electron.launch({
+  app = await launchDesktop({
+    foreground:
+      'checks that a click gives the native browser view the keyboard, which needs a focused window',
     chromiumSandbox: true,
     executablePath:
       process.env.CIRCLE_DESKTOP_EXECUTABLE ?? require('electron'),
@@ -1375,7 +1377,9 @@ try {
   );
   await app.close();
   app = undefined;
-  app = await electron.launch({
+  app = await launchDesktop({
+    foreground:
+      'checks that a click gives the native browser view the keyboard, which needs a focused window',
     chromiumSandbox: true,
     executablePath:
       process.env.CIRCLE_DESKTOP_EXECUTABLE ?? require('electron'),

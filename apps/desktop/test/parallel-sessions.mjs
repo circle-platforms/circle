@@ -1,6 +1,6 @@
 // Native renderer/preload/worker regression: two real model calls remain in flight
 // in the same folder while selecting, stopping and deleting independent sessions.
-import { _electron as electron } from 'playwright';
+import { launchDesktop } from './helpers/launch.mjs';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
@@ -121,7 +121,7 @@ const errors = [];
 let lastState;
 const modelRequests = (options) => readModelRequests(requestsPath, options);
 try {
-  app = await electron.launch({
+  app = await launchDesktop({
     chromiumSandbox: true,
     executablePath:
       process.env.CIRCLE_DESKTOP_EXECUTABLE ?? require('electron'),

@@ -14,7 +14,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
-import { _electron as electron } from 'playwright';
+import { launchDesktop } from './helpers/launch.mjs';
 import { readModelRequests } from './helpers/model-requests.mjs';
 import { patience } from './helpers/patience.mjs';
 import { listenForBrowser } from '../../../tests/browser-port.mjs';
@@ -106,7 +106,9 @@ const electronArgs = [
 let app;
 let liveApp;
 try {
-  app = await electron.launch({
+  app = await launchDesktop({
+    foreground:
+      'checks what popout windows paint, which a hidden window does not',
     executablePath: require('electron'),
     chromiumSandbox: true,
     args: electronArgs,
@@ -1079,7 +1081,9 @@ try {
       ],
     }),
   );
-  liveApp = await electron.launch({
+  liveApp = await launchDesktop({
+    foreground:
+      'checks what popout windows paint, which a hidden window does not',
     executablePath: require('electron'),
     chromiumSandbox: true,
     args: electronArgs,

@@ -2,7 +2,7 @@
 // runtime's home loads at cold start, and a link it opens arrives in the application's
 // own browser panel. Isolated data folder, scripted model, a local page; no real data,
 // model or network.
-import { _electron as electron } from 'playwright';
+import { launchDesktop } from './helpers/launch.mjs';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
@@ -83,7 +83,7 @@ async function waitFor(check, name) {
 const row = async (name) =>
   (await state()).extensions.find((item) => item.name === name);
 try {
-  app = await electron.launch({
+  app = await launchDesktop({
     chromiumSandbox: true,
     executablePath:
       process.env.CIRCLE_DESKTOP_EXECUTABLE ?? require('electron'),

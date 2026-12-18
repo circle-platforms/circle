@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import { build } from 'esbuild';
-import { _electron as electron } from 'playwright';
+import { launchDesktop } from './helpers/launch.mjs';
 import { listenForBrowser } from '../../../tests/browser-port.mjs';
 if (process.env.CIRCLE_DESKTOP_EXECUTABLE) {
   console.log(
@@ -78,7 +78,9 @@ const env = {
 delete env.ELECTRON_RUN_AS_NODE;
 let app;
 try {
-  app = await electron.launch({
+  app = await launchDesktop({
+    foreground:
+      'runs its own main script without the workbench or a test fixture',
     executablePath: require('electron'),
     args: [main],
     cwd: root,

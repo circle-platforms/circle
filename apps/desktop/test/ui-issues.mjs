@@ -1,5 +1,5 @@
 // Issues #5/#22 through the sandboxed native renderer, preload and real worker/Harness.
-import { _electron as electron } from 'playwright';
+import { launchDesktop } from './helpers/launch.mjs';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
@@ -88,7 +88,7 @@ let application;
 const errors = [];
 const checks = [];
 try {
-  application = await electron.launch({
+  application = await launchDesktop({
     chromiumSandbox: true,
     executablePath:
       process.env.CIRCLE_DESKTOP_EXECUTABLE ?? require('electron'),

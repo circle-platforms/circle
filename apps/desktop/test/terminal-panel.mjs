@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
-import { _electron as electron } from 'playwright';
+import { launchDesktop } from './helpers/launch.mjs';
 // This harness boots the real window: it needs a display and a sandbox-capable user.
 // Where Electron cannot start (root without a setuid sandbox, as in CI containers) the
 // headless terminal-host and terminal-runtime tests cover the same host and bridge.
@@ -125,7 +125,7 @@ const until = async (check, what, ms = 15000) => {
 let app;
 const failures = [];
 try {
-  app = await electron.launch({
+  app = await launchDesktop({
     executablePath: require('electron'),
     chromiumSandbox: true,
     args: [join(root, 'dist', 'main.cjs')],
