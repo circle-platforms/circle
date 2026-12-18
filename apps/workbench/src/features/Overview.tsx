@@ -39,6 +39,7 @@ import { copyText, desktopHost } from '../host';
 import { locale, t, tn } from '../i18n';
 import { agentActivityText, agentDot } from '../model/activity';
 import { contextUsage } from '../model/context-usage';
+import { elapsedText } from '../model/elapsed';
 import { useOwnerState } from '../model/owner-state';
 import {
   agentLabel,
@@ -214,15 +215,15 @@ function jobEnd(job: Job): { word: string; title?: string } {
     case 'stopping':
       return { word: t('stopping') };
     case 'running':
-      return { word: job.elapsed || t('running') };
+      return { word: elapsedText(job.elapsed) || t('running') };
     case 'completed':
-      return { word: t('done'), title: job.elapsed };
+      return { word: t('done'), title: elapsedText(job.elapsed) };
     case 'failed':
-      return { word: t('failed'), title: job.elapsed };
+      return { word: t('failed'), title: elapsedText(job.elapsed) };
     case 'cancelled':
-      return { word: t('stopped'), title: job.elapsed };
+      return { word: t('stopped'), title: elapsedText(job.elapsed) };
     case 'interrupted':
-      return { word: t('interrupted'), title: job.elapsed };
+      return { word: t('interrupted'), title: elapsedText(job.elapsed) };
   }
 }
 

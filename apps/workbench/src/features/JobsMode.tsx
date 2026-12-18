@@ -17,6 +17,7 @@ import { useCommandTerminal } from '../components/CommandTerminalNavigation';
 import { t } from '../i18n';
 import { jobDot, sessionJobs } from '../model/jobs';
 import { currentSession } from '../model/state';
+import { elapsedText } from '../model/elapsed';
 import type { DialogId, Job } from '../model/types';
 import { ModeButtons } from './mode-chrome';
 
@@ -84,7 +85,7 @@ export function JobsMode({
             />
             <span className={`${JOBS_PARTS.name} jobs-title`}>{job.title}</span>
             <span className={`${JOBS_PARTS.time} jobs-time`}>
-              {job.elapsed}
+              {elapsedText(job.elapsed)}
             </span>
           </button>
           <span className={`${JOBS_PARTS.actions} row-actions`}>

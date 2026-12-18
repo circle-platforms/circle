@@ -19,6 +19,7 @@ import {
   formatWindow,
   nextBusySeconds,
 } from '../src/model/format.ts';
+import { elapsedText } from '../src/model/elapsed.ts';
 import { focusMarkedField } from '../src/model/dialog-focus.ts';
 import {
   DESKTOP_SEARCH_CHORD,
@@ -39,6 +40,25 @@ import {
   isSessionBrowser,
   shownDialog,
 } from '../src/model/browser.ts';
+
+test('a duration reads in the window language and keeps the terminal form in English', (t) => {
+  t.after(() => setLanguage('en'));
+  const rows = [
+    [formatBusyElapsed(12.44), '12.4 秒'],
+    [formatBusyElapsed(64), '1 分 4 秒'],
+    [formatBusyElapsed(7380), '2 小时 3 分'],
+    ['0s', '0 秒'],
+  ] as const;
+  for (const [value, chinese] of rows) {
+    setLanguage('en');
+    assert.equal(elapsedText(value), value);
+    setLanguage('zh-CN');
+    assert.equal(elapsedText(value), chinese);
+  }
+  // What is not a duration of Circle's own is shown as it came
+  for (const value of ['', '3m', 'timed out after 2s', '1h 2m 3s'])
+    assert.equal(elapsedText(value), value);
+});
 
 test('only typed completion diagnostics translate; model and provider text stay verbatim', (t) => {
   t.after(() => setLanguage('en'));

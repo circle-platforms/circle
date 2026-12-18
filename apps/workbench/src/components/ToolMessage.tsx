@@ -35,6 +35,7 @@ import {
 import { DiffBlock, DiffSummary } from './DiffBlock';
 import { t } from '../i18n';
 import { relativePath } from '../model/format';
+import { elapsedText } from '../model/elapsed';
 import { currentSession } from '../model/state';
 import { sessionChangeRows } from '../model/changes';
 import { relativeTo } from '../model/overview';
@@ -229,7 +230,7 @@ function KnowledgeToolMessage({
             </span>
           )}
           <span className={`${TOOLCALL_PARTS.time} tool-time`}>
-            {tool.elapsed}
+            {tool.elapsed && elapsedText(tool.elapsed)}
           </span>
           {tool.status === 'success' ? (
             <Check size={13} className={TOOLCALL_PARTS.done} />
@@ -413,7 +414,7 @@ function GenericToolMessage({
             </span>
           )}
           <span className={`${TOOLCALL_PARTS.time} tool-time`}>
-            {tool.elapsed}
+            {tool.elapsed && elapsedText(tool.elapsed)}
           </span>
           {tool.status === 'success' ? (
             <Check size={13} className={TOOLCALL_PARTS.done} />

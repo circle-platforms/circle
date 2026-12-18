@@ -1,5 +1,8 @@
 // Simplified Chinese for words shared across the window. English is the key.
 export const common: Record<string, string> = {
+  '{seconds}s': '{seconds} 秒',
+  '{minutes}m {seconds}s': '{minutes} 分 {seconds} 秒',
+  '{hours}h {minutes}m': '{hours} 小时 {minutes} 分',
   'continue in worktree…': '在工作树中继续…',
   worktree: '工作树',
   'branch {branch}': '分支 {branch}',
