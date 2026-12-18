@@ -242,9 +242,7 @@ export function Inspector(props: Props) {
       aria-label={t('work drawer')}
       data-inspector-panel={props.panel}
     >
-      <div className="inspector-body flush">
-        <InspectorResources {...props} sessionId={session.id} panels={panels} />
-      </div>
+      <InspectorResources {...props} sessionId={session.id} panels={panels} />
     </aside>
   );
 }

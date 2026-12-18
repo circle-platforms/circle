@@ -824,11 +824,10 @@ try {
         const contentBottom = Math.max(...children.map((rect) => rect.bottom));
         return {
           height: innerHeight,
-          footerGap:
-            bottom('.inspector-body') - bottom('.native-browser-frame'),
-          blank: bottom('.inspector-body') - contentBottom,
+          footerGap: bottom('.work-drawer') - bottom('.native-browser-frame'),
+          blank: bottom('.work-drawer') - contentBottom,
           contentBottom,
-          containerBottom: bottom('.inspector-body'),
+          containerBottom: bottom('.work-drawer'),
         };
       });
     };

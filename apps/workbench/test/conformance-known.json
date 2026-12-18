@@ -33,11 +33,6 @@
     },
     {
       "rule": "ownership",
-      "key": "inspector-body",
-      "issue": 695
-    },
-    {
-      "rule": "ownership",
       "key": "resizable-context-index",
       "issue": 695
     },

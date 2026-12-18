@@ -180,12 +180,6 @@ button.project-chip > span:first-of-type {
   /* A long name stops here, its extension still showing. */
   max-width: 240px;
 }
-.inspector-body {
-  padding: 0 16px 16px;
-  overflow: auto;
-  flex: 1;
-  min-height: 0;
-}
 /* A panel's note is the design library's quiet text (ch-meta); the panel gives it room. */
 .panel-note {
   margin: 15px 0;
@@ -551,9 +545,6 @@ textarea.short {
     height: 70vh;
     margin: 0 -8px -8px;
   }
-  .dialog-content .inspector-body {
-    padding: 0 12px 15px;
-  }
   .ch-page-head {
     align-items: flex-start;
     gap: 12px;
@@ -850,16 +841,6 @@ textarea.short {
 .group-thinking {
   margin: 4px 0 8px;
 }
-/* The terminal opens on the right like every other panel. */
-.inspector-body.flush {
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  /* The terminal lays itself out by flex; a scroll bar here would push its
-     profile list below the fold and read as a stray line under the screen. */
-  overflow: hidden;
-}
-
 .shortcut-table td:first-child {
   width: 34%;
   white-space: nowrap;

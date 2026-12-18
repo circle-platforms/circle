@@ -139,25 +139,23 @@ export function PopoutApp({
             data-inspector-panel={kind}
             aria-label={t('work drawer')}
           >
-            <div className="inspector-body flush">
-              <div
-                className={drawerPanelClass({ flush: true })}
-                data-inspector-resource={kind}
-              >
-                {kind === 'browser' ? (
-                  <NativeBrowser
-                    sessionId={sessionId}
-                    target={address?.url}
-                    targetRequest={address?.request}
-                  />
-                ) : (
-                  <TerminalMode
-                    sessionId={sessionId}
-                    requestedTerminal={requestedTerminal}
-                    visible
-                  />
-                )}
-              </div>
+            <div
+              className={drawerPanelClass({ flush: true })}
+              data-inspector-resource={kind}
+            >
+              {kind === 'browser' ? (
+                <NativeBrowser
+                  sessionId={sessionId}
+                  target={address?.url}
+                  targetRequest={address?.request}
+                />
+              ) : (
+                <TerminalMode
+                  sessionId={sessionId}
+                  requestedTerminal={requestedTerminal}
+                  visible
+                />
+              )}
             </div>
           </aside>
         </ModeChromeProvider>

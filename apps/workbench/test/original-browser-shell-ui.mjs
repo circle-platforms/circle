@@ -305,7 +305,7 @@ try {
             await settledLayout(page);
             const geometry = await page.evaluate(() => {
               const selectors = [
-                '.inspector-body',
+                '.inspector',
                 '[data-inspector-resource=browser]:not([hidden])',
                 '.native-browser',
                 '.native-browser-viewport',

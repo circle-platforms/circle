@@ -166,13 +166,11 @@ function Fixture() {
           <aside
             className={`${drawerPanelClass({ flush: true })} inspector work-drawer`}
           >
-            <div className="inspector-body flush">
-              <div
-                className={drawerPanelClass({ flush: true })}
-                data-inspector-resource="terminal"
-              >
-                {mounted && <TerminalMode sessionId={session} visible={open} />}
-              </div>
+            <div
+              className={drawerPanelClass({ flush: true })}
+              data-inspector-resource="terminal"
+            >
+              {mounted && <TerminalMode sessionId={session} visible={open} />}
             </div>
           </aside>
         </div>

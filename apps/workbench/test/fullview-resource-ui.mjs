@@ -201,7 +201,7 @@ try {
           if (frame % 10 === 0) {
             const geometry = await page.evaluate((id) => {
               const selectors = [
-                '.inspector-body',
+                '.inspector',
                 '[data-inspector-resource="terminal"]',
                 '.native-terminal',
                 '.native-terminal-screen',
@@ -296,7 +296,7 @@ try {
         );
         assert.ok(
           last.bounds['.native-terminal'].bottom <=
-            last.bounds['.inspector-body'].bottom + 1,
+            last.bounds['.inspector'].bottom + 1,
           'original Inspector must bound the terminal',
         );
         assert.deepEqual(

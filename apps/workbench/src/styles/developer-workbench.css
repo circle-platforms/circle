@@ -50,15 +50,7 @@
 .ch-wb-page.plugin-detail-page > * {
   max-width: 760px;
 }
-.inspector-body.flush {
-  display: flex;
-  flex: 1 1 0;
-  flex-direction: column;
-  height: 100%;
-  min-height: 0;
-  overflow: hidden;
-}
-.inspector.work-drawer .inspector-body.flush .native-browser > .browser-tabs {
+.inspector.work-drawer .native-browser > .browser-tabs {
   position: relative;
   inset: auto;
   z-index: 0;

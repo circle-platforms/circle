@@ -191,7 +191,7 @@ try {
               ({ id, mode }) => {
                 // The drawer, its terminal mode, and the terminal inside it.
                 const drawer = {
-                  '.inspector-body': '.work-drawer .inspector-body',
+                  '.work-drawer': '.work-drawer',
                   [mode]: mode,
                   '.native-terminal': `${mode} .native-terminal`,
                 };
@@ -287,7 +287,7 @@ try {
         );
         assert.ok(
           last.bounds['.native-terminal'].bottom <=
-            last.bounds['.inspector-body'].bottom + 1,
+            last.bounds['.work-drawer'].bottom + 1,
           'the drawer must bound the terminal',
         );
         assert.deepEqual(
