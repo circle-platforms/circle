@@ -63,11 +63,6 @@
     },
     {
       "rule": "ownership",
-      "key": "inline-code",
-      "issue": 694
-    },
-    {
-      "rule": "ownership",
       "key": "line-row",
       "issue": 694
     },
