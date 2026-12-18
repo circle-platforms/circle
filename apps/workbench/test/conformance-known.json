@@ -23,17 +23,7 @@
     },
     {
       "rule": "ownership",
-      "key": "composer-area",
-      "issue": 694
-    },
-    {
-      "rule": "ownership",
       "key": "composer-toolbar",
-      "issue": 694
-    },
-    {
-      "rule": "ownership",
-      "key": "conversation",
       "issue": 694
     },
     {
@@ -79,11 +69,6 @@
     {
       "rule": "ownership",
       "key": "topbar-title",
-      "issue": 694
-    },
-    {
-      "rule": "ownership",
-      "key": "transcript",
       "issue": 694
     },
     {

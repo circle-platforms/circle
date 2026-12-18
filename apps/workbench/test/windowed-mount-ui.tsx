@@ -1,3 +1,4 @@
+import { WB_PARTS } from 'circle-design/components/workbench-shell';
 import { createRoot } from 'react-dom/client';
 import { useRef, useLayoutEffect } from 'react';
 import { WindowedList } from '../src/components/WindowedList';
@@ -25,7 +26,7 @@ function Transcript() {
   }, []);
   return (
     <div
-      className="transcript"
+      className={`${WB_PARTS.convo} transcript`}
       ref={scroller}
       style={{ height: 400, flex: 'none' }}
     >

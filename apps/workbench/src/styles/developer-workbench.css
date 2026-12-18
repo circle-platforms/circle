@@ -61,7 +61,6 @@
   min-width: 0;
   height: 100%;
 }
-.session-resource-view > .conversation,
 .session-resource-view > .file-view {
   flex: 1;
   min-height: 0;

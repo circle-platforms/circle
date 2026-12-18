@@ -982,7 +982,9 @@ export function Conversation({
     if (box && target) revealIn(box, target);
   };
   return (
-    <section className="conversation">
+    // The conversation adds no box: the find band, the prompt line, the scroller and the composer
+    // lay out in the main area, as the library writes them
+    <section className={`${BASE.contents} conversation`}>
       {finding && (
         <div className={`${SEARCH_PARTS.band} find-bar`}>
           <SearchInput
@@ -1042,12 +1044,12 @@ export function Conversation({
         </div>
       )}
       <div
-        className="transcript"
+        className={`${WB_PARTS.convo} transcript`}
         onWheel={() => jumpTo()}
         onKeyDown={() => jumpTo()}
         onPointerDown={() => jumpTo()}
         ref={scroller}
-        style={{ overflowAnchor: 'none' }}
+        style={{ overflowAnchor: 'none', scrollBehavior: 'smooth' }}
       >
         <div className="transcript-column" ref={column}>
           {messages.length === 0 ? (
@@ -1361,7 +1363,7 @@ export function Conversation({
         </div>
       )}
       {composerWritable && (
-        <div className="composer-area">
+        <div className={`${WB_PARTS.compose} composer-area`}>
           {snapshot.runtime?.connected && (
             <RecoveredInputs key={session.id} sessionId={session.id} />
           )}

@@ -1,3 +1,4 @@
+import { WB_PARTS } from 'circle-design/components/workbench-shell';
 import { createRoot } from 'react-dom/client';
 import { RuntimeProvider, useRuntime } from '../src/app/context';
 import { RecoveredInputs } from '../src/features/RecoveredInputs';
@@ -98,7 +99,7 @@ function Fixture() {
   const { snapshot } = useRuntime();
   const s = snapshot.sessions[0];
   return (
-    <section className="composer-area">
+    <section className={`${WB_PARTS.compose} composer-area`}>
       <RecoveredInputs sessionId={session.id} />
       <textarea aria-label="restored draft" readOnly value={s.draft} />
       <output aria-label="restored media">{s.attachments[0]?.content}</output>

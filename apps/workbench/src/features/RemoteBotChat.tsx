@@ -563,7 +563,10 @@ function Chat({
   const inputLabel = question ? t('answer the bot') : t('message your bot');
   const pendingApprovals = approvals.filter((a) => a.status === 'pending');
   return (
-    <section className="conversation" aria-label={t('my bot')}>
+    <section
+      className={`${BASE.contents} conversation`}
+      aria-label={t('my bot')}
+    >
       <header
         className={`${pageHeadClass()} ${WB_PARTS.pageTop} conversation-heading`}
       >
@@ -663,7 +666,10 @@ function Chat({
           )}
         </div>
       )}
-      <div className="transcript">
+      <div
+        className={`${WB_PARTS.convo} transcript`}
+        style={{ scrollBehavior: 'smooth' }}
+      >
         <div className="transcript-column">
           {events.map(
             ({
@@ -841,7 +847,7 @@ function Chat({
           )}
         </div>
       </div>
-      <div className="composer-area">
+      <div className={`${WB_PARTS.compose} composer-area`}>
         <form
           className={`${composerClass()} composer remote-composer`}
           onSubmit={(event) => {

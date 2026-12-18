@@ -160,14 +160,6 @@ pre:not(.ch-code-body) {
   gap: 6px;
   flex-shrink: 0;
 }
-.conversation {
-  display: flex;
-  flex-direction: column;
-  flex: 1;
-  min-height: 0;
-  min-width: 0;
-  overflow: hidden;
-}
 /* The prompt the conversation is scrolled past, above it: the library's quiet text and quiet
    link (Conversation's prompt navigation). Here only its width and the one line it keeps to. */
 .prompt-navigation {
@@ -192,16 +184,9 @@ pre:not(.ch-code-body) {
   padding: 19px 26px 17px;
   flex-shrink: 0;
 }
-.transcript {
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
-  scroll-behavior: smooth;
-}
 .transcript-column {
   max-width: 900px;
   margin: 0 auto;
-  padding: 28px 28px 32px;
   overflow-wrap: anywhere;
 }
 /* A call standing alone (a command run in the shell, in its message) keeps its room. */
@@ -226,9 +211,9 @@ pre:not(.ch-code-body) {
 .transcript-notice {
   margin: 12px 0;
 }
+/* The message box's area is the library's ch-wb-compose. A box dragged taller still leaves
+   the transcript most of the window, its parts shrinking inside this height. */
 .composer-area {
-  padding: 0 24px 14px;
-  flex-shrink: 0;
   max-height: 58%;
   display: flex;
   flex-direction: column;
@@ -718,13 +703,6 @@ textarea.short {
     grid-template-columns: 180px minmax(0, 1fr);
     gap: 20px;
   }
-  .transcript-column {
-    padding: 20px;
-  }
-  .composer-area {
-    padding-left: 18px;
-    padding-right: 18px;
-  }
 }
 @media (max-width: 760px) {
   .workbench {
@@ -746,14 +724,10 @@ textarea.short {
   .conversation-heading {
     padding: 14px 17px;
   }
-  .transcript-column {
-    padding: 16px;
-  }
   .message.user {
     margin-left: 10px;
   }
   .composer-area {
-    padding: 0 12px 8px;
     max-height: 60%;
   }
   .composer-toolbar {
@@ -1114,7 +1088,6 @@ button.sidebar-brand {
    the input box below keeps the same width. */
 .transcript-column {
   max-width: 1280px;
-  padding: 18px 28px 36px;
 }
 /* Messages and replies down the transcript; words on the way to more work sit closer to
    what follows, their row under them showing on hover. */
@@ -1149,20 +1122,14 @@ button.sidebar-brand {
   margin-top: 10px;
 }
 
-/* The input box and the footbar under it. The transcript scrolls; this stays. */
-.composer-area {
-  padding: 0 28px 14px;
-  flex: 0 0 auto;
-}
 /* The other banners stand in the message box's place; this one is over it. */
 .folder-banner {
   margin-bottom: 10px;
 }
+/* The input box and the footbar under it. The transcript scrolls; this stays. In its flex
+   column each part takes the width the library's ch-wb-compose allows it, up to 1280px. */
 .composer-area > * {
   width: 100%;
-  max-width: 1280px;
-  margin-left: auto;
-  margin-right: auto;
 }
 /* The ChatGPT sign-in address: long, wrapped anywhere, selectable as a whole. */
 .sign-in-address {

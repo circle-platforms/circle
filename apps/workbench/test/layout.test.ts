@@ -84,13 +84,37 @@ test('a session column keeps the composer inside the window', () => {
   assert.match(innerBlock, /height:\s*100%\s*!important/);
   assert.match(innerBlock, /overflow:\s*hidden\s*!important/);
   assert.match(innerBlock, /flex-direction:\s*column/);
-  const conversation = css.match(/^\.conversation \{[^}]*\}/m)?.[0] ?? '';
-  assert.match(conversation, /overflow:\s*hidden/);
-  assert.match(conversation, /min-height:\s*0/);
-  const mark = css.indexOf('The transcript scrolls; this stays.');
-  const composerBlock =
-    css.slice(mark).match(/\.composer-area \{[^}]*\}/)?.[0] ?? '';
-  assert.match(composerBlock, /flex:\s*0 0 auto/);
+  // The conversation adds no box of its own (#694): the library's ch-wb-convo scrolls in the
+  // room left to it, and its ch-wb-compose keeps the message box's height.
+  const conversation = readFileSync(
+    fileURLToPath(new URL('../src/features/Conversation.tsx', import.meta.url)),
+    'utf8',
+  );
+  assert.match(
+    conversation,
+    /className=\{`\$\{BASE\.contents\} conversation`\}/,
+  );
+  assert.match(
+    conversation,
+    /className=\{`\$\{WB_PARTS\.convo\} transcript`\}/,
+  );
+  assert.match(
+    conversation,
+    /className=\{`\$\{WB_PARTS\.compose\} composer-area`\}/,
+  );
+  assert.doesNotMatch(css, /^\.conversation \{/m);
+  const library = readFileSync(
+    fileURLToPath(import.meta.resolve('circle-design/workbench.css')),
+    'utf8',
+  );
+  const convo = library.match(/\.ch-wb-convo \{[^}]*\}/)?.[0] ?? '';
+  assert.match(convo, /min-height:\s*0/);
+  assert.match(convo, /overflow-y:\s*auto/);
+  const compose = library.match(/\.ch-wb-compose \{[^}]*\}/)?.[0] ?? '';
+  assert.match(compose, /flex:\s*none/);
+  // A message box dragged taller still leaves the transcript most of the window.
+  const area = css.match(/^\.composer-area \{[^}]*\}/m)?.[0] ?? '';
+  assert.match(area, /max-height:\s*58%/);
 });
 
 // The owner's decision (2026-10-28): search, settings and hiding the sidebar are
