@@ -872,8 +872,10 @@ try {
         hasText: 'the terminal has exited; what you typed was not sent',
       });
     await notice.waitFor();
+    // The write on its way fails there; the key behind it is not tried.
     assert.equal(await f.written('terminal-1'), 'a');
     assert.deepEqual(await f.dropped(), [
+      { bytes: 1, reason: 'terminal is not running' },
       { bytes: 1, reason: 'terminal is not running' },
     ]);
   });
@@ -1342,6 +1344,41 @@ try {
       assert.equal(await f.notice(), NOT_SENT);
     },
   );
+
+  // Keys on their way to a shell that is restarted: the write fails, the keys behind it
+  // are not tried, and the loss is said in the panel, where it is seen.
+  await holdCase('keys lost to a restart', 'order=event', async (f) => {
+    const { page } = f;
+    await page.getByRole('tab', { name: 'terminal 1' }).click();
+    await f.focusIn('terminal-1');
+    await page.evaluate(() => window.terminalModeFixture.holdWrite());
+    await page.keyboard.type('a');
+    await page.waitForFunction(() =>
+      window.terminalModeFixture.calls.some(
+        (entry) => entry.call === 'terminal.write',
+      ),
+    );
+    await page.keyboard.type('bc');
+    await page
+      .getByRole('button', { name: 'terminal menu', exact: true })
+      .click();
+    await page
+      .getByRole('menuitem', { name: 'restart terminal', exact: true })
+      .click();
+    await page.locator('#terminal-terminal-1').waitFor({ state: 'hidden' });
+    await page.evaluate(() => window.terminalModeFixture.releaseWrite());
+    await page
+      .locator('.native-terminal-input-notice')
+      .filter({
+        hasText: 'the terminal has exited; what you typed was not sent',
+      })
+      .waitFor();
+    assert.equal(await f.written('terminal-1'), 'a');
+    assert.deepEqual(await f.dropped(), [
+      { bytes: 1, reason: 'terminal is not running' },
+      { bytes: 2, reason: 'terminal is not running' },
+    ]);
+  });
 
   // The new terminal's own tab closed before its reply: the hold ends with it, and what
   // it held is dropped and said.

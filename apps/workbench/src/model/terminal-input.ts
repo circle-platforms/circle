@@ -8,7 +8,8 @@
 // screen attaches as the writer. When it goes, it goes on writing what it had taken,
 // by the terminal's id, until nothing is left: keys are never kept for a screen that
 // may come back minutes later. What cannot be written is dropped with a record and a
-// report, never written later.
+// report, never written later: keys for a shell that has gone, and keys queued behind
+// a write that has not finished within STALL_MS.
 
 export type TerminalInputItem =
   | { kind: 'data'; data: string }
@@ -39,6 +40,26 @@ export type TerminalInputWriter = {
   ) => void;
 };
 
+/** A write in flight longer than this holds no keys behind it: they are dropped. */
+export const STALL_MS = 5000;
+
+/** When to look again; injectable so a check needs no real wait. */
+export type InputClock = {
+  schedule: (run: () => void, ms: number) => () => void;
+};
+const realClock: InputClock = {
+  schedule: (run, ms) => {
+    const timer = setTimeout(run, ms);
+    return () => clearTimeout(timer);
+  },
+};
+
+/** What the main process says when the shell a write was for has gone. */
+const GONE =
+  /^terminal (?:is not running|is stopping|not found|manager is closed)$/;
+/** Whether a failure means the shell has gone (closed, restarted, exited). */
+export const shellGone = (message: string) => GONE.test(message);
+
 /** How many bytes an item carries, for records that never carry the text. */
 export const inputBytes = (item: TerminalInputItem) =>
   new TextEncoder().encode(item.kind === 'data' ? item.data : item.text).length;
@@ -62,6 +83,10 @@ export class TerminalInputQueue {
   /** The writer's screen has gone: it writes what is left, then lets go. */
   #leaving = false;
   #writing = false;
+  /** The write in flight has taken longer than STALL_MS: nothing waits behind it. */
+  #stalled = false;
+  readonly #clock: InputClock;
+  readonly #stallMs: number;
 
   /**
    * onPhase observes each step (and may act on it, as a check does); onIdle is told when
@@ -72,14 +97,20 @@ export class TerminalInputQueue {
     {
       onPhase = () => {},
       onIdle = () => {},
+      clock = realClock,
+      stallMs = STALL_MS,
     }: {
       onPhase?: (record: TerminalInputRecord) => void;
       onIdle?: () => void;
+      clock?: InputClock;
+      stallMs?: number;
     } = {},
   ) {
     this.#terminal = terminal;
     this.#onPhase = onPhase;
     this.#onIdle = onIdle;
+    this.#clock = clock;
+    this.#stallMs = stallMs;
   }
 
   /** Items waiting to be written, not counting one in flight. */
@@ -101,6 +132,10 @@ export class TerminalInputQueue {
   receive(item: TerminalInputItem): void {
     if (item.kind === 'data' && !item.data) return;
     this.#phase('received', inputBytes(item));
+    if (this.#stalled) {
+      this.#drop({ ...item }, STALLED);
+      return;
+    }
     const tail = this.#items.at(-1);
     if (item.kind === 'data' && tail?.kind === 'data') tail.data += item.data;
     else this.#items.push({ ...item });
@@ -149,6 +184,21 @@ export class TerminalInputQueue {
     }
   }
 
+  /** Input that will not be written: recorded and reported, never kept for later. */
+  #drop(
+    item: TerminalInputItem,
+    reason: string,
+    writer = this.#writer,
+    cause: unknown = new Error(reason),
+  ): void {
+    this.#phase('dropped', inputBytes(item), reason);
+    writer?.onError(cause, item, 'dropped');
+  }
+
+  #dropQueued(reason: string, writer = this.#writer): void {
+    for (const item of this.#items.splice(0)) this.#drop(item, reason, writer);
+  }
+
   #pump(): void {
     while (!this.#writing && this.#writer && this.#items.length) {
       const writer = this.#writer;
@@ -170,20 +220,35 @@ export class TerminalInputQueue {
       } catch (reason) {
         sent = Promise.reject(reason);
       }
+      // A write that does not finish in time keeps nothing waiting behind it.
+      const unstall = this.#clock.schedule(() => {
+        this.#stalled = true;
+        this.#dropQueued(STALLED);
+      }, this.#stallMs);
+      const settled = () => {
+        unstall();
+        this.#writing = false;
+        this.#stalled = false;
+      };
       sent.then(
         () => {
-          this.#writing = false;
+          settled();
           this.#phase('write-done', bytes);
           this.#pump();
         },
         (reason: unknown) => {
-          this.#writing = false;
-          this.#phase(
-            'write-failed',
-            bytes,
-            reason instanceof Error ? reason.message : String(reason),
-          );
-          current.onError(reason, item, 'write-failed');
+          settled();
+          const text =
+            reason instanceof Error ? reason.message : String(reason);
+          // The shell has gone (closed, restarted): these keys and those behind them
+          // will not reach it.
+          if (GONE.test(text)) {
+            this.#drop(item, text, this.#writer ?? current, reason);
+            this.#dropQueued(text, this.#writer ?? current);
+          } else {
+            this.#phase('write-failed', bytes, text);
+            current.onError(reason, item, 'write-failed');
+          }
           this.#pump();
         },
       );
@@ -191,6 +256,8 @@ export class TerminalInputQueue {
     this.#idle();
   }
 }
+
+const STALLED = 'the write before did not finish';
 
 const queues = new Map<string, TerminalInputQueue>();
 

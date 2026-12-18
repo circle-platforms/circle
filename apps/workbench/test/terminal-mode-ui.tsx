@@ -435,6 +435,8 @@ window.circleDesktop = {
       // The main process sends 'created' once the shell runs, before it replies.
       if (order === 'event') publish(item);
       await gates[nextGate++]?.wait;
+      // A restart closes the shell it replaces before it replies.
+      if (before) before.status = 'exited';
       if (order === 'reply') setTimeout(() => publish(item), 0);
       return { ok: true, data: item };
     }
@@ -444,6 +446,9 @@ window.circleDesktop = {
       await gate;
     }
     const item = items.find((one) => one.id === params?.id) ?? items[0];
+    // As the main process says of a write to a shell that has gone.
+    if (method === 'write' && item.status !== 'running')
+      return { ok: false, error: 'terminal is not running' };
     if (method === 'close' || method === 'signal') {
       if (method === 'close') item.status = 'exited';
       publish(item);

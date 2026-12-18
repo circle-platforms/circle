@@ -89,6 +89,7 @@ import {
   claimedKeystrokes,
   encodePaste,
   inputBytes,
+  shellGone,
   terminalInputQueue,
   type TerminalInputItem,
   type TerminalInputRecord,
@@ -2255,6 +2256,8 @@ function TerminalSurface({
   const synchronizeRef = useRef<(() => void) | null>(null);
   const notifySearchesRef = useRef<(() => void) | null>(null);
   const activeRef = useRef(active);
+  const visibleRef = useRef(visible);
+  visibleRef.current = visible;
   const requestRef = useRef(request);
   requestRef.current = request;
   const inputAllowedRef = useRef(inputAllowed);
@@ -2483,16 +2486,16 @@ function TerminalSurface({
     );
     // The paste mode the shell last asked for, for a paste written after this screen went.
     let bracketed = false;
-    // Typed input that did not reach the shell is said in this screen's error line, or in
-    // the panel's once the screen has gone. A shell that has exited is not quiet here.
+    // Typed input that did not reach the shell is said where the person can see it: in
+    // this screen's error line while it is shown, else in the panel's. A shell that has
+    // gone (exited, closed, restarted) is not quiet here.
     const inputLost = (reason: unknown) => {
+      const text = reason instanceof Error ? reason.message : String(reason);
       const message =
-        statusRef.current !== 'running'
+        statusRef.current !== 'running' || shellGone(text)
           ? t('the terminal has exited; what you typed was not sent')
-          : presentHostError(
-              reason instanceof Error ? reason.message : String(reason),
-            );
-      if (cancelled) onInputLostRef.current?.(message);
+          : presentHostError(text);
+      if (cancelled || !visibleRef.current) onInputLostRef.current?.(message);
       else setError(message);
     };
     const detachInput = inputQueue.attach({

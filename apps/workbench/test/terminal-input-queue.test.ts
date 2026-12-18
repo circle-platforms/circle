@@ -319,3 +319,92 @@ test('every screen of one terminal shares its queue, which is let go once idle',
     'a queue with nothing left to write and no screen is let go',
   );
 });
+
+/** A clock whose looks the test runs itself: no real wait. */
+const manualClock = () => {
+  const due: Array<{ run: () => void; cancelled: boolean }> = [];
+  return {
+    clock: {
+      schedule: (run: () => void) => {
+        const entry = { run, cancelled: false };
+        due.push(entry);
+        return () => {
+          entry.cancelled = true;
+        };
+      },
+    },
+    /** The bound passes for every write still in flight. */
+    elapse: () => {
+      for (const entry of due.splice(0)) if (!entry.cancelled) entry.run();
+    },
+  };
+};
+
+test('keys behind a write that does not finish in time are dropped, not written when it ends', async () => {
+  const pty = host();
+  const time = manualClock();
+  const records: TerminalInputRecord[] = [];
+  const queue = new TerminalInputQueue('terminal-1', {
+    onPhase: (record) => records.push(record),
+    clock: time.clock,
+  });
+  const screen = pty.writer('screen', { manual: true });
+  queue.attach(screen.value);
+  queue.receive({ kind: 'data', data: 'a' });
+  queue.receive({ kind: 'data', data: 'bc' });
+  time.elapse();
+  // Keys typed while it is still stuck are not kept either.
+  queue.receive({ kind: 'data', data: 'd' });
+  assert.deepEqual(
+    records
+      .filter((record) => record.phase === 'dropped')
+      .map(({ bytes, reason }) => ({ bytes, reason })),
+    [
+      { bytes: 2, reason: 'the write before did not finish' },
+      { bytes: 1, reason: 'the write before did not finish' },
+    ],
+  );
+  assert.deepEqual(
+    screen.errors.map(({ phase }) => phase),
+    ['dropped', 'dropped'],
+  );
+  // The stuck write ends at last: what was dropped stays dropped, and later keys flow.
+  screen.pending[0]!.resolve();
+  await settle();
+  queue.receive({ kind: 'data', data: 'e' });
+  await settle();
+  screen.pending[1]!.resolve();
+  await settle();
+  assert.deepEqual(pty.written, ['a', 'e']);
+});
+
+test('a write the shell can no longer take, and the keys behind it, are dropped with the reason', async () => {
+  const pty = host();
+  const records: TerminalInputRecord[] = [];
+  const queue = new TerminalInputQueue('terminal-1', {
+    onPhase: (record) => records.push(record),
+    clock: manualClock().clock,
+  });
+  const screen = pty.writer('screen', { manual: true });
+  queue.attach(screen.value);
+  queue.receive({ kind: 'data', data: 'a' });
+  queue.receive({ kind: 'data', data: 'bc' });
+  // The shell was restarted or closed while the write was on its way.
+  screen.pending[0]!.reject(new Error('terminal is not running'));
+  await settle();
+  assert.equal(screen.pending.length, 1, 'nothing more is written to it');
+  assert.deepEqual(
+    records
+      .filter((record) => record.phase !== 'received')
+      .map(({ phase, bytes, reason }) => ({ phase, bytes, reason })),
+    [
+      { phase: 'write-start', bytes: 1, reason: undefined },
+      { phase: 'dropped', bytes: 1, reason: 'terminal is not running' },
+      { phase: 'dropped', bytes: 2, reason: 'terminal is not running' },
+    ],
+  );
+  assert.deepEqual(
+    screen.errors.map(({ phase }) => phase),
+    ['dropped', 'dropped'],
+  );
+});
