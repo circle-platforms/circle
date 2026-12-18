@@ -82,7 +82,11 @@ function Fixture() {
         onFile={(path) => opened.push(path)}
         onAgent={() => {}}
       />
-      <textarea aria-label="draft" defaultValue="keep this draft" />
+      <textarea
+        data-check-scaffold
+        aria-label="draft"
+        defaultValue="keep this draft"
+      />
       {show && (
         <InlineRequest
           item={item}

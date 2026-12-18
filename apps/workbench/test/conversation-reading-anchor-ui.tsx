@@ -61,7 +61,7 @@ function Fixture() {
               flexDirection: 'column',
             }}
           >
-            <div>
+            <div data-check-scaffold>
               <button onClick={() => runtime.selectSession('history')}>
                 history
               </button>

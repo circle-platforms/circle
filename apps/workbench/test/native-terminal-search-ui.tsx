@@ -154,6 +154,7 @@ function Fixture() {
     return (
       <div style={{ height: 600, display: 'flex', flexDirection: 'column' }}>
         <button
+          data-check-scaffold
           aria-label="terminal panel"
           aria-pressed={open}
           onClick={() => setOpen(!open)}

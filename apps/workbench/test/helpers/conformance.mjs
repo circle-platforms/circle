@@ -6,6 +6,9 @@
 // appear are found by recording a run (scripts/conformance-record.mjs --stale), not by failing a check, because the
 // same screen differs between systems in fonts and scrollbars.
 //
+// A check's own controls (the buttons, text boxes and stand-ins it drives the part under test with, #699) carry
+// data-check-scaffold, and the audit skips them and everything inside them. Never put it on the product's own markup.
+//
 //   CIRCLE_CONFORMANCE_RECORD=<folder>  record every finding (and the token report) there instead of failing,
 //                                       one JSON line each, to start or prune conformance-known.json
 //
@@ -31,6 +34,9 @@ const knownFile = fileURLToPath(
  * `keyIncludes` matches every finding whose key contains it: one defect that shows between many pairs of controls.
  */
 export const known = JSON.parse(readFileSync(knownFile, 'utf8')).known;
+
+/** Marks a check's own scaffolding, which the audit skips (#699). Only check pages use it. */
+export const SCAFFOLD = '[data-check-scaffold]';
 
 const slash = (path) => path.split(/[\\/]/).join('/');
 /** The check this process runs, as a path from the repository root. */
@@ -102,6 +108,7 @@ export async function auditNow(page) {
     result = await page.evaluate(auditPage, {
       conformance,
       product: 'workbench',
+      ignore: [SCAFFOLD],
     });
   } catch (error) {
     // A page that closes or navigates under the check is not a finding

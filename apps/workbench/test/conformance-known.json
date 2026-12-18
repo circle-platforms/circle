@@ -290,85 +290,13 @@
     {
       "rule": "native-control",
       "key": "button",
-      "test": "apps/workbench/test/agent-source-owner-ui.mjs",
-      "issue": 699
-    },
-    {
-      "rule": "native-control",
-      "key": "button",
-      "test": "apps/workbench/test/conversation-reading-anchor-ui.mjs",
-      "issue": 699
-    },
-    {
-      "rule": "native-control",
-      "key": "button",
-      "test": "apps/workbench/test/editor-ui.mjs",
-      "issue": 699
-    },
-    {
-      "rule": "native-control",
-      "key": "button",
-      "test": "apps/workbench/test/icon-button-press-ui.mjs",
-      "issue": 699
-    },
-    {
-      "rule": "native-control",
-      "key": "button",
       "test": "apps/workbench/test/native-editable-shortcuts-ui.mjs",
-      "issue": 699
-    },
-    {
-      "rule": "native-control",
-      "key": "button",
-      "test": "apps/workbench/test/native-terminal-search-ui.mjs",
-      "issue": 699
-    },
-    {
-      "rule": "native-control",
-      "key": "button",
-      "test": "apps/workbench/test/notice-timers-ui.mjs",
-      "issue": 699
-    },
-    {
-      "rule": "native-control",
-      "key": "button",
-      "test": "apps/workbench/test/resource-boundary-ui.mjs",
-      "issue": 699
-    },
-    {
-      "rule": "native-control",
-      "key": "input",
-      "test": "apps/workbench/test/resource-boundary-ui.mjs",
-      "issue": 699
-    },
-    {
-      "rule": "native-control",
-      "key": "textarea",
-      "test": "apps/workbench/test/conversation-requests-ui.mjs",
-      "issue": 699
-    },
-    {
-      "rule": "native-control",
-      "key": "textarea",
-      "test": "apps/workbench/test/notice-timers-ui.mjs",
       "issue": 699
     },
     {
       "rule": "native-control",
       "key": "textarea",
       "test": "apps/workbench/test/recovered-input-ui.mjs",
-      "issue": 699
-    },
-    {
-      "rule": "native-control",
-      "key": "textarea",
-      "test": "apps/workbench/test/resource-boundary-ui.mjs",
-      "issue": 699
-    },
-    {
-      "rule": "native-control",
-      "key": "textarea",
-      "test": "apps/workbench/test/safe-file-undo-ui.mjs",
       "issue": 699
     }
   ]

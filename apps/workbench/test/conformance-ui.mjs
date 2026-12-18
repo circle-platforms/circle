@@ -1,5 +1,6 @@
 // The design check at every picture (helpers/conformance.mjs, #688) on pages made for it: a page drawn with the
 // library passes, and a label running past its button fails the picture's check while the picture is still taken.
+// A check's own bare controls pass inside data-check-scaffold (#699) and fail outside it.
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { mkdtemp, rm, stat } from 'node:fs/promises';
@@ -13,6 +14,10 @@ const { launchTestBrowser } = await import('./helpers/browser.mjs');
 const pages = {
   '/clean':
     '<div class="ch-card" style="width:300px;padding:12px"><button class="ch-btn">save</button></div>',
+  '/scaffold':
+    '<div class="ch-card" style="width:300px;padding:12px"><button class="ch-btn">save</button></div><div data-check-scaffold><button>show drawer</button><textarea aria-label="draft"></textarea></div>',
+  '/bare':
+    '<div class="ch-card" style="width:300px;padding:12px"><button class="ch-btn">save</button></div><div><button>show drawer</button></div>',
   '/overflow':
     '<div class="ch-card" style="width:300px;padding:12px"><button class="ch-btn" style="width:60px;white-space:nowrap;overflow:visible">a label far too long for its button</button></div>',
 };
@@ -41,6 +46,13 @@ try {
   const page = await browser.newPage({ viewport: { width: 800, height: 600 } });
   await page.goto(`${base}/clean`);
   await page.screenshot({ path: join(out, 'clean.png') });
+  await page.goto(`${base}/scaffold`);
+  await page.screenshot({ path: join(out, 'scaffold.png') });
+  await page.goto(`${base}/bare`);
+  await assert.rejects(
+    page.screenshot({ path: join(out, 'bare.png') }),
+    /breaks the design library's rules[\s\S]*native-control button: [^\n]*— div > button "show drawer"$/,
+  );
   await page.goto(`${base}/overflow`);
   const picture = join(out, 'overflow.png');
   await assert.rejects(
@@ -56,7 +68,7 @@ try {
   const other = await context.newPage();
   await other.goto(`${base}/overflow`);
   await assert.rejects(other.screenshot(), /text-overflow/);
-  console.log(JSON.stringify({ checks: 3 }));
+  console.log(JSON.stringify({ checks: 5 }));
 } finally {
   await browser?.close();
   server.close();

@@ -49,50 +49,52 @@ function Fixture() {
   }>();
   return (
     <>
-      <button onClick={() => setDiff((current) => !current)}>
-        toggle diff
-      </button>
-      <button onClick={() => setOpen((current) => !current)}>
-        toggle editor
-      </button>
-      <button
-        onClick={() =>
-          applyTheme(
-            document.documentElement.dataset.theme === 'dark'
-              ? 'light'
-              : 'dark',
-          )
-        }
-      >
-        toggle theme
-      </button>
-      <button onClick={() => setLanguage(locale() === 'en' ? 'zh-CN' : 'en')}>
-        toggle language
-      </button>
-      <button
-        onClick={() =>
-          setSelection({
-            startLineNumber: 1,
-            startColumn: 7,
-            endLineNumber: 1,
-            endColumn: 13,
-          })
-        }
-      >
-        repeat source location
-      </button>
-      <button
-        onClick={() =>
-          setSelection({
-            startLineNumber: 1,
-            startColumn: 1,
-            endLineNumber: 1,
-            endColumn: 6,
-          })
-        }
-      >
-        other source location
-      </button>
+      <span data-check-scaffold>
+        <button onClick={() => setDiff((current) => !current)}>
+          toggle diff
+        </button>
+        <button onClick={() => setOpen((current) => !current)}>
+          toggle editor
+        </button>
+        <button
+          onClick={() =>
+            applyTheme(
+              document.documentElement.dataset.theme === 'dark'
+                ? 'light'
+                : 'dark',
+            )
+          }
+        >
+          toggle theme
+        </button>
+        <button onClick={() => setLanguage(locale() === 'en' ? 'zh-CN' : 'en')}>
+          toggle language
+        </button>
+        <button
+          onClick={() =>
+            setSelection({
+              startLineNumber: 1,
+              startColumn: 7,
+              endLineNumber: 1,
+              endColumn: 13,
+            })
+          }
+        >
+          repeat source location
+        </button>
+        <button
+          onClick={() =>
+            setSelection({
+              startLineNumber: 1,
+              startColumn: 1,
+              endLineNumber: 1,
+              endColumn: 6,
+            })
+          }
+        >
+          other source location
+        </button>
+      </span>
       <output aria-label="content">{value}</output>
       <output aria-label="saves">{saves}</output>
       <div style={{ height: 500, display: 'flex' }}>
@@ -179,30 +181,32 @@ if (nativeFixture) {
     return (
       <Tooltip.Provider>
         <RuntimeProvider runtime={runtime}>
-          <button onClick={() => setTarget('main.ts')}>open main</button>
-          <button onClick={() => setTarget('lib.ts')}>open lib</button>
-          <button onClick={() => setTarget('AGENTS.md')}>open rules</button>
-          <button
-            onClick={() =>
-              fetch('/__editor_workspace?external=1', { method: 'POST' })
-            }
-          >
-            external write
-          </button>
-          <button
-            onClick={() =>
-              fetch('/__editor_workspace?rename=1', { method: 'POST' })
-            }
-          >
-            external rename
-          </button>
-          <button
-            onClick={() =>
-              fetch('/__editor_workspace?delete=1', { method: 'POST' })
-            }
-          >
-            external delete
-          </button>
+          <div data-check-scaffold>
+            <button onClick={() => setTarget('main.ts')}>open main</button>
+            <button onClick={() => setTarget('lib.ts')}>open lib</button>
+            <button onClick={() => setTarget('AGENTS.md')}>open rules</button>
+            <button
+              onClick={() =>
+                fetch('/__editor_workspace?external=1', { method: 'POST' })
+              }
+            >
+              external write
+            </button>
+            <button
+              onClick={() =>
+                fetch('/__editor_workspace?rename=1', { method: 'POST' })
+              }
+            >
+              external rename
+            </button>
+            <button
+              onClick={() =>
+                fetch('/__editor_workspace?delete=1', { method: 'POST' })
+              }
+            >
+              external delete
+            </button>
+          </div>
           <div style={{ height: 650, display: 'flex' }}>
             <FileViewer
               path={target}
