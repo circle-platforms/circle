@@ -1021,7 +1021,7 @@ try {
   // The browser offers the full view beside the conversation; a narrow window (1050
   // pixels or less) lays the mode over the conversation and offers none
   const narrowWindow = await page.evaluate(
-    () => matchMedia('(max-width: 1050px)').matches,
+    () => matchMedia('(width < 1050px)').matches,
   );
   assert.equal(
     await page.getByRole('button', { name: 'full view', exact: true }).count(),
@@ -1480,13 +1480,13 @@ try {
   // In a narrow window the mode would lie over the home page, which has no mode buttons to
   // close it with: it stays open but is not drawn until the conversation is back (#692).
   const narrowHome = await page.evaluate(
-    () => matchMedia('(max-width: 1050px)').matches,
+    () => matchMedia('(width < 1050px)').matches,
   );
   await page
     .locator('.inspector[data-inspector-panel="browser"]')
     .waitFor({ state: narrowHome ? 'hidden' : 'visible' });
   assert.equal(
-    await page.locator('.drawer-mode-toolbar').count(),
+    await page.locator('.ch-wb-modes').count(),
     0,
     'the home view shows the mode buttons',
   );

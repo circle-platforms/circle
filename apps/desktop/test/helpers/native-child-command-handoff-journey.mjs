@@ -229,7 +229,7 @@ async function openTask(page, parentId, taskId, state, until) {
     async () => (await state()).activeSessionId === taskId,
     'the task conversation is open',
   );
-  const conversation = page.locator('.main-stack .conversation:visible');
+  const conversation = page.locator('.ch-wb-main .conversation:visible');
   await conversation.waitFor();
   return { agent, conversation };
 }
@@ -264,7 +264,7 @@ async function openReviewer(page, parentId, reviewerId, state, until) {
     async () => (await state()).activeSessionId === reviewerId,
     'the reviewer conversation is open',
   );
-  const conversation = page.locator('.main-stack .conversation:visible');
+  const conversation = page.locator('.ch-wb-main .conversation:visible');
   await conversation.waitFor();
   return { agent, conversation };
 }

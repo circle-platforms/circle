@@ -47,9 +47,7 @@ try {
           ),
       );
     const sidebarState = () =>
-      page.evaluate(
-        () => document.querySelector('.workbench')?.className ?? '',
-      );
+      page.evaluate(() => document.querySelector('.ch-wb')?.className ?? '');
 
     await page
       .getByRole('button', { name: 'terminal panel', exact: true })

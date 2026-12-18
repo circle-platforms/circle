@@ -717,7 +717,7 @@ export function Sidebar({
       }}
     >
       {/* The first row is left to the window's own buttons; the name is at the foot. */}
-      <header className="brand" aria-hidden="true" />
+      <div className={WB_PARTS.sideChrome} aria-hidden="true" />
       {/* The side column's top: its items stay in place while the sessions scroll. Each nav keeps its
           name and lays its items out as the top's own. */}
       <div className={WB_PARTS.sideTop}>

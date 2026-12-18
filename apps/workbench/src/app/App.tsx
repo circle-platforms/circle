@@ -1,5 +1,6 @@
 import { BANNER_PARTS, bannerClass } from 'circle-design/components/banner';
-import { WB_PARTS } from 'circle-design/components/workbench-shell';
+import { WB_PARTS, wbClass } from 'circle-design/components/workbench-shell';
+import { SPLIT_PARTS } from 'circle-design/components/split-pane';
 import {
   listClass,
   rowClass,
@@ -40,6 +41,8 @@ import { PluginBoundary } from '../plugins/Boundary';
 import {
   lazy,
   Suspense,
+  type CSSProperties,
+  type KeyboardEvent as ReactKeyboardEvent,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -47,9 +50,8 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react';
-import { createPortal, flushSync } from 'react-dom';
+import { flushSync } from 'react-dom';
 import { useNavigate, useLocation, type Location } from 'react-router-dom';
-import { Group, Panel, usePanelRef } from 'react-resizable-panels';
 import { DropdownMenu, Tooltip } from 'radix-ui';
 import {
   Folder,
@@ -133,10 +135,8 @@ import {
   drawerKey,
   drawerRoom,
   makeRoomForOverview,
-  MIN_CONVERSATION,
   MIN_DRAWER,
   openingWidth,
-  OVERVIEW_WIDTH,
   overviewFits,
   sidebarMustFold,
 } from './workspace-layout';
@@ -198,8 +198,9 @@ function writeStored(key: string, value: string) {
     // The choice only lasts for this window then.
   }
 }
-function useNarrow(width = 1050) {
-  const query = `(max-width: ${width}px)`;
+/** Whether the window matches a width the frame answers to: the frame is as wide as the
+ *  window, and the design library's frame lays itself out by its own width. */
+function useWidth(query: string) {
   return useSyncExternalStore(
     (listener) => {
       const media = matchMedia(query);
@@ -322,8 +323,10 @@ export function App() {
     !snapshot.agents.some(
       (agent) => agent.task && agent.resourceSessionId === session.id,
     );
-  const narrow = useNarrow();
-  const checkoutInSessionMenu = useNarrow(1100);
+  // Under 1050 px the frame lays the overview and a mode over the conversation; at 1100 px
+  // and less the top bar leaves out where the session runs, and its title's menu offers the move.
+  const narrow = useWidth('(width < 1050px)');
+  const checkoutInSessionMenu = useWidth('(width <= 1100px)');
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   // The sidebar folded by itself to give a document drawer its room, to unfold with it.
@@ -331,8 +334,9 @@ export function App() {
   // The person showed or hid the sidebar while a document was open: that stands until the
   // document closes, and the window does not fold it again under them.
   const sidebarChosen = useRef(false);
-  // What folding the sidebar gives the workspace, as it is drawn now.
-  const sidebarElement = useRef<HTMLDivElement>(null);
+  // The frame's grid, whose first track is the sidebar: what folding it gives the workspace,
+  // as it is drawn now.
+  const layoutBox = useRef<HTMLDivElement>(null);
   const toggleSidebar = () => {
     sidebarFoldedForDrawer.current = false;
     sidebarChosen.current = true;
@@ -433,10 +437,12 @@ export function App() {
     setOverviewOverlay(false);
     setInspectorOpen(true);
   };
-  const columnsBox = useRef<HTMLDivElement>(null);
+  // The room beside the sidebar, which the conversation, the overview and the drawer share:
+  // the top bar runs over all of it.
+  const headBox = useRef<HTMLElement>(null);
   const [groupWidth, setGroupWidth] = useState(0);
   useLayoutEffect(() => {
-    const node = columnsBox.current;
+    const node = headBox.current;
     if (!node) return;
     const measure = () => setGroupWidth(node.clientWidth);
     measure();
@@ -444,7 +450,6 @@ export function App() {
     observer.observe(node);
     return () => observer.disconnect();
   }, []);
-  const clusterPanel = usePanelRef();
   // Where each kind of drawer was last left by the person, in pixels.
   const drawerWidths = useRef(new Map<string, number>());
   const [drawerNow, setDrawerNow] = useState(openingWidth('changes'));
@@ -642,25 +647,23 @@ export function App() {
     drawerNow,
     overviewAside,
   ]);
-  // Size the right-hand column to what is open in it.
+  // The open mode's width, as laid out: the width it wants, within the room the conversation
+  // leaves it.
+  const drawerWidth =
+    wantedDrawer === null || narrow
+      ? null
+      : groupWidth === 0
+        ? wantedDrawer
+        : clampDrawer(wantedDrawer, groupWidth, overviewShown);
   useEffect(() => {
-    const handle = clusterPanel.current;
-    if (!handle || narrow || whole || groupWidth === 0) return;
-    const drawer = drawerSplit
-      ? clampDrawer(
-          drawerWidths.current.get(modeKey) ?? openingWidth(modeKey),
-          groupWidth,
-          overviewShown,
-        )
-      : null;
-    if (drawer !== null) setDrawerNow(drawer);
-    // The panel takes its new limits as it renders; asked at once, it would still hold
-    // the old ones and keep the column at the least width the drawer can have.
-    const frame = requestAnimationFrame(() =>
-      handle.resize(clusterWidth({ overviewShown, drawer })),
-    );
-    return () => cancelAnimationFrame(frame);
-  }, [overviewShown, drawerSplit, modeKey, narrow, whole, groupWidth]);
+    if (drawerWidth !== null && !whole) setDrawerNow(drawerWidth);
+  }, [drawerWidth, whole]);
+  // The right-hand column is as wide as what is open in it: the frame's --wb-drawer-w. A
+  // narrow window lays it over the conversation, as wide as the room beside the sidebar,
+  // which the frame keeps inside the window.
+  const columnWidth = narrow
+    ? groupWidth
+    : clusterWidth({ overviewShown, drawer: drawerWidth });
   // A file or a subagent that is open takes 760 pixels: when the window has no room for that
   // beside the conversation, and the sidebar's room would give it, the sidebar folds, and
   // unfolds when the document is closed.
@@ -676,7 +679,9 @@ export function App() {
         drawer: wantedDrawer ?? 0,
         sidebarShown: !sidebarCollapsed,
         sidebar:
-          sidebarElement.current?.getBoundingClientRect().width || undefined,
+          layoutBox.current
+            ?.querySelector(`:scope > .${WB_PARTS.nav}`)
+            ?.getBoundingClientRect().width || undefined,
       })
     ) {
       sidebarFoldedForDrawer.current = true;
@@ -745,50 +750,41 @@ export function App() {
   };
   // The person drags the drawer's edge, or uses the keys on it.
   const resizeDrawer = (width: number) => {
+    // Widening the drawer past what the conversation can spare takes the overview's
+    // room too: it steps aside as the width passes, and the column follows at once.
     drawerWidths.current.set(modeKey, width);
     setDrawerNow(width);
-    // Widening the drawer past what the conversation can spare takes the overview's
-    // room too: it steps aside as the width passes, so the column follows at once.
-    const keepOverview =
-      overviewWanted &&
-      overviewFits({
-        group: groupWidth,
-        drawer: width,
-        showing: overviewShown,
-      });
-    clusterPanel.current?.resize(
-      clusterWidth({ overviewShown: keepOverview, drawer: width }),
-    );
   };
   // A panel that cannot fill the workspace, or a panel that is gone, ends the view.
   useEffect(() => {
     if (!canBeWhole || !inspectorVisible) setFullView(false);
   }, [canBeWhole, inspectorVisible]);
-  // The view takes the focus when it opens, so Escape is one keystroke away, and the way
-  // out is always in its own header as well.
-  const wholeBox = useRef<HTMLDivElement>(null);
-  const splitInspectorBox = useRef<HTMLDivElement>(null);
-  // One original resource host moves between the split and the full-view surface.
-  // The portal target stays identical, so native sessions and panel drafts stay mounted.
-  const [inspectorHost] = useState(() => {
-    const host = document.createElement('div');
-    host.className = 'inspector-resource-host';
-    return host;
-  });
-  useLayoutEffect(() => {
-    const destination = whole ? wholeBox.current : splitInspectorBox.current;
-    if (destination && inspectorHost.parentElement !== destination)
-      destination.appendChild(inspectorHost);
-  }, [whole, inspectorHost]);
-  useEffect(() => () => inspectorHost.remove(), [inspectorHost]);
-  useEffect(() => {
-    if (whole) wholeBox.current?.focus();
-  }, [whole]);
   // In a narrow window a mode or the overview lies over the conversation (#692). What it
   // covers is inert, out of reach of the keyboard and the accessibility tree, until it closes.
   const overlaid = narrow && (drawerSplit || overviewShown);
-  const mainStack = useRef<HTMLDivElement>(null);
+  const mainStack = useRef<HTMLElement>(null);
+  // The right-hand column's row: the overview, the handle and the open mode. The full view
+  // keeps the open mode in the same place, so its native sessions and drafts stay mounted.
   const workCluster = useRef<HTMLDivElement>(null);
+  // The view takes the focus when it opens, so Escape is one keystroke away, and the way
+  // out is always in its own header as well.
+  useEffect(() => {
+    if (whole) workCluster.current?.focus();
+  }, [whole]);
+  // Escape in the conversation or the right-hand column ends the full view, closes the
+  // drawer, or takes away the overview laid over the conversation.
+  const onContentKey = (event: ReactKeyboardEvent<HTMLElement>) => {
+    // Portal menus bubble through React, but own Escape outside this panel's DOM.
+    if (
+      event.key !== 'Escape' ||
+      event.defaultPrevented ||
+      !event.currentTarget.contains(event.target as Node)
+    )
+      return;
+    if (whole) setFullView(false);
+    else if (inspectorVisible) closeDrawer();
+    else if (narrow && overviewOverlay) setOverviewOverlay(false);
+  };
   const overlayOpener = useRef<HTMLElement | null>(null);
   useLayoutEffect(() => {
     const active = document.activeElement;
@@ -1839,20 +1835,34 @@ export function App() {
         onChange={(path) => onPanel('changes', path)}
       >
         <div
-          className={`workbench${(sidebarCollapsed && !narrow) || narrowFolded ? ' sidebar-collapsed' : ''}`}
+          className={wbClass({
+            navFolded: (sidebarCollapsed && !narrow) || narrowFolded,
+            drawerFolded: !narrow && !drawerSplit && !overviewShown && !whole,
+            drawerOpen: overlaid,
+            full: whole,
+            // macOS draws the window's buttons in the window, over the sidebar's first row
+            windowButtons:
+              document.documentElement.dataset.desktop === 'darwin',
+          })}
+          // Closed, split beside the conversation, or laid over it in a narrow window.
+          data-inspector-mode={
+            drawerSplit || overviewShown
+              ? narrow
+                ? 'overlay'
+                : 'split'
+              : 'closed'
+          }
+          style={{ '--wb-drawer-w': `${columnWidth}px` } as CSSProperties}
         >
-          {desktopHost() && <div className="desktop-drag-region" />}
-          <div className="desktop-sidebar" ref={sidebarElement}>
+          <div ref={layoutBox} className={WB_PARTS.layout}>
             <Sidebar
               onSearch={() => setSearchOpen(true)}
               onHide={toggleSidebar}
               onDialog={onDialog}
               renaming={dialog === 'rename'}
             />
-          </div>
-          <main className="workspace">
-            <header className={`${WB_PARTS.head} topbar`}>
-              <div className="topbar-title">
+            <header ref={headBox} className={WB_PARTS.head}>
+              <div className={WB_PARTS.headStart}>
                 <IconButton
                   label={t('show or hide the sidebar')}
                   onClick={toggleSidebar}
@@ -1860,12 +1870,13 @@ export function App() {
                   <PanelLeft size={16} />
                 </IconButton>
                 {page || home ? (
-                  <span className={`${WB_PARTS.pageTitle} page-title`}>
+                  <span className={WB_PARTS.pageTitle}>
                     {home ? t('new session') : shellPageTitle(page!)}
                   </span>
                 ) : (
                   <DropdownMenu.Root>
-                    <h1 className="session-title">
+                    {/* The heading names the title button for the outline and adds no box */}
+                    <h1 className={BASE.contents}>
                       <DropdownMenu.Trigger asChild>
                         <button
                           type="button"
@@ -1947,7 +1958,7 @@ export function App() {
                     </span>
                   ))}
               </div>
-              <div className={`${WB_PARTS.headEnd} topbar-actions`}>
+              <div className={WB_PARTS.headEnd}>
                 {!page && !home && (
                   <PanelButtons
                     panel={panel}
@@ -1961,208 +1972,99 @@ export function App() {
                 )}
               </div>
             </header>
-            {!settingsSection && <VersionRequirementBanner />}
-            {!home && !page && movingSession === session.id && (
-              <MoveCheckoutDialog
-                key={session.id}
-                sessionId={session.id}
-                workspaceId={workspace.id}
-                path={executionPath}
-                branch={executionBranch}
-                onClose={() => setMovingSession(undefined)}
-              />
-            )}
-            {(() => {
-              const hubConnection =
-                runtime.mode === 'live' &&
-                !settingsSection &&
-                page !== 'extensions' &&
-                page !== 'remote-bot'
-                  ? findHubConnection(snapshot)
-                  : undefined;
-              return hubConnection?.loginRequired && !hubConnection.signIn ? (
-                <div
-                  className={`${bannerClass({ tone: 'warn' })} hub-relogin-banner`}
-                  role="region"
-                  aria-label={t('Hub connection')}
-                >
-                  <div className={BANNER_PARTS.in}>
-                    <TriangleAlert
-                      className={BANNER_PARTS.icon}
-                      size={16}
-                      aria-hidden="true"
-                    />
-                    <div className={BANNER_PARTS.body}>
-                      <HubReloginForm
-                        username={hubConnection.loginRequired.username}
-                        address={hubConnection.url}
-                      />
-                    </div>
-                  </div>
-                </div>
-              ) : null;
-            })()}
-            <div
-              className={
-                whole ? 'workspace-content whole' : 'workspace-content'
-              }
-              onKeyDown={(event) => {
-                // Portal menus bubble through React, but own Escape outside this panel's DOM.
-                if (
-                  event.key === 'Escape' &&
-                  !event.defaultPrevented &&
-                  event.currentTarget.contains(event.target as Node)
-                ) {
-                  if (whole) setFullView(false);
-                  else if (inspectorVisible) closeDrawer();
-                  else if (narrow && overviewOverlay) setOverviewOverlay(false);
-                }
-              }}
+            <main
+              ref={mainStack}
+              className={WB_PARTS.main}
+              inert={overlaid}
+              onKeyDown={onContentKey}
             >
-              {whole && (
-                <div
-                  className={`${WB_PARTS.drawer} inspector-full`}
-                  ref={wholeBox}
-                  tabIndex={-1}
+              {!settingsSection && <VersionRequirementBanner />}
+              {!home && !page && movingSession === session.id && (
+                <MoveCheckoutDialog
+                  key={session.id}
+                  sessionId={session.id}
+                  workspaceId={workspace.id}
+                  path={executionPath}
+                  branch={executionBranch}
+                  onClose={() => setMovingSession(undefined)}
                 />
               )}
-              <div
-                ref={columnsBox}
-                className={whole ? 'columns whole-under' : 'columns'}
-              >
-                <Group
-                  orientation="horizontal"
-                  id="workbench-columns"
-                  disabled
-                  data-inspector-mode={
-                    drawerSplit || overviewShown
-                      ? narrow
-                        ? 'overlay'
-                        : 'split'
-                      : 'closed'
-                  }
-                >
-                  <Panel
-                    id="main"
-                    defaultSize="68%"
-                    minSize={narrow ? 0 : MIN_CONVERSATION}
+              {(() => {
+                const hubConnection =
+                  runtime.mode === 'live' &&
+                  !settingsSection &&
+                  page !== 'extensions' &&
+                  page !== 'remote-bot'
+                    ? findHubConnection(snapshot)
+                    : undefined;
+                return hubConnection?.loginRequired && !hubConnection.signIn ? (
+                  <div
+                    className={`${bannerClass({ tone: 'warn' })} hub-relogin-banner`}
+                    role="region"
+                    aria-label={t('Hub connection')}
                   >
-                    <div
-                      ref={mainStack}
-                      className="main-stack"
-                      inert={overlaid}
-                    >
-                      {content}
+                    <div className={BANNER_PARTS.in}>
+                      <TriangleAlert
+                        className={BANNER_PARTS.icon}
+                        size={16}
+                        aria-hidden="true"
+                      />
+                      <div className={BANNER_PARTS.body}>
+                        <HubReloginForm
+                          username={hubConnection.loginRequired.username}
+                          address={hubConnection.url}
+                        />
+                      </div>
                     </div>
-                  </Panel>
-                  <Panel
-                    id="inspector"
-                    panelRef={clusterPanel}
-                    groupResizeBehavior="preserve-pixel-size"
-                    // What the drawer is, as laid out: the handle and its keys start from it.
-                    onResize={(size) => {
-                      if (narrow || whole || !drawerSplit) return;
-                      const width = Math.round(
-                        size.inPixels - (overviewShown ? OVERVIEW_WIDTH : 0),
-                      );
-                      if (width >= MIN_DRAWER) setDrawerNow(width);
-                    }}
-                    minSize={
-                      narrow
-                        ? 0
-                        : drawerSplit
-                          ? clusterWidth({
-                              overviewShown,
-                              drawer: MIN_DRAWER,
-                            })
-                          : overviewShown
-                            ? OVERVIEW_WIDTH
-                            : 0
-                    }
-                    maxSize={
-                      narrow
-                        ? '100%'
-                        : drawerSplit
-                          ? Math.max(
-                              clusterWidth({
-                                overviewShown,
-                                drawer: MIN_DRAWER,
-                              }),
-                              groupWidth - MIN_CONVERSATION,
-                            )
-                          : overviewShown
-                            ? OVERVIEW_WIDTH
-                            : 0
-                    }
-                    defaultSize={overviewShown ? OVERVIEW_WIDTH : 0}
+                  </div>
+                ) : null;
+              })()}
+              {content}
+            </main>
+            <div className={WB_PARTS.drawer} onKeyDown={onContentKey}>
+              <div ref={workCluster} className={SPLIT_PARTS.row} tabIndex={-1}>
+                {overviewShown && (
+                  <div
                     className={
                       narrow
-                        ? `${WB_PARTS.drawer} inspector-column inspector-overlay`
-                        : `${WB_PARTS.drawer} inspector-column`
+                        ? `${WB_PARTS.overview} is-over`
+                        : WB_PARTS.overview
                     }
-                    style={{
-                      display:
-                        drawerSplit || overviewShown ? undefined : 'none',
+                  >
+                    <Overview
+                      onPanel={onPanel}
+                      onSession={(id) =>
+                        perform(() => selectSessionAndNavigate(id))
+                      }
+                      onStartPullRequest={startPullRequest}
+                      onMemory={(scope) =>
+                        navigate('/page/memory?scope=' + scope)
+                      }
+                    />
+                  </div>
+                )}
+                {drawerSplit && !narrow && (
+                  <DrawerHandle
+                    width={drawerNow}
+                    min={MIN_DRAWER}
+                    max={drawerRoom(groupWidth, false)}
+                    onResize={resizeDrawer}
+                  />
+                )}
+                <div className={WB_PARTS.mode} hidden={!inspectorVisible}>
+                  <ModeChromeProvider
+                    value={{
+                      canBeWhole,
+                      whole,
+                      onWhole: () => setFullView((on) => !on),
                     }}
                   >
-                    <div
-                      ref={workCluster}
-                      className="work-cluster"
-                      tabIndex={-1}
-                    >
-                      {overviewShown && (
-                        <div className="overview-column">
-                          <Overview
-                            onPanel={onPanel}
-                            onSession={(id) =>
-                              perform(() => selectSessionAndNavigate(id))
-                            }
-                            onStartPullRequest={startPullRequest}
-                            onMemory={(scope) =>
-                              navigate('/page/memory?scope=' + scope)
-                            }
-                          />
-                        </div>
-                      )}
-                      {drawerSplit && !narrow && (
-                        <DrawerHandle
-                          width={drawerNow}
-                          min={MIN_DRAWER}
-                          max={drawerRoom(groupWidth, false)}
-                          onResize={resizeDrawer}
-                        />
-                      )}
-                      <div
-                        ref={splitInspectorBox}
-                        className="inspector-resource-host"
-                        hidden={!drawerSplit}
-                        onKeyDown={(event) => {
-                          if (
-                            event.key === 'Escape' &&
-                            !event.defaultPrevented &&
-                            event.currentTarget.contains(event.target as Node)
-                          )
-                            closeDrawer();
-                        }}
-                      />
-                    </div>
-                  </Panel>
-                </Group>
+                    {inspector}
+                  </ModeChromeProvider>
+                </div>
               </div>
-              {createPortal(
-                <ModeChromeProvider
-                  value={{
-                    canBeWhole,
-                    whole,
-                    onWhole: () => setFullView((on) => !on),
-                  }}
-                >
-                  {inspector}
-                </ModeChromeProvider>,
-                inspectorHost,
-              )}
             </div>
-          </main>
+          </div>
           <SettingsDialog
             section={settingsSection}
             onSelect={openSettingsSection}

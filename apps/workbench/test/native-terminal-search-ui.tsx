@@ -1,4 +1,5 @@
 import { WB_PARTS } from 'circle-design/components/workbench-shell';
+import { drawerPanelClass } from 'circle-design/components/drawer';
 import { Tooltip } from 'radix-ui';
 import { createRoot } from 'react-dom/client';
 import { useState } from 'react';
@@ -161,14 +162,9 @@ function Fixture() {
         >
           terminal panel
         </button>
-        <div
-          className="inspector-resource-host"
-          hidden={!open}
-          style={{ flex: 1, minHeight: 0, display: open ? 'flex' : 'none' }}
-        >
+        <div className={WB_PARTS.mode} hidden={!open}>
           <aside
-            className={`${WB_PARTS.drawer} inspector work-drawer`}
-            style={{ flex: 1 }}
+            className={`${drawerPanelClass({ flush: true })} inspector work-drawer`}
           >
             <div className="inspector-body flush">
               <div

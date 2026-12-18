@@ -482,7 +482,7 @@ async function openTaskConversation(
     'the task conversation is open',
   );
   await page.waitForURL((url) => url.hash === `#/session/${taskSessionId}`);
-  const conversation = page.locator('.main-stack .conversation:visible');
+  const conversation = page.locator('.ch-wb-main .conversation:visible');
   await conversation.waitFor();
   return conversation;
 }

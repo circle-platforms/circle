@@ -383,7 +383,7 @@ try {
     // are in the sidebar and the dialog.
     assert.equal(
       await page
-        .locator('header.topbar')
+        .locator('header.ch-wb-head')
         .getByRole('button', { name: 'more' })
         .count(),
       0,

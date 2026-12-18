@@ -68,9 +68,6 @@
   overflow: auto;
 }
 @container (min-width: 560px) {
-  .changes-mode {
-    flex-direction: row;
-  }
   .changes-list {
     width: min(240px, 38%);
     max-height: none;

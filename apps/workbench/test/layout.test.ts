@@ -14,11 +14,45 @@ const sessionCss = readFileSync(
   'utf8',
 );
 
-test('hiding the sidebar does not leave a zero-width track', () => {
-  const block =
-    css.match(/\.workbench\.sidebar-collapsed\s*\{[^}]*\}/)?.[0] ?? '';
-  assert.match(block, /grid-template-columns:\s*minmax\(0,\s*1fr\)/);
-  assert.doesNotMatch(block, /grid-template-columns:\s*0\b/);
+// The window's frame is the design library's (circle-design 0.23.0, owner 2026-12-18): the
+// workbench writes its state with wbClass() and lays nothing out with rules of its own.
+const library = readFileSync(
+  fileURLToPath(import.meta.resolve('circle-design/workbench.css')),
+  'utf8',
+);
+const app = readFileSync(
+  fileURLToPath(new URL('../src/app/App.tsx', import.meta.url)),
+  'utf8',
+);
+// Every top-level rule of the library's for a selector, as one text.
+const rule = (selector: string) =>
+  (
+    library.match(
+      new RegExp(
+        `^${selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} \\{[^}]*\\}`,
+        'gm',
+      ),
+    ) ?? []
+  ).join('\n');
+
+test('hiding the sidebar does not leave the conversation in a zero-width track', () => {
+  // The folded sidebar keeps a zero track of its own: the conversation and the drawer are
+  // placed in theirs, so they do not slide into it and vanish.
+  assert.match(
+    app,
+    /navFolded: \(sidebarCollapsed && !narrow\) \|\| narrowFolded/,
+  );
+  assert.match(
+    rule('.ch-wb.is-nav-folded .ch-wb-layout'),
+    /grid-template-columns:\s*0 minmax\(0, 1fr\)/,
+  );
+  assert.match(rule('.ch-wb-nav'), /grid-column:\s*1;/);
+  assert.match(rule('.ch-wb-main'), /grid-column:\s*2;/);
+  assert.match(rule('.ch-wb-drawer'), /grid-column:\s*3;/);
+  assert.doesNotMatch(
+    css,
+    /\.workbench\b|\.desktop-sidebar|\.workspace-content/,
+  );
 });
 
 test('the rename field keeps the menu slot beside the row highlight', () => {
@@ -58,32 +92,27 @@ test('an empty variable or secret row does not highlight on hover', () => {
 });
 
 test('a session column keeps the composer inside the window', () => {
-  // Each rule is the one that starts a line, not a descendant selector ending in it.
-  const workbench = css.match(/^\.workbench \{[^}]*\}/m)?.[0] ?? '';
-  assert.match(workbench, /grid-template-rows:\s*minmax\(0,\s*1fr\)/);
-  assert.match(workbench, /overflow:\s*hidden/);
-  // 100dvh is taller than a maximized Linux window, so the footer was clipped.
-  assert.match(workbench, /height:\s*100%/);
-  assert.doesNotMatch(workbench, /100dvh/);
-  const side = css.match(/^\.desktop-sidebar \{[^}]*\}/m)?.[0] ?? '';
-  assert.match(side, /min-height:\s*0/);
-  assert.match(side, /overflow:\s*hidden/);
-  const workspace = css.match(/^\.workspace \{[^}]*\}/m)?.[0] ?? '';
-  assert.match(workspace, /overflow:\s*hidden/);
-  assert.match(workspace, /min-height:\s*0/);
-  const content = css.match(/^\.workspace-content \{[^}]*\}/m)?.[0] ?? '';
-  assert.match(content, /min-height:\s*0/);
-  assert.match(content, /overflow:\s*hidden/);
-  const panel = css.indexOf('.workspace-content [data-panel]');
-  const inner = css.indexOf('.workspace-content [data-panel] > div');
-  assert.ok(panel > 0 && inner > panel);
-  const panelBlock = css.slice(panel).match(/\{[^}]*\}/)?.[0] ?? '';
-  const innerBlock = css.slice(inner).match(/\{[^}]*\}/)?.[0] ?? '';
-  assert.match(panelBlock, /height:\s*100%\s*!important/);
-  assert.match(panelBlock, /overflow:\s*hidden\s*!important/);
-  assert.match(innerBlock, /height:\s*100%\s*!important/);
-  assert.match(innerBlock, /overflow:\s*hidden\s*!important/);
-  assert.match(innerBlock, /flex-direction:\s*column/);
+  // One row under the top bar, and it cannot grow with the session list. A content-sized
+  // row clips the composer at the bottom of the window, a little further each time a
+  // session is added, and the page itself does not scroll.
+  assert.match(
+    rule('.ch-wb-layout'),
+    /grid-template-rows:\s*var\(--wb-head-h\) minmax\(0, 1fr\)/,
+  );
+  assert.match(rule('.ch-wb-layout'), /overflow:\s*hidden/);
+  assert.match(rule('.ch-wb-layout'), /height:\s*100%/);
+  // The frame is as tall as its parent: 100dvh is taller than a maximized Linux window,
+  // so the footer was clipped.
+  assert.match(rule('.ch-wb'), /--wb-h:\s*100%/);
+  assert.match(rule('.ch-wb'), /height:\s*var\(--wb-h\)/);
+  assert.doesNotMatch(css, /--wb-h/);
+  // The sidebar and the conversation may shrink: otherwise the session list grows with its
+  // rows and the wheel has nothing to scroll.
+  assert.match(rule('.ch-wb-nav'), /min-height:\s*0/);
+  assert.match(rule('.ch-wb-nav'), /overflow:\s*hidden/);
+  assert.match(rule('.ch-wb-main'), /min-height:\s*0/);
+  assert.match(app, /className=\{WB_PARTS\.layout\}/);
+  assert.match(app, /className=\{WB_PARTS\.main\}/);
   // The conversation adds no box of its own (#694): the library's ch-wb-convo scrolls in the
   // room left to it, and its ch-wb-compose keeps the message box's height.
   const conversation = readFileSync(
@@ -103,10 +132,6 @@ test('a session column keeps the composer inside the window', () => {
     /className=\{`\$\{WB_PARTS\.compose\} composer-area`\}/,
   );
   assert.doesNotMatch(css, /^\.conversation \{/m);
-  const library = readFileSync(
-    fileURLToPath(import.meta.resolve('circle-design/workbench.css')),
-    'utf8',
-  );
   const convo = library.match(/\.ch-wb-convo \{[^}]*\}/)?.[0] ?? '';
   assert.match(convo, /min-height:\s*0/);
   assert.match(convo, /overflow-y:\s*auto/);

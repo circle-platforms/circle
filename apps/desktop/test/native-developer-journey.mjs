@@ -331,7 +331,7 @@ const within = (promise, ms, label) =>
 const probeApplication = async () => {
   const ms = patience(3000);
   if (!page || page.isClosed()) return 'the window is closed';
-  if (!(await page.locator('.workspace-content .main-stack').count()))
+  if (!(await page.locator('.ch-wb-main').count()))
     return 'the workspace is not rendered';
   const runtime = await within(
     page.evaluate(() => window.circleDesktop.runtimeState()),
@@ -453,7 +453,7 @@ const check = async (name, action) => {
     if (!diagnostic) throw error;
     if (
       page &&
-      !(await page.locator('.workspace-content .main-stack').count()) &&
+      !(await page.locator('.ch-wb-main').count()) &&
       !(await page.locator('body').innerText()).trim()
     ) {
       const recovery = {
@@ -463,9 +463,7 @@ const check = async (name, action) => {
       };
       try {
         await page.keyboard.press('ControlOrMeta+Shift+r');
-        await page
-          .locator('.workspace-content .main-stack')
-          .waitFor({ timeout: 15000 });
+        await page.locator('.ch-wb-main').waitFor({ timeout: 15000 });
         const after = await page.evaluate(() =>
           window.circleDesktop.runtimeState(),
         );
@@ -708,7 +706,7 @@ try {
   // buttons after the divider are the modes; the one before it is the overview.
   const closeDrawer = async () => {
     const open = page.locator(
-      '.drawer-mode-toolbar .drawer-mode-divider ~ .drawer-mode-button[aria-pressed="true"]',
+      '.ch-wb-modes > .ch-overview-sep ~ button[aria-pressed="true"]',
     );
     if (await open.count()) {
       await open.first().click();
@@ -750,7 +748,7 @@ try {
     // first message there starts the conversation in the default project.
     await send('Prepare native journey');
     await page
-      .locator('.main-stack .conversation')
+      .locator('.ch-wb-main .conversation')
       .waitFor({ state: 'visible' });
     sessionId = (await state()).activeSessionId;
     await page
@@ -1624,7 +1622,7 @@ try {
       'the parent asks before it schedules the tasks',
     );
     await page
-      .locator('.main-stack .conversation:visible')
+      .locator('.ch-wb-main .conversation:visible')
       .locator('.inline-request[data-kind="approval"]')
       .getByRole('button', { name: 'allow once', exact: true })
       .click();
@@ -1827,7 +1825,7 @@ try {
         'the task conversation opens from its row',
       );
       const review = page.locator(
-        '.main-stack .conversation:visible .task-review-card',
+        '.ch-wb-main .conversation:visible .task-review-card',
       );
       await review.waitFor();
       for (const criterion of task.spec.acceptanceCriteria)
@@ -1937,7 +1935,7 @@ try {
         (item) => item.id === writer.runtimeSessionId,
       );
       assert(agent?.task, 'the writer is a task the parent started');
-      const conversation = page.locator('.main-stack .conversation:visible');
+      const conversation = page.locator('.ch-wb-main .conversation:visible');
       for (const summary of await conversation
         .locator('.tool-group > .tool-summary')
         .all())

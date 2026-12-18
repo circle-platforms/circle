@@ -173,7 +173,7 @@ test(
     await page.setViewportSize({ width: 500, height: 720 });
     await page.waitForFunction(
       () =>
-        document.getElementById('workbench-columns')?.dataset.inspectorMode ===
+        document.querySelector<HTMLElement>('.ch-wb')?.dataset.inspectorMode ===
         'closed',
     );
     if (!(await page.locator('.work-drawer').isVisible()))

@@ -188,7 +188,7 @@ try {
     await page.setViewportSize({ width: 800, height: 950 });
     await page.waitForFunction(
       () =>
-        matchMedia('(max-width:1050px)').matches &&
+        matchMedia('(width < 1050px)').matches &&
         document
           .querySelector('[aria-label="files panel"]')
           ?.getAttribute('aria-pressed') === 'false',
@@ -196,8 +196,7 @@ try {
     await filesMode.click();
     await page.waitForFunction(
       () =>
-        document.getElementById('workbench-columns')?.dataset.inspectorMode ===
-        'overlay',
+        document.querySelector('.ch-wb')?.dataset.inspectorMode === 'overlay',
     );
     await page.evaluate(
       () =>
@@ -211,16 +210,17 @@ try {
       .first()
       .waitFor();
     // At 800 pixels the drawer lies over the conversation, and the sidebar folds for the
-    // file, which then has the room for the tree beside it.
+    // file, which then has the room for the tree beside it: all the frame gives a drawer
+    // laid over the conversation, 88% of the window.
     await page.waitForFunction(() => {
       const drawer = document.querySelector('.work-drawer');
       const index = document.querySelector(
         '.drawer-document.has-file .drawer-context-index',
       );
       return (
-        !!document.querySelector('.workbench.sidebar-collapsed') &&
+        !!document.querySelector('.ch-wb.is-nav-folded') &&
         !!drawer &&
-        drawer.getBoundingClientRect().width >= 790 &&
+        drawer.getBoundingClientRect().width >= 800 * 0.88 - 1 &&
         !!index &&
         !index.hidden
       );
@@ -256,8 +256,7 @@ try {
       await filesMode.click();
     await page.waitForFunction(
       () =>
-        document.getElementById('workbench-columns')?.dataset.inspectorMode ===
-        'overlay',
+        document.querySelector('.ch-wb')?.dataset.inspectorMode === 'overlay',
     );
     await drawer
       .locator('.drawer-document.list-only .drawer-context-index')

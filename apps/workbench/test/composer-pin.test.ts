@@ -63,8 +63,7 @@ test(
         );
         const shifted = await page.evaluate(() => ({
           scroll: document.scrollingElement?.scrollTop ?? 0,
-          top: document.querySelector('.workbench')?.getBoundingClientRect()
-            .top,
+          top: document.querySelector('.ch-wb')?.getBoundingClientRect().top,
         }));
         assert.equal(shifted.scroll, 0);
         assert.ok(

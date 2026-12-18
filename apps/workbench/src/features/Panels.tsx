@@ -1,5 +1,9 @@
 import { countClass } from 'circle-design/components/count';
-import { DRAWER_PARTS, drawerBarClass } from 'circle-design/components/drawer';
+import {
+  DRAWER_PARTS,
+  drawerBarClass,
+  drawerPanelClass,
+} from 'circle-design/components/drawer';
 import { iconBtnClass } from 'circle-design/components/icon-button';
 import { toggleClass } from 'circle-design/components/toggle-button';
 import { OVERVIEW_PARTS } from 'circle-design/components/overview-panel';
@@ -170,10 +174,11 @@ export function PanelButtons({
     if (event.button === 0) event.currentTarget.blur();
   };
   return (
-    <nav className="drawer-mode-toolbar" aria-label={t('work drawer')}>
+    <nav className={WB_PARTS.modes} aria-label={t('work drawer')}>
       <button
         type="button"
-        className={`${iconBtnClass()} ${toggleClass()} drawer-mode-button`}
+        className={`${iconBtnClass()} ${toggleClass()}`}
+        data-mode="overview"
         aria-label={t('{title} panel', { title: t('overview') })}
         title={t('overview')}
         aria-pressed={overviewShown}
@@ -183,7 +188,7 @@ export function PanelButtons({
         <LayoutDashboard size={15} aria-hidden />
       </button>
       <span
-        className={`${OVERVIEW_PARTS.sep} drawer-mode-divider`}
+        className={OVERVIEW_PARTS.sep}
         role="separator"
         aria-orientation="vertical"
       />
@@ -195,7 +200,8 @@ export function PanelButtons({
           <button
             type="button"
             key={item.id}
-            className={`${iconBtnClass({ away })} ${toggleClass()} drawer-mode-button${away ? ' popped' : ''}`}
+            className={`${iconBtnClass({ away })} ${toggleClass()}`}
+            data-mode={item.id}
             aria-label={
               item.badge > 0
                 ? `${name}${locale() === 'zh-CN' ? '，' : ', '}${item.count}`
@@ -212,10 +218,7 @@ export function PanelButtons({
           >
             <item.icon size={15} aria-hidden />
             {item.badge > 0 && (
-              <i
-                className={`${countClass()} drawer-mode-badge`}
-                aria-hidden="true"
-              >
+              <i className={countClass()} aria-hidden="true">
                 {item.badge}
               </i>
             )}
@@ -235,7 +238,7 @@ export function Inspector(props: Props) {
   const panels = usePanels();
   return (
     <aside
-      className={`${WB_PARTS.drawer} inspector work-drawer`}
+      className={`${drawerPanelClass({ flush: true })} inspector work-drawer`}
       aria-label={t('work drawer')}
       data-inspector-panel={props.panel}
     >

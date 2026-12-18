@@ -154,7 +154,7 @@ try {
     .locator('.overview-row')
     .filter({ hasText: title });
   const showRow = async () => {
-    if (!(await page.locator('.overview-column').isVisible()))
+    if (!(await page.locator('.ch-wb-overview').isVisible()))
       await page
         .getByRole('button', { name: 'overview panel', exact: true })
         .click();

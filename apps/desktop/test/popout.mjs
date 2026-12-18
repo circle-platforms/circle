@@ -126,7 +126,7 @@ try {
   await main.waitForFunction(() => !!window.circleDesktop, null, {
     timeout: 30000,
   });
-  await main.locator('.topbar').waitFor({ timeout: 30000 });
+  await main.locator('.ch-wb-head').waitFor({ timeout: 30000 });
   // Wider than the pop-out (920×640), as a maximized drawer is on a real screen. The
   // window itself is resized, not the page's viewport: a viewport larger than the window
   // a small screen allows would measure boxes the window does not have.
@@ -650,7 +650,7 @@ try {
   // The drawer let go of the mode, and its button is marked as popped out,
   // not as the open drawer.
   await main.locator('.work-drawer').waitFor({ state: 'hidden' });
-  await main.locator('.drawer-mode-button.popped').waitFor();
+  await main.locator('.ch-wb-modes > .ch-icon-btn--away').waitFor();
   const browserButton = main.getByRole('button', {
     name: 'browser panel',
     exact: true,
@@ -886,7 +886,7 @@ try {
   await main.evaluate((id) => {
     location.hash = '#/session/' + id;
   }, sessionId);
-  await main.locator('.drawer-mode-button.popped').waitFor();
+  await main.locator('.ch-wb-modes > .ch-icon-btn--away').waitFor();
 
   // The button of a popped mode brings its window forward instead of opening the drawer.
   await main.getByRole('button', { name: /browser panel/ }).click();
@@ -915,7 +915,7 @@ try {
   assert.deepEqual(await main.evaluate(() => window.circleDesktop.popouts()), [
     { kind: 'browser', sessionId },
   ]);
-  await main.locator('.drawer-mode-button.popped').waitFor();
+  await main.locator('.ch-wb-modes > .ch-icon-btn--away').waitFor();
   await until(async () => (await views()).browser >= 1, 'the page moved along');
   assert.equal((await views()).main, 0);
   await pageOnScreen('#/popout/browser/');
@@ -930,7 +930,7 @@ try {
   await until(async () => (await views()).main >= 1, 'the page is back');
   await main.locator('.work-drawer').waitFor({ state: 'visible' });
   await main
-    .locator('.drawer-mode-button.popped')
+    .locator('.ch-wb-modes > .ch-icon-btn--away')
     .waitFor({ state: 'detached' });
   assert.equal(
     await main
@@ -1014,7 +1014,10 @@ try {
     'the window closes again',
   );
   await main.locator('.work-drawer').waitFor({ state: 'visible' });
-  assert.equal(await main.locator('.drawer-mode-button.popped').count(), 0);
+  assert.equal(
+    await main.locator('.ch-wb-modes > .ch-icon-btn--away').count(),
+    0,
+  );
   await until(
     async () => (await shownPage('main')).text === 'popped page',
     'the page is back in the drawer again',
@@ -1033,7 +1036,7 @@ try {
     'the terminal window',
   );
   await terminal.locator('.term-tabbar').waitFor();
-  await main.locator('.drawer-mode-button.popped').waitFor();
+  await main.locator('.ch-wb-modes > .ch-icon-btn--away').waitFor();
   // A terminal's window passes a selection to the main window's message box.
   assert.deepEqual(await attach(terminal, sessionId, selection), {
     saved: true,
@@ -1364,7 +1367,7 @@ try {
   // narrow window the terminal lies over the conversation, which is then inert
   // (#692): the composer can be neither filled nor focused, and stays as it was.
   const covered = await live
-    .locator('.main-stack')
+    .locator('.ch-wb-main')
     .evaluate((node) => node.inert);
   const draft = covered ? await message.inputValue() : 'stays in the composer';
   if (!covered) await message.fill(draft);

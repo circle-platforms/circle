@@ -71,9 +71,8 @@ async function settled(page) {
           requestAnimationFrame(() =>
             requestAnimationFrame(() =>
               resolve(
-                document
-                  .querySelector('.inspector-column')
-                  ?.getBoundingClientRect().width ?? 0,
+                document.querySelector('.ch-wb-drawer')?.getBoundingClientRect()
+                  .width ?? 0,
               ),
             ),
           ),
@@ -108,14 +107,14 @@ async function platformFonts(page, selector) {
 const FACES = { latin: /\(IBMPlexSans[-)]/, chinese: /\(IBMPlexSansSC[-)]/ };
 async function checkFaces(page, zh) {
   await page.evaluate(() => document.fonts.ready);
-  const latin = await platformFonts(page, '.session-title span');
+  const latin = await platformFonts(page, '.ch-wb-title-text');
   assert.ok(
     latin.some((name) => FACES.latin.test(name)),
     `the title is in IBM Plex Sans: ${latin}`,
   );
   if (!zh) return;
   await page.evaluate(() => {
-    for (const element of document.querySelectorAll('.workbench *'))
+    for (const element of document.querySelectorAll('.ch-wb *'))
       if (
         [...element.childNodes].some(
           (node) =>
@@ -162,11 +161,10 @@ async function captureModes(page, locale, theme, width) {
   const zh = locale === 'zh';
   await atEnd(page);
   if (width === 1280) await checkFaces(page, zh);
-  const titleGeometry = await page.locator('.topbar').evaluate((node) => ({
-    titleRight: node
-      .querySelector('.session-title button')
-      .getBoundingClientRect().right,
-    actionsLeft: node.querySelector('.topbar-actions').getBoundingClientRect()
+  const titleGeometry = await page.locator('.ch-wb-head').evaluate((node) => ({
+    titleRight: node.querySelector('.ch-wb-title').getBoundingClientRect()
+      .right,
+    actionsLeft: node.querySelector('.ch-wb-head-end').getBoundingClientRect()
       .left,
   }));
   assert.ok(
@@ -174,15 +172,13 @@ async function captureModes(page, locale, theme, width) {
     `the session title does not run under the top bar's icons at ${width}px`,
   );
   // Where the bar has room, the title is whole, and its tooltip has it in any case.
-  const title = await page
-    .locator('.session-title button')
-    .evaluate((node) => ({
-      whole:
-        node.querySelector('span').scrollWidth <=
-        node.querySelector('span').clientWidth,
-      tooltip: node.getAttribute('title'),
-      text: node.querySelector('span').textContent,
-    }));
+  const title = await page.locator('.ch-wb-title').evaluate((node) => ({
+    whole:
+      node.querySelector('span').scrollWidth <=
+      node.querySelector('span').clientWidth,
+    tooltip: node.getAttribute('title'),
+    text: node.querySelector('span').textContent,
+  }));
   assert.equal(title.tooltip, title.text);
   if (width >= 1280)
     assert.ok(title.whole, `the session title is whole at ${width}px`);
@@ -190,7 +186,7 @@ async function captureModes(page, locale, theme, width) {
     // The overview may be on already, as it is by default where there is room.
     if (
       kind !== 'overview' ||
-      !(await page.locator('.overview-column').isVisible())
+      !(await page.locator('.ch-wb-overview').isVisible())
     )
       await button(page, kind, zh).click();
     if (kind === 'overview') {
@@ -252,13 +248,20 @@ async function captureModes(page, locale, theme, width) {
         );
     } else {
       await page.locator('.work-drawer').waitFor({ state: 'visible' });
-      // The drawer is on the light theme's white as well.
+      // The drawer is on the light theme's white as well: the right-hand column's ground,
+      // which the mode's panel leaves showing.
       if (theme === 'light')
         assert.equal(
           await page
             .locator('.inspector')
             .first()
-            .evaluate((node) => getComputedStyle(node).backgroundColor),
+            .evaluate((node) => {
+              for (let at = node; at; at = at.parentElement) {
+                const ground = getComputedStyle(at).backgroundColor;
+                if (ground !== 'rgba(0, 0, 0, 0)') return ground;
+              }
+              return '';
+            }),
           'rgb(255, 255, 255)',
           `the ${kind} drawer is on the white`,
         );
@@ -415,60 +418,54 @@ try {
       );
       // The top bar: the overview, a divider, then the modes in their order, with the
       // number of subagents and of background commands at work on their buttons.
-      const bar = await page
-        .locator('.drawer-mode-toolbar')
-        .evaluate((node) => ({
-          names: [
-            ...node.querySelectorAll(
-              '.drawer-mode-button, .drawer-mode-divider',
-            ),
-          ].map((item) =>
-            item.classList.contains('drawer-mode-divider')
-              ? '|'
-              : item.getAttribute('aria-label'),
-          ),
-          badges: [...node.querySelectorAll('.drawer-mode-badge')].map(
-            (item) => item.textContent,
-          ),
-          // What they look like: a thin line in the border colour, and the design library's
-          // count on the corner of its icon, filled in the information colour.
-          divider: (() => {
-            const item = node.querySelector('.drawer-mode-divider');
-            const style = getComputedStyle(item);
-            const box = item.getBoundingClientRect();
-            return {
-              width: Math.round(box.width),
-              height: Math.round(box.height),
-              painted: style.backgroundColor,
-            };
-          })(),
-          pill: (() => {
-            const item = node.querySelector('.drawer-mode-badge');
-            // The count fades between colours; a theme set after the first paint may still be
-            // fading it, so read it settled.
-            for (const animation of item.getAnimations()) animation.finish();
-            const style = getComputedStyle(item);
-            const box = item.getBoundingClientRect();
-            const owner = item.parentElement.getBoundingClientRect();
-            return {
-              painted: style.backgroundColor,
-              italic: style.fontStyle === 'italic',
-              onCorner:
-                box.right <= owner.right + 1 &&
-                box.top <= owner.top + owner.height / 2,
-            };
-          })(),
-          tokens: (() => {
-            const probe = document.createElement('i');
-            document.body.append(probe);
-            probe.style.color = 'var(--border)';
-            const border = getComputedStyle(probe).color;
-            probe.style.color = 'var(--status-info)';
-            const info = getComputedStyle(probe).color;
-            probe.remove();
-            return { border, info };
-          })(),
-        }));
+      const bar = await page.locator('.ch-wb-modes').evaluate((node) => ({
+        names: [...node.children].map((item) =>
+          item.matches('.ch-overview-sep')
+            ? '|'
+            : item.getAttribute('aria-label'),
+        ),
+        badges: [...node.querySelectorAll('.ch-count')].map(
+          (item) => item.textContent,
+        ),
+        // What they look like: a thin line in the border colour, and the design library's
+        // count on the corner of its icon, filled in the information colour.
+        divider: (() => {
+          const item = node.querySelector('.ch-overview-sep');
+          const style = getComputedStyle(item);
+          const box = item.getBoundingClientRect();
+          return {
+            width: Math.round(box.width),
+            height: Math.round(box.height),
+            painted: style.backgroundColor,
+          };
+        })(),
+        pill: (() => {
+          const item = node.querySelector('.ch-count');
+          // The count fades between colours; a theme set after the first paint may still be
+          // fading it, so read it settled.
+          for (const animation of item.getAnimations()) animation.finish();
+          const style = getComputedStyle(item);
+          const box = item.getBoundingClientRect();
+          const owner = item.parentElement.getBoundingClientRect();
+          return {
+            painted: style.backgroundColor,
+            italic: style.fontStyle === 'italic',
+            onCorner:
+              box.right <= owner.right + 1 &&
+              box.top <= owner.top + owner.height / 2,
+          };
+        })(),
+        tokens: (() => {
+          const probe = document.createElement('i');
+          document.body.append(probe);
+          probe.style.color = 'var(--border)';
+          const border = getComputedStyle(probe).color;
+          probe.style.color = 'var(--status-info)';
+          const info = getComputedStyle(probe).color;
+          probe.remove();
+          return { border, info };
+        })(),
+      }));
       // A running count is read after the button's name, as the design library's icon
       // button says.
       assert.deepEqual(bar.names, [
@@ -483,19 +480,17 @@ try {
       ]);
       assert.deepEqual(bar.badges, ['1', '1']);
       if (width === 290) {
-        const clipped = await page
-          .locator('.drawer-mode-toolbar')
-          .evaluate((node) => {
-            const bounds = node.getBoundingClientRect();
-            return [...node.querySelectorAll('.drawer-mode-button')]
-              .filter((item) => {
-                const rect = item.getBoundingClientRect();
-                return (
-                  rect.left < bounds.left - 1 || rect.right > bounds.right + 1
-                );
-              })
-              .map((item) => item.getAttribute('aria-label'));
-          });
+        const clipped = await page.locator('.ch-wb-modes').evaluate((node) => {
+          const bounds = node.getBoundingClientRect();
+          return [...node.querySelectorAll(':scope > button')]
+            .filter((item) => {
+              const rect = item.getBoundingClientRect();
+              return (
+                rect.left < bounds.left - 1 || rect.right > bounds.right + 1
+              );
+            })
+            .map((item) => item.getAttribute('aria-label'));
+        });
         assert.deepEqual(
           clipped,
           [],
@@ -504,7 +499,8 @@ try {
       }
       assert.deepEqual(
         { width: bar.divider.width, height: bar.divider.height },
-        { width: 1, height: 16 },
+        // The design library's separator between the overview and the modes
+        { width: 1, height: 18 },
       );
       assert.equal(bar.divider.painted, bar.tokens.border);
       assert.deepEqual(bar.pill, {
@@ -551,10 +547,8 @@ try {
         'the source belongs to the drawer',
       );
       assert.equal(
-        await page
-          .locator('#workbench-columns')
-          .getAttribute('data-inspector-mode'),
-        width > 1050 ? 'split' : 'overlay',
+        await page.locator('.ch-wb').getAttribute('data-inspector-mode'),
+        width >= 1050 ? 'split' : 'overlay',
       );
       await page
         .getByRole('button', { name: 'close file', exact: true })
@@ -570,18 +564,21 @@ try {
       await button(page, 'changes', false).click();
       await page.locator('.changes-mode').waitFor({ state: 'visible' });
       await settled(page);
-      const geometry = await page
-        .locator('.inspector-column')
-        .evaluate((el) => {
-          const r = el.getBoundingClientRect();
-          return { left: r.left, width: r.width, right: r.right };
-        });
+      const geometry = await page.locator('.ch-wb-drawer').evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        return { left: r.left, width: r.width, right: r.right };
+      });
       assert.ok(
         geometry.width > 250 && geometry.right <= width + 1,
         JSON.stringify(geometry),
       );
-      if (width <= 1050)
-        assert.equal(await page.locator('.inspector-overlay').count(), 1);
+      if (width < 1050)
+        assert.equal(
+          await page
+            .locator(".ch-wb[data-inspector-mode='overlay'] .ch-wb-drawer")
+            .count(),
+          1,
+        );
       assert.equal(
         await composer.inputValue(),
         'Workspace shell preserved draft',
@@ -614,7 +611,7 @@ try {
       );
       // What is meant for the changes mode still reaches it: a file of the overview's
       // outputs opens there, chosen, in the list that has it.
-      if (width > 1050) {
+      if (width >= 1050) {
         await scope('all uncommitted').click();
         await button(page, 'changes', false).click();
         await page

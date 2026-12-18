@@ -103,7 +103,7 @@ try {
     await page.goto(
       `${server.resolvedUrls.local[0]}test/response-readability-ui.html?language=${language}&theme=${theme}#/session/session1`,
     );
-    await page.locator('.overview-column .overview-card').first().waitFor();
+    await page.locator('.ch-wb-overview .overview-card').first().waitFor();
     await page.evaluate((steps) => {
       window.readabilityFixture.runtime.change((state) => {
         const session = state.sessions.find((item) => item.id === 'session1');

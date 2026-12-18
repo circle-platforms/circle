@@ -310,14 +310,16 @@ process.stdin.resume();console.log('CHILD_HANDOFF_READY '+process.pid);setInterv
   const childAgent = f.controller
     .snapshot()
     .agents.find((row) => row.id === child.sessionId);
-  const chip = await page.locator('.topbar .project-chip').evaluate((el) => {
-    const label = el.querySelector(':scope > span');
-    return {
-      title: el.title,
-      textOverflow: label && getComputedStyle(label).textOverflow,
-      cut: !!label && label.scrollWidth > label.clientWidth,
-    };
-  });
+  const chip = await page
+    .locator('.ch-wb-head .project-chip')
+    .evaluate((el) => {
+      const label = el.querySelector(':scope > span');
+      return {
+        title: el.title,
+        textOverflow: label && getComputedStyle(label).textOverflow,
+        cut: !!label && label.scrollWidth > label.clientWidth,
+      };
+    });
   assert(
     chip.title.startsWith(`isolated copy for ${childAgent.name.trim()}`),
     `the chip's title gives the whole name: ${JSON.stringify(chip.title)}`,

@@ -47,22 +47,9 @@
   margin: 8px 0;
 }
 
-/* The room the drawer is mounted in, which owns its native resources: a column it fills. */
-.inspector-resource-host {
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  min-width: 0;
-  height: 100%;
-}
 .inspector-resource-view[hidden] {
   display: none !important;
 }
-.inspector-resource-host > .inspector {
-  flex: 1;
-  min-height: 0;
-}
-
 .page.plugin-detail-page > * {
   max-width: 760px;
 }
@@ -90,25 +77,6 @@
 .inspector-resource-view[data-inspector-resource='changes'] {
   overflow: hidden;
 }
-.inspector-column.inspector-overlay {
-  flex: none !important;
-  max-width: 100% !important;
-  min-width: 0 !important;
-}
-
-/* Panel v4 applies className/style to an inner surface; its registered outer
-   panel must also leave the main region when the original inspector is hidden. */
-#workbench-columns[data-inspector-mode='closed'] > #inspector {
-  display: none !important;
-}
-#workbench-columns[data-inspector-mode='closed'] > #main,
-#workbench-columns[data-inspector-mode='overlay'] > #main {
-  flex: 1 1 0 !important;
-}
-#workbench-columns[data-inspector-mode='overlay'] > #inspector {
-  display: contents !important;
-}
-
 .inspector.work-drawer .inspector-body.flush .native-browser > .browser-tabs {
   position: relative;
   inset: auto;

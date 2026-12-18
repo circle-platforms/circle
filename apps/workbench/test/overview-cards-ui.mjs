@@ -93,7 +93,7 @@ try {
     await page.goto(
       `${server.resolvedUrls.local[0]}test/response-readability-ui.html?language=${language}&theme=${theme}#/session/session1`,
     );
-    await page.locator('.overview-column .overview-card').first().waitFor();
+    await page.locator('.ch-wb-overview .overview-card').first().waitFor();
     const settle = () =>
       page.evaluate(
         () =>
@@ -224,7 +224,7 @@ try {
     assert(jobText.output.size < jobText.title.size, JSON.stringify(jobText));
     assert.deepEqual(errors, []);
     await page.reload();
-    await page.locator('.overview-column .overview-card').first().waitFor();
+    await page.locator('.ch-wb-overview .overview-card').first().waitFor();
     await setJobs([]);
     await jobsCard.waitFor({ state: 'detached' });
 

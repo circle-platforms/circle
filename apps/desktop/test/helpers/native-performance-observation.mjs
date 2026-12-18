@@ -94,7 +94,7 @@ export function armNativeFeedback({ kind, selector, condition }) {
         )
           return false;
         if (
-          document.querySelector('.session-title')?.textContent.trim() !==
+          document.querySelector('.ch-wb-title')?.textContent.trim() !==
             expected.title ||
           !visible(transcript)
         )

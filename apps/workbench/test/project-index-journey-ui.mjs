@@ -59,8 +59,7 @@ try {
           );
           const index = box('.drawer-document.has-file .drawer-context-index');
           return (
-            document.getElementById('workbench-columns')?.dataset
-              .inspectorMode === mode &&
+            document.querySelector('.ch-wb')?.dataset.inspectorMode === mode &&
             !!content &&
             !!index &&
             content.width > 0 &&
@@ -68,7 +67,7 @@ try {
             index.left >= content.right - 1
           );
         },
-        width > 1050 ? 'split' : 'overlay',
+        width >= 1050 ? 'split' : 'overlay',
       );
       await page
         .locator('.file-view')

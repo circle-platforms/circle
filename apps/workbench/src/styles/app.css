@@ -38,101 +38,23 @@ pre:not(.ch-code-body) {
   height: 100%;
   min-height: 0;
 }
-.workbench {
-  display: grid;
-  grid-template-columns: 228px minmax(0, 1fr);
-  /* One row, and it cannot grow with the session list. A content-sized row
-     clips the composer at the bottom of the window, a little further each
-     time a session is added, and the page itself does not scroll. */
-  grid-template-rows: minmax(0, 1fr);
-  height: 100%;
-  overflow: hidden;
+.ch-wb {
+  /* The side column keeps the workbench's width: 252 px, 220 px in a window 1200 px wide or
+     less. The frame is the design library's (wbClass(), ch-wb-layout); it reads the width here. */
+  --nav-width: 252px;
 }
-/* The panel seen whole takes the workspace; the columns step aside but stay mounted, so
-   the conversation keeps what it holds for the way back. */
-.workspace-content > .columns {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
+/* The columns take their new widths at once. The open mode holds a terminal, an editor, a
+   browser's page and lists that lay themselves out by their box: a column sliding to its new
+   width squeezed the mode to 0 to 8 px for its first frames as the files mode opened beside
+   the overview, and left the changes list scrolled out of view. */
+.ch-wb-layout {
+  transition: none;
 }
-/* Seen whole: the panel takes the workspace, and the conversation keeps its own input
-   below it, as the chat stays in Codex's full view. Only the record steps aside. */
-.workspace-content > .columns.whole-under {
-  flex: 0 0 auto;
-  min-height: 0;
-}
-.workspace-content > .columns.whole-under .conversation > :not(.composer-area) {
+/* Seen whole, the open mode takes the conversation's room and the conversation keeps only
+   its message box under it (the frame's is-full): its find band, prompt line and banners
+   step aside with the record, and stay mounted for the way back. */
+.ch-wb.is-full .conversation > :not(.ch-wb-compose) {
   display: none;
-}
-/* Every level under the input then takes its height from it. The pinned layout
-   below fills the window instead, and would squeeze the input to nothing. */
-.workspace-content > .columns.whole-under > [data-group],
-.workspace-content > .columns.whole-under [data-panel],
-.workspace-content > .columns.whole-under [data-panel] > div,
-.workspace-content > .columns.whole-under .main-stack,
-.workspace-content > .columns.whole-under .conversation {
-  flex: 0 0 auto;
-  height: auto !important;
-  max-height: none !important;
-}
-/* The panel seen whole is the design library's drawer column (ch-wb-drawer); here only its room. */
-.inspector-full {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-}
-.inspector-full > .inspector {
-  flex: 1;
-  min-height: 0;
-}
-/* The grid item has to be allowed to shrink. Otherwise the session list grows
-   with its rows and the wheel has nothing to scroll. */
-.desktop-sidebar {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  min-height: 0;
-  height: 100%;
-  overflow: hidden;
-}
-.workspace {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  height: 100%;
-  min-height: 0;
-  overflow: hidden;
-}
-.workspace-content {
-  display: flex;
-  flex-direction: column;
-  flex: 1 1 0;
-  min-height: 0;
-  overflow: hidden;
-}
-.main-stack {
-  display: flex;
-  flex-direction: column;
-  position: relative;
-  flex: 1 1 0;
-  height: 100%;
-  min-height: 0;
-  overflow: hidden;
-}
-/* The side column fills the frame's first track; its parts (ch-wb-side-top, -scroll and -foot) give
-   their own room. */
-.sidebar {
-  flex: 1 1 auto;
-  height: 100%;
-}
-.brand {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  height: 60px;
-  padding: 0 8px;
 }
 
 /* The extensions' status lines are the design library's (ch-wb-side-status); here only
@@ -142,23 +64,6 @@ pre:not(.ch-code-body) {
   flex-direction: column;
   gap: 5px;
   padding: 8px 0;
-}
-/* The top bar is the design library's frame head (ch-wb-head): no rule under it, as the
-   conversation and the drawer share its ground. Here only its size and spacing. */
-.topbar {
-  height: 51px;
-  flex-shrink: 0;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 0 20px;
-  gap: 15px;
-}
-.topbar-actions {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-shrink: 0;
 }
 /* The prompt the conversation is scrolled past, above it: the library's quiet text and quiet
    link (Conversation's prompt navigation). Here only its width and the one line it keeps to. */
@@ -287,13 +192,6 @@ button.project-chip > span:first-of-type {
 .file-chip {
   /* A long name stops here, its extension still showing. */
   max-width: 240px;
-}
-/* The drawer is the design library's drawer column (ch-wb-drawer); here only its height. */
-.inspector {
-  display: flex;
-  flex-direction: column;
-  height: 100%;
-  min-height: 0;
 }
 .inspector-body {
   padding: 0 16px 16px;
@@ -680,9 +578,6 @@ textarea.short {
   padding: 10px 0;
 }
 @media (max-width: 1200px) {
-  .workbench {
-    grid-template-columns: 205px minmax(0, 1fr);
-  }
   .page {
     padding: 28px 24px;
   }
@@ -695,22 +590,6 @@ textarea.short {
   }
 }
 @media (max-width: 760px) {
-  .workbench {
-    display: block;
-  }
-  .desktop-sidebar {
-    display: none;
-  }
-  .workspace {
-    height: 100%;
-  }
-  .topbar {
-    padding: 0 12px;
-    height: 47px;
-  }
-  .topbar-actions {
-    gap: 2px;
-  }
   .conversation-heading {
     padding: 14px 17px;
   }
@@ -813,50 +692,6 @@ textarea.short {
   .connection-banner code {
     flex-basis: 100%;
   }
-}
-:root[data-desktop='darwin'] .workbench {
-  padding-top: 0;
-}
-/* On macOS the window's buttons sit in the first row with the brand and the top bar,
-   with no empty strip above them. The rows themselves move the window. */
-:root[data-desktop='darwin'] .workbench .brand,
-:root[data-desktop='darwin'] .workbench .topbar {
-  -webkit-app-region: drag;
-}
-:root[data-desktop='darwin']
-  .workbench
-  :is(.brand, .topbar)
-  :is(button, a, input, select, textarea, [role='button'], [tabindex]) {
-  -webkit-app-region: no-drag;
-}
-:root[data-desktop='darwin'] .workbench .brand {
-  /* Only the window's buttons are in this row. */
-  height: 52px;
-}
-:root[data-desktop='darwin'] .workbench .topbar {
-  height: 52px;
-}
-/* With the sidebar folded or hidden, the top bar starts after the window's buttons. */
-:root[data-desktop='darwin'] .workbench.sidebar-collapsed .topbar {
-  padding-left: 84px;
-}
-@media (max-width: 760px) {
-  :root[data-desktop='darwin'] .workbench .topbar {
-    padding-left: 84px;
-  }
-}
-:root[data-host='desktop'] .desktop-drag-region {
-  display: none;
-  position: fixed;
-  top: 0;
-  left: 0;
-  right: 0;
-  height: 28px;
-  -webkit-app-region: drag;
-  z-index: 20;
-}
-:root:not([data-desktop='darwin']) .desktop-drag-region {
-  display: none;
 }
 .native-browser {
   display: flex;
@@ -979,17 +814,6 @@ textarea.short {
 /* ── The Claude-style layout ─────────────────────────────────────────────────────
    One quiet top bar, a sidebar of folders and sessions, a narrow transcript of
    plain text and folded tool calls, and a round input box with a footbar under it. */
-.workbench {
-  grid-template-columns: 252px minmax(0, 1fr);
-}
-.workbench.sidebar-collapsed {
-  /* Hiding the sidebar takes it out of the grid. A zero first track would then
-     put the conversation in that track, so the transcript and composer vanish. */
-  grid-template-columns: minmax(0, 1fr);
-}
-.workbench.sidebar-collapsed .desktop-sidebar {
-  display: none;
-}
 /* A session under its project lines up with the project's name. */
 .session-row > .session-link {
   padding-left: 22px;
@@ -1009,57 +833,9 @@ button.sidebar-brand {
   cursor: pointer;
 }
 
-/* The top bar: the session's title and folder, the panels on the right. */
-.topbar {
-  height: 52px;
-  padding: 0 14px 0 22px;
-}
-.topbar-title {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-}
-/* The heading only names the title button for the outline: it lays the button out and adds
-   no line of its own. */
-.session-title {
-  display: flex;
-  margin: 0;
-  min-width: 0;
-}
-.session-title button {
-  /* The title hangs its padding into the bar's, so its words line up with the bar's edge;
-     it may be that much wider than its heading, otherwise it is cut by what it overhangs. */
-  max-width: min(46vw, calc(100% + 6px));
-  margin-left: -6px;
-}
-/* A page's name is the design library's (ch-wb-page-title); it hangs into the bar's padding
-   as the title button does, so its words line up with a session title's. */
-.page-title {
-  margin-left: -6px;
-}
-@media (max-width: 360px) {
-  .topbar {
-    gap: 6px;
-    padding-inline: 6px;
-  }
-  .topbar-title {
-    gap: 4px;
-  }
-  .topbar-actions {
-    gap: 0;
-  }
-  .topbar-actions .ch-icon-btn:not(.drawer-mode-button) {
-    width: 26px;
-    height: 26px;
-  }
-}
 .project-chip {
   max-width: 280px;
   overflow: hidden;
-}
-.topbar-actions {
-  gap: 2px;
 }
 
 /* The transcript: Circle writes plain text, your messages are bubbles on the right. It takes
@@ -1160,23 +936,14 @@ button.sidebar-brand {
   min-width: min(260px, var(--home-menu-width));
 }
 @media (max-width: 1200px) {
-  .workbench {
-    grid-template-columns: 220px minmax(0, 1fr);
+  .ch-wb {
+    --nav-width: 220px;
   }
   .project-chip {
     max-width: 180px;
   }
 }
 @media (max-width: 760px) {
-  .workbench {
-    display: block;
-  }
-  .topbar {
-    padding: 0 10px;
-  }
-  .project-chip {
-    display: none;
-  }
   .composer-area {
     padding: 0 12px 8px;
   }
@@ -1218,45 +985,6 @@ button.sidebar-brand {
   text-overflow: ellipsis;
   direction: rtl;
   text-align: left;
-}
-
-/* In a narrow window the side panel lies over the conversation on the right. */
-.workspace-content {
-  position: relative;
-}
-/* The resizable panel otherwise grows with the transcript and scrolls the
-   composer off a window that is not maximized. Pin the column and scroll
-   the transcript. The library sets height and overflow inline. */
-.workspace-content > .columns > [data-group] {
-  flex: 1 1 0;
-  min-height: 0;
-}
-.workspace-content [data-panel] {
-  height: 100% !important;
-  max-height: 100% !important;
-  overflow: hidden !important;
-}
-.workspace-content [data-panel] > div {
-  display: flex !important;
-  flex-direction: column;
-  height: 100% !important;
-  min-height: 0 !important;
-  overflow: hidden !important;
-}
-/* The column laid over the conversation keeps the design library's drawer column ground. */
-.inspector-overlay {
-  position: absolute;
-  top: 0;
-  right: 0;
-  bottom: 0;
-  z-index: 30;
-  display: flex;
-  flex-direction: column;
-  width: 100%;
-}
-.inspector-overlay > .inspector {
-  flex: 1;
-  min-height: 0;
 }
 
 /* The application's own update: a line and its next step in settings, a chip in the sidebar.
@@ -1329,44 +1057,6 @@ button.sidebar-brand {
 .browser-downloads {
   margin: 0 0 10px;
 }
-/* The work drawer has resource modes, then an optional index belonging to that mode. */
-.drawer-mode-toolbar {
-  display: flex;
-  align-items: center;
-  gap: 3px;
-  min-width: 0;
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-.drawer-mode-button {
-  position: relative;
-  flex: 0 0 auto;
-}
-/* The overview stands apart from the modes by the design library's separator
-   (ch-overview-sep); a mode's count sits on its icon's corner. */
-.drawer-mode-divider {
-  flex-shrink: 0;
-  align-self: center;
-  width: 1px;
-  height: 16px;
-  margin: 0 5px;
-}
-.topbar-title {
-  min-width: 100px;
-}
-/* The conversation title keeps its room: the mode buttons narrow as the top bar does. */
-.topbar {
-  container: topbar / inline-size;
-}
-@container topbar (max-width: 1119px) {
-  .drawer-mode-button {
-    width: 29px;
-  }
-}
-.topbar-actions {
-  min-width: 0;
-}
-
 .drawer-document {
   display: flex;
   flex-direction: column;
@@ -1404,47 +1094,6 @@ button.sidebar-brand {
 }
 .drawer-context-index > .context-index-content {
   padding: 0;
-}
-@media (max-width: 1100px) {
-  .topbar .project-chip {
-    display: none;
-  }
-  .drawer-mode-button {
-    width: 27px;
-  }
-}
-
-/* Keep the labelled resource strip scrollable inside its own allocation. A click must
-   never scroll the root document sideways to reveal an offscreen control. */
-.topbar-title {
-  flex: 1 1 100px;
-}
-.topbar-actions {
-  flex: 0 1 auto;
-  max-width: calc(100% - 120px);
-}
-.drawer-mode-toolbar {
-  flex: 1 1 auto;
-}
-/* Keep every drawer mode reachable without a hidden horizontal scroll in a very
-   narrow top bar. The title still truncates and keeps its full text in its tip. */
-@container topbar (max-width: 360px) {
-  .topbar-title {
-    min-width: 72px;
-    flex-basis: 72px;
-  }
-  .topbar-actions {
-    max-width: calc(100% - 78px);
-  }
-  .drawer-mode-toolbar {
-    gap: 1px;
-  }
-  .drawer-mode-button {
-    width: 23px;
-  }
-  .drawer-mode-divider {
-    margin-inline: 2px;
-  }
 }
 /* The file tree owns its scroll viewport; measuring an unbounded ancestor defeats
    row virtualization even when the outer index itself can scroll. */
@@ -1509,10 +1158,6 @@ button.sidebar-brand {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-/* Circle's name at the foot of the sidebar, left of search and settings. */
-.brand:empty {
-  height: 12px;
 }
 /* A path that opens its file: the path itself, marked only when pointed at */
 /* A path link keeps to one line and ends in an ellipsis where its room ends, */

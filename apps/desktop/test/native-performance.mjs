@@ -1305,7 +1305,7 @@ try {
     if (page) {
       report.actualVisibleOwnerOnFailure = await page.evaluate(() => ({
         url: location.href,
-        header: document.querySelector('.session-title')?.textContent,
+        header: document.querySelector('.ch-wb-title')?.textContent,
         selectedSidebar: [
           ...document.querySelectorAll(
             '.sidebar a.active,.sidebar a[aria-current]',

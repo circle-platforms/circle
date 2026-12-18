@@ -184,7 +184,7 @@ try {
         for (const height of [684, 970]) {
           await page.setViewportSize({ width, height });
           await page.goto(server.resolvedUrls.local[0] + '#/session/session1');
-          await page.locator('.workbench').waitFor();
+          await page.locator('.ch-wb').waitFor();
           await page.evaluate(
             () =>
               new Promise((resolve) =>
@@ -199,25 +199,23 @@ try {
             { language, theme },
           );
           await page.evaluate(() => document.fonts.ready);
-          // At most 1050 px wide the app closes the drawer (useNarrow in App.tsx), and
-          // the drawer and the overview then lie over the conversation. The close is a
+          // Under 1050 px the app closes the drawer (useWidth in App.tsx), and the
+          // drawer and the overview then lie over the conversation. The close is a
           // render after the narrow layout's, and a slow runner reports the new width
           // to the page late, so the drawer can read as open here and close a moment
-          // later. Wait for this width's layout and, after crossing into narrow, for
-          // that close, before reading or opening the drawer.
-          const narrow = width <= 1050;
+          // later. Wait for this width's layout (the frame lays the drawer over the
+          // conversation) and, after crossing into narrow, for that close, before
+          // reading or opening the drawer.
+          const narrow = width < 1050;
           await page.waitForFunction(
             (narrow) =>
-              document
-                .querySelector(
-                  '#workbench-columns > #inspector .inspector-column',
-                )
-                ?.classList.contains('inspector-overlay') === narrow,
+              getComputedStyle(document.querySelector('.ch-wb-drawer'))
+                .position === (narrow ? 'absolute' : 'static'),
             narrow,
           );
-          if (narrow && previousWidth > 1050)
+          if (narrow && previousWidth >= 1050)
             await page
-              .locator("#workbench-columns[data-inspector-mode='closed']")
+              .locator(".ch-wb[data-inspector-mode='closed']")
               .waitFor({ state: 'attached' });
           previousWidth = width;
           const browserPanel = page.getByRole('button', {
@@ -235,13 +233,13 @@ try {
           // Beside the conversation in a wide window, over it in a narrow one
           await page
             .locator(
-              `#workbench-columns[data-inspector-mode='${narrow ? 'overlay' : 'split'}']`,
+              `.ch-wb[data-inspector-mode='${narrow ? 'overlay' : 'split'}']`,
             )
             .waitFor({ state: 'attached' });
           // What a narrow mode lies over is inert: out of reach of the keyboard and of the
           // accessibility tree (#692).
           assert.equal(
-            await page.locator('.main-stack').evaluate((node) => node.inert),
+            await page.locator('.ch-wb-main').evaluate((node) => node.inert),
             narrow,
           );
           // Circle does not dock its own developer tools under the page.
@@ -405,15 +403,15 @@ try {
   for (const width of [760, 290]) {
     await page.setViewportSize({ width, height: 684 });
     await page.goto(server.resolvedUrls.local[0] + '#/session/session1');
-    await page.locator('.workbench').waitFor();
+    await page.locator('.ch-wb').waitFor();
     await page.evaluate(async () =>
       (await import('/src/i18n/index.ts')).setLanguage('en'),
     );
     const covered = () =>
-      page.locator('.main-stack').evaluate((node) => node.inert);
+      page.locator('.ch-wb-main').evaluate((node) => node.inert);
     const mode = (state) =>
       page
-        .locator(`#workbench-columns[data-inspector-mode='${state}']`)
+        .locator(`.ch-wb[data-inspector-mode='${state}']`)
         .waitFor({ state: 'attached' });
     const browserButton = page.getByRole('button', {
       name: 'browser panel',
@@ -436,7 +434,7 @@ try {
     assert.equal(await covered(), true);
     assert.equal(
       await page.evaluate(() =>
-        document.activeElement?.classList.contains('work-cluster'),
+        document.activeElement?.matches('.ch-wb-drawer > .ch-split-row'),
       ),
       true,
       `the focus moves over to the mode at ${width}px`,
@@ -456,7 +454,7 @@ try {
     for (let step = 0; step < 120 && !round; step++) {
       await page.keyboard.press('Tab');
       const where = await page.evaluate(() => ({
-        covered: !!document.activeElement?.closest('.main-stack'),
+        covered: !!document.activeElement?.closest('.ch-wb-main'),
         address: !!document.activeElement?.matches('.browser-url-field input'),
       }));
       assert.equal(
@@ -514,7 +512,7 @@ try {
     for (const theme of ['dark', 'light']) {
       await page.setViewportSize({ width: 1400, height: 684 });
       await page.goto(server.resolvedUrls.local[0] + '#/session/session1');
-      await page.locator('.workbench').waitFor();
+      await page.locator('.ch-wb').waitFor();
       await page.evaluate(
         async ({ language, theme }) => {
           (await import('/src/i18n/index.ts')).setLanguage(language);
@@ -691,7 +689,7 @@ try {
     .click();
   // The top bar and the browser render the same conversation
   await page
-    .locator('.session-title', { hasText: 'Review the request lifecycle' })
+    .locator('.ch-wb-title', { hasText: 'Review the request lifecycle' })
     .waitFor();
   await openBrowser();
   await page.evaluate(() => window.__browserCaptureFixture.resolve(2, 12, 2));
@@ -758,7 +756,7 @@ try {
   // screenshot's coordinates are taken before Circle clicks.
   await page.setViewportSize({ width: 1400, height: 684 });
   await page.goto(server.resolvedUrls.local[0] + '#/session/session1');
-  await page.locator('.workbench').waitFor();
+  await page.locator('.ch-wb').waitFor();
   await page.evaluate(async () => {
     await (await import('/src/i18n/index.ts')).setLanguage('en');
     window.__browserCaptureFixture.drive(false);

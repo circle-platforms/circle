@@ -156,7 +156,7 @@ try {
   // (1050 px or less, as a Windows runner's screen gives), where it waits for the top-bar
   // button; the button toggles it either way.
   const narrow = await page.evaluate(
-    () => matchMedia('(max-width: 1050px)').matches,
+    () => matchMedia('(width < 1050px)').matches,
   );
   const button = page.getByRole('button', {
     name: 'terminal panel',
@@ -209,7 +209,7 @@ try {
   // narrow window the terminal lies over the conversation, which is then inert
   // (#692): the composer can be neither filled nor focused, and stays as it was.
   const covered = await page
-    .locator('.main-stack')
+    .locator('.ch-wb-main')
     .evaluate((node) => node.inert);
   const draft = covered ? await composer.inputValue() : 'stays in the composer';
   if (!covered) await composer.fill(draft);
@@ -230,7 +230,7 @@ try {
   if (covered)
     assert.equal(
       await page.evaluate(
-        () => !!document.activeElement?.closest('.main-stack'),
+        () => !!document.activeElement?.closest('.ch-wb-main'),
       ),
       false,
       'the focus reached the conversation under a narrow terminal',
@@ -359,11 +359,11 @@ try {
     );
   else {
     await page.getByRole('button', { name: 'full view', exact: true }).click();
-    await page.locator('.workspace-content.whole').waitFor();
+    await page.locator('.ch-wb.is-full').waitFor();
     await page
       .getByRole('button', { name: 'full view', pressed: true, exact: true })
       .click();
-    await page.locator('.workspace-content.whole').waitFor({ state: 'hidden' });
+    await page.locator('.ch-wb.is-full').waitFor({ state: 'detached' });
   }
   // A disconnect closes the console; its last screen stays readable
   await page.evaluate(

@@ -88,13 +88,15 @@ try {
         for (const mode of width === 1400 ? ['split', 'full'] : ['overlay']) {
           const previousWidth = page.viewportSize().width;
           await page.setViewportSize({ width, height });
-          if (previousWidth > 1050 && width <= 1050) {
+          if (previousWidth >= 1050 && width < 1050) {
             // The same URL below does not reload the document. Let the original
             // narrow-layout effect close the formerly open wide Inspector before
             // deciding whether this scenario needs to open it again.
-            await page
-              .locator('.inspector-overlay')
-              .waitFor({ state: 'attached' });
+            await page.waitForFunction(
+              () =>
+                getComputedStyle(document.querySelector('.ch-wb-drawer'))
+                  .position === 'absolute',
+            );
             await page.waitForFunction(
               () =>
                 document
@@ -124,7 +126,7 @@ try {
           // Beside the conversation in a wide window, over it in a narrow one
           await page
             .locator(
-              `#workbench-columns[data-inspector-mode='${mode === 'overlay' ? 'overlay' : 'split'}']`,
+              `.ch-wb[data-inspector-mode='${mode === 'overlay' ? 'overlay' : 'split'}']`,
             )
             .waitFor({ state: 'attached' });
           if (mode === 'full') {
@@ -140,7 +142,7 @@ try {
             );
             await whole.click();
             await page
-              .locator('.workspace-content.whole > .inspector-full .inspector')
+              .locator('.ch-wb.is-full .ch-wb-mode > .inspector')
               .waitFor();
             assert.equal(
               await page
@@ -199,13 +201,12 @@ try {
                 inspector: box(inspector),
                 composer: box(document.querySelector('.composer-area')),
                 ancestors: [
-                  '.workbench',
-                  '.workspace',
-                  '.workspace-content',
-                  '.columns',
-                  '#workbench-columns',
-                  '#inspector',
-                  '.inspector-overlay',
+                  '.ch-wb',
+                  '.ch-wb-layout',
+                  '.ch-wb-main',
+                  '.ch-wb-drawer',
+                  '.ch-wb-drawer > .ch-split-row',
+                  '.ch-wb-mode',
                 ].map((selector) => {
                   const n = document.querySelector(selector);
                   if (!n) return { selector, missing: true };
@@ -327,12 +328,10 @@ try {
           if (mode === 'full') {
             // Escape leaves full view, and the split comes back with the page in it
             await page.keyboard.press('Escape');
-            await page
-              .locator('.inspector-full')
-              .waitFor({ state: 'detached' });
+            await page.locator('.ch-wb.is-full').waitFor({ state: 'detached' });
             await page
               .locator(
-                "#workbench-columns[data-inspector-mode='split'] .work-drawer .native-browser",
+                ".ch-wb[data-inspector-mode='split'] .work-drawer .native-browser",
               )
               .waitFor();
           }

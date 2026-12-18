@@ -756,10 +756,10 @@ try {
           name: 'background jobs panel, 1 job running',
           exact: true,
         })
-        .locator('.drawer-mode-badge');
+        .locator('.ch-count');
       await jobsBadge.waitFor();
       assert.equal(await jobsBadge.textContent(), '1');
-      assert.equal(await toggle.locator('.drawer-mode-badge').count(), 0);
+      assert.equal(await toggle.locator('.ch-count').count(), 0);
       assert.equal(
         await strip
           .getByRole('tab', { name: 'node managed-display.cjs', exact: true })

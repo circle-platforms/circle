@@ -9,7 +9,7 @@ import { launchTestBrowser } from './helpers/browser.mjs';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import { mkdir, writeFile } from 'node:fs/promises';
-import { settledLayout } from './helpers/settled-layout.mjs';
+import { frameMoved, settledLayout } from './helpers/settled-layout.mjs';
 const root = fileURLToPath(new URL('..', import.meta.url));
 const out =
   process.env.CIRCLE_BROWSER_CHROME_EVIDENCE ||
@@ -74,6 +74,8 @@ try {
       const keyListeners = new Set();
       const calls = [];
       const placements = [];
+      // Where the page was placed each time, as the panel measured its box
+      const rects = [];
       const emit = () => {
         for (const listener of listeners)
           listener(JSON.parse(JSON.stringify(state)));
@@ -81,6 +83,7 @@ try {
       window.__browser = {
         calls,
         placements,
+        rects,
         state,
         emit,
         set: (values) => {
@@ -143,6 +146,7 @@ try {
           // The main process places the page where the panel measured it, and says so
           browserBounds: async (id, rect, visible, host) => {
             placements.push(visible);
+            rects.push([rect.x, rect.y, rect.width, rect.height]);
             return {
               ...JSON.parse(JSON.stringify(state)),
               applied: host === state.host,
@@ -239,7 +243,7 @@ try {
     await page.locator('.native-browser .browser-tab').first().waitFor();
   };
   await page.goto(server.resolvedUrls.local[0] + '#/session/session1');
-  await page.locator('.workbench').waitFor();
+  await page.locator('.ch-wb').waitFor();
   await openBrowser();
   const address = page.getByRole('textbox', {
     name: 'browser address',
@@ -289,6 +293,47 @@ try {
   });
   checks.push(
     'a dialog that closes, or a window that comes back, places the page with no frames coming',
+  );
+
+  // In a narrow window the drawer slides in over the conversation, moving the page's box
+  // without changing its size: the page follows it, and is placed where the slide ends.
+  await page.setViewportSize({ width: 900, height: 820 });
+  await page.locator(".ch-wb[data-inspector-mode='closed']").waitFor({
+    state: 'attached',
+  });
+  await openBrowser();
+  await page.locator(".ch-wb[data-inspector-mode='overlay']").waitFor({
+    state: 'attached',
+  });
+  await frameMoved(page);
+  await settledLayout(page);
+  await page.waitForFunction(
+    () => {
+      const r = document
+        .querySelector('.native-browser-viewport')
+        .getBoundingClientRect();
+      const last = window.__browser.rects.at(-1);
+      return (
+        window.__browser.placements.at(-1) === true &&
+        JSON.stringify(last) === JSON.stringify([r.x, r.y, r.width, r.height])
+      );
+    },
+    null,
+    { timeout: 3000, polling: 100 },
+  );
+  const slid = await viewportRect();
+  assert.ok(slid[0] + slid[2] <= 901, JSON.stringify(slid));
+  await page.setViewportSize({ width: 1400, height: 820 });
+  await page
+    .locator(
+      ".ch-wb[data-inspector-mode='closed'], .ch-wb[data-inspector-mode='split']",
+    )
+    .first()
+    .waitFor({ state: 'attached' });
+  await openBrowser();
+  await placedLast(true);
+  checks.push(
+    'the page follows the drawer sliding in over a narrow conversation',
   );
 
   // Tabs: an icon or a spinner, the title cut short with all of it as the tooltip,
@@ -913,9 +958,7 @@ try {
         if (mode === 'full') {
           await wholeButton.click();
           await page
-            .locator(
-              '.workspace-content.whole > .inspector-full .native-browser',
-            )
+            .locator('.ch-wb.is-full .ch-wb-drawer .native-browser')
             .waitFor();
         }
         await settledLayout(page);
@@ -1014,7 +1057,7 @@ try {
           });
           assert.equal(await exit.getAttribute('aria-pressed'), 'true');
           await exit.click();
-          await page.locator('.inspector-full').waitFor({ state: 'detached' });
+          await page.locator('.ch-wb.is-full').waitFor({ state: 'detached' });
         }
         shots.push({ name, width: Math.round(panel.width) });
       }

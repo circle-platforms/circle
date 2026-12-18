@@ -1,29 +1,7 @@
-/* The right-hand column: the overview, then the mode the person opened beside it. */
-.work-cluster {
-  display: flex;
-  flex: 1 1 0;
-  flex-direction: row;
-  min-width: 0;
-  min-height: 0;
-}
-/* It holds the focus only while it lies over the conversation, so that esc is heard. */
-.work-cluster:focus {
+/* The right-hand column's row (the frame's overview, the handle and the open mode) holds the
+   focus only while it lies over the conversation or is seen whole, so that esc is heard. */
+.ch-wb-drawer > .ch-split-row:focus {
   outline: none;
-}
-/* The overview is the design library's (ch-overview), on the drawer column's ground, with
-   no rule between it and the conversation. */
-.work-cluster > .overview-column {
-  flex: none;
-  width: 380px;
-  min-width: 380px;
-  min-height: 0;
-}
-.work-cluster > .inspector-resource-host {
-  flex: 1 1 0;
-  min-width: 0;
-}
-.work-cluster > .inspector-resource-host[hidden] {
-  display: none;
 }
 
 /* The overview's own layout: its context meter's width in the summary line, a subagent's
@@ -72,10 +50,4 @@
 .overview-action {
   flex: none;
   margin-left: auto;
-}
-
-/* In a narrow window the overview lies over the conversation, as a drawer does. */
-.inspector-overlay .overview-column {
-  width: 100%;
-  min-width: 0;
 }

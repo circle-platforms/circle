@@ -357,7 +357,9 @@ try {
             await page
               .getByRole('button', { name: 'full view', exact: true })
               .click();
-            await page.locator('.inspector-full .inspector').waitFor();
+            await page
+              .locator('.ch-wb.is-full .ch-wb-mode > .inspector')
+              .waitFor();
             assert.equal(
               await page.locator('.inspector').count(),
               1,
@@ -392,7 +394,7 @@ try {
             );
             assert.equal(
               await page
-                .locator('.inspector-full')
+                .locator('.ch-wb.is-full .ch-wb-drawer > .ch-split-row')
                 .evaluate((node) => node === document.activeElement),
               true,
               'full view receives focus for Escape',
@@ -400,7 +402,9 @@ try {
             await page.screenshot({
               path: join(output, `${width}-${theme}-full-${turn}.png`),
             });
-            const full = await page.locator('.inspector-full').boundingBox();
+            const full = await page
+              .locator('.ch-wb.is-full .ch-wb-drawer')
+              .boundingBox();
             assert.ok(
               full.width > 600 && full.height > 100,
               'original full panel fills available workspace',
@@ -412,9 +416,7 @@ try {
             assert.equal(current.pid, pid);
             assert.equal(current.status, 'running');
             await page.keyboard.press('Escape');
-            await page
-              .locator('.inspector-full')
-              .waitFor({ state: 'detached' });
+            await page.locator('.ch-wb.is-full').waitFor({ state: 'detached' });
             assert.equal(
               await original.evaluate((node) => node.isConnected),
               true,

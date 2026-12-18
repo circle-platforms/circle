@@ -314,7 +314,7 @@ try {
       name: 'subagents panel, running a subagent',
       exact: true,
     })
-    .locator('.drawer-mode-badge');
+    .locator('.ch-count');
   assert.equal(await subagentsBadge.innerText(), '1');
   const subagentRow = inProgress.locator('.overview-row').filter({
     has: page.locator('.overview-name', { hasText: /^general-purpose$/ }),

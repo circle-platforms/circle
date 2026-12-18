@@ -303,12 +303,10 @@ try {
     // A narrow window lays a mode or the overview over the conversation: the request was
     // answered in the conversation, and nothing was opened over it.
     await page
-      .locator('.inspector-overlay')
+      .locator(".ch-wb[data-inspector-mode='overlay'] .ch-wb-drawer")
       .waitFor({ state: 'hidden', timeout: 1500 });
     assert.equal(
-      await page
-        .locator('#workbench-columns')
-        .getAttribute('data-inspector-mode'),
+      await page.locator('.ch-wb').getAttribute('data-inspector-mode'),
       'closed',
     );
   }

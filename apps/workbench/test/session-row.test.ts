@@ -86,7 +86,7 @@ test('the first row and the side column top are the sidebar chrome, the session 
       pointerOnSidebarChrome(new Probe(matches) as unknown as EventTarget);
     // The top's own room counts, not only its navs, as the navs add no box of their own
     assert.equal(at('.ch-wb-side-top'), true);
-    assert.equal(at('.brand'), true);
+    assert.equal(at('.ch-wb-side-chrome'), true);
     assert.equal(at('.ch-wb-side-scroll', '.project-list'), false);
   } finally {
     scope.Element = saved;

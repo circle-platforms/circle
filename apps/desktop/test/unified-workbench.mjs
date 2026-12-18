@@ -325,7 +325,7 @@ try {
   const editor = drawer.locator('.native-code-editor').first();
   await editor.locator('.view-lines').first().waitFor();
   assert.equal(
-    await page.locator('.main-stack > .file-view').count(),
+    await page.locator('.ch-wb-main > .file-view').count(),
     0,
     'file details belong to drawer',
   );

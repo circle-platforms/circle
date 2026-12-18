@@ -68,7 +68,7 @@ export function pointerOnSidebarChrome(target: EventTarget | null): boolean {
     !!target &&
     typeof Element !== 'undefined' &&
     target instanceof Element &&
-    !!target.closest(`.${WB_PARTS.sideTop}, .brand`)
+    !!target.closest(`.${WB_PARTS.sideTop}, .${WB_PARTS.sideChrome}`)
   );
 }
 

@@ -88,14 +88,14 @@ try {
           name: 'background jobs panel, 1 job running',
           exact: true,
         })
-        .locator('.drawer-mode-badge')
+        .locator('.ch-count')
         .textContent(),
       '1',
     );
     assert.equal(
       await page
         .getByRole('button', { name: 'terminal panel', exact: true })
-        .locator('.drawer-mode-badge')
+        .locator('.ch-count')
         .count(),
       0,
     );

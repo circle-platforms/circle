@@ -3,27 +3,12 @@
   "known": [
     {
       "rule": "ownership",
-      "key": "brand",
-      "issue": 694
-    },
-    {
-      "rule": "ownership",
       "key": "catalog-layout",
       "issue": 694
     },
     {
       "rule": "ownership",
-      "key": "columns",
-      "issue": 694
-    },
-    {
-      "rule": "ownership",
       "key": "composer-toolbar",
-      "issue": 694
-    },
-    {
-      "rule": "ownership",
-      "key": "desktop-sidebar",
       "issue": 694
     },
     {
@@ -38,17 +23,7 @@
     },
     {
       "rule": "ownership",
-      "key": "main-stack",
-      "issue": 694
-    },
-    {
-      "rule": "ownership",
       "key": "page",
-      "issue": 694
-    },
-    {
-      "rule": "ownership",
-      "key": "session-title",
       "issue": 694
     },
     {
@@ -59,11 +34,6 @@
     {
       "rule": "ownership",
       "key": "tasks-actions",
-      "issue": 694
-    },
-    {
-      "rule": "ownership",
-      "key": "topbar-title",
       "issue": 694
     },
     {
@@ -88,21 +58,6 @@
     },
     {
       "rule": "ownership",
-      "key": "workbench",
-      "issue": 694
-    },
-    {
-      "rule": "ownership",
-      "key": "workspace",
-      "issue": 694
-    },
-    {
-      "rule": "ownership",
-      "key": "workspace-content",
-      "issue": 694
-    },
-    {
-      "rule": "ownership",
       "key": "context-index-content",
       "issue": 695
     },
@@ -123,11 +78,6 @@
     },
     {
       "rule": "ownership",
-      "key": "drawer-mode-toolbar",
-      "issue": 695
-    },
-    {
-      "rule": "ownership",
       "key": "files-panel",
       "issue": 695
     },
@@ -138,27 +88,12 @@
     },
     {
       "rule": "ownership",
-      "key": "inspector-resource-host",
-      "issue": 695
-    },
-    {
-      "rule": "ownership",
       "key": "inspector-resource-view",
       "issue": 695
     },
     {
       "rule": "ownership",
-      "key": "overview-column",
-      "issue": 695
-    },
-    {
-      "rule": "ownership",
       "key": "resizable-context-index",
-      "issue": 695
-    },
-    {
-      "rule": "ownership",
-      "key": "work-cluster",
       "issue": 695
     },
     {

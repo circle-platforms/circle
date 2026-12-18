@@ -1622,7 +1622,22 @@ try {
         };
       };
       return {
-        content: at('.workspace-content'),
+        // The room under the top bar, which the conversation and the drawer share
+        content: (() => {
+          const head = document
+            .querySelector('.ch-wb-head')
+            .getBoundingClientRect();
+          const frame = document
+            .querySelector('.ch-wb-layout')
+            .getBoundingClientRect();
+          return {
+            x: Math.round(head.x),
+            y: Math.round(head.bottom),
+            width: Math.round(head.width),
+            height: Math.round(frame.bottom - head.bottom),
+            shown: true,
+          };
+        })(),
         panel: at('.inspector'),
         composer: at('.composer-area'),
         transcript: at('.transcript'),
@@ -1643,7 +1658,7 @@ try {
   // the panel over the conversation, where the full view has nothing to fill: there it is
   // not offered, and the split checks below need a wider window.
   const besideChat = await page.evaluate(
-    () => !document.querySelector('.inspector-overlay'),
+    () => !document.querySelector(".ch-wb[data-inspector-mode='overlay']"),
   );
   if (!besideChat) {
     assert.equal(
@@ -1765,7 +1780,7 @@ try {
     await wholeButton('full view').click();
     await page.keyboard.press('Escape');
     assert.equal(
-      await page.evaluate(() => !!document.querySelector('.inspector-full')),
+      await page.evaluate(() => !!document.querySelector('.ch-wb.is-full')),
       false,
       'Escape leaves the full view',
     );

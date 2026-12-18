@@ -57,7 +57,7 @@ try {
         exact: true,
       });
     const overviewButton = page.locator(
-      '.drawer-mode-toolbar > .drawer-mode-button',
+      '.ch-wb-modes > [data-mode="overview"]',
     );
     const overview = page.locator('aside.overview');
     if ((await overviewButton.first().getAttribute('aria-pressed')) !== 'true')
@@ -231,14 +231,14 @@ try {
     await page.waitForFunction(
       () =>
         document
-          .querySelector('.drawer-mode-toolbar > .drawer-mode-button')
+          .querySelector('.ch-wb-modes > [data-mode="overview"]')
           ?.getAttribute('aria-pressed') === 'true',
     );
     await overviewButton.first().click();
     await page.waitForFunction(
       () =>
         document
-          .querySelector('.drawer-mode-toolbar > .drawer-mode-button')
+          .querySelector('.ch-wb-modes > [data-mode="overview"]')
           ?.getAttribute('aria-pressed') === 'false',
     );
     await page.getByRole('textbox', { name: w('message', '消息') }).focus();
@@ -246,7 +246,7 @@ try {
     await page.waitForFunction(
       () =>
         document
-          .querySelector('.drawer-mode-toolbar > .drawer-mode-button')
+          .querySelector('.ch-wb-modes > [data-mode="overview"]')
           ?.getAttribute('aria-pressed') === 'true',
     );
 
@@ -257,7 +257,7 @@ try {
     await page.waitForFunction(
       (name) =>
         document
-          .querySelector(`.drawer-mode-button[aria-label="${name}"]`)
+          .querySelector(`.ch-wb-modes > [aria-label="${name}"]`)
           ?.getAttribute('aria-pressed') === 'true',
       w('terminal panel', '终端 面板'),
     );

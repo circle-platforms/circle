@@ -674,7 +674,12 @@ try {
       .click();
     const certificate = approval('trusts an untrusted certificate');
     await certificate.waitFor();
-    assert.equal(await page.locator('.inspector-overlay:visible').count(), 0);
+    assert.equal(
+      await page
+        .locator(".ch-wb[data-inspector-mode='overlay'] .ch-wb-drawer:visible")
+        .count(),
+      0,
+    );
     const allowCertificate = certificate.getByRole('button', {
       name: 'allow once',
       exact: true,
@@ -698,7 +703,12 @@ try {
       .waitFor();
     // The inspector stays mounted, hidden, so its resources survive: the panel
     // must not be shown, which a DOM count cannot tell.
-    assert.equal(await page.locator('.inspector-overlay:visible').count(), 0);
+    assert.equal(
+      await page
+        .locator(".ch-wb[data-inspector-mode='overlay'] .ch-wb-drawer:visible")
+        .count(),
+      0,
+    );
     assert.match(
       await textOf('proceed'),
       /Circle proceeded, approved by the user/,
