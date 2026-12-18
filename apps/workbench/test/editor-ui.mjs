@@ -823,8 +823,24 @@ try {
     'A read overtaken by several own saves settles without a false change notice',
   );
   await appendTo('x');
+  const readsBeforeTouch = await switched.evaluate(
+    () => window.__mainReads ?? 0,
+  );
   await switched.evaluate(() =>
     fetch('/__editor_workspace?touch=1', { method: 'POST' }),
+  );
+  // The touch gives the file a new revision. A save sent before the page has read it again
+  // carries the old one and is refused as a change on disk, so the save waits for that read
+  // and for the frame after it (#704).
+  await switched.waitForFunction(
+    (before) => (window.__mainReads ?? 0) > before,
+    readsBeforeTouch,
+  );
+  await switched.evaluate(
+    () =>
+      new Promise((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(resolve)),
+      ),
   );
   await switched
     .getByText('all changes saved', { exact: true })

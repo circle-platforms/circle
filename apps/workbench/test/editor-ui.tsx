@@ -137,6 +137,27 @@ if (nativeFixture) {
         body: JSON.stringify(command),
       });
       const reply = await response.json();
+      // How many reads of main.ts the page has had back: a check that saves after the file
+      // was touched waits for the read that follows the touch (#704).
+      const { service, method, params } =
+        (
+          command as {
+            payload?: {
+              service?: string;
+              method?: string;
+              params?: { path?: string };
+            };
+          }
+        ).payload ?? {};
+      if (
+        service === 'documents' &&
+        method === 'read' &&
+        params?.path === 'main.ts' &&
+        reply.ok
+      ) {
+        const counted = window as { __mainReads?: number };
+        counted.__mainReads = (counted.__mainReads ?? 0) + 1;
+      }
       if (command.payload?.service === 'events' && reply.ok) {
         const session = currentSession(runtime.getSnapshot());
         reply.data.events = reply.data.events.map((event: object) => ({
