@@ -1,3 +1,4 @@
+import { wbClass, wbPageClass } from 'circle-design/components/workbench-shell';
 import { Tooltip } from 'radix-ui';
 import { createRoot } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
@@ -244,10 +245,13 @@ createRoot(document.getElementById('root')!).render(
   <Tooltip.Provider delayDuration={0}>
     <MemoryRouter>
       <RuntimeProvider runtime={runtime}>
-        {/* As on the plugin's page, which sets the card's width. */}
-        <main className="page plugin-detail-page">
-          <GitHubConnectionCard />
-        </main>
+        {/* As on the plugin's page, which sets the card's width, in the window's frame,
+            whose width sets the page's room. */}
+        <div className={wbClass()}>
+          <main className={`${wbPageClass()} plugin-detail-page`}>
+            <GitHubConnectionCard />
+          </main>
+        </div>
       </RuntimeProvider>
     </MemoryRouter>
   </Tooltip.Provider>,

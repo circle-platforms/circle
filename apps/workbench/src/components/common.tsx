@@ -8,11 +8,14 @@ import {
   type BadgeTone,
 } from 'circle-design/components/badge';
 import {
+  createContext,
   type HTMLAttributes,
   type InputHTMLAttributes,
   type KeyboardEvent,
   type ReactNode,
+  useContext,
 } from 'react';
+import { wbPageClass } from 'circle-design/components/workbench-shell';
 import { segClass } from 'circle-design/components/segmented';
 import { switchClass, switchCtlClass } from 'circle-design/components/switch';
 import { FILE_PARTS, fileClass } from 'circle-design/components/file-chip';
@@ -59,6 +62,9 @@ export {
   TECH_PRE,
   usePressAction,
 } from './ui';
+/** Pages shown inside another frame, the settings dialog's, which gives them their room and
+ *  their scroll. */
+export const EmbeddedPages = createContext(false);
 export function Page({
   title,
   description,
@@ -72,8 +78,9 @@ export function Page({
   className?: string;
   children: ReactNode;
 }) {
+  const embedded = useContext(EmbeddedPages);
   return (
-    <section className={`page ${className}`.trim()}>
+    <section className={`${wbPageClass({ embedded })} ${className}`.trim()}>
       <header className={pageHeadClass()}>
         <div className={PAGE_HEAD_PARTS.top}>
           <div className={PAGE_HEAD_PARTS.main}>

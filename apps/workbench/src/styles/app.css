@@ -303,12 +303,6 @@ button.project-chip > span:first-of-type {
   text-overflow: ellipsis;
   text-align: left;
 }
-.page {
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
-  padding: 32px 36px 60px;
-}
 .list-toolbar {
   margin: 15px 0;
 }
@@ -361,23 +355,10 @@ button.project-chip > span:first-of-type {
 .settings-block.first {
   margin-top: 0;
 }
-.catalog-layout {
-  display: grid;
-  grid-template-columns: 220px minmax(0, 1fr);
-  gap: 27px;
-  min-height: 420px;
-}
-/* The list and the one chosen are the design library's catalog (ch-wb-catalog and its
-   detail); here only their room. */
-.catalog-layout > div:first-child {
-  padding-right: 20px;
-}
+/* The list and the one chosen are the design library's catalogs (ch-wb-catalogs); here only
+   a row's room. */
 .catalog-row {
   margin: 2px 0;
-}
-.catalog-detail {
-  min-width: 0;
-  padding-top: 5px;
 }
 .detail-title {
   display: flex;
@@ -578,15 +559,8 @@ textarea.short {
   padding: 10px 0;
 }
 @media (max-width: 1200px) {
-  .page {
-    padding: 28px 24px;
-  }
   .model-row .ch-row-meta > span:nth-child(3) {
     display: none;
-  }
-  .catalog-layout {
-    grid-template-columns: 180px minmax(0, 1fr);
-    gap: 20px;
   }
 }
 @media (max-width: 760px) {
@@ -631,9 +605,6 @@ textarea.short {
   .dialog-content .inspector-body {
     padding: 0 12px 15px;
   }
-  .page {
-    padding: 23px 17px;
-  }
   .ch-page-head {
     align-items: flex-start;
     gap: 12px;
@@ -647,20 +618,10 @@ textarea.short {
   .model-row .ch-badge {
     display: none;
   }
-  .catalog-layout {
-    display: block;
-  }
-  .catalog-layout > div:first-child {
-    padding: 0;
-    margin-bottom: 25px;
-  }
   .catalog-row {
     display: inline-flex;
     width: auto;
     padding: 10px;
-  }
-  .catalog-detail {
-    padding-top: 20px;
   }
   .tool-definition summary {
     flex-wrap: wrap;

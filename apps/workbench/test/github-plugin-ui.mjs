@@ -57,8 +57,8 @@ try {
             const card = document.querySelector('#github-connection');
             return {
               page:
-                document.querySelector('.page').scrollWidth -
-                document.querySelector('.page').clientWidth,
+                document.querySelector('.ch-wb-page').scrollWidth -
+                document.querySelector('.ch-wb-page').clientWidth,
               card: card.scrollWidth - card.clientWidth,
             };
           });

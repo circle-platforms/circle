@@ -713,7 +713,7 @@ export function SkillsPage() {
         </form>
       )}
       {snapshot.skills.length ? (
-        <div className="catalog-layout">
+        <div className={WB_PARTS.catalogs}>
           <div className={WB_PARTS.catalog}>
             <SearchInput
               value={query}
@@ -743,7 +743,7 @@ export function SkillsPage() {
                 </button>
               ))}
           </div>
-          <div className={`${WB_PARTS.catalogDetail} catalog-detail`}>
+          <div className={WB_PARTS.catalogDetail}>
             {selected && (
               <>
                 <div className={`${SECTION_PARTS.head} detail-title`}>
@@ -836,7 +836,7 @@ export function CommandsPage() {
       }
     >
       {snapshot.commands.length ? (
-        <div className="catalog-layout">
+        <div className={WB_PARTS.catalogs}>
           <div className={WB_PARTS.catalog}>
             <SearchInput
               value={query}
@@ -869,7 +869,7 @@ export function CommandsPage() {
                 </button>
               ))}
           </div>
-          <div className={`${WB_PARTS.catalogDetail} catalog-detail`}>
+          <div className={WB_PARTS.catalogDetail}>
             {selected && (
               <>
                 <div className={`${SECTION_PARTS.head} detail-title`}>

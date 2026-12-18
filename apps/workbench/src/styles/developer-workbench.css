@@ -47,7 +47,7 @@
   margin: 8px 0;
 }
 
-.page.plugin-detail-page > * {
+.ch-wb-page.plugin-detail-page > * {
   max-width: 760px;
 }
 .inspector-body.flush {

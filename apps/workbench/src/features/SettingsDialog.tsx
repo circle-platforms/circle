@@ -1,5 +1,5 @@
 import { KnowledgeSyncSettings } from './KnowledgeSyncSettings';
-import { Modal } from '../components/common';
+import { EmbeddedPages, Modal } from '../components/common';
 import { useRuntime } from '../app/context';
 import { t } from '../i18n';
 import {
@@ -151,12 +151,15 @@ export function SettingsDialog({
         onSelect={(id) => onSelect(id as SettingsSectionId)}
       >
         <VersionRequirementBanner />
-        <Section
-          key={active}
-          id={active}
-          onDialog={onDialog}
-          onClose={onClose}
-        />
+        {/* The dialog gives a page its room and its scroll */}
+        <EmbeddedPages value>
+          <Section
+            key={active}
+            id={active}
+            onDialog={onDialog}
+            onClose={onClose}
+          />
+        </EmbeddedPages>
       </SettingsLayout>
     </Modal>
   );

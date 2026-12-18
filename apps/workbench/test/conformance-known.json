@@ -3,11 +3,6 @@
   "known": [
     {
       "rule": "ownership",
-      "key": "catalog-layout",
-      "issue": 694
-    },
-    {
-      "rule": "ownership",
       "key": "composer-toolbar",
       "issue": 694
     },
@@ -19,11 +14,6 @@
     {
       "rule": "ownership",
       "key": "home-composer",
-      "issue": 694
-    },
-    {
-      "rule": "ownership",
-      "key": "page",
       "issue": 694
     },
     {

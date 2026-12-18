@@ -1,3 +1,4 @@
+import { wbPageClass } from 'circle-design/components/workbench-shell';
 import { Tooltip } from 'radix-ui';
 import { createRoot } from 'react-dom/client';
 import { useState } from 'react';
@@ -76,7 +77,11 @@ function Fixture() {
           }}
         >
           {/* A long page, to see that a new group starts at its top. */}
-          <section className="page" key={active} data-group={active}>
+          <section
+            className={wbPageClass({ embedded: true })}
+            key={active}
+            data-group={active}
+          >
             <header className="ch-page-head">
               <div className="ch-page-head-top">
                 <div className="ch-page-head-main">

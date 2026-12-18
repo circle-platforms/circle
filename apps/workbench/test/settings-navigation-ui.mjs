@@ -155,7 +155,7 @@ try {
         await items.nth(1).click();
         assert.equal(
           await page
-            .locator('.settings-sections .page')
+            .locator('.settings-sections .ch-wb-page')
             .getAttribute('data-group'),
           'shortcuts',
         );
