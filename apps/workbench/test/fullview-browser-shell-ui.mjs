@@ -158,7 +158,7 @@ try {
             const geometry = await page.evaluate(() => {
               const selectors = [
                 '.inspector-body',
-                '.inspector-resource-view[data-inspector-resource=browser]:not([hidden])',
+                '[data-inspector-resource=browser]:not([hidden])',
                 '.native-browser',
                 '.native-browser-viewport',
                 '.native-browser-frame',

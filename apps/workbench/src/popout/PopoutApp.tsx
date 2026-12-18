@@ -141,7 +141,7 @@ export function PopoutApp({
           >
             <div className="inspector-body flush">
               <div
-                className="inspector-resource-view"
+                className={drawerPanelClass({ flush: true })}
                 data-inspector-resource={kind}
               >
                 {kind === 'browser' ? (

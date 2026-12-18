@@ -88,11 +88,6 @@
     },
     {
       "rule": "ownership",
-      "key": "inspector-resource-view",
-      "issue": 695
-    },
-    {
-      "rule": "ownership",
       "key": "resizable-context-index",
       "issue": 695
     },

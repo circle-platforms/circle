@@ -311,7 +311,7 @@ function InspectorResources(
           >
             <div
               hidden={id !== props.panel}
-              className="inspector-resource-view"
+              className={drawerPanelClass({ flush: true })}
               data-inspector-resource={id}
             >
               {id === 'files' ? (

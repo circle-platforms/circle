@@ -168,7 +168,7 @@ function Fixture() {
           >
             <div className="inspector-body flush">
               <div
-                className="inspector-resource-view"
+                className={drawerPanelClass({ flush: true })}
                 data-inspector-resource="terminal"
               >
                 {mounted && <TerminalMode sessionId={session} visible={open} />}
