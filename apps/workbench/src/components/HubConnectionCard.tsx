@@ -261,7 +261,7 @@ export function HubConnectionCard({
         >
           {integration.feedback}
           {!row && (
-            <p className="hub-status">
+            <p className={CARD_PARTS.note}>
               {t(
                 'Type your Hub’s IP address. Circle then opens the Hub’s page, where you sign in with your Hub user name and password.',
               )}
@@ -327,7 +327,7 @@ export function HubConnectionCard({
             </form>
           )}
           {row && (
-            <p className="hub-status">
+            <p className={CARD_PARTS.note}>
               {t('Hub at {address}', { address: hubAddress(row.url) })}
               {(row.status === 'connected' || row.mcpConnected) &&
                 ' · ' +
@@ -339,19 +339,22 @@ export function HubConnectionCard({
             </p>
           )}
           {mustChangeNotice && (
-            <p className="hub-status" role="note">
+            <p className={CARD_PARTS.note} role="note">
               {mustChangeNotice}
             </p>
           )}
           {leftOut.length > 0 && (
-            <p className="hub-status" role="note">
+            <p className={CARD_PARTS.note} role="note">
               {t('Hub components left out: {list}', {
                 list: leftOut.join('; '),
               })}
             </p>
           )}
           {available && signIn && (
-            <HubSignInGuidance signIn={signIn} statusClassName="hub-status" />
+            <HubSignInGuidance
+              signIn={signIn}
+              statusClassName={CARD_PARTS.note}
+            />
           )}
           {available && activeCertificate && !signIn && (
             <CertificateTrustPrompt
@@ -398,7 +401,7 @@ export function HubConnectionCard({
               </div>
             )}
           {error && (
-            <p className="hub-message" role="alert">
+            <p className={CARD_PARTS.note} role="alert">
               {error}
             </p>
           )}

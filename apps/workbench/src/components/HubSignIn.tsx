@@ -132,7 +132,7 @@ export function HubReloginForm({
       className={className ? `hub-relogin ${className}` : 'hub-relogin'}
       onSubmit={submit}
     >
-      <p className="hub-status" role="note">
+      <p className={BANNER_PARTS.text} role="note">
         {t(
           'Your Hub sign-in expired or was revoked. Enter your password to reconnect in place without losing this conversation.',
         )}
@@ -172,12 +172,12 @@ export function HubReloginForm({
         </div>
       </div>
       {mustChangeNotice && (
-        <p className="hub-status" role="note">
+        <p className={BANNER_PARTS.text} role="note">
           {mustChangeNotice}
         </p>
       )}
       {error && (
-        <p className="hub-message" role="alert">
+        <p className={BANNER_PARTS.text} role="alert">
           {error}
         </p>
       )}
@@ -300,7 +300,7 @@ export function CertificateTrustPrompt({
             <dd>{certificate.validTo}</dd>
           </dl>
           {!certificate.privateHost && (
-            <p className="hub-status">
+            <p className={BANNER_PARTS.text}>
               {t(
                 'Only internal network addresses can be saved permanently; public addresses must be confirmed each time.',
               )}

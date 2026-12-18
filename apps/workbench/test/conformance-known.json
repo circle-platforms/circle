@@ -13,27 +13,12 @@
     },
     {
       "rule": "ownership",
-      "key": "github-message",
-      "issue": 698
-    },
-    {
-      "rule": "ownership",
-      "key": "github-status",
-      "issue": 698
-    },
-    {
-      "rule": "ownership",
       "key": "hub-address-row",
       "issue": 698
     },
     {
       "rule": "ownership",
       "key": "hub-credentials-row",
-      "issue": 698
-    },
-    {
-      "rule": "ownership",
-      "key": "hub-status",
       "issue": 698
     },
     {

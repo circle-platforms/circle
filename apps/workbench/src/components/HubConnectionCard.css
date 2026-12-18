@@ -5,10 +5,6 @@
   margin-left: auto;
   padding: 0;
 }
-.hub-status,
-.hub-message {
-  overflow-wrap: anywhere;
-}
 .hub-address-row {
   display: flex;
   flex-wrap: wrap;

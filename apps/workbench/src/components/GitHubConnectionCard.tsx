@@ -195,7 +195,10 @@ export function GitHubConnectionCard({
         >
           {integration?.feedback}
           {status && (
-            <p className="github-status" role={loading ? 'status' : undefined}>
+            <p
+              className={CARD_PARTS.note}
+              role={loading ? 'status' : undefined}
+            >
               {status}
             </p>
           )}
@@ -342,27 +345,27 @@ export function GitHubConnectionCard({
             </div>
           )}
           {tryError && (
-            <p className="github-message" role="alert">
+            <p className={CARD_PARTS.note} role="alert">
               {tryError}
             </p>
           )}
           {available &&
             view.lastAuthorizationOutcome === 'cancelled-before-code' && (
-              <p className="github-message" role="status">
+              <p className={CARD_PARTS.note} role="status">
                 {t(
                   'GitHub authorization was cancelled before a code was ready. No new connection was established.',
                 )}
               </p>
             )}
           {available && view.lastAuthorizationOutcome === 'cancelled' && (
-            <p className="github-message" role="status">
+            <p className={CARD_PARTS.note} role="status">
               {t('GitHub authorization was cancelled.')}
             </p>
           )}
           {available &&
             view.state === 'disconnected' &&
             view.remoteRevocation === 'unconfirmed' && (
-              <p className="github-message">
+              <p className={CARD_PARTS.note}>
                 {t(
                   'Disconnected from Circle. GitHub authorization revocation is not confirmed.',
                 )}
