@@ -912,40 +912,30 @@ textarea.short {
 }
 
 /* Variables in settings, as Windows lists environment variables: a framed table of names
-   and values, the selected row marked, new, edit and delete under it. */
-.variable-table {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin-top: 8px;
-}
+   and values, the selected row marked, new, edit and delete under it (the library's table
+   actions). */
 .variable-table-frame {
   --table-max: 220px;
 }
 .variable-table-frame .ch-table-scroll {
   min-height: 92px;
 }
-.variable-table .ch-table {
+.variable-table-frame .ch-table {
   table-layout: fixed;
 }
-.variable-table th:first-child,
-.variable-table td:first-child {
+.variable-table-frame th:first-child,
+.variable-table-frame td:first-child {
   width: 34%;
 }
 /* Names and values are written as they are typed, in one line each, in the design
    library's code face. With none, the library's empty row says so. */
-.variable-table td {
+.variable-table-frame td {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.variable-table td.variable-empty {
+.variable-table-frame td.variable-empty {
   padding: 22px 10px;
-}
-.variable-table-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
 }
 .settings-block h3 {
   margin: 18px 0 4px;

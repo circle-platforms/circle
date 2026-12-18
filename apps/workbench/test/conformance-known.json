@@ -8,22 +8,7 @@
     },
     {
       "rule": "ownership",
-      "key": "tasks-actions",
-      "issue": 694
-    },
-    {
-      "rule": "ownership",
       "key": "transcript-column",
-      "issue": 694
-    },
-    {
-      "rule": "ownership",
-      "key": "variable-table",
-      "issue": 694
-    },
-    {
-      "rule": "ownership",
-      "key": "variable-table-actions",
       "issue": 694
     },
     {
