@@ -8,11 +8,6 @@
     },
     {
       "rule": "ownership",
-      "key": "native-service-argument",
-      "issue": 696
-    },
-    {
-      "rule": "ownership",
       "key": "native-terminal",
       "issue": 696
     },

@@ -1766,7 +1766,7 @@ export function NativeTerminal({
                 )}
               </p>
               {serviceArgs.map((arg, index) => (
-                <div className="native-service-argument" key={index}>
+                <div className={FIELD_PARTS.row} key={index}>
                   <input
                     className={ARGUMENT_FIELD}
                     aria-label={t('service argument {n}', { n: index + 1 })}

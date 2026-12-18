@@ -45,11 +45,3 @@
   flex-direction: column;
   gap: 6px;
 }
-.native-service-argument {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-}
-.native-service-argument > input {
-  flex: 1;
-}

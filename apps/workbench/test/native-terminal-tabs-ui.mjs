@@ -64,6 +64,7 @@ try {
                 start: '启动服务',
                 cancel: '取消',
                 add: '添加启动参数',
+                argument: /^第 \d+ 个启动参数$/,
                 port: '就绪端口',
                 log: '就绪日志文字',
               }
@@ -72,6 +73,7 @@ try {
                 start: 'start service',
                 cancel: 'cancel',
                 add: 'add service argument',
+                argument: /^service argument \d+$/,
                 port: 'ready port',
                 log: 'ready log text',
               };
@@ -126,7 +128,7 @@ try {
             .getByRole('button', { name: text.add, exact: true })
             .click();
         await dialog
-          .locator('.native-service-argument input')
+          .getByRole('textbox', { name: text.argument })
           .last()
           .fill('tail argument 中文');
         await dialog.getByLabel(text.port, { exact: true }).fill('43127');
