@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { createServer } from 'vite';
-import { chromium } from 'playwright';
+import { launchTestBrowser } from './helpers/browser.mjs';
 
 // A linked file opens by its type: a picture is drawn, never put in the text editor; a file
 // that is not text says so in the interface language, with the folder it is in a click away;
@@ -18,7 +18,7 @@ const output = process.env.CIRCLE_COMPONENT_UI_EVIDENCE ?? 'artifacts';
 await mkdir(output, { recursive: true });
 let browser;
 try {
-  browser = await chromium.launch({
+  browser = await launchTestBrowser({
     headless: true,
     ...(process.env.CIRCLE_TEST_BROWSER_CHANNEL
       ? { channel: process.env.CIRCLE_TEST_BROWSER_CHANNEL }

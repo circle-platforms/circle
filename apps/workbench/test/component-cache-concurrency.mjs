@@ -1,5 +1,5 @@
 import { createServer } from 'vite';
-import { chromium } from 'playwright';
+import { launchTestBrowser } from './helpers/browser.mjs';
 import { mkdir, mkdtemp, writeFile, realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -33,7 +33,7 @@ try {
         server.environments.client.depsOptimizer?.initState === 'initialized',
     ),
   );
-  browser = await chromium.launch({
+  browser = await launchTestBrowser({
     headless: true,
     ...(process.env.CIRCLE_TEST_BROWSER_CHANNEL
       ? { channel: process.env.CIRCLE_TEST_BROWSER_CHANNEL }

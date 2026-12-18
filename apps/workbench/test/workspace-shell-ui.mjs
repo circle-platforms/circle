@@ -1,4 +1,4 @@
-import { chromium } from 'playwright';
+import { launchTestBrowser } from './helpers/browser.mjs';
 import { createServer } from 'vite';
 import { fileURLToPath } from 'node:url';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -380,7 +380,7 @@ async function captureModes(page, locale, theme, width) {
   }
 }
 try {
-  browser = await chromium.launch({
+  browser = await launchTestBrowser({
     headless: true,
     ...(process.env.CIRCLE_TEST_BROWSER_CHANNEL
       ? { channel: process.env.CIRCLE_TEST_BROWSER_CHANNEL }

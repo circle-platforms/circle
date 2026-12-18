@@ -85,6 +85,8 @@ export const COMPONENT_SUITES = Object.freeze([
   'skills-page-ui.mjs',
   'remote-bot-chat-ui.mjs',
   'composer-frame-ui.mjs',
+  // The design check at every picture, on pages made for it (#688)
+  'conformance-ui.mjs',
 ]);
 
 /**

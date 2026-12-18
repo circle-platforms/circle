@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { chromium } from 'playwright';
+import { launchTestBrowser } from './helpers/browser.mjs';
 import { createServer } from 'vite';
 import { RuntimeController } from '../../desktop/src/runtime-controller.ts';
 import { RuntimeFixtureModel } from '../../desktop/src/runtime-fixture.ts';
@@ -203,7 +203,7 @@ const phase = (name) => {
 try {
   phase('setup');
   await server.listen();
-  browser = await chromium.launch({
+  browser = await launchTestBrowser({
     headless: true,
     ...(process.env.CIRCLE_TEST_BROWSER_CHANNEL
       ? { channel: process.env.CIRCLE_TEST_BROWSER_CHANNEL }

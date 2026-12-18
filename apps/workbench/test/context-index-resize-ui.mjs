@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'vite';
-import { chromium } from 'playwright';
+import { launchTestBrowser } from './helpers/browser.mjs';
 import { fileURLToPath } from 'node:url';
 const server = await createServer({
   root: fileURLToPath(new URL('..', import.meta.url)),
@@ -8,7 +8,7 @@ const server = await createServer({
   logLevel: 'error',
 });
 await server.listen();
-const browser = await chromium.launch({
+const browser = await launchTestBrowser({
   headless: true,
   ...(process.env.CIRCLE_TEST_BROWSER_CHANNEL
     ? { channel: process.env.CIRCLE_TEST_BROWSER_CHANNEL }

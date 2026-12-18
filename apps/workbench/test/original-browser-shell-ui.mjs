@@ -4,7 +4,7 @@
 // screenshot you take lands in the message box only while it still shows the page it was
 // taken of. The appearance baselines are this suite's screenshots.
 import { createServer } from 'vite';
-import { chromium } from 'playwright';
+import { launchTestBrowser } from './helpers/browser.mjs';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -51,7 +51,7 @@ const server = await createServer({
   logLevel: 'error',
 });
 await server.listen();
-const browser = await chromium.launch({
+const browser = await launchTestBrowser({
   headless: true,
   ...(process.env.CIRCLE_TEST_BROWSER_CHANNEL
     ? { channel: process.env.CIRCLE_TEST_BROWSER_CHANNEL }

@@ -1,4 +1,4 @@
-import { chromium } from 'playwright';
+import { launchTestBrowser } from './helpers/browser.mjs';
 import { createServer } from 'vite';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
@@ -19,7 +19,7 @@ const output = resolve(
 await mkdir(output, { recursive: true });
 const receipts = [];
 try {
-  browser = await chromium.launch({
+  browser = await launchTestBrowser({
     headless: true,
     ...(process.env.CIRCLE_TEST_BROWSER_CHANNEL
       ? { channel: process.env.CIRCLE_TEST_BROWSER_CHANNEL }

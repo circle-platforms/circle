@@ -1,4 +1,4 @@
-import { chromium } from 'playwright';
+import { launchTestBrowser } from './helpers/browser.mjs';
 import { createServer } from 'vite';
 import { fileURLToPath } from 'node:url';
 import { mkdir, mkdtemp } from 'node:fs/promises';
@@ -34,7 +34,7 @@ const open = async (browser, theme, locale) => {
 const decisions = (page) => page.evaluate(() => window.taskReviewFixture.calls);
 let browser;
 try {
-  browser = await chromium.launch({
+  browser = await launchTestBrowser({
     headless: true,
     ...(process.env.CIRCLE_TEST_BROWSER_CHANNEL
       ? { channel: process.env.CIRCLE_TEST_BROWSER_CHANNEL }

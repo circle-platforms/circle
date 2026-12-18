@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { createServer } from 'vite';
-import { chromium } from 'playwright';
+import { launchTestBrowser } from './helpers/browser.mjs';
 
 // A link the model wrote to its plan folder opens there, never as a workspace path: the
 // plan as the plan, another file it wrote there read only, and one that is not there says
@@ -17,7 +17,7 @@ const output = process.env.CIRCLE_COMPONENT_UI_EVIDENCE ?? 'artifacts';
 await mkdir(output, { recursive: true });
 let browser;
 try {
-  browser = await chromium.launch({
+  browser = await launchTestBrowser({
     headless: true,
     ...(process.env.CIRCLE_TEST_BROWSER_CHANNEL
       ? { channel: process.env.CIRCLE_TEST_BROWSER_CHANNEL }

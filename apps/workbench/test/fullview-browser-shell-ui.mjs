@@ -3,7 +3,7 @@
 // end of the address row, and left with Escape) with the conversation's input still
 // below it, and over the conversation in a narrow window.
 import { createServer } from 'vite';
-import { chromium } from 'playwright';
+import { launchTestBrowser } from './helpers/browser.mjs';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -21,7 +21,7 @@ const server = await createServer({
   logLevel: 'error',
 });
 await server.listen();
-const browser = await chromium.launch({
+const browser = await launchTestBrowser({
   headless: true,
   ...(process.env.CIRCLE_TEST_BROWSER_CHANNEL
     ? { channel: process.env.CIRCLE_TEST_BROWSER_CHANNEL }
