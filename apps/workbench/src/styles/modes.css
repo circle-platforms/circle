@@ -50,15 +50,8 @@
   /* The file's letter and path head its difference, the design library's diff head. */
   padding: 10px 16px 0;
 }
-.changes-diff {
-  display: flex;
-  flex: 1 1 0;
-  flex-direction: column;
-  min-height: 0;
-  overflow: hidden;
-}
-.changes-diff .diff-block,
-.changes-diff .diff-block.compact {
+.changes-file .diff-block,
+.changes-file .diff-block.compact {
   display: flex;
   flex: 0 1 auto;
   flex-direction: column;
@@ -67,8 +60,8 @@
   min-height: 0;
   overflow: hidden;
 }
-.changes-diff .diff-block .ch-diff-body,
-.changes-diff .diff-block.compact .ch-diff-body {
+.changes-file .diff-block .ch-diff-body,
+.changes-file .diff-block.compact .ch-diff-body {
   flex: 0 1 auto;
   min-height: 0;
   max-height: none;

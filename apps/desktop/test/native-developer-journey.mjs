@@ -1315,7 +1315,7 @@ try {
             .getByText(path, { exact: true })
             .waitFor();
           await file
-            .locator(`.changes-diff .${DIFF_PARTS.add}`)
+            .locator(`.${DIFF_PARTS.add}`)
             .filter({ hasText: line })
             .waitFor();
         };
@@ -1334,7 +1334,7 @@ try {
           .getByText('changes-deleted.txt', { exact: true })
           .waitFor();
         await file
-          .locator(`.changes-diff .${DIFF_PARTS.del}`)
+          .locator(`.${DIFF_PARTS.del}`)
           .filter({ hasText: 'JOURNEY_DELETED_LINE' })
           .waitFor();
         // A deleted file is only named: its path opens nothing
@@ -1849,7 +1849,7 @@ try {
           .waitFor();
         await until(
           async () =>
-            (await changes.locator('.changes-diff').innerText()).includes(
+            (await changes.locator('.changes-file').innerText()).includes(
               'isolated task output',
             ),
           'the task changes show what the task wrote',

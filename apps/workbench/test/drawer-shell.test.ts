@@ -98,9 +98,9 @@ test(
     await page
       .getByRole('button', { name: 'all uncommitted', exact: true })
       .click();
-    await page.locator('.changes-diff').waitFor();
+    await page.locator('.changes-file').waitFor();
     const filled = await page.evaluate(() => {
-      const diff = document.querySelector('.changes-diff');
+      const diff = document.querySelector('.changes-file');
       const drawer = document.querySelector('.work-drawer');
       const pre = diff?.querySelector('pre');
       if (!(diff instanceof HTMLElement) || !(drawer instanceof HTMLElement))

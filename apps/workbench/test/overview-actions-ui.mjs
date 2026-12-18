@@ -139,7 +139,7 @@ try {
       'true',
     );
     await page
-      .locator('.changes-diff')
+      .locator('.changes-file')
       .getByText('const pending = [...session.pending];')
       .first()
       .waitFor();

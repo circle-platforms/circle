@@ -269,22 +269,20 @@ export function ChangesMode({
           </ul>
           {current && (
             <div className="changes-file">
-              <div className="changes-diff">
-                {/* The file's letter and path lead the difference's own head, as the design
-                    library's diff draws it, also while the difference is being read. */}
-                <DiffBlock
-                  diff={diff ?? { rows: [], summary: '' }}
-                  compact
-                  lead={<ChangeHead row={current} onFile={onFile} />}
-                />
-                {!diff && live && !sessionDiff && (
-                  <p className={`${BASE.meta} panel-note`} role="status">
-                    {patch.key === key && patch.error
-                      ? t('could not read the difference')
-                      : t('reading the difference…')}
-                  </p>
-                )}
-              </div>
+              {/* The file's letter and path lead the difference's own head, as the design
+                  library's diff draws it, also while the difference is being read. */}
+              <DiffBlock
+                diff={diff ?? { rows: [], summary: '' }}
+                compact
+                lead={<ChangeHead row={current} onFile={onFile} />}
+              />
+              {!diff && live && !sessionDiff && (
+                <p className={`${BASE.meta} panel-note`} role="status">
+                  {patch.key === key && patch.error
+                    ? t('could not read the difference')
+                    : t('reading the difference…')}
+                </p>
+              )}
             </div>
           )}
         </>

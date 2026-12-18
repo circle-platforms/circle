@@ -596,7 +596,7 @@ try {
   await savedRow.click();
   assert.equal(await savedRow.locator('.overview-letter').innerText(), 'M');
   await changesMode
-    .locator('.changes-diff')
+    .locator('.changes-file')
     .getByText('editor buffer survived drawer navigation')
     .first()
     .waitFor();

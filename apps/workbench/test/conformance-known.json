@@ -223,11 +223,6 @@
     },
     {
       "rule": "ownership",
-      "key": "changes-diff",
-      "issue": 697
-    },
-    {
-      "rule": "ownership",
       "key": "changes-file",
       "issue": 697
     },

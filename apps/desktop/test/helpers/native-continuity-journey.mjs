@@ -582,10 +582,7 @@ export async function runNativeChildSourceJourney({
     // there opens the task's copy of the file
     await source.locator('.tool-row .path-link').click();
     const change = page.locator('.changes-file:visible');
-    await change
-      .locator('.changes-diff')
-      .getByText(childContent.trim())
-      .waitFor();
+    await change.getByText(childContent.trim()).waitFor();
     await change.locator('.changes-path.path-link').click();
     await page
       .locator('.file-view:visible .view-lines')

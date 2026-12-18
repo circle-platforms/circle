@@ -195,10 +195,7 @@ try {
       await change.locator('.changes-path').textContent(),
       'src/cache.ts',
     );
-    await change
-      .locator('.changes-diff')
-      .getByText('export const tiers = 2;')
-      .waitFor();
+    await change.getByText('export const tiers = 2;').waitFor();
     // There the path opens the file itself
     await change
       .getByRole('button', { name: 'src/cache.ts', exact: true })
