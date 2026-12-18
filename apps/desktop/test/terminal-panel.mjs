@@ -205,9 +205,14 @@ try {
   // pulls focus back to the composer. Waiting for the xterm to be focused
   // first would miss that race. The character must not stay in the draft.
   const composer = page.getByRole('textbox', { name: 'message', exact: true });
-  // Filled without a click: in a narrow window the terminal lies over the
-  // conversation, and its screen is what a click there would hit.
-  await composer.fill('stays in the composer');
+  // Filled without a click: its screen is what a click there would hit. In a
+  // narrow window the terminal lies over the conversation, which is then inert
+  // (#692): the composer can be neither filled nor focused, and stays as it was.
+  const covered = await page
+    .locator('.main-stack')
+    .evaluate((node) => node.inert);
+  const draft = covered ? await composer.inputValue() : 'stays in the composer';
+  if (!covered) await composer.fill(draft);
   const deviceScreen = page.locator('.device-screen:not([hidden])');
   await deviceScreen.locator('.xterm-screen').click({ delay: 0 });
   const deviceTyping = page.keyboard.type('abc', { delay: 12 });
@@ -221,7 +226,15 @@ try {
     () => received.join('').includes('abc'),
     'the keys after the click reached the device',
   );
-  assert.equal(await composer.inputValue(), 'stays in the composer');
+  assert.equal(await composer.inputValue(), draft);
+  if (covered)
+    assert.equal(
+      await page.evaluate(
+        () => !!document.activeElement?.closest('.main-stack'),
+      ),
+      false,
+      'the focus reached the conversation under a narrow terminal',
+    );
   // Those keys are sitting in the console's line. End it, or the next line joins them.
   await page.evaluate(
     ({ id, one }) => window.circleDesktop.terminalInput(id, one, '\r'),

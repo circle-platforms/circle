@@ -1360,9 +1360,14 @@ try {
       .replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '')
       .replace(/\x1b[@-Z\\-_]/g, '')
       .replace(/[\x00-\x20\x7f]/g, '');
-  // Filled without a click: in a narrow window the terminal lies over the
-  // conversation, and its screen is what a click there would hit.
-  await message.fill('stays in the composer');
+  // Filled without a click: its screen is what a click there would hit. In a
+  // narrow window the terminal lies over the conversation, which is then inert
+  // (#692): the composer can be neither filled nor focused, and stays as it was.
+  const covered = await live
+    .locator('.main-stack')
+    .evaluate((node) => node.inert);
+  const draft = covered ? await message.inputValue() : 'stays in the composer';
+  if (!covered) await message.fill(draft);
   const beforeKeys = (await shellOutput()).sequence;
   await localScreen.click({ delay: 0 });
   const localTyping = live.keyboard.type('abc', { delay: 12 });
@@ -1382,7 +1387,7 @@ try {
     20000,
     async () => (await shellOutput(beforeKeys)).text,
   );
-  assert.equal(await message.inputValue(), 'stays in the composer');
+  assert.equal(await message.inputValue(), draft);
   // This conversation's terminals as the main process lists them, for every window.
   const terminalRows = () =>
     live.evaluate(async (sessionId) => {
