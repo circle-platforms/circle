@@ -39,7 +39,7 @@ try {
         ),
       );
     const row = (path) =>
-      page.locator(`.virtual-file-tree-row[data-path="${path}"]`);
+      page.locator(`[role="treeitem"][data-path="${path}"]`);
     // Mounted while the drawer is closed: Git is not asked, and nothing is marked. Two
     // frames let every effect of the mount run first.
     await page.evaluate(
@@ -83,7 +83,7 @@ try {
       probe.remove();
       const look = (path) => {
         const node = document.querySelector(
-          `.virtual-file-tree-row[data-path="${path}"]`,
+          `[role="treeitem"][data-path="${path}"]`,
         );
         return {
           changed: [...node.classList].find((name) =>
@@ -104,7 +104,7 @@ try {
         fresh: look('src/fresh.ts'),
         plain: look('src/plain.ts'),
         gone: !!document.querySelector(
-          '.virtual-file-tree-row[data-path="gone.ts"]',
+          '[role="treeitem"][data-path="gone.ts"]',
         ),
       };
     });
@@ -136,7 +136,7 @@ try {
     const rows = await page.evaluate(() => {
       const look = (path) => {
         const label = document.querySelector(
-          `.virtual-file-tree-row[data-path="${path}"] .virtual-file-tree-label`,
+          `[role="treeitem"][data-path="${path}"] .virtual-file-tree-label`,
         );
         const style = getComputedStyle(label);
         return { size: style.fontSize, colour: style.color };

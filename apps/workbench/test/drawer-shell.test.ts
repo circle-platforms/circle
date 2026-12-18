@@ -320,7 +320,7 @@ test(
     const files = await grid({
       bar: '[data-files-index] > .mode-toolbar',
       control: '[data-files-index] .search-field',
-      row: '.virtual-file-tree-row',
+      row: '[data-files-index] [role="treeitem"]',
       content: 'svg',
     });
     assert.deepEqual(files, expected, 'files');

@@ -8,11 +8,6 @@
   overflow: auto;
   scrollbar-gutter: stable;
 }
-.virtual-file-tree .virtual-file-tree-row {
-  position: absolute;
-  inset-inline: 0;
-  box-sizing: border-box;
-}
 
 /* The line under the tree is the Circle design library's tree status line. */
 .file-listing-status {
