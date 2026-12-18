@@ -19,7 +19,7 @@ function keepSurfaceFocus(event: Event): void {
   if (
     terminalKeyboardClaimed() ||
     document.activeElement?.closest(
-      '.native-terminal-surface, .device-screen, [role="dialog"]:not([data-state="closed"])',
+      '.ch-term-screen, [role="dialog"]:not([data-state="closed"])',
     )
   )
     event.preventDefault();

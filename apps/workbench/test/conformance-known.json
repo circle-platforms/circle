@@ -18,16 +18,6 @@
     },
     {
       "rule": "ownership",
-      "key": "native-terminal-fit",
-      "issue": 696
-    },
-    {
-      "rule": "ownership",
-      "key": "native-terminal-surface",
-      "issue": 696
-    },
-    {
-      "rule": "ownership",
       "key": "term-connect-row",
       "issue": 696
     },

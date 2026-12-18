@@ -180,7 +180,7 @@ try {
     .locator('.term-tab > [role="tab"]')
     .filter({ hasText: 'rack · Telnet' });
   await rack.waitFor();
-  const screen = page.locator('.device-screen .xterm');
+  const screen = page.locator('[data-testid="device-screen"] .xterm');
   await screen.waitFor({ state: 'visible', timeout: 15000 });
   const shown = await page.evaluate(
     ({ id, one }) =>
@@ -213,7 +213,9 @@ try {
     .evaluate((node) => node.inert);
   const draft = covered ? await composer.inputValue() : 'stays in the composer';
   if (!covered) await composer.fill(draft);
-  const deviceScreen = page.locator('.device-screen:not([hidden])');
+  const deviceScreen = page.locator(
+    '[data-testid="device-screen"]:not([hidden])',
+  );
   await deviceScreen.locator('.xterm-screen').click({ delay: 0 });
   const deviceTyping = page.keyboard.type('abc', { delay: 12 });
   await page.evaluate(() => {
@@ -250,12 +252,12 @@ try {
   // Ctrl+K reaches it once as ^K and opens no search; on macOS ⌘K is no terminal
   // key and opens search from the console.
   const keys = page.locator(
-    '.device-screen:not([hidden]) .xterm-helper-textarea',
+    '[data-testid="device-screen"]:not([hidden]) .xterm-helper-textarea',
   );
   await page.waitForFunction(
     () =>
       !document.querySelector(
-        '.device-screen:not([hidden]) textarea[disabled]',
+        '[data-testid="device-screen"]:not([hidden]) textarea[disabled]',
       ),
   );
   await keys.focus();

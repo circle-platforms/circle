@@ -114,13 +114,13 @@ try {
       // A device console the person holds, a tab of the same row: its keys go to the device.
       await page.getByRole('tab', { name: 'lab switch · Telnet' }).click();
       const consoleInput = panel.locator(
-        '.device-screen:not([hidden]) .xterm-helper-textarea',
+        '[data-testid="device-screen"]:not([hidden]) .xterm-helper-textarea',
       );
       await consoleInput.waitFor({ state: 'attached' });
       await page.waitForFunction(
         () =>
           !document.querySelector(
-            '.device-screen:not([hidden]) textarea[disabled]',
+            '[data-testid="device-screen"]:not([hidden]) textarea[disabled]',
           ),
       );
       await consoleInput.focus();

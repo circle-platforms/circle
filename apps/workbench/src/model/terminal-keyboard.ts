@@ -38,7 +38,7 @@ function onPointer(event: PointerEvent): void {
   if (!terminalKeyboardClaimed()) return;
   const target = event.target;
   if (!(target instanceof Element)) return;
-  if (target.closest('.native-terminal-screen, .device-screen, .xterm')) return;
+  if (target.closest('.ch-term-screen, .xterm')) return;
   release();
 }
 
@@ -46,7 +46,7 @@ function onPointer(event: PointerEvent): void {
 function inComposer(target: EventTarget | null): target is Element {
   return (
     target instanceof Element &&
-    !target.closest('.xterm, .device-screen, .native-terminal-screen') &&
+    !target.closest('.xterm, .ch-term-screen') &&
     !!target.closest('.composer')
   );
 }
@@ -55,7 +55,7 @@ function onFocusIn(event: FocusEvent): void {
   if (!terminalKeyboardClaimed()) return;
   const target = event.target;
   if (!(target instanceof Element)) return;
-  if (target.closest('.xterm, .device-screen, .native-terminal-screen')) return;
+  if (target.closest('.xterm, .ch-term-screen')) return;
   // Another field took the keyboard on purpose: its keys are its own.
   if (!inComposer(target)) {
     release();

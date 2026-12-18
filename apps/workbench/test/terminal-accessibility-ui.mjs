@@ -25,7 +25,9 @@ try {
         `test/native-terminal-tabs-ui.html?theme=${theme}&accessibility=1`,
     );
     const panel = await openTerminalMode(page);
-    const surface = panel.locator('.native-terminal-surface:not([hidden])');
+    const surface = panel.locator(
+      '[data-testid="terminal-screen"]:not([hidden])',
+    );
     await surface.locator('.xterm-accessibility-tree').waitFor();
     const input = await surface
       .locator('.xterm-helper-textarea')
@@ -73,7 +75,7 @@ try {
     assert.equal(
       await page
         .locator(
-          '.native-terminal-surface[hidden] .xterm-accessibility-tree:visible',
+          '[data-testid="terminal-screen"][hidden] .xterm-accessibility-tree:visible',
         )
         .count(),
       0,

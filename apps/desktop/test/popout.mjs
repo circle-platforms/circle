@@ -1309,7 +1309,7 @@ try {
   const terminalPane = live.locator('[data-inspector-resource="terminal"]');
   // The empty terminal has no button of its own; the tab bar's + opens one.
   await newLocalTerminal(live, terminalPane);
-  const localScreen = live.locator('.native-terminal-screen').first();
+  const localScreen = live.locator('[data-testid="terminal-screen"]').first();
   await localScreen
     .locator('.xterm-screen')
     .waitFor({ timeout: patience(20000) });
@@ -1500,7 +1500,9 @@ try {
   await until(
     () =>
       liveTerminal
-        .locator('.native-terminal-surface:not([hidden]) .xterm-rows > div')
+        .locator(
+          '[data-testid="terminal-screen"]:not([hidden]) .xterm-rows > div',
+        )
         .evaluateAll(
           (rows, mark) => rows.some((row) => row.textContent.trim() === mark),
           mark,
@@ -1594,7 +1596,7 @@ try {
       name,
       url: page.url(),
       terminals: await page
-        .locator('.native-terminal-surface')
+        .locator('[data-testid="terminal-screen"]')
         .evaluateAll((surfaces) =>
           surfaces.map((surface) => ({
             hidden: surface.hidden,

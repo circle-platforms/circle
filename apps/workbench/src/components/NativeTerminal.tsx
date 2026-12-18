@@ -104,7 +104,7 @@ function keepTerminalActionFocus(event: Event): void {
   if (
     terminalKeyboardClaimed() ||
     document.activeElement?.closest(
-      '.native-terminal-surface, .device-screen, [role="dialog"]:not([data-state="closed"])',
+      '.ch-term-screen, [role="dialog"]:not([data-state="closed"])',
     )
   )
     event.preventDefault();
@@ -2478,15 +2478,11 @@ function TerminalSurface({
       ?.setAttribute('aria-label', t('terminal input'));
   }, [language]);
 
+  // The screen is the tab's panel and xterm opens straight in it; what went wrong with
+  // its output is said over it while its tab is in front.
   return (
-    <div
-      id={`terminal-${snapshot.id}`}
-      className="native-terminal-surface"
-      role="tabpanel"
-      aria-label={snapshot.label}
-      hidden={!visible}
-    >
-      {error && (
+    <>
+      {error && visible && (
         <div
           className={`${TERM_PARTS.error} native-terminal-error`}
           role="alert"
@@ -2503,7 +2499,13 @@ function TerminalSurface({
         </div>
       )}
       <div
-        className={`${TERM_PARTS.screen} native-terminal-screen`}
+        id={`terminal-${snapshot.id}`}
+        ref={container}
+        className={TERM_PARTS.screen}
+        data-testid="terminal-screen"
+        role="tabpanel"
+        aria-label={snapshot.label}
+        hidden={!visible}
         onPointerDown={() => {
           const term = instance.current?.terminal;
           if (!term) return;
@@ -2520,10 +2522,8 @@ function TerminalSurface({
             },
           );
         }}
-      >
-        <div ref={container} className="native-terminal-fit" />
-      </div>
-    </div>
+      />
+    </>
   );
 }
 

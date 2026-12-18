@@ -21,9 +21,6 @@
   top: 6px;
   left: 8px;
 }
-.inspector .native-terminal-screen {
-  padding: 6px 12px 4px;
-}
 .inspector .native-terminal-empty {
   flex: 1;
 }

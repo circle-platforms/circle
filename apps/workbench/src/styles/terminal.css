@@ -11,33 +11,11 @@
   min-height: 0;
   height: auto;
 }
-.native-terminal-surface {
-  flex: 1;
-  min-width: 0;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-.native-terminal-surface[hidden] {
-  display: none;
-}
-.native-terminal-screen {
-  flex: 1;
-  min-height: 0;
-  min-width: 0;
-  display: flex;
-  padding: 10px 13px;
-  overflow: hidden;
-}
-.native-terminal-fit {
-  /* FitAddon reads its unpadded parent, within the finite flex viewport. */
-  flex: 1;
-  min-height: 0;
-  min-width: 0;
-  overflow: hidden;
-}
-.native-terminal-screen .xterm {
+/* A screen, a shell's or a device console's, is the library's: its tab's panel, with
+   xterm opened straight in it and the rows inset by xterm's own padding, which its fit
+   add-on takes off the screen's size. xterm's element fills the screen, so its viewport
+   (the page's ground, and the scroll) reaches the screen's foot under the last row. */
+.ch-term-screen > .xterm {
   height: 100%;
 }
 /* The terminal's own failures are the library's error line; the start service and
@@ -74,18 +52,4 @@
 }
 .native-service-argument > input {
   flex: 1;
-}
-/* The screen of a device console, which one emulator paints for every console. */
-.device-screen {
-  flex: 1;
-  min-width: 0;
-  min-height: 0;
-  padding: 10px 13px;
-  overflow: hidden;
-}
-.device-screen[hidden] {
-  display: none;
-}
-.device-screen .xterm {
-  height: 100%;
 }

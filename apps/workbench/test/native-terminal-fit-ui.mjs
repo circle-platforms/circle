@@ -195,19 +195,21 @@ try {
                   [mode]: mode,
                   '.native-terminal': `${mode} .native-terminal`,
                 };
+                // The terminal's screen is its tab's panel, and xterm opens straight in it.
+                const screen = document.getElementById('terminal-' + id);
                 const selectors = [
                   ...Object.keys(drawer),
-                  '.native-terminal-screen',
-                  '.native-terminal-fit',
+                  '.ch-term-screen',
+                  '.xterm',
                   '.xterm-screen',
                 ];
                 const bounds = Object.fromEntries(
                   selectors.map((selector) => {
                     const node = drawer[selector]
                         ? document.querySelector(drawer[selector])
-                        : document
-                            .getElementById('terminal-' + id)
-                            .querySelector(selector),
+                        : selector === '.ch-term-screen'
+                          ? screen
+                          : screen.querySelector(selector),
                       r = node.getBoundingClientRect();
                     return [
                       selector,
@@ -224,6 +226,16 @@ try {
                     ];
                   }),
                 );
+                // The rows' room: xterm's box inside its own padding, the screen's inset.
+                const xterm = screen.querySelector('.xterm'),
+                  box = xterm.getBoundingClientRect(),
+                  style = getComputedStyle(xterm);
+                bounds['rows room'] = {
+                  top: box.top + parseFloat(style.paddingTop),
+                  bottom: box.bottom - parseFloat(style.paddingBottom),
+                  left: box.left + parseFloat(style.paddingLeft),
+                  right: box.right - parseFloat(style.paddingRight),
+                };
                 return { viewport: innerHeight, bounds };
               },
               { id, mode: TERMINAL_MODE },
@@ -275,14 +287,21 @@ try {
         );
         assert.ok(
           last.bounds['.xterm-screen'].bottom <=
-            last.bounds['.native-terminal-fit'].bottom + 1 &&
+            last.bounds['rows room'].bottom + 1 &&
             last.bounds['.xterm-screen'].right <=
-              last.bounds['.native-terminal-fit'].right + 1,
-          'the complete terminal canvas must fit the unpadded content viewport',
+              last.bounds['rows room'].right + 1,
+          'the complete terminal canvas must fit inside the screen inset',
+        );
+        assert.ok(
+          last.bounds['.xterm'].bottom <=
+            last.bounds['.ch-term-screen'].bottom + 1 &&
+            last.bounds['.xterm'].right <=
+              last.bounds['.ch-term-screen'].right + 1,
+          'xterm, its inset included, must fit its screen',
         );
         assert.ok(
           last.bounds['.xterm-screen'].height <=
-            last.bounds['.native-terminal-screen'].height + 1,
+            last.bounds['.ch-term-screen'].height + 1,
           'real xterm CSS screen must fit its visible parent',
         );
         assert.ok(

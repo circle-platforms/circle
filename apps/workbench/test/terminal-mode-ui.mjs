@@ -574,12 +574,14 @@ try {
       .filter({ hasText: zh ? /^终端 1$/ : /^terminal 1$/ })
       .click();
     await page
-      .locator('.native-terminal-surface:not([hidden]) .xterm-helper-textarea')
+      .locator(
+        '[data-testid="terminal-screen"]:not([hidden]) .xterm-helper-textarea',
+      )
       .waitFor();
     assert.equal(
       await page
         .locator(
-          '.native-terminal-surface:not([hidden]) .xterm-helper-textarea',
+          '[data-testid="terminal-screen"]:not([hidden]) .xterm-helper-textarea',
         )
         .evaluate((node) => document.activeElement === node),
       true,
