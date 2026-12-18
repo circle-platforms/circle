@@ -259,7 +259,7 @@ export function ChangesMode({
                   </span>
                   <span className={TREE_PARTS.name}>{row.name}</span>
                   {row.folder && (
-                    <small className={TREE_PARTS.dir}>{row.folder}</small>
+                    <span className={TREE_PARTS.dir}>{row.folder}</span>
                   )}
                   <Counts row={row} />
                 </button>

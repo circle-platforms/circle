@@ -163,6 +163,26 @@ test(
     const stacked = await split();
     assert.ok(stacked.mode < 560, `the drawer opens ${stacked.mode}px wide`);
     assert.equal(stacked.over, true, 'a narrow drawer has the list over it');
+    // A changed file's folder after its name (the library's tree dir) is in the row's own
+    // type, as the name is: the library sets no size of its own on it
+    const folders = await page.evaluate(() =>
+      [...document.querySelectorAll('.changes-row')].flatMap((row) => {
+        const name = row.querySelector('.ch-tree-name');
+        const folder = row.querySelector('.ch-tree-dir');
+        if (!name || !folder) return [];
+        const [a, b] = [getComputedStyle(name), getComputedStyle(folder)];
+        return [
+          {
+            folder: folder.textContent,
+            name: `${a.fontSize}/${a.lineHeight}`,
+            dir: `${b.fontSize}/${b.lineHeight}`,
+          },
+        ];
+      }),
+    );
+    assert.ok(folders.length > 0, 'a changed file is listed with its folder');
+    for (const { folder, name, dir } of folders)
+      assert.equal(dir, name, `the folder ${folder} is in the name's type`);
     const handle = page.getByRole('separator', { name: 'resize drawer' });
     await handle.focus();
     await page.keyboard.press('End');
