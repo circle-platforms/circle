@@ -23,6 +23,14 @@ const QUOTA_CODE_TERMS = [
   'payment_required',
 ];
 
+/**
+ * A refusal worded like a used-up quota that is a rate limit. Alibaba Cloud Model Studio answers a request
+ * that goes over the tokens a model is allocated a minute with 429 "Allocated quota exceeded, please increase
+ * your quota limit": Throttling.AllocationQuota, and the code insufficient_quota on its OpenAI-compatible
+ * endpoints. The same request goes through within the minute, so it is retried as a rate limit.
+ */
+const ALLOCATION_THROTTLE_PATTERN = /allocated quota exceeded/i;
+
 const QUOTA_TEXT_PATTERN =
   /insufficient[_\s-]?quota|quota[_\s-]?exceeded|exceeded your current quota|credit balance is too low|insufficient[_\s-]?(?:balance|credits?|funds)|out of credits?|billing[_\s-]?(?:hard[_\s-]?limit|not[_\s-]?active|error|disabled)|payment required|subscription_sharing_usage_limit_exceeded/i;
 
@@ -93,13 +101,19 @@ export function isQuotaFailureText(
     ...parsed.codes,
     ...extraCodes.map((value) => value.toLowerCase()),
   ];
+  const said = [parsed.text, parsed.detail, ...extraMessages];
+  if (
+    allCodes.includes('throttling.allocationquota') ||
+    said.some((value) => ALLOCATION_THROTTLE_PATTERN.test(value))
+  )
+    return false;
   if (
     allCodes.some((code) =>
       QUOTA_CODE_TERMS.some((term) => code.includes(term)),
     )
   )
     return true;
-  return [parsed.text, parsed.detail, ...extraMessages].some(
+  return said.some(
     (value) =>
       QUOTA_TEXT_PATTERN.test(value) ||
       (status === 429 && value.includes('余额不足或无可用资源包')),
