@@ -24,10 +24,6 @@
 .inspector .native-terminal-screen {
   padding: 6px 12px 4px;
 }
-
-.inspector .native-terminal-surfaces:empty {
-  display: none;
-}
 .inspector .native-terminal-empty {
   flex: 1;
 }

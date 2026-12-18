@@ -11,13 +11,6 @@
   min-height: 0;
   height: auto;
 }
-.native-terminal-surfaces {
-  flex: 1;
-  min-height: 0;
-  position: relative;
-  display: flex;
-  overflow: hidden;
-}
 .native-terminal-surface {
   flex: 1;
   min-width: 0;

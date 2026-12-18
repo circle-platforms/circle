@@ -249,6 +249,30 @@ try {
     await page.getByRole('menuitem', { name: /connect new device/ }).click();
     const form = page.locator('.term-connect');
     await form.waitFor();
+    // The form opens under the + that opened the menu, the button its anchor (moved
+    // left as far as it must to stay in the window).
+    const [plus, placed] = await page.evaluate(() =>
+      [
+        document.querySelector('button[aria-label="new terminal or device"]'),
+        document
+          .querySelector('.term-connect')
+          ?.closest('[data-radix-popper-content-wrapper]'),
+      ].map((node) => {
+        const box = node.getBoundingClientRect();
+        return {
+          left: box.left,
+          right: box.right,
+          top: box.top,
+          bottom: box.bottom,
+        };
+      }),
+    );
+    assert.ok(
+      placed.left <= plus.left &&
+        placed.right >= plus.right &&
+        Math.abs(placed.top - (plus.bottom + 6)) < 1,
+      `the device form opens at the + button: ${JSON.stringify({ plus, placed })}`,
+    );
     await form.getByLabel('address').fill('unreachable.invalid');
     await form.getByRole('button', { name: 'connect', exact: true }).click();
     await form.getByText('could not reach unreachable.invalid').waitFor();

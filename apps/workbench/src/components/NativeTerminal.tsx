@@ -1365,83 +1365,78 @@ export function NativeTerminal({
         menu={
           commandTerminal ? undefined : (
             <Popover.Root open={connectOpen} onOpenChange={setConnectOpen}>
-              <Popover.Anchor asChild>
-                <span className="term-plus">
-                  <DropdownMenu.Root>
-                    <DropdownMenu.Trigger asChild>
-                      <IconButton
-                        label={t('new terminal or device')}
-                        disabled={!sessionId}
-                      >
-                        <Plus size={15} />
-                      </IconButton>
-                    </DropdownMenu.Trigger>
-                    <DropdownMenu.Portal>
-                      <DropdownMenu.Content
-                        className={`${menuClass()} term-menu`}
-                        align="start"
-                        sideOffset={6}
-                        // The form opens once the menu has let go of the focus: opened
-                        // while the menu closes, it would be dismissed by that hand-over.
-                        onCloseAutoFocus={(event) => {
-                          keepTerminalActionFocus(event);
-                          if (!wantsConnect.current) return;
-                          event.preventDefault();
-                          wantsConnect.current = false;
-                          setConnectOpen(true);
-                        }}
-                      >
-                        <DropdownMenu.Item disabled={busy} onSelect={create}>
-                          {t('new local terminal')}
-                          {workspaceFolder && (
-                            <small className={MENU_PARTS.meta}>
-                              {workspaceFolder}
-                            </small>
-                          )}
-                        </DropdownMenu.Item>
-                        {devices.available && (
-                          <>
-                            <DropdownMenu.Separator />
-                            {devices.profiles.length > 0 && (
-                              <DropdownMenu.Label
-                                className={MENU_PARTS.heading}
-                              >
-                                {t('connect to a device')}
-                              </DropdownMenu.Label>
-                            )}
-                            {devices.profiles.map((profile) => (
-                              <DropdownMenu.Item
-                                key={profile.name}
-                                onSelect={() =>
-                                  void devices
-                                    .connectProfile(profile.name)
-                                    .then((id) => id && selectDevice(id))
-                                    .catch(() => {})
-                                }
-                              >
-                                {profile.name}
-                                <small className={MENU_PARTS.meta}>
-                                  {profile.target} ·{' '}
-                                  {profile.transport === 'ssh'
-                                    ? 'SSH'
-                                    : 'Telnet'}
-                                </small>
-                              </DropdownMenu.Item>
-                            ))}
-                            <DropdownMenu.Item
-                              onSelect={() => {
-                                wantsConnect.current = true;
-                              }}
-                            >
-                              {t('connect new device…')}
-                            </DropdownMenu.Item>
-                          </>
+              <DropdownMenu.Root>
+                {/* The form a device is reached with opens at the + too */}
+                <Popover.Anchor asChild>
+                  <DropdownMenu.Trigger asChild>
+                    <IconButton
+                      label={t('new terminal or device')}
+                      disabled={!sessionId}
+                    >
+                      <Plus size={15} />
+                    </IconButton>
+                  </DropdownMenu.Trigger>
+                </Popover.Anchor>
+                <DropdownMenu.Portal>
+                  <DropdownMenu.Content
+                    className={`${menuClass()} term-menu`}
+                    align="start"
+                    sideOffset={6}
+                    // The form opens once the menu has let go of the focus: opened
+                    // while the menu closes, it would be dismissed by that hand-over.
+                    onCloseAutoFocus={(event) => {
+                      keepTerminalActionFocus(event);
+                      if (!wantsConnect.current) return;
+                      event.preventDefault();
+                      wantsConnect.current = false;
+                      setConnectOpen(true);
+                    }}
+                  >
+                    <DropdownMenu.Item disabled={busy} onSelect={create}>
+                      {t('new local terminal')}
+                      {workspaceFolder && (
+                        <small className={MENU_PARTS.meta}>
+                          {workspaceFolder}
+                        </small>
+                      )}
+                    </DropdownMenu.Item>
+                    {devices.available && (
+                      <>
+                        <DropdownMenu.Separator />
+                        {devices.profiles.length > 0 && (
+                          <DropdownMenu.Label className={MENU_PARTS.heading}>
+                            {t('connect to a device')}
+                          </DropdownMenu.Label>
                         )}
-                      </DropdownMenu.Content>
-                    </DropdownMenu.Portal>
-                  </DropdownMenu.Root>
-                </span>
-              </Popover.Anchor>
+                        {devices.profiles.map((profile) => (
+                          <DropdownMenu.Item
+                            key={profile.name}
+                            onSelect={() =>
+                              void devices
+                                .connectProfile(profile.name)
+                                .then((id) => id && selectDevice(id))
+                                .catch(() => {})
+                            }
+                          >
+                            {profile.name}
+                            <small className={MENU_PARTS.meta}>
+                              {profile.target} ·{' '}
+                              {profile.transport === 'ssh' ? 'SSH' : 'Telnet'}
+                            </small>
+                          </DropdownMenu.Item>
+                        ))}
+                        <DropdownMenu.Item
+                          onSelect={() => {
+                            wantsConnect.current = true;
+                          }}
+                        >
+                          {t('connect new device…')}
+                        </DropdownMenu.Item>
+                      </>
+                    )}
+                  </DropdownMenu.Content>
+                </DropdownMenu.Portal>
+              </DropdownMenu.Root>
               <Popover.Portal>
                 <Popover.Content
                   className={popoverClass({ wide: true })}
@@ -1569,147 +1564,143 @@ export function NativeTerminal({
         data-frame={frame}
         data-state={frame || undefined}
       >
-        <div className="native-terminal-surfaces">
-          {terminals
-            .filter((item) => opened.includes(item.id))
-            .map((item) => (
-              <TerminalSurface
-                key={item.id}
-                onFind={() => openSearchRef.current()}
-                snapshot={item}
-                request={
-                  commandTerminal &&
-                  item.id === commandTerminal.resolved.target.terminal.id
-                    ? terminalRequest
-                    : undefined
-                }
-                inputAllowed={!commandTerminal || !!capabilities?.input}
-                active={
-                  active &&
-                  !deviceSelected &&
-                  item.id === selected?.id &&
-                  item.sessionId === sessionId
-                }
-                visible={
-                  !deviceSelected &&
-                  item.id === selected?.id &&
-                  item.sessionId === sessionId
-                }
-                adopt={adopt}
-                onRestart={
-                  item.managedCommand || item.kind === 'service'
-                    ? undefined
-                    : restart
-                }
-                onUserKey={() => {
-                  // Typing takes the tab whichever way the key arrives, including
-                  // the short claim that sends it on before xterm has focus.
-                  const circle = circleIn(item.id);
+        {terminals
+          .filter((item) => opened.includes(item.id))
+          .map((item) => (
+            <TerminalSurface
+              key={item.id}
+              onFind={() => openSearchRef.current()}
+              snapshot={item}
+              request={
+                commandTerminal &&
+                item.id === commandTerminal.resolved.target.terminal.id
+                  ? terminalRequest
+                  : undefined
+              }
+              inputAllowed={!commandTerminal || !!capabilities?.input}
+              active={
+                active &&
+                !deviceSelected &&
+                item.id === selected?.id &&
+                item.sessionId === sessionId
+              }
+              visible={
+                !deviceSelected &&
+                item.id === selected?.id &&
+                item.sessionId === sessionId
+              }
+              adopt={adopt}
+              onRestart={
+                item.managedCommand || item.kind === 'service'
+                  ? undefined
+                  : restart
+              }
+              onUserKey={() => {
+                // Typing takes the tab whichever way the key arrives, including
+                // the short claim that sends it on before xterm has focus.
+                const circle = circleIn(item.id);
+                if (
+                  !circle ||
+                  circle.held ||
+                  circle.state === 'held' ||
+                  (circle.state !== 'operating' && circle.state !== 'waiting')
+                )
+                  return;
+                devices.takeTab(circle);
+              }}
+              onSelectionChange={(selected) => {
+                setHasSelection((current) =>
+                  current[item.id] === selected
+                    ? current
+                    : { ...current, [item.id]: selected },
+                );
+              }}
+              register={(value) => {
+                if (value) {
+                  controls.current.set(item.id, value);
                   if (
-                    !circle ||
-                    circle.held ||
-                    circle.state === 'held' ||
-                    (circle.state !== 'operating' && circle.state !== 'waiting')
-                  )
-                    return;
-                  devices.takeTab(circle);
-                }}
-                onSelectionChange={(selected) => {
-                  setHasSelection((current) =>
-                    current[item.id] === selected
-                      ? current
-                      : { ...current, [item.id]: selected },
-                  );
-                }}
-                register={(value) => {
-                  if (value) {
-                    controls.current.set(item.id, value);
+                    focusTarget.current === item.id &&
+                    active &&
+                    inFront?.id === item.id
+                  ) {
+                    value.focus();
                     if (
-                      focusTarget.current === item.id &&
-                      active &&
-                      inFront?.id === item.id
+                      document.activeElement?.closest(`#terminal-${item.id}`)
                     ) {
-                      value.focus();
-                      if (
-                        document.activeElement?.closest(`#terminal-${item.id}`)
-                      ) {
-                        focusTarget.current = null;
-                      }
+                      focusTarget.current = null;
                     }
-                  } else controls.current.delete(item.id);
-                }}
-              />
-            ))}
-          {(deviceRows.length > 0 || deviceChosen) && (
-            <DeviceSurface
-              sessionId={sessionId}
-              row={deviceSelected}
-              visible={!!deviceSelected}
-              refresh={deviceRefresh}
+                  }
+                } else controls.current.delete(item.id);
+              }}
             />
-          )}
-        </div>
+          ))}
+        {(deviceRows.length > 0 || deviceChosen) && (
+          <DeviceSurface
+            sessionId={sessionId}
+            row={deviceSelected}
+            visible={!!deviceSelected}
+            refresh={deviceRefresh}
+          />
+        )}
         {inFront && searchOpen && (
-          <div className="native-terminal-bar">
-            <div className={`${findBarClass()} native-terminal-search`}>
-              <input
-                ref={(node) => {
-                  searchInput.current = node;
-                  if (node && focusSearch.current) {
-                    focusSearch.current = false;
-                    node.focus();
-                  }
-                }}
-                aria-label={t('find in terminal')}
-                placeholder={t('find in terminal')}
-                spellCheck={false}
-                autoCapitalize="off"
-                autoCorrect="off"
-                value={query}
-                onChange={(event) => {
-                  searchRequest.current++;
-                  setQuery(event.target.value);
-                  setFound(true);
-                }}
-                onKeyDown={(event) => {
-                  event.stopPropagation();
-                  if (event.key === 'Enter') {
-                    event.preventDefault();
-                    void find(event.shiftKey);
-                  }
-                  if (event.key === 'Escape') {
-                    event.preventDefault();
-                    closeSearch();
-                  }
-                }}
-              />
-              {!found && (
-                <span className={SEARCH_PARTS.count} role="status">
-                  {t('no matches')}
-                </span>
-              )}
-              <IconButton
-                label={t('previous match')}
-                disabled={!query}
-                onClick={() => {
-                  void find(true);
-                }}
-              >
-                <ArrowUp size={14} />
-              </IconButton>
-              <IconButton
-                label={t('next match')}
-                disabled={!query}
-                onClick={() => {
-                  void find(false);
-                }}
-              >
-                <ArrowDown size={14} />
-              </IconButton>
-              <IconButton label={t('close search')} onClick={closeSearch}>
-                <X size={14} />
-              </IconButton>
-            </div>
+          <div className={`${findBarClass()} native-terminal-search`}>
+            <input
+              ref={(node) => {
+                searchInput.current = node;
+                if (node && focusSearch.current) {
+                  focusSearch.current = false;
+                  node.focus();
+                }
+              }}
+              aria-label={t('find in terminal')}
+              placeholder={t('find in terminal')}
+              spellCheck={false}
+              autoCapitalize="off"
+              autoCorrect="off"
+              value={query}
+              onChange={(event) => {
+                searchRequest.current++;
+                setQuery(event.target.value);
+                setFound(true);
+              }}
+              onKeyDown={(event) => {
+                event.stopPropagation();
+                if (event.key === 'Enter') {
+                  event.preventDefault();
+                  void find(event.shiftKey);
+                }
+                if (event.key === 'Escape') {
+                  event.preventDefault();
+                  closeSearch();
+                }
+              }}
+            />
+            {!found && (
+              <span className={SEARCH_PARTS.count} role="status">
+                {t('no matches')}
+              </span>
+            )}
+            <IconButton
+              label={t('previous match')}
+              disabled={!query}
+              onClick={() => {
+                void find(true);
+              }}
+            >
+              <ArrowUp size={14} />
+            </IconButton>
+            <IconButton
+              label={t('next match')}
+              disabled={!query}
+              onClick={() => {
+                void find(false);
+              }}
+            >
+              <ArrowDown size={14} />
+            </IconButton>
+            <IconButton label={t('close search')} onClick={closeSearch}>
+              <X size={14} />
+            </IconButton>
           </div>
         )}
       </div>

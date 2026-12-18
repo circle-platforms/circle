@@ -55,9 +55,7 @@ try {
       .getByRole('button', { name: 'terminal panel', exact: true })
       .click();
     const panel = page.locator('[data-inspector-resource="terminal"]');
-    const input = panel
-      .locator('.native-terminal-surfaces .xterm-helper-textarea')
-      .first();
+    const input = panel.locator('.term-frame .xterm-helper-textarea').first();
     await input.waitFor({ state: 'attached' });
     await input.focus();
     if (platform === 'darwin') {

@@ -208,11 +208,6 @@
     },
     {
       "rule": "ownership",
-      "key": "native-terminal-bar",
-      "issue": 696
-    },
-    {
-      "rule": "ownership",
       "key": "native-terminal-fit",
       "issue": 696
     },
@@ -223,17 +218,7 @@
     },
     {
       "rule": "ownership",
-      "key": "native-terminal-surfaces",
-      "issue": 696
-    },
-    {
-      "rule": "ownership",
       "key": "term-connect-row",
-      "issue": 696
-    },
-    {
-      "rule": "ownership",
-      "key": "term-plus",
       "issue": 696
     },
     {
