@@ -128,7 +128,32 @@ type Made = {
   /** The conversation's terminals when it was asked for: a new one there is this one. */
   known: Set<string>;
   keyboard: NewTerminalKeyboard;
+  /** Since when an open dialog has kept it from landing. */
+  waitingSince?: number;
 };
+
+/** The longest an open dialog may keep a shell being made from taking the keyboard. */
+const LAND_WAIT_MS = 1000;
+
+/**
+ * A modal dialog that is open and shown, whose focus trap would take the keyboard back.
+ * Not one that is hidden (a certificate choice in a hidden drawer), closing, or a
+ * popover or menu that traps nothing.
+ */
+function modalDialogOpen(): boolean {
+  return [
+    ...document.querySelectorAll<HTMLElement>(
+      '[role="dialog"], [role="alertdialog"]',
+    ),
+  ].some(
+    (dialog) =>
+      dialog.getAttribute('data-state') !== 'closed' &&
+      !dialog.closest('[data-radix-popper-content-wrapper]') &&
+      (dialog.getAttribute('aria-modal') === 'true' ||
+        dialog.getAttribute('data-state') === 'open') &&
+      dialog.checkVisibility(),
+  );
+}
 
 type Controls = {
   search: (
@@ -1021,12 +1046,16 @@ export function NativeTerminal({
       (item) => item.id === id && item.keyboard.live,
     );
     if (made) {
-      // A dialog still open (the form it was made from) would take the keyboard back:
-      // land once it has gone.
-      if (document.querySelector('[role="dialog"]')) {
-        requestAnimationFrame(() => {
-          if (made.keyboard.live) takeKeyboard(id);
-        });
+      // An open modal dialog (the form it was made from, closing) would take the keyboard
+      // back: land once it has gone, but wait no longer than LAND_WAIT_MS, then drop.
+      if (modalDialogOpen()) {
+        made.waitingSince ??= performance.now();
+        if (performance.now() - made.waitingSince > LAND_WAIT_MS)
+          made.keyboard.end('a dialog kept the keyboard');
+        else
+          requestAnimationFrame(() => {
+            if (made.keyboard.live) takeKeyboard(id);
+          });
         return;
       }
       making.current.delete(made);

@@ -1248,6 +1248,62 @@ try {
     },
   );
 
+  // A dialog that is mounted but hidden (a certificate choice in a hidden drawer) does
+  // not keep the new terminal from the keyboard.
+  await holdCase('a hidden dialog', 'empty=1&order=event', async (f) => {
+    const { page } = f;
+    await page.evaluate(() => {
+      const host = document.createElement('div');
+      host.hidden = true;
+      host.innerHTML =
+        '<div role="dialog" aria-modal="true" data-state="open" aria-label="select a certificate"></div>';
+      document.body.append(host);
+    });
+    const id = await f.makeHeld();
+    await page.keyboard.type('ls');
+    await page.keyboard.press('Enter');
+    await f.release();
+    await f.focusIn(id);
+    assert.equal(await f.writtenAtLeast(id, 3), 'ls\r');
+  });
+
+  // An open dialog keeps the new terminal from the keyboard for a second at most; then
+  // the hold ends and what it held is dropped and said, not written when it closes.
+  await holdCase(
+    'an open dialog that stays',
+    'empty=1&order=event',
+    async (f) => {
+      const { page } = f;
+      const id = await f.makeHeld();
+      await page.keyboard.type('ab');
+      await page.evaluate(() => {
+        const dialog = document.createElement('div');
+        dialog.id = 'staying-dialog';
+        dialog.setAttribute('role', 'dialog');
+        dialog.setAttribute('aria-modal', 'true');
+        dialog.textContent = 'a dialog that stays';
+        document.body.append(dialog);
+      });
+      await f.release();
+      await page.waitForFunction(() =>
+        window.__inputRecords.some(
+          (record) =>
+            record.phase === 'dropped' &&
+            record.reason === 'a dialog kept the keyboard',
+        ),
+      );
+      await page.evaluate(() =>
+        document.getElementById('staying-dialog').remove(),
+      );
+      await page.keyboard.type('cd');
+      assert.equal(await f.written(id), '');
+      assert.deepEqual(await f.dropped(), [
+        { bytes: 2, reason: 'a dialog kept the keyboard' },
+      ]);
+      assert.equal(await f.notice(), NOT_SENT);
+    },
+  );
+
   // The arrows reach the new terminal's tab before its reply: they end the hold, the
   // keyboard stays on the tab row, and no arrow is written to the shell.
   await holdCase(
