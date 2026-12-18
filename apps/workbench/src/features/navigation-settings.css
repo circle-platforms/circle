@@ -1,7 +1,9 @@
-/* Settings: the design library's long dialog (a hairline under its title) with its own
-   index (ch-dialog-index) at the left, the groups under their headings, and the chosen
-   page at the right. Here only their sizes and spacing; every page it shows is drawn
-   inside the right side, its head the library's page head. */
+/* Settings: the design library's long dialog (a hairline under its title) whose body is its
+   indexed layout (ch-dialog-indexed): the dialog's own index at the left, the groups under
+   their headings, and the chosen page at the right (ch-dialog-page); in a window narrower
+   than 721 pixels the index is a strip over the page. Here only the dialog's size and how a
+   page sits in it; every page it shows is drawn inside the right side, its head the
+   library's page head. */
 .dialog-content.settings-dialog {
   width: min(1080px, calc(100vw - 48px));
   height: min(740px, calc(100dvh - 64px));
@@ -9,64 +11,21 @@
 .settings-dialog > .ch-dialog-head {
   padding: 18px 16px 14px 24px;
 }
-.settings-dialog > .ch-dialog-body {
-  padding: 0;
-  overflow: hidden;
-}
-.settings-dialog .settings-layout {
-  flex: 1;
-  min-height: 0;
-  display: grid;
-  grid-template-columns: 216px minmax(0, 1fr);
-}
-.settings-index {
-  min-width: 0;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 14px 10px 10px;
-}
-.settings-index .search-field {
-  min-width: 0;
-}
-.settings-index-list {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  overflow-y: auto;
-  flex: 1;
-  min-height: 0;
-  padding-bottom: 6px;
-}
-.settings-group {
-  display: grid;
-  gap: 2px;
-}
-.settings-index-list > p {
-  padding: 8px 10px;
-}
-.settings-sections {
-  min-width: 0;
-  min-height: 0;
-  overflow-y: auto;
-  padding: 24px 32px 32px;
-}
-.settings-sections .ch-page-head {
+.ch-dialog-page .ch-page-head {
   margin-bottom: 20px;
 }
-.settings-sections .ch-page-head-facts {
+.ch-dialog-page .ch-page-head-facts {
   margin-top: 6px;
 }
 /* The sections of a settings page, the first one right under the heading. */
-.settings-sections .settings-block {
+.ch-dialog-page .settings-block {
   margin-top: 24px;
 }
-.settings-sections .settings-block.first,
-.settings-sections .ch-page-head + .settings-block {
+.ch-dialog-page .settings-block.first,
+.ch-dialog-page .ch-page-head + .settings-block {
   margin-top: 0;
 }
-.settings-sections .segmented {
+.ch-dialog-page .segmented {
   flex-wrap: wrap;
   max-width: 100%;
 }
@@ -78,31 +37,5 @@
     width: auto;
     height: calc(100dvh - 24px);
     transform: translateY(-50%);
-  }
-  .settings-dialog .settings-layout {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto minmax(0, 1fr);
-  }
-  .settings-index-list {
-    flex-direction: row;
-    gap: 2px;
-    overflow-x: auto;
-    overflow-y: hidden;
-    flex: none;
-  }
-  .settings-group {
-    display: flex;
-    gap: 2px;
-  }
-  .settings-group-label {
-    display: none;
-  }
-  .settings-index-list button {
-    flex: 0 0 auto;
-    width: auto;
-    white-space: nowrap;
-  }
-  .settings-sections {
-    padding: 16px;
   }
 }

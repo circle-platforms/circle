@@ -1075,7 +1075,7 @@ try {
   // Settings show one group at a time: workspace holds the default workspace, the
   // trust of the folders and the tasks with no project.
   await page
-    .locator('.settings-index-list')
+    .locator('.ch-dialog-index-list')
     .getByRole('button', { name: 'workspace', exact: true })
     .click();
   // The default workspace section shows the fixture folder; the native picker
@@ -1133,7 +1133,7 @@ try {
     'a workspace is removed from settings through a confirmation, and the active one is not',
   );
   await page
-    .locator('.settings-index-list')
+    .locator('.ch-dialog-index-list')
     .getByRole('button', { name: 'file access', exact: true })
     .click();
   const protectedFiles = page.locator('section.settings-block', {
@@ -1187,7 +1187,7 @@ try {
   // Key preferences are one row per action, in the shortcuts group: change…, then the
   // new key.
   await page
-    .locator('.settings-index-list')
+    .locator('.ch-dialog-index-list')
     .getByRole('button', { name: 'shortcuts', exact: true })
     .click();
   const modelsKey = page.locator('.keybinding-list .ch-setting', {

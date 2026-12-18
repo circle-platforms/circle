@@ -1,3 +1,4 @@
+import { DIALOG_PARTS } from 'circle-design/components/dialog';
 import { KnowledgeSyncSettings } from './KnowledgeSyncSettings';
 import { EmbeddedPages, Modal } from '../components/common';
 import { useRuntime } from '../app/context';
@@ -139,7 +140,7 @@ export function SettingsDialog({
         const field = event.target;
         if (
           field instanceof HTMLInputElement &&
-          field.closest('.settings-index') &&
+          field.closest(`.${DIALOG_PARTS.index}`) &&
           field.value
         )
           event.preventDefault();

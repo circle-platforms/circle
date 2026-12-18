@@ -1025,7 +1025,7 @@ try {
   // Settings show one group at a time: workspace holds the default workspace and the
   // folder of tasks with no project.
   await page
-    .locator('.settings-index-list')
+    .locator('.ch-dialog-index-list')
     .getByRole('button', { name: 'workspace', exact: true })
     .click();
   const defaultWorkspace = page.locator('section.settings-block', {

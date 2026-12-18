@@ -10,26 +10,6 @@
       "rule": "ownership",
       "key": "native-terminal",
       "issue": 696
-    },
-    {
-      "rule": "ownership",
-      "key": "settings-group",
-      "issue": 698
-    },
-    {
-      "rule": "ownership",
-      "key": "settings-index-list",
-      "issue": 698
-    },
-    {
-      "rule": "ownership",
-      "key": "settings-layout",
-      "issue": 698
-    },
-    {
-      "rule": "ownership",
-      "key": "settings-sections",
-      "issue": 698
     }
   ]
 }

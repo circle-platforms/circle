@@ -537,7 +537,7 @@ try {
     await route('/page/settings');
     // Settings show one group at a time: choose it in their index.
     await page
-      .locator('.settings-index-list')
+      .locator('.ch-dialog-index-list')
       .getByRole('button', { name: 'network', exact: true })
       .click();
     await page.locator('.network-status summary').click();

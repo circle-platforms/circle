@@ -620,10 +620,10 @@ try {
     await page.evaluate(() => {
       location.hash = '/page/settings';
     });
-    await page.locator('.settings-index').waitFor();
-    const settingsSearch = page.locator('.settings-index input');
+    await page.locator('.ch-dialog-index').waitFor();
+    const settingsSearch = page.locator('.ch-dialog-index input');
     await settingsSearch.fill('appearance');
-    await page.locator('.settings-index-list button').first().click();
+    await page.locator('.ch-dialog-index-list button').first().click();
     await page
       .getByRole('radiogroup', { name: 'theme', exact: true })
       .getByRole('radio', { name: theme, exact: true })
