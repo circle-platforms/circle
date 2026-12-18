@@ -131,27 +131,24 @@
   pointer-events: none;
   justify-content: center;
 }
-/* Files: the filter in the toolbar every mode starts with, and the tree under it. As in
-   the changes and subagents modes, a row's background starts 8px in from the edge and
-   what is in it 16px in, the filter's edge too. */
-.inspector .files-panel {
-  display: flex;
-  flex-direction: column;
-  flex: 1;
-  min-height: 0;
-  padding: 0 0 8px;
+/* Files: the filter in the toolbar every mode starts with, and the tree under it, in the
+   index's side (ch-split-side). As in the changes and subagents modes, a row's background
+   starts 8px in from the edge and what is in it 16px in, the filter's edge too; what the
+   index holds stops 8px above the drawer's foot. */
+.inspector [data-context-index-resource='files'] {
+  padding-bottom: 8px;
 }
-.inspector .files-panel > .mode-toolbar .search-field {
+.inspector [data-files-index] > .mode-toolbar .search-field {
   flex: 1;
   min-width: 0;
 }
-.inspector .files-panel > .virtual-file-tree {
+.inspector [data-files-index] > .virtual-file-tree {
   margin: 0 8px;
 }
-.inspector .files-panel > .file-listing-status {
+.inspector [data-files-index] > .file-listing-status {
   padding-inline: 16px;
 }
-.inspector .files-panel > .panel-note {
+.inspector [data-files-index] > .panel-note {
   margin: 10px 16px;
 }
 

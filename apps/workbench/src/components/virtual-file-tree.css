@@ -13,9 +13,6 @@
   inset-inline: 0;
   box-sizing: border-box;
 }
-.files-panel > .virtual-file-tree {
-  min-height: 120px;
-}
 
 /* The line under the tree is the Circle design library's tree status line. */
 .file-listing-status {

@@ -10,6 +10,7 @@ import { toastClass, TOAST_PARTS } from 'circle-design/components/toast';
 import { menuClass } from 'circle-design/components/dropdown-menu';
 import { BASE } from 'circle-design/base';
 import { EMPTY_PARTS } from 'circle-design/components/empty-state';
+import { DRAWER_PARTS } from 'circle-design/components/drawer';
 import { RemoteBotChat } from '../features/RemoteBotChat';
 import { HubReloginForm } from '../components/HubSignIn';
 import {
@@ -1572,7 +1573,15 @@ export function App() {
           />
         ) : (
           <NativeResourceBoundary name={t('editor')} resetKey={file}>
-            <Suspense fallback={<p role="status">{t('opening file…')}</p>}>
+            {/* While the editor loads, its place is the drawer file's, so the index
+                beside it keeps its place. */}
+            <Suspense
+              fallback={
+                <section className={DRAWER_PARTS.file}>
+                  <p role="status">{t('opening file…')}</p>
+                </section>
+              }
+            >
               <FileViewer
                 path={file}
                 line={sourceLine}

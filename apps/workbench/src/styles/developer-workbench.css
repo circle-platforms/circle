@@ -15,6 +15,11 @@
   min-height: 160px;
   overflow: auto;
 }
+/* In the files mode's row (ch-split-row) an editor that failed takes the open file's room. */
+.ch-split-row > .native-resource-error {
+  flex: 1 1 0;
+  min-width: 0;
+}
 
 .recovered-inputs.task-recovery {
   min-width: 0;

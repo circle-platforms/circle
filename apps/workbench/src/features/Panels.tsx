@@ -10,6 +10,7 @@ import { OVERVIEW_PARTS } from 'circle-design/components/overview-panel';
 import { inputClass } from 'circle-design/components/text-field';
 import { TREE_PARTS } from 'circle-design/components/tree-view';
 import { WB_PARTS } from 'circle-design/components/workbench-shell';
+import { SPLIT_PARTS } from 'circle-design/components/split-pane';
 import { BASE } from 'circle-design/base';
 import { ResizableContextIndex } from '../components/ResizableContextIndex';
 import { VirtualFileTree } from '../components/VirtualFileTree';
@@ -346,9 +347,10 @@ function InspectorResources(
 }
 /**
  * The files mode: the tree alone until a file is opened, then the file with the tree
- * beside it. The tree stays mounted either way, so its folders and scroll are kept, and
- * closing the file never recreates the tree. A drawer too narrow for both shows the file
- * alone, and the tree comes back when the file is closed.
+ * beside it, both in the design library's split row. The tree stays mounted either way,
+ * so its folders and scroll are kept, and closing the file never recreates the tree. A
+ * drawer too narrow for both shows the file alone, and the tree comes back when the file
+ * is closed.
  */
 function DrawerFiles({
   index,
@@ -361,10 +363,10 @@ function DrawerFiles({
   ownerKey: string;
   children: ReactNode;
 }) {
-  const documentBox = useRef<HTMLElement>(null);
+  const mode = useRef<HTMLElement>(null);
   const [room, setRoom] = useState(true);
   useEffect(() => {
-    const node = documentBox.current;
+    const node = mode.current;
     if (!node) return;
     const measure = () => {
       if (node.clientWidth > 0) setRoom(node.clientWidth >= DOCUMENT_AND_TREE);
@@ -376,18 +378,15 @@ function DrawerFiles({
   }, []);
   const beside = !!filePath && room;
   return (
-    <section
-      className={`drawer-document ${filePath ? 'has-file' : 'list-only'}`}
-      ref={documentBox}
-    >
-      <div className="drawer-document-layout">
-        <div className="drawer-document-content" hidden={!filePath}>
-          {children}
-        </div>
+    <section ref={mode} className={DRAWER_PARTS.mode} data-drawer-mode="files">
+      <div className={SPLIT_PARTS.row}>
+        {/* The open file, the design library's drawer file, takes the row's room. */}
+        {filePath ? children : null}
         {/* Beside an open file the index is the design library's file index, its
-            toolbar as tall as the file's head so the rules under them meet. */}
+            toolbar as tall as the file's head so the rules under them meet; with no
+            file it is the whole row. */}
         <ResizableContextIndex
-          className={`drawer-context-index${filePath ? ` ${DRAWER_PARTS.fileIndex}` : ''}`}
+          className={filePath ? DRAWER_PARTS.fileIndex : ''}
           ownerKey={ownerKey}
           resourceKey="files"
           open={!filePath || beside}
@@ -474,8 +473,9 @@ export function FilesPanel({
       else next.add(path);
       return next;
     });
+  // The index's bar and tree lay out straight in the side they stand in.
   return (
-    <div className="files-panel">
+    <div className={BASE.contents} data-files-index="">
       <header className={`${drawerBarClass()} mode-toolbar`}>
         <SearchInput
           value={query}

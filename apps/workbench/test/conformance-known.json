@@ -8,36 +8,6 @@
     },
     {
       "rule": "ownership",
-      "key": "context-index-content",
-      "issue": 695
-    },
-    {
-      "rule": "ownership",
-      "key": "drawer-document",
-      "issue": 695
-    },
-    {
-      "rule": "ownership",
-      "key": "drawer-document-content",
-      "issue": 695
-    },
-    {
-      "rule": "ownership",
-      "key": "drawer-document-layout",
-      "issue": 695
-    },
-    {
-      "rule": "ownership",
-      "key": "files-panel",
-      "issue": 695
-    },
-    {
-      "rule": "ownership",
-      "key": "resizable-context-index",
-      "issue": 695
-    },
-    {
-      "rule": "ownership",
       "key": "browser-dialog-message",
       "issue": 696
     },

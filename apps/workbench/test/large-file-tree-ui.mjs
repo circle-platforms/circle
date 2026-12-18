@@ -37,7 +37,12 @@ try {
     const tree = drawer.getByRole('tree', { name: 'files', exact: true });
     await tree.waitFor();
     // With no file open the tree is the whole drawer.
-    assert.equal(await drawer.locator('.drawer-document.list-only').count(), 1);
+    assert.equal(
+      await drawer
+        .locator('[data-drawer-mode="files"] .ch-split-side--alone')
+        .count(),
+      1,
+    );
     await tree.getByRole('treeitem', { name: 'bulk', exact: true }).click();
     await tree.press('End');
     await tree.press('ArrowUp');
@@ -65,11 +70,9 @@ try {
             ? node.getBoundingClientRect()
             : null;
         };
-        const content = box(
-          '.drawer-document.has-file .drawer-document-content',
-        );
+        const content = box('[data-drawer-mode="files"] .ch-drawer-file');
         const index = box(
-          `.drawer-document.has-file .drawer-context-index[data-context-index-owner="${owner}"]`,
+          `[data-drawer-mode="files"] .ch-drawer-file-index[data-context-index-owner="${owner}"]`,
         );
         return (
           !!content &&
@@ -142,7 +145,7 @@ try {
     });
     await drawer
       .locator(
-        '.drawer-document.list-only [data-context-index-owner="large-tree-session-b"]',
+        '[data-drawer-mode="files"] .ch-split-side--alone[data-context-index-owner="large-tree-session-b"]',
       )
       .waitFor();
     await openThroughFilter('deep/nested/source.ts');
@@ -158,7 +161,7 @@ try {
     });
     await drawer
       .locator(
-        '.drawer-document.list-only [data-context-index-owner="large-tree-session-a"]',
+        '[data-drawer-mode="files"] .ch-split-side--alone[data-context-index-owner="large-tree-session-a"]',
       )
       .waitFor();
     await openThroughFilter('deep/nested/source.ts');
@@ -215,7 +218,7 @@ try {
     await page.waitForFunction(() => {
       const drawer = document.querySelector('.work-drawer');
       const index = document.querySelector(
-        '.drawer-document.has-file .drawer-context-index',
+        '[data-drawer-mode="files"] .ch-drawer-file-index',
       );
       return (
         !!document.querySelector('.ch-wb.is-nav-folded') &&
@@ -231,10 +234,10 @@ try {
     await page.waitForFunction(() => {
       const drawer = document.querySelector('.work-drawer');
       const content = document.querySelector(
-        '.drawer-document.has-file .drawer-document-content',
+        '[data-drawer-mode="files"] .ch-drawer-file',
       );
       const index = document.querySelector(
-        '.drawer-document.has-file .drawer-context-index',
+        '[data-drawer-mode="files"] .ch-drawer-file-index',
       );
       if (!drawer || !content || !index) return false;
       const width = drawer.getBoundingClientRect().width;
@@ -250,7 +253,7 @@ try {
       .click();
     // A narrow window also closes the drawer with the file; the files button opens it.
     await page
-      .locator('.drawer-document.list-only')
+      .locator('[data-drawer-mode="files"] .ch-split-side--alone')
       .waitFor({ state: 'attached' });
     if ((await filesMode.getAttribute('aria-pressed')) !== 'true')
       await filesMode.click();
@@ -259,7 +262,7 @@ try {
         document.querySelector('.ch-wb')?.dataset.inspectorMode === 'overlay',
     );
     await drawer
-      .locator('.drawer-document.list-only .drawer-context-index')
+      .locator('[data-drawer-mode="files"] .ch-split-side--alone')
       .waitFor();
     assert.equal(await filter.inputValue(), 'deep/nested/source.ts');
     await tree

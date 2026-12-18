@@ -659,7 +659,7 @@ try {
       .getByRole('button', { name: 'full view', exact: true })
       .click();
     const indexOverlap = await drawer
-      .locator('.drawer-context-index')
+      .locator('[data-context-index-resource="files"]')
       .evaluate((index) => {
         const bounds = index.getBoundingClientRect();
         return [

@@ -51,14 +51,21 @@ test(
     await page
       .getByRole('button', { name: 'files panel', exact: true })
       .click();
-    const index = page.locator('.drawer-context-index');
+    const index = page.locator('[data-context-index-resource="files"]');
     const filter = index.getByRole('textbox');
     // With no file open the tree is the whole drawer, and there is no title above it.
-    assert.equal(await page.locator('.drawer-document.list-only').count(), 1);
+    assert.equal(
+      await page
+        .locator('[data-drawer-mode="files"] .ch-split-side--alone')
+        .count(),
+      1,
+    );
     assert.equal(await page.locator('.inspector-title').count(), 0);
     await filter.fill('connection');
     await index.getByRole('treeitem', { name: /connection.ts/ }).click();
-    const editor = page.locator('.drawer-document-content .native-code-editor');
+    const editor = page.locator(
+      '[data-drawer-mode="files"] .ch-drawer-file .native-code-editor',
+    );
     // The first document opens the lazy FileViewer and Monaco's 129 modules (~22 MB)
     // plus its worker: like page.goto, that first cold evaluation is setup (#185, #413).
     await editor.waitFor({ timeout: 0 });
@@ -68,7 +75,12 @@ test(
       'draft retained while reading a source document',
     );
     // The file opens beside the tree, which keeps its filter.
-    assert.equal(await page.locator('.drawer-document.has-file').count(), 1);
+    assert.equal(
+      await page
+        .locator('[data-drawer-mode="files"] .ch-drawer-file-index')
+        .count(),
+      1,
+    );
     // The drawer widens for the file, and there is room for both.
     await index.waitFor({ state: 'visible' });
     assert.equal(await filter.inputValue(), 'connection');
@@ -258,8 +270,8 @@ test(
       .getByRole('button', { name: 'files panel', exact: true })
       .click();
     const files = await grid({
-      bar: '.files-panel > .mode-toolbar',
-      control: '.files-panel .search-field',
+      bar: '[data-files-index] > .mode-toolbar',
+      control: '[data-files-index] .search-field',
       row: '.virtual-file-tree-row',
       content: 'svg',
     });
@@ -267,15 +279,15 @@ test(
     // The tree starts under the toolbar, and its filter is the only search in the mode.
     assert.equal(
       await page.evaluate(`(() => {
-        const panel = document.querySelector('.files-panel');
-        const tree = document.querySelector('.files-panel > .virtual-file-tree');
+        const panel = document.querySelector('[data-context-index-resource="files"]');
+        const tree = document.querySelector('[data-files-index] > .virtual-file-tree');
         return Math.round(
           tree.getBoundingClientRect().top - panel.getBoundingClientRect().top,
         );
       })()`),
       44,
     );
-    const filesPanel = page.locator('.files-panel');
+    const filesPanel = page.locator('[data-files-index]');
     assert.equal(
       await filesPanel
         .getByRole('button', { name: 'external files', includeHidden: true })

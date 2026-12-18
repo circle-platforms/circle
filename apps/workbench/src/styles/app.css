@@ -910,59 +910,6 @@ textarea.short {
 .browser-downloads {
   margin: 0 0 10px;
 }
-.drawer-document {
-  display: flex;
-  flex-direction: column;
-  height: 100%;
-  min-height: 0;
-}
-.drawer-document-layout {
-  display: flex;
-  flex: 1;
-  min-height: 0;
-  position: relative;
-}
-.drawer-document-content {
-  display: flex;
-  flex-direction: column;
-  flex: 1;
-  min-width: 0;
-  min-height: 0;
-}
-.drawer-context-index.resizable-context-index {
-  padding: 0;
-  overflow: visible;
-}
-.drawer-document-content[hidden] {
-  display: none;
-}
-/* With no file open the tree is the whole drawer, on the drawer's ground. */
-.drawer-document.list-only .drawer-context-index.resizable-context-index {
-  position: static;
-  flex: 1 1 auto !important;
-  width: auto !important;
-}
-.drawer-document.list-only .context-index-resizer {
-  display: none;
-}
-.drawer-context-index > .context-index-content {
-  padding: 0;
-}
-/* The file tree owns its scroll viewport; measuring an unbounded ancestor defeats
-   row virtualization even when the outer index itself can scroll. */
-.drawer-context-index > .context-index-content {
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-.drawer-context-index .files-panel {
-  display: flex;
-  flex-direction: column;
-  flex: 1;
-  height: 100%;
-  min-height: 0;
-}
-
 /* ------------------------------------------------------------------ *
  * The settings page: a switch, a pattern list, a key, and the trust  *
  * a server's certificate is checked against.                         *

@@ -54,10 +54,8 @@ try {
               ? node.getBoundingClientRect()
               : null;
           };
-          const content = box(
-            '.drawer-document.has-file .drawer-document-content',
-          );
-          const index = box('.drawer-document.has-file .drawer-context-index');
+          const content = box('[data-drawer-mode="files"] .ch-drawer-file');
+          const index = box('[data-drawer-mode="files"] .ch-drawer-file-index');
           return (
             document.querySelector('.ch-wb')?.dataset.inspectorMode === mode &&
             !!content &&

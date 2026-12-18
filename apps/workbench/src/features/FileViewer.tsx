@@ -730,48 +730,55 @@ export function FileViewer({
       </section>
     );
   // A file that is not text (the desktop's NOT_TEXT, apps/desktop/src/workspace/documents.ts)
-  // is named as such, with the folder it is in, never as missing
+  // is named as such, with the folder it is in, never as missing. Like a file that could not
+  // be read, it is said in the open file's place, the design library's drawer file.
   if (!document && /binary files cannot be edited as text/.test(error))
     return (
-      <div className={`${EMPTY_STATE} empty-state`} role="alert">
-        <h3 className={EMPTY_PARTS.title}>
-          {t('{file} is not a text file', { file: fileName })}
-        </h3>
-        <p className={EMPTY_PARTS.text}>
-          {t(
-            'Circle opens text files and pictures here, and pages and PDFs in the browser.',
-          )}
-        </p>
-        <span className={`${EMPTY_PARTS.actions} empty-state-actions`}>
-          {/\.pdf$/i.test(path) && sources && (
-            <Button onClick={() => sources.openFile(path)}>
-              {t('open in browser')}
-            </Button>
-          )}
-          {desktopHost()?.revealWorkspace && (
-            <Button
-              onClick={() =>
-                perform(() => desktopHost()!.revealWorkspace(workspaceId, path))
-              }
-            >
-              {macKeyboard() ? t('show in finder') : t('show in folder')}
-            </Button>
-          )}
-          <Button onClick={onClose}>{t('back to conversation')}</Button>
-        </span>
-      </div>
+      <section className={DRAWER_PARTS.file}>
+        <div className={`${EMPTY_STATE} empty-state`} role="alert">
+          <h3 className={EMPTY_PARTS.title}>
+            {t('{file} is not a text file', { file: fileName })}
+          </h3>
+          <p className={EMPTY_PARTS.text}>
+            {t(
+              'Circle opens text files and pictures here, and pages and PDFs in the browser.',
+            )}
+          </p>
+          <span className={`${EMPTY_PARTS.actions} empty-state-actions`}>
+            {/\.pdf$/i.test(path) && sources && (
+              <Button onClick={() => sources.openFile(path)}>
+                {t('open in browser')}
+              </Button>
+            )}
+            {desktopHost()?.revealWorkspace && (
+              <Button
+                onClick={() =>
+                  perform(() =>
+                    desktopHost()!.revealWorkspace(workspaceId, path),
+                  )
+                }
+              >
+                {macKeyboard() ? t('show in finder') : t('show in folder')}
+              </Button>
+            )}
+            <Button onClick={onClose}>{t('back to conversation')}</Button>
+          </span>
+        </div>
+      </section>
     );
   if (!document)
     return (
-      <div className={`${EMPTY_STATE} empty-state`}>
-        <h3 className={EMPTY_PARTS.title}>{t('file not found')}</h3>
-        {error && (
-          <p className={EMPTY_PARTS.text} role="alert">
-            {error}
-          </p>
-        )}
-        <Button onClick={onClose}>{t('back to conversation')}</Button>
-      </div>
+      <section className={DRAWER_PARTS.file}>
+        <div className={`${EMPTY_STATE} empty-state`}>
+          <h3 className={EMPTY_PARTS.title}>{t('file not found')}</h3>
+          {error && (
+            <p className={EMPTY_PARTS.text} role="alert">
+              {error}
+            </p>
+          )}
+          <Button onClick={onClose}>{t('back to conversation')}</Button>
+        </div>
+      </section>
     );
   const dirty = value !== document.content;
   return (

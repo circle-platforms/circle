@@ -187,7 +187,9 @@ try {
       await modeButton(w('files', '文件')).getAttribute('aria-pressed'),
       'true',
     );
-    const tree = page.locator('.drawer-document [role="tree"]').first();
+    const tree = page
+      .locator('[data-drawer-mode="files"] [role="tree"]')
+      .first();
     await tree.waitFor();
     const marks = () =>
       tree.evaluate((node) => {
