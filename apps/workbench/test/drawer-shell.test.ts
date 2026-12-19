@@ -208,7 +208,7 @@ test(
       const drawer = document.querySelector<HTMLElement>('.work-drawer')!;
       drawer.style.containerType = 'inline-size';
       const bar = document
-        .querySelector('.changes-mode > header')!
+        .querySelector('[data-drawer-mode="changes"] > header')!
         .getBoundingClientRect();
       const split = document
         .querySelector('.ch-drawer-split')!

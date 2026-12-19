@@ -99,7 +99,7 @@ export async function runNativeCommandHandoffJourney({
       .locator('.sidebar')
       .getByRole('button', { name: 'new session', exact: true })
       .click();
-    const home = page.locator('.home:visible');
+    const home = page.locator('.ch-wb-home:visible');
     await home.waitFor();
     const homeMessage = home.getByRole('textbox', {
       name: 'message',

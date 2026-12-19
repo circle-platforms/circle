@@ -636,7 +636,7 @@ try {
         // has it is waited for rather than read at once (the file may be the first row of
         // either list, so the row above can already be the chosen one).
         await page
-          .locator('.changes-mode')
+          .locator('[data-drawer-mode="changes"]')
           .getByRole('button', {
             name: 'this session',
             exact: true,

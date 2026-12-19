@@ -310,7 +310,7 @@ try {
   await page.waitForFunction(
     () => {
       const r = document
-        .querySelector('.native-browser-viewport')
+        .querySelector('.ch-browser-page')
         .getBoundingClientRect();
       const last = window.__browser.rects.at(-1);
       return (
