@@ -382,6 +382,45 @@ test(
   },
 );
 
+test(
+  'stopping a turn ends its wait for a pack list that is slow to come, and the sync goes on to install the pack',
+  { timeout: 60_000 },
+  async (t) => {
+    // The limit of an MCP call is longer than the test, as above
+    const previous = process.env.CIRCLE_MCP_TIMEOUT;
+    process.env.CIRCLE_MCP_TIMEOUT = '600000';
+    t.after(() => {
+      if (previous === undefined) delete process.env.CIRCLE_MCP_TIMEOUT;
+      else process.env.CIRCLE_MCP_TIMEOUT = previous;
+    });
+    let answer!: () => void;
+    const mode: Mode = { slow: new Promise((resolve) => (answer = resolve)) };
+    const hubbed = await start(t, mode);
+    const waiting = (
+      hubbed.runtime as unknown as { extensionChangeListeners: Set<unknown> }
+    ).extensionChangeListeners;
+
+    // The turn waits for the pack list the Hub holds; stopping the turn ends the wait, and the model is not asked
+    const ended = assert.rejects(
+      hubbed.runtime.harness.run('first'),
+      /Interrupted/,
+    );
+    await until(() => waiting.size > 0, { label: 'the turn waiting' });
+    await hubbed.runtime.harness.cancel();
+    await ended;
+    assert.equal(waiting.size, 0);
+    assert.equal(hubbed.model.requests.length, 0);
+    assert.equal(hubbed.installed(), false);
+
+    // The sync was not the turn's: the Hub answers, the pack is installed, and the next request offers its skill
+    answer();
+    await hubbed.settled();
+    assert.equal(hubbed.installed(), true);
+    assert.equal(hubbed.model.requests.length, 1);
+    assert.match(hubbed.model.requests[0]!.system, /Demo skill/);
+  },
+);
+
 test('the terminal keeps what was not installed in the conversation, as a line of its own', async (t) => {
   const root = realpathSync.native(scratch(t));
   const home = join(root, 'home');
