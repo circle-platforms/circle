@@ -172,6 +172,50 @@ test('classifyRecoverableModelPause identifies quota, auth, and rate-limit pause
       reason: 'quota',
       status,
     });
+  // Model Studio's tokens a minute are a rate limit though they are worded like a used-up quota; the same words on a
+  // 403, and the allowances that say "allocated quota exceeded" after another word, are used up
+  assert.deepEqual(
+    classifyRecoverableModelPause(
+      '429 Allocated quota exceeded, please increase your quota limit.',
+      429,
+    ),
+    { reason: 'rate_limit', status: 429 },
+  );
+  for (const [status, message] of [
+    [429, '429 month allocated quota exceeded'],
+    [429, '429 Free allocated quota exceeded.'],
+    [403, '403 Allocated quota exceeded, please increase your quota limit.'],
+  ] as const)
+    assert.deepEqual(classifyRecoverableModelPause(message, status), {
+      reason: 'quota',
+      status,
+    });
+  // A plan that the endpoint reports used up by its code, in words that do not say so, is a quota, whether the codes
+  // come from the failed turn's event or from the error; Model Studio's tokens a minute carry the same code and are not
+  const plan = '429 Your token-plan quota has been exhausted.';
+  const minute =
+    '429 Allocated quota exceeded, please increase your quota limit.';
+  assert.deepEqual(
+    classifyRecoverableModelPause(plan, 429, undefined, ['insufficient_quota']),
+    { reason: 'quota', status: 429 },
+  );
+  assert.deepEqual(
+    classifyRecoverableModelPause(
+      plan,
+      undefined,
+      Object.assign(new Error(plan), {
+        status: 429,
+        error: { code: 'insufficient_quota' },
+      }),
+    ),
+    { reason: 'quota', status: 429 },
+  );
+  assert.deepEqual(
+    classifyRecoverableModelPause(minute, 429, undefined, [
+      'insufficient_quota',
+    ]),
+    { reason: 'rate_limit', status: 429 },
+  );
   for (const message of [
     'not signed in to ChatGPT · /login or `circle --init` signs in again',
     'ChatGPT sign-in has ended (invalid_grant) · /login signs in again',

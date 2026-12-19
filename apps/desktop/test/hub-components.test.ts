@@ -71,7 +71,18 @@ async function start(t: TestContext, hub: HubStub, signedIn = false) {
   const servers = () => loadSettings(home).mcpServers;
   const row = (name: string) =>
     controller.snapshot().mcp.find((item) => item.name === name);
-  return { controller, home, call, servers, row };
+  /** Waits, as a turn does, for the syncs of local tools still going in the background. */
+  const synced = () =>
+    (
+      controller as unknown as {
+        runtime(workspace: string): {
+          waitForExtensionChanges(signal: AbortSignal): Promise<void>;
+        };
+      }
+    )
+      .runtime(workspace)
+      .waitForExtensionChanges(AbortSignal.timeout(10_000));
+  return { controller, home, call, servers, row, synced };
 }
 const entryOf = (hub: HubStub, component: { id: string; title: string }) => ({
   type: 'http',
@@ -300,6 +311,7 @@ test("what a Hub's local tools could not be installed for is said in the convers
   const d = await start(t, hub, true);
   await d.call('hub-connect', { address: hub.address });
   assert.equal(d.row('Hub')?.status, 'connected');
+  await d.synced();
   const said = () =>
     d.controller
       .snapshot()
@@ -314,6 +326,7 @@ test("what a Hub's local tools could not be installed for is said in the convers
   assert.match(said()[0]!.text, /were not installed: demo@1\.0\.0 \(/);
   // Connecting again finds the same, and says nothing more
   await d.call('hub-connect', { address: hub.address });
+  await d.synced();
   assert.equal(said().length, 1);
 });
 

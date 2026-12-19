@@ -110,6 +110,49 @@ test('retry classification separates budgets and never retries exhausted quota o
     error(400, 'context too large'),
   ])
     assert.equal(errorKind(failure), undefined);
+  // Model Studio's tokens-a-minute throttle is worded and coded like a used-up quota, and is a rate limit
+  assert.equal(
+    errorKind(
+      error(
+        429,
+        '429 Allocated quota exceeded, please increase your quota limit. For details, see: https://example.com/error-code',
+        { error: { code: 'insufficient_quota', type: 'insufficient_quota' } },
+      ),
+    ),
+    'rate_limit',
+  );
+  assert.equal(
+    errorKind(
+      error(429, 'limited', {
+        error: { code: 'Throttling.AllocationQuota', message: 'limited' },
+      }),
+    ),
+    'rate_limit',
+  );
+  // An allowance that is used up for hours or days says the same words after another one, in the same code, and is not
+  // sent again; nor is the sentence on a status that is not a rate limit, or an exhausted plan in other words
+  const spent = (message: string) =>
+    error(429, `429 ${message}`, {
+      error: {
+        code: 'insufficient_quota',
+        type: 'insufficient_quota',
+        message,
+      },
+    });
+  for (const failure of [
+    spent('hour allocated quota exceeded'),
+    spent('week allocated quota exceeded'),
+    spent('month allocated quota exceeded'),
+    spent('Free allocated quota exceeded.'),
+    spent('Your token-plan quota has been exhausted.'),
+    error(429, '429 month allocated quota exceeded'),
+    error(
+      403,
+      '403 Allocated quota exceeded, please increase your quota limit.',
+      { error: { code: 'insufficient_quota' } },
+    ),
+  ])
+    assert.equal(errorKind(failure), undefined, failure.message);
   assert.equal(
     retryAfterMs(
       error(429, 'slow', {
@@ -823,6 +866,63 @@ test('the Chinese resource package failure stops on the first 429', async (t) =>
     /余额不足/,
   );
   assert.equal(calls, 1);
+});
+
+test('an allowance used up for hours or days, worded allocated quota exceeded, stops on the first 429', async (t) => {
+  for (const message of [
+    'month allocated quota exceeded',
+    'Free allocated quota exceeded.',
+  ]) {
+    let calls = 0;
+    const base = await gateway(t, (_req, res) => {
+      calls++;
+      res.writeHead(429, { 'Content-Type': 'application/json' });
+      res.end(
+        JSON.stringify({
+          error: {
+            code: 'insufficient_quota',
+            type: 'insufficient_quota',
+            message,
+          },
+        }),
+      );
+    });
+    await assert.rejects(
+      model(t, base, async () => {}).complete(request()),
+      (failure) => String(failure).includes(message),
+    );
+    assert.equal(calls, 1, message);
+  }
+});
+
+test('a request over the tokens Model Studio allocates a minute is sent again like any rate limit', async (t) => {
+  let calls = 0;
+  const base = await gateway(t, (_req, res) => {
+    calls++;
+    if (calls === 1) {
+      res.writeHead(429, { 'Content-Type': 'application/json' });
+      res.end(
+        JSON.stringify({
+          error: {
+            code: 'insufficient_quota',
+            type: 'insufficient_quota',
+            message:
+              'Allocated quota exceeded, please increase your quota limit. For details, see: https://example.com/error-code',
+          },
+        }),
+      );
+      return;
+    }
+    res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+    chunk(res, { content: 'done' }, 'stop');
+    res.end('data: [DONE]\n\n');
+  });
+  const waits: number[] = [];
+  await model(t, base, async (ms) => {
+    waits.push(ms);
+  }).complete(request());
+  assert.equal(calls, 2);
+  assert.equal(waits.length, 1);
 });
 
 test('the same DeepSeek model sends different documented efforts on the native API and Bailian', async (t) => {

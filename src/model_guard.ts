@@ -201,6 +201,17 @@ const STOPPING_PLAN_CODES = [
   'subscription_sharing_invalid_user',
   'chatpass_v2_',
 ];
+/** The registered `code` and `type` fields of an error and of the bodies inside it, lower-cased. */
+export function errorCodes(error: unknown): string[] {
+  return [
+    ...new Set(
+      bodies(error)
+        .flatMap((item) => [item.code, item.type])
+        .filter((value): value is string => typeof value === 'string')
+        .map((value) => value.toLowerCase()),
+    ),
+  ];
+}
 export function errorKind(error: unknown): RetryKind | undefined {
   if (isContextLimitError(error)) return undefined;
   if (error instanceof StreamStalled) return 'timeout';
@@ -210,10 +221,7 @@ export function errorKind(error: unknown): RetryKind | undefined {
   // same way every time
   if (isCertificateError(error) || tlsFailure(error)) return undefined;
   const status = statusOf(error);
-  const codes = bodies(error)
-    .flatMap((item) => [item.code, item.type])
-    .filter((value) => typeof value === 'string')
-    .map((value) => String(value).toLowerCase());
+  const codes = errorCodes(error);
   if (
     isQuotaFailureText(
       String(record(error).message ?? ''),

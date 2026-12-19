@@ -33,6 +33,8 @@ const sha = (bytes: Uint8Array | string): string =>
 interface Mode {
   /** The call of its pack list: cut off, never answered, or answered with an error. */
   list?: 'drop' | 'hang' | 'error';
+  /** The call of its pack list is answered only once this settles. */
+  slow?: Promise<void>;
   /** Its discovery document: an HTTP 500, or a page that is no document. */
   discovery?: 'http500' | 'page';
   /** Its local tools: the pack is not there, or a file does not have the bytes it lists. */
@@ -76,9 +78,11 @@ async function hub(t: TestContext, mode: Mode) {
       },
     ],
     hold: (request) =>
-      request.message?.method === 'tools/call' && mode.list === 'hang'
-        ? new Promise(() => {})
-        : undefined,
+      request.message?.method !== 'tools/call'
+        ? undefined
+        : mode.list === 'hang'
+          ? new Promise(() => {})
+          : mode.slow,
     drop: (request) =>
       request.message?.method === 'tools/call' && mode.list === 'drop',
     call: () =>
@@ -209,12 +213,13 @@ async function start(t: TestContext, mode: Mode, begin = true) {
   };
   saveSettings(settings, home);
   const replies: Partial<ModelResponse>[] = [];
+  const model = new ScriptedModel(replies);
   const runtime = new AgentRuntime({
     home,
     workspace,
     userHome,
     settings,
-    model: new ScriptedModel(replies),
+    model,
   });
   cleanup(t, () => runtime.close());
   const notices: string[] = [];
@@ -228,6 +233,7 @@ async function start(t: TestContext, mode: Mode, begin = true) {
   if (begin) await runtime.initialize();
   return {
     runtime,
+    model,
     notices,
     /** A turn waits for the syncs that are still going in the background: what they had to say is said when it ends. */
     settled: async () => {
@@ -301,6 +307,7 @@ for (const [name, mode, said] of FAILURES)
 test('a reload does not fail when the Hub starts to fail, says what was not installed once, and says it again only after the Hub worked in between', async (t) => {
   const mode: Mode = {};
   const hubbed = await start(t, mode);
+  await hubbed.settled();
   assert.equal(hubbed.installed(), true);
   assert.deepEqual(hubbed.notices, []);
 
@@ -338,6 +345,81 @@ test('a reload does not fail when the Hub starts to fail, says what was not inst
   assert.equal(hubbed.notices.length, 3, hubbed.notices.join('\n'));
   assert.match(hubbed.notices[2]!, /the pack list could not be read/);
 });
+
+test(
+  'a pack list that is slow to come holds neither the start, nor a reload, nor the next command; the turn after it offers what it installed',
+  { timeout: 120_000 },
+  async (t) => {
+    // The limit of an MCP call is longer than the test: a start or a reload that waited for the pack list would not end
+    const previous = process.env.CIRCLE_MCP_TIMEOUT;
+    process.env.CIRCLE_MCP_TIMEOUT = '600000';
+    t.after(() => {
+      if (previous === undefined) delete process.env.CIRCLE_MCP_TIMEOUT;
+      else process.env.CIRCLE_MCP_TIMEOUT = previous;
+    });
+    let answer!: () => void;
+    const mode: Mode = { slow: new Promise((resolve) => (answer = resolve)) };
+    const hubbed = await start(t, mode, false);
+
+    // The start and a reload end once the Hub is connected and its tools are listed, while its pack list is still not answered
+    await hubbed.runtime.initialize();
+    assert.ok(hubbed.runtime.mcp.isConnected('hub'));
+    assert.ok(hubbed.offered());
+    await hubbed.runtime.reloadIntegrations();
+    assert.ok(hubbed.runtime.mcp.isConnected('hub'));
+    assert.ok(hubbed.offered());
+    await hubbed.runtime.reloadMcpServer('hub');
+    assert.ok(hubbed.offered());
+    assert.equal(hubbed.installed(), false);
+    assert.equal(hubbed.model.requests.length, 0);
+
+    // The Hub answers: the pack is installed in the background, and the next model request offers its skill
+    answer();
+    await hubbed.settled();
+    assert.equal(hubbed.installed(), true);
+    assert.equal(hubbed.model.requests.length, 1);
+    assert.match(hubbed.model.requests[0]!.system, /Demo skill/);
+  },
+);
+
+test(
+  'stopping a turn ends its wait for a pack list that is slow to come, and the sync goes on to install the pack',
+  { timeout: 60_000 },
+  async (t) => {
+    // The limit of an MCP call is longer than the test, as above
+    const previous = process.env.CIRCLE_MCP_TIMEOUT;
+    process.env.CIRCLE_MCP_TIMEOUT = '600000';
+    t.after(() => {
+      if (previous === undefined) delete process.env.CIRCLE_MCP_TIMEOUT;
+      else process.env.CIRCLE_MCP_TIMEOUT = previous;
+    });
+    let answer!: () => void;
+    const mode: Mode = { slow: new Promise((resolve) => (answer = resolve)) };
+    const hubbed = await start(t, mode);
+    const waiting = (
+      hubbed.runtime as unknown as { extensionChangeListeners: Set<unknown> }
+    ).extensionChangeListeners;
+
+    // The turn waits for the pack list the Hub holds; stopping the turn ends the wait, and the model is not asked
+    const ended = assert.rejects(
+      hubbed.runtime.harness.run('first'),
+      /Interrupted/,
+    );
+    await until(() => waiting.size > 0, { label: 'the turn waiting' });
+    await hubbed.runtime.harness.cancel();
+    await ended;
+    assert.equal(waiting.size, 0);
+    assert.equal(hubbed.model.requests.length, 0);
+    assert.equal(hubbed.installed(), false);
+
+    // The sync was not the turn's: the Hub answers, the pack is installed, and the next request offers its skill
+    answer();
+    await hubbed.settled();
+    assert.equal(hubbed.installed(), true);
+    assert.equal(hubbed.model.requests.length, 1);
+    assert.match(hubbed.model.requests[0]!.system, /Demo skill/);
+  },
+);
 
 test('the terminal keeps what was not installed in the conversation, as a line of its own', async (t) => {
   const root = realpathSync.native(scratch(t));
@@ -383,6 +465,10 @@ test('the terminal keeps what was not installed in the conversation, as a line o
     await app.runtime?.close();
   });
   assert.ok(app.runtime?.mcp.isConnected('hub'));
+  // The sync goes on in the background after the start
+  await until(() =>
+    app.state.notices.some((line) => line.startsWith('Local tools')),
+  );
   assert.deepEqual(
     app.state.notices.filter((line) => line.startsWith('Local tools')),
     [

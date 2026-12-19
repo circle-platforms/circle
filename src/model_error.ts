@@ -23,6 +23,17 @@ const QUOTA_CODE_TERMS = [
   'payment_required',
 ];
 
+/**
+ * A refusal worded like a used-up quota that is a rate limit. Alibaba Cloud Model Studio answers a request
+ * that goes over the tokens a model is allocated a minute with 429 "Allocated quota exceeded, please increase
+ * your quota limit": Throttling.AllocationQuota, and the code insufficient_quota on its OpenAI-compatible
+ * endpoints, where the code is the one of a used-up plan too. The same request goes through within the minute,
+ * so it is retried as a rate limit. Only a message that begins with these words, on a 429, is meant: the Coding
+ * Plan's "hour allocated quota exceeded", "week …" and "month …" say that an allowance is used up until hours or
+ * days later, and "Free allocated quota exceeded" says it of the free tier.
+ */
+const ALLOCATION_THROTTLE_PATTERN = /^(?:\d{3}\s+)?allocated quota exceeded\b/i;
+
 const QUOTA_TEXT_PATTERN =
   /insufficient[_\s-]?quota|quota[_\s-]?exceeded|exceeded your current quota|credit balance is too low|insufficient[_\s-]?(?:balance|credits?|funds)|out of credits?|billing[_\s-]?(?:hard[_\s-]?limit|not[_\s-]?active|error|disabled)|payment required|subscription_sharing_usage_limit_exceeded/i;
 
@@ -93,17 +104,32 @@ export function isQuotaFailureText(
     ...parsed.codes,
     ...extraCodes.map((value) => value.toLowerCase()),
   ];
+  const said = [parsed.text, parsed.detail, ...extraMessages];
+  if (
+    allCodes.includes('throttling.allocationquota') ||
+    ((status === undefined || status === 429) &&
+      said.some((value) => ALLOCATION_THROTTLE_PATTERN.test(value)))
+  )
+    return false;
   if (
     allCodes.some((code) =>
       QUOTA_CODE_TERMS.some((term) => code.includes(term)),
     )
   )
     return true;
-  return [parsed.text, parsed.detail, ...extraMessages].some(
+  return said.some(
     (value) =>
       QUOTA_TEXT_PATTERN.test(value) ||
       (status === 429 && value.includes('余额不足或无可用资源包')),
   );
+}
+
+/** The registered `code` and `type` fields a failed turn's `run_error` event carries, as its error held them. */
+export function runErrorCodes(payload: Record<string, unknown>): string[] {
+  const codes = payload.error_codes;
+  return Array.isArray(codes)
+    ? codes.filter((code): code is string => typeof code === 'string')
+    : [];
 }
 
 /** What the endpoint itself said, without the status before it or the JSON around it. */
@@ -117,16 +143,20 @@ function conciseDetail(detail: string, text: string): string {
   return picked.length > 160 ? `${picked.slice(0, 157)}...` : picked;
 }
 
-/** Classify quota, network, DNS, proxy, timeout, TLS, and auth failures for actionable user guidance. */
+/**
+ * Classify quota, network, DNS, proxy, timeout, TLS, and auth failures for actionable user guidance.
+ * `extraCodes` are the registered codes the failing error carried, which a message may leave out.
+ */
 export function classifyModelConnectionFailure(
   message: string,
   status?: number,
+  extraCodes: readonly string[] = [],
 ): ModelErrorDiagnosis | undefined {
   const code =
     typeof status === 'number' && Number.isFinite(status) ? status : undefined;
   const parsed = parseErrorPayload(message);
   const { text, detail, codes } = parsed;
-  if (isQuotaFailureText(message, code))
+  if (isQuotaFailureText(message, code, extraCodes))
     return { kind: 'quota', detail: conciseDetail(detail, text), status: code };
   if (
     /TLS failure|ERR_(?:TLS|SSL)_[A-Z0-9_]+|SELF_SIGNED|UNABLE_TO_VERIFY|CERT_HAS_EXPIRED|CERT_NOT_YET_VALID|untrusted certificate|certificate verify failed/i.test(
@@ -180,11 +210,15 @@ export function classifyModelConnectionFailure(
  * A model failure as the terminal should say it. Endpoints often answer with a JSON body;
  * quota, network, auth and bad model names explain both the cause and how to recover.
  */
-export function friendlyModelError(message: string, status?: number): string {
+export function friendlyModelError(
+  message: string,
+  status?: number,
+  extraCodes: readonly string[] = [],
+): string {
   const code =
     typeof status === 'number' && Number.isFinite(status) ? status : undefined;
   const { text, detail } = parseErrorPayload(message);
-  const diagnosis = classifyModelConnectionFailure(message, code);
+  const diagnosis = classifyModelConnectionFailure(message, code, extraCodes);
   const suffix = diagnosis?.detail ? ` · ${diagnosis.detail}` : '';
   if (diagnosis?.kind === 'quota')
     return `Quota or credit balance exhausted${suffix}. Top up your account or switch key/model via /login or /models.`;
