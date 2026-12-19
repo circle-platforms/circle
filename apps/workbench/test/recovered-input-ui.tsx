@@ -1,4 +1,9 @@
+import { WB_PARTS } from 'circle-design/components/workbench-shell';
 import { createRoot } from 'react-dom/client';
+import {
+  COMPOSER_PARTS,
+  composerClass,
+} from 'circle-design/components/composer';
 import { RuntimeProvider, useRuntime } from '../src/app/context';
 import { RecoveredInputs } from '../src/features/RecoveredInputs';
 import { createFixtures } from '../src/preview/fixtures';
@@ -98,9 +103,17 @@ function Fixture() {
   const { snapshot } = useRuntime();
   const s = snapshot.sessions[0];
   return (
-    <section className="composer-area">
+    <section className={`${WB_PARTS.compose} composer-area`}>
       <RecoveredInputs sessionId={session.id} />
-      <textarea aria-label="restored draft" readOnly value={s.draft} />
+      {/* The message box under the recovery area, as the conversation draws it */}
+      <div className={`${composerClass()} composer`}>
+        <textarea
+          className={COMPOSER_PARTS.input}
+          aria-label="restored draft"
+          readOnly
+          value={s.draft}
+        />
+      </div>
       <output aria-label="restored media">{s.attachments[0]?.content}</output>
     </section>
   );

@@ -62,12 +62,12 @@ export async function runNativeGitHubSettingsJourney({
     // GitHub is an extension: settings list it under extensions, with a link to its
     // details, and have no group of their own for it.
     await page
-      .locator('.settings-index-list')
+      .locator('.ch-dialog-index-list')
       .getByRole('button', { name: 'extensions', exact: true })
       .click();
     assert.equal(
       await page
-        .locator('.settings-index-list')
+        .locator('.ch-dialog-index-list')
         .getByRole('button', { name: 'GitHub', exact: true })
         .count(),
       0,

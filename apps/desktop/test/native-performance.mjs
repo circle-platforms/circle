@@ -307,7 +307,7 @@ try {
   page.on('pageerror', (error) => errors.push(String(error)));
   await page.bringToFront();
   // The window opens at whatever the display allows: 1024 wide on a CI runner's
-  // 1024×768 screen, where the workbench is narrow (≤1050) and lays the drawer over
+  // 1024×768 screen, where the workbench is narrow (under 1050) and lays the drawer over
   // the conversation, terminal over the message box. The suite measures the wide
   // layout, the drawer beside the conversation, as the native journey does.
   report.viewport = await setViewport(
@@ -1305,7 +1305,7 @@ try {
     if (page) {
       report.actualVisibleOwnerOnFailure = await page.evaluate(() => ({
         url: location.href,
-        header: document.querySelector('.session-title')?.textContent,
+        header: document.querySelector('.ch-wb-title')?.textContent,
         selectedSidebar: [
           ...document.querySelectorAll(
             '.sidebar a.active,.sidebar a[aria-current]',

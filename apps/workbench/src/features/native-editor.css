@@ -1,7 +1,13 @@
+/* Monaco's room is the design library's file editor (ch-drawer-file-editor), a flex row.
+   Here its least height, and Monaco's root filling it: the diff editor measures its own
+   root, which as a flex item would otherwise shrink to nothing. */
 .native-code-editor {
-  flex: 1;
   min-height: 150px;
-  overflow: hidden;
+}
+.native-code-editor > .monaco-editor,
+.native-code-editor > .monaco-diff-editor {
+  flex: 1 1 0;
+  min-width: 0;
 }
 
 .file-source-directory {
@@ -9,15 +15,6 @@
   overflow-wrap: anywhere;
 }
 
-/* Keep Monaco and its model mounted while reading the same dirty buffer. */
-.file-source-editor {
-  display: flex;
-  flex: 1;
-  min-height: 150px;
-  min-width: 0;
-  overflow: hidden;
-}
-.file-source-editor[hidden],
 .file-markdown-reading[hidden] {
   display: none;
 }

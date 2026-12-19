@@ -17,13 +17,6 @@
   width: 100%;
   min-height: 58px;
 }
-.task-recovery .tasks-actions {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin: 8px 0;
-}
 
 /* The unsent messages take at most part of the window and scroll there. */
 .recovered-inputs.task-recovery {
@@ -50,13 +43,6 @@
   width: 76px;
 }
 .settings-block > .task-limits-problem {
-  margin-top: 12px;
-}
-.settings-block > p.task-limits-start {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 12px;
   margin-top: 12px;
 }
 

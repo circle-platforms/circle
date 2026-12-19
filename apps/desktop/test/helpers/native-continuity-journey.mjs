@@ -482,7 +482,7 @@ async function openTaskConversation(
     'the task conversation is open',
   );
   await page.waitForURL((url) => url.hash === `#/session/${taskSessionId}`);
-  const conversation = page.locator('.main-stack .conversation:visible');
+  const conversation = page.locator('.ch-wb-main .conversation:visible');
   await conversation.waitFor();
   return conversation;
 }
@@ -581,11 +581,8 @@ export async function runNativeChildSourceJourney({
     // The call's path opens the task's own difference of the file it wrote, and the path
     // there opens the task's copy of the file
     await source.locator('.tool-row .path-link').click();
-    const change = page.locator('.changes-file:visible');
-    await change
-      .locator('.changes-diff')
-      .getByText(childContent.trim())
-      .waitFor();
+    const change = page.locator('.ch-drawer-view:visible');
+    await change.getByText(childContent.trim()).waitFor();
     await change.locator('.changes-path.path-link').click();
     await page
       .locator('.file-view:visible .view-lines')

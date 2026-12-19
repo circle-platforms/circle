@@ -269,8 +269,9 @@ function VariableTable({
   onDelete: (name: string) => void;
 }) {
   const current = rows.some(([name]) => name === selected) ? selected : null;
+  // The framed table, and new, edit and delete under it at its end: the section lays them out.
   return (
-    <div className="variable-table">
+    <>
       <div
         className={`${tableWrapClass({ fixed: true })} variable-table-frame`}
       >
@@ -312,7 +313,7 @@ function VariableTable({
           </table>
         </div>
       </div>
-      <div className="variable-table-actions">
+      <div className={TABLE_PARTS.actions}>
         <Button type="button" onClick={onNew}>
           {t('new…')}
         </Button>
@@ -331,6 +332,6 @@ function VariableTable({
           {t('delete')}
         </Button>
       </div>
-    </div>
+    </>
   );
 }

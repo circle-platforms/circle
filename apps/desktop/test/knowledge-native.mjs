@@ -380,7 +380,7 @@ async function shot(name) {
       return {
         viewport: { width: innerWidth, height: innerHeight },
         theme: document.documentElement.dataset.theme,
-        sidebar: box('.desktop-sidebar'),
+        sidebar: box('.ch-wb-layout > .ch-wb-nav'),
         main: box('.knowledge-list-pane'),
         inspector: box('.knowledge-inspector'),
         dialog: box('.knowledge-dialog[role="dialog"]'),
@@ -1231,7 +1231,9 @@ try {
   // Without a bound sync server the sidebar has no sync line (#433); settings → sync
   // still connects one.
   assert.equal(
-    await page.locator('.desktop-sidebar .knowledge-sync-line').count(),
+    await page
+      .locator('.ch-wb-layout > .ch-wb-nav .knowledge-sync-line')
+      .count(),
     0,
   );
   await route('sync');
@@ -1253,7 +1255,9 @@ try {
   );
   await shot('en-dark-1440-no-hub-knowledge');
   assert.equal(
-    await page.locator('.desktop-sidebar .knowledge-sync-line').count(),
+    await page
+      .locator('.ch-wb-layout > .ch-wb-nav .knowledge-sync-line')
+      .count(),
     0,
   );
   await route('sync');

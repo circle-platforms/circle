@@ -1,11 +1,13 @@
 import { Tooltip } from 'radix-ui';
+import { useEffect } from 'react';
 import { createRoot } from 'react-dom/client';
 import { RuntimeProvider } from '../src/app/context';
 import { PreviewRuntime } from '../src/model/state';
+import { terminalSelectionDisplay } from '../src/components/TerminalSelectionPreview';
 import {
-  TerminalSelectionPreview,
-  terminalSelectionDisplay,
-} from '../src/components/TerminalSelectionPreview';
+  SourceNavigation,
+  useSources,
+} from '../src/components/SourceNavigation';
 import { applyTheme } from '../src/theme';
 import { setLanguage } from '../src/i18n';
 import '../src/styles/app.css';
@@ -53,16 +55,19 @@ const checks = [
   { ...file, content: 'broken json' },
 ].map((value) => terminalSelectionDisplay(value) === undefined);
 Object.assign(window, { previewFixture: { text, file, copies, checks } });
+// The selection shows where the product shows it: in the attachment dialog its chip opens
+function OpenAttachment() {
+  const sources = useSources();
+  useEffect(() => sources?.openAttachment(file), [sources]);
+  return null;
+}
 createRoot(document.getElementById('root')!).render(
   // The window's provider: icon buttons show their names as tips
   <Tooltip.Provider delayDuration={0}>
     <RuntimeProvider runtime={new PreviewRuntime()}>
-      <main className="page">
-        <details className="context-source" open>
-          <summary>{file.name}</summary>
-          <TerminalSelectionPreview file={file} />
-        </details>
-      </main>
+      <SourceNavigation onFile={() => {}}>
+        <OpenAttachment />
+      </SourceNavigation>
     </RuntimeProvider>
   </Tooltip.Provider>,
 );

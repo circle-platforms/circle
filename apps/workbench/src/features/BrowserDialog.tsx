@@ -1,6 +1,7 @@
 import { BROWSER_PARTS } from 'circle-design/components/browser';
 import { DIALOG_PARTS, dialogClass } from 'circle-design/components/dialog';
 import { radioGroupClass } from 'circle-design/components/radio';
+import { FIELD_PARTS } from 'circle-design/components/text-field';
 import {
   REQUEST_PARTS,
   requestClass,
@@ -100,7 +101,7 @@ function Fields({
     );
   if (dialog.type !== 'auth') return null;
   return (
-    <div className="browser-dialog-fields">
+    <div className={FIELD_PARTS.control}>
       <input
         className={FIELD_BLOCK}
         aria-label={t('user name')}
@@ -252,7 +253,7 @@ export function BrowserDialogPanel({
         </div>
         <div className={DIALOG_PARTS.body}>
           {body(dialog) && (
-            <p className="browser-dialog-message">{body(dialog)}</p>
+            <p className={BROWSER_PARTS.message}>{body(dialog)}</p>
           )}
           <Fields dialog={dialog} form={form} focus />
         </div>
@@ -312,7 +313,7 @@ export function BrowserDialogRequest({
           {t('the page in the browser waits for an answer')}
         </span>
       </header>
-      {body(dialog) && <p className="browser-dialog-message">{body(dialog)}</p>}
+      {body(dialog) && <p className={BROWSER_PARTS.message}>{body(dialog)}</p>}
       <Fields dialog={dialog} form={form} />
       <Buttons
         dialog={dialog}
@@ -353,7 +354,7 @@ export function BrowserHandoffRequest({
             : t('When you are done, continue here or send a message')}
         </span>
       </header>
-      {reason && <p className="browser-dialog-message">{reason}</p>}
+      {reason && <p className={BROWSER_PARTS.message}>{reason}</p>}
       <div className={`${REQUEST_PARTS.acts} request-actions`}>
         <Button
           className="primary"
@@ -407,7 +408,7 @@ function CertificateChoices({
   const group = useId();
   return (
     <>
-      <p className="browser-dialog-message">
+      <p className={BROWSER_PARTS.message}>
         {t('{host} asks for a certificate to identify you', {
           host: choice.origin,
         })}

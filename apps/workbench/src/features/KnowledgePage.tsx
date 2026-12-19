@@ -700,7 +700,7 @@ export function KnowledgePage({ section }: { section: KnowledgeSection }) {
                   {list?.incomplete && <span>{t('partial results')}</span>}
                 </p>
               </div>
-              <div className={`${PAGE_HEAD_PARTS.actions} knowledge-actions`}>
+              <div className={PAGE_HEAD_PARTS.actions}>
                 <Button onClick={() => navigate('/page/sync')}>
                   {t('sync settings')}
                 </Button>

@@ -6,6 +6,7 @@ import { PreviewRuntime } from '../src/model/state';
 import { applyTheme } from '../src/theme';
 import { ToolGroup } from '../src/components/ToolGroup';
 import { InlineRequest } from '../src/features/InlineRequest';
+import { InteractionDialog } from '../src/features/Dialogs';
 import type { Interaction } from '../src/model/types';
 import '../src/styles/app.css';
 applyTheme(
@@ -29,6 +30,8 @@ runtime.answer = async (...args) => {
 };
 const kind = new URLSearchParams(location.search).get('kind');
 const question = kind === 'question';
+// The same request opened in its dialog, as the overview opens it, rather than in the conversation
+const dialog = new URLSearchParams(location.search).get('view') === 'dialog';
 const item: Interaction = {
   id: 'approval-local',
   sessionId,
@@ -44,6 +47,18 @@ const item: Interaction = {
 };
 function Fixture() {
   const [show, setShow] = useState(true);
+  if (dialog)
+    return (
+      <RuntimeProvider runtime={runtime}>
+        <InteractionDialog
+          item={show ? item : null}
+          onClose={() => {
+            settled++;
+            setShow(false);
+          }}
+        />
+      </RuntimeProvider>
+    );
   return (
     <RuntimeProvider runtime={runtime}>
       <ToolGroup
@@ -67,7 +82,11 @@ function Fixture() {
         onFile={(path) => opened.push(path)}
         onAgent={() => {}}
       />
-      <textarea aria-label="draft" defaultValue="keep this draft" />
+      <textarea
+        data-check-scaffold
+        aria-label="draft"
+        defaultValue="keep this draft"
+      />
       {show && (
         <InlineRequest
           item={item}

@@ -9,7 +9,7 @@ import { launchTestBrowser } from './helpers/browser.mjs';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import { mkdir, writeFile } from 'node:fs/promises';
-import { settledLayout } from './helpers/settled-layout.mjs';
+import { frameMoved, settledLayout } from './helpers/settled-layout.mjs';
 const root = fileURLToPath(new URL('..', import.meta.url));
 const out =
   process.env.CIRCLE_BROWSER_CHROME_EVIDENCE ||
@@ -74,6 +74,8 @@ try {
       const keyListeners = new Set();
       const calls = [];
       const placements = [];
+      // Where the page was placed each time, as the panel measured its box
+      const rects = [];
       const emit = () => {
         for (const listener of listeners)
           listener(JSON.parse(JSON.stringify(state)));
@@ -81,6 +83,7 @@ try {
       window.__browser = {
         calls,
         placements,
+        rects,
         state,
         emit,
         set: (values) => {
@@ -143,6 +146,7 @@ try {
           // The main process places the page where the panel measured it, and says so
           browserBounds: async (id, rect, visible, host) => {
             placements.push(visible);
+            rects.push([rect.x, rect.y, rect.width, rect.height]);
             return {
               ...JSON.parse(JSON.stringify(state)),
               applied: host === state.host,
@@ -225,7 +229,7 @@ try {
   const viewportRect = () =>
     page.evaluate(() => {
       const r = document
-        .querySelector('.native-browser-viewport')
+        .querySelector('.ch-browser-page')
         .getBoundingClientRect();
       return [r.x, r.y, r.width, r.height];
     });
@@ -239,7 +243,7 @@ try {
     await page.locator('.native-browser .browser-tab').first().waitFor();
   };
   await page.goto(server.resolvedUrls.local[0] + '#/session/session1');
-  await page.locator('.workbench').waitFor();
+  await page.locator('.ch-wb').waitFor();
   await openBrowser();
   const address = page.getByRole('textbox', {
     name: 'browser address',
@@ -289,6 +293,47 @@ try {
   });
   checks.push(
     'a dialog that closes, or a window that comes back, places the page with no frames coming',
+  );
+
+  // In a narrow window the drawer slides in over the conversation, moving the page's box
+  // without changing its size: the page follows it, and is placed where the slide ends.
+  await page.setViewportSize({ width: 900, height: 820 });
+  await page.locator(".ch-wb[data-inspector-mode='closed']").waitFor({
+    state: 'attached',
+  });
+  await openBrowser();
+  await page.locator(".ch-wb[data-inspector-mode='overlay']").waitFor({
+    state: 'attached',
+  });
+  await frameMoved(page);
+  await settledLayout(page);
+  await page.waitForFunction(
+    () => {
+      const r = document
+        .querySelector('.ch-browser-page')
+        .getBoundingClientRect();
+      const last = window.__browser.rects.at(-1);
+      return (
+        window.__browser.placements.at(-1) === true &&
+        JSON.stringify(last) === JSON.stringify([r.x, r.y, r.width, r.height])
+      );
+    },
+    null,
+    { timeout: 3000, polling: 100 },
+  );
+  const slid = await viewportRect();
+  assert.ok(slid[0] + slid[2] <= 901, JSON.stringify(slid));
+  await page.setViewportSize({ width: 1400, height: 820 });
+  await page
+    .locator(
+      ".ch-wb[data-inspector-mode='closed'], .ch-wb[data-inspector-mode='split']",
+    )
+    .first()
+    .waitFor({ state: 'attached' });
+  await openBrowser();
+  await placedLast(true);
+  checks.push(
+    'the page follows the drawer sliding in over a narrow conversation',
   );
 
   // Tabs: an icon or a spinner, the title cut short with all of it as the tooltip,
@@ -409,7 +454,7 @@ try {
 
   // Middle-click closes a tab; the close button closes it too
   await clearCalls();
-  await tabs.nth(1).locator('.browser-tab-title').click({ button: 'middle' });
+  await tabs.nth(1).locator('[role="tab"]').click({ button: 'middle' });
   await page.waitForFunction(() => window.__browser.calls.length > 0);
   assert.deepEqual(
     (await pageCalls()).filter((call) => call[0] === 'tabs'),
@@ -470,7 +515,7 @@ try {
     ),
     'the page is pictured before the menu covers it',
   );
-  await page.locator('.native-browser-viewport .browser-frozen').waitFor();
+  await page.locator('.ch-browser-page > .ch-browser-still').waitFor();
   assert.deepEqual(await viewportRect(), before);
   await page.screenshot({ path: out + '/menu-en-light-1400.png' });
   await menu.getByRole('menuitem', { name: 'zoom in', exact: true }).click();
@@ -479,7 +524,7 @@ try {
   await page.keyboard.press('Escape');
   await menu.waitFor({ state: 'hidden' });
   await page
-    .locator('.native-browser-viewport .browser-frozen')
+    .locator('.ch-browser-page > .ch-browser-still')
     .waitFor({ state: 'detached' });
   // The zoom shows in the address bar while it is not 100%, as in Chrome
   const indicator = page.getByRole('button', {
@@ -732,6 +777,16 @@ try {
       findBox.y + findBox.height <= toolbar.y + toolbar.height,
     'the find bar stays in the toolbar row, off the page',
   );
+  // The address gives find its room rather than lying under it (#696). The drawer's
+  // address bar is too narrow for both: find has it to itself, as wide as the bar.
+  const urlBox = await page.locator('.browser-url').boundingBox();
+  assert.equal(await page.locator('.browser-url-field').isVisible(), false);
+  assert.ok(
+    Math.abs(findBox.x - urlBox.x) <= 0.5 &&
+      Math.abs(findBox.width - urlBox.width) <= 0.5,
+    'find takes the whole address bar: ' +
+      JSON.stringify({ url: urlBox, find: findBox }),
+  );
   await page.screenshot({ path: out + '/find-en-light-1400.png' });
   await find.press('Escape');
   await find.waitFor({ state: 'detached' });
@@ -746,6 +801,23 @@ try {
   checks.push(
     'find in page counts matches, steps both ways and closes on Escape',
   );
+  // Where find has the address bar to itself, ⌘L closes it to give the address back
+  // with the keyboard in it.
+  await address.focus();
+  await page.keyboard.press('Meta+f');
+  await find.waitFor();
+  await page.waitForFunction(
+    () => document.activeElement?.getAttribute('aria-label') === 'find in page',
+  );
+  assert.equal(await address.isVisible(), false);
+  await find.press('Meta+l');
+  await find.waitFor({ state: 'detached' });
+  await page.waitForFunction(
+    () =>
+      document.activeElement?.getAttribute('aria-label') === 'browser address',
+  );
+  assert.deepEqual((await pageCalls()).at(-1), ['page', 'find-stop', null]);
+  checks.push('the address shortcut takes the address bar back from find');
 
   // Chrome's shortcuts while the panel has the keyboard
   await page.getByRole('button', { name: 'go back', exact: true }).focus();
@@ -886,9 +958,7 @@ try {
         if (mode === 'full') {
           await wholeButton.click();
           await page
-            .locator(
-              '.workspace-content.whole > .inspector-full .native-browser',
-            )
+            .locator('.ch-wb.is-full .ch-wb-drawer .native-browser')
             .waitFor();
         }
         await settledLayout(page);
@@ -914,15 +984,27 @@ try {
         await page.locator('.inspector').screenshot({
           path: `${out}/panel-${name}-find.png`,
         });
-        await page.locator('.browser-find input').press('Escape');
-        // Nothing in the toolbar overlaps anything else, nor leaves the panel
+        // Nothing in the toolbar overlaps anything else, nor leaves the panel, with find
+        // open. Find lies in the address box, which a containment would let through: the
+        // address field ends where find begins, or is not there at all (#696).
         const overlap = await page.evaluate(() => {
+          const field = document
+            .querySelector('.native-browser .browser-url-field')
+            .getBoundingClientRect();
+          const find = document
+            .querySelector('.native-browser .browser-find')
+            .getBoundingClientRect();
           const boxes = [
             ...document.querySelectorAll(
               '.native-browser .browser-address > *, .native-browser .browser-url > *',
             ),
           ]
-            .filter((node) => !node.classList.contains('browser-url'))
+            // What find hides is not drawn, and has no place to leave the panel from
+            .filter(
+              (node) =>
+                !node.classList.contains('browser-url') &&
+                node.getClientRects().length,
+            )
             .map((node) => node.getBoundingClientRect());
           const panel = document
             .querySelector('.native-browser')
@@ -947,9 +1029,25 @@ try {
                 )
               )
                 crossing = true;
-          return { out, crossing };
+          return {
+            out,
+            crossing,
+            under: field.width > 0 && field.right > find.left + 0.5,
+            beside: field.width > 0,
+          };
         });
-        assert.deepEqual(overlap, { out: false, crossing: false }, name);
+        // The drawer's address bar is find's alone; the workspace's is wide enough for both.
+        assert.deepEqual(
+          overlap,
+          {
+            out: false,
+            crossing: false,
+            under: false,
+            beside: mode === 'full',
+          },
+          name,
+        );
+        await page.locator('.browser-find input').press('Escape');
         if (mode === 'full') {
           // One name in both states; pressed while the mode is whole.
           const exit = toolbar.getByRole('button', {
@@ -959,7 +1057,7 @@ try {
           });
           assert.equal(await exit.getAttribute('aria-pressed'), 'true');
           await exit.click();
-          await page.locator('.inspector-full').waitFor({ state: 'detached' });
+          await page.locator('.ch-wb.is-full').waitFor({ state: 'detached' });
         }
         shots.push({ name, width: Math.round(panel.width) });
       }

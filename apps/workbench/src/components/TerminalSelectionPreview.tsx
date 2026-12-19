@@ -40,8 +40,10 @@ export function terminalSelectionDisplay(
 export function TerminalSelectionPreview({ file }: { file: Attachment }) {
   const display = terminalSelectionDisplay(file);
   if (!display) return <pre>{file.content}</pre>;
+  // One part of the attachment dialog's body: where it came from, its text and the original keep
+  // their own spacing together rather than each taking the body's gap on top of its margins
   return (
-    <>
+    <div>
       <p className={`${BASE.meta} panel-note`}>
         {display.label} · {display.cwd}
       </p>
@@ -61,6 +63,6 @@ export function TerminalSelectionPreview({ file }: { file: Attachment }) {
           label={t('copy original attachment')}
         />
       </TechDetails>
-    </>
+    </div>
   );
 }

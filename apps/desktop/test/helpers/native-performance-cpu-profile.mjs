@@ -95,7 +95,7 @@ export function captureNativeReadingTrace({ phase, expected, capturedAnchor }) {
     capturedAnchor,
     backendActiveSessionId: window.__circleNativeReadingBackend,
     route: location.hash,
-    header: document.querySelector('.session-title')?.textContent,
+    header: document.querySelector('.ch-wb-title')?.textContent,
     selectedSidebar: [
       ...document.querySelectorAll('.sidebar .session-link.active'),
     ].map((node) => node.getAttribute('href')),

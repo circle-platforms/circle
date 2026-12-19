@@ -73,6 +73,7 @@ function Fixture() {
   return (
     <main style={{ padding: 24 }}>
       <textarea
+        data-check-scaffold
         aria-label="message"
         value={current?.draft ?? ''}
         onChange={(event) =>
@@ -80,6 +81,7 @@ function Fixture() {
         }
       />
       <button
+        data-check-scaffold
         aria-label="send message"
         onClick={() => act(() => runtime.send())}
       >

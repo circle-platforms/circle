@@ -425,6 +425,7 @@ function GenericToolMessage({
         {open && canOpenTerminal && (
           <RowActions>
             <OpenInTerminalButton
+              className={TOOLCALL_PARTS.act}
               open={(trigger) => {
                 const source =
                   ownerSessionId ?? currentSession(runtime.getSnapshot()).id;
@@ -459,16 +460,15 @@ function GenericToolMessage({
           )}
           {textOutput ? (
             <>
-              <div className="tool-text-preview">
-                <DataBlock
-                  title={t('output')}
-                  value={textOutput.preview}
-                  tabIndex={0}
-                  wrap={false}
-                  copy={textOutput.text}
-                  copyLabel={t('copy text output')}
-                />
-              </div>
+              <DataBlock
+                className="tool-text-preview"
+                title={t('output')}
+                value={textOutput.preview}
+                tabIndex={0}
+                wrap={false}
+                copy={textOutput.text}
+                copyLabel={t('copy text output')}
+              />
               {/* The response as the tool returned it, folded: the text above is what it says. */}
               <TechDetails
                 className="context-source"

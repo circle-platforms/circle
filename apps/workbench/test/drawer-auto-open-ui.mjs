@@ -156,7 +156,7 @@ try {
   await page.goto(`${server.resolvedUrls.local[0]}#/session/session1`);
   await page.getByRole('textbox', { name: 'message', exact: true }).waitFor();
   await mode('files').click();
-  await page.locator('.files-panel').waitFor();
+  await page.locator('[data-files-index] [role="tree"]').waitFor();
   assert.deepEqual(await pressed(), ['files']);
 
   // The console Circle opened while the terminal was in a window of its own: it does not
@@ -170,7 +170,7 @@ try {
   // Put back, the terminal is in the drawer again, and open there
   assert.deepEqual(await pressed(), ['terminal']);
   await mode('files').click();
-  await page.locator('.files-panel').waitFor();
+  await page.locator('[data-files-index] [role="tree"]').waitFor();
   await send('consoles', 1);
   await settle();
   assert.deepEqual(
@@ -189,7 +189,7 @@ try {
   await page.goto(`${server.resolvedUrls.local[0]}#/page/settings`);
   await page.getByRole('heading', { name: 'settings', exact: true }).waitFor();
   await page.goto(`${server.resolvedUrls.local[0]}#/session/session1`);
-  await page.locator('.files-panel').waitFor();
+  await page.locator('[data-files-index] [role="tree"]').waitFor();
   await send('consoles', 1);
   await settle();
   assert.deepEqual(await pressed(), ['files']);
@@ -204,7 +204,7 @@ try {
   // Put back, the browser is open in the drawer again
   assert.deepEqual(await pressed(), ['browser']);
   await mode('files').click();
-  await page.locator('.files-panel').waitFor();
+  await page.locator('[data-files-index] [role="tree"]').waitFor();
   await send('operating', true);
   await settle();
   assert.deepEqual(
@@ -222,7 +222,7 @@ try {
         ?.getAttribute('aria-pressed') === 'true',
   );
   await mode('files').click();
-  await page.locator('.files-panel').waitFor();
+  await page.locator('[data-files-index] [role="tree"]').waitFor();
   await send('operating', false);
   await send('operating', true);
   await page.waitForFunction(

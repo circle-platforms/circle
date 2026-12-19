@@ -82,7 +82,11 @@ Object.assign(window, {
 createRoot(document.getElementById('root')!).render(
   <RuntimeProvider runtime={runtime}>
     <main style={{ padding: 20, maxWidth: 600 }}>
-      <textarea aria-label="working draft" defaultValue={session.draft} />
+      <textarea
+        data-check-scaffold
+        aria-label="working draft"
+        defaultValue={session.draft}
+      />
       <SafeFileUndo
         sessionId={session.id}
         turnId="turn-1"

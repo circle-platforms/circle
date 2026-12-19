@@ -453,6 +453,36 @@ try {
         );
         await page.evaluate(() => window.hubExtensionFixture.removeHub());
         await address.fill('192.0.2.10');
+        // The design library's rows: the connect button beside the address, its foot on
+        // the address's; the user name and password side by side where they fit.
+        const [field, button, user, password] = await Promise.all([
+          address.boundingBox(),
+          hub
+            .getByRole('button', {
+              name: label('connect', '连接'),
+              exact: true,
+            })
+            .boundingBox(),
+          hub
+            .getByRole('textbox', {
+              name: label('user name', '用户名'),
+              exact: true,
+            })
+            .boundingBox(),
+          hub
+            .getByLabel(label('password', '密码'), { exact: true })
+            .boundingBox(),
+        ]);
+        assert.ok(button.x >= field.x + field.width, 'connect is beside');
+        assert.ok(
+          Math.abs(button.y + button.height - (field.y + field.height)) < 1,
+          'connect stands on the address line',
+        );
+        assert.equal(
+          Math.abs(user.y - password.y) < 1,
+          width > 600,
+          `user name and password side by side at ${width}px`,
+        );
         await page.screenshot({
           path: join(output, `${name}-hub-address.png`),
         });

@@ -5,7 +5,8 @@
     <title>git changes refresh test</title>
   </head>
   <body>
-    <div id="root"></div>
+    <!-- The list is the check's own stand-in for the hook under test, not the product's markup (#699) -->
+    <div id="root" data-check-scaffold></div>
     <script type="module" src="./git-changes-refresh-ui.tsx"></script>
   </body>
 </html>

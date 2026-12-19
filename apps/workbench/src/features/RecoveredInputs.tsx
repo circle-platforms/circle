@@ -206,7 +206,9 @@ export function RecoveredInputs({ sessionId }: { sessionId: string }) {
               ))}
             </TechDetails>
             {discarding === input.id ? (
-              <div className="tasks-actions recovered-input-confirm">
+              <div
+                className={`${SECTION_PARTS.itemActions} recovered-input-confirm`}
+              >
                 <span className={SECTION_PARTS.text}>
                   {t('discard this message?')}
                 </span>
@@ -222,7 +224,7 @@ export function RecoveredInputs({ sessionId }: { sessionId: string }) {
                 </Button>
               </div>
             ) : (
-              <div className="tasks-actions">
+              <div className={SECTION_PARTS.itemActions}>
                 <Button
                   className="primary"
                   disabled={busy}

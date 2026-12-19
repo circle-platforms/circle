@@ -18,6 +18,7 @@ export interface Finding {
 }
 export declare const known: KnownFinding[];
 export declare const checkName: string;
+export declare const SCAFFOLD: string;
 export declare function isWorkbench(url: string): boolean;
 export declare function knownEntry(
   finding: Pick<Finding, 'rule' | 'key'>,

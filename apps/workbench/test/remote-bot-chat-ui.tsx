@@ -36,6 +36,8 @@ const hub: McpServer = {
 snapshot.mcp = [hub];
 
 let discoverCalls = 0;
+// What each send asked the runtime for: the words and the files' names
+const sends: Array<{ text: unknown; files: unknown }> = [];
 let reloadCalls = 0;
 let reauthorizePayloads: Array<{ name?: unknown; scope?: unknown }> = [];
 let currentEvents: Array<{
@@ -149,6 +151,13 @@ const host = {
     }
     if (command.name === 'remote-bot') {
       const action = String(command.payload.action ?? '');
+      if (action === 'send')
+        sends.push({
+          text: command.payload.text,
+          files: (command.payload.files as ChatFile[] | undefined)?.map(
+            (file) => file.name,
+          ),
+        });
       if (action === 'discover') {
         discoverCalls++;
         if (nextFailure) {
@@ -225,6 +234,7 @@ const runtime = new LiveRuntime(host, update);
 Object.assign(window, {
   remoteBotUiFixture: {
     discoverCalls: () => discoverCalls,
+    sends: () => sends,
     reloadCalls: () => reloadCalls,
     reauthorizeCalls: () => reauthorizePayloads.length,
     reauthorizePayloads: () => reauthorizePayloads,

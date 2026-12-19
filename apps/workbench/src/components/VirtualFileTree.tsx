@@ -181,8 +181,11 @@ export function VirtualFileTree({
         event.preventDefault();
       }}
     >
+      {/* The design library's tree space: the rows are placed in it by their index, its
+          height and each row's top written here */}
       <div
-        className="virtual-file-tree-space"
+        className={TREE_PARTS.space}
+        data-tree-space
         role="none"
         style={{ height: rows.length * ROW_HEIGHT }}
       >
@@ -196,7 +199,7 @@ export function VirtualFileTree({
                 id={`${prefix}-${index}`}
                 role="treeitem"
                 data-path={row.path}
-                className={`${TREE_PARTS.item} ${TREE_PARTS.row} virtual-file-tree-row ${row.folder ? 'tree-folder' : 'tree-file'} ${index === activeIndex ? 'is-active tree-focused' : ''} ${rowClassName?.(row) ?? ''}`}
+                className={`${TREE_PARTS.item} ${TREE_PARTS.row} ${row.folder ? 'tree-folder' : 'tree-file'} ${index === activeIndex ? 'is-active tree-focused' : ''} ${rowClassName?.(row) ?? ''}`}
                 data-change={rowChange?.(row)}
                 title={row.path}
                 aria-label={row.path}

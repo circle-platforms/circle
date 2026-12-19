@@ -85,12 +85,12 @@ export function PictureView({
           </div>
           <div className={`${DRAWER_PARTS.fileFrom} file-source-summary`}>
             {folder && (
-              <span className="file-source-folder" title={folder}>
+              <span data-file-source="folder" title={folder}>
                 {folder}
               </span>
             )}
             {shown.size !== undefined && (
-              <span className="file-source-folder">
+              <span data-file-source="size">
                 {shape?.key === key
                   ? `${shape.width} × ${shape.height} · ${formatBytes(shown.size)}`
                   : formatBytes(shown.size)}
