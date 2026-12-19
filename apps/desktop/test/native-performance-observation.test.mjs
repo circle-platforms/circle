@@ -45,7 +45,7 @@ function renderer() {
     querySelector: (selector) =>
       selector === '.transcript'
         ? transcript
-        : selector === '.session-title'
+        : selector === '.ch-wb-title'
           ? header
           : null,
     addEventListener: (_, listener) => {
@@ -519,7 +519,7 @@ test('paste feedback requires actual trusted clipboard bytes and records no orig
     const r = renderer();
     r.install({
       clipboardText: 'original',
-      selector: '.session-title',
+      selector: '.ch-wb-title',
       text: 'target conversation',
     });
     const rejected = assert.rejects(
@@ -544,7 +544,7 @@ test('paste feedback requires actual trusted clipboard bytes and records no orig
   r.install({
     clipboardAttachment: 'pasted original',
     clipboardText: 'original',
-    selector: '.session-title',
+    selector: '.ch-wb-title',
     text: 'target conversation',
   });
   r.paste('original', true);

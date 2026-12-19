@@ -97,21 +97,21 @@ export function MoveSession({
           </dd>
         </dl>
         {target && (
-          <p className={`${BASE.meta} checkout-move-note`}>
+          <p className={BASE.meta}>
             {t(
               'the history comes along; files and uncommitted changes stay where they are',
             )}
           </p>
         )}
         {target && !target.trusted && (
-          <p className="checkout-move-note">
+          <p>
             {t(
               "Circle can load this workspace's instructions, skills, commands, settings, extensions and hooks after you trust it. Extensions and hooks run code.",
             )}
           </p>
         )}
         {error && (
-          <p role="alert" className={`${FIELD_PARTS.error} checkout-move-note`}>
+          <p role="alert" className={FIELD_PARTS.error}>
             {error}
           </p>
         )}

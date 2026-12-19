@@ -30,15 +30,15 @@ try {
           `${server.resolvedUrls.local[0]}test/settings-navigation-ui.html?theme=${theme}&language=${language}`,
         );
         const en = language === 'en';
-        const items = page.locator('.settings-index-list button');
-        const search = page.locator('.settings-index input');
+        const items = page.locator('.ch-dialog-index-list button');
+        const search = page.locator('.ch-dialog-index input');
         await items.nth(4).waitFor();
         const narrow = width <= 720;
         // The groups, under their headings; the narrow row drops the headings.
         assert.equal(await items.count(), 5);
         assert.equal(
           await page
-            .locator('.settings-group-label')
+            .locator('.ch-dialog-index-group > .ch-wb-side-label')
             .evaluateAll(
               (nodes) =>
                 nodes.filter(
@@ -57,19 +57,19 @@ try {
             1,
           );
         assert.equal(
-          await page.locator(".settings-index [aria-current='page']").count(),
+          await page.locator(".ch-dialog-index [aria-current='page']").count(),
           1,
         );
         assert.equal(
           await page
-            .locator(".settings-index [aria-current='page']")
+            .locator(".ch-dialog-index [aria-current='page']")
             .textContent(),
           en ? 'appearance' : '外观',
         );
         // The list follows the width: a column, or a row to scroll sideways.
         assert.equal(
           await page
-            .locator('.settings-index-list')
+            .locator('.ch-dialog-index-list')
             .evaluate((node) => getComputedStyle(node).flexDirection),
           narrow ? 'row' : 'column',
         );
@@ -78,7 +78,7 @@ try {
         assert.equal(await items.count(), 1);
         assert.deepEqual(
           await page
-            .locator('.settings-group-label')
+            .locator('.ch-dialog-index-group > .ch-wb-side-label')
             .evaluateAll((nodes) =>
               nodes
                 .filter((node) => getComputedStyle(node).display !== 'none')
@@ -90,7 +90,7 @@ try {
         await search.press('Enter');
         assert.equal(
           await page
-            .locator(".settings-index [aria-current='page']")
+            .locator(".ch-dialog-index [aria-current='page']")
             .textContent(),
           en ? 'extensions' : '扩展',
           'enter opens the first match',
@@ -143,24 +143,24 @@ try {
           true,
         );
         // A group opens at its top, whatever the last one was scrolled to.
-        await page.locator('.settings-sections').evaluate((node) => {
+        await page.locator('.ch-dialog-page').evaluate((node) => {
           node.scrollTop = 600;
         });
         assert.ok(
           (await page
-            .locator('.settings-sections')
+            .locator('.ch-dialog-page')
             .evaluate((node) => node.scrollTop)) > 0,
           'the page is long enough to scroll',
         );
         await items.nth(1).click();
         assert.equal(
           await page
-            .locator('.settings-sections .page')
+            .locator('.ch-dialog-page .ch-wb-page')
             .getAttribute('data-group'),
           'shortcuts',
         );
         await page.waitForFunction(
-          () => document.querySelector('.settings-sections').scrollTop === 0,
+          () => document.querySelector('.ch-dialog-page').scrollTop === 0,
         );
         assert.deepEqual(
           await page.evaluate(() => window.settingsEffects.selected),

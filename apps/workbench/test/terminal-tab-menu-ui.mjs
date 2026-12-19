@@ -38,7 +38,7 @@ try {
   await openTerminalMode(page);
   const names = () =>
     page
-      .locator('.term-tab .term-tab-main')
+      .locator('.term-tab > [role="tab"]')
       .evaluateAll((nodes) => nodes.map((node) => node.textContent.trim()));
   const calls = (method) =>
     page.evaluate(

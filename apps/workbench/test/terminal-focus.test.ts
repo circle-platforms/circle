@@ -45,7 +45,7 @@ test(
     await page
       .getByRole('button', { name: 'terminal panel', exact: true })
       .click();
-    const screen = page.locator('.native-terminal-screen').first();
+    const screen = page.locator('[data-testid="terminal-screen"]').first();
     await screen.locator('.xterm-screen').waitFor();
     await page
       .getByRole('button', { name: 'take over', exact: true })
@@ -55,17 +55,19 @@ test(
     // A key within about 50ms of the click, and a composer focus forced just
     // after it. Waiting until xterm is focused first hides the race.
     await page.evaluate(() => {
-      document.querySelector('.native-terminal-screen')?.addEventListener(
-        'pointerdown',
-        () => {
-          setTimeout(() => {
-            document
-              .querySelector<HTMLTextAreaElement>('.composer textarea')
-              ?.focus();
-          }, 20);
-        },
-        { capture: true, once: true },
-      );
+      document
+        .querySelector('[data-testid="terminal-screen"]')
+        ?.addEventListener(
+          'pointerdown',
+          () => {
+            setTimeout(() => {
+              document
+                .querySelector<HTMLTextAreaElement>('.composer textarea')
+                ?.focus();
+            }, 20);
+          },
+          { capture: true, once: true },
+        );
     });
     await screen.click({ delay: 0 });
     const typing = page.keyboard.type('abc', { delay: 10 });
@@ -132,7 +134,7 @@ test(
     await page
       .getByRole('button', { name: 'terminal panel', exact: true })
       .click();
-    const screen = page.locator('.native-terminal-screen').first();
+    const screen = page.locator('[data-testid="terminal-screen"]').first();
     await screen.locator('.xterm-screen').waitFor();
     const written = () =>
       page.evaluate(() => window.__terminalKeys.written.join(''));

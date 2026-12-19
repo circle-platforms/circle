@@ -27,7 +27,7 @@ try {
         'test/context-index-resize-ui.html?theme=' +
         theme,
     );
-    const index = page.locator('.resizable-context-index'),
+    const index = page.locator('.ch-split-side'),
       separator = index.getByRole('separator');
     await separator.waitFor();
     const marker = await page.locator('[data-document-marker]').elementHandle(),
@@ -150,13 +150,11 @@ try {
     assert.equal(Number(await separator.getAttribute('aria-valuenow')), ownerA);
     await page.setViewportSize({ width: 500, height: 800 });
     await page.waitForFunction(() =>
-      document
-        .querySelector('.resizable-context-index')
-        ?.hasAttribute('data-index-overlay'),
+      document.querySelector('.ch-split-side')?.classList.contains('is-over'),
     );
     await page.evaluate(() => (document.documentElement.style.zoom = '2'));
     await page.waitForFunction(() => {
-      const node = document.querySelector('.resizable-context-index');
+      const node = document.querySelector('.ch-split-side');
       const bounds = node.getBoundingClientRect();
       return bounds.left >= -1 && bounds.right <= innerWidth + 1;
     });

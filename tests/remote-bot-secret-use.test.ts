@@ -540,25 +540,21 @@ test(
 // An SSH console has a host key he confirmed, so a password typed into it goes to a device he agreed to. A Telnet console has no key to
 // confirm and the model can name any address: the password goes in only on a device he said yes to for that password.
 
-/**
- * The card of the question he is asked about, the first of those waiting that says so. The wait ends on that state alone: how
- * long the turn takes to reach the question (a console's own settle time is part of it) decides nothing. With `answering`, the
- * cards that wait meanwhile and are not that question (the ordinary approvals of manual mode) are answered so, whenever they come.
- */
+/** The card of the question he is asked about, the first of those waiting that says so. `meanwhile` runs each time it is not there yet. */
 async function cardAbout(
   turn: ReturnType<typeof bot>,
   owner: string,
   words: RegExp,
-  answering?: 'allow_once',
+  meanwhile: () => void = () => {},
 ) {
+  const find = () =>
+    turn
+      .history(owner)
+      .approvals.find((a) => a.status === 'pending' && words.test(a.summary));
   await until(
     () => {
-      const waiting = turn
-        .history(owner)
-        .approvals.filter((a) => a.status === 'pending');
-      if (waiting.some((a) => words.test(a.summary))) return true;
-      if (answering)
-        for (const other of waiting) turn.decide(owner, other, answering);
+      if (find()) return true;
+      meanwhile();
       return false;
     },
     {
@@ -572,17 +568,27 @@ async function cardAbout(
         ),
     },
   );
-  return turn
-    .history(owner)
-    .approvals.find((a) => a.status === 'pending' && words.test(a.summary))!;
+  return find()!;
 }
 
-/** Answers the cards that are not the question asked about (the ordinary approvals of manual mode) until that one waits. */
-const cardAmong = (
+/**
+ * Answers the cards that are not the question asked about (the ordinary approvals of manual mode) until that one waits, however late they
+ * come: the question is only asked once the approval before it is answered (#709).
+ */
+async function cardAmong(
   turn: ReturnType<typeof bot>,
   owner: string,
   words: RegExp,
-) => cardAbout(turn, owner, words, 'allow_once');
+) {
+  const answered = new Set<string>();
+  return cardAbout(turn, owner, words, () => {
+    for (const card of turn.history(owner).approvals)
+      if (card.status === 'pending' && !answered.has(card.id)) {
+        answered.add(card.id);
+        turn.decide(owner, card, 'allow_once');
+      }
+  });
+}
 
 const telnetTo = (port: number) =>
   ['terminal_connect', { transport: 'telnet', host: '127.0.0.1', port }] as [

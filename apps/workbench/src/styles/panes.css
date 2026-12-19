@@ -15,29 +15,18 @@
 .inspector[data-inspector-whole-button] {
   --header-end: 64px;
 }
-.inspector .inspector-body.flush .native-browser > .browser-tabs {
+.inspector .native-browser > .browser-tabs {
   position: absolute;
   z-index: 1;
   top: 6px;
   left: 8px;
-}
-.inspector .native-terminal-screen {
-  padding: 6px 12px 4px;
-}
-
-.inspector .native-terminal-surfaces:empty {
-  display: none;
 }
 .inspector .native-terminal-empty {
   flex: 1;
 }
 
 /* The browser */
-.inspector .native-browser {
-  height: 100%;
-  min-height: 0;
-}
-.inspector .inspector-body.flush .native-browser > .browser-tabs {
+.inspector .native-browser > .browser-tabs {
   right: calc(var(--header-end) + 6px);
   height: 28px;
   margin: 0;
@@ -49,45 +38,36 @@
   min-width: 64px;
   max-width: 200px;
 }
-/* The address, the library's small input box, takes the row's room; find lies over its
-   end. The box rings while its field has the keyboard, and so does find. */
+/* The address, the library's small input box, takes the row's room; find takes the end of
+   it. The box rings while its field has the keyboard, and so does find. */
 .inspector .browser-url {
   position: relative;
   flex: 1;
   min-width: 0;
   margin-left: 4px;
+  container-type: inline-size;
 }
-/* Chrome's find bar, the library's, hangs over the end of the address bar, so the page
-   keeps its size; it covers the address, never the buttons, and only where it has to. */
+.inspector .browser-url:has(> .browser-find) {
+  padding-right: 0;
+}
+/* Chrome's find bar, the library's, at the end of the address bar and as tall as it, so the
+   page keeps its size. The address gives it the room rather than lying under it (#696):
+   nothing of the address is left under find to be clicked or focused. */
 .inspector .browser-find {
-  position: absolute;
-  z-index: 2;
-  top: 0;
-  right: 0;
-  bottom: 0;
-  width: min(330px, 100%);
+  flex: 0 1 330px;
+  align-self: stretch;
+  min-width: 0;
 }
-/* The page's picture while a menu is open over it */
-.inspector .browser-frozen {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  object-position: left top;
-  pointer-events: none;
-}
-.inspector .browser-pick-picture {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  /* The picture is the page's viewport, so filling the box keeps one scale in both
-     directions and a point in the picture a point in the page. */
-  object-fit: fill;
-  cursor: crosshair;
-  user-select: none;
-  -webkit-user-drag: none;
+/* A box with no room for find and some of the address beside it is find's alone while
+   find is open (below 440 pixels the address would keep less than about 80). */
+@container (width < 440px) {
+  .inspector .browser-url > :not(.browser-find):has(~ .browser-find) {
+    display: none;
+  }
+  .inspector .browser-find {
+    position: absolute;
+    inset: 0;
+  }
 }
 .inspector .native-browser-frame {
   /* Shrink with the panel so the page stays inside it, including full view,
@@ -101,13 +81,7 @@
   margin: 0;
   box-sizing: border-box;
 }
-.inspector .native-browser-viewport {
-  flex: 1 1 auto;
-  min-width: 0;
-  min-height: 0;
-  margin: 0;
-}
-.inspector .native-browser-viewport > .browser-empty {
+.inspector .ch-browser-page > .browser-empty {
   position: absolute;
   inset: 0;
   gap: 6px;
@@ -122,27 +96,24 @@
   pointer-events: none;
   justify-content: center;
 }
-/* Files: the filter in the toolbar every mode starts with, and the tree under it. As in
-   the changes and subagents modes, a row's background starts 8px in from the edge and
-   what is in it 16px in, the filter's edge too. */
-.inspector .files-panel {
-  display: flex;
-  flex-direction: column;
-  flex: 1;
-  min-height: 0;
-  padding: 0 0 8px;
+/* Files: the filter in the toolbar every mode starts with, and the tree under it, in the
+   index's side (ch-split-side). As in the changes and subagents modes, a row's background
+   starts 8px in from the edge and what is in it 16px in, the filter's edge too; what the
+   index holds stops 8px above the drawer's foot. */
+.inspector [data-context-index-resource='files'] {
+  padding-bottom: 8px;
 }
-.inspector .files-panel > .mode-toolbar .search-field {
+.inspector [data-files-index] > .mode-toolbar .search-field {
   flex: 1;
   min-width: 0;
 }
-.inspector .files-panel > .virtual-file-tree {
+.inspector [data-files-index] > .virtual-file-tree {
   margin: 0 8px;
 }
-.inspector .files-panel > .file-listing-status {
+.inspector [data-files-index] > .file-listing-status {
   padding-inline: 16px;
 }
-.inspector .files-panel > .panel-note {
+.inspector [data-files-index] > .panel-note {
   margin: 10px 16px;
 }
 
@@ -162,13 +133,13 @@
 
 /* Every empty mode starts its icon at the same height and spaces its lines the same,
    whatever comes after them (the terminal's button) and whatever box holds them (the
-   browser's viewport starts under its address row). */
+   browser's page box starts under its address row). */
 .inspector .pane-empty {
   justify-content: flex-start;
   gap: 6px;
   padding: calc(50vh - 120px) 24px 24px;
 }
-.inspector .native-browser-viewport > .pane-empty.browser-empty {
+.inspector .ch-browser-page > .pane-empty.browser-empty {
   inset: -48px 0 0 0;
   gap: 6px;
   padding: calc(50vh - 120px) 24px 24px;

@@ -108,7 +108,7 @@ try {
     await page.goto(
       `${server.resolvedUrls.local[0]}test/response-readability-ui.html?language=${language}&theme=${theme}#/session/session1`,
     );
-    await page.locator('.overview-column .overview-card').first().waitFor();
+    await page.locator('.ch-wb-overview .overview-card').first().waitFor();
     await page.evaluate((steps) => {
       window.readabilityFixture.runtime.change((state) => {
         const session = state.sessions.find((item) => item.id === 'session1');
@@ -189,16 +189,13 @@ try {
     await written
       .getByRole('button', { name: 'src/cache.ts', exact: true })
       .click();
-    const change = page.locator('.changes-file');
+    const change = page.locator('.ch-drawer-view');
     await change.waitFor();
     assert.equal(
       await change.locator('.changes-path').textContent(),
       'src/cache.ts',
     );
-    await change
-      .locator('.changes-diff')
-      .getByText('export const tiers = 2;')
-      .waitFor();
+    await change.getByText('export const tiers = 2;').waitFor();
     // There the path opens the file itself
     await change
       .getByRole('button', { name: 'src/cache.ts', exact: true })
@@ -249,8 +246,10 @@ try {
       exact: true,
     });
     assert.equal(
-      await failureCopy.evaluate(
-        (button) => !!button.closest('.failure-row-head'),
+      await failureCopy.evaluate((button) =>
+        button
+          .closest('.ch-stream-copy')
+          ?.parentElement?.matches('.failure-row'),
       ),
       true,
     );

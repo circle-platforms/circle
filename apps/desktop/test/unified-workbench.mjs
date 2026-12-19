@@ -325,7 +325,7 @@ try {
   const editor = drawer.locator('.native-code-editor').first();
   await editor.locator('.view-lines').first().waitFor();
   assert.equal(
-    await page.locator('.main-stack > .file-view').count(),
+    await page.locator('.ch-wb-main > .file-view').count(),
     0,
     'file details belong to drawer',
   );
@@ -435,7 +435,7 @@ try {
     await overview.waitFor({ state: shown ? 'visible' : 'detached' });
   }
   await open('changes');
-  await drawer.locator('.changes-mode').waitFor();
+  await drawer.locator('[data-drawer-mode="changes"]').waitFor();
   await open('files');
   assert.equal(await editorNode.evaluate((node) => node.isConnected), true);
   assert.equal(await composerNode.evaluate((node) => node.isConnected), true);
@@ -586,7 +586,7 @@ try {
   // changes mode is one list of what differs from the last commit, and authors nothing.
   phase = 'changes';
   await open('changes');
-  const changesMode = drawer.locator('.changes-mode');
+  const changesMode = drawer.locator('[data-drawer-mode="changes"]');
   await changesMode
     .getByRole('button', { name: 'all uncommitted', exact: true })
     .click();
@@ -596,11 +596,11 @@ try {
   await savedRow.click();
   assert.equal(await savedRow.locator('.overview-letter').innerText(), 'M');
   await changesMode
-    .locator('.changes-diff')
+    .locator('.ch-drawer-view')
     .getByText('editor buffer survived drawer navigation')
     .first()
     .waitFor();
-  await changesMode.locator('.changes-file .path-link').waitFor();
+  await changesMode.locator('.ch-drawer-view .path-link').waitFor();
   assert.equal((await git('diff', '--cached')).trim(), '');
   assert.equal((await git('write-tree')).trim(), originalIndex);
   assert.equal((await git('rev-parse', 'HEAD')).trim(), commit);
@@ -620,10 +620,10 @@ try {
     await page.evaluate(() => {
       location.hash = '/page/settings';
     });
-    await page.locator('.settings-index').waitFor();
-    const settingsSearch = page.locator('.settings-index input');
+    await page.locator('.ch-dialog-index').waitFor();
+    const settingsSearch = page.locator('.ch-dialog-index input');
     await settingsSearch.fill('appearance');
-    await page.locator('.settings-index-list button').first().click();
+    await page.locator('.ch-dialog-index-list button').first().click();
     await page
       .getByRole('radiogroup', { name: 'theme', exact: true })
       .getByRole('radio', { name: theme, exact: true })
@@ -659,7 +659,7 @@ try {
       .getByRole('button', { name: 'full view', exact: true })
       .click();
     const indexOverlap = await drawer
-      .locator('.drawer-context-index')
+      .locator('[data-context-index-resource="files"]')
       .evaluate((index) => {
         const bounds = index.getBoundingClientRect();
         return [

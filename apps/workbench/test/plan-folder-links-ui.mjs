@@ -54,7 +54,7 @@ try {
       'proposal-review.md',
     );
     assert.equal(
-      await view.locator('.file-source-folder').textContent(),
+      await view.locator('[data-file-source="folder"]').textContent(),
       word('plan folder, read only', '计划文件夹，只读'),
     );
     assert.equal(

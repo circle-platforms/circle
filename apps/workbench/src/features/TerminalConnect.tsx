@@ -70,7 +70,6 @@ export function TerminalConnect({
               <button
                 key={value}
                 type="button"
-                className={transport === value ? 'active' : ''}
                 aria-pressed={transport === value}
                 onClick={() => setTransport(value)}
               >
@@ -79,7 +78,7 @@ export function TerminalConnect({
             ))}
           </div>
         </div>
-        <div className="term-connect-row">
+        <div className={FIELD_PARTS.row}>
           <label className={`${FIELD_PARTS.field} term-connect-field`}>
             <span className={FIELD_PARTS.label}>{t('address')}</span>
             <input

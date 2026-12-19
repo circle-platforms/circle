@@ -178,10 +178,8 @@ function ToolGroupRow({
         </span>
         {(summary.added > 0 || summary.removed > 0) && (
           <span className={`${TOOLGROUP_PARTS.diff} diff-count`}>
-            <span className={`${DIFF_PARTS.add} added`}>+{summary.added}</span>
-            <span className={`${DIFF_PARTS.del} removed`}>
-              −{summary.removed}
-            </span>
+            <span className={DIFF_PARTS.add}>+{summary.added}</span>
+            <span className={DIFF_PARTS.del}>−{summary.removed}</span>
           </span>
         )}
         {failed > 0 && (

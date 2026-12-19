@@ -109,6 +109,9 @@ const permissionText = (kinds: BrowserPermission['kinds']) =>
     : kinds.map((kind) => PERMISSIONS[kind]()).join(', ');
 
 /** A tab's name, as Chrome's tab strip shows it. */
+/** The browser mode's root: the browser's block, which the design library names ch-browser
+ *  without a constant for it, on the drawer's mode column. */
+export const BROWSER_MODE = `ch-browser ${DRAWER_PARTS.mode}`;
 const tabTitle = (tab: BrowserTab) =>
   tab.title && tab.title !== 'about:blank'
     ? tab.title
@@ -381,6 +384,37 @@ export function NativeBrowser({
     addEventListener('scroll', schedule, true);
     // A placement made while the window was hidden was dropped: make it again
     document.addEventListener('visibilitychange', schedule);
+    // The frame slides a column in or out, or folds the sidebar, by a transition that
+    // often moves the page's box without changing its size: while one runs on the box or
+    // round it, the page follows it every frame, and is placed again where it ends.
+    const moving = new Map<EventTarget, number>();
+    let following = 0;
+    let until = 0;
+    const follow = () => {
+      update();
+      following =
+        moving.size && performance.now() < until
+          ? requestAnimationFrame(follow)
+          : 0;
+    };
+    const onMove = (event: Event) => {
+      const node = viewport.current;
+      const target = event.target;
+      if (!node || !(target instanceof Node) || !target.contains(node)) return;
+      if (event.type === 'transitionrun') {
+        moving.set(target, (moving.get(target) ?? 0) + 1);
+        // A transition whose end is never heard does not keep the page following
+        until = performance.now() + 2000;
+        following ||= requestAnimationFrame(follow);
+        return;
+      }
+      const left = (moving.get(target) ?? 1) - 1;
+      if (left > 0) moving.set(target, left);
+      else moving.delete(target);
+      schedule();
+    };
+    const moves = ['transitionrun', 'transitionend', 'transitioncancel'];
+    for (const type of moves) document.addEventListener(type, onMove, true);
     update();
     // The window may not have a size on the first frame, and a page that just
     // moved is measured again once it does. A failed placement is retried.
@@ -397,6 +431,9 @@ export function NativeBrowser({
       removeEventListener('resize', schedule);
       removeEventListener('scroll', schedule, true);
       document.removeEventListener('visibilitychange', schedule);
+      for (const type of moves)
+        document.removeEventListener(type, onMove, true);
+      cancelAnimationFrame(following);
       captureGeneration.current++;
       if (!elsewhereRef.current && releaseOnUnmount.current) {
         void host.browserHide(id);
@@ -718,11 +755,14 @@ export function NativeBrowser({
         afterFrame(() => updateBounds.current());
       })
       .catch(() => {});
-  const focusAddress = () =>
+  const focusAddress = () => {
+    // Where find has the address bar to itself, the address takes it back.
+    if (finding && !address.current?.getClientRects().length) closeFind();
     requestAnimationFrame(() => {
       address.current?.focus();
       address.current?.select();
     });
+  };
   const find = (text: string, forward = true) =>
     void page('find', { text, forward });
   const openFind = () => {
@@ -891,7 +931,6 @@ export function NativeBrowser({
         {t('zoom')}
       </span>
       <DropdownMenu.Item
-        className="browser-zoom-step"
         aria-label={t('zoom out')}
         title={t('zoom out')}
         onSelect={(event) => {
@@ -913,7 +952,6 @@ export function NativeBrowser({
         {zoomLevel}%
       </DropdownMenu.Item>
       <DropdownMenu.Item
-        className="browser-zoom-step"
         aria-label={t('zoom in')}
         title={t('zoom in')}
         onSelect={(event) => {
@@ -972,7 +1010,12 @@ export function NativeBrowser({
     state?.find && state.find.text === findText ? state.find : undefined;
   return (
     // One column the height of the panel: the page takes what the bars leave
-    <div ref={root} className="native-browser" onKeyDown={onKeys}>
+    <div
+      ref={root}
+      className={`${BROWSER_MODE} native-browser`}
+      data-drawer-mode="browser"
+      onKeyDown={onKeys}
+    >
       {(state?.tabs?.length ?? 0) > 1 && (
         <div
           className={`${DRAWER_PARTS.tabs} ${BROWSER_PARTS.tabs} browser-tabs`}
@@ -998,7 +1041,6 @@ export function NativeBrowser({
                   type="button"
                   role="tab"
                   aria-selected={tab.active}
-                  className="browser-tab-title"
                   onClick={() => void tabs('select', tab.id)}
                 >
                   {state.dialogs?.some((dialog) => dialog.tab === tab.id) && (
@@ -1039,7 +1081,7 @@ export function NativeBrowser({
           ) : (
             // Before the page is made, the one tab it will open in
             <div className={`${DRAWER_PARTS.tab} browser-tab active`}>
-              <span className="browser-tab-title" role="tab" aria-selected>
+              <span role="tab" aria-selected>
                 <span
                   className={`${DRAWER_PARTS.tabIcon} browser-tab-icon`}
                   aria-hidden="true"
@@ -1225,7 +1267,7 @@ export function NativeBrowser({
             </DropdownMenu.Root>
           )}
           {finding && (
-            // Chrome's find bar, over the end of the address bar: the page keeps its size
+            // Chrome's find bar, at the end of the address bar: the page keeps its size
             <div
               className={`${findBarClass()} browser-find`}
               role="search"
@@ -1390,7 +1432,7 @@ export function NativeBrowser({
         aria-label={controlLabel}
         title={controlLabel}
       >
-        <div className="native-browser-viewport" ref={viewport}>
+        <div className={BROWSER_PARTS.page} ref={viewport}>
           {dialog ? (
             <BrowserDialogPanel sessionId={id} dialog={dialog} />
           ) : choice ? (
@@ -1434,7 +1476,7 @@ export function NativeBrowser({
             >
               {/* The picture takes the pointing, so the bar over it stays clickable. */}
               <img
-                className="browser-pick-picture"
+                className={BROWSER_PARTS.pickScreen}
                 src={pick.dataUrl}
                 alt=""
                 draggable={false}
@@ -1476,7 +1518,7 @@ export function NativeBrowser({
               </div>
             </div>
           ) : frozen ? (
-            <img className="browser-frozen" src={frozen} alt="" />
+            <img className={BROWSER_PARTS.still} src={frozen} alt="" />
           ) : null}
         </div>
       </div>
@@ -1548,7 +1590,7 @@ export function NativeBrowser({
               >
                 {download.name}
               </span>
-              <span className="browser-download-state">
+              <span>
                 {download.state === 'failed'
                   ? t('failed')
                   : download.state === 'waiting'

@@ -33,8 +33,9 @@ export async function holdMenuExit(page, selector) {
         return {
           closed: true,
           animated: false,
-          terminal: document.activeElement?.closest('.native-terminal-surface')
-            ?.id,
+          terminal: document.activeElement?.closest(
+            '[data-testid="terminal-screen"]',
+          )?.id,
           tag: document.activeElement?.tagName,
           label: document.activeElement?.getAttribute('aria-label'),
         };
@@ -69,7 +70,7 @@ export async function holdMenuExit(page, selector) {
         return {
           closed: true,
           animated,
-          terminal: active?.closest('.native-terminal-surface')?.id,
+          terminal: active?.closest('[data-testid="terminal-screen"]')?.id,
           tag: active?.tagName,
           label: active?.getAttribute('aria-label'),
         };

@@ -66,6 +66,33 @@ test('a control runs on the press and skips the click that follows it', () => {
   assert.equal(pointerOnSidebarChrome(null), false);
 });
 
+test('the first row and the side column top are the sidebar chrome, the session list is not', () => {
+  // A stand-in for the DOM's Element whose closest answers for the selectors it matches
+  class Probe {
+    constructor(readonly matches: string[]) {}
+    closest(selectors: string) {
+      return selectors
+        .split(',')
+        .some((selector) => this.matches.includes(selector.trim()))
+        ? this
+        : null;
+    }
+  }
+  const scope = globalThis as { Element?: unknown };
+  const saved = scope.Element;
+  scope.Element = Probe;
+  try {
+    const at = (...matches: string[]) =>
+      pointerOnSidebarChrome(new Probe(matches) as unknown as EventTarget);
+    // The top's own room counts, not only its navs, as the navs add no box of their own
+    assert.equal(at('.ch-wb-side-top'), true);
+    assert.equal(at('.ch-wb-side-chrome'), true);
+    assert.equal(at('.ch-wb-side-scroll', '.project-list'), false);
+  } finally {
+    scope.Element = saved;
+  }
+});
+
 test('leaving the sidebar hides the session card and keeps a focused menu tip', () => {
   const left = afterSidebarPointerLeave(false);
   assert.equal(left.suppressCard, true);

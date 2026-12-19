@@ -69,7 +69,7 @@ export function SourceNavigation({
           resetKey={attachment?.id}
         >
           {attachment && (
-            <div className="source-preview">
+            <>
               {image ? (
                 <a href={image} target="_blank" rel="noreferrer">
                   <img
@@ -92,7 +92,7 @@ export function SourceNavigation({
                   {t('attachment preview is truncated')}
                 </p>
               )}
-            </div>
+            </>
           )}
         </NativeResourceBoundary>
       </Modal>

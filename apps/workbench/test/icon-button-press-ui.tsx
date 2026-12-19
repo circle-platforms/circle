@@ -32,7 +32,9 @@ function Fixture() {
           open
         </IconButton>
       </div>
-      <button onClick={() => setVisible(true)}>show drawer</button>
+      <button data-check-scaffold onClick={() => setVisible(true)}>
+        show drawer
+      </button>
       <output data-count={count}>{count}</output>
     </Tooltip.Provider>
   );

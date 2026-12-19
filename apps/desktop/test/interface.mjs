@@ -300,7 +300,7 @@ try {
 
   // The application menu may open settings over an existing dialog. Closing it must
   // leave that lower dialog open and able to receive the keyboard again.
-  await page.locator('.sidebar-footer .sidebar-brand').click();
+  await page.locator('.sidebar-footer .ch-wb-brand-button').click();
   const underneath = page.getByRole('dialog', {
     name: 'frontend preview',
     exact: true,
@@ -1075,7 +1075,7 @@ try {
   // Settings show one group at a time: workspace holds the default workspace, the
   // trust of the folders and the tasks with no project.
   await page
-    .locator('.settings-index-list')
+    .locator('.ch-dialog-index-list')
     .getByRole('button', { name: 'workspace', exact: true })
     .click();
   // The default workspace section shows the fixture folder; the native picker
@@ -1133,7 +1133,7 @@ try {
     'a workspace is removed from settings through a confirmation, and the active one is not',
   );
   await page
-    .locator('.settings-index-list')
+    .locator('.ch-dialog-index-list')
     .getByRole('button', { name: 'file access', exact: true })
     .click();
   const protectedFiles = page.locator('section.settings-block', {
@@ -1187,7 +1187,7 @@ try {
   // Key preferences are one row per action, in the shortcuts group: change…, then the
   // new key.
   await page
-    .locator('.settings-index-list')
+    .locator('.ch-dialog-index-list')
     .getByRole('button', { name: 'shortcuts', exact: true })
     .click();
   const modelsKey = page.locator('.keybinding-list .ch-setting', {
@@ -1622,7 +1622,22 @@ try {
         };
       };
       return {
-        content: at('.workspace-content'),
+        // The room under the top bar, which the conversation and the drawer share
+        content: (() => {
+          const head = document
+            .querySelector('.ch-wb-head')
+            .getBoundingClientRect();
+          const frame = document
+            .querySelector('.ch-wb-layout')
+            .getBoundingClientRect();
+          return {
+            x: Math.round(head.x),
+            y: Math.round(head.bottom),
+            width: Math.round(head.width),
+            height: Math.round(frame.bottom - head.bottom),
+            shown: true,
+          };
+        })(),
         panel: at('.inspector'),
         composer: at('.composer-area'),
         transcript: at('.transcript'),
@@ -1643,7 +1658,7 @@ try {
   // the panel over the conversation, where the full view has nothing to fill: there it is
   // not offered, and the split checks below need a wider window.
   const besideChat = await page.evaluate(
-    () => !document.querySelector('.inspector-overlay'),
+    () => !document.querySelector(".ch-wb[data-inspector-mode='overlay']"),
   );
   if (!besideChat) {
     assert.equal(
@@ -1765,7 +1780,7 @@ try {
     await wholeButton('full view').click();
     await page.keyboard.press('Escape');
     assert.equal(
-      await page.evaluate(() => !!document.querySelector('.inspector-full')),
+      await page.evaluate(() => !!document.querySelector('.ch-wb.is-full')),
       false,
       'Escape leaves the full view',
     );

@@ -982,7 +982,9 @@ export function Conversation({
     if (box && target) revealIn(box, target);
   };
   return (
-    <section className="conversation">
+    // The conversation adds no box: the find band, the prompt line, the scroller and the composer
+    // lay out in the main area, as the library writes them
+    <section className={`${BASE.contents} conversation`}>
       {finding && (
         <div className={`${SEARCH_PARTS.band} find-bar`}>
           <SearchInput
@@ -1042,23 +1044,23 @@ export function Conversation({
         </div>
       )}
       <div
-        className="transcript"
+        className={`${WB_PARTS.convo} transcript`}
         onWheel={() => jumpTo()}
         onKeyDown={() => jumpTo()}
         onPointerDown={() => jumpTo()}
         ref={scroller}
-        style={{ overflowAnchor: 'none' }}
+        style={{ overflowAnchor: 'none', scrollBehavior: 'smooth' }}
       >
-        <div className="transcript-column" ref={column}>
+        <div className={`${WB_PARTS.thread} transcript-column`} ref={column}>
           {messages.length === 0 ? (
-            <div className="welcome">
+            <div className={WB_PARTS.welcome}>
               <span className={logoClass()} data-size="40" aria-hidden="true" />
               <h2 className={WB_PARTS.greet}>{t('what are we working on?')}</h2>
               <RemoteBotLink />
               <button
                 onClick={() => onDialog('trust')}
                 disabled={!!workspace.folderProblem}
-                className={`${WB_PARTS.where} workspace-trust`}
+                className={WB_PARTS.where}
                 title={workspace.path}
               >
                 {/* Trusting a folder that is gone would change nothing: the banner says what is wrong */}
@@ -1068,11 +1070,11 @@ export function Conversation({
                   />
                 )}
                 <span>{workspaceLabel(workspace)}</span>
-                <span className={`${BASE.meta} workspace-trust-path`}>
+                <span className={`${BASE.meta} ${WB_PARTS.wherePath}`}>
                   <bdi dir="ltr">{workspace.path}</bdi>
                 </span>
               </button>
-              <div className={`${BASE.meta} welcome-context`}>
+              <div className={`${BASE.meta} ${WB_PARTS.welcomeFiles}`}>
                 {workspace.instructions.map((item) => (
                   <button
                     key={item.name}
@@ -1361,7 +1363,7 @@ export function Conversation({
         </div>
       )}
       {composerWritable && (
-        <div className="composer-area">
+        <div className={`${WB_PARTS.compose} composer-area`}>
           {snapshot.runtime?.connected && (
             <RecoveredInputs key={session.id} sessionId={session.id} />
           )}

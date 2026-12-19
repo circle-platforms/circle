@@ -239,7 +239,8 @@ try {
     getSelection().removeAllRanges();
     getSelection().addRange(range);
   });
-  await rightClick(heading);
+  // The heading only names the title button and has no box of its own
+  await rightClick(heading.getByRole('button'));
   await until(async () => (await menus()).length > 0, 'the selection menu');
   // The empty spot came first and gave none: the selection's is the only menu.
   assert.deepEqual(await menus(), [['Copy']]);

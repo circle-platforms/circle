@@ -62,7 +62,7 @@ try {
       ({ id, title, index }) =>
         location.hash === `#/session/${id}` &&
         window.navigationFixture.runtime.getSnapshot().activeSessionId === id &&
-        document.querySelector('.session-title')?.textContent === title &&
+        document.querySelector('.ch-wb-title')?.textContent === title &&
         document
           .querySelector(`.sidebar a[href="#/session/${id}"]`)
           ?.getAttribute('aria-current') === 'page' &&
@@ -176,7 +176,7 @@ try {
     hash: location.hash,
     activeSessionId:
       window.navigationFixture.runtime.getSnapshot().activeSessionId,
-    header: document.querySelector('.session-title')?.textContent,
+    header: document.querySelector('.ch-wb-title')?.textContent,
     ariaCurrent: document
       .querySelector('.sidebar a[aria-current=page]')
       ?.getAttribute('href'),
@@ -206,7 +206,7 @@ try {
       hash: location.hash,
       activeSessionId:
         window.navigationFixture?.runtime.getSnapshot().activeSessionId,
-      header: document.querySelector('.session-title')?.textContent,
+      header: document.querySelector('.ch-wb-title')?.textContent,
       ariaCurrent: document
         .querySelector('.sidebar a[aria-current=page]')
         ?.getAttribute('href'),

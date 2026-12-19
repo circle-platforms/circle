@@ -1,14 +1,8 @@
-/* What a request is about: its file or target, a long one wrapping as a plain path does. */
-.request-source {
-  display: flex;
-  min-width: 0;
-}
-.request-source code {
-  min-width: 0;
+/* A target that is not a file, wrapping as the path of one does (the library's request path). */
+.inline-request > code {
+  align-self: flex-start;
+  max-width: 100%;
   overflow-wrap: anywhere;
-}
-.request-source .path-link {
-  white-space: normal;
 }
 /* A knowledge change in words: what it does, where, and how long; what it replaces is the
    design library's request impact. A failure is the library's field error. Here only their
@@ -27,25 +21,11 @@
   cursor: progress;
 }
 
-/* A finished task waits for your review, at the end of the task's own conversation. */
-.task-review-card {
-  display: flex;
-  flex-direction: column;
-}
-.task-review-card .task-review-criterion {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
+/* A finished task waits for your review, at the end of the task's own conversation: the
+   design library's request card, each criterion its field, the files link its row of
+   actions and sending it back its form for a reason (ch-request-explain), the reason
+   beside its buttons where the card has room. Here only the evidence boxes' room. */
 .task-review-card textarea {
   width: 100%;
   min-height: 52px;
-}
-/* Sending it back stands under the criteria in the card's own rhythm, as the library's
-   request card lays out its parts, with no line of its own; here its column. */
-.task-review-card .task-review-reject {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding-top: 10px;
 }

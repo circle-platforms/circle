@@ -19,7 +19,7 @@ function keepSurfaceFocus(event: Event): void {
   if (
     terminalKeyboardClaimed() ||
     document.activeElement?.closest(
-      '.native-terminal-surface, .device-screen, [role="dialog"]:not([data-state="closed"])',
+      '.ch-term-screen, [role="dialog"]:not([data-state="closed"])',
     )
   )
     event.preventDefault();
@@ -217,7 +217,6 @@ export function TerminalTabs({
               <button
                 type="button"
                 role="tab"
-                className="term-tab-main"
                 aria-selected={on}
                 aria-controls={tab.controls}
                 tabIndex={on ? 0 : -1}

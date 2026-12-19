@@ -21,8 +21,9 @@ export interface SettingsNavGroup {
 }
 
 /**
- * The settings dialog's body: the groups listed at the left under their headings,
- * and the chosen one at the right. The search box narrows the list without
+ * The settings dialog's body, the design library's indexed dialog: the groups listed
+ * at the left under their headings, and the chosen one at the right; in a narrow
+ * window the list is a strip over it. The search box narrows the list without
  * opening anything, and enter opens its first match.
  */
 export function SettingsLayout({
@@ -73,11 +74,8 @@ export function SettingsLayout({
     next.focus();
   };
   return (
-    <div className="settings-layout">
-      <nav
-        className={`${DIALOG_PARTS.index} settings-index`}
-        aria-label={t('settings sections')}
-      >
+    <div className={DIALOG_PARTS.indexed}>
+      <nav className={DIALOG_PARTS.index} aria-label={t('settings sections')}>
         <SearchInput
           autoFocus
           label={t('search settings')}
@@ -99,18 +97,15 @@ export function SettingsLayout({
             },
           }}
         />
-        <div className="settings-index-list" ref={list} onKeyDown={step}>
+        <div className={DIALOG_PARTS.indexList} ref={list} onKeyDown={step}>
           {shown.map((group) => (
             <div
-              className="settings-group"
+              className={DIALOG_PARTS.indexGroup}
               key={group.id}
               role="group"
               aria-labelledby={`${prefix}-${group.id}`}
             >
-              <p
-                className={`${WB_PARTS.sideLabel} settings-group-label`}
-                id={`${prefix}-${group.id}`}
-              >
+              <p className={WB_PARTS.sideLabel} id={`${prefix}-${group.id}`}>
                 {group.label}
               </p>
               {group.sections.map((section) => (
@@ -134,7 +129,7 @@ export function SettingsLayout({
         </div>
       </nav>
       <div
-        className="settings-sections"
+        className={DIALOG_PARTS.page}
         ref={pane}
         role="region"
         aria-label={label}

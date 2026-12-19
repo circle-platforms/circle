@@ -166,7 +166,7 @@ export function PendingOperations({
                 }
               />
             </label>
-            <div className="tasks-actions">
+            <div className={SECTION_PARTS.itemActions}>
               <Button
                 disabled={busy || !notes[row.id]?.trim()}
                 onClick={() => void review(row)}

@@ -47,17 +47,13 @@ try {
           ),
       );
     const sidebarState = () =>
-      page.evaluate(
-        () => document.querySelector('.workbench')?.className ?? '',
-      );
+      page.evaluate(() => document.querySelector('.ch-wb')?.className ?? '');
 
     await page
       .getByRole('button', { name: 'terminal panel', exact: true })
       .click();
     const panel = page.locator('[data-inspector-resource="terminal"]');
-    const input = panel
-      .locator('.native-terminal-surfaces .xterm-helper-textarea')
-      .first();
+    const input = panel.locator('.term-frame .xterm-helper-textarea').first();
     await input.waitFor({ state: 'attached' });
     await input.focus();
     if (platform === 'darwin') {
@@ -118,13 +114,13 @@ try {
       // A device console the person holds, a tab of the same row: its keys go to the device.
       await page.getByRole('tab', { name: 'lab switch · Telnet' }).click();
       const consoleInput = panel.locator(
-        '.device-screen:not([hidden]) .xterm-helper-textarea',
+        '[data-testid="device-screen"]:not([hidden]) .xterm-helper-textarea',
       );
       await consoleInput.waitFor({ state: 'attached' });
       await page.waitForFunction(
         () =>
           !document.querySelector(
-            '.device-screen:not([hidden]) textarea[disabled]',
+            '[data-testid="device-screen"]:not([hidden]) textarea[disabled]',
           ),
       );
       await consoleInput.focus();

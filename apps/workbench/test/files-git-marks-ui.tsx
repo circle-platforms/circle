@@ -104,7 +104,16 @@ createRoot(document.getElementById('root')!).render(
   <Tooltip.Provider>
     <RuntimeProvider runtime={runtime}>
       <PluginProvider plugins={circlePlugins} services={{}}>
-        <div style={{ display: 'flex', width: 420, height: 600 }}>
+        {/* The drawer takes the width it is given, as the window's frame gives it one: a
+            mode is a size container and does not size the drawer by what it holds. */}
+        <div
+          style={{
+            display: 'flex',
+            flexDirection: 'column',
+            width: 420,
+            height: 600,
+          }}
+        >
           <Drawer />
         </div>
       </PluginProvider>

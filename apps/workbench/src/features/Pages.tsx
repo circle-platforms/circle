@@ -26,7 +26,7 @@ import {
   reconcileExtensionAction,
 } from './extension-actions';
 import { useEffect, useRef, useState } from 'react';
-import { NavLink, useLocation, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   Plus,
   Search,
@@ -99,6 +99,7 @@ import {
   SECTION,
   SETTING,
   BLOCK,
+  CARD_STACK,
   OptionRow,
   TechDetails,
   TECH_PRE,
@@ -314,7 +315,7 @@ export function ModelsPage({ onDialog }: { onDialog: Props['onDialog'] }) {
       title={t('models')}
       description={t('Choose the model and thinking depth for this session.')}
       action={
-        <div className="inline-actions">
+        <>
           {runtime.mode === 'live' && (
             <Button
               onClick={() =>
@@ -339,7 +340,7 @@ export function ModelsPage({ onDialog }: { onDialog: Props['onDialog'] }) {
             <Plug size={14} />
             {t('connection')}
           </Button>
-        </div>
+        </>
       }
     >
       <div className={`${BLOCK} connection-banner`}>
@@ -496,7 +497,6 @@ export function ModelsPage({ onDialog }: { onDialog: Props['onDialog'] }) {
             <button
               key={effort}
               type="button"
-              className={session.effort === effort ? 'active' : ''}
               aria-pressed={session.effort === effort}
               disabled={session.state === 'waiting'}
               onClick={() =>
@@ -637,7 +637,7 @@ export function SkillsPage() {
       title={t('skills')}
       description={t('Instructions loaded into a conversation when needed.')}
       action={
-        <div className="inline-actions">
+        <>
           <Button
             onClick={() => {
               runtime.request('reload');
@@ -655,7 +655,7 @@ export function SkillsPage() {
             <Plus size={14} />
             {t('add skill')}
           </Button>
-        </div>
+        </>
       }
     >
       {snapshot.legacySkillPacks?.length ? (
@@ -713,7 +713,7 @@ export function SkillsPage() {
         </form>
       )}
       {snapshot.skills.length ? (
-        <div className="catalog-layout">
+        <div className={WB_PARTS.catalogs}>
           <div className={WB_PARTS.catalog}>
             <SearchInput
               value={query}
@@ -743,7 +743,7 @@ export function SkillsPage() {
                 </button>
               ))}
           </div>
-          <div className={`${WB_PARTS.catalogDetail} catalog-detail`}>
+          <div className={WB_PARTS.catalogDetail}>
             {selected && (
               <>
                 <div className={`${SECTION_PARTS.head} detail-title`}>
@@ -836,7 +836,7 @@ export function CommandsPage() {
       }
     >
       {snapshot.commands.length ? (
-        <div className="catalog-layout">
+        <div className={WB_PARTS.catalogs}>
           <div className={WB_PARTS.catalog}>
             <SearchInput
               value={query}
@@ -869,7 +869,7 @@ export function CommandsPage() {
                 </button>
               ))}
           </div>
-          <div className={`${WB_PARTS.catalogDetail} catalog-detail`}>
+          <div className={WB_PARTS.catalogDetail}>
             {selected && (
               <>
                 <div className={`${SECTION_PARTS.head} detail-title`}>
@@ -972,7 +972,7 @@ export function McpPage() {
         'Separate programs Circle connects to over MCP, and the tools they offer.',
       )}
       action={
-        <div className="inline-actions">
+        <>
           <Button
             onClick={() => {
               runtime.request('mcp.reload');
@@ -1004,7 +1004,7 @@ export function McpPage() {
             <Plus size={14} />
             {t('add server')}
           </Button>
-        </div>
+        </>
       }
     >
       {!servers.length && (
@@ -1095,7 +1095,7 @@ export function McpPage() {
                 }}
               />
             )}
-            <div className="inline-actions">
+            <div className={BASE.actions}>
               <Button
                 onClick={() => {
                   runtime.request('mcp.reload-server', { name: server.name });
@@ -1493,7 +1493,6 @@ export function ExtensionsPage() {
       >
         <button
           type="button"
-          className={tab === 'runtime' ? 'active' : ''}
           aria-pressed={tab === 'runtime'}
           onClick={() => setTab('runtime')}
         >
@@ -1501,7 +1500,6 @@ export function ExtensionsPage() {
         </button>
         <button
           type="button"
-          className={tab === 'interface' ? 'active' : ''}
           aria-pressed={tab === 'interface'}
           onClick={() => setTab('interface')}
         >
@@ -1509,7 +1507,7 @@ export function ExtensionsPage() {
         </button>
       </div>
       {tab === 'runtime' ? (
-        <div className="extension-list">
+        <div className={CARD_STACK}>
           {!snapshot.extensions.length && (
             <EmptyState
               title={t('no extensions yet')}
@@ -1577,7 +1575,7 @@ export function ExtensionsPage() {
                       plugin.runtimeExtension === extension.name &&
                       plugin.detail,
                   ) && (
-                    <NavLink
+                    <Link
                       to={
                         '/page/extensions?plugin=' +
                         registry.plugins.find(
@@ -1588,7 +1586,7 @@ export function ExtensionsPage() {
                       }
                     >
                       {t('plugin details')}
-                    </NavLink>
+                    </Link>
                   )}
                   {feedback(extension.name)}
                   {extension.error && !actions[extension.name] && (
@@ -1635,7 +1633,7 @@ export function ExtensionsPage() {
           })}
         </div>
       ) : (
-        <div className="extension-list">
+        <div className={CARD_STACK}>
           {registry.plugins.map((plugin) => {
             const Icon = plugin.mark ?? plugin.icon;
             return (
@@ -1687,9 +1685,9 @@ export function ExtensionsPage() {
                 </div>
                 <div className={`${CARD_PARTS.body} ${CARD_PARTS.stack}`}>
                   {plugin.detail && (
-                    <NavLink to={'/page/extensions?plugin=' + plugin.id}>
+                    <Link to={'/page/extensions?plugin=' + plugin.id}>
                       {t('plugin details')}
-                    </NavLink>
+                    </Link>
                   )}
                   {plugin.runtimeExtension && feedback(plugin.runtimeExtension)}
                   <p className={`${BASE.meta} panel-note`}>
@@ -1805,7 +1803,6 @@ export function ApprovalsPage() {
           <button
             key={mode}
             aria-pressed={sessionMode(session) === mode}
-            className={sessionMode(session) === mode ? 'active' : ''}
             onClick={() =>
               perform(() =>
                 runtime.change((state) => {
@@ -1975,7 +1972,7 @@ export function HelpPage({
           </button>
         ))}
       </div>
-      <div className="help-links">
+      <div className={`${BASE.actions} help-links`}>
         <a
           className={linkClass({ standalone: true, out: true, size: 'sm' })}
           href="https://github.com/circle-platforms/circle/tree/main/docs"

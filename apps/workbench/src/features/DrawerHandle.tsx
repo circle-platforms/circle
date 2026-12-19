@@ -25,7 +25,7 @@ export function DrawerHandle({
     Math.round(Math.max(min, Math.min(Math.max(min, max), value)));
   return (
     <div
-      className={`${splitHandleClass({ free: true })} resize-handle cluster-handle${active ? ' is-dragging' : ''}`}
+      className={`${splitHandleClass({ free: true })}${active ? ' is-dragging' : ''}`}
       role="separator"
       aria-orientation="vertical"
       aria-label={t('resize drawer')}

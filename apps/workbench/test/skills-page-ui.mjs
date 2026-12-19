@@ -39,7 +39,7 @@ try {
           `${server.resolvedUrls.local[0]}test/skills-page-ui.html?language=${language}&theme=${theme}`,
         );
         await page.getByRole('heading', { name: 'demo-skill' }).waitFor();
-        const detail = page.locator('.catalog-detail');
+        const detail = page.locator('.ch-wb-catalog-detail');
         const notes = await detail.locator('.panel-note').allTextContents();
         const combined = notes.join('\n');
 
@@ -78,7 +78,7 @@ try {
 
         // S8: legacySkillPacks banner surfaces in both languages without breaking detail notes.
         const pageNotes = await page
-          .locator('section.page > [role="status"].panel-note')
+          .locator('section.ch-wb-page > [role="status"].panel-note')
           .allTextContents();
         const legacyText = pageNotes.join('\n');
         assert.match(legacyText, /legacy-hub-pack/);

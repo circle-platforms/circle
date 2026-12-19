@@ -63,8 +63,7 @@ test(
         );
         const shifted = await page.evaluate(() => ({
           scroll: document.scrollingElement?.scrollTop ?? 0,
-          top: document.querySelector('.workbench')?.getBoundingClientRect()
-            .top,
+          top: document.querySelector('.ch-wb')?.getBoundingClientRect().top,
         }));
         assert.equal(shifted.scroll, 0);
         assert.ok(
@@ -85,8 +84,8 @@ test(
           .locator('nav.sidebar-primary')
           .getByRole('button', { name: 'new session', exact: true })
           .click();
-        await page.locator('.home-composer').waitFor();
-        await inside('.home-composer');
+        await page.locator('.ch-wb-compose--home').waitFor();
+        await inside('.ch-wb-compose--home');
       }
       const rows = await page.locator('.session-link').count();
       assert.ok(rows >= 6, `expected several sessions, saw ${rows}`);
