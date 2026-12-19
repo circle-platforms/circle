@@ -61,7 +61,10 @@ import {
 import { setTimeout as delay } from 'node:timers/promises';
 import { basename, join, relative, isAbsolute, resolve, sep } from 'node:path';
 import { AgentRuntime, type InteractionContext } from '../../../src/runtime.js';
-import { classifyModelConnectionFailure } from '../../../src/model_error.js';
+import {
+  classifyModelConnectionFailure,
+  runErrorCodes,
+} from '../../../src/model_error.js';
 import {
   classifyRecoverableModelPause,
   isSpentLimit,
@@ -434,7 +437,12 @@ function failureCauseOf(
   const message = String(payload.message ?? '');
   const status =
     typeof payload.status === 'number' ? payload.status : undefined;
-  const pause = classifyRecoverableModelPause(message, status)?.reason;
+  const pause = classifyRecoverableModelPause(
+    message,
+    status,
+    undefined,
+    runErrorCodes(payload),
+  )?.reason;
   // Some say in their own words what a headline would hide: the date a limit ends, what a 403 is about, how to sign in
   if (pause === 'quota' && isSpentLimit(message)) return 'spent_limit';
   if (pause === 'auth' && protocol === 'chatgpt') return 'sign_in';

@@ -40,7 +40,7 @@ import {
   written,
   type Redactor,
 } from './secrets.js';
-import { httpStatus, isTimeoutFailure } from './model_guard.js';
+import { errorCodes, httpStatus, isTimeoutFailure } from './model_guard.js';
 import { isNetworkFailure, networkErrorReason } from './net.js';
 import {
   occupiedSessionMessage,
@@ -1755,6 +1755,7 @@ export class Harness {
             ? networkReason
             : `${rawFailureMessage} (${networkReason})`
           : rawFailureMessage;
+      const codes = signal.aborted ? [] : errorCodes(failure);
       this.bus.emit('run_error', {
         payload: {
           ...(compactionOperationId
@@ -1768,6 +1769,8 @@ export class Harness {
             : {}),
           // 401 or 403: the endpoint turned the key down
           status: signal.aborted ? undefined : httpStatus(failure),
+          // The code and type its error carried: a used-up plan is told by them where its words do not say so
+          ...(codes.length ? { error_codes: codes } : {}),
           ...(!signal.aborted && failure instanceof ModelCompletionFailure
             ? {
                 completion_failure: failure.code,

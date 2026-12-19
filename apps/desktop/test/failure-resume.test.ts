@@ -222,6 +222,31 @@ test('a turn the network or a timeout stopped goes on from its failure line too'
     });
 });
 
+test('a plan the endpoint reports used up by its code is a quota on its failure line, and the tokens a minute of Model Studio a rate limit', async (t) => {
+  // The same code and type say both: only the words tell a plan from a minute
+  for (const [message, cause] of [
+    ['429 Your token-plan quota has been exhausted.', 'quota'],
+    [
+      '429 Allocated quota exceeded, please increase your quota limit.',
+      'rate_limit',
+    ],
+  ] as const)
+    await t.test(cause, async (t) => {
+      const f = desktop(t, [
+        fails(() =>
+          Object.assign(withStatus(message, 429), {
+            error: { code: 'insufficient_quota', type: 'insufficient_quota' },
+          }),
+        ),
+      ]);
+      await f.call('prompt', { text: 'first' });
+      await f.rest(1);
+      const [failure] = f.failures();
+      assert.equal(failure?.failureCause, cause);
+      assert.equal(goesOn(f.session()), failure?.id);
+    });
+});
+
 test('a message sent since, a rejected key and a refused request leave nothing to go on from', async (t) => {
   await t.test('a message sent since', async (t) => {
     const f = desktop(t, [limited, says('other', 'answered')]);

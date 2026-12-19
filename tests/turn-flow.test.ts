@@ -1254,6 +1254,69 @@ test('a key the endpoint turns down (401, 403) ends the red line with where to c
   }
 });
 
+test("a plan the endpoint reports used up by its code is a quota in the red line and the pause, and Model Studio's tokens a minute are not", async (t) => {
+  // The same code and type say both; only the words tell a plan from a minute
+  let said = '';
+  const server = createServer(
+    async (request: IncomingMessage, response: ServerResponse) => {
+      for await (const _chunk of request);
+      // Two weeks: the request is not sent again, so the failure is the first answer
+      response.writeHead(429, {
+        'Content-Type': 'application/json',
+        'Retry-After': '1209600',
+      });
+      response.end(
+        JSON.stringify({
+          error: {
+            message: said,
+            type: 'insufficient_quota',
+            code: 'insufficient_quota',
+          },
+        }),
+      );
+    },
+  );
+  await new Promise<void>((ready) =>
+    server.listen(0, '127.0.0.1', () => ready()),
+  );
+  cleanup(t, async () => {
+    server.closeAllConnections();
+    await new Promise<void>((done) => server.close(() => done()));
+  });
+  const address = server.address();
+  assert.ok(address && typeof address === 'object');
+  const home = scratch(t);
+  const workspace = scratch(t);
+  const settings = defaultSettings();
+  settings.initialized = true;
+  settings.auth.base_url = `http://127.0.0.1:${address.port}/v1`;
+  settings.auth.model = 'm-one';
+  saveCredentials({ api_key: 'a-key' }, home);
+  const app = new SessionApp(workspace, home, settings);
+  const ui = app as any;
+  ui.screen.render = () => {};
+  await app.attach({ workspace, home, settings, headless: true });
+  cleanup(t, async () => {
+    ui.off?.();
+    ui.offSignals?.();
+    if (ui.flashTimer) clearTimeout(ui.flashTimer);
+    ui.input.close();
+    await app.runtime?.close();
+  });
+  said = 'Your token-plan quota has been exhausted.';
+  await app.submit('a plan');
+  assert.match(
+    app.state.notices.at(-1)!,
+    /^✖ Quota or credit balance exhausted/,
+  );
+  assert.equal(app.runtime!.pausedTurn?.reason, 'quota');
+  said =
+    'Allocated quota exceeded, please increase your quota limit. For details, see: https://example.com/error-code';
+  await app.submit('a minute');
+  assert.doesNotMatch(app.state.notices.at(-1)!, /Quota or credit balance/);
+  assert.equal(app.runtime!.pausedTurn?.reason, 'rate_limit');
+});
+
 test('statusless invalid api key and HTTP 400 Incorrect API key explain key failure and point to /login', async (t) => {
   const home = scratch(t);
   const workspace = scratch(t);

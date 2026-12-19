@@ -40,7 +40,7 @@ import {
 import { SessionRuntimeManager } from '../session_manager.js';
 import { fromJsonl } from '../session_export.js';
 import { sessionOccupied, SessionOccupiedError } from '../session_lock.js';
-import { friendlyModelError } from '../model_error.js';
+import { friendlyModelError, runErrorCodes } from '../model_error.js';
 import { agentName } from './strip_rows.js';
 import type { CircleSettings } from '../settings.js';
 import {
@@ -1835,6 +1835,7 @@ export class SessionApp {
               const friendly = friendlyModelError(
                 String(event.payload.message),
                 status,
+                runErrorCodes(event.payload),
               );
               this.addNotice(
                 '✖ ' +

@@ -2,7 +2,7 @@ import {
   classifyModelConnectionFailure,
   endpointWords,
 } from './model_error.js';
-import { errorKind, httpStatus } from './model_guard.js';
+import { errorCodes, errorKind, httpStatus } from './model_guard.js';
 import type { CheckpointStore } from './checkpoint_store.js';
 
 export type ModelPauseReason = 'quota' | 'auth' | 'rate_limit';
@@ -33,18 +33,25 @@ export function isSpentLimit(message: string): boolean {
   return SPENT_LIMIT.test(endpointWords(message));
 }
 
-/** Classify turn failures that pause a turn until billing, auth, or model rate limits recover. */
+/**
+ * Classify turn failures that pause a turn until billing, auth, or model rate limits recover. `codes` are the
+ * registered codes the failing error carried, as the failed turn's `run_error` event hands them over.
+ */
 export function classifyRecoverableModelPause(
   message: string,
   status?: number,
   error?: unknown,
+  codes: readonly string[] = [],
 ): { reason: ModelPauseReason; status?: number } | undefined {
   const code = status ?? (error !== undefined ? httpStatus(error) : undefined);
   if (CONNECTION_DRIFT.test(message)) return undefined;
   if (isSpentLimit(message))
     return { reason: 'quota', ...(code !== undefined ? { status: code } : {}) };
   if (code === undefined && SIGNED_OUT.test(message)) return { reason: 'auth' };
-  const diagnosis = classifyModelConnectionFailure(message, code);
+  const diagnosis = classifyModelConnectionFailure(message, code, [
+    ...codes,
+    ...(error !== undefined ? errorCodes(error) : []),
+  ]);
   if (diagnosis?.kind === 'quota' || diagnosis?.kind === 'auth') {
     const resolved = diagnosis.status ?? code;
     return resolved !== undefined

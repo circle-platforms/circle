@@ -124,6 +124,14 @@ export function isQuotaFailureText(
   );
 }
 
+/** The registered `code` and `type` fields a failed turn's `run_error` event carries, as its error held them. */
+export function runErrorCodes(payload: Record<string, unknown>): string[] {
+  const codes = payload.error_codes;
+  return Array.isArray(codes)
+    ? codes.filter((code): code is string => typeof code === 'string')
+    : [];
+}
+
 /** What the endpoint itself said, without the status before it or the JSON around it. */
 export function endpointWords(message: string): string {
   return parseErrorPayload(message).detail.replace(/^\d{3}\s+/, '');
@@ -135,16 +143,20 @@ function conciseDetail(detail: string, text: string): string {
   return picked.length > 160 ? `${picked.slice(0, 157)}...` : picked;
 }
 
-/** Classify quota, network, DNS, proxy, timeout, TLS, and auth failures for actionable user guidance. */
+/**
+ * Classify quota, network, DNS, proxy, timeout, TLS, and auth failures for actionable user guidance.
+ * `extraCodes` are the registered codes the failing error carried, which a message may leave out.
+ */
 export function classifyModelConnectionFailure(
   message: string,
   status?: number,
+  extraCodes: readonly string[] = [],
 ): ModelErrorDiagnosis | undefined {
   const code =
     typeof status === 'number' && Number.isFinite(status) ? status : undefined;
   const parsed = parseErrorPayload(message);
   const { text, detail, codes } = parsed;
-  if (isQuotaFailureText(message, code))
+  if (isQuotaFailureText(message, code, extraCodes))
     return { kind: 'quota', detail: conciseDetail(detail, text), status: code };
   if (
     /TLS failure|ERR_(?:TLS|SSL)_[A-Z0-9_]+|SELF_SIGNED|UNABLE_TO_VERIFY|CERT_HAS_EXPIRED|CERT_NOT_YET_VALID|untrusted certificate|certificate verify failed/i.test(
@@ -198,11 +210,15 @@ export function classifyModelConnectionFailure(
  * A model failure as the terminal should say it. Endpoints often answer with a JSON body;
  * quota, network, auth and bad model names explain both the cause and how to recover.
  */
-export function friendlyModelError(message: string, status?: number): string {
+export function friendlyModelError(
+  message: string,
+  status?: number,
+  extraCodes: readonly string[] = [],
+): string {
   const code =
     typeof status === 'number' && Number.isFinite(status) ? status : undefined;
   const { text, detail } = parseErrorPayload(message);
-  const diagnosis = classifyModelConnectionFailure(message, code);
+  const diagnosis = classifyModelConnectionFailure(message, code, extraCodes);
   const suffix = diagnosis?.detail ? ` · ${diagnosis.detail}` : '';
   if (diagnosis?.kind === 'quota')
     return `Quota or credit balance exhausted${suffix}. Top up your account or switch key/model via /login or /models.`;

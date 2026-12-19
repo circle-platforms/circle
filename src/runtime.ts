@@ -287,6 +287,7 @@ import {
 import type { AutomationNotice } from './session_automation_text.js';
 import { SessionAutomation } from './session_automation.js';
 import { addUsage, emptyUsage, sortTools, type Usage } from './types.js';
+import { runErrorCodes } from './model_error.js';
 import {
   canAutoResumePausedTurn,
   classifyRecoverableModelPause,
@@ -1479,6 +1480,8 @@ export class AgentRuntime {
       const pause = classifyRecoverableModelPause(
         String(event.payload.message ?? ''),
         status,
+        undefined,
+        runErrorCodes(event.payload),
       );
       if (!pause) {
         if (
