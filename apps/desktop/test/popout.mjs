@@ -657,11 +657,9 @@ try {
   });
   assert.equal(await browserButton.getAttribute('aria-pressed'), 'false');
   assert.equal(
-    await browserButton.evaluate((node) => node.classList.contains('active')),
-    false,
-  );
-  assert.equal(
-    await browserButton.evaluate((node) => node.classList.contains('popped')),
+    await browserButton.evaluate((node) =>
+      node.classList.contains('ch-icon-btn--away'),
+    ),
     true,
   );
 
