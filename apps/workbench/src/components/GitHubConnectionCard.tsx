@@ -4,7 +4,7 @@ import { ERROR_PARTS, errorClass } from 'circle-design/components/error-state';
 import { BASE } from 'circle-design/base';
 import './GitHubConnectionCard.css';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { NavLink } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 import { Check, ChevronRight, CircleAlert } from 'lucide-react';
 import type { GitHubConnectionState } from '../../../../src/github_connection';
 import { useRuntime } from '../app/context';
@@ -13,6 +13,7 @@ import { t } from '../i18n';
 import {
   Badge,
   Button,
+  CARD_STACK,
   CopyableText,
   DeviceCode,
   Switch,
@@ -44,12 +45,10 @@ const capabilities = [
  * plugin's page; `onTry` drafts an example once an account is connected.
  */
 export function GitHubConnectionCard({
-  embedded = false,
   integration,
   onTry,
   tryError,
 }: {
-  embedded?: boolean;
   integration?: {
     enabled: boolean;
     onToggle: (value: boolean) => void;
@@ -166,7 +165,7 @@ export function GitHubConnectionCard({
   );
   return (
     <section
-      className={'github-connector' + (embedded ? ' embedded' : '')}
+      className={CARD_STACK}
       id="github-connection"
       aria-labelledby="github-connection-title"
     >
@@ -196,12 +195,15 @@ export function GitHubConnectionCard({
         >
           {integration?.feedback}
           {status && (
-            <p className="github-status" role={loading ? 'status' : undefined}>
+            <p
+              className={CARD_PARTS.note}
+              role={loading ? 'status' : undefined}
+            >
               {status}
             </p>
           )}
           {!available && !loading && !integration && (
-            <NavLink to="/page/extensions">{t('extensions')}</NavLink>
+            <Link to="/page/extensions">{t('extensions')}</Link>
           )}
           {available && code && (
             <DeviceCode
@@ -281,7 +283,7 @@ export function GitHubConnectionCard({
             </div>
           )}
           {available && (
-            <div className="github-actions">
+            <div className={BASE.actions}>
               {view.state === 'authorizing' ? (
                 <>
                   {code && view.authorization?.url && (
@@ -343,27 +345,27 @@ export function GitHubConnectionCard({
             </div>
           )}
           {tryError && (
-            <p className="github-message" role="alert">
+            <p className={CARD_PARTS.note} role="alert">
               {tryError}
             </p>
           )}
           {available &&
             view.lastAuthorizationOutcome === 'cancelled-before-code' && (
-              <p className="github-message" role="status">
+              <p className={CARD_PARTS.note} role="status">
                 {t(
                   'GitHub authorization was cancelled before a code was ready. No new connection was established.',
                 )}
               </p>
             )}
           {available && view.lastAuthorizationOutcome === 'cancelled' && (
-            <p className="github-message" role="status">
+            <p className={CARD_PARTS.note} role="status">
               {t('GitHub authorization was cancelled.')}
             </p>
           )}
           {available &&
             view.state === 'disconnected' &&
             view.remoteRevocation === 'unconfirmed' && (
-              <p className="github-message">
+              <p className={CARD_PARTS.note}>
                 {t(
                   'Disconnected from Circle. GitHub authorization revocation is not confirmed.',
                 )}

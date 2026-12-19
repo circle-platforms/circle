@@ -58,8 +58,8 @@ try {
           ? node.getBoundingClientRect()
           : null;
       };
-      const content = box('.drawer-document.has-file .drawer-document-content');
-      const index = box('.drawer-document.has-file .drawer-context-index');
+      const content = box('[data-drawer-mode="files"] .ch-drawer-file');
+      const index = box('[data-drawer-mode="files"] .ch-drawer-file-index');
       return (
         !!content &&
         !!index &&
@@ -69,7 +69,7 @@ try {
       );
     });
     // The index offers its tree and its filter, and nothing about files outside the folder.
-    const index = page.locator('.drawer-context-index .files-panel');
+    const index = page.locator('[data-context-index-resource="files"]');
     await index.waitFor();
     assert.equal(
       await index

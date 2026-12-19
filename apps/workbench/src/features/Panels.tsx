@@ -1,11 +1,16 @@
 import { countClass } from 'circle-design/components/count';
-import { DRAWER_PARTS, drawerBarClass } from 'circle-design/components/drawer';
+import {
+  DRAWER_PARTS,
+  drawerBarClass,
+  drawerPanelClass,
+} from 'circle-design/components/drawer';
 import { iconBtnClass } from 'circle-design/components/icon-button';
 import { toggleClass } from 'circle-design/components/toggle-button';
 import { OVERVIEW_PARTS } from 'circle-design/components/overview-panel';
 import { inputClass } from 'circle-design/components/text-field';
 import { TREE_PARTS } from 'circle-design/components/tree-view';
 import { WB_PARTS } from 'circle-design/components/workbench-shell';
+import { SPLIT_PARTS } from 'circle-design/components/split-pane';
 import { BASE } from 'circle-design/base';
 import { ResizableContextIndex } from '../components/ResizableContextIndex';
 import { VirtualFileTree } from '../components/VirtualFileTree';
@@ -22,7 +27,7 @@ import { ModeButtons, ModeChromeProvider, useModeChrome } from './mode-chrome';
 import { desktopHost } from '../host';
 import { isAgentActive } from '../model/activity';
 import { FileIcon } from '../components/FileIcon';
-import { NativeBrowser } from './NativeBrowser';
+import { BROWSER_MODE, NativeBrowser } from './NativeBrowser';
 import { usePlugins } from '../plugins/context';
 import { PluginBoundary } from '../plugins/Boundary';
 import {
@@ -170,10 +175,11 @@ export function PanelButtons({
     if (event.button === 0) event.currentTarget.blur();
   };
   return (
-    <nav className="drawer-mode-toolbar" aria-label={t('work drawer')}>
+    <nav className={WB_PARTS.modes} aria-label={t('work drawer')}>
       <button
         type="button"
-        className={`${iconBtnClass()} ${toggleClass()} drawer-mode-button`}
+        className={`${iconBtnClass()} ${toggleClass()}`}
+        data-mode="overview"
         aria-label={t('{title} panel', { title: t('overview') })}
         title={t('overview')}
         aria-pressed={overviewShown}
@@ -183,7 +189,7 @@ export function PanelButtons({
         <LayoutDashboard size={15} aria-hidden />
       </button>
       <span
-        className={`${OVERVIEW_PARTS.sep} drawer-mode-divider`}
+        className={OVERVIEW_PARTS.sep}
         role="separator"
         aria-orientation="vertical"
       />
@@ -195,7 +201,8 @@ export function PanelButtons({
           <button
             type="button"
             key={item.id}
-            className={`${iconBtnClass({ away })} ${toggleClass()} drawer-mode-button${away ? ' popped' : ''}`}
+            className={`${iconBtnClass({ away })} ${toggleClass()}`}
+            data-mode={item.id}
             aria-label={
               item.badge > 0
                 ? `${name}${locale() === 'zh-CN' ? '，' : ', '}${item.count}`
@@ -212,10 +219,7 @@ export function PanelButtons({
           >
             <item.icon size={15} aria-hidden />
             {item.badge > 0 && (
-              <i
-                className={`${countClass()} drawer-mode-badge`}
-                aria-hidden="true"
-              >
+              <i className={countClass()} aria-hidden="true">
                 {item.badge}
               </i>
             )}
@@ -235,13 +239,11 @@ export function Inspector(props: Props) {
   const panels = usePanels();
   return (
     <aside
-      className={`${WB_PARTS.drawer} inspector work-drawer`}
+      className={`${drawerPanelClass({ flush: true })} inspector work-drawer`}
       aria-label={t('work drawer')}
       data-inspector-panel={props.panel}
     >
-      <div className="inspector-body flush">
-        <InspectorResources {...props} sessionId={session.id} panels={panels} />
-      </div>
+      <InspectorResources {...props} sessionId={session.id} panels={panels} />
     </aside>
   );
 }
@@ -308,7 +310,7 @@ function InspectorResources(
           >
             <div
               hidden={id !== props.panel}
-              className="inspector-resource-view"
+              className={drawerPanelClass({ flush: true })}
               data-inspector-resource={id}
             >
               {id === 'files' ? (
@@ -345,9 +347,10 @@ function InspectorResources(
 }
 /**
  * The files mode: the tree alone until a file is opened, then the file with the tree
- * beside it. The tree stays mounted either way, so its folders and scroll are kept, and
- * closing the file never recreates the tree. A drawer too narrow for both shows the file
- * alone, and the tree comes back when the file is closed.
+ * beside it, both in the design library's split row. The tree stays mounted either way,
+ * so its folders and scroll are kept, and closing the file never recreates the tree. A
+ * drawer too narrow for both shows the file alone, and the tree comes back when the file
+ * is closed.
  */
 function DrawerFiles({
   index,
@@ -360,10 +363,10 @@ function DrawerFiles({
   ownerKey: string;
   children: ReactNode;
 }) {
-  const documentBox = useRef<HTMLElement>(null);
+  const mode = useRef<HTMLElement>(null);
   const [room, setRoom] = useState(true);
   useEffect(() => {
-    const node = documentBox.current;
+    const node = mode.current;
     if (!node) return;
     const measure = () => {
       if (node.clientWidth > 0) setRoom(node.clientWidth >= DOCUMENT_AND_TREE);
@@ -375,18 +378,15 @@ function DrawerFiles({
   }, []);
   const beside = !!filePath && room;
   return (
-    <section
-      className={`drawer-document ${filePath ? 'has-file' : 'list-only'}`}
-      ref={documentBox}
-    >
-      <div className="drawer-document-layout">
-        <div className="drawer-document-content" hidden={!filePath}>
-          {children}
-        </div>
+    <section ref={mode} className={DRAWER_PARTS.mode} data-drawer-mode="files">
+      <div className={SPLIT_PARTS.row}>
+        {/* The open file, the design library's drawer file, takes the row's room. */}
+        {filePath ? children : null}
         {/* Beside an open file the index is the design library's file index, its
-            toolbar as tall as the file's head so the rules under them meet. */}
+            toolbar as tall as the file's head so the rules under them meet; with no
+            file it is the whole row. */}
         <ResizableContextIndex
-          className={`drawer-context-index${filePath ? ` ${DRAWER_PARTS.fileIndex}` : ''}`}
+          className={filePath ? DRAWER_PARTS.fileIndex : ''}
           ownerKey={ownerKey}
           resourceKey="files"
           open={!filePath || beside}
@@ -473,8 +473,9 @@ export function FilesPanel({
       else next.add(path);
       return next;
     });
+  // The index's bar and tree lay out straight in the side they stand in.
   return (
-    <div className="files-panel">
+    <div className={BASE.contents} data-files-index="">
       <header className={`${drawerBarClass()} mode-toolbar`}>
         <SearchInput
           value={query}
@@ -587,7 +588,7 @@ function BrowserPlaceholder() {
   const { runtime, notify } = useRuntime();
   const [url, setUrl] = useState('https://app.example.test');
   return (
-    <>
+    <div className={BROWSER_MODE} data-drawer-mode="browser">
       <div className={`${drawerBarClass({ tight: true })} browser-address`}>
         <label className={`${inputClass({ size: 'sm' })} browser-url`}>
           <Globe size={13} className={BASE.icon} aria-hidden />
@@ -620,6 +621,6 @@ function BrowserPlaceholder() {
         title={t('no browser attached')}
         text={t('browser preview only')}
       />
-    </>
+    </div>
   );
 }

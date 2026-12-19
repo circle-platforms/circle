@@ -1,14 +1,13 @@
 /** The boxes the workspace lays out around the browser's page. */
 export const BROWSER_LAYOUT = [
-  '#main',
-  '.inspector-column',
-  '.overview-column',
+  '.ch-wb-main',
+  '.ch-wb-drawer',
+  '.ch-wb-overview',
   '.work-drawer',
-  '.inspector-full',
   '.browser-tabs',
   '.browser-address',
   '.native-browser-frame',
-  '.native-browser-viewport',
+  '.ch-browser-page',
   '.composer-area',
 ];
 
@@ -44,4 +43,26 @@ export async function settledLayout(page, selectors = BROWSER_LAYOUT) {
     previous = boxes;
   }
   throw Error('the layout did not settle: ' + previous);
+}
+
+/**
+ * Waits for the frame's own moves to end: in a narrow window the drawer slides in over the
+ * conversation, and out again, and the sidebar slides in and out below 760 px. A box measured
+ * while one runs is part way there.
+ */
+export async function frameMoved(page) {
+  await page.evaluate(() =>
+    Promise.all(
+      document
+        .getAnimations()
+        .filter(
+          (animation) =>
+            animation.effect?.target instanceof Element &&
+            animation.effect.target.matches(
+              '.ch-wb-layout, .ch-wb-layout > :is(.ch-wb-nav, .ch-wb-drawer, .ch-wb-scrim)',
+            ),
+        )
+        .map((animation) => animation.finished.catch(() => {})),
+    ),
+  );
 }

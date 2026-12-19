@@ -67,8 +67,33 @@ try {
           [expected.text, expected.file.content],
         );
         await raw.locator('summary').click();
+        // The selection is one part of the attachment dialog's body: where it came from stays with
+        // its text at the note's own margin, and the dialog's gap between parts adds nothing to it
+        const spacing = await page
+          .locator('.ch-dialog-body')
+          .evaluate((body) => {
+            const caption = body.querySelector('.panel-note');
+            const text = body
+              .querySelector('.terminal-selection-text')
+              .closest('figure');
+            return {
+              parts: body.children.length,
+              between:
+                text.offsetTop - caption.offsetTop - caption.offsetHeight,
+              margin: Number.parseFloat(getComputedStyle(caption).marginBottom),
+            };
+          });
+        assert.equal(spacing.parts, 1, JSON.stringify(spacing));
+        assert.ok(
+          Math.abs(spacing.between - spacing.margin) <= 1,
+          JSON.stringify(spacing),
+        );
         await page
           .locator('.terminal-selection-text')
+          .evaluate((el) => (el.scrollTop = 0));
+        // The picture starts where the dialog does: where the selection came from, over its text
+        await page
+          .locator('.ch-dialog-body')
           .evaluate((el) => (el.scrollTop = 0));
         await page.evaluate(() => window.scrollTo(0, 0));
         await page.screenshot({

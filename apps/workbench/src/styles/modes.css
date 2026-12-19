@@ -1,107 +1,26 @@
-/* The work drawer's modes. Each mode's first row is the Circle design library's drawer
-   bar (its name or tabs, its buttons at the end); Escape or the mode's own button closes
-   the drawer. */
+/* The work drawer's modes. Each mode's root is the Circle design library's mode column
+   (ch-drawer-mode), the container its lists are measured on; its first row is the drawer
+   bar (its name or tabs, its buttons at the end) and what it shows takes the rest. Escape
+   or the mode's own button closes the drawer. */
 .mode-toolbar > svg {
   flex: none;
 }
 
-/* Changes: the file list beside the difference when the drawer is wide enough, the
-   design library's mode list (ch-drawer-list) whose line follows it. A long difference
-   scrolls in the height that is left; a short one ends with its last line. */
-.changes-mode {
-  display: flex;
-  flex: 1 1 0;
-  flex-direction: column;
-  height: 100%;
-  min-height: 0;
-  overflow: hidden;
-  container-type: inline-size;
-}
-.changes-mode > .panel-note {
-  margin: 4px 16px;
-}
+/* Changes: the list and the difference it opens are the design library's split (ch-drawer-split):
+   the list (ch-drawer-list) over the difference, beside it where the mode is 560 pixels
+   wide or more, and the difference in the view (ch-drawer-view), filling it. Here only
+   the rows, 1px apart and as wide as the list. */
 .changes-list {
-  display: flex;
-  flex: none;
-  flex-direction: column;
   gap: 1px;
-  max-height: 40%;
-  margin: 0;
-  padding: 4px 8px 10px;
-  overflow-y: auto;
-  list-style: none;
 }
 .changes-row {
   width: 100%;
   text-align: left;
 }
-.changes-name {
-  flex: none;
-  max-width: 60%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.changes-file {
-  display: flex;
-  flex: 1 1 0;
-  flex-direction: column;
-  min-height: 0;
-  overflow: hidden;
-  /* The file's letter and path head its difference, the design library's diff head. */
-  padding: 10px 16px 0;
-}
-.changes-diff {
-  display: flex;
-  flex: 1 1 0;
-  flex-direction: column;
-  min-height: 0;
-  overflow: hidden;
-}
-.changes-diff .diff-block,
-.changes-diff .diff-block.compact {
-  display: flex;
-  flex: 0 1 auto;
-  flex-direction: column;
-  height: auto;
-  max-height: 100%;
-  min-height: 0;
-  overflow: hidden;
-}
-.changes-diff .diff-block .ch-diff-body,
-.changes-diff .diff-block.compact .ch-diff-body {
-  flex: 0 1 auto;
-  min-height: 0;
-  max-height: none;
-  overflow: auto;
-}
-@container (min-width: 560px) {
-  .changes-mode {
-    flex-direction: row;
-  }
-  .changes-list {
-    width: min(240px, 38%);
-    max-height: none;
-  }
-  .changes-file {
-    flex: 1 1 0;
-    min-width: 0;
-    min-height: 0;
-  }
-  .changes-list {
-    align-self: stretch;
-    min-height: 0;
-  }
-}
 
 /* Subagents: working and finished, then the one that was opened beside the list, the design
    library's detail form, whose list has its line. The list and the opened one take the
    drawer's height and scroll on their own. */
-.agents-mode {
-  display: flex;
-  flex: 1;
-  min-height: 0;
-  container-type: inline-size;
-}
 .agent-list {
   flex: 1;
   width: 100%;
@@ -110,16 +29,17 @@
   padding: 4px 8px;
   overflow-y: auto;
 }
-.agents-mode:not(.open) {
-  flex-direction: column;
+.ch-agents--detail {
+  flex-direction: row;
 }
-.agents-mode.open > .agent-list {
+.ch-agents--detail > .agent-list {
+  flex: none;
   width: 300px;
 }
 /* A drawer too narrow for both gives the open subagent the room; the list comes back
    when it is closed. */
 @container (max-width: 619px) {
-  .agents-mode.open > .agent-list {
+  .ch-agents--detail > .agent-list {
     display: none;
   }
 }
@@ -139,7 +59,7 @@
 .agent-detail > .mode-toolbar {
   height: auto;
   min-height: 44px;
-  padding-block: 6px;
+  padding-block: 4px;
 }
 /* The opened one's name over what it was sent to do, in the drawer's header. */
 .agent-title {
@@ -160,23 +80,8 @@
   overflow-y: auto;
 }
 
-/* The terminal mode is as tall as the drawer, so the terminal fills it. */
-.terminal-mode {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  min-height: 0;
-  height: 100%;
-}
-
 /* Background jobs: the library's job cards, in a list that takes the mode's height and
    scrolls. */
-.jobs-mode {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  min-height: 0;
-}
 .jobs-list {
   flex: 1;
   min-height: 0;

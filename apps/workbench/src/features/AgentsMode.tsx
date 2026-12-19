@@ -141,7 +141,10 @@ export function AgentsMode({
   // The list has the same header row as every other mode.
   if (!selected)
     return (
-      <section className={`${agentsClass()} agents-mode`}>
+      <section
+        className={`${agentsClass()} ${DRAWER_PARTS.mode}`}
+        data-drawer-mode="subagents"
+      >
         <header className={`${drawerBarClass()} mode-toolbar`}>
           <Bot size={14} aria-hidden />
           <span className={DRAWER_PARTS.barTitle}>{t('subagents')}</span>
@@ -158,7 +161,10 @@ export function AgentsMode({
     !!job && ['running', 'waiting'].includes(job.state) && !job.stopRequested;
   const asked = pendingFor(selected.id, snapshot.interactions);
   return (
-    <section className={`${agentsClass({ detail: true })} agents-mode open`}>
+    <section
+      className={`${agentsClass({ detail: true })} ${DRAWER_PARTS.mode}`}
+      data-drawer-mode="subagents"
+    >
       <SourceNavigation onFile={onFile}>
         <div className="agent-detail">
           <header className={`${drawerBarClass()} mode-toolbar`}>

@@ -59,7 +59,7 @@ export default defineConfig({
             },
             {
               name: 'components',
-              test: /node_modules[\/](radix-ui|@radix-ui|lucide-react|react-resizable-panels)/,
+              test: /node_modules[\/](radix-ui|@radix-ui|lucide-react)/,
             },
           ],
         },

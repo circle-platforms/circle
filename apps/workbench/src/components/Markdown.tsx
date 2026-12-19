@@ -202,7 +202,7 @@ export const Markdown = memo(function Markdown({ text }: { text: string }) {
             const language = /language-([\w+-]+)/.exec(className ?? '')?.[1];
             if (language || code.includes('\n'))
               return <CodeBlock language={language} code={code} />;
-            return <code className="inline-code">{code}</code>;
+            return <code>{code}</code>;
           },
         }}
       >

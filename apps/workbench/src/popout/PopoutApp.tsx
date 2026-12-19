@@ -1,5 +1,5 @@
 import { EMPTY_PARTS } from 'circle-design/components/empty-state';
-import { WB_PARTS } from 'circle-design/components/workbench-shell';
+import { drawerPanelClass } from 'circle-design/components/drawer';
 import { toastClass, TOAST_PARTS } from 'circle-design/components/toast';
 import { Tooltip } from 'radix-ui';
 import { useEffect, useState } from 'react';
@@ -135,29 +135,27 @@ export function PopoutApp({
         >
           {/* The drawer's own markup, so the mode looks as it does there. */}
           <aside
-            className={`${WB_PARTS.drawer} inspector work-drawer popout`}
+            className={`${drawerPanelClass({ flush: true })} inspector work-drawer popout`}
             data-inspector-panel={kind}
             aria-label={t('work drawer')}
           >
-            <div className="inspector-body flush">
-              <div
-                className="inspector-resource-view"
-                data-inspector-resource={kind}
-              >
-                {kind === 'browser' ? (
-                  <NativeBrowser
-                    sessionId={sessionId}
-                    target={address?.url}
-                    targetRequest={address?.request}
-                  />
-                ) : (
-                  <TerminalMode
-                    sessionId={sessionId}
-                    requestedTerminal={requestedTerminal}
-                    visible
-                  />
-                )}
-              </div>
+            <div
+              className={drawerPanelClass({ flush: true })}
+              data-inspector-resource={kind}
+            >
+              {kind === 'browser' ? (
+                <NativeBrowser
+                  sessionId={sessionId}
+                  target={address?.url}
+                  targetRequest={address?.request}
+                />
+              ) : (
+                <TerminalMode
+                  sessionId={sessionId}
+                  requestedTerminal={requestedTerminal}
+                  visible
+                />
+              )}
             </div>
           </aside>
         </ModeChromeProvider>

@@ -57,8 +57,8 @@ try {
             const card = document.querySelector('#github-connection');
             return {
               page:
-                document.querySelector('.page').scrollWidth -
-                document.querySelector('.page').clientWidth,
+                document.querySelector('.ch-wb-page').scrollWidth -
+                document.querySelector('.ch-wb-page').clientWidth,
               card: card.scrollWidth - card.clientWidth,
             };
           });
@@ -69,7 +69,7 @@ try {
         // The dialog the details are shown in takes the keyboard when it opens, into its
         // search box; the switch is used after that, not under it.
         await page.waitForFunction(() =>
-          document.activeElement?.matches('.settings-index input'),
+          document.activeElement?.matches('.ch-dialog-index input'),
         );
         // The switch sits in the summary itself, not behind a fold.
         await detail.getByText(turnOn, { exact: true }).waitFor();
@@ -366,7 +366,7 @@ try {
         );
         assert.equal(
           await page
-            .locator('.settings-index-list')
+            .locator('.ch-dialog-index-list')
             .getByRole('button', { name: 'GitHub', exact: true })
             .count(),
           0,
@@ -376,7 +376,7 @@ try {
         await detail.waitFor();
         assert.equal(
           await page
-            .locator(".settings-index [aria-current='page']")
+            .locator(".ch-dialog-index [aria-current='page']")
             .textContent(),
           label('extensions', '扩展'),
           'the details open inside the dialog, under extensions',

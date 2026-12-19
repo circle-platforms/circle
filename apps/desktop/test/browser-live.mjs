@@ -630,9 +630,9 @@ async function launch() {
   });
 }
 const nativeDialogs = () => app.evaluate(() => globalThis.nativeDialogs);
-// The panel lies over the conversation at 1050 pixels or less
+// The panel lies over the conversation under 1050 pixels
 const width = Number(process.env.CIRCLE_DESKTOP_TEST_WIDTH || 1400);
-const narrow = width <= 1050;
+const narrow = width < 1050;
 const approval = (text) =>
   page.locator('.inline-request').filter({ hasText: text }).last();
 
@@ -674,7 +674,12 @@ try {
       .click();
     const certificate = approval('trusts an untrusted certificate');
     await certificate.waitFor();
-    assert.equal(await page.locator('.inspector-overlay:visible').count(), 0);
+    assert.equal(
+      await page
+        .locator(".ch-wb[data-inspector-mode='overlay'] .ch-wb-drawer:visible")
+        .count(),
+      0,
+    );
     const allowCertificate = certificate.getByRole('button', {
       name: 'allow once',
       exact: true,
@@ -698,7 +703,12 @@ try {
       .waitFor();
     // The inspector stays mounted, hidden, so its resources survive: the panel
     // must not be shown, which a DOM count cannot tell.
-    assert.equal(await page.locator('.inspector-overlay:visible').count(), 0);
+    assert.equal(
+      await page
+        .locator(".ch-wb[data-inspector-mode='overlay'] .ch-wb-drawer:visible")
+        .count(),
+      0,
+    );
     assert.match(
       await textOf('proceed'),
       /Circle proceeded, approved by the user/,
@@ -814,11 +824,10 @@ try {
         const contentBottom = Math.max(...children.map((rect) => rect.bottom));
         return {
           height: innerHeight,
-          footerGap:
-            bottom('.inspector-body') - bottom('.native-browser-frame'),
-          blank: bottom('.inspector-body') - contentBottom,
+          footerGap: bottom('.work-drawer') - bottom('.native-browser-frame'),
+          blank: bottom('.work-drawer') - contentBottom,
           contentBottom,
-          containerBottom: bottom('.inspector-body'),
+          containerBottom: bottom('.work-drawer'),
         };
       });
     };
@@ -1091,7 +1100,7 @@ try {
     const domBox = () =>
       page.evaluate(() => {
         const box = document
-          .querySelector('.native-browser-viewport')
+          .querySelector('.ch-browser-page')
           ?.getBoundingClientRect();
         return box
           ? {
@@ -1527,7 +1536,7 @@ try {
         const style = getComputedStyle(node);
         const rect = node.getBoundingClientRect();
         const view = document
-          .querySelector('.native-browser-viewport')
+          .querySelector('.ch-browser-page')
           ?.getBoundingClientRect();
         return {
           driving: node.classList.contains('driving'),

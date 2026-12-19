@@ -1,3 +1,4 @@
+import { wbPageClass } from 'circle-design/components/workbench-shell';
 import { createRoot } from 'react-dom/client';
 import { TaskLimitsSettings } from '../src/features/TaskLimitsSettings';
 import { setLanguage } from '../src/i18n';
@@ -46,7 +47,7 @@ Object.assign(window, {
   },
 });
 createRoot(document.getElementById('root')!).render(
-  <main className="page" style={{ padding: 24, maxWidth: 760 }}>
+  <main className={wbPageClass()} style={{ padding: 24, maxWidth: 760 }}>
     <TaskLimitsSettings sessionId="session1" />
   </main>,
 );

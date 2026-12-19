@@ -1,4 +1,5 @@
 import { launchTestBrowser } from './helpers/browser.mjs';
+import { frameMoved } from './helpers/settled-layout.mjs';
 import { createServer } from 'vite';
 import { fileURLToPath } from 'node:url';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -47,8 +48,9 @@ try {
     await input.fill('layout retained draft');
     await input.evaluate((el) => el.setSelectionRange(3, 11));
     const inputOwner = await input.elementHandle();
-    const geometry = () =>
-      page.evaluate(() => {
+    const geometry = async () => {
+      await frameMoved(page);
+      return page.evaluate(() => {
         const rect = (selector) => {
           const node = document.querySelector(selector);
           if (!node || !node.getClientRects().length) return null;
@@ -70,17 +72,19 @@ try {
             right: box.right + end,
           };
         };
-        const columns = document.getElementById('workbench-columns');
+        // The top bar runs over the room beside the sidebar, which the conversation, the
+        // overview and the drawer share.
         return {
-          mode: columns.dataset.inspectorMode,
-          group: rect('#workbench-columns'),
-          main: rect('#main'),
-          cluster: rect('.inspector-column'),
-          overview: rect('.overview-column'),
+          mode: document.querySelector('.ch-wb').dataset.inspectorMode,
+          group: rect('.ch-wb-head'),
+          main: rect('.ch-wb-main'),
+          cluster: rect('.ch-wb-drawer'),
+          overview: rect('.ch-wb-overview'),
           drawer: rect('.work-drawer'),
-          handle: room('.cluster-handle'),
+          handle: room('.ch-wb-drawer > .ch-split-row > .ch-split-handle'),
         };
       });
+    };
     // The layout settles over a frame or two: wait for what is asked, then look.
     const settled = async (what, check) => {
       await page
@@ -251,7 +255,13 @@ try {
       'no overview',
       (g) => !g.overview && !g.drawer && g.mode === 'closed',
     );
-    assert.equal(none.cluster, null);
+    // The frame folds the right-hand column to a track with no room (is-drawer-folded).
+    assert.equal(none.cluster?.width ?? 0, 0);
+    await page.waitForFunction(
+      () =>
+        getComputedStyle(document.querySelector('.ch-wb-drawer')).visibility ===
+        'hidden',
+    );
     await page
       .getByRole('button', { name: 'terminal panel', exact: true })
       .click();
@@ -328,7 +338,7 @@ try {
         g.main.width >= MIN_CONVERSATION - 1,
     );
     assert.equal(
-      await page.locator('.workbench.sidebar-collapsed').count(),
+      await page.locator('.ch-wb.is-nav-folded').count(),
       1,
       'the sidebar folded for the file',
     );
@@ -355,17 +365,17 @@ try {
         ),
     );
     assert.equal(
-      await page.locator('.workbench.sidebar-collapsed').count(),
+      await page.locator('.ch-wb.is-nav-folded').count(),
       0,
       'a sidebar shown by hand is not folded again under the person',
     );
     await page.getByRole('button', { name: 'close file', exact: true }).click();
     await settled('the sidebar is back', (g) => g.group.width < 1100);
-    assert.equal(await page.locator('.workbench.sidebar-collapsed').count(), 0);
+    assert.equal(await page.locator('.ch-wb.is-nav-folded').count(), 0);
     // A sidebar the person folded by hand stays as they left it, whatever the file does.
     await sidebarButton.click();
     await page.waitForFunction(() =>
-      document.querySelector('.workbench.sidebar-collapsed'),
+      document.querySelector('.ch-wb.is-nav-folded'),
     );
     await input.focus();
     await page.keyboard.press('ControlOrMeta+p');
@@ -375,13 +385,13 @@ try {
     await page.getByRole('button', { name: 'close file', exact: true }).click();
     await settled('the file closed', (g) => !g.drawer || g.drawer.width < 700);
     assert.equal(
-      await page.locator('.workbench.sidebar-collapsed').count(),
+      await page.locator('.ch-wb.is-nav-folded').count(),
       1,
       'a sidebar folded by hand is not unfolded for the person',
     );
     await sidebarButton.click();
     await page.waitForFunction(
-      () => !document.querySelector('.workbench.sidebar-collapsed'),
+      () => !document.querySelector('.ch-wb.is-nav-folded'),
     );
 
     // A narrow window: each lies over the conversation, one at a time.
@@ -481,13 +491,15 @@ try {
     await page.keyboard.press('ControlOrMeta+p');
     await search.fill('task-model');
     await search.press('Enter');
+    // All the frame gives a drawer laid over the conversation: 88% of the window.
     const narrowFile = await settled(
       'the file over the conversation, with the sidebar folded',
-      (g) => g.mode === 'overlay' && g.drawer && g.drawer.width >= 890,
+      (g) =>
+        g.mode === 'overlay' && g.drawer && g.drawer.width >= 900 * 0.88 - 1,
     );
     assert.ok(narrowFile.drawer.right <= 901);
     assert.equal(
-      await page.locator('.workbench.sidebar-collapsed').count(),
+      await page.locator('.ch-wb.is-nav-folded').count(),
       1,
       'the sidebar folded for the file in a narrow window',
     );
@@ -496,7 +508,7 @@ try {
       'the sidebar back beside the narrow workspace',
       (g) => g.group.width < 700,
     );
-    assert.equal(await page.locator('.workbench.sidebar-collapsed').count(), 0);
+    assert.equal(await page.locator('.ch-wb.is-nav-folded').count(), 0);
     await page.setViewportSize({ width: 1680, height: 950 });
     await page
       .getByRole('button', { name: 'terminal panel', exact: true })

@@ -123,7 +123,10 @@ try {
             ? [node]
             : node.querySelectorAll('textarea[aria-label="message"]');
           for (const box of found)
-            boxes.push({ home: !!box.closest('.home'), hash: location.hash });
+            boxes.push({
+              home: !!box.closest('.ch-wb-home'),
+              hash: location.hash,
+            });
         }
     }).observe(document, { childList: true, subtree: true });
   });
@@ -534,7 +537,7 @@ try {
     await route('/page/settings');
     // Settings show one group at a time: choose it in their index.
     await page
-      .locator('.settings-index-list')
+      .locator('.ch-dialog-index-list')
       .getByRole('button', { name: 'network', exact: true })
       .click();
     await page.locator('.network-status summary').click();

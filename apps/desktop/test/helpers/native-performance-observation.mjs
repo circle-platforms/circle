@@ -20,7 +20,7 @@ export function armNativeFeedback({ kind, selector, condition }) {
       [...document.querySelectorAll('.file-view')].map((view) => ({
         heading: view.querySelector('.file-view-filename strong')?.textContent,
         sourceAria: view
-          .querySelector('.file-source-origin')
+          .querySelector('[data-file-source="origin"]')
           ?.getAttribute('aria-label'),
         hiddenAncestor: Boolean(view.closest('[hidden]')),
         rect:
@@ -94,7 +94,7 @@ export function armNativeFeedback({ kind, selector, condition }) {
         )
           return false;
         if (
-          document.querySelector('.session-title')?.textContent.trim() !==
+          document.querySelector('.ch-wb-title')?.textContent.trim() !==
             expected.title ||
           !visible(transcript)
         )
@@ -121,7 +121,7 @@ export function armNativeFeedback({ kind, selector, condition }) {
               .querySelector('.file-view-filename strong')
               ?.textContent.trim() === condition.file.path &&
             view
-              .querySelector('.file-source-origin')
+              .querySelector('[data-file-source="origin"]')
               ?.getAttribute('aria-label')
               ?.endsWith(': ' + condition.file.sourceDirectory),
         );

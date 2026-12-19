@@ -1,3 +1,4 @@
+import { WB_PARTS } from 'circle-design/components/workbench-shell';
 /** The session ⋯ tip. Keyboard focus shows it, including after the pointer
  * has left the sidebar. A scroll dismisses it (`scrollClosed`). */
 export function sessionMenuTipOpen(input: {
@@ -61,13 +62,13 @@ export function sessionCardVisible(input: {
   return input.hovered || (input.focused && input.pointerIdle);
 }
 
-/** The pointer is over the sidebar controls above the session list. */
+/** The pointer is over the sidebar controls above the session list: the first row and the side column's top. */
 export function pointerOnSidebarChrome(target: EventTarget | null): boolean {
   return (
     !!target &&
     typeof Element !== 'undefined' &&
     target instanceof Element &&
-    !!target.closest('.sidebar-primary, .brand')
+    !!target.closest(`.${WB_PARTS.sideTop}, .${WB_PARTS.sideChrome}`)
   );
 }
 

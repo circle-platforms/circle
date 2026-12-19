@@ -103,7 +103,7 @@ try {
     await page.goto(
       `${server.resolvedUrls.local[0]}test/response-readability-ui.html?language=${language}&theme=${theme}#/session/session1`,
     );
-    await page.locator('.overview-column .overview-card').first().waitFor();
+    await page.locator('.ch-wb-overview .overview-card').first().waitFor();
     await page.evaluate((steps) => {
       window.readabilityFixture.runtime.change((state) => {
         const session = state.sessions.find((item) => item.id === 'session1');
@@ -228,33 +228,40 @@ try {
     // The frames sit under the line itself, with no rule or indent on their left
     assert.equal(measured.rule, '0px', JSON.stringify(measured));
     assert.equal(measured.indent, 0, JSON.stringify(measured));
-    // The column and the input box take the room the window gives them, up to 1280 pixels
+    // The column and the input box take the room the window gives them, up to 1280 pixels,
+    // inside the 28-pixel margins of the scroller (the library's ch-wb-convo)
     const widths = await page.evaluate(() => {
       const column = document
         .querySelector('.transcript-column')
         .getBoundingClientRect();
-      const transcript = document
-        .querySelector('.transcript')
-        .getBoundingClientRect();
+      const scroller = document.querySelector('.transcript');
+      const style = getComputedStyle(scroller);
+      const transcript = scroller.getBoundingClientRect();
       const composer = document
         .querySelector('.composer-area > *')
         .getBoundingClientRect();
       return {
         column: Math.round(column.width),
-        room: Math.round(transcript.width),
+        margins: [style.paddingLeft, style.paddingRight],
+        room: Math.round(
+          transcript.width -
+            parseFloat(style.paddingLeft) -
+            parseFloat(style.paddingRight),
+        ),
         composer: Math.round(composer.width),
       };
     });
+    assert.deepEqual(widths.margins, ['28px', '28px'], JSON.stringify(widths));
     assert.ok(widths.column > 780, JSON.stringify(widths));
     assert.ok(widths.column <= 1280, JSON.stringify(widths));
     assert.ok(
       widths.column >= Math.min(1280, widths.room - 20),
       `the column fills the room it has: ${JSON.stringify(widths)}`,
     );
-    // The input box is as wide as the column, or as its text where the room is short of
-    // 1280 pixels: both keep the 28-pixel margins of the room
+    // The input box is as wide as the column: the scroller's bar, where it shows, is all
+    // that may set them apart
     assert.ok(
-      widths.composer >= widths.column - 56 && widths.composer <= widths.column,
+      widths.composer >= widths.column && widths.composer <= widths.column + 20,
       JSON.stringify(widths),
     );
     await page.screenshot({

@@ -239,7 +239,7 @@ function EndText({
   title?: string;
 }) {
   return (
-    <span className="overview-end-text" title={title}>
+    <span data-end-text title={title}>
       {children}
     </span>
   );
@@ -828,12 +828,8 @@ export function Overview({
             </span>
             {counted.files > 0 ? (
               <span className={`${CHANGES_PARTS.n} overview-counts`}>
-                <span className={`${DIFF_PARTS.add} add`}>
-                  +{counted.additions}
-                </span>
-                <span className={`${DIFF_PARTS.del} del`}>
-                  −{counted.deletions}
-                </span>
+                <span className={DIFF_PARTS.add}>+{counted.additions}</span>
+                <span className={DIFF_PARTS.del}>−{counted.deletions}</span>
               </span>
             ) : (
               <small className={`${OVERVIEW_PARTS.detail} overview-detail`}>
@@ -876,14 +872,10 @@ export function Overview({
                   {(row.added !== null || row.removed !== null) && (
                     <span className={`${CHANGES_PARTS.n} overview-counts`}>
                       {row.added !== null && (
-                        <span className={`${DIFF_PARTS.add} add`}>
-                          +{row.added}
-                        </span>
+                        <span className={DIFF_PARTS.add}>+{row.added}</span>
                       )}
                       {row.removed !== null && (
-                        <span className={`${DIFF_PARTS.del} del`}>
-                          −{row.removed}
-                        </span>
+                        <span className={DIFF_PARTS.del}>−{row.removed}</span>
                       )}
                     </span>
                   )}

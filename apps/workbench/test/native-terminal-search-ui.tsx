@@ -1,3 +1,5 @@
+import { WB_PARTS } from 'circle-design/components/workbench-shell';
+import { drawerPanelClass } from 'circle-design/components/drawer';
 import { Tooltip } from 'radix-ui';
 import { createRoot } from 'react-dom/client';
 import { useState } from 'react';
@@ -153,25 +155,22 @@ function Fixture() {
     return (
       <div style={{ height: 600, display: 'flex', flexDirection: 'column' }}>
         <button
+          data-check-scaffold
           aria-label="terminal panel"
           aria-pressed={open}
           onClick={() => setOpen(!open)}
         >
           terminal panel
         </button>
-        <div
-          className="inspector-resource-host"
-          hidden={!open}
-          style={{ flex: 1, minHeight: 0, display: open ? 'flex' : 'none' }}
-        >
-          <aside className="inspector work-drawer" style={{ flex: 1 }}>
-            <div className="inspector-body flush">
-              <div
-                className="inspector-resource-view"
-                data-inspector-resource="terminal"
-              >
-                {mounted && <TerminalMode sessionId={session} visible={open} />}
-              </div>
+        <div className={WB_PARTS.mode} hidden={!open}>
+          <aside
+            className={`${drawerPanelClass({ flush: true })} inspector work-drawer`}
+          >
+            <div
+              className={drawerPanelClass({ flush: true })}
+              data-inspector-resource="terminal"
+            >
+              {mounted && <TerminalMode sessionId={session} visible={open} />}
             </div>
           </aside>
         </div>

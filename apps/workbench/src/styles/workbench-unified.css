@@ -1,6 +1,6 @@
 /* Shared workbench rhythm; corners, grounds and type are the design library's.
    These selectors deliberately exclude Monaco, terminal and syntax tokens. */
-.page :is(.empty-state, .data-block) {
+.ch-wb-page :is(.empty-state, .data-block) {
   min-width: 0;
 }
 .file-chip {

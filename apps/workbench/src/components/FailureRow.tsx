@@ -53,8 +53,10 @@ export function FailureRow({
   const [open, setOpen] = useState(false);
   const said = useId();
   return (
+    // The design library's failed line. Its text is not a button, so that it can be selected and its addresses opened
     <section
-      className="line-row failure-row"
+      className={`${streamClass()} line-row failure-row`}
+      data-state="error"
       role="alert"
       // The buttons come a moment after the words, once the turn has ended: the words are not read again for them
       aria-atomic={false}
@@ -62,52 +64,49 @@ export function FailureRow({
       data-testid={testId}
       data-open={(detail && open) || undefined}
     >
-      {/* The design library's failed line. Its text is not a button, so that it can be selected and its addresses opened */}
-      <div className={`${streamClass()} failure-row-head`} data-state="error">
-        <div className={STREAM_PARTS.fail}>
-          <div className={STREAM_PARTS.failLine}>
-            <p className={`${STREAM_PARTS.cause} runtime-failure-cause`}>
-              <LinkedText text={cause} />
-            </p>
-            {detail && (
-              <IconButton
-                label={t('error details')}
-                className="failure-summary"
-                aria-expanded={open}
-                aria-controls={open ? said : undefined}
-                onClick={() => setOpen(!open)}
-              >
-                <ChevronRight
-                  size={13}
-                  className={STREAM_PARTS.chev}
-                  aria-hidden="true"
-                />
-              </IconButton>
-            )}
-          </div>
-          {((detail && open) || note || actions) && (
-            <div className={`${STREAM_PARTS.failBody} failure-row-body`}>
-              {detail && open && (
-                <pre
-                  id={said}
-                  className={`${STREAM_PARTS.detail} failure-row-detail`}
-                >
-                  <LinkedText text={detail} />
-                </pre>
-              )}
-              {note && <p className={STREAM_PARTS.hint}>{note}</p>}
-              {actions && (
-                <div className={`${STREAM_PARTS.acts} runtime-failure-actions`}>
-                  {actions}
-                </div>
-              )}
-            </div>
+      <div className={STREAM_PARTS.fail}>
+        <div className={STREAM_PARTS.failLine}>
+          <p className={`${STREAM_PARTS.cause} runtime-failure-cause`}>
+            <LinkedText text={cause} />
+          </p>
+          {detail && (
+            <IconButton
+              label={t('error details')}
+              className="failure-summary"
+              aria-expanded={open}
+              aria-controls={open ? said : undefined}
+              onClick={() => setOpen(!open)}
+            >
+              <ChevronRight
+                size={13}
+                className={STREAM_PARTS.chev}
+                aria-hidden="true"
+              />
+            </IconButton>
           )}
         </div>
-        <span className={STREAM_PARTS.copy}>
-          <CopyButton text={copy} label={t('copy error details')} />
-        </span>
+        {((detail && open) || note || actions) && (
+          <div className={`${STREAM_PARTS.failBody} failure-row-body`}>
+            {detail && open && (
+              <pre
+                id={said}
+                className={`${STREAM_PARTS.detail} failure-row-detail`}
+              >
+                <LinkedText text={detail} />
+              </pre>
+            )}
+            {note && <p className={STREAM_PARTS.hint}>{note}</p>}
+            {actions && (
+              <div className={`${STREAM_PARTS.acts} runtime-failure-actions`}>
+                {actions}
+              </div>
+            )}
+          </div>
+        )}
       </div>
+      <span className={STREAM_PARTS.copy}>
+        <CopyButton text={copy} label={t('copy error details')} />
+      </span>
     </section>
   );
 }

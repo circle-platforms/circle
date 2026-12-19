@@ -31,7 +31,7 @@ try {
   await button.hover();
   await page.mouse.down();
   assert.equal(await count(), '2', 'the press acts at once');
-  await page.locator('.elsewhere').hover();
+  await page.getByTestId('elsewhere').hover();
   await page.mouse.up();
   assert.equal(await count(), '2', 'a release elsewhere adds nothing');
 

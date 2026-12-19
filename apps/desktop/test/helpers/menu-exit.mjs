@@ -1,7 +1,10 @@
 /**
  * Arrange unmount during typing without sleeping or changing a product duration.
  * A real CSS exit, when the menu has one, is paused, then finished after the first
- * input has arrived.
+ * input has arrived. What the returned function reports says which schedule ran:
+ * `animated` is true only when an exit was held and finished here. A menu with no exit
+ * has gone before the input starts, and a caller must assert the schedule it was
+ * written for, rather than pass on the other one without noticing.
  */
 export async function holdMenuExit(page, selector) {
   const key = await page.locator(selector).evaluate((menu) => {
@@ -30,8 +33,9 @@ export async function holdMenuExit(page, selector) {
         return {
           closed: true,
           animated: false,
-          terminal: document.activeElement?.closest('.native-terminal-surface')
-            ?.id,
+          terminal: document.activeElement?.closest(
+            '[data-testid="terminal-screen"]',
+          )?.id,
           tag: document.activeElement?.tagName,
           label: document.activeElement?.getAttribute('aria-label'),
         };
@@ -45,11 +49,13 @@ export async function holdMenuExit(page, selector) {
         ),
       key,
     );
-    await page.evaluate((key) => {
+    const animated = await page.evaluate((key) => {
       const menu = document.querySelector(
         `[data-menu-exit-probe="${key}"][data-state="closed"]`,
       );
-      for (const animation of menu?.getAnimations() ?? []) animation.finish();
+      const animations = menu?.getAnimations() ?? [];
+      for (const animation of animations) animation.finish();
+      return animations.length > 0;
     }, key);
     await page.waitForFunction(
       (key) => window.menuExitProbes?.[key]?.closed,
@@ -57,15 +63,31 @@ export async function holdMenuExit(page, selector) {
     );
     // Where the focus is now, not at the unmount: a menu with no exit has gone before
     // the input starts, and a focus taken back at the unmount is still gone from here.
-    return page.evaluate((key) => {
-      delete window.menuExitProbes[key];
-      const active = document.activeElement;
-      return {
-        closed: true,
-        terminal: active?.closest('.native-terminal-surface')?.id,
-        tag: active?.tagName,
-        label: active?.getAttribute('aria-label'),
-      };
-    }, key);
+    return page.evaluate(
+      ({ key, animated }) => {
+        delete window.menuExitProbes[key];
+        const active = document.activeElement;
+        return {
+          closed: true,
+          animated,
+          terminal: active?.closest('[data-testid="terminal-screen"]')?.id,
+          tag: active?.tagName,
+          label: active?.getAttribute('aria-label'),
+        };
+      },
+      { key, animated },
+    );
   };
+}
+
+/**
+ * The menus have no exit animation since graphite.css went (d8baa22a): the menu goes on
+ * select, before the input starts. A check typing after that asserts it, so a design
+ * that brings an exit back makes it say so, rather than run another schedule unseen.
+ */
+export function assertNoMenuExit(closed, what) {
+  if (closed?.animated !== false)
+    throw Error(
+      `${what}: expected a menu with no exit animation, got ${JSON.stringify(closed)}; a check that types during an exit must hold one`,
+    );
 }

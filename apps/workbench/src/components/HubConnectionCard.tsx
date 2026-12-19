@@ -1,6 +1,8 @@
 import { CARD_PARTS, cardClass } from 'circle-design/components/card';
 import { ERROR_PARTS, errorClass } from 'circle-design/components/error-state';
 import { FIELD_PARTS } from 'circle-design/components/text-field';
+import { FORM_PARTS } from 'circle-design/components/form';
+import { BASE } from 'circle-design/base';
 import './HubConnectionCard.css';
 import { CircleAlert } from 'lucide-react';
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
@@ -8,7 +10,7 @@ import { useRuntime } from '../app/context';
 import { t, tn } from '../i18n';
 import { HUB_SERVER, mcpDisplayStatus } from '../model/remote-bot';
 import type { CertificateChallenge, McpServer } from '../model/types';
-import { Badge, Button, Switch, FIELD } from './common';
+import { Badge, Button, CARD_STACK, Switch, FIELD } from './common';
 import {
   CertificateTrustPrompt,
   hubErrorText,
@@ -235,7 +237,7 @@ export function HubConnectionCard({
   }
   return (
     <section
-      className="hub-connector"
+      className={CARD_STACK}
       id="hub-connection"
       aria-labelledby="hub-connection-title"
     >
@@ -260,38 +262,43 @@ export function HubConnectionCard({
         >
           {integration.feedback}
           {!row && (
-            <p className="hub-status">
+            <p className={CARD_PARTS.note}>
               {t(
                 'Type your Hub’s IP address. Circle then opens the Hub’s page, where you sign in with your Hub user name and password.',
               )}
             </p>
           )}
           {available && !row && (
-            <form className="hub-address" onSubmit={connect}>
-              <label className={FIELD_PARTS.label} htmlFor="hub-address">
-                {t('hub IP address')}
-              </label>
-              <div className="hub-address-row">
-                <input
-                  className={FIELD}
-                  id="hub-address"
-                  value={address}
-                  onChange={(event) => setAddress(event.target.value)}
-                  placeholder="192.0.2.10"
-                  autoComplete="off"
-                  spellCheck={false}
-                  maxLength={2048}
-                  disabled={busy}
-                />
-                <Button
-                  className="primary"
-                  type="submit"
-                  disabled={busy || !address.trim()}
-                >
-                  {busy ? t('connecting…') : t('connect')}
-                </Button>
+            // The form lays out as if it were not there, as the design library's Hub
+            // sign-in form does: the address field, then the user name and password, in
+            // the card's own rhythm.
+            <form className={BASE.contents} onSubmit={connect}>
+              <div className={FIELD_PARTS.field}>
+                <label className={FIELD_PARTS.label} htmlFor="hub-address">
+                  {t('hub IP address')}
+                </label>
+                <div className={FIELD_PARTS.row}>
+                  <input
+                    className={FIELD}
+                    id="hub-address"
+                    value={address}
+                    onChange={(event) => setAddress(event.target.value)}
+                    placeholder="192.0.2.10"
+                    autoComplete="off"
+                    spellCheck={false}
+                    maxLength={2048}
+                    disabled={busy}
+                  />
+                  <Button
+                    className="primary"
+                    type="submit"
+                    disabled={busy || !address.trim()}
+                  >
+                    {busy ? t('connecting…') : t('connect')}
+                  </Button>
+                </div>
               </div>
-              <div className="hub-credentials-row">
+              <div className={FORM_PARTS.row}>
                 <div className={FIELD_PARTS.field}>
                   <label className={FIELD_PARTS.label} htmlFor="hub-username">
                     {t('user name')}
@@ -326,7 +333,7 @@ export function HubConnectionCard({
             </form>
           )}
           {row && (
-            <p className="hub-status">
+            <p className={CARD_PARTS.note}>
               {t('Hub at {address}', { address: hubAddress(row.url) })}
               {(row.status === 'connected' || row.mcpConnected) &&
                 ' · ' +
@@ -338,19 +345,22 @@ export function HubConnectionCard({
             </p>
           )}
           {mustChangeNotice && (
-            <p className="hub-status" role="note">
+            <p className={CARD_PARTS.note} role="note">
               {mustChangeNotice}
             </p>
           )}
           {leftOut.length > 0 && (
-            <p className="hub-status" role="note">
+            <p className={CARD_PARTS.note} role="note">
               {t('Hub components left out: {list}', {
                 list: leftOut.join('; '),
               })}
             </p>
           )}
           {available && signIn && (
-            <HubSignInGuidance signIn={signIn} statusClassName="hub-status" />
+            <HubSignInGuidance
+              signIn={signIn}
+              statusClassName={CARD_PARTS.note}
+            />
           )}
           {available && activeCertificate && !signIn && (
             <CertificateTrustPrompt
@@ -397,12 +407,12 @@ export function HubConnectionCard({
               </div>
             )}
           {error && (
-            <p className="hub-message" role="alert">
+            <p className={CARD_PARTS.note} role="alert">
               {error}
             </p>
           )}
           {available && row && (
-            <div className="hub-actions">
+            <div className={BASE.actions}>
               {signIn && (
                 <HubSignInButtons signIn={signIn} onOpenError={setError} />
               )}

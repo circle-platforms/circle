@@ -57,7 +57,7 @@ try {
         exact: true,
       });
     const overviewButton = page.locator(
-      '.drawer-mode-toolbar > .drawer-mode-button',
+      '.ch-wb-modes > [data-mode="overview"]',
     );
     const overview = page.locator('aside.overview');
     if ((await overviewButton.first().getAttribute('aria-pressed')) !== 'true')
@@ -139,30 +139,47 @@ try {
       'true',
     );
     await page
-      .locator('.changes-diff')
+      .locator('.ch-drawer-view')
       .getByText('const pending = [...session.pending];')
       .first()
       .waitFor();
-    const letters = await page
-      .locator('.changes-row .overview-letter')
-      .evaluateAll((nodes) => nodes.map((node) => node.textContent));
-    assert.deepEqual([...letters].sort(), ['A', 'D', 'M', 'M']);
+    const rows = await page.locator('.changes-row').evaluateAll((nodes) =>
+      nodes.map((node) => {
+        const letter = node.querySelector('.overview-letter');
+        const name = node.querySelector('.ch-tree-name');
+        return {
+          letter: letter.textContent,
+          tinted:
+            getComputedStyle(name).color === getComputedStyle(letter).color,
+        };
+      }),
+    );
+    assert.deepEqual(rows.map((row) => row.letter).sort(), [
+      'A',
+      'D',
+      'M',
+      'M',
+    ]);
+    // A modified or added file's name takes its change's colour, as the design library's
+    // tree draws it; a deleted file is marked by its letter alone.
+    for (const row of rows)
+      assert.equal(row.tinted, row.letter !== 'D', `the ${row.letter} name`);
     // A deleted file has its difference and a path that opens nothing
     await page
       .locator('.changes-row')
       .filter({ hasText: 'legacy-retry.ts' })
       .click();
     await page
-      .locator('.changes-file .diff-head')
+      .locator('.ch-drawer-view .diff-head')
       .getByText(/legacy-retry/)
       .waitFor();
-    assert.equal(await page.locator('.changes-file .path-link').count(), 0);
+    assert.equal(await page.locator('.ch-drawer-view .path-link').count(), 0);
     await page
       .locator('.changes-row')
       .filter({ hasText: 'connection.ts' })
       .click();
     // Its path opens it
-    await page.locator('.changes-file .path-link').click();
+    await page.locator('.ch-drawer-view .path-link').click();
 
     // The file opens in the files mode, whose tree marks what changed
     await page.locator('.file-view').waitFor();
@@ -170,7 +187,9 @@ try {
       await modeButton(w('files', '文件')).getAttribute('aria-pressed'),
       'true',
     );
-    const tree = page.locator('.drawer-document [role="tree"]').first();
+    const tree = page
+      .locator('[data-drawer-mode="files"] [role="tree"]')
+      .first();
     await tree.waitFor();
     const marks = () =>
       tree.evaluate((node) => {
@@ -214,14 +233,14 @@ try {
     await page.waitForFunction(
       () =>
         document
-          .querySelector('.drawer-mode-toolbar > .drawer-mode-button')
+          .querySelector('.ch-wb-modes > [data-mode="overview"]')
           ?.getAttribute('aria-pressed') === 'true',
     );
     await overviewButton.first().click();
     await page.waitForFunction(
       () =>
         document
-          .querySelector('.drawer-mode-toolbar > .drawer-mode-button')
+          .querySelector('.ch-wb-modes > [data-mode="overview"]')
           ?.getAttribute('aria-pressed') === 'false',
     );
     await page.getByRole('textbox', { name: w('message', '消息') }).focus();
@@ -229,7 +248,7 @@ try {
     await page.waitForFunction(
       () =>
         document
-          .querySelector('.drawer-mode-toolbar > .drawer-mode-button')
+          .querySelector('.ch-wb-modes > [data-mode="overview"]')
           ?.getAttribute('aria-pressed') === 'true',
     );
 
@@ -240,7 +259,7 @@ try {
     await page.waitForFunction(
       (name) =>
         document
-          .querySelector(`.drawer-mode-button[aria-label="${name}"]`)
+          .querySelector(`.ch-wb-modes > [aria-label="${name}"]`)
           ?.getAttribute('aria-pressed') === 'true',
       w('terminal panel', '终端 面板'),
     );

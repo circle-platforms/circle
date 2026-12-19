@@ -2,6 +2,7 @@ import { BANNER_PARTS, bannerClass } from 'circle-design/components/banner';
 import { kvClass } from 'circle-design/components/description-list';
 import { TriangleAlert } from 'lucide-react';
 import { FIELD_PARTS } from 'circle-design/components/text-field';
+import { FORM_PARTS } from 'circle-design/components/form';
 import { BASE } from 'circle-design/base';
 import './HubConnectionCard.css';
 import { useEffect, useId, useState, type FormEvent } from 'react';
@@ -132,12 +133,12 @@ export function HubReloginForm({
       className={className ? `hub-relogin ${className}` : 'hub-relogin'}
       onSubmit={submit}
     >
-      <p className="hub-status" role="note">
+      <p className={BANNER_PARTS.text} role="note">
         {t(
           'Your Hub sign-in expired or was revoked. Enter your password to reconnect in place without losing this conversation.',
         )}
       </p>
-      <div className="hub-credentials-row">
+      <div className={FORM_PARTS.row}>
         <div className={FIELD_PARTS.field}>
           <label className={FIELD_PARTS.label} htmlFor={userId}>
             {t('user name')}
@@ -172,12 +173,12 @@ export function HubReloginForm({
         </div>
       </div>
       {mustChangeNotice && (
-        <p className="hub-status" role="note">
+        <p className={BANNER_PARTS.text} role="note">
           {mustChangeNotice}
         </p>
       )}
       {error && (
-        <p className="hub-message" role="alert">
+        <p className={BANNER_PARTS.text} role="alert">
           {error}
         </p>
       )}
@@ -300,7 +301,7 @@ export function CertificateTrustPrompt({
             <dd>{certificate.validTo}</dd>
           </dl>
           {!certificate.privateHost && (
-            <p className="hub-status">
+            <p className={BANNER_PARTS.text}>
               {t(
                 'Only internal network addresses can be saved permanently; public addresses must be confirmed each time.',
               )}
