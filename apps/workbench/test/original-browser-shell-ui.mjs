@@ -396,6 +396,70 @@ try {
             checks.push({ width, height, expanded, geometry });
           }
         }
+  // A column that folds is hidden in the same frame: the keyboard does not stay in it.
+  await page.setViewportSize({ width: 1400, height: 800 });
+  await page.goto(server.resolvedUrls.local[0] + '#/session/session1');
+  await page.locator('.ch-wb').waitFor();
+  await page.evaluate(async () =>
+    (await import('/src/i18n/index.ts')).setLanguage('en'),
+  );
+  {
+    // The overview alone holds the right-hand column, so its button folds it
+    const browserButton = page.getByRole('button', {
+      name: 'browser panel',
+      exact: true,
+    });
+    if ((await browserButton.getAttribute('aria-pressed')) === 'true')
+      await browserButton.click();
+    const overviewButton = page.getByRole('button', {
+      name: 'overview panel',
+      exact: true,
+    });
+    if ((await overviewButton.getAttribute('aria-pressed')) !== 'true')
+      await overviewButton.click();
+    await page
+      .locator(".ch-wb[data-inspector-mode='split']")
+      .waitFor({ state: 'attached' });
+    for (const [button, column] of [
+      [
+        page.getByRole('button', {
+          name: 'show or hide the sidebar',
+          exact: true,
+        }),
+        '.ch-wb-nav',
+      ],
+      [overviewButton, '.ch-wb-drawer'],
+    ]) {
+      const shown = (name) => ({
+        column: name,
+        visibility: getComputedStyle(document.querySelector(name)).visibility,
+      });
+      assert.equal(
+        (await page.evaluate(shown, column)).visibility,
+        'visible',
+        column,
+      );
+      await button.evaluate((node) => node.click());
+      const folded = await page.evaluate(
+        (name) => ({
+          visibility: getComputedStyle(document.querySelector(name)).visibility,
+          frame: document.querySelector('.ch-wb').className,
+        }),
+        column,
+      );
+      assert.ok(
+        folded.frame.includes(
+          column === '.ch-wb-nav' ? 'is-nav-folded' : 'is-drawer-folded',
+        ),
+        `${column} folds: ${folded.frame}`,
+      );
+      assert.equal(folded.visibility, 'hidden', `${column}: ${folded.frame}`);
+    }
+    await page
+      .getByRole('button', { name: 'show or hide the sidebar', exact: true })
+      .click();
+    checks.push({ scenario: 'a folded column is hidden at once' });
+  }
   // A mode lying over the conversation in a narrow window leaves nothing of it in reach of
   // the keyboard (#692): the focus moves over to the mode, where esc is heard, tab never
   // lands in the conversation, and closing gives the conversation back as it was, with its

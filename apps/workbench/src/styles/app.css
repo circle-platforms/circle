@@ -50,6 +50,16 @@ pre:not(.ch-code-body) {
 .ch-wb-layout {
   transition: none;
 }
+/* So what folds goes at once too. The frame hides it when the slide would end: for that long
+   the keyboard, and a button's tip, stayed in a column already 0 px wide. */
+.ch-wb-nav {
+  transition: none;
+}
+@container ch-wb (width >= 1050px) {
+  .ch-wb-drawer {
+    transition: none;
+  }
+}
 /* Laid over the conversation in a narrow window, the overview or the open mode takes all the
    room beside the sidebar. The frame stops at 88% of the window, which leaves a strip of
    cut-off conversation beside it. */
