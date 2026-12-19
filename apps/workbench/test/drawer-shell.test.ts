@@ -413,6 +413,35 @@ test(
       { bar: undefined, control: undefined, row: 8, content: 16 },
       'subagents',
     );
+    // An open subagent stands beside the list, its head as tall as every mode's first row.
+    await page.locator('.agent-row').first().click();
+    await page.locator('.agent-detail').waitFor();
+    const open = await page.evaluate(() => {
+      const [mode, detail, list, head] = [
+        '[data-drawer-mode="subagents"]',
+        '.agent-detail',
+        '.agent-list',
+        '.agent-detail > header',
+      ].map((selector) =>
+        document.querySelector(selector)!.getBoundingClientRect(),
+      );
+      return {
+        mode: mode!.width,
+        top: list!.top - detail!.top,
+        gap: list!.left - detail!.right,
+        list: list!.width,
+        heights: [mode!.height, detail!.height, list!.height],
+        head: head!.height,
+      };
+    });
+    assert.ok(open.mode >= 620, `the mode is ${open.mode}px wide`);
+    assert.deepEqual(
+      { top: open.top, gap: Math.round(open.gap), list: open.list },
+      { top: 0, gap: 0, list: 300 },
+      'the list is beside the open subagent',
+    );
+    assert.ok(open.heights.every((height) => height === open.heights[0]));
+    assert.equal(open.head, 44);
     assert.deepEqual(errors, []);
   },
 );

@@ -29,7 +29,11 @@
   padding: 4px 8px;
   overflow-y: auto;
 }
+.ch-agents--detail {
+  flex-direction: row;
+}
 .ch-agents--detail > .agent-list {
+  flex: none;
   width: 300px;
 }
 /* A drawer too narrow for both gives the open subagent the room; the list comes back
@@ -55,7 +59,7 @@
 .agent-detail > .mode-toolbar {
   height: auto;
   min-height: 44px;
-  padding-block: 6px;
+  padding-block: 4px;
 }
 /* The opened one's name over what it was sent to do, in the drawer's header. */
 .agent-title {
