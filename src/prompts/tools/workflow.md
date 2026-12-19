@@ -50,7 +50,7 @@ not TypeScript, with top-level await and return. What it returns is the run's re
 
 Date.now(), Math.random() and new Date() without an argument throw, so that a relaunch repeats
 the same calls: pass a time in through args. The script cannot read or write files or import;
-its agents and execute() do that. At most 16 agents run at once, 1000 in a run, and 4096 items
+its agents and execute() do that. At most 6 agents run at once, 1000 in a run, and 4096 items
 go to one parallel() or pipeline(). An agent whose model sends nothing for a long time starts
 over, five times at most; a schema still not met after five tries fails the call. A run asks
 the user nothing, though the calls of its agents and commands can wait for approval.
