@@ -4,6 +4,8 @@ All notable changes to Circle are listed here, newest first. Circle generally fo
 
 ## Unreleased
 
+## 1.25.0 - 2026-12-19
+
 ### Added
 - **A failed turn's line in the desktop application has a button to go on with the turn.** **resume conversation** asks again from where the turn stopped, without running its finished tools again or sending your message twice. It is offered for a ChatGPT plan's usage limit, a rate limit, a used-up quota or balance, a spending limit and a network failure, until you send something or a turn runs, and only while going on is possible: not in a folder you have not trusted, and not when part of the answer had already come. See [When the runtime is slow](docs/desktop.md#when-the-runtime-is-slow).
 
