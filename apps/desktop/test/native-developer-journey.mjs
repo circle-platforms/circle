@@ -60,6 +60,7 @@ import {
   runNativeEditorJourney,
 } from './helpers/native-editor-journey.mjs';
 import {
+  JOURNEY_PROMPT,
   journeyShellInput,
   isolatedJourneyPath,
   assertBundledJourneyNode,
@@ -999,8 +1000,13 @@ try {
       `menu exit preserves real PTY input focus: ${JSON.stringify(closed)}`,
     );
     await page.keyboard.type(first.slice(4));
-    for (const chunk of rest) await page.keyboard.type(chunk);
     try {
+      await until(
+        async () =>
+          (await readTerminalText(query, shell.id)).includes(JOURNEY_PROMPT),
+        'the shell reads the next line',
+      );
+      for (const chunk of rest) await page.keyboard.type(chunk);
       await until(
         async () =>
           (await readTerminalText(query, shell.id)).includes(
