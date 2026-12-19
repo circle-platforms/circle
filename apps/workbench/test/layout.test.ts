@@ -40,7 +40,7 @@ test('hiding the sidebar does not leave the conversation in a zero-width track',
   // placed in theirs, so they do not slide into it and vanish.
   assert.match(
     app,
-    /navFolded: \(sidebarCollapsed && !narrow\) \|\| narrowFolded/,
+    /navFolded:\s+\(sidebarCollapsed && !narrow\) \|\| narrowFolded \|\| sidebarAway/,
   );
   assert.match(
     rule('.ch-wb.is-nav-folded .ch-wb-layout'),
