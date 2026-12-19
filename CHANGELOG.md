@@ -4,6 +4,12 @@ All notable changes to Circle are listed here, newest first. Circle generally fo
 
 ## Unreleased
 
+### Changed
+- **A workflow runs 6 agents at once unless you set another number.** It ran 16, or two fewer than the machine's processors, whatever the model endpoint allowed the account in a minute, and a run on a busy account had agents refused. `CIRCLE_WORKFLOW_MAX_CONCURRENT_AGENTS` sets the number as before, from 1 to 256.
+
+### Fixed
+- **A request that goes over the tokens Alibaba Cloud Model Studio allocates a minute is sent again.** Its 429 says `Allocated quota exceeded, please increase your quota limit` with the code `insufficient_quota`, and Circle took it for a used-up quota: the request failed at once, and in a workflow the agent ended. It is a rate limit that lifts within the minute, and is now retried as one.
+
 ## 1.24.0 - 2026-12-16
 
 ### Added
