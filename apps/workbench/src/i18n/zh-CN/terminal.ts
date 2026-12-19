@@ -13,6 +13,8 @@ export const terminal: Record<string, string> = {
     '为新终端输入的内容未发送',
   'the terminal has exited; what you typed was not sent':
     '终端已退出，输入的内容未发送',
+  'the terminal stopped responding; what you typed was not sent':
+    '终端没有响应，输入的内容未发送',
   'press enter to restart': '按 Enter 重新启动',
 
   'session terminals': '会话终端',

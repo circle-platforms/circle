@@ -257,14 +257,13 @@ export class TerminalInputQueue {
   }
 }
 
-const STALLED = 'the write before did not finish';
+export const STALLED = 'the write before did not finish';
 
 const queues = new Map<string, TerminalInputQueue>();
 
 /**
  * The one queue of a terminal, by its owner, id and epoch, for every screen of it in
- * this window. A queue with nothing left to write and no writer is let go; one that
- * still holds keys waits for the terminal's next screen.
+ * this window. A queue with nothing left to write and no writer is let go.
  */
 export function terminalInputQueue(
   owner: string,

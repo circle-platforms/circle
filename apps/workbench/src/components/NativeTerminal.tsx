@@ -90,6 +90,7 @@ import {
   encodePaste,
   inputBytes,
   shellGone,
+  STALLED,
   terminalInputQueue,
   type TerminalInputItem,
   type TerminalInputRecord,
@@ -131,6 +132,8 @@ type Made = {
   keyboard: NewTerminalKeyboard;
   /** Since when an open dialog has kept it from landing. */
   waitingSince?: number;
+  /** The person clicked its tab or screen: a click keeps the keyboard for a moment. */
+  clicked?: boolean;
 };
 
 /** The longest an open dialog may keep a shell being made from taking the keyboard. */
@@ -1061,6 +1064,8 @@ export function NativeTerminal({
       }
       making.current.delete(made);
       made.keyboard.land(surface.focus, surface.input);
+      if (made.clicked)
+        claimTerminalKeyboard(surface.focus, (text) => surface.deliver(text));
     } else surface.focus();
     if (document.activeElement?.closest(`#terminal-${id}`)) {
       focusTarget.current = null;
@@ -1103,11 +1108,13 @@ export function NativeTerminal({
     setDeviceChosen(id);
   };
   // The person reaches the shell being made before its reply, by its tab or its screen:
-  // what was typed for it goes there first, then the keyboard.
+  // what was typed for it goes there first, then the keyboard. It is a click like any
+  // other, so the keyboard is then kept from a render that gives it to the message box.
   const reachMade = (id: string) => {
     const made = makingOf(id);
     if (!made) return false;
     made.id = id;
+    made.clicked = true;
     focusTarget.current = id;
     setDeviceChosen('');
     setSelected((previous) => ({ ...previous, [sessionId]: id }));
@@ -2477,7 +2484,7 @@ function TerminalSurface({
           ? t('this terminal does not take input here')
           : undefined;
     // The terminal's one queue: this screen writes it while it is here; keys it has not
-    // sent when it goes wait for the terminal's next screen.
+    // sent when it goes are still written, by the terminal's id.
     const inputQueue = terminalInputQueue(
       snapshot.sessionId,
       snapshot.id,
@@ -2494,7 +2501,9 @@ function TerminalSurface({
       const message =
         statusRef.current !== 'running' || shellGone(text)
           ? t('the terminal has exited; what you typed was not sent')
-          : presentHostError(text);
+          : text === STALLED
+            ? t('the terminal stopped responding; what you typed was not sent')
+            : presentHostError(text);
       if (cancelled || !visibleRef.current) onInputLostRef.current?.(message);
       else setError(message);
     };

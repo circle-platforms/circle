@@ -15,6 +15,7 @@
 // terminal, the panel hidden) hands what it held to its owner to drop and report: held
 // keys are never written later to a shell, and never encoded beyond the plain set.
 
+import { macKeyboard } from './shortcuts';
 import { claimedKeystrokes, type TerminalInputItem } from './terminal-input';
 
 const CLAIM_MS = 600;
@@ -156,12 +157,19 @@ function plainText(event: KeyboardEvent): string | undefined {
   return undefined;
 }
 
-/** The paste chord: its paste event decides, with or without text. */
+/**
+ * The paste chord: its paste event decides, with or without text. Control+V pastes
+ * nothing on a Mac, where a shell takes it as a key: like any other, it ends a hold.
+ */
 const pasteChord = (event: KeyboardEvent) =>
-  (event.key.toLowerCase() === 'v' &&
-    (event.metaKey || event.ctrlKey) &&
-    !event.altKey) ||
-  (event.key === 'Insert' && event.shiftKey);
+  macKeyboard()
+    ? event.key.toLowerCase() === 'v' && event.metaKey && !event.altKey
+    : (event.key.toLowerCase() === 'v' && event.ctrlKey && !event.altKey) ||
+      (event.key === 'Insert' && event.shiftKey);
+
+/** A key an input method has taken: what it makes arrives as text, not as this key. */
+const composed = (event: KeyboardEvent) =>
+  event.isComposing || event.key === 'Process' || event.keyCode === 229;
 
 function hold(item: TerminalInputItem): void {
   const items = waiting!.items;
@@ -197,13 +205,17 @@ function onFocusIn(event: FocusEvent): void {
  * and any other key there, ends the hold and is not stopped.
  */
 function onKey(event: KeyboardEvent): void {
-  if (!terminalKeyboardClaimed() || event.isComposing) return;
+  if (!terminalKeyboardClaimed()) return;
   if (waiting) {
     if (event.key === 'Escape') {
       endHold(waiting, 'escape');
       return;
     }
     if (!landsBeforeTerminal(waiting, event.target)) return;
+    if (composed(event)) {
+      endHold(waiting, 'another input');
+      return;
+    }
     if (MODIFIERS.has(event.key) || pasteChord(event)) return;
     const text = plainText(event);
     if (text === undefined) {
@@ -216,7 +228,7 @@ function onKey(event: KeyboardEvent): void {
     hold({ kind: 'data', data: text });
     return;
   }
-  if (!inComposer(event.target)) return;
+  if (event.isComposing || !inComposer(event.target)) return;
   if (
     event.ctrlKey ||
     event.metaKey ||
@@ -249,13 +261,16 @@ function onPaste(event: ClipboardEvent): void {
 
 function onBefore(event: InputEvent): void {
   if (!terminalKeyboardClaimed()) return;
-  if (!inComposer(event.target)) return;
-  // Text that reaches the message box without a key the hold took (dictation, an input
-  // method, a script) is not encoded for a shell: the hold ends and the text stays.
+  // Text that arrives without a key the hold took (dictation, an input method, a script)
+  // is not encoded for a shell: the hold ends, and the text stays in the message box. In
+  // the old screen a restart replaces nothing takes it, so the keys around it must not be
+  // sent without it.
   if (waiting) {
-    endHold(waiting, 'another input');
+    if (landsBeforeTerminal(waiting, event.target))
+      endHold(waiting, 'another input');
     return;
   }
+  if (!inComposer(event.target)) return;
   if (
     event.inputType !== 'insertText' &&
     event.inputType !== 'insertCompositionText'

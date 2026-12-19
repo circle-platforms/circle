@@ -910,11 +910,82 @@ try {
       await page.keyboard.type('ab');
       await page.locator(`#terminal-${id} .native-terminal-screen`).click();
       await f.focusIn(id);
+      // A click keeps the keyboard from a render that hands it to the message box.
+      const message = page.getByRole('textbox', {
+        name: 'message',
+        exact: true,
+      });
+      await message.evaluate((node) => node.focus());
       await page.keyboard.type('cd');
       await f.release();
       assert.equal(await f.writtenAtLeast(id, 4), 'abcd');
+      assert.equal(await message.inputValue(), '');
     },
   );
+
+  // Keys the hold cannot keep as typed end it: Control+V, which pastes nothing on a Mac,
+  // and the first key of an input method, whose text arrives on its own.
+  for (const [name, act] of [
+    [
+      'Control+V on a Mac during the hold',
+      async (page) => {
+        await page.evaluate(() => {
+          document.documentElement.dataset.desktop = 'darwin';
+        });
+        await page.keyboard.press('Control+v');
+        return 'another key';
+      },
+    ],
+    [
+      'an input method during the hold',
+      async (page) => {
+        await page.evaluate(() =>
+          document.body.dispatchEvent(
+            new KeyboardEvent('keydown', {
+              key: 'n',
+              keyCode: 229,
+              bubbles: true,
+              cancelable: true,
+            }),
+          ),
+        );
+        return 'another input';
+      },
+    ],
+  ])
+    await holdCase(name, 'empty=1&order=event', async (f) => {
+      const { page } = f;
+      const id = await f.makeHeld();
+      await page.keyboard.type('ab');
+      const reason = await act(page);
+      await page.keyboard.press('Enter');
+      await f.release();
+      await f.focusIn(id);
+      assert.deepEqual(await f.dropped(), [{ bytes: 2, reason }]);
+      assert.equal(await f.notice(), NOT_SENT);
+      assert.equal(await f.written(id), '');
+    });
+
+  // A write that does not finish keeps nothing behind it, and the screen says so.
+  await holdCase('a write that does not finish', 'order=event', async (f) => {
+    const { page } = f;
+    await page.getByRole('tab', { name: 'terminal 1' }).click();
+    await f.focusIn('terminal-1');
+    await page.clock.install();
+    await page.evaluate(() => window.terminalModeFixture.holdWrite());
+    await page.keyboard.type('a');
+    assert.equal(await f.writtenAtLeast('terminal-1', 1), 'a');
+    await page.keyboard.type('bc');
+    await page.clock.fastForward(5000);
+    await page
+      .getByText('the terminal stopped responding; what you typed was not sent')
+      .waitFor();
+    await page.evaluate(() => window.terminalModeFixture.releaseWrite());
+    assert.deepEqual(await f.dropped(), [
+      { bytes: 2, reason: 'the write before did not finish' },
+    ]);
+    assert.equal(await f.written('terminal-1'), 'a');
+  });
 
   // Another tab picked before the reply: the keys held for the new terminal are dropped,
   // recorded and said; the keys typed after go to the tab picked.
@@ -1150,6 +1221,53 @@ try {
     },
   );
 
+  // Text that reaches the old screen without a key (an input method, dictation) cannot be
+  // kept: what was typed around it is dropped too, not sent without it.
+  await holdCase(
+    'text without a key during a restart',
+    'order=reply',
+    async (f) => {
+      const { page } = f;
+      await page.getByRole('tab', { name: 'terminal 1' }).click();
+      await f.focusIn('terminal-1');
+      await page.evaluate(() =>
+        window.circleDesktop.runtimeCommand({
+          id: 'exit-1',
+          name: 'workspace-service',
+          sessionId: 'A',
+          payload: {
+            service: 'terminal',
+            method: 'close',
+            params: { id: 'terminal-1' },
+          },
+        }),
+      );
+      await page.locator('.native-terminal-dead').waitFor();
+      await page
+        .locator('#terminal-terminal-1 .native-terminal-screen')
+        .click();
+      await f.focusIn('terminal-1');
+      await page.evaluate(() => window.terminalModeFixture.holdCreate());
+      await page.keyboard.press('Enter');
+      await page.waitForFunction(
+        () => window.terminalModeFixture.created.length === 1,
+      );
+      const id = await page.evaluate(
+        () => window.terminalModeFixture.created[0],
+      );
+      await page.keyboard.type('echo ');
+      await page.keyboard.insertText('你好');
+      await page.keyboard.type(' ok');
+      await f.release();
+      await f.focusIn(id);
+      assert.equal(await f.written(id), '');
+      assert.deepEqual((await f.dropped())[0], {
+        bytes: 5,
+        reason: 'another input',
+      });
+    },
+  );
+
   // A late reply from a create in another conversation ends only its own hold: the
   // keys typed for the shell being made here still reach it.
   await holdCase(
@@ -1321,7 +1439,16 @@ try {
       for (let step = 0; step < 6; step++) {
         if (await tab.evaluate((node) => node === document.activeElement))
           break;
+        // The row moves the focus in the frame after the key: the next arrow waits for
+        // it, or it would be pressed on the tab before and pass the new one.
+        const from = await page.evaluateHandle(() => document.activeElement);
         await page.keyboard.press('ArrowRight');
+        await page.waitForFunction(
+          (from) =>
+            document.activeElement !== from &&
+            document.activeElement?.getAttribute('role') === 'tab',
+          from,
+        );
       }
       assert.equal(
         await tab.evaluate((node) => node === document.activeElement),
