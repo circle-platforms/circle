@@ -1,0 +1,90 @@
+[
+  {
+    "language": "en",
+    "theme": "dark",
+    "width": 375,
+    "palette": "rgb(21, 24, 28)",
+    "requests": [
+      "save-settings"
+    ],
+    "passed": true,
+    "kind": "controlled LiveRuntime original app; no OAuth"
+  },
+  {
+    "language": "en",
+    "theme": "dark",
+    "width": 1280,
+    "palette": "rgb(21, 24, 28)",
+    "requests": [
+      "save-settings"
+    ],
+    "passed": true,
+    "kind": "controlled LiveRuntime original app; no OAuth"
+  },
+  {
+    "language": "en",
+    "theme": "light",
+    "width": 375,
+    "palette": "rgb(255, 255, 255)",
+    "requests": [
+      "save-settings"
+    ],
+    "passed": true,
+    "kind": "controlled LiveRuntime original app; no OAuth"
+  },
+  {
+    "language": "en",
+    "theme": "light",
+    "width": 1280,
+    "palette": "rgb(255, 255, 255)",
+    "requests": [
+      "save-settings"
+    ],
+    "passed": true,
+    "kind": "controlled LiveRuntime original app; no OAuth"
+  },
+  {
+    "language": "zh-CN",
+    "theme": "dark",
+    "width": 375,
+    "palette": "rgb(21, 24, 28)",
+    "requests": [
+      "save-settings"
+    ],
+    "passed": true,
+    "kind": "controlled LiveRuntime original app; no OAuth"
+  },
+  {
+    "language": "zh-CN",
+    "theme": "dark",
+    "width": 1280,
+    "palette": "rgb(21, 24, 28)",
+    "requests": [
+      "save-settings"
+    ],
+    "passed": true,
+    "kind": "controlled LiveRuntime original app; no OAuth"
+  },
+  {
+    "language": "zh-CN",
+    "theme": "light",
+    "width": 375,
+    "palette": "rgb(255, 255, 255)",
+    "requests": [
+      "save-settings"
+    ],
+    "passed": true,
+    "kind": "controlled LiveRuntime original app; no OAuth"
+  },
+  {
+    "language": "zh-CN",
+    "theme": "light",
+    "width": 1280,
+    "palette": "rgb(255, 255, 255)",
+    "requests": [
+      "save-settings"
+    ],
+    "passed": true,
+    "kind": "controlled LiveRuntime original app; no OAuth"
+  }
+]
