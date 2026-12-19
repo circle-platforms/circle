@@ -510,15 +510,15 @@ try {
     );
     // It covers the window from edge to edge under the top bar: no strip of the
     // conversation beside it, and no sidebar at the app's least width (760) or under it.
-    await page.waitForFunction(
-      () => {
-        const drawer = document
-          .querySelector('.ch-wb-drawer')
-          .getBoundingClientRect();
-        return drawer.left === 0 && drawer.right === innerWidth;
-      },
-      null,
-      { timeout: 5000 },
+    // It is there at once, not sliding in, so a page or a measurement is never part way.
+    assert.deepEqual(
+      await page.evaluate(() => {
+        const drawer = document.querySelector('.ch-wb-drawer');
+        const { left, right } = drawer.getBoundingClientRect();
+        return { left, right, moving: drawer.getAnimations().length };
+      }),
+      { left: 0, right: width, moving: 0 },
+      `the mode covers the conversation as it opens at ${width}px`,
     );
     assert.equal(
       await page.evaluate(() => {

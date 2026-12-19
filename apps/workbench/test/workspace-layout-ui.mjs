@@ -1,5 +1,4 @@
 import { launchTestBrowser } from './helpers/browser.mjs';
-import { frameMoved } from './helpers/settled-layout.mjs';
 import { createServer } from 'vite';
 import { fileURLToPath } from 'node:url';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -49,7 +48,6 @@ try {
     await input.evaluate((el) => el.setSelectionRange(3, 11));
     const inputOwner = await input.elementHandle();
     const geometry = async () => {
-      await frameMoved(page);
       return page.evaluate(() => {
         const rect = (selector) => {
           const node = document.querySelector(selector);

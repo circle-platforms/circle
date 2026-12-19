@@ -384,37 +384,6 @@ export function NativeBrowser({
     addEventListener('scroll', schedule, true);
     // A placement made while the window was hidden was dropped: make it again
     document.addEventListener('visibilitychange', schedule);
-    // The frame slides a column in or out, or folds the sidebar, by a transition that
-    // often moves the page's box without changing its size: while one runs on the box or
-    // round it, the page follows it every frame, and is placed again where it ends.
-    const moving = new Map<EventTarget, number>();
-    let following = 0;
-    let until = 0;
-    const follow = () => {
-      update();
-      following =
-        moving.size && performance.now() < until
-          ? requestAnimationFrame(follow)
-          : 0;
-    };
-    const onMove = (event: Event) => {
-      const node = viewport.current;
-      const target = event.target;
-      if (!node || !(target instanceof Node) || !target.contains(node)) return;
-      if (event.type === 'transitionrun') {
-        moving.set(target, (moving.get(target) ?? 0) + 1);
-        // A transition whose end is never heard does not keep the page following
-        until = performance.now() + 2000;
-        following ||= requestAnimationFrame(follow);
-        return;
-      }
-      const left = (moving.get(target) ?? 1) - 1;
-      if (left > 0) moving.set(target, left);
-      else moving.delete(target);
-      schedule();
-    };
-    const moves = ['transitionrun', 'transitionend', 'transitioncancel'];
-    for (const type of moves) document.addEventListener(type, onMove, true);
     update();
     // The window may not have a size on the first frame, and a page that just
     // moved is measured again once it does. A failed placement is retried.
@@ -431,9 +400,6 @@ export function NativeBrowser({
       removeEventListener('resize', schedule);
       removeEventListener('scroll', schedule, true);
       document.removeEventListener('visibilitychange', schedule);
-      for (const type of moves)
-        document.removeEventListener(type, onMove, true);
-      cancelAnimationFrame(following);
       captureGeneration.current++;
       if (!elsewhereRef.current && releaseOnUnmount.current) {
         void host.browserHide(id);
