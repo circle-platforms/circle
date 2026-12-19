@@ -1018,8 +1018,8 @@ try {
   await page.keyboard.press('Escape');
   await page.getByRole('menu').waitFor({ state: 'detached' });
   await waitHttp(matchesBox, 'native page did not return after the menu');
-  // The browser offers the full view beside the conversation; a narrow window (1050
-  // pixels or less) lays the mode over the conversation and offers none
+  // The browser offers the full view beside the conversation; a narrow window (under
+  // 1050 pixels) lays the mode over the conversation and offers none
   const narrowWindow = await page.evaluate(
     () => matchMedia('(width < 1050px)').matches,
   );

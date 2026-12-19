@@ -293,7 +293,7 @@ try {
   await page.getByText('native answer completed', { exact: true }).waitFor();
   if (
     process.env.CIRCLE_DESKTOP_TEST_WIDTH &&
-    Number(process.env.CIRCLE_DESKTOP_TEST_WIDTH) <= 1050
+    Number(process.env.CIRCLE_DESKTOP_TEST_WIDTH) < 1050
   ) {
     assertViewport(
       await readViewport(page),

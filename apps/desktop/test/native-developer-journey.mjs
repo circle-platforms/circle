@@ -608,7 +608,7 @@ const screenshot = async (name) => {
   await page.screenshot({ path: join(output, name + '.png') });
 };
 // The phases use the inspector beside the conversation. A window made on a CI
-// runner's small screen is 1050 pixels or narrower, where the inspector lies
+// runner's small screen is under 1050 pixels, where the inspector lies
 // over the conversation instead, so size it as on a desktop. The last phase
 // checks the narrow window.
 const desktopViewport = () =>
@@ -2363,7 +2363,7 @@ try {
       });
     },
   );
-  // At 1050 pixels or less the drawer lies over the conversation. A file opens there with
+  // Under 1050 pixels the drawer lies over the conversation. A file opens there with
   // the tree beside it, and closing the file closes the drawer, back to the conversation.
   await check(
     'a narrow window lays an open file over the conversation and closing it closes the drawer',

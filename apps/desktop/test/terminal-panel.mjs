@@ -153,7 +153,7 @@ try {
   );
   assert.equal(state.sessions[0].state, 'ready');
   // A console that appears opens the terminal mode on its own, except in a narrow window
-  // (1050 px or less, as a Windows runner's screen gives), where it waits for the top-bar
+  // (under 1050 px, as a Windows runner's screen gives), where it waits for the top-bar
   // button; the button toggles it either way.
   const narrow = await page.evaluate(
     () => matchMedia('(width < 1050px)').matches,

@@ -630,9 +630,9 @@ async function launch() {
   });
 }
 const nativeDialogs = () => app.evaluate(() => globalThis.nativeDialogs);
-// The panel lies over the conversation at 1050 pixels or less
+// The panel lies over the conversation under 1050 pixels
 const width = Number(process.env.CIRCLE_DESKTOP_TEST_WIDTH || 1400);
-const narrow = width <= 1050;
+const narrow = width < 1050;
 const approval = (text) =>
   page.locator('.inline-request').filter({ hasText: text }).last();
 
