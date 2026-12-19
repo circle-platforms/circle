@@ -540,17 +540,23 @@ test(
 // An SSH console has a host key he confirmed, so a password typed into it goes to a device he agreed to. A Telnet console has no key to
 // confirm and the model can name any address: the password goes in only on a device he said yes to for that password.
 
-/** The card of the question he is asked about, the first of those waiting that says so. */
+/** The card of the question he is asked about, the first of those waiting that says so. `meanwhile` runs each time it is not there yet. */
 async function cardAbout(
   turn: ReturnType<typeof bot>,
   owner: string,
   words: RegExp,
+  meanwhile: () => void = () => {},
 ) {
+  const find = () =>
+    turn
+      .history(owner)
+      .approvals.find((a) => a.status === 'pending' && words.test(a.summary));
   await until(
-    () =>
-      turn
-        .history(owner)
-        .approvals.some((a) => a.status === 'pending' && words.test(a.summary)),
+    () => {
+      if (find()) return true;
+      meanwhile();
+      return false;
+    },
     {
       timeout: 20_000,
       label: () =>
@@ -562,27 +568,26 @@ async function cardAbout(
         ),
     },
   );
-  return turn
-    .history(owner)
-    .approvals.find((a) => a.status === 'pending' && words.test(a.summary))!;
+  return find()!;
 }
 
-/** Answers the cards that are not the question asked about (the ordinary approvals of manual mode) until that one waits. */
+/**
+ * Answers the cards that are not the question asked about (the ordinary approvals of manual mode) until that one waits, however late they
+ * come: the question is only asked once the approval before it is answered (#709).
+ */
 async function cardAmong(
   turn: ReturnType<typeof bot>,
   owner: string,
   words: RegExp,
 ) {
-  for (let round = 0; round < 12; round++) {
-    const waiting = turn
-      .history(owner)
-      .approvals.filter((a) => a.status === 'pending');
-    const found = waiting.find((a) => words.test(a.summary));
-    if (found) return found;
-    if (waiting[0]) turn.decide(owner, waiting[0], 'allow_once');
-    await new Promise((resolve) => setTimeout(resolve, 50));
-  }
-  return cardAbout(turn, owner, words);
+  const answered = new Set<string>();
+  return cardAbout(turn, owner, words, () => {
+    for (const card of turn.history(owner).approvals)
+      if (card.status === 'pending' && !answered.has(card.id)) {
+        answered.add(card.id);
+        turn.decide(owner, card, 'allow_once');
+      }
+  });
 }
 
 const telnetTo = (port: number) =>
