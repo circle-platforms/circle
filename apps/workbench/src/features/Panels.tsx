@@ -21,6 +21,7 @@ import { AgentsMode } from './AgentsMode';
 import { ModeButtons, ModeChromeProvider, useModeChrome } from './mode-chrome';
 import { desktopHost } from '../host';
 import { isAgentActive } from '../model/activity';
+import { isListedJob } from '../model/jobs';
 import { FileIcon } from '../components/FileIcon';
 import { NativeBrowser } from './NativeBrowser';
 import { usePlugins } from '../plugins/context';
@@ -130,7 +131,7 @@ export function PanelButtons({
   const commands = snapshot.jobs.filter(
     (job) =>
       job.sessionId === session.id &&
-      job.kind === 'command' &&
+      isListedJob(job) &&
       ['running', 'waiting', 'stopping'].includes(job.state),
   ).length;
   const modes = [
@@ -290,7 +291,11 @@ function InspectorResources(
               />
             </PluginBoundary>
           ) : id === 'jobs' ? (
-            <JobsMode selection={own} onDialog={props.onDialog} />
+            <JobsMode
+              selection={own}
+              onDialog={props.onDialog}
+              onAgent={props.onAgent}
+            />
           ) : id === 'terminal' ? null : (
             <p className={`${BASE.meta} panel-note`}>{t('plugin disabled')}</p>
           );

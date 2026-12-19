@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import { mkdtemp } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { createServer } from 'vite';
 import { launchTestBrowser } from './helpers/browser.mjs';
 import { fileURLToPath } from 'node:url';
@@ -11,6 +14,8 @@ const server = await createServer({
   logLevel: 'error',
 });
 await server.listen();
+// Pictures are taken for the design library's check of what they show, not kept.
+const pictures = await mkdtemp(join(tmpdir(), 'circle-overview-cards-'));
 const WORDS = {
   en: {
     plan: 'plan',
@@ -29,6 +34,9 @@ const WORDS = {
     less: 'show less',
     subagentsPanel: 'subagents panel',
     subagentsRunning: 'subagents panel, running a subagent',
+    running: 'running',
+    queued: 'waiting',
+    oneFailed: '1 failed',
   },
   'zh-CN': {
     plan: '计划',
@@ -48,6 +56,9 @@ const WORDS = {
     less: '收起',
     subagentsPanel: '子代理 面板',
     subagentsRunning: '子代理 面板，正在运行 1 个子代理',
+    running: '运行中',
+    queued: '等待中',
+    oneFailed: '1 个失败',
   },
 };
 // How a row of the in progress card fits: anything past the row's or the card's right
@@ -222,6 +233,151 @@ try {
     assert.match(jobText.output.family, /mono/i);
     assert.match(jobText.command.family, /mono/i);
     assert(jobText.output.size < jobText.title.size, JSON.stringify(jobText));
+    assert.deepEqual(errors, []);
+    await page.reload();
+    await page.locator('.overview-column .overview-card').first().waitFor();
+    // A workflow's run is a job too. Its row says how many of its agents are done and the
+    // phase it is in; in the mode its card has the run's bar, then its phases, each folding,
+    // with a phase's agents as a subagent's rows: those running first, then failed, waiting, done.
+    await page.evaluate(() =>
+      window.readabilityFixture.runtime.change((state) => {
+        state.jobs = [
+          {
+            id: 'session1:wf',
+            sessionId: 'session1',
+            kind: 'agent',
+            title: 'workflow compile',
+            state: 'running',
+            elapsed: '4m 10s',
+            output: '',
+            outputPath: '',
+            stopRequested: false,
+            workflow: 'w0000000a',
+          },
+        ];
+        const agent = (index, phase, label, state, extra = {}) => ({
+          index,
+          phase,
+          label,
+          state,
+          attempt: 1,
+          tokens: 12000 * (index + 1),
+          elapsed: '1m 5s',
+          ...extra,
+        });
+        state.workflows = [
+          {
+            id: 'w0000000a',
+            sessionId: 'session1',
+            jobId: 'session1:wf',
+            name: 'compile',
+            status: 'running',
+            phase: 'Write',
+            done: 3,
+            total: 8,
+            phases: [
+              {
+                title: 'Find',
+                total: 2,
+                running: 0,
+                waiting: 0,
+                done: 2,
+                failed: 0,
+              },
+              {
+                title: 'Write',
+                total: 6,
+                running: 1,
+                waiting: 1,
+                done: 1,
+                failed: 1,
+              },
+            ],
+            agents: [
+              agent(0, 'Find', 'find 1', 'done', {
+                endedAt: 100,
+                result: 'found two routes',
+              }),
+              agent(1, 'Find', 'find 2', 'done', {
+                endedAt: 200,
+                result: 'found none',
+              }),
+              agent(2, 'Write', 'write 1', 'done', {
+                endedAt: 300,
+                result: 'written',
+              }),
+              agent(3, 'Write', 'write 2', 'failed', {
+                endedAt: 400,
+                error: '429 slow down',
+              }),
+              agent(4, 'Write', 'write 2', 'running'),
+              agent(5, 'Write', 'write 3', 'queued', {
+                elapsed: undefined,
+                tokens: 0,
+              }),
+            ],
+          },
+        ];
+      }),
+    );
+    await jobsCard.getByText('workflow compile', { exact: true }).waitFor();
+    assert.equal(
+      await jobsCard.locator('.overview-detail').textContent(),
+      '3/8 · Write',
+    );
+    await jobsCard.locator('.overview-row').click();
+    const runBar = page.locator('.jobs-card [role="progressbar"]');
+    await runBar.waitFor();
+    assert.deepEqual(
+      [
+        await runBar.getAttribute('aria-valuenow'),
+        await runBar.getAttribute('aria-valuemax'),
+      ],
+      ['3', '8'],
+    );
+    assert.equal(
+      (await page.locator('.jobs-card .jobs-time').innerText()).replace(
+        /\s+/g,
+        ' ',
+      ),
+      '3/8 · 4m 10s',
+    );
+    const phaseHeads = () =>
+      page
+        .locator('.jobs-card .jobs-group-toggle')
+        .evaluateAll((nodes) =>
+          nodes.map((node) => [
+            node.textContent.replace(/\s+/g, ' ').trim(),
+            node.getAttribute('aria-expanded'),
+          ]),
+        );
+    // The phase with agents running or waiting is open; the one that is done is folded.
+    assert.deepEqual(await phaseHeads(), [
+      ['Find 2/2', 'false'],
+      [`Write 1/6 · ${words.oneFailed}`, 'true'],
+    ]);
+    const agentRows = () =>
+      page
+        .locator('.jobs-card .agent-row')
+        .evaluateAll((rows) =>
+          rows.map((row) => [
+            row.querySelector('.agent-row-name').textContent,
+            row.querySelector('small').textContent,
+            row.querySelector('i').dataset.state,
+          ]),
+        );
+    assert.deepEqual(await agentRows(), [
+      ['write 2 #2', words.running, 'run'],
+      ['write 2 #1', '429 slow down', 'fail'],
+      ['write 3', words.queued, 'idle'],
+      ['write 1', 'written', 'done'],
+    ]);
+    await page.screenshot({
+      animations: 'disabled',
+      path: join(pictures, `workflow-jobs-${language}-${theme}.png`),
+    });
+    await page.locator('.jobs-card .jobs-group-toggle').first().click();
+    assert.equal((await agentRows()).length, 6);
     assert.deepEqual(errors, []);
     await page.reload();
     await page.locator('.overview-column .overview-card').first().waitFor();

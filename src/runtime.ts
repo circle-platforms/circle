@@ -2656,11 +2656,19 @@ export class AgentRuntime {
   }
   /** The runs the folder keeps for a conversation, read again when two seconds old: a list open reads often. */
   private keptRuns?: { sessionId: string; at: number; runs: WorkflowRunView[] };
-  /** This conversation's workflow runs, newest first: those running here and those its folder keeps. */
-  workflowRunViews(sessionId = this.session.id): WorkflowRunView[] {
+  /**
+   * This conversation's workflow runs, newest first: those started here and those its folder keeps.
+   * `kept` false leaves the folder unread: only the runs started here, running or ended, which is all
+   * that a display of the jobs needs.
+   */
+  workflowRunViews(
+    sessionId = this.session.id,
+    kept = true,
+  ): WorkflowRunView[] {
     const live = [...this.workflowRuns.values()]
       .map((entry) => entry.run.view)
       .filter((view) => view.sessionId === sessionId);
+    if (!kept) return live.sort((a, b) => b.started - a.started);
     if (
       this.keptRuns?.sessionId !== sessionId ||
       Date.now() - this.keptRuns.at > 2000
@@ -2670,10 +2678,10 @@ export class AgentRuntime {
         at: Date.now(),
         runs: savedRuns(this.workflowRunsFolder, sessionId),
       };
-    const kept = this.keptRuns.runs.filter(
+    const saved = this.keptRuns.runs.filter(
       (record) => !live.some((view) => view.id === record.id),
     );
-    return [...live, ...kept].sort((a, b) => b.started - a.started);
+    return [...live, ...saved].sort((a, b) => b.started - a.started);
   }
   /** Stops a run and every agent it started; its notice says it was stopped. */
   async stopWorkflow(id: string, reason = 'user'): Promise<boolean> {

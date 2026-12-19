@@ -27,10 +27,12 @@ test("the background jobs mode lists this conversation's commands, going ones fi
     job('other', { sessionId: 's2' }),
     job('watch', { kind: 'watch' }),
     job('agent', { kind: 'agent' }),
+    // a workflow's run is a job of the list; a background subagent is not
+    job('run', { kind: 'agent', workflow: 'w0000000a' }),
   ]);
   assert.deepEqual(
     running.map((item) => item.id),
-    ['j6', 'j7', 'j8'],
+    ['j6', 'j7', 'j8', 'run'],
   );
   // The latest that ended comes first.
   assert.deepEqual(

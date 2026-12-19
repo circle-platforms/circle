@@ -14,7 +14,6 @@ import { ScriptedModel } from '../src/testing.js';
 import { defaultSettings } from '../src/settings.js';
 import { Watch } from '../src/watch.js';
 import { stripAnsi } from '../src/ink/string_width.js';
-import type { Picker } from '../src/ink/components/picker.js';
 import {
   emptyUsage,
   type Message,
@@ -403,12 +402,14 @@ return await agent('the task', { label: 'worker' })
   );
   return { ...s, finishAgent, woken, conversations: () => conversation };
 }
-/** The workflow ends under the list that shows it: the turn its notice starts runs under the list, which keeps its keys. */
-async function endsUnderTheList(
+/** The workflow ends under its run's page: the turn its notice starts runs under the page, which keeps its keys. */
+async function endsUnderThePage(
   t: TestContext,
   s: Awaited<ReturnType<typeof workflowSession>>,
-  list: Picker,
 ) {
+  const page = () => s.app.state.workflowPage;
+  const run = () => s.runtime.workflowRunViews()[0]!;
+  const view = page()!.view;
   t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
   s.finishAgent();
   await lookAfterTheSecond(t, s.ui, s.runtime);
@@ -425,49 +426,47 @@ async function endsUnderTheList(
     'the next request carries the notice',
   );
   assert.equal(request.messages.at(-1)?.internal, 'job_notice');
-  assert.equal(s.app.state.picker, list, 'the list stays open');
-  // Under the running turn every key still goes to the list: typed, it is the search
+  assert.equal(page()?.run, run().id, 'the page stays open');
+  // Under the running turn every key still goes to the page: typed, it is the search
   s.type('w');
-  assert.equal(list.query, 'w');
+  assert.equal(page()?.query, 'w');
+  assert.equal(s.app.state.draft, '');
   s.key('escape');
-  assert.equal(list.query, '');
-  assert.equal(s.app.state.picker, list);
+  assert.deepEqual([page()?.query, page()?.view], ['', view]);
   s.woken.release();
   await eventually(() => !s.runtime.busy, 'the turn to end');
-  assert.equal(s.app.state.picker, list);
-  assert.ok(
-    list.items.every((item) => !/running/.test(item.meta ?? '')),
-    'the list took the end of the workflow',
+  assert.equal(page()?.run, run().id);
+  assert.equal(run().status, 'done');
+  assert.match(
+    s.screen(),
+    /^ ● (j\d+ workflow pair .* 1\/1 · done|worker \(1 of 1\) · done) /m,
+    'the page took the end of the workflow',
   );
 }
 
-test('with the run of a workflow open in /workflows, its end starts the turn, the next model request carries its notice, and the list keeps its keys under the turn', async (t) => {
+test("with the page of a workflow's run open, its end starts the turn, the next model request carries its notice, and the page keeps its keys under the turn", async (t) => {
   const s = await workflowSession(t);
   await s.app.submit('/workflows');
-  const list = s.app.state.picker!;
-  assert.equal(list.title, 'pair · One agent');
-  assert.deepEqual(
-    list.items.map((item) => item.key),
-    ['run', 'phase:Work', 'agent:0'],
-  );
-  await endsUnderTheList(t, s, list);
+  assert.equal(s.app.state.picker, undefined);
+  assert.equal(s.app.state.workflowPage?.view, 'phases');
+  assert.match(s.screen(), /^ ● j\d+ workflow pair .* 0\/1 · running /m);
+  await endsUnderThePage(t, s);
 });
 
-test('with one phase of a workflow open in /workflows, its end starts the turn as well', async (t) => {
+test("with a phase's agents open on the run's page, its end starts the turn as well", async (t) => {
   const s = await workflowSession(t);
   await s.app.submit('/workflows');
-  s.app.state.picker!.focus = 1;
   s.key('enter');
-  await eventually(
-    () => s.app.state.picker?.title === 'pair · Work',
-    'the phase on its own',
-  );
-  const list = s.app.state.picker!;
   assert.deepEqual(
-    list.items.map((item) => item.key),
-    ['agent:0'],
+    [s.app.state.workflowPage?.view, s.app.state.workflowPage?.agent],
+    ['agents', 0],
   );
-  await endsUnderTheList(t, s, list);
+  // on eighty columns the band keeps the lamp, the agent and its place, and every button
+  assert.match(
+    s.screen(),
+    /^ ● worker \(1 of 1\) +phases {4}prev {4}next {4}show all {4}stop {4}main {2}$/m,
+  );
+  await endsUnderThePage(t, s);
 });
 
 /** A job ends under the list `open` opens: no turn starts while it is open, and its notice starts one once it is closed. */

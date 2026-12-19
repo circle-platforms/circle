@@ -1,10 +1,15 @@
+import { AGENTS_PARTS } from 'circle-design/components/agent-tree';
 import {
   JOBS_PARTS,
   jobsListClass,
 } from 'circle-design/components/background-tasks';
 import { DRAWER_PARTS, drawerBarClass } from 'circle-design/components/drawer';
+import {
+  PROGRESS_PARTS,
+  progressClass,
+} from 'circle-design/components/progress';
 import { Activity, ChevronRight, Square } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type CSSProperties } from 'react';
 import { useRuntime } from '../app/context';
 import {
   CopyableText,
@@ -14,24 +19,41 @@ import {
   StateDot,
 } from '../components/common';
 import { useCommandTerminal } from '../components/CommandTerminalNavigation';
-import { t } from '../i18n';
+import { t, tn } from '../i18n';
+import { agentActivityText } from '../model/activity';
+import { formatTokens } from '../model/format';
 import { jobDot, sessionJobs } from '../model/jobs';
 import { currentSession } from '../model/state';
-import type { DialogId, Job } from '../model/types';
+import type {
+  DialogId,
+  Job,
+  WorkflowAgentRow,
+  WorkflowRunRecord,
+} from '../model/types';
+import {
+  jobRun,
+  phaseAgents,
+  sendPlace,
+  workflowAgentDot,
+} from '../model/workflows';
 import { ModeButtons } from './mode-chrome';
 
 /**
  * The background jobs mode: the commands Circle runs in the background for this
  * conversation, apart from the terminals the person opens. Running ones first, then the
  * finished, folded. A row opens to the command and the end of its output; a running
- * one can be stopped.
+ * one can be stopped. A workflow's run is a job too: its row opens to how far the run
+ * is, then its phases, each folding, with the agents of a phase as a subagent's rows. A
+ * row there opens that agent's conversation in the subagents mode.
  */
 export function JobsMode({
   selection,
   onDialog,
+  onAgent,
 }: {
   selection: string;
   onDialog: (dialog: DialogId, id?: string) => void;
+  onAgent: (id: string | null) => void;
 }) {
   const { snapshot } = useRuntime();
   const session = currentSession(snapshot);
@@ -45,6 +67,115 @@ export function JobsMode({
     () => new Set(selection ? [selection] : []),
   );
   const [finishedOpen, setFinishedOpen] = useState(true);
+  // A phase is open while it has agents running or waiting, until its heading says otherwise.
+  const [phases, setPhases] = useState<Readonly<Record<string, boolean>>>({});
+  const agentRow = (run: WorkflowRunRecord, agent: WorkflowAgentRow) => {
+    const place = sendPlace(run, agent);
+    const record = agent.agentId
+      ? snapshot.agents.find((one) => one.id === agent.agentId)
+      : undefined;
+    const detail =
+      agent.state === 'failed'
+        ? (agent.error ?? t('failed'))
+        : agent.state === 'running'
+          ? record
+            ? agentActivityText(record)
+            : t('running')
+          : agent.state === 'queued'
+            ? t('waiting')
+            : agent.state === 'stopped'
+              ? t('stopped')
+              : agent.state === 'cached'
+                ? t('saved result')
+                : (agent.result ?? t('done'));
+    const meta = [agent.elapsed, agent.tokens ? formatTokens(agent.tokens) : '']
+      .filter(Boolean)
+      .join(' · ');
+    return (
+      <button
+        key={agent.index}
+        type="button"
+        className={`${AGENTS_PARTS.row} agent-row`}
+        title={detail}
+        disabled={!record}
+        onClick={() => onAgent(agent.agentId ?? null)}
+      >
+        <i
+          className={`${AGENTS_PARTS.dot} overview-dot`}
+          data-state={workflowAgentDot(agent)}
+          aria-hidden
+        />
+        <span className={`${AGENTS_PARTS.text} agent-row-text`}>
+          <span className={`${AGENTS_PARTS.name} agent-row-name`}>
+            {agent.label}
+            {place ? ` #${place}` : ''}
+          </span>
+          <small className={AGENTS_PARTS.detail}>{detail}</small>
+        </span>
+        {meta && (
+          <small className={`${AGENTS_PARTS.time} agent-row-time`}>
+            {meta}
+          </small>
+        )}
+      </button>
+    );
+  };
+  const workflow = (job: Job, run: WorkflowRunRecord) => (
+    <>
+      <div
+        className={progressClass()}
+        data-state={
+          run.status === 'running'
+            ? 'running'
+            : run.status === 'done'
+              ? 'done'
+              : 'failed'
+        }
+        role="progressbar"
+        aria-label={t('agents done')}
+        aria-valuemin={0}
+        aria-valuemax={run.total}
+        aria-valuenow={run.done}
+      >
+        <span className={PROGRESS_PARTS.track}>
+          <span
+            className={PROGRESS_PARTS.fill}
+            style={
+              {
+                '--v': `${run.total ? Math.round((100 * run.done) / run.total) : 0}%`,
+              } as CSSProperties
+            }
+          />
+        </span>
+      </div>
+      {run.phases.map((phase) => {
+        const key = `${job.id}\n${phase.title}`;
+        const shown = phases[key] ?? phase.running + phase.waiting > 0;
+        const rows = phaseAgents(run, phase.title);
+        return (
+          <section className={AGENTS_PARTS.group} key={phase.title}>
+            <h3 className={AGENTS_PARTS.label}>
+              <button
+                type="button"
+                className={`${JOBS_PARTS.groupToggle} jobs-group-toggle`}
+                aria-expanded={shown}
+                disabled={!rows.length}
+                onClick={() =>
+                  setPhases((previous) => ({ ...previous, [key]: !shown }))
+                }
+              >
+                <ChevronRight size={13} className={JOBS_PARTS.chev} />
+                {phase.title || t('agents')} {phase.done}/{phase.total}
+                {phase.failed > 0 &&
+                  ` · ${tn(phase.failed, '{n} failed', '{n} failed')}`}
+              </button>
+            </h3>
+            {shown && rows.map((agent) => agentRow(run, agent))}
+          </section>
+        );
+      })}
+    </>
+  );
   // A job chosen elsewhere (the overview) opens here.
   useEffect(() => {
     if (!selection) return;
@@ -61,6 +192,7 @@ export function JobsMode({
   const card = (job: Job) => {
     const expanded = open.has(job.id);
     const going = ['running', 'waiting', 'stopping'].includes(job.state);
+    const run = jobRun(job, snapshot.workflows);
     return (
       <article
         key={job.id}
@@ -84,6 +216,7 @@ export function JobsMode({
             />
             <span className={`${JOBS_PARTS.name} jobs-title`}>{job.title}</span>
             <span className={`${JOBS_PARTS.time} jobs-time`}>
+              {run ? `${run.done}/${run.total} · ` : ''}
               {job.elapsed}
             </span>
           </button>
@@ -124,7 +257,9 @@ export function JobsMode({
             {terminalErrors[job.id] && (
               <p role="alert">{terminalErrors[job.id]}</p>
             )}
-            {job.output ? (
+            {run ? (
+              workflow(job, run)
+            ) : job.output ? (
               <CopyableText
                 className={`${JOBS_PARTS.output} jobs-output`}
                 text={job.output}

@@ -83,6 +83,11 @@
     },
     {
       "rule": "ownership",
+      "key": "jobs-mode",
+      "issue": 694
+    },
+    {
+      "rule": "ownership",
       "key": "line-row",
       "issue": 694
     },

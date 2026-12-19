@@ -40,7 +40,14 @@ import {
   terminalBand,
   terminalRows,
   AGENT_ROWS,
+  JOB_ROWS,
 } from './strip_rows.js';
+import type { WorkflowRunView } from '../workflows.js';
+import {
+  workflowPage,
+  type WorkflowPage,
+  type WorkflowPageState,
+} from './workflow_page.js';
 import {
   terminalScreenLines,
   terminalScreenRows,
@@ -144,6 +151,19 @@ export interface ScreenState {
   hoverButton?: BandAction;
   // The strip's first row when you scrolled it with the wheel; unset, it follows the selection.
   stripStart?: number;
+  // The job whose strip row is under the mouse, when it is a workflow's.
+  hoverJob?: string;
+  /** This conversation's workflow runs, while one is running or its page is open. */
+  workflowRuns?: WorkflowRunView[];
+  /** The workflow run whose page is open, and what the page shows. */
+  workflowPage?: WorkflowPageState;
+  // The row or button of the run's page under the mouse.
+  workflowHover?: string;
+  /** Set by renderScreen: what the run's page drew, and the screen rows of its band and of its columns. */
+  workflowView?: { page: WorkflowPage; bandRow: number; top: number };
+  /** Set by renderScreen: the screen row of the strip's first job row, the jobs its rows show
+   * and, for a workflow's job, its run. */
+  stripJobs?: { row: number; jobs: string[]; runs: (string | undefined)[] };
   agentDetail?: SubagentView;
   /** Set by renderScreen: the screen row of a subagent page's band and its buttons. */
   pageButtons?: { row: number; spans: DetailBand['spans'] };
@@ -591,7 +611,12 @@ function stripRows(
   state: ScreenState,
   width: number,
   height: number,
-): { rows: string[]; ids: string[]; scrollable: boolean } {
+): {
+  rows: string[];
+  ids: string[];
+  scrollable: boolean;
+  jobs: { at: number; shown: Job[] };
+} {
   // Only what runs: a subagent that ended leaves the strip, selected or open or not.
   const agents = (state.subagents ?? []).filter(
     (agent) =>
@@ -603,7 +628,12 @@ function stripRows(
     (one) => one.held || one.state === 'connecting' || one.state === 'ready',
   );
   if (!agents.length && !jobs.length && !terminals.length)
-    return { rows: [], ids: [], scrollable: false };
+    return {
+      rows: [],
+      ids: [],
+      scrollable: false,
+      jobs: { at: 0, shown: [] },
+    };
   const now = Date.now();
   const most = Math.min(AGENT_ROWS, Math.max(1, Math.floor((height - 8) / 3)));
   const last = Math.max(0, agents.length - most);
@@ -626,10 +656,20 @@ function stripRows(
       now,
     }),
   );
+  const jobMax = Math.floor(
+    (height - rows.length - (state.todos.length ? 14 : 8)) / 2,
+  );
+  const jobsAt = rows.length;
   rows.push(
     ...jobRows(jobs, {
       width,
       now,
+      runs: new Map(
+        (state.workflowRuns ?? []).flatMap((run) =>
+          run.job ? [[run.job, run] as const] : [],
+        ),
+      ),
+      ...(state.hoverJob ? { hover: state.hoverJob } : {}),
       // A job's tokens: its subagent's and those of the subagents that one started
       tokens: (state.subagents ?? []).reduce(
         (sum, agent) =>
@@ -638,9 +678,7 @@ function stripRows(
             : sum,
         new Map<string, number>(),
       ),
-      max: Math.floor(
-        (height - rows.length - (state.todos.length ? 14 : 8)) / 2,
-      ),
+      max: jobMax,
     }),
   );
   rows.push(
@@ -654,6 +692,10 @@ function stripRows(
     rows,
     ids: visible.map((agent) => agent.id),
     scrollable: agents.length > most,
+    jobs: {
+      at: jobsAt,
+      shown: jobs.slice(0, Math.max(1, Math.min(JOB_ROWS, jobMax))),
+    },
   };
 }
 export interface ScreenCursor {
@@ -680,6 +722,7 @@ export function renderScreen(
     rows: strip,
     ids: stripIds,
     scrollable: stripScrollable,
+    jobs: stripJobs,
   } = stripRows(state, width, height);
   // The plan frame stays up while a card asks: the plan-exit card is about it, so the plan
   // you would implement sits above the card instead of being hidden by it.
@@ -842,6 +885,14 @@ export function renderScreen(
     );
   let transcript: string[];
   const prompts: PromptRow[] = [];
+  // The workflow run whose page is open, unless another page is.
+  const run =
+    state.workflowPage &&
+    !state.agentDetail &&
+    !state.jobDetail &&
+    !state.terminalDetail
+      ? state.workflowRuns?.find((one) => one.id === state.workflowPage!.run)
+      : undefined;
   // A subagent's page: its band stays under the header, its record scrolls under the band.
   let band: DetailBand | undefined;
   if (state.agentDetail) {
@@ -877,7 +928,8 @@ export function renderScreen(
     transcript = transcriptRows(
       state,
       width,
-      !state.jobDetail &&
+      !run &&
+        !state.jobDetail &&
         !state.terminalDetail &&
         !state.dialog &&
         !state.picker
@@ -917,6 +969,25 @@ export function renderScreen(
     } catch {
       transcript = ['The device screen is gone.'];
     }
+  }
+  // A workflow run's page: its band under the header, and under it the two columns, drawn
+  // for the rows there are. What it settled (a phase and an agent that exist, a list and a
+  // record where they can be) is the state the next key starts from.
+  let workflow: WorkflowPage | undefined;
+  if (run && state.workflowPage) {
+    workflow = workflowPage(run, state.workflowPage, {
+      width,
+      height: Math.max(1, height - bottom.length - 2 - 2),
+      subagents: state.subagents ?? [],
+      ...(state.workflowHover ? { hover: state.workflowHover } : {}),
+      expanded: Boolean(state.thinkingExpanded),
+      ...(state.thinkingSeconds
+        ? { thinkingSeconds: state.thinkingSeconds }
+        : {}),
+    });
+    state.workflowPage = workflow.state;
+    bandRows = workflow.band;
+    transcript = workflow.rows;
   }
   // two header rows (and a page's band) above the transcript
   const hasPromptLine = prompts.length > 0 && height - bottom.length - 2 > 1;
@@ -987,6 +1058,7 @@ export function renderScreen(
         !state.agentDetail &&
         !state.jobDetail &&
         !state.terminalDetail &&
+        !workflow &&
         state.welcome.length > 0 &&
         first < state.welcome.length,
     },
@@ -1019,6 +1091,19 @@ export function renderScreen(
     first,
     total: transcript.length,
   };
+  state.workflowView = workflow && {
+    page: workflow,
+    bandRow: headerHeight - bandRows.length - Math.max(0, rows.length - height),
+    top: headerHeight - Math.max(0, rows.length - height),
+  };
+  // The strip's job rows that are a workflow's answer the mouse.
+  state.stripJobs = stripJobs.shown.some((job) => job.workflow)
+    ? {
+        row: Math.min(rows.length, height) - strip.length + stripJobs.at,
+        jobs: stripJobs.shown.map((job) => job.id),
+        runs: stripJobs.shown.map((job) => job.workflow?.run),
+      }
+    : undefined;
   state.pageButtons = band && {
     row: headerHeight - band.rows.length - Math.max(0, rows.length - height),
     spans: band.spans,
