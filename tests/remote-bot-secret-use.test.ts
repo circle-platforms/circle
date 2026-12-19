@@ -540,17 +540,27 @@ test(
 // An SSH console has a host key he confirmed, so a password typed into it goes to a device he agreed to. A Telnet console has no key to
 // confirm and the model can name any address: the password goes in only on a device he said yes to for that password.
 
-/** The card of the question he is asked about, the first of those waiting that says so. */
+/**
+ * The card of the question he is asked about, the first of those waiting that says so. The wait ends on that state alone: how
+ * long the turn takes to reach the question (a console's own settle time is part of it) decides nothing. With `answering`, the
+ * cards that wait meanwhile and are not that question (the ordinary approvals of manual mode) are answered so, whenever they come.
+ */
 async function cardAbout(
   turn: ReturnType<typeof bot>,
   owner: string,
   words: RegExp,
+  answering?: 'allow_once',
 ) {
   await until(
-    () =>
-      turn
+    () => {
+      const waiting = turn
         .history(owner)
-        .approvals.some((a) => a.status === 'pending' && words.test(a.summary)),
+        .approvals.filter((a) => a.status === 'pending');
+      if (waiting.some((a) => words.test(a.summary))) return true;
+      if (answering)
+        for (const other of waiting) turn.decide(owner, other, answering);
+      return false;
+    },
     {
       timeout: 20_000,
       label: () =>
@@ -568,22 +578,11 @@ async function cardAbout(
 }
 
 /** Answers the cards that are not the question asked about (the ordinary approvals of manual mode) until that one waits. */
-async function cardAmong(
+const cardAmong = (
   turn: ReturnType<typeof bot>,
   owner: string,
   words: RegExp,
-) {
-  for (let round = 0; round < 12; round++) {
-    const waiting = turn
-      .history(owner)
-      .approvals.filter((a) => a.status === 'pending');
-    const found = waiting.find((a) => words.test(a.summary));
-    if (found) return found;
-    if (waiting[0]) turn.decide(owner, waiting[0], 'allow_once');
-    await new Promise((resolve) => setTimeout(resolve, 50));
-  }
-  return cardAbout(turn, owner, words);
-}
+) => cardAbout(turn, owner, words, 'allow_once');
 
 const telnetTo = (port: number) =>
   ['terminal_connect', { transport: 'telnet', host: '127.0.0.1', port }] as [
