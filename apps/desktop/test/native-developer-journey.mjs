@@ -41,7 +41,12 @@ import {
   runNativeTerminalJourney,
 } from './helpers/native-terminal-journey.mjs';
 import { openNativeProjectFile } from './helpers/native-project-file.mjs';
-import { holdMenuExit } from './helpers/menu-exit.mjs';
+import { assertNoMenuExit, holdMenuExit } from './helpers/menu-exit.mjs';
+import {
+  installPtyInputRecorder,
+  readTerminalText,
+  writePtyInputEvidence,
+} from './helpers/pty-input-evidence.mjs';
 import { designComponent } from './helpers/design.mjs';
 import { runNativeKeyboardJourney } from './helpers/native-keyboard-journey.mjs';
 import { runNativeInputRecovery } from './helpers/native-input-recovery.mjs';
@@ -55,6 +60,7 @@ import {
   runNativeEditorJourney,
 } from './helpers/native-editor-journey.mjs';
 import {
+  JOURNEY_PROMPT,
   journeyShellInput,
   isolatedJourneyPath,
   assertBundledJourneyNode,
@@ -946,6 +952,8 @@ try {
     const panel = await openNativeTerminalInspector(page);
     const prior = new Set((await query('terminal', 'list')).map((t) => t.id));
     await page.emulateMedia({ reducedMotion: 'no-preference' });
+    // How many bytes of what is typed below each input step saw: counts, never text.
+    await installPtyInputRecorder(page);
     let finishExit;
     await chooseNewLocalTerminal(page, panel, {
       beforeSelect: async () => {
@@ -971,29 +979,58 @@ try {
     );
     assert.match((await tab.innerText()).trim(), /^terminal \d+$/);
     assert.equal(await realpath(shell.cwd), await realpath(repo));
-    const terminal = panel.locator(
-      `#terminal-${shell.id} .xterm-helper-textarea`,
+    // The new shell takes the keyboard by itself once its menu has gone; nothing here
+    // gives it (#702). The menu has no exit animation, so it has gone before the input
+    // starts; with one, its exit would be finished after the first keys.
+    await until(
+      () =>
+        page.evaluate(
+          (id) => !!document.activeElement?.closest(`#terminal-${id}`),
+          shell.id,
+        ),
+      'the new shell takes the keyboard',
     );
-    await terminal.focus();
-    // Finish the real menu exit after input starts: this schedule exposed lost stdin
-    // on Linux, while fast local typing could finish before the focus-return callback.
     const [first, ...rest] = journeyShellInput();
     await page.keyboard.type(first.slice(0, 4));
     const closed = await finishExit();
+    assertNoMenuExit(closed, 'the + menu');
     assert.equal(
       closed.terminal,
       `terminal-${shell.id}`,
       `menu exit preserves real PTY input focus: ${JSON.stringify(closed)}`,
     );
     await page.keyboard.type(first.slice(4));
-    for (const chunk of rest) await page.keyboard.type(chunk);
-    await until(async () => {
-      const log = await query('terminal', 'replay', {
-        id: shell.id,
-        limit: 512,
-      });
-      return JSON.stringify(log).includes('JOURNEY_ECHO:native-input');
-    }, 'PTY receives actual stdin');
+    try {
+      await until(
+        async () =>
+          (await readTerminalText(query, shell.id)).includes(JOURNEY_PROMPT),
+        'the shell reads the next line',
+      );
+      for (const chunk of rest) await page.keyboard.type(chunk);
+      await until(
+        async () =>
+          (await readTerminalText(query, shell.id)).includes(
+            'JOURNEY_ECHO:native-input',
+          ),
+        'PTY receives actual stdin',
+      );
+    } catch (error) {
+      // Where the keys went: lost in the window, refused, or accepted by the main process.
+      await writePtyInputEvidence({
+        page,
+        query,
+        terminalId: shell.id,
+        file: join(output, 'pty-input-evidence.json'),
+      }).catch(() => {});
+      throw error;
+    } finally {
+      await page
+        .evaluate(() => {
+          delete window.__circleNativeTerminalInput;
+          delete window.__journeyTerminalInput;
+        })
+        .catch(() => {});
+    }
     await screenshot('03-interactive-terminal');
   });
   await check(
