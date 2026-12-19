@@ -1,4 +1,7 @@
-import { terminalKeyboardClaimed } from './terminal-keyboard';
+import {
+  endTerminalKeyboardHold,
+  terminalKeyboardClaimed,
+} from './terminal-keyboard';
 
 /** Ctrl+N / new session. The keyboard moves to the composer in the same turn
  * the gesture starts, including off a sidebar row. Keys typed before the empty
@@ -186,6 +189,8 @@ function scheduleRefocus(): void {
 /** Call synchronously when the gesture starts, before any await. */
 export function armComposerFocus(): void {
   if (typeof document === 'undefined') return;
+  // A terminal still being made loses the keyboard to the new conversation's composer.
+  endTerminalKeyboardHold('new session');
   // A second arm in the same gesture (the key handler, then the command)
   // must keep keys already typed.
   if (pending && !sealed) {
