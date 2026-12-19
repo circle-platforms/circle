@@ -48,6 +48,67 @@ test('component gate runs real child processes serially and retains the first fa
   );
 });
 
+test('a suite is ended when it says nothing for the limit, however long it takes while it speaks (#714)', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'circle-component-silence-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const outputRoot = join(root, 'evidence');
+  // Each step waits for the test's word, a file, so the clock is the test's alone
+  const speaks = join(root, 'speaks.mjs');
+  await writeFile(
+    speaks,
+    `import {existsSync} from 'node:fs'; const go=(name)=>new Promise((done)=>{const look=setInterval(()=>{if(existsSync(${JSON.stringify(root)}+'/'+name)){clearInterval(look);done();}},5);});
+for (const step of ['one','two','three']) { console.log('step '+step); await go(step); }`,
+  );
+  const stops = join(root, 'stops.mjs');
+  await writeFile(
+    stops,
+    "console.log('then silence');setInterval(()=>{},1000);",
+  );
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const run = runComponentSuites({
+    suites: [speaks, stops],
+    outputRoot,
+    nodeArguments: [],
+  });
+  run.catch(() => {});
+  const said = (suite: string, words: string) =>
+    new Promise<void>((done) => {
+      const look = setInterval(async () => {
+        const [attempt] = await readdir(outputRoot).catch(() => []);
+        if (!attempt) return;
+        const log = await readFile(
+          join(outputRoot, attempt, suite, 'output.log'),
+          'utf8',
+        ).catch(() => '');
+        if (!log.includes(words)) return;
+        clearInterval(look);
+        done();
+      }, 5);
+    });
+  for (const step of ['one', 'two', 'three']) {
+    await said('1-speaks', 'step ' + step);
+    t.mock.timers.tick(170_000);
+    await writeFile(join(root, step), '');
+  }
+  await said('2-stops', 'then silence');
+  t.mock.timers.tick(180_000);
+  await assert.rejects(run, /2-stops said nothing for 180 s; evidence/);
+  const [attempt] = await readdir(outputRoot);
+  const receipt = JSON.parse(
+    await readFile(join(outputRoot, attempt!, 'receipt.json'), 'utf8'),
+  );
+  assert.deepEqual(
+    receipt.suites.map((suite: { state: string; timedOut: boolean }) => [
+      suite.state,
+      suite.timedOut,
+    ]),
+    [
+      ['passed', false],
+      ['failed', true],
+    ],
+  );
+});
+
 test('the component gate preserves prior journeys and includes each native regression once', () => {
   const original = [
     'editor-ui.mjs',

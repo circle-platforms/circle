@@ -120,8 +120,10 @@ export async function runComponentSuites({
     new URL('./helpers/component-evidence.mjs', import.meta.url).href,
   ],
   environment = process.env,
-  // The live-pressure suite drives eight runtimes and a PTY; shared runners need over 90 s.
-  timeoutMs = 180_000,
+  // A suite is ended when it says nothing for this long, not when it takes long in all:
+  // the live-pressure suite took 56 to 173 s on shared runners, as fast as they were, while
+  // it said each phase (#714). The quietest suite needs about 150 s to its first word there.
+  silentMs = 180_000,
 } = {}) {
   const selected = suites.map((file, position) => ({ file, position }));
   const run = shard
@@ -178,12 +180,18 @@ export async function runComponentSuites({
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     let timedOut = false;
-    const timer = setTimeout(() => {
-      timedOut = true;
-      child.kill();
-    }, timeoutMs);
+    let timer;
+    const heard = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        timedOut = true;
+        child.kill();
+      }, silentMs);
+    };
+    heard();
     for (const stream of [child.stdout, child.stderr])
       stream.on('data', (chunk) => {
+        if (!timedOut) heard();
         log.write(chunk);
         process.stdout.write(chunk);
       });
@@ -202,7 +210,9 @@ export async function runComponentSuites({
     });
     await save();
     if (result.state !== 'passed')
-      throw Error(`component UI failed: ${name}; evidence: ${directory}`);
+      throw Error(
+        `component UI failed: ${name}${timedOut ? ` said nothing for ${silentMs / 1000} s` : ''}; evidence: ${directory}`,
+      );
   }
   receipt.finishedAt = new Date().toISOString();
   await save();
