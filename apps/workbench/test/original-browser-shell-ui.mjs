@@ -455,9 +455,11 @@ try {
       );
       assert.equal(folded.visibility, 'hidden', `${column}: ${folded.frame}`);
     }
+    // Pressed without the pointer, which would stay on the button: its tip opens after a
+    // moment, and an open tip takes the next escape for itself, before the mode below.
     await page
       .getByRole('button', { name: 'show or hide the sidebar', exact: true })
-      .click();
+      .evaluate((node) => node.click());
     checks.push({ scenario: 'a folded column is hidden at once' });
   }
   // A mode lying over the conversation in a narrow window leaves nothing of it in reach of
@@ -489,6 +491,9 @@ try {
       name: 'message',
       exact: true,
     });
+    // Nor does one from the pictures above: the pointer rests where nothing has a tip
+    await page.mouse.move(width / 2, 300);
+    await page.locator('.ch-tooltip').waitFor({ state: 'detached' });
     const draft = `draft under the browser at ${width}px`;
     await composer.fill(draft);
     await composer.focus();
