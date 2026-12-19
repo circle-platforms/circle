@@ -626,10 +626,17 @@ try {
             .getAttribute('title'),
           'src/connection.ts',
         );
-        assert.equal(
-          await scope('this session').getAttribute('aria-pressed'),
-          'true',
-        );
+        // The mode takes the file it was sent in an effect after it shows, so the list that
+        // has it is waited for rather than read at once (the file may be the first row of
+        // either list, so the row above can already be the chosen one).
+        await page
+          .locator('.changes-mode')
+          .getByRole('button', {
+            name: 'this session',
+            exact: true,
+            pressed: true,
+          })
+          .waitFor();
       }
       await button(page, 'changes', false).click();
       await captureModes(page, 'en', theme, width);
