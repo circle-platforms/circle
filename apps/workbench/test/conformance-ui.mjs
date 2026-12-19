@@ -3,7 +3,7 @@
 // A check's own bare controls pass inside data-check-scaffold (#699) and fail outside it.
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { mkdtemp, rm, stat } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -21,14 +21,22 @@ const pages = {
   '/overflow':
     '<div class="ch-card" style="width:300px;padding:12px"><button class="ch-btn" style="width:60px;white-space:nowrap;overflow:visible">a label far too long for its button</button></div>',
 };
+// The library's own sheet: without it every colour and font here would be the browser's, not a token
+const sheet = await readFile(
+  new URL(import.meta.resolve('circle-design/workbench.css')),
+);
 const server = createServer((request, response) => {
+  if (request.url === '/workbench.css')
+    return response
+      .writeHead(200, { 'content-type': 'text/css; charset=utf-8' })
+      .end(sheet);
   const body = pages[request.url];
   response.writeHead(body ? 200 : 404, {
     'content-type': 'text/html; charset=utf-8',
   });
   response.end(
     body
-      ? `<!doctype html><html><body style="margin:0;font:14px sans-serif">${body}</body></html>`
+      ? `<!doctype html><html><head><link rel="stylesheet" href="/workbench.css"></head><body style="margin:0;font:var(--t-body);color:var(--text-primary)">${body}</body></html>`
       : '',
   );
 });
@@ -51,7 +59,7 @@ try {
   await page.goto(`${base}/bare`);
   await assert.rejects(
     page.screenshot({ path: join(out, 'bare.png') }),
-    /breaks the design library's rules[\s\S]*native-control button: [^\n]*— div > button "show drawer"$/,
+    /breaks the design library's rules[\s\S]*native-control button: [^\n]*— div > button "show drawer"(\n|$)/,
   );
   await page.goto(`${base}/overflow`);
   const picture = join(out, 'overflow.png');
