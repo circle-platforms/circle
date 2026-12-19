@@ -44,25 +44,3 @@ export async function settledLayout(page, selectors = BROWSER_LAYOUT) {
   }
   throw Error('the layout did not settle: ' + previous);
 }
-
-/**
- * Waits for the frame's own moves to end: in a narrow window the drawer slides in over the
- * conversation, and out again, and the sidebar slides in and out below 760 px. A box measured
- * while one runs is part way there.
- */
-export async function frameMoved(page) {
-  await page.evaluate(() =>
-    Promise.all(
-      document
-        .getAnimations()
-        .filter(
-          (animation) =>
-            animation.effect?.target instanceof Element &&
-            animation.effect.target.matches(
-              '.ch-wb-layout, .ch-wb-layout > :is(.ch-wb-nav, .ch-wb-drawer, .ch-wb-scrim)',
-            ),
-        )
-        .map((animation) => animation.finished.catch(() => {})),
-    ),
-  );
-}

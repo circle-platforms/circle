@@ -9,7 +9,7 @@ import { launchTestBrowser } from './helpers/browser.mjs';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import { mkdir, writeFile } from 'node:fs/promises';
-import { frameMoved, settledLayout } from './helpers/settled-layout.mjs';
+import { settledLayout } from './helpers/settled-layout.mjs';
 const root = fileURLToPath(new URL('..', import.meta.url));
 const out =
   process.env.CIRCLE_BROWSER_CHROME_EVIDENCE ||
@@ -295,8 +295,8 @@ try {
     'a dialog that closes, or a window that comes back, places the page with no frames coming',
   );
 
-  // In a narrow window the drawer slides in over the conversation, moving the page's box
-  // without changing its size: the page follows it, and is placed where the slide ends.
+  // In a narrow window the drawer opens over the conversation, at the page's last place or
+  // another with the same size: the page is placed in the box it has there.
   await page.setViewportSize({ width: 900, height: 820 });
   await page.locator(".ch-wb[data-inspector-mode='closed']").waitFor({
     state: 'attached',
@@ -305,7 +305,6 @@ try {
   await page.locator(".ch-wb[data-inspector-mode='overlay']").waitFor({
     state: 'attached',
   });
-  await frameMoved(page);
   await settledLayout(page);
   await page.waitForFunction(
     () => {
@@ -321,8 +320,8 @@ try {
     null,
     { timeout: 3000, polling: 100 },
   );
-  const slid = await viewportRect();
-  assert.ok(slid[0] + slid[2] <= 901, JSON.stringify(slid));
+  const over = await viewportRect();
+  assert.ok(over[0] + over[2] <= 901, JSON.stringify(over));
   await page.setViewportSize({ width: 1400, height: 820 });
   await page
     .locator(
@@ -333,7 +332,7 @@ try {
   await openBrowser();
   await placedLast(true);
   checks.push(
-    'the page follows the drawer sliding in over a narrow conversation',
+    'the page is placed in the drawer that opens over a narrow conversation',
   );
 
   // Tabs: an icon or a spinner, the title cut short with all of it as the tooltip,
