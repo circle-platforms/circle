@@ -87,7 +87,7 @@ export function JobsMode({
               {job.elapsed}
             </span>
           </button>
-          <span className={`${JOBS_PARTS.actions} row-actions`}>
+          <span className={JOBS_PARTS.actions}>
             {expanded && openTerminal && job.terminal && job.toolCallId && (
               <OpenInTerminalButton
                 open={(trigger) =>
@@ -144,7 +144,8 @@ export function JobsMode({
   };
   return (
     <section
-      className="jobs-mode"
+      className={DRAWER_PARTS.mode}
+      data-drawer-mode="jobs"
       aria-label={t('{title} panel', { title: t('background jobs') })}
     >
       <header className={`${drawerBarClass()} mode-toolbar`}>

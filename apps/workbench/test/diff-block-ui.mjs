@@ -57,7 +57,7 @@ try {
     await page.goto(
       `${server.resolvedUrls.local[0]}test/response-readability-ui.html?language=${language}&theme=${theme}#/session/session1`,
     );
-    await page.locator('.overview-column .overview-card').first().waitFor();
+    await page.locator('.ch-wb-overview .overview-card').first().waitFor();
     await page.evaluate((rows) => {
       window.readabilityFixture.runtime.change((state) => {
         const session = state.sessions.find((item) => item.id === 'session1');
@@ -109,7 +109,7 @@ try {
       const lineHeight = parseFloat(getComputedStyle(pre).lineHeight);
       const textLeft = (row) =>
         Math.round(
-          row.querySelector('.diff-text').getBoundingClientRect().left,
+          row.querySelector('.ch-diff-code').getBoundingClientRect().left,
         );
       const body = rows.filter((row) => row.querySelector('.diff-gutter'));
       return {

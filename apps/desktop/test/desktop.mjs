@@ -578,7 +578,7 @@ async function chromeControls() {
     async () => !(await shown()),
     'the page steps aside for the menu',
   );
-  await page.locator('.browser-frozen').waitFor();
+  await page.locator('.ch-browser-still').waitFor();
   await page.screenshot({ path: join(output, 'browser-menu.png') });
   await page.keyboard.press('Escape');
   await page.getByRole('menu').waitFor({ state: 'detached' });
@@ -875,7 +875,7 @@ try {
       ),
       renderer: await page.evaluate(() => {
         const rect = document
-          .querySelector('.native-browser-viewport')
+          .querySelector('.ch-browser-page')
           ?.getBoundingClientRect();
         return {
           width: innerWidth,
@@ -946,7 +946,7 @@ try {
   const matchesBox = async (views) => {
     const box = await page.evaluate(() => {
       const rect = document
-        .querySelector('.native-browser-viewport')
+        .querySelector('.ch-browser-page')
         ?.getBoundingClientRect();
       return rect && rect.width >= 1
         ? {
@@ -1018,10 +1018,10 @@ try {
   await page.keyboard.press('Escape');
   await page.getByRole('menu').waitFor({ state: 'detached' });
   await waitHttp(matchesBox, 'native page did not return after the menu');
-  // The browser offers the full view beside the conversation; a narrow window (1050
-  // pixels or less) lays the mode over the conversation and offers none
+  // The browser offers the full view beside the conversation; a narrow window (under
+  // 1050 pixels) lays the mode over the conversation and offers none
   const narrowWindow = await page.evaluate(
-    () => matchMedia('(max-width: 1050px)').matches,
+    () => matchMedia('(width < 1050px)').matches,
   );
   assert.equal(
     await page.getByRole('button', { name: 'full view', exact: true }).count(),
@@ -1476,10 +1476,17 @@ try {
     await browserToggle.click();
   await page.locator('.inspector[data-inspector-panel="browser"]').waitFor();
   await route('/home');
-  await page.locator('.home').waitFor();
-  await page.locator('.inspector[data-inspector-panel="browser"]').waitFor();
+  await page.locator('.ch-wb-home').waitFor();
+  // In a narrow window the mode would lie over the home page, which has no mode buttons to
+  // close it with: it stays open but is not drawn until the conversation is back (#692).
+  const narrowHome = await page.evaluate(
+    () => matchMedia('(width < 1050px)').matches,
+  );
+  await page
+    .locator('.inspector[data-inspector-panel="browser"]')
+    .waitFor({ state: narrowHome ? 'hidden' : 'visible' });
   assert.equal(
-    await page.locator('.drawer-mode-toolbar').count(),
+    await page.locator('.ch-wb-modes').count(),
     0,
     'the home view shows the mode buttons',
   );
@@ -1489,6 +1496,7 @@ try {
     .waitFor();
   await browserToggle.waitFor();
   assert.equal(await browserToggle.getAttribute('aria-pressed'), 'true');
+  await page.locator('.inspector[data-inspector-panel="browser"]').waitFor();
   checks.push(
     'the home view hides the mode buttons and the drawer keeps the mode the session had open',
   );

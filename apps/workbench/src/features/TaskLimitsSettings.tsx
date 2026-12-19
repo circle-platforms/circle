@@ -119,7 +119,7 @@ export function TaskLimitsSettings({ sessionId }: { sessionId: string }) {
         </p>
       )}
       {requiresStart && !problem && (
-        <p role="status" className="task-limits-start">
+        <p role="status" className={BASE.actions}>
           <Button
             disabled={busy}
             onClick={() => {

@@ -43,7 +43,11 @@ test('a failed turn restored from the history is the same failure line as when i
     at: '2026-11-09T00:00:00Z',
   });
   for (const markup of [happened, restored]) {
-    assert.match(markup, /class="line-row failure-row" role="alert"/);
+    // The library's failed line is the alert itself, with no box of the workbench's around it
+    assert.match(
+      markup,
+      /<section class="ch-stream line-row failure-row" data-state="error" role="alert"/,
+    );
     assert.match(
       markup,
       /<p class="ch-stream-cause runtime-failure-cause">✖ model output limit reached; response incomplete<\/p>/,

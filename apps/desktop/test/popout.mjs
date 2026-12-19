@@ -126,7 +126,7 @@ try {
   await main.waitForFunction(() => !!window.circleDesktop, null, {
     timeout: 30000,
   });
-  await main.locator('.topbar').waitFor({ timeout: 30000 });
+  await main.locator('.ch-wb-head').waitFor({ timeout: 30000 });
   // Wider than the pop-out (920×640), as a maximized drawer is on a real screen. The
   // window itself is resized, not the page's viewport: a viewport larger than the window
   // a small screen allows would measure boxes the window does not have.
@@ -650,18 +650,16 @@ try {
   // The drawer let go of the mode, and its button is marked as popped out,
   // not as the open drawer.
   await main.locator('.work-drawer').waitFor({ state: 'hidden' });
-  await main.locator('.drawer-mode-button.popped').waitFor();
+  await main.locator('.ch-wb-modes > .ch-icon-btn--away').waitFor();
   const browserButton = main.getByRole('button', {
     name: 'browser panel',
     exact: true,
   });
   assert.equal(await browserButton.getAttribute('aria-pressed'), 'false');
   assert.equal(
-    await browserButton.evaluate((node) => node.classList.contains('active')),
-    false,
-  );
-  assert.equal(
-    await browserButton.evaluate((node) => node.classList.contains('popped')),
+    await browserButton.evaluate((node) =>
+      node.classList.contains('ch-icon-btn--away'),
+    ),
     true,
   );
 
@@ -886,7 +884,7 @@ try {
   await main.evaluate((id) => {
     location.hash = '#/session/' + id;
   }, sessionId);
-  await main.locator('.drawer-mode-button.popped').waitFor();
+  await main.locator('.ch-wb-modes > .ch-icon-btn--away').waitFor();
 
   // The button of a popped mode brings its window forward instead of opening the drawer.
   await main.getByRole('button', { name: /browser panel/ }).click();
@@ -915,7 +913,7 @@ try {
   assert.deepEqual(await main.evaluate(() => window.circleDesktop.popouts()), [
     { kind: 'browser', sessionId },
   ]);
-  await main.locator('.drawer-mode-button.popped').waitFor();
+  await main.locator('.ch-wb-modes > .ch-icon-btn--away').waitFor();
   await until(async () => (await views()).browser >= 1, 'the page moved along');
   assert.equal((await views()).main, 0);
   await pageOnScreen('#/popout/browser/');
@@ -930,7 +928,7 @@ try {
   await until(async () => (await views()).main >= 1, 'the page is back');
   await main.locator('.work-drawer').waitFor({ state: 'visible' });
   await main
-    .locator('.drawer-mode-button.popped')
+    .locator('.ch-wb-modes > .ch-icon-btn--away')
     .waitFor({ state: 'detached' });
   assert.equal(
     await main
@@ -1014,7 +1012,10 @@ try {
     'the window closes again',
   );
   await main.locator('.work-drawer').waitFor({ state: 'visible' });
-  assert.equal(await main.locator('.drawer-mode-button.popped').count(), 0);
+  assert.equal(
+    await main.locator('.ch-wb-modes > .ch-icon-btn--away').count(),
+    0,
+  );
   await until(
     async () => (await shownPage('main')).text === 'popped page',
     'the page is back in the drawer again',
@@ -1033,7 +1034,7 @@ try {
     'the terminal window',
   );
   await terminal.locator('.term-tabbar').waitFor();
-  await main.locator('.drawer-mode-button.popped').waitFor();
+  await main.locator('.ch-wb-modes > .ch-icon-btn--away').waitFor();
   // A terminal's window passes a selection to the main window's message box.
   assert.deepEqual(await attach(terminal, sessionId, selection), {
     saved: true,
@@ -1306,7 +1307,7 @@ try {
   const terminalPane = live.locator('[data-inspector-resource="terminal"]');
   // The empty terminal has no button of its own; the tab bar's + opens one.
   await newLocalTerminal(live, terminalPane);
-  const localScreen = live.locator('.native-terminal-screen').first();
+  const localScreen = live.locator('[data-testid="terminal-screen"]').first();
   await localScreen
     .locator('.xterm-screen')
     .waitFor({ timeout: patience(20000) });
@@ -1360,9 +1361,14 @@ try {
       .replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '')
       .replace(/\x1b[@-Z\\-_]/g, '')
       .replace(/[\x00-\x20\x7f]/g, '');
-  // Filled without a click: in a narrow window the terminal lies over the
-  // conversation, and its screen is what a click there would hit.
-  await message.fill('stays in the composer');
+  // Filled without a click: its screen is what a click there would hit. In a
+  // narrow window the terminal lies over the conversation, which is then inert
+  // (#692): the composer can be neither filled nor focused, and stays as it was.
+  const covered = await live
+    .locator('.ch-wb-main')
+    .evaluate((node) => node.inert);
+  const draft = covered ? await message.inputValue() : 'stays in the composer';
+  if (!covered) await message.fill(draft);
   const beforeKeys = (await shellOutput()).sequence;
   await localScreen.click({ delay: 0 });
   const localTyping = live.keyboard.type('abc', { delay: 12 });
@@ -1382,7 +1388,7 @@ try {
     20000,
     async () => (await shellOutput(beforeKeys)).text,
   );
-  assert.equal(await message.inputValue(), 'stays in the composer');
+  assert.equal(await message.inputValue(), draft);
   // This conversation's terminals as the main process lists them, for every window.
   const terminalRows = () =>
     live.evaluate(async (sessionId) => {
@@ -1492,7 +1498,9 @@ try {
   await until(
     () =>
       liveTerminal
-        .locator('.native-terminal-surface:not([hidden]) .xterm-rows > div')
+        .locator(
+          '[data-testid="terminal-screen"]:not([hidden]) .xterm-rows > div',
+        )
         .evaluateAll(
           (rows, mark) => rows.some((row) => row.textContent.trim() === mark),
           mark,
@@ -1586,7 +1594,7 @@ try {
       name,
       url: page.url(),
       terminals: await page
-        .locator('.native-terminal-surface')
+        .locator('[data-testid="terminal-screen"]')
         .evaluateAll((surfaces) =>
           surfaces.map((surface) => ({
             hidden: surface.hidden,

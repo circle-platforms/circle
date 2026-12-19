@@ -6,25 +6,32 @@ import '../src/styles/developer-workbench.css';
 let broken = false;
 function IndependentResource() {
   if (broken) throw Error('controlled resource render failure');
-  return <input aria-label="terminal search" defaultValue="retained query" />;
+  return (
+    <input
+      data-check-scaffold
+      aria-label="terminal search"
+      defaultValue="retained query"
+    />
+  );
 }
 function Fixture() {
   const [revision, setRevision] = useState(0);
   const [resource, setResource] = useState('first');
   return (
     <main data-revision={revision}>
-      <label>
+      <label data-check-scaffold>
         conversation draft
         <textarea
           aria-label="conversation draft"
           defaultValue="working draft"
         />
       </label>
-      <label>
+      <label data-check-scaffold>
         editor buffer
         <textarea aria-label="editor buffer" defaultValue="unsaved source" />
       </label>
       <button
+        data-check-scaffold
         onClick={() => {
           broken = true;
           setRevision((value) => value + 1);
@@ -33,6 +40,7 @@ function Fixture() {
         fail resource
       </button>
       <button
+        data-check-scaffold
         onClick={() => {
           broken = false;
         }}
@@ -40,6 +48,7 @@ function Fixture() {
         repair source
       </button>
       <button
+        data-check-scaffold
         onClick={() => {
           broken = false;
           setResource('second');

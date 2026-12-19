@@ -66,7 +66,7 @@ try {
       ['documents.resolveSource', 'documents.readImage'],
       'a picture is never read as text',
     );
-    assert.equal(await page.locator('.file-source-editor').count(), 0);
+    assert.equal(await page.locator('.native-code-editor').count(), 0);
     // A file that is not text: named as such in words, not as missing and not in the
     // decoder's words, and shown in its folder on request
     await answer.getByRole('link', { name: 'the data', exact: true }).click();
@@ -77,7 +77,7 @@ try {
       word('blob.bin is not a text file', 'blob.bin 不是文本文件'),
     );
     const text = await page
-      .locator('.drawer-document-content > .session-resource-view')
+      .locator('[data-drawer-mode="files"] .ch-drawer-file')
       .textContent();
     assert.doesNotMatch(text, /not valid for encoding|file not found|未找到/);
     await alert

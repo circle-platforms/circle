@@ -108,7 +108,9 @@ try {
     });
     if ((await toggle.getAttribute('aria-pressed')) !== 'true')
       await toggle.click();
-    const mode = page.locator('.terminal-mode .native-terminal:visible');
+    const mode = page.locator(
+      '[data-drawer-mode="terminal"] .native-terminal:visible',
+    );
     await mode.waitFor();
     return mode;
   };
@@ -166,7 +168,7 @@ try {
         () =>
           !!document
             .querySelector(
-              '.native-terminal-surface:not([hidden]) .xterm-accessibility-tree',
+              '[data-testid="terminal-screen"]:not([hidden]) .xterm-accessibility-tree',
             )
             ?.textContent.includes('AX_LINE_0600_中文'),
       ),
@@ -217,7 +219,7 @@ try {
         return (
           !s.enabled &&
           !document.querySelector(
-            '.native-terminal-surface:not([hidden]) .xterm-accessibility-tree',
+            '[data-testid="terminal-screen"]:not([hidden]) .xterm-accessibility-tree',
           )
         );
       }),
@@ -309,7 +311,7 @@ try {
     () =>
       panelAgain
         .locator(
-          '.native-terminal-surface:not([hidden]) .xterm-accessibility-tree',
+          '[data-testid="terminal-screen"]:not([hidden]) .xterm-accessibility-tree',
         )
         .count()
         .then((n) => n === 1),

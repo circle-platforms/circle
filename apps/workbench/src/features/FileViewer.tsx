@@ -185,7 +185,7 @@ export function FileViewer({
       </div>
       <div className={`${DRAWER_PARTS.fileFrom} file-source-summary`}>
         {fileFolder && (
-          <span className="file-source-folder" title={fileFolder}>
+          <span data-file-source="folder" title={fileFolder}>
             {fileFolder}
           </span>
         )}
@@ -193,7 +193,7 @@ export function FileViewer({
           <Tooltip.Trigger asChild>
             <span
               tabIndex={0}
-              className="file-source-origin"
+              data-file-source="origin"
               aria-label={
                 sourceDirectory
                   ? `${sourceLabel}: ${sourceDirectory}`
@@ -730,48 +730,55 @@ export function FileViewer({
       </section>
     );
   // A file that is not text (the desktop's NOT_TEXT, apps/desktop/src/workspace/documents.ts)
-  // is named as such, with the folder it is in, never as missing
+  // is named as such, with the folder it is in, never as missing. Like a file that could not
+  // be read, it is said in the open file's place, the design library's drawer file.
   if (!document && /binary files cannot be edited as text/.test(error))
     return (
-      <div className={`${EMPTY_STATE} empty-state`} role="alert">
-        <h3 className={EMPTY_PARTS.title}>
-          {t('{file} is not a text file', { file: fileName })}
-        </h3>
-        <p className={EMPTY_PARTS.text}>
-          {t(
-            'Circle opens text files and pictures here, and pages and PDFs in the browser.',
-          )}
-        </p>
-        <span className={`${EMPTY_PARTS.actions} empty-state-actions`}>
-          {/\.pdf$/i.test(path) && sources && (
-            <Button onClick={() => sources.openFile(path)}>
-              {t('open in browser')}
-            </Button>
-          )}
-          {desktopHost()?.revealWorkspace && (
-            <Button
-              onClick={() =>
-                perform(() => desktopHost()!.revealWorkspace(workspaceId, path))
-              }
-            >
-              {macKeyboard() ? t('show in finder') : t('show in folder')}
-            </Button>
-          )}
-          <Button onClick={onClose}>{t('back to conversation')}</Button>
-        </span>
-      </div>
+      <section className={DRAWER_PARTS.file}>
+        <div className={`${EMPTY_STATE} empty-state`} role="alert">
+          <h3 className={EMPTY_PARTS.title}>
+            {t('{file} is not a text file', { file: fileName })}
+          </h3>
+          <p className={EMPTY_PARTS.text}>
+            {t(
+              'Circle opens text files and pictures here, and pages and PDFs in the browser.',
+            )}
+          </p>
+          <span className={`${EMPTY_PARTS.actions} empty-state-actions`}>
+            {/\.pdf$/i.test(path) && sources && (
+              <Button onClick={() => sources.openFile(path)}>
+                {t('open in browser')}
+              </Button>
+            )}
+            {desktopHost()?.revealWorkspace && (
+              <Button
+                onClick={() =>
+                  perform(() =>
+                    desktopHost()!.revealWorkspace(workspaceId, path),
+                  )
+                }
+              >
+                {macKeyboard() ? t('show in finder') : t('show in folder')}
+              </Button>
+            )}
+            <Button onClick={onClose}>{t('back to conversation')}</Button>
+          </span>
+        </div>
+      </section>
     );
   if (!document)
     return (
-      <div className={`${EMPTY_STATE} empty-state`}>
-        <h3 className={EMPTY_PARTS.title}>{t('file not found')}</h3>
-        {error && (
-          <p className={EMPTY_PARTS.text} role="alert">
-            {error}
-          </p>
-        )}
-        <Button onClick={onClose}>{t('back to conversation')}</Button>
-      </div>
+      <section className={DRAWER_PARTS.file}>
+        <div className={`${EMPTY_STATE} empty-state`}>
+          <h3 className={EMPTY_PARTS.title}>{t('file not found')}</h3>
+          {error && (
+            <p className={EMPTY_PARTS.text} role="alert">
+              {error}
+            </p>
+          )}
+          <Button onClick={onClose}>{t('back to conversation')}</Button>
+        </div>
+      </section>
     );
   const dirty = value !== document.content;
   return (
@@ -795,7 +802,6 @@ export function FileViewer({
             <button
               key={item}
               type="button"
-              className={!reading && mode === item ? 'active' : ''}
               aria-pressed={!reading && mode === item}
               onClick={() => {
                 setReadingOwner(null);
@@ -810,7 +816,6 @@ export function FileViewer({
           {markdown && (
             <button
               type="button"
-              className={reading ? 'active' : ''}
               aria-pressed={reading}
               onClick={() => setReadingOwner(identity)}
             >
@@ -907,34 +912,29 @@ export function FileViewer({
           {error}
         </Notice>
       )}
-      <div
-        className={`${DRAWER_PARTS.fileEditor} file-source-editor`}
-        hidden={reading}
-      >
-        <NativeCodeEditor
-          key={`${workspaceId}:${path}`}
-          workspaceId={workspaceId}
-          sessionId={session.id}
-          path={path}
-          value={value}
-          original={
-            document.content !== value ? document.content : projected?.original
-          }
-          language={language}
-          readOnly={readOnly}
-          diff={mode === 'diff'}
-          visible={!reading}
-          selection={selection}
-          // The marks are for the text on disk: while the buffer has edits of its own the
-          // editor keeps the ones it has, moved with the text.
-          marks={dirty ? undefined : marks}
-          onChange={changed}
-          // As the save button: a conflict or a missing file is settled first.
-          onSave={() => {
-            if (!conflict && !missing) perform(() => save());
-          }}
-        />
-      </div>
+      <NativeCodeEditor
+        key={`${workspaceId}:${path}`}
+        workspaceId={workspaceId}
+        sessionId={session.id}
+        path={path}
+        value={value}
+        original={
+          document.content !== value ? document.content : projected?.original
+        }
+        language={language}
+        readOnly={readOnly}
+        diff={mode === 'diff'}
+        visible={!reading}
+        selection={selection}
+        // The marks are for the text on disk: while the buffer has edits of its own the
+        // editor keeps the ones it has, moved with the text.
+        marks={dirty ? undefined : marks}
+        onChange={changed}
+        // As the save button: a conflict or a missing file is settled first.
+        onSave={() => {
+          if (!conflict && !missing) perform(() => save());
+        }}
+      />
       {markdown && (
         <div
           key={identity}

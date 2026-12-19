@@ -4,15 +4,23 @@ import { win32, posix } from 'node:path';
 import { promisify } from 'node:util';
 import assert from 'node:assert/strict';
 const exec = promisify(execFile);
+/** What the first line prints when it reads the next: not in the line itself as typed. */
+export const JOURNEY_PROMPT = 'JOURNEY_INPUT?';
+/**
+ * The lines the journey types into a shell. The next is typed once the shell has printed
+ * JOURNEY_PROMPT: on Linux, bash reads a command with the terminal's CR to NL turned off,
+ * so an Enter that arrives before it turns that back on ends no line, and `read` waits for
+ * ever (0 of 20 in a plain bash 5.2 without Circle; #702).
+ */
 export function journeyShellInput(platform = process.platform) {
   return platform === 'win32'
     ? [
-        'set /p answer=JOURNEY_INPUT? \r',
+        'set /p answer=JOURNEY_^INPUT? \r',
         'native-input\r',
         'echo JOURNEY_ECHO:%answer%\r',
       ]
     : [
-        "printf 'JOURNEY_INPUT? '; read answer; printf '\\nJOURNEY_ECHO:%s\\n' \"$answer\"\n",
+        "printf 'JOURNEY_%s? ' INPUT; read answer; printf '\\nJOURNEY_ECHO:%s\\n' \"$answer\"\n",
         'native-input\n',
       ];
 }

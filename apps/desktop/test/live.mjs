@@ -260,7 +260,7 @@ try {
   assert.equal(info.name, 'Circle');
   assert.equal(await page.title(), 'Circle');
   // Circle's name is at the foot of the sidebar; the first row is the window's.
-  assert.equal(await page.locator('.sidebar-brand').innerText(), 'circle');
+  assert.equal(await page.locator('.ch-wb-brand').innerText(), 'circle');
   assert.equal(info.runtimeConnected, true);
   const initial = await state();
   assert.equal(initial.sessions.length, 1);
@@ -293,7 +293,7 @@ try {
   await page.getByText('native answer completed', { exact: true }).waitFor();
   if (
     process.env.CIRCLE_DESKTOP_TEST_WIDTH &&
-    Number(process.env.CIRCLE_DESKTOP_TEST_WIDTH) <= 1050
+    Number(process.env.CIRCLE_DESKTOP_TEST_WIDTH) < 1050
   ) {
     assertViewport(
       await readViewport(page),
@@ -303,12 +303,10 @@ try {
     // A narrow window lays a mode or the overview over the conversation: the request was
     // answered in the conversation, and nothing was opened over it.
     await page
-      .locator('.inspector-overlay')
+      .locator(".ch-wb[data-inspector-mode='overlay'] .ch-wb-drawer")
       .waitFor({ state: 'hidden', timeout: 1500 });
     assert.equal(
-      await page
-        .locator('#workbench-columns')
-        .getAttribute('data-inspector-mode'),
+      await page.locator('.ch-wb').getAttribute('data-inspector-mode'),
       'closed',
     );
   }
@@ -1027,7 +1025,7 @@ try {
   // Settings show one group at a time: workspace holds the default workspace and the
   // folder of tasks with no project.
   await page
-    .locator('.settings-index-list')
+    .locator('.ch-dialog-index-list')
     .getByRole('button', { name: 'workspace', exact: true })
     .click();
   const defaultWorkspace = page.locator('section.settings-block', {

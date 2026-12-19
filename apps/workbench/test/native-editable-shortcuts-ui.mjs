@@ -134,12 +134,17 @@ try {
     button.textContent = 'outside editable';
     document.body.append(button);
   });
-  await page
-    .getByRole('button', { name: 'outside editable', exact: true })
-    .press('Control+z');
+  const outside = page.getByRole('button', {
+    name: 'outside editable',
+    exact: true,
+  });
+  await outside.press('Control+z');
   await page.waitForFunction(() =>
     window.editRequests.some((r) => r.kind === 'suspend'),
   );
+  // Below the full-height workbench, the button scrolled the page up to show it while it
+  // had the focus; removed, the page settles back and the workbench's top is on screen.
+  await outside.evaluate((n) => n.remove());
   await page.evaluate(() =>
     window.editRuntime.change((state) => {
       state.settings.keybindings = { suspend: 'ctrl+shift+y' };

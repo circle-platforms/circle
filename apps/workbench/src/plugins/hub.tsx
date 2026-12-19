@@ -10,7 +10,7 @@ export function HubPluginDetails({
   feedback,
 }: PluginDetailProps) {
   return (
-    <section className="hub-plugin" aria-label={t('Hub plugin')}>
+    <section aria-label={t('Hub plugin')}>
       <HubConnectionCard integration={{ enabled, onToggle, feedback }} />
     </section>
   );

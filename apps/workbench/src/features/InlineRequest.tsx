@@ -217,15 +217,14 @@ export function InlineRequest({
           )}
         </header>
         {onFile && plan && (
-          <div className="request-source">
-            <PathLink
-              className={PLAN_PARTS.file}
-              path={plan.file}
-              onOpen={() => onFile(plan.file)}
-            >
-              <code>{plan.file.split(/[\\/]/).pop()}</code>
-            </PathLink>
-          </div>
+          <PathLink
+            className={PLAN_PARTS.file}
+            path={plan.file}
+            onOpen={() => onFile(plan.file)}
+            wrap
+          >
+            <code>{plan.file.split(/[\\/]/).pop()}</code>
+          </PathLink>
         )}
         <PlanChoices
           name={item.id}
@@ -346,21 +345,19 @@ export function InlineRequest({
           <small className={REQUEST_PARTS.from}>{item.origin.name}</small>
         )}
       </header>
-      {target && (
-        <div className="request-source">
-          {onFile && sourcePath ? (
-            <PathLink
-              className={REQUEST_PARTS.path}
-              path={target}
-              onOpen={() => onFile(item.target!)}
-            >
-              <code>{target}</code>
-            </PathLink>
-          ) : (
-            <code title={target}>{target}</code>
-          )}
-        </div>
-      )}
+      {target &&
+        (onFile && sourcePath ? (
+          <PathLink
+            className={REQUEST_PARTS.path}
+            path={target}
+            onOpen={() => onFile(item.target!)}
+            wrap
+          >
+            <code>{target}</code>
+          </PathLink>
+        ) : (
+          <code title={target}>{target}</code>
+        ))}
       {failure}
       {knowledge ? (
         change && (

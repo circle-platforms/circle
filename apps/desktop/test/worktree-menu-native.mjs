@@ -300,7 +300,7 @@ try {
 
   // The session's action is reachable from the title menu at a narrower width.
   await fit(1000);
-  await page.locator('.session-title button').click();
+  await page.locator('.ch-wb-title').click();
   await move().waitFor();
   await page.keyboard.press('Escape');
   await fit(1440);

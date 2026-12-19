@@ -51,14 +51,21 @@ test(
     await page
       .getByRole('button', { name: 'files panel', exact: true })
       .click();
-    const index = page.locator('.drawer-context-index');
+    const index = page.locator('[data-context-index-resource="files"]');
     const filter = index.getByRole('textbox');
     // With no file open the tree is the whole drawer, and there is no title above it.
-    assert.equal(await page.locator('.drawer-document.list-only').count(), 1);
+    assert.equal(
+      await page
+        .locator('[data-drawer-mode="files"] .ch-split-side--alone')
+        .count(),
+      1,
+    );
     assert.equal(await page.locator('.inspector-title').count(), 0);
     await filter.fill('connection');
     await index.getByRole('treeitem', { name: /connection.ts/ }).click();
-    const editor = page.locator('.drawer-document-content .native-code-editor');
+    const editor = page.locator(
+      '[data-drawer-mode="files"] .ch-drawer-file .native-code-editor',
+    );
     // The first document opens the lazy FileViewer and Monaco's 129 modules (~22 MB)
     // plus its worker: like page.goto, that first cold evaluation is setup (#185, #413).
     await editor.waitFor({ timeout: 0 });
@@ -68,7 +75,12 @@ test(
       'draft retained while reading a source document',
     );
     // The file opens beside the tree, which keeps its filter.
-    assert.equal(await page.locator('.drawer-document.has-file').count(), 1);
+    assert.equal(
+      await page
+        .locator('[data-drawer-mode="files"] .ch-drawer-file-index')
+        .count(),
+      1,
+    );
     // The drawer widens for the file, and there is room for both.
     await index.waitFor({ state: 'visible' });
     assert.equal(await filter.inputValue(), 'connection');
@@ -92,15 +104,18 @@ test(
     await page
       .getByRole('button', { name: 'changes panel', exact: true })
       .click();
-    assert.equal(await page.locator('.changes-mode').isVisible(), true);
+    assert.equal(
+      await page.locator('[data-drawer-mode="changes"]').isVisible(),
+      true,
+    );
     // All uncommitted, in an 800px window: the diff fills the drawer, not a short band.
     await page.setViewportSize({ width: 1280, height: 800 });
     await page
       .getByRole('button', { name: 'all uncommitted', exact: true })
       .click();
-    await page.locator('.changes-diff').waitFor();
+    await page.locator('.ch-drawer-view').waitFor();
     const filled = await page.evaluate(() => {
-      const diff = document.querySelector('.changes-diff');
+      const diff = document.querySelector('.ch-drawer-view');
       const drawer = document.querySelector('.work-drawer');
       const pre = diff?.querySelector('pre');
       if (!(diff instanceof HTMLElement) || !(drawer instanceof HTMLElement))
@@ -123,6 +138,86 @@ test(
       `the diff area is only ${filled.diffHeight}px`,
     );
     assert.equal(filled.maxHeight, 'none');
+    // The design library's split: the list over the difference in a drawer narrower than
+    // 560 pixels, and beside it, as tall as it, in one as wide or wider.
+    const split = () =>
+      page.evaluate(() => {
+        const list = document
+          .querySelector('.changes-list')!
+          .getBoundingClientRect();
+        const view = document
+          .querySelector('.ch-drawer-view')!
+          .getBoundingClientRect();
+        return {
+          mode: document
+            .querySelector('.ch-drawer-split')!
+            .parentElement!.getBoundingClientRect().width,
+          beside:
+            list.right <= view.left + 1 && Math.abs(list.top - view.top) < 1,
+          over: list.bottom <= view.top + 1,
+          width: list.width,
+          height: list.height,
+          viewHeight: view.height,
+        };
+      });
+    const stacked = await split();
+    assert.ok(stacked.mode < 560, `the drawer opens ${stacked.mode}px wide`);
+    assert.equal(stacked.over, true, 'a narrow drawer has the list over it');
+    // A changed file's folder after its name (the library's tree dir) is in the row's own
+    // type, as the name is: the library sets no size of its own on it
+    const folders = await page.evaluate(() =>
+      [...document.querySelectorAll('.changes-row')].flatMap((row) => {
+        const name = row.querySelector('.ch-tree-name');
+        const folder = row.querySelector('.ch-tree-dir');
+        if (!name || !folder) return [];
+        const [a, b] = [getComputedStyle(name), getComputedStyle(folder)];
+        return [
+          {
+            folder: folder.textContent,
+            name: `${a.fontSize}/${a.lineHeight}`,
+            dir: `${b.fontSize}/${b.lineHeight}`,
+          },
+        ];
+      }),
+    );
+    assert.ok(folders.length > 0, 'a changed file is listed with its folder');
+    for (const { folder, name, dir } of folders)
+      assert.equal(dir, name, `the folder ${folder} is in the name's type`);
+    const handle = page.getByRole('separator', { name: 'resize drawer' });
+    await handle.focus();
+    await page.keyboard.press('End');
+    await page.waitForFunction(
+      () =>
+        document
+          .querySelector('.ch-drawer-split')!
+          .parentElement!.getBoundingClientRect().width >= 560,
+    );
+    const beside = await split();
+    assert.equal(beside.beside, true, `the list beside it at ${beside.mode}px`);
+    assert.ok(
+      Math.abs(beside.width - Math.min(240, beside.mode * 0.38)) < 1,
+      `the list is ${beside.width}px wide in a ${beside.mode}px drawer`,
+    );
+    assert.ok(
+      Math.abs(beside.height - beside.viewHeight) < 1,
+      'the list is as tall as the difference beside it',
+    );
+    // Only the split turns: the mode's bar stays over it in whatever container holds the
+    // mode, as the library's window frame (ch-wb) is one
+    const barOver = await page.evaluate(() => {
+      const drawer = document.querySelector<HTMLElement>('.work-drawer')!;
+      drawer.style.containerType = 'inline-size';
+      const bar = document
+        .querySelector('[data-drawer-mode="changes"] > header')!
+        .getBoundingClientRect();
+      const split = document
+        .querySelector('.ch-drawer-split')!
+        .getBoundingClientRect();
+      drawer.style.containerType = '';
+      return bar.bottom <= split.top + 1 && bar.width > split.width - 1;
+    });
+    assert.equal(barOver, true, 'the bar stays over the list and difference');
+    await page.keyboard.press('Home');
     await page.setViewportSize({ width: 1520, height: 980 });
     await page
       .getByRole('button', { name: 'files panel', exact: true })
@@ -173,7 +268,7 @@ test(
     await page.setViewportSize({ width: 500, height: 720 });
     await page.waitForFunction(
       () =>
-        document.getElementById('workbench-columns')?.dataset.inspectorMode ===
+        document.querySelector<HTMLElement>('.ch-wb')?.dataset.inspectorMode ===
         'closed',
     );
     if (!(await page.locator('.work-drawer').isVisible()))
@@ -258,24 +353,24 @@ test(
       .getByRole('button', { name: 'files panel', exact: true })
       .click();
     const files = await grid({
-      bar: '.files-panel > .mode-toolbar',
-      control: '.files-panel .search-field',
-      row: '.virtual-file-tree-row',
+      bar: '[data-files-index] > .mode-toolbar',
+      control: '[data-files-index] .search-field',
+      row: '[data-files-index] [role="treeitem"]',
       content: 'svg',
     });
     assert.deepEqual(files, expected, 'files');
     // The tree starts under the toolbar, and its filter is the only search in the mode.
     assert.equal(
       await page.evaluate(`(() => {
-        const panel = document.querySelector('.files-panel');
-        const tree = document.querySelector('.files-panel > .virtual-file-tree');
+        const panel = document.querySelector('[data-context-index-resource="files"]');
+        const tree = document.querySelector('[data-files-index] > .virtual-file-tree');
         return Math.round(
           tree.getBoundingClientRect().top - panel.getBoundingClientRect().top,
         );
       })()`),
       44,
     );
-    const filesPanel = page.locator('.files-panel');
+    const filesPanel = page.locator('[data-files-index]');
     assert.equal(
       await filesPanel
         .getByRole('button', { name: 'external files', includeHidden: true })
@@ -296,8 +391,8 @@ test(
       .getByRole('button', { name: 'changes panel', exact: true })
       .click();
     const changes = await grid({
-      bar: '.changes-mode > .mode-toolbar',
-      control: '.changes-mode > .mode-toolbar [role="group"]',
+      bar: '[data-drawer-mode="changes"] > .mode-toolbar',
+      control: '[data-drawer-mode="changes"] > .mode-toolbar [role="group"]',
       row: '.changes-row',
       content: '.overview-letter',
     });
@@ -318,6 +413,35 @@ test(
       { bar: undefined, control: undefined, row: 8, content: 16 },
       'subagents',
     );
+    // An open subagent stands beside the list, its head as tall as every mode's first row.
+    await page.locator('.agent-row').first().click();
+    await page.locator('.agent-detail').waitFor();
+    const open = await page.evaluate(() => {
+      const [mode, detail, list, head] = [
+        '[data-drawer-mode="subagents"]',
+        '.agent-detail',
+        '.agent-list',
+        '.agent-detail > header',
+      ].map((selector) =>
+        document.querySelector(selector)!.getBoundingClientRect(),
+      );
+      return {
+        mode: mode!.width,
+        top: list!.top - detail!.top,
+        gap: list!.left - detail!.right,
+        list: list!.width,
+        heights: [mode!.height, detail!.height, list!.height],
+        head: head!.height,
+      };
+    });
+    assert.ok(open.mode >= 620, `the mode is ${open.mode}px wide`);
+    assert.deepEqual(
+      { top: open.top, gap: Math.round(open.gap), list: open.list },
+      { top: 0, gap: 0, list: 300 },
+      'the list is beside the open subagent',
+    );
+    assert.ok(open.heights.every((height) => height === open.heights[0]));
+    assert.equal(open.head, 44);
     assert.deepEqual(errors, []);
   },
 );

@@ -3,6 +3,7 @@ import { FIELD_PARTS } from 'circle-design/components/text-field';
 import { kvClass } from 'circle-design/components/description-list';
 import { dotClass, statusClass } from 'circle-design/components/badge';
 import { REFUSAL_PARTS, refusalClass } from 'circle-design/components/refusal';
+import { sectionClass } from 'circle-design/components/section';
 import { BASE } from 'circle-design/base';
 import { Ban } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
@@ -48,7 +49,7 @@ function ServerAnswer({
   const confirmation = sync?.confirmation;
   if (!sync?.detail && !confirmation) return null;
   return (
-    <div className="knowledge-server-answer" role={live ? 'status' : undefined}>
+    <div className={sectionClass()} role={live ? 'status' : undefined}>
       {sync?.detail && (
         <div className={refusalClass({ line: true })}>
           <Ban
@@ -69,7 +70,7 @@ function ServerAnswer({
               { time: shownTime(confirmation.expiresAt) },
             )}
           </p>
-          <div className="knowledge-actions">
+          <div className={BASE.actions}>
             <Button
               disabled={
                 !confirmation.url.startsWith('https://') ||
@@ -161,7 +162,7 @@ export function KnowledgeSyncSettings() {
           ))}
         </select>
       </label>
-      <div className="knowledge-actions">
+      <div className={BASE.actions}>
         <Button
           disabled={!server || checking}
           onClick={() => void prepare('connect')}
@@ -241,7 +242,7 @@ export function KnowledgeSyncSettings() {
           )}
         </p>
       )}
-      <div className="knowledge-sync-modes">
+      <div className={BASE.actions}>
         <Button
           disabled={
             !sync?.server ||
@@ -261,7 +262,7 @@ export function KnowledgeSyncSettings() {
           {t('only on this device…')}
         </Button>
       </div>
-      <div className="knowledge-actions">
+      <div className={BASE.actions}>
         {!localOnly && (
           <Button
             disabled={!sync?.server || checking}
@@ -356,7 +357,7 @@ export function KnowledgeSyncSettings() {
                   </p>
                   {/* The first time this account syncs on this device (#502) */}
                   {preview.firstSync && (
-                    <p className="knowledge-first-sync">
+                    <p>
                       {t(
                         'personal content will sync to this server; you can switch to only on this device at any time',
                       )}
