@@ -439,6 +439,27 @@ try {
       true,
       `the focus moves over to the mode at ${width}px`,
     );
+    // It covers the window from edge to edge under the top bar: no strip of the
+    // conversation beside it, and no sidebar at the app's least width (760) or under it.
+    await page.waitForFunction(
+      () => {
+        const drawer = document
+          .querySelector('.ch-wb-drawer')
+          .getBoundingClientRect();
+        return drawer.left === 0 && drawer.right === innerWidth;
+      },
+      null,
+      { timeout: 5000 },
+    );
+    assert.equal(
+      await page.evaluate(() => {
+        const nav = document.querySelector('.ch-wb-nav');
+        const box = nav.getBoundingClientRect();
+        return getComputedStyle(nav).visibility === 'visible' && box.width > 0;
+      }),
+      false,
+      `no sidebar at ${width}px`,
+    );
     await page.keyboard.press('Escape');
     await mode('closed');
     assert.equal(await covered(), false);

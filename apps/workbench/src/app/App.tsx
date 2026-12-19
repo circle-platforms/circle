@@ -328,6 +328,9 @@ export function App() {
   // and less the top bar leaves out where the session runs, and its title's menu offers the move.
   const narrow = useWidth('(width < 1050px)');
   const checkoutInSessionMenu = useWidth('(width <= 1100px)');
+  // The smallest window the app allows is 760 px wide: the sidebar has no room in it, and is
+  // opened over the window from the top bar. The frame's own step leaves 760 itself out.
+  const sidebarAway = useWidth('(width <= 760px)');
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   // The sidebar folded by itself to give a document drawer its room, to unfold with it.
@@ -1845,7 +1848,8 @@ export function App() {
       >
         <div
           className={wbClass({
-            navFolded: (sidebarCollapsed && !narrow) || narrowFolded,
+            navFolded:
+              (sidebarCollapsed && !narrow) || narrowFolded || sidebarAway,
             drawerFolded: !narrow && !drawerSplit && !overviewShown && !whole,
             drawerOpen: overlaid,
             full: whole,

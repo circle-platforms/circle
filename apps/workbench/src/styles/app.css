@@ -50,6 +50,14 @@ pre:not(.ch-code-body) {
 .ch-wb-layout {
   transition: none;
 }
+/* Laid over the conversation in a narrow window, the overview or the open mode takes all the
+   room beside the sidebar. The frame stops at 88% of the window, which leaves a strip of
+   cut-off conversation beside it. */
+@container ch-wb (width < 1050px) {
+  .ch-wb-drawer {
+    width: var(--wb-drawer-w);
+  }
+}
 /* Seen whole, the open mode takes the conversation's room and the conversation keeps only
    its message box under it (the frame's is-full): its find band, prompt line and banners
    step aside with the record, and stay mounted for the way back. */
