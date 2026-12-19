@@ -20,6 +20,7 @@ import { AgentRuntime } from '../src/runtime.js';
 import { saveSecret } from '../src/secrets.js';
 import { defaultSettings } from '../src/settings.js';
 import { ScriptedModel } from '../src/testing.js';
+import type { ModelResponse } from '../src/types.js';
 import { cleanup, cleanupServer, scratch, until } from './helpers.js';
 import { mcpStub } from './mcp-stub.js';
 
@@ -225,15 +226,23 @@ test('connect installs Hub pack local_tools after SHA-256 verification and skips
 
   saveSecret(home, 'HUB_TOKEN', TOKEN);
   const settings = defaultSettings();
+  const replies: Partial<ModelResponse>[] = [];
   const runtime = new AgentRuntime({
     home,
     workspace,
     userHome,
     settings,
-    model: new ScriptedModel([]),
+    model: new ScriptedModel(replies),
   });
   cleanup(t, () => runtime.close());
   await runtime.initialize();
+  // A turn waits for the syncs still going in the background
+  const settled = async () => {
+    replies.push({
+      message: { id: crypto.randomUUID(), role: 'assistant', content: 'ok' },
+    });
+    await runtime.harness.run('wait for the syncs');
+  };
 
   // Simulates /hub saving the MCP entry at runtime without restarting Circle
   const state = await runtime.saveMcpServer('hub', {
@@ -242,6 +251,7 @@ test('connect installs Hub pack local_tools after SHA-256 verification and skips
     headers: { Authorization: 'Bearer ${secret:HUB_TOKEN}' },
   });
   assert.equal(state.state, 'connected');
+  await settled();
 
   const packDir = join(skillsRoot, 'demo-sync');
   assert.equal(existsSync(join(packDir, 'pack.json')), true);
@@ -254,6 +264,7 @@ test('connect installs Hub pack local_tools after SHA-256 verification and skips
   // Reconnect with unchanged digest makes zero HTTP downloads to /local-tools/
   hub.localToolGets.length = 0;
   await runtime.reloadMcpServer('hub');
+  await settled();
   assert.deepEqual(hub.localToolGets, []);
 });
 
