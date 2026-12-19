@@ -1051,7 +1051,7 @@ export function Conversation({
         ref={scroller}
         style={{ overflowAnchor: 'none', scrollBehavior: 'smooth' }}
       >
-        <div className="transcript-column" ref={column}>
+        <div className={`${WB_PARTS.thread} transcript-column`} ref={column}>
           {messages.length === 0 ? (
             <div className={WB_PARTS.welcome}>
               <span className={logoClass()} data-size="40" aria-hidden="true" />

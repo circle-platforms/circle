@@ -1,7 +1,10 @@
 import { btnClass } from 'circle-design/components/button';
 import { popoverClass } from 'circle-design/components/popover';
 import { DIALOG_PARTS } from 'circle-design/components/dialog';
-import { drawerFrameClass } from 'circle-design/components/drawer';
+import {
+  DRAWER_PARTS,
+  drawerFrameClass,
+} from 'circle-design/components/drawer';
 import {
   findBarClass,
   SEARCH_PARTS,
@@ -341,7 +344,6 @@ export function NativeTerminal({
   commandTerminal,
   onExitCommandTerminal,
   active = true,
-  embedded = false,
   onAddToDraft,
 }: {
   sessionId: string;
@@ -349,7 +351,6 @@ export function NativeTerminal({
   commandTerminal?: CommandTerminalView;
   onExitCommandTerminal?: () => void;
   active?: boolean;
-  embedded?: boolean;
   onAddToDraft?: (capture: TerminalSelectionCapture) => Promise<void>;
 }) {
   useLocale();
@@ -1311,7 +1312,7 @@ export function NativeTerminal({
 
   return (
     <section
-      className={`native-terminal${embedded ? ' embedded' : ''}`}
+      className={`${DRAWER_PARTS.mode} native-terminal`}
       aria-label={t('interactive terminal')}
       onKeyDown={(event) => {
         if (

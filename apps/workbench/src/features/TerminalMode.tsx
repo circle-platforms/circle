@@ -77,7 +77,6 @@ export function TerminalMode({
       <Suspense fallback={<p role="status">{t('loading terminal…')}</p>}>
         <NativeResourceBoundary name={t('terminal')} resetKey={sessionId}>
           <NativeTerminal
-            embedded
             sessionId={sessionId}
             commandTerminal={commandTerminal}
             requestedTerminal={requestedTerminal}

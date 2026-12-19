@@ -30,7 +30,7 @@ function Transcript() {
       ref={scroller}
       style={{ height: 400, flex: 'none' }}
     >
-      <div className="transcript-column">
+      <div className={`${WB_PARTS.thread} transcript-column`}>
         <WindowedList
           items={items}
           itemKey={(item) => String(item.id)}

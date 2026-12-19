@@ -65,7 +65,7 @@ createRoot(document.getElementById('root')!).render(
       >
         {/* The conversation's scroller and its column, as the transcript draws them */}
         <div className={`${WB_PARTS.convo} transcript`}>
-          <div className="transcript-column">
+          <div className={`${WB_PARTS.thread} transcript-column`}>
             <ToolGroup
               rows={rows}
               expanded={false}

@@ -672,7 +672,7 @@ function Chat({
         className={`${WB_PARTS.convo} transcript`}
         style={{ scrollBehavior: 'smooth' }}
       >
-        <div className="transcript-column">
+        <div className={`${WB_PARTS.thread} transcript-column`}>
           {events.map(
             ({
               id,

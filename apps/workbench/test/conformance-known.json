@@ -1,15 +1,4 @@
 {
   "note": "Design findings known on screens the checks take pictures of (#688), each with the issue that fixes it. An entry without test holds for every check; with test, only for that check. keyIncludes instead of key matches every finding whose key contains it, for one defect that shows between many pairs of controls. platforms, when given, limits an entry to the systems listed. Remove an entry when its issue is fixed. To start or prune the list, run checks with CIRCLE_CONFORMANCE_RECORD=<folder> and read it with scripts/conformance-record.mjs (--stale lists entries the run no longer showed).",
-  "known": [
-    {
-      "rule": "ownership",
-      "key": "transcript-column",
-      "issue": 694
-    },
-    {
-      "rule": "ownership",
-      "key": "native-terminal",
-      "issue": 696
-    }
-  ]
+  "known": []
 }

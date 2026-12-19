@@ -89,11 +89,6 @@ pre:not(.ch-code-body) {
   padding: 19px 26px 17px;
   flex-shrink: 0;
 }
-.transcript-column {
-  max-width: 900px;
-  margin: 0 auto;
-  overflow-wrap: anywhere;
-}
 /* A call standing alone (a command run in the shell, in its message) keeps its room. */
 .tool-call {
   margin: 8px 0 12px;
@@ -706,9 +701,13 @@ textarea.short {
 
 /* The transcript: Circle writes plain text, your messages are bubbles on the right. It takes
    the room the window gives it, up to a width at which a line of text can still be read;
-   the input box below keeps the same width. */
+   the input box below keeps the same width: the library's thread (ch-wb-thread). It stays a
+   block here, where the items' own margins collapse: messages, a step's lines and what
+   leads to more work keep their different distances (22, 18, 10 pixels) instead of the
+   thread's one, and a windowed list places its rows by them. */
 .transcript-column {
-  max-width: 1280px;
+  display: block;
+  overflow-wrap: anywhere;
 }
 /* Messages and replies down the transcript; words on the way to more work sit closer to
    what follows, their row under them showing on hover. */
