@@ -172,6 +172,24 @@ test('classifyRecoverableModelPause identifies quota, auth, and rate-limit pause
       reason: 'quota',
       status,
     });
+  // Model Studio's tokens a minute are a rate limit though they are worded like a used-up quota; the same words on a
+  // 403, and the allowances that say "allocated quota exceeded" after another word, are used up
+  assert.deepEqual(
+    classifyRecoverableModelPause(
+      '429 Allocated quota exceeded, please increase your quota limit.',
+      429,
+    ),
+    { reason: 'rate_limit', status: 429 },
+  );
+  for (const [status, message] of [
+    [429, '429 month allocated quota exceeded'],
+    [429, '429 Free allocated quota exceeded.'],
+    [403, '403 Allocated quota exceeded, please increase your quota limit.'],
+  ] as const)
+    assert.deepEqual(classifyRecoverableModelPause(message, status), {
+      reason: 'quota',
+      status,
+    });
   for (const message of [
     'not signed in to ChatGPT · /login or `circle --init` signs in again',
     'ChatGPT sign-in has ended (invalid_grant) · /login signs in again',
