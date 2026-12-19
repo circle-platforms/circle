@@ -181,7 +181,7 @@ const openHistory = async () => {
 const openTaskLimits = async () => {
   await page.getByRole('button', { name: 'settings', exact: true }).click();
   await page
-    .locator('.settings-index-list')
+    .locator('.ch-dialog-index-list')
     .getByRole('button', { name: 'workspace', exact: true })
     .click();
   const section = page.getByRole('region', {

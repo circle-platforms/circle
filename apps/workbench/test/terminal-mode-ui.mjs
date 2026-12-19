@@ -45,7 +45,7 @@ const open = async (browser, theme, locale) => {
 };
 const names = (page) =>
   page
-    .locator('.term-tab-main')
+    .locator('.term-tab > [role="tab"]')
     .evaluateAll((nodes) => nodes.map((node) => node.textContent.trim()));
 const calls = (page, kind) =>
   page.evaluate(
@@ -66,7 +66,7 @@ try {
   {
     const { page, errors } = await open(browser, 'light', 'en');
     await page.waitForFunction(
-      () => document.querySelectorAll('.term-tab-main').length === 4,
+      () => document.querySelectorAll('.term-tab > [role="tab"]').length === 4,
     );
     // The row follows when each tab came to be, not what kind of tab it is: a
     // console opened after a shell stands after it, not in front of it.
@@ -91,14 +91,14 @@ try {
           name: 'background jobs panel, 1 job running',
           exact: true,
         })
-        .locator('.drawer-mode-badge')
+        .locator('.ch-count')
         .textContent(),
       '1',
     );
     assert.equal(
       await page
         .getByRole('button', { name: 'terminal panel', exact: true })
-        .locator('.drawer-mode-badge')
+        .locator('.ch-count')
         .count(),
       0,
     );
@@ -256,6 +256,30 @@ try {
     await page.getByRole('menuitem', { name: /connect new device/ }).click();
     const form = page.locator('.term-connect');
     await form.waitFor();
+    // The form opens under the + that opened the menu, the button its anchor (moved
+    // left as far as it must to stay in the window).
+    const [plus, placed] = await page.evaluate(() =>
+      [
+        document.querySelector('button[aria-label="new terminal or device"]'),
+        document
+          .querySelector('.term-connect')
+          ?.closest('[data-radix-popper-content-wrapper]'),
+      ].map((node) => {
+        const box = node.getBoundingClientRect();
+        return {
+          left: box.left,
+          right: box.right,
+          top: box.top,
+          bottom: box.bottom,
+        };
+      }),
+    );
+    assert.ok(
+      placed.left <= plus.left &&
+        placed.right >= plus.right &&
+        Math.abs(placed.top - (plus.bottom + 6)) < 1,
+      `the device form opens at the + button: ${JSON.stringify({ plus, placed })}`,
+    );
     await form.getByLabel('address').fill('unreachable.invalid');
     await form.getByRole('button', { name: 'connect', exact: true }).click();
     await form.getByText('could not reach unreachable.invalid').waitFor();
@@ -306,8 +330,8 @@ try {
     await confirm.getByRole('button', { name: 'disconnect' }).click();
     await page.waitForFunction(
       () =>
-        ![...document.querySelectorAll('.term-tab-main')].some((node) =>
-          node.textContent.includes('core-switch'),
+        ![...document.querySelectorAll('.term-tab > [role="tab"]')].some(
+          (node) => node.textContent.includes('core-switch'),
         ),
     );
     assert.deepEqual(await calls(page, 'terminalDisconnect'), [['t1']]);
@@ -483,7 +507,7 @@ try {
     await page.getByRole('button', { name: 'stop terminal 2' }).click();
     await page.waitForFunction(
       () =>
-        ![...document.querySelectorAll('.term-tab-main')].some(
+        ![...document.querySelectorAll('.term-tab > [role="tab"]')].some(
           (node) => node.textContent.trim() === 'terminal 2',
         ),
     );
@@ -505,8 +529,8 @@ try {
     );
     await page.waitForFunction(
       () =>
-        ![...document.querySelectorAll('.term-tab-main')].some((node) =>
-          node.textContent.includes('rack-pdu'),
+        ![...document.querySelectorAll('.term-tab > [role="tab"]')].some(
+          (node) => node.textContent.includes('rack-pdu'),
         ),
     );
     assert.equal(
@@ -523,7 +547,7 @@ try {
   ]) {
     const { page, errors } = await open(browser, theme, locale);
     await page.waitForFunction(
-      () => document.querySelectorAll('.term-tab-main').length === 4,
+      () => document.querySelectorAll('.term-tab > [role="tab"]').length === 4,
     );
     const zh = locale === 'zh-CN';
     assert.deepEqual(await names(page), [
@@ -557,12 +581,14 @@ try {
       .filter({ hasText: zh ? /^终端 1$/ : /^terminal 1$/ })
       .click();
     await page
-      .locator('.native-terminal-surface:not([hidden]) .xterm-helper-textarea')
+      .locator(
+        '[data-testid="terminal-screen"]:not([hidden]) .xterm-helper-textarea',
+      )
       .waitFor();
     assert.equal(
       await page
         .locator(
-          '.native-terminal-surface:not([hidden]) .xterm-helper-textarea',
+          '[data-testid="terminal-screen"]:not([hidden]) .xterm-helper-textarea',
         )
         .evaluate((node) => document.activeElement === node),
       true,
@@ -866,11 +892,9 @@ try {
     );
     await page.locator('.native-terminal-dead').waitFor();
     await page.evaluate(() => window.terminalModeFixture.releaseWrite());
-    const notice = page
-      .locator('#terminal-terminal-1 .native-terminal-error')
-      .filter({
-        hasText: 'the terminal has exited; what you typed was not sent',
-      });
+    const notice = page.locator('.native-terminal-error').filter({
+      hasText: 'the terminal has exited; what you typed was not sent',
+    });
     await notice.waitFor();
     // The write on its way fails there; the key behind it is not tried.
     assert.equal(await f.written('terminal-1'), 'a');
@@ -908,7 +932,7 @@ try {
       const { page } = f;
       const id = await f.makeHeld();
       await page.keyboard.type('ab');
-      await page.locator(`#terminal-${id} .native-terminal-screen`).click();
+      await page.locator(`#terminal-${id}`).click();
       await f.focusIn(id);
       // A click keeps the keyboard from a render that hands it to the message box.
       const message = page.getByRole('textbox', {
@@ -1200,9 +1224,7 @@ try {
         }),
       );
       await page.locator('.native-terminal-dead').waitFor();
-      await page
-        .locator('#terminal-terminal-1 .native-terminal-screen')
-        .click();
+      await page.locator('#terminal-terminal-1').click();
       await f.focusIn('terminal-1');
       await page.evaluate(() => window.terminalModeFixture.holdCreate());
       await page.keyboard.press('Enter');
@@ -1243,9 +1265,7 @@ try {
         }),
       );
       await page.locator('.native-terminal-dead').waitFor();
-      await page
-        .locator('#terminal-terminal-1 .native-terminal-screen')
-        .click();
+      await page.locator('#terminal-terminal-1').click();
       await f.focusIn('terminal-1');
       await page.evaluate(() => window.terminalModeFixture.holdCreate());
       await page.keyboard.press('Enter');

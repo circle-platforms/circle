@@ -75,6 +75,7 @@ import type { DialogId, Interaction, Session } from '../model/types';
 import {
   Button,
   ConfirmMain,
+  CopyableText,
   Modal,
   SearchInput,
   DataBlock,
@@ -494,7 +495,12 @@ function ConnectionWizard({ onClose }: { onClose: () => void }) {
                   )}
                 </span>
               </p>
-              <code className="sign-in-address">{signInUrl}</code>
+              <CopyableText
+                text={signInUrl}
+                className="sign-in-address"
+                label={t('copy link')}
+                selectAll
+              />
               <label className={FIELD_PARTS.field}>
                 <span className={FIELD_PARTS.label}>
                   {t(
@@ -790,7 +796,6 @@ function ConnectionWizard({ onClose }: { onClose: () => void }) {
                       role="radio"
                       key={kind}
                       aria-checked={protocol === kind}
-                      className={protocol === kind ? 'active' : ''}
                       onClick={() => setProtocol(kind)}
                     >
                       {kind === 'openai'
@@ -1997,7 +2002,9 @@ export function InteractionDialog({
                 <label className={FIELD_PARTS.label} htmlFor="reject-reason">
                   {t('reject and explain')}
                 </label>
-                <div className="inline-actions">
+                {/* The reason and its button share a row, as in the inline request, and the
+                    button goes under the reason only where the dialog has no room for both */}
+                <div className={REQUEST_PARTS.explain}>
                   <input
                     id="reject-reason"
                     className={FIELD_BLOCK}

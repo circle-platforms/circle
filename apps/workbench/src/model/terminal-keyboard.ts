@@ -83,7 +83,7 @@ function onPointer(event: PointerEvent): void {
   if (!terminalKeyboardClaimed()) return;
   const target = event.target;
   if (!(target instanceof Element)) return;
-  if (target.closest('.native-terminal-screen, .device-screen, .xterm')) return;
+  if (target.closest('.ch-term-screen, .xterm')) return;
   // While a terminal is being made, the panel's own tabs and buttons say what happens
   // to the keys: its tab lands them, another tab ends the hold.
   if (
@@ -98,7 +98,7 @@ function onPointer(event: PointerEvent): void {
 function inComposer(target: EventTarget | null): target is Element {
   return (
     target instanceof Element &&
-    !target.closest('.xterm, .device-screen, .native-terminal-screen') &&
+    !target.closest('.xterm, .ch-term-screen') &&
     !!target.closest('.composer')
   );
 }
@@ -117,7 +117,7 @@ function landsBeforeTerminal(hold: Hold, target: EventTarget | null): boolean {
   return (
     (!!target.closest('.native-terminal') &&
       !target.closest(
-        '.xterm, .device-screen, input, textarea, select, [contenteditable="true"], [role="dialog"]',
+        '.xterm, .ch-term-screen, input, textarea, select, [contenteditable="true"], [role="dialog"]',
       )) ||
     inComposer(target)
   );
@@ -182,7 +182,7 @@ function onFocusIn(event: FocusEvent): void {
   if (!terminalKeyboardClaimed()) return;
   const target = event.target;
   if (!(target instanceof Element)) return;
-  if (target.closest('.xterm, .device-screen, .native-terminal-screen')) return;
+  if (target.closest('.xterm, .ch-term-screen')) return;
   if (
     waiting &&
     (landsBeforeTerminal(waiting, target) || within(target, waiting.keep))

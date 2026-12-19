@@ -337,7 +337,7 @@ const within = (promise, ms, label) =>
 const probeApplication = async () => {
   const ms = patience(3000);
   if (!page || page.isClosed()) return 'the window is closed';
-  if (!(await page.locator('.workspace-content .main-stack').count()))
+  if (!(await page.locator('.ch-wb-main').count()))
     return 'the workspace is not rendered';
   const runtime = await within(
     page.evaluate(() => window.circleDesktop.runtimeState()),
@@ -459,7 +459,7 @@ const check = async (name, action) => {
     if (!diagnostic) throw error;
     if (
       page &&
-      !(await page.locator('.workspace-content .main-stack').count()) &&
+      !(await page.locator('.ch-wb-main').count()) &&
       !(await page.locator('body').innerText()).trim()
     ) {
       const recovery = {
@@ -469,9 +469,7 @@ const check = async (name, action) => {
       };
       try {
         await page.keyboard.press('ControlOrMeta+Shift+r');
-        await page
-          .locator('.workspace-content .main-stack')
-          .waitFor({ timeout: 15000 });
+        await page.locator('.ch-wb-main').waitFor({ timeout: 15000 });
         const after = await page.evaluate(() =>
           window.circleDesktop.runtimeState(),
         );
@@ -616,7 +614,7 @@ const screenshot = async (name) => {
   await page.screenshot({ path: join(output, name + '.png') });
 };
 // The phases use the inspector beside the conversation. A window made on a CI
-// runner's small screen is 1050 pixels or narrower, where the inspector lies
+// runner's small screen is under 1050 pixels, where the inspector lies
 // over the conversation instead, so size it as on a desktop. The last phase
 // checks the narrow window.
 const desktopViewport = () =>
@@ -714,7 +712,7 @@ try {
   // buttons after the divider are the modes; the one before it is the overview.
   const closeDrawer = async () => {
     const open = page.locator(
-      '.drawer-mode-toolbar .drawer-mode-divider ~ .drawer-mode-button[aria-pressed="true"]',
+      '.ch-wb-modes > .ch-overview-sep ~ button[aria-pressed="true"]',
     );
     if (await open.count()) {
       await open.first().click();
@@ -756,7 +754,7 @@ try {
     // first message there starts the conversation in the default project.
     await send('Prepare native journey');
     await page
-      .locator('.main-stack .conversation')
+      .locator('.ch-wb-main .conversation')
       .waitFor({ state: 'visible' });
     sessionId = (await state()).activeSessionId;
     await page
@@ -1129,7 +1127,7 @@ try {
       const probe = await readFile(join(repo, 'git-probe.txt'), 'utf8');
       try {
         await openMode('changes');
-        const mode = page.locator('.changes-mode:visible');
+        const mode = page.locator('[data-drawer-mode="changes"]:visible');
         const byPath = (rows) =>
           rows.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
         const expected = async () => {
@@ -1198,7 +1196,9 @@ try {
         const rendererChanges = () =>
           page
             .evaluate(() => {
-              const element = document.querySelector('.changes-mode');
+              const element = document.querySelector(
+                '[data-drawer-mode="changes"]',
+              );
               const key =
                 element &&
                 Object.keys(element).find((key) =>
@@ -1344,7 +1344,7 @@ try {
             `${path} is listed as ${letter}`,
           );
         const row = (path) => list.locator(`.changes-row[title="${path}"]`);
-        const file = mode.locator('.changes-file');
+        const file = mode.locator('.ch-drawer-view');
         const difference = async (path, line) => {
           await row(path).click();
           await file
@@ -1352,7 +1352,7 @@ try {
             .getByText(path, { exact: true })
             .waitFor();
           await file
-            .locator(`.changes-diff .${DIFF_PARTS.add}`)
+            .locator(`.${DIFF_PARTS.add}`)
             .filter({ hasText: line })
             .waitFor();
         };
@@ -1371,7 +1371,7 @@ try {
           .getByText('changes-deleted.txt', { exact: true })
           .waitFor();
         await file
-          .locator(`.changes-diff .${DIFF_PARTS.del}`)
+          .locator(`.${DIFF_PARTS.del}`)
           .filter({ hasText: 'JOURNEY_DELETED_LINE' })
           .waitFor();
         // A deleted file is only named: its path opens nothing
@@ -1516,7 +1516,7 @@ try {
       await until(async () => {
         const views = await pageViews();
         const box = await page.evaluate(() => {
-          const node = document.querySelector('.native-browser-viewport');
+          const node = document.querySelector('.ch-browser-page');
           const rect = node?.getBoundingClientRect();
           return rect
             ? {
@@ -1661,7 +1661,7 @@ try {
       'the parent asks before it schedules the tasks',
     );
     await page
-      .locator('.main-stack .conversation:visible')
+      .locator('.ch-wb-main .conversation:visible')
       .locator('.inline-request[data-kind="approval"]')
       .getByRole('button', { name: 'allow once', exact: true })
       .click();
@@ -1864,7 +1864,7 @@ try {
         'the task conversation opens from its row',
       );
       const review = page.locator(
-        '.main-stack .conversation:visible .task-review-card',
+        '.ch-wb-main .conversation:visible .task-review-card',
       );
       await review.waitFor();
       for (const criterion of task.spec.acceptanceCriteria)
@@ -1880,13 +1880,13 @@ try {
         await review
           .getByRole('button', { name: '1 file changed', exact: true })
           .click();
-        const changes = page.locator('.changes-mode:visible');
+        const changes = page.locator('[data-drawer-mode="changes"]:visible');
         await changes
           .locator('.changes-row[title="agent-result.txt"]')
           .waitFor();
         await until(
           async () =>
-            (await changes.locator('.changes-diff').innerText()).includes(
+            (await changes.locator('.ch-drawer-view').innerText()).includes(
               'isolated task output',
             ),
           'the task changes show what the task wrote',
@@ -1974,7 +1974,7 @@ try {
         (item) => item.id === writer.runtimeSessionId,
       );
       assert(agent?.task, 'the writer is a task the parent started');
-      const conversation = page.locator('.main-stack .conversation:visible');
+      const conversation = page.locator('.ch-wb-main .conversation:visible');
       for (const summary of await conversation
         .locator('.tool-group > .tool-summary')
         .all())
@@ -2400,7 +2400,7 @@ try {
       });
     },
   );
-  // At 1050 pixels or less the drawer lies over the conversation. A file opens there with
+  // Under 1050 pixels the drawer lies over the conversation. A file opens there with
   // the tree beside it, and closing the file closes the drawer, back to the conversation.
   await check(
     'a narrow window lays an open file over the conversation and closing it closes the drawer',

@@ -623,6 +623,23 @@ try {
       });
       await page.locator('#remote-bot-input').waitFor();
       await page.screenshot({ path: join(output, `${name}.png`) });
+      // The send button stands under the box, outside the form it sends: it sends what the
+      // box holds, with the files attached, and the box empties.
+      const input = page.locator('#remote-bot-input');
+      await input.fill('look at the report');
+      await page
+        .getByRole('button', { name: label('send', '发送'), exact: true })
+        .click();
+      await page.waitForFunction(
+        () => window.remoteBotUiFixture.sends().length === 1,
+      );
+      assert.deepEqual(
+        await page.evaluate(() => window.remoteBotUiFixture.sends()[0]),
+        { text: 'look at the report', files: ['report.pdf'] },
+      );
+      await page.waitForFunction(
+        () => document.querySelector('#remote-bot-input').value === '',
+      );
       assert.deepEqual(errors, []);
       receipts.push(name);
       await page.close();

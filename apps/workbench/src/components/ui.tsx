@@ -6,6 +6,7 @@ import {
 } from 'circle-design/components/confirm-dialog';
 import { DIALOG_PARTS, dialogClass } from 'circle-design/components/dialog';
 import { tooltipClass } from 'circle-design/components/tooltip';
+import { CARD_PARTS } from 'circle-design/components/card';
 import { badgeClass, dotClass } from 'circle-design/components/badge';
 import { btnClass, type ButtonVariant } from 'circle-design/components/button';
 import { iconBtnClass } from 'circle-design/components/icon-button';
@@ -121,6 +122,9 @@ export const BLOCK = sectionClass({ block: true });
 export const SETTING = settingClass();
 // The shared design library's buttons at the compact sizes of the workbench's bars and rows.
 export const ICON_BUTTON = iconBtnClass({ size: 'sm' });
+// A stack of cards, one under another: the design library's card stack, the side column of its board, which stands
+// alone here.
+export const CARD_STACK = CARD_PARTS.boardSide;
 // Empty states: a whole page's centred; a pane's centred and compact. The old names stay as hooks for placement.
 export const EMPTY_STATE = emptyClass({ center: true });
 export const PANE_EMPTY = emptyClass({ center: true, compact: true });
@@ -756,9 +760,12 @@ export function CopyButton({
       },
       () => notify?.(t('clipboard unavailable')),
     );
-  // Both marks are drawn; the library's copied state turns the copy mark into a check.
+  // Both marks are drawn; the library's copied state turns the copy mark into a check. A copy button never submits:
+  // in a form, such as the ChatGPT sign-in's, an untyped one would be the form's default button, and Enter in a field
+  // would copy over the clipboard.
   return code ? (
     <IconButton
+      type="button"
       className={`${CODE_PARTS.copy}${done ? ' is-copied' : ''}`}
       label={label}
       onClick={copy}
@@ -768,6 +775,7 @@ export function CopyButton({
     </IconButton>
   ) : (
     <IconButton
+      type="button"
       look={copyClass()}
       label={label}
       data-state={done ? 'copied' : undefined}
@@ -797,6 +805,7 @@ export function CopyableText({
   className,
   tabIndex,
   wrap,
+  selectAll,
 }: {
   text: string;
   /** What the button copies when it is not the text shown, such as a command without its `$`. */
@@ -805,9 +814,13 @@ export function CopyableText({
   className?: string;
   tabIndex?: number;
   wrap?: boolean;
+  /** A click selects the whole text, for an address or a command copied as one. */
+  selectAll?: boolean;
 }) {
   return (
-    <figure className={codeClass({ plain: true, wrap: wrap !== false })}>
+    <figure
+      className={codeClass({ plain: true, wrap: wrap !== false, selectAll })}
+    >
       <span className={CODE_PARTS.tools}>
         <CopyButton text={copy ?? text} label={label} code />
       </span>
@@ -869,9 +882,13 @@ export function DeviceCode({ prompt, code }: { prompt: string; code: string }) {
   );
 }
 
-/** A row's actions: icons at the right end of its head, never a row of buttons of their own. */
+/**
+ * A row's actions: icons at the right end of its head, never a row of buttons of their own.
+ * They are the head's own children, as the design library writes a tool row's action and a
+ * section item's button; a tool row marks its action with TOOLCALL_PARTS.act.
+ */
 export function RowActions({ children }: { children: ReactNode }) {
-  return <span className="row-actions">{children}</span>;
+  return <>{children}</>;
 }
 
 /**
@@ -885,17 +902,21 @@ export function PathLink({
   path,
   onOpen,
   className,
+  wrap = false,
   children,
 }: {
   path: string;
   onOpen: () => void;
   className?: string;
+  /** Wraps a long path over lines instead of cutting it: an approval's target, a plan's file. */
+  wrap?: boolean;
   children?: ReactNode;
 }) {
   return (
     <button
       type="button"
       className={`${PATH_LINK} path-link${className ? ` ${className}` : ''}`}
+      data-wrap={wrap || undefined}
       title={path}
       onClick={(event) => {
         // A row that opens or folds on a click leaves this one to the link
@@ -915,14 +936,18 @@ export function PathLink({
 export function OpenInTerminalButton({
   open,
   onError,
+  className,
 }: {
   open: (trigger: HTMLElement) => Promise<unknown>;
   onError: (message: string) => void;
+  /** The place's own part, such as a tool row's action. */
+  className?: string;
 }) {
   const [busy, setBusy] = useState(false);
   return (
     <IconButton
       label={t('open in terminal')}
+      className={className}
       disabled={busy}
       aria-busy={busy || undefined}
       onClick={async (event) => {
@@ -955,6 +980,7 @@ export function DataBlock({
   wrap,
   copy,
   copyLabel,
+  className,
 }: {
   title: string;
   value: unknown;
@@ -964,6 +990,8 @@ export function DataBlock({
   copy?: string;
   /** The button's name; `copy` when not given. */
   copyLabel?: string;
+  /** A name the place gives the block, such as a hook for its checks. */
+  className?: string;
 }) {
   const text =
     typeof value === 'string' ? value : JSON.stringify(value, null, 2);
@@ -971,7 +999,7 @@ export function DataBlock({
     // Named by its title alone: the caption also holds the copy button, whose name would
     // otherwise run into the figure's
     <figure
-      className={`${codeClass({ plain: true, wrap: wrap !== false })} data-block`}
+      className={`${codeClass({ plain: true, wrap: wrap !== false })} data-block${className ? ` ${className}` : ''}`}
       aria-label={title}
     >
       <figcaption className={CODE_PARTS.head}>

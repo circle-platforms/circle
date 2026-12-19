@@ -82,6 +82,14 @@ import { SessionMenu, WorkspaceMenu } from './SessionMenus';
 const SHOWN = 8;
 // "Show more" under a list of sessions: a quiet link, indented to the rows' text.
 const SHOW_MORE = `${WB_PARTS.more} show-more`;
+// A nav of the side column's top, named for assistive technology, adds no box: its items are the top's.
+const NAV = `${BASE.contents} sidebar-primary`;
+// A page's item: NavLink's aria-current is what the library draws as chosen. Given as a function, the
+// class keeps NavLink from adding an active class of its own.
+const SIDE_LINK = () => WB_PARTS.sitem;
+// A group of the session list: its head, rows and show more are the list's own items, as the library
+// writes them; project is the checks' hook.
+const GROUP = `${BASE.contents} project`;
 /** Collapse state for the recent list. It is not a workspace id. */
 const RECENT = 'recent';
 
@@ -623,7 +631,7 @@ export function Sidebar({
         ),
       );
       return (
-        <div className="session-with-tasks" key={rowKey}>
+        <div className={`${BASE.contents} session-with-tasks`} key={rowKey}>
           {sessionRow(session, rowKey)}
           <button
             type="button"
@@ -709,84 +717,79 @@ export function Sidebar({
       }}
     >
       {/* The first row is left to the window's own buttons; the name is at the foot. */}
-      <header className="brand" aria-hidden="true" />
-      <nav className="sidebar-primary" aria-label={t('navigation')}>
-        <button
-          type="button"
-          className={`${WB_PARTS.sitem} sidebar-item`}
-          {...newSessionPress}
-        >
-          <Plus size={15} className={BASE.icon} aria-hidden />
-          <span>{t('new session')}</span>
-        </button>
-        {isHubConnected(snapshot) && (
+      <div className={WB_PARTS.sideChrome} aria-hidden="true" />
+      {/* The side column's top: its items stay in place while the sessions scroll. Each nav keeps its
+          name and lays its items out as the top's own. */}
+      <div className={WB_PARTS.sideTop}>
+        <nav className={NAV} aria-label={t('navigation')}>
+          <button type="button" className={WB_PARTS.sitem} {...newSessionPress}>
+            <Plus size={15} className={BASE.icon} aria-hidden />
+            <span>{t('new session')}</span>
+          </button>
+          {isHubConnected(snapshot) && (
+            <NavLink
+              to="/page/remote-bot"
+              className={SIDE_LINK}
+              onClick={onNavigate}
+            >
+              <MessagesSquare size={15} className={BASE.icon} aria-hidden />
+              <span>{t('my bot')}</span>
+            </NavLink>
+          )}
           <NavLink
-            to="/page/remote-bot"
-            className={({ isActive }) =>
-              `${WB_PARTS.sitem} sidebar-item${isActive ? ' active' : ''}`
-            }
+            to="/page/sessions"
+            className={SIDE_LINK}
             onClick={onNavigate}
           >
             <MessagesSquare size={15} className={BASE.icon} aria-hidden />
-            <span>{t('my bot')}</span>
+            <span>{t('all sessions')}</span>
           </NavLink>
-        )}
-        <NavLink
-          to="/page/sessions"
-          className={({ isActive }) =>
-            `${WB_PARTS.sitem} sidebar-item${isActive ? ' active' : ''}`
-          }
-          onClick={onNavigate}
-        >
-          <MessagesSquare size={15} className={BASE.icon} aria-hidden />
-          <span>{t('all sessions')}</span>
-        </NavLink>
-      </nav>
-      <nav className="sidebar-primary" aria-label={t('Circle pages')}>
-        <div className={`${WB_PARTS.sideLabel} section-label`}>
-          <span>Circle</span>
-        </div>
-        {[
-          { id: 'knowledge', label: t('knowledge'), icon: BookOpen },
-          { id: 'memory', label: t('memory'), icon: Brain },
-          { id: 'workflows', label: t('workflows'), icon: Workflow },
-        ].map(({ id, label, icon: Icon }) => (
-          <NavLink
-            key={id}
-            to={'/page/' + id}
-            className={({ isActive }) =>
-              `${WB_PARTS.sitem} sidebar-item${isActive ? ' active' : ''}`
-            }
-            onClick={onNavigate}
-          >
-            <Icon size={15} className={BASE.icon} aria-hidden />
-            <span>{label}</span>
-          </NavLink>
-        ))}
-      </nav>
-      {pluginPages.length > 0 && (
-        <nav className="sidebar-primary" aria-label={t('pages')}>
+        </nav>
+        <nav className={NAV} aria-label={t('Circle pages')}>
           <div className={`${WB_PARTS.sideLabel} section-label`}>
-            <span>{t('pages')}</span>
+            <span>Circle</span>
           </div>
-          {pluginPages.map(({ page }) => (
+          {[
+            { id: 'knowledge', label: t('knowledge'), icon: BookOpen },
+            { id: 'memory', label: t('memory'), icon: Brain },
+            { id: 'workflows', label: t('workflows'), icon: Workflow },
+          ].map(({ id, label, icon: Icon }) => (
             <NavLink
-              key={page.id}
-              to={`/page/${page.id}`}
-              className={({ isActive }) =>
-                `${WB_PARTS.sitem} sidebar-item${isActive ? ' active' : ''}`
-              }
+              key={id}
+              to={'/page/' + id}
+              className={SIDE_LINK}
               onClick={onNavigate}
             >
-              <page.icon size={15} />
-              <span>{page.title}</span>
+              <Icon size={15} className={BASE.icon} aria-hidden />
+              <span>{label}</span>
             </NavLink>
           ))}
         </nav>
-      )}
+        {pluginPages.length > 0 && (
+          <nav className={NAV} aria-label={t('pages')}>
+            <div className={`${WB_PARTS.sideLabel} section-label`}>
+              <span>{t('pages')}</span>
+            </div>
+            {pluginPages.map(({ page }) => (
+              <NavLink
+                key={page.id}
+                to={`/page/${page.id}`}
+                className={SIDE_LINK}
+                onClick={onNavigate}
+              >
+                <page.icon size={15} />
+                <span>{page.title}</span>
+              </NavLink>
+            ))}
+          </nav>
+        )}
+      </div>
       <SidebarScrollAnchor order={orderKey} list={listRef} />
       <div
-        className="project-list"
+        className={`${WB_PARTS.sideScroll} project-list`}
+        // A row that moves keeps its place by SidebarScrollAnchor, not the browser's anchoring, and the
+        // list's scroll does not carry on into the window
+        style={{ overflowAnchor: 'none', overscrollBehavior: 'contain' }}
         ref={listRef}
         onPointerMove={(event) => {
           lastPointer.current = { x: event.clientX, y: event.clientY };
@@ -816,7 +819,7 @@ export function Sidebar({
         }}
       >
         {recent.length > 0 && (
-          <section className="project">
+          <section className={GROUP}>
             <div className={`${WB_PARTS.group} project-header`}>
               <button
                 className={`${WB_PARTS.groupName} project-name`}
@@ -852,7 +855,7 @@ export function Sidebar({
                   {t('no project')}
                 </div>
               )}
-              <section className="project">
+              <section className={GROUP}>
                 <div
                   className={`${WB_PARTS.group} project-header${isAimed ? ' is-target aimed' : ''}`}
                   title={workspace.path}
@@ -937,16 +940,16 @@ export function Sidebar({
         <UpdateChip />
         <div className={WB_PARTS.brand}>
           {runtime.mode === 'live' ? (
-            <span className="sidebar-brand">
+            <>
               <span className={logoClass()} data-size="20" aria-hidden="true" />
               <span className={WB_PARTS.word}>circle</span>
-            </span>
+            </>
           ) : (
             // The browser layout server's preview looks the same; its name opens what
             // the preview is.
             <button
               type="button"
-              className="sidebar-brand"
+              className={WB_PARTS.brandButton}
               aria-label={t('frontend preview')}
               title={t('frontend preview')}
               onClick={() => {
@@ -959,7 +962,7 @@ export function Sidebar({
             </button>
           )}
           {/* App-wide controls: search everything, settings, and folding the sidebar. */}
-          <span className="sidebar-footer-actions">
+          <span className={`${BASE.contents} sidebar-footer-actions`}>
             <IconButton label={t('search')} onClick={onSearch}>
               <Search size={15} />
             </IconButton>

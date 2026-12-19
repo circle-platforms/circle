@@ -44,7 +44,7 @@ try {
           );
           const heading = page.locator('.file-view-heading');
           await heading.getByText('README.md', { exact: true }).waitFor();
-          const origin = heading.locator('.file-source-origin');
+          const origin = heading.locator('[data-file-source="origin"]');
 
           assert.doesNotMatch(
             await heading.innerText(),
@@ -119,7 +119,7 @@ try {
                 box.right <= innerWidth + 1 &&
                 [
                   ...node.querySelectorAll(
-                    '.file-source-origin, .file-source-readonly, button',
+                    '[data-file-source="origin"], .file-source-readonly, button',
                   ),
                 ].every((child) => {
                   const rect = child.getBoundingClientRect();
@@ -177,7 +177,7 @@ try {
       server.resolvedUrls.local[0] +
         `test/file-source-heading-ui.html?source=${source}&readonly=false`,
     );
-    await page.locator('.file-source-origin').waitFor();
+    await page.locator('[data-file-source="origin"]').waitFor();
     assert.equal(await page.locator('.file-source-readonly').count(), 0);
     assert.equal(
       await page

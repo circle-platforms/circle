@@ -44,7 +44,7 @@ export function PlanView({
           {(plan || file) && (
             <div className={`${DRAWER_PARTS.fileFrom} file-source-summary`}>
               <span
-                className="file-source-folder"
+                data-file-source="folder"
                 title={plan ? fullTime(plan.updatedAt) : undefined}
               >
                 {file

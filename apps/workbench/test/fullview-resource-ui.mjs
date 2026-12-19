@@ -200,25 +200,24 @@ try {
           await page.evaluate(() => new Promise(requestAnimationFrame));
           if (frame % 10 === 0) {
             const geometry = await page.evaluate((id) => {
+              // The terminal's screen is its tab's panel, and xterm opens straight in it.
+              const screen = document.getElementById('terminal-' + id);
               const selectors = [
-                '.inspector-body',
+                '.inspector',
                 '[data-inspector-resource="terminal"]',
                 '.native-terminal',
-                '.native-terminal-screen',
-                '.native-terminal-fit',
+                '.ch-term-screen',
+                '.xterm',
                 '.xterm-screen',
               ];
               const bounds = Object.fromEntries(
                 selectors.map((selector) => {
-                  const node = [
-                      '.native-terminal-screen',
-                      '.native-terminal-fit',
-                      '.xterm-screen',
-                    ].includes(selector)
-                      ? document
-                          .getElementById('terminal-' + id)
-                          .querySelector(selector)
-                      : document.querySelector(selector),
+                  const node =
+                      selector === '.ch-term-screen'
+                        ? screen
+                        : ['.xterm', '.xterm-screen'].includes(selector)
+                          ? screen.querySelector(selector)
+                          : document.querySelector(selector),
                     r = node.getBoundingClientRect();
                   return [
                     selector,
@@ -235,6 +234,16 @@ try {
                   ];
                 }),
               );
+              // The rows' room: xterm's box inside its own padding, the screen's inset.
+              const xterm = screen.querySelector('.xterm'),
+                box = xterm.getBoundingClientRect(),
+                style = getComputedStyle(xterm);
+              bounds['rows room'] = {
+                top: box.top + parseFloat(style.paddingTop),
+                bottom: box.bottom - parseFloat(style.paddingBottom),
+                left: box.left + parseFloat(style.paddingLeft),
+                right: box.right - parseFloat(style.paddingRight),
+              };
               return { viewport: innerHeight, bounds };
             }, id);
             const terminal = (await manager.list('session1')).find(
@@ -284,19 +293,26 @@ try {
         );
         assert.ok(
           last.bounds['.xterm-screen'].bottom <=
-            last.bounds['.native-terminal-fit'].bottom + 1 &&
+            last.bounds['rows room'].bottom + 1 &&
             last.bounds['.xterm-screen'].right <=
-              last.bounds['.native-terminal-fit'].right + 1,
-          'the complete terminal canvas must fit the unpadded content viewport',
+              last.bounds['rows room'].right + 1,
+          'the complete terminal canvas must fit inside the screen inset',
+        );
+        assert.ok(
+          last.bounds['.xterm'].bottom <=
+            last.bounds['.ch-term-screen'].bottom + 1 &&
+            last.bounds['.xterm'].right <=
+              last.bounds['.ch-term-screen'].right + 1,
+          'xterm, its inset included, must fit its screen',
         );
         assert.ok(
           last.bounds['.xterm-screen'].height <=
-            last.bounds['.native-terminal-screen'].height + 1,
+            last.bounds['.ch-term-screen'].height + 1,
           'real xterm CSS screen must fit its visible parent',
         );
         assert.ok(
           last.bounds['.native-terminal'].bottom <=
-            last.bounds['.inspector-body'].bottom + 1,
+            last.bounds['.inspector'].bottom + 1,
           'original Inspector must bound the terminal',
         );
         assert.deepEqual(
@@ -357,7 +373,9 @@ try {
             await page
               .getByRole('button', { name: 'full view', exact: true })
               .click();
-            await page.locator('.inspector-full .inspector').waitFor();
+            await page
+              .locator('.ch-wb.is-full .ch-wb-mode > .inspector')
+              .waitFor();
             assert.equal(
               await page.locator('.inspector').count(),
               1,
@@ -392,7 +410,7 @@ try {
             );
             assert.equal(
               await page
-                .locator('.inspector-full')
+                .locator('.ch-wb.is-full .ch-wb-drawer > .ch-split-row')
                 .evaluate((node) => node === document.activeElement),
               true,
               'full view receives focus for Escape',
@@ -400,7 +418,9 @@ try {
             await page.screenshot({
               path: join(output, `${width}-${theme}-full-${turn}.png`),
             });
-            const full = await page.locator('.inspector-full').boundingBox();
+            const full = await page
+              .locator('.ch-wb.is-full .ch-wb-drawer')
+              .boundingBox();
             assert.ok(
               full.width > 600 && full.height > 100,
               'original full panel fills available workspace',
@@ -412,9 +432,7 @@ try {
             assert.equal(current.pid, pid);
             assert.equal(current.status, 'running');
             await page.keyboard.press('Escape');
-            await page
-              .locator('.inspector-full')
-              .waitFor({ state: 'detached' });
+            await page.locator('.ch-wb.is-full').waitFor({ state: 'detached' });
             assert.equal(
               await original.evaluate((node) => node.isConnected),
               true,

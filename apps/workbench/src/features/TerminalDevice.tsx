@@ -273,7 +273,8 @@ export function DeviceSurface({
 
   return (
     <div
-      className={`${TERM_PARTS.screen} device-screen`}
+      className={TERM_PARTS.screen}
+      data-testid="device-screen"
       id={activeId ? `device-${activeId}` : undefined}
       hidden={!visible}
       ref={screenRef}

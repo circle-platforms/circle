@@ -4,14 +4,21 @@
   overflow-y: auto;
   overscroll-behavior: contain;
 }
-.home-composer .composer {
-  min-height: 108px;
+/* The home page's bar holds the project and the worktree as well as the library's buttons:
+   where its row runs out of room it wraps rather than letting them cover each other (#700),
+   the model and depth staying at the end. A conversation's bar keeps its one row. */
+.ch-wb-compose--home .composer-footbar,
+.ch-wb-compose--home .composer-footbar > div:first-child {
+  flex-wrap: wrap;
+}
+.ch-wb-compose--home .composer-footbar > div:last-child {
+  margin-left: auto;
 }
 /* The remote bot's box has its own row of buttons and no round keys. */
 .remote-composer {
   --keys: 18px;
 }
-.home-composer .completion-list {
+.ch-wb-compose--home .completion-list {
   max-height: min(320px, 35vh);
   overflow-y: auto;
   overscroll-behavior: contain;

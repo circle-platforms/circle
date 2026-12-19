@@ -155,7 +155,7 @@ export function keyboardIsInTerminal(): boolean {
   if (typeof document === 'undefined') return false;
   const active = document.activeElement;
   return (
-    active instanceof Element && !!active.closest('.xterm, .device-screen')
+    active instanceof Element && !!active.closest('.xterm, .ch-term-screen')
   );
 }
 

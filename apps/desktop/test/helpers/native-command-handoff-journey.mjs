@@ -99,7 +99,7 @@ export async function runNativeCommandHandoffJourney({
       .locator('.sidebar')
       .getByRole('button', { name: 'new session', exact: true })
       .click();
-    const home = page.locator('.home:visible');
+    const home = page.locator('.ch-wb-home:visible');
     await home.waitFor();
     const homeMessage = home.getByRole('textbox', {
       name: 'message',
@@ -161,7 +161,7 @@ export async function runNativeCommandHandoffJourney({
     target = resolved.target;
     assert.equal(target.executionSessionId, owner);
     assert.equal(target.toolCallId, 'native-handoff-execute');
-    const groups = page.locator('.main-stack .conversation .tool-group');
+    const groups = page.locator('.ch-wb-main .conversation .tool-group');
     await groups.waitFor({ state: 'visible' });
     assert.equal(
       await groups.count(),
@@ -318,7 +318,7 @@ export async function runNativeCommandHandoffJourney({
         parentSessionId,
       );
       const parentConversation = page.locator(
-        '.main-stack .conversation:visible',
+        '.ch-wb-main .conversation:visible',
       );
       await parentConversation.waitFor();
       assert.equal(

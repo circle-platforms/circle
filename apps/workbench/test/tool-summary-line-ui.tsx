@@ -1,3 +1,4 @@
+import { WB_PARTS } from 'circle-design/components/workbench-shell';
 import { Tooltip } from 'radix-ui';
 import { createRoot } from 'react-dom/client';
 import { RuntimeProvider } from '../src/app/context';
@@ -62,14 +63,17 @@ createRoot(document.getElementById('root')!).render(
           width: query.get('pane') === 'min' ? MIN_CONVERSATION : 1000,
         }}
       >
-        <div className="transcript-column">
-          <ToolGroup
-            rows={rows}
-            expanded={false}
-            onFile={() => {}}
-            onAgent={() => {}}
-            turn={turn}
-          />
+        {/* The conversation's scroller and its column, as the transcript draws them */}
+        <div className={`${WB_PARTS.convo} transcript`}>
+          <div className={`${WB_PARTS.thread} transcript-column`}>
+            <ToolGroup
+              rows={rows}
+              expanded={false}
+              onFile={() => {}}
+              onAgent={() => {}}
+              turn={turn}
+            />
+          </div>
         </div>
       </div>
     </RuntimeProvider>

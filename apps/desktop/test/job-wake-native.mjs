@@ -154,7 +154,7 @@ try {
     .locator('.overview-row')
     .filter({ hasText: title });
   const showRow = async () => {
-    if (!(await page.locator('.overview-column').isVisible()))
+    if (!(await page.locator('.ch-wb-overview').isVisible()))
       await page
         .getByRole('button', { name: 'overview panel', exact: true })
         .click();
@@ -169,7 +169,7 @@ try {
 
   // Its row in the mode opens the terminal of this one command; it has no tab of its own.
   await row.click();
-  const mode = page.locator('.jobs-mode');
+  const mode = page.locator('[data-drawer-mode="jobs"]');
   await mode.waitFor();
   await mode
     .getByRole('button', { name: 'open in terminal', exact: true })
@@ -187,7 +187,7 @@ try {
 
   await writeFile(gate, '');
   await row
-    .locator('.overview-end-text')
+    .locator('[data-end-text]')
     .getByText('done', { exact: true })
     .waitFor();
   assert.equal(

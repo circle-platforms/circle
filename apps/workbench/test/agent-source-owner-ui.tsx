@@ -47,20 +47,24 @@ function Fixture() {
   return (
     <Tooltip.Provider>
       <RuntimeProvider runtime={runtime}>
-        <button
-          onClick={() => fetch('/__owner?external=child', { method: 'POST' })}
-        >
-          external child
-        </button>
-        <button
-          onClick={() => fetch('/__owner?external=parent', { method: 'POST' })}
-        >
-          external parent
-        </button>
-        <button onClick={() => setReadOnly(true)}>read only</button>
-        <button onClick={() => setSource({ path: 'plan.md' })}>
-          open plan
-        </button>
+        <div data-check-scaffold>
+          <button
+            onClick={() => fetch('/__owner?external=child', { method: 'POST' })}
+          >
+            external child
+          </button>
+          <button
+            onClick={() =>
+              fetch('/__owner?external=parent', { method: 'POST' })
+            }
+          >
+            external parent
+          </button>
+          <button onClick={() => setReadOnly(true)}>read only</button>
+          <button onClick={() => setSource({ path: 'plan.md' })}>
+            open plan
+          </button>
+        </div>
         <div style={{ height: 650, display: 'flex' }}>
           <FileViewer
             path={source.path}

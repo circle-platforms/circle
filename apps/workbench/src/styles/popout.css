@@ -4,7 +4,7 @@ html[data-popout] body,
 html[data-popout] #root {
   height: 100%;
 }
-/* The mode is the design library's drawer column (ch-wb-drawer), as tall as the window. */
+/* The mode is in the drawer's own panel (ch-drawer-panel--flush), as tall as the window. */
 .inspector.popout {
   height: 100%;
 }

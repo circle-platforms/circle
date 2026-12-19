@@ -184,7 +184,7 @@ try {
         for (const height of [684, 970]) {
           await page.setViewportSize({ width, height });
           await page.goto(server.resolvedUrls.local[0] + '#/session/session1');
-          await page.locator('.workbench').waitFor();
+          await page.locator('.ch-wb').waitFor();
           await page.evaluate(
             () =>
               new Promise((resolve) =>
@@ -199,25 +199,23 @@ try {
             { language, theme },
           );
           await page.evaluate(() => document.fonts.ready);
-          // At most 1050 px wide the app closes the drawer (useNarrow in App.tsx), and
-          // the drawer and the overview then lie over the conversation. The close is a
+          // Under 1050 px the app closes the drawer (useWidth in App.tsx), and the
+          // drawer and the overview then lie over the conversation. The close is a
           // render after the narrow layout's, and a slow runner reports the new width
           // to the page late, so the drawer can read as open here and close a moment
-          // later. Wait for this width's layout and, after crossing into narrow, for
-          // that close, before reading or opening the drawer.
-          const narrow = width <= 1050;
+          // later. Wait for this width's layout (the frame lays the drawer over the
+          // conversation) and, after crossing into narrow, for that close, before
+          // reading or opening the drawer.
+          const narrow = width < 1050;
           await page.waitForFunction(
             (narrow) =>
-              document
-                .querySelector(
-                  '#workbench-columns > #inspector .inspector-column',
-                )
-                ?.classList.contains('inspector-overlay') === narrow,
+              getComputedStyle(document.querySelector('.ch-wb-drawer'))
+                .position === (narrow ? 'absolute' : 'static'),
             narrow,
           );
-          if (narrow && previousWidth > 1050)
+          if (narrow && previousWidth >= 1050)
             await page
-              .locator("#workbench-columns[data-inspector-mode='closed']")
+              .locator(".ch-wb[data-inspector-mode='closed']")
               .waitFor({ state: 'attached' });
           previousWidth = width;
           const browserPanel = page.getByRole('button', {
@@ -235,9 +233,15 @@ try {
           // Beside the conversation in a wide window, over it in a narrow one
           await page
             .locator(
-              `#workbench-columns[data-inspector-mode='${narrow ? 'overlay' : 'split'}']`,
+              `.ch-wb[data-inspector-mode='${narrow ? 'overlay' : 'split'}']`,
             )
             .waitFor({ state: 'attached' });
+          // What a narrow mode lies over is inert: out of reach of the keyboard and of the
+          // accessibility tree (#692).
+          assert.equal(
+            await page.locator('.ch-wb-main').evaluate((node) => node.inert),
+            narrow,
+          );
           // Circle does not dock its own developer tools under the page.
           if (!sawClosedTools) {
             assert.equal(await page.locator('.browser-diagnostics').count(), 0);
@@ -301,10 +305,10 @@ try {
             await settledLayout(page);
             const geometry = await page.evaluate(() => {
               const selectors = [
-                '.inspector-body',
-                '.inspector-resource-view[data-inspector-resource=browser]:not([hidden])',
+                '.inspector',
+                '[data-inspector-resource=browser]:not([hidden])',
                 '.native-browser',
-                '.native-browser-viewport',
+                '.ch-browser-page',
                 '.native-browser-frame',
                 '.browser-diagnostics',
               ];
@@ -392,13 +396,213 @@ try {
             checks.push({ width, height, expanded, geometry });
           }
         }
+  // A column that folds is hidden in the same frame: the keyboard does not stay in it.
+  await page.setViewportSize({ width: 1400, height: 800 });
+  await page.goto(server.resolvedUrls.local[0] + '#/session/session1');
+  await page.locator('.ch-wb').waitFor();
+  await page.evaluate(async () =>
+    (await import('/src/i18n/index.ts')).setLanguage('en'),
+  );
+  {
+    // The overview alone holds the right-hand column, so its button folds it
+    const browserButton = page.getByRole('button', {
+      name: 'browser panel',
+      exact: true,
+    });
+    if ((await browserButton.getAttribute('aria-pressed')) === 'true')
+      await browserButton.click();
+    const overviewButton = page.getByRole('button', {
+      name: 'overview panel',
+      exact: true,
+    });
+    if ((await overviewButton.getAttribute('aria-pressed')) !== 'true')
+      await overviewButton.click();
+    await page
+      .locator(".ch-wb[data-inspector-mode='split']")
+      .waitFor({ state: 'attached' });
+    for (const [button, column] of [
+      [
+        page.getByRole('button', {
+          name: 'show or hide the sidebar',
+          exact: true,
+        }),
+        '.ch-wb-nav',
+      ],
+      [overviewButton, '.ch-wb-drawer'],
+    ]) {
+      const shown = (name) => ({
+        column: name,
+        visibility: getComputedStyle(document.querySelector(name)).visibility,
+      });
+      assert.equal(
+        (await page.evaluate(shown, column)).visibility,
+        'visible',
+        column,
+      );
+      await button.evaluate((node) => node.click());
+      const folded = await page.evaluate(
+        (name) => ({
+          visibility: getComputedStyle(document.querySelector(name)).visibility,
+          frame: document.querySelector('.ch-wb').className,
+        }),
+        column,
+      );
+      assert.ok(
+        folded.frame.includes(
+          column === '.ch-wb-nav' ? 'is-nav-folded' : 'is-drawer-folded',
+        ),
+        `${column} folds: ${folded.frame}`,
+      );
+      assert.equal(folded.visibility, 'hidden', `${column}: ${folded.frame}`);
+    }
+    // Pressed without the pointer, which would stay on the button: its tip opens after a
+    // moment, and an open tip takes the next escape for itself, before the mode below.
+    await page
+      .getByRole('button', { name: 'show or hide the sidebar', exact: true })
+      .evaluate((node) => node.click());
+    checks.push({ scenario: 'a folded column is hidden at once' });
+  }
+  // A mode lying over the conversation in a narrow window leaves nothing of it in reach of
+  // the keyboard (#692): the focus moves over to the mode, where esc is heard, tab never
+  // lands in the conversation, and closing gives the conversation back as it was, with its
+  // draft and, when the focus was there, the focus.
+  for (const width of [760, 290]) {
+    await page.setViewportSize({ width, height: 684 });
+    await page.goto(server.resolvedUrls.local[0] + '#/session/session1');
+    await page.locator('.ch-wb').waitFor();
+    await page.evaluate(async () =>
+      (await import('/src/i18n/index.ts')).setLanguage('en'),
+    );
+    const covered = () =>
+      page.locator('.ch-wb-main').evaluate((node) => node.inert);
+    const mode = (state) =>
+      page
+        .locator(`.ch-wb[data-inspector-mode='${state}']`)
+        .waitFor({ state: 'attached' });
+    const browserButton = page.getByRole('button', {
+      name: 'browser panel',
+      exact: true,
+    });
+    // The same page from the pictures above, with the browser they left open.
+    if ((await browserButton.getAttribute('aria-pressed')) === 'true')
+      await browserButton.click();
+    await mode('closed');
+    const composer = page.getByRole('textbox', {
+      name: 'message',
+      exact: true,
+    });
+    // Nor does one from the pictures above: the pointer rests where nothing has a tip
+    await page.mouse.move(width / 2, 300);
+    await page.locator('.ch-tooltip').waitFor({ state: 'detached' });
+    const draft = `draft under the browser at ${width}px`;
+    await composer.fill(draft);
+    await composer.focus();
+    // Opened from inside the conversation: a click that leaves the focus where it was.
+    await browserButton.evaluate((button) => button.click());
+    await mode('overlay');
+    assert.equal(await covered(), true);
+    assert.equal(
+      await page.evaluate(() =>
+        document.activeElement?.matches('.ch-wb-drawer > .ch-split-row'),
+      ),
+      true,
+      `the focus moves over to the mode at ${width}px`,
+    );
+    // It covers the window from edge to edge under the top bar: no strip of the
+    // conversation beside it, and no sidebar at the app's least width (760) or under it.
+    await page.waitForFunction(
+      () => {
+        const drawer = document
+          .querySelector('.ch-wb-drawer')
+          .getBoundingClientRect();
+        return drawer.left === 0 && drawer.right === innerWidth;
+      },
+      null,
+      { timeout: 5000 },
+    );
+    assert.equal(
+      await page.evaluate(() => {
+        const nav = document.querySelector('.ch-wb-nav');
+        const box = nav.getBoundingClientRect();
+        return getComputedStyle(nav).visibility === 'visible' && box.width > 0;
+      }),
+      false,
+      `no sidebar at ${width}px`,
+    );
+    await page.keyboard.press('Escape');
+    await mode('closed');
+    assert.equal(await covered(), false);
+    assert.equal(
+      await composer.evaluate((node) => document.activeElement === node),
+      true,
+      `closing gives the composer its focus back at ${width}px`,
+    );
+    await browserButton.click();
+    await mode('overlay');
+    await page.locator('.browser-url-field input').focus();
+    let round = false;
+    for (let step = 0; step < 120 && !round; step++) {
+      await page.keyboard.press('Tab');
+      const where = await page.evaluate(() => ({
+        covered: !!document.activeElement?.closest('.ch-wb-main'),
+        address: !!document.activeElement?.matches('.browser-url-field input'),
+      }));
+      assert.equal(
+        where.covered,
+        false,
+        `tab reached the covered conversation at ${width}px`,
+      );
+      round = where.address;
+    }
+    assert(round, `tab went round the window at ${width}px`);
+    await browserButton.click();
+    await mode('closed');
+    assert.equal(await covered(), false);
+    assert.equal(await composer.inputValue(), draft);
+    await composer.fill('');
+    // The home page has no mode buttons to close a mode with: in a narrow window it does
+    // not draw the one left open, so its message box takes typing, and the conversation
+    // brings the mode back.
+    await browserButton.click();
+    await mode('overlay');
+    await page.evaluate(() => {
+      location.hash = '/home';
+    });
+    await page.locator('.ch-wb-home').waitFor();
+    await mode('closed');
+    assert.equal(
+      await covered(),
+      false,
+      `the home page is in reach at ${width}px`,
+    );
+    const homeBox = page.locator('.ch-wb-home').getByRole('textbox', {
+      name: 'message',
+      exact: true,
+    });
+    await homeBox.click();
+    await page.keyboard.type('home');
+    assert.equal(await homeBox.inputValue(), 'home');
+    await homeBox.fill('');
+    await page.evaluate(() => {
+      location.hash = '/session/session1';
+    });
+    await page.locator('.ch-wb-home').waitFor({ state: 'detached' });
+    await mode('overlay');
+    assert.equal(await browserButton.getAttribute('aria-pressed'), 'true');
+    await browserButton.click();
+    await mode('closed');
+    checks.push({
+      scenario: 'a narrow mode keeps the keyboard out of the conversation',
+      width,
+    });
+  }
   // Circle driving the page is a ring, in both languages and both themes, with take over
   // in the address row while it lasts.
   for (const language of ['en', 'zh-CN'])
     for (const theme of ['dark', 'light']) {
       await page.setViewportSize({ width: 1400, height: 684 });
       await page.goto(server.resolvedUrls.local[0] + '#/session/session1');
-      await page.locator('.workbench').waitFor();
+      await page.locator('.ch-wb').waitFor();
       await page.evaluate(
         async ({ language, theme }) => {
           (await import('/src/i18n/index.ts')).setLanguage(language);
@@ -422,7 +626,7 @@ try {
       assert.equal(await frame.getAttribute('title'), expected);
       const ring = await frame.evaluate((node) => {
         const view = document
-          .querySelector('.native-browser-viewport')
+          .querySelector('.ch-browser-page')
           .getBoundingClientRect();
         const box = node.getBoundingClientRect();
         // The accent the theme gives, as the ring would paint it
@@ -575,7 +779,7 @@ try {
     .click();
   // The top bar and the browser render the same conversation
   await page
-    .locator('.session-title', { hasText: 'Review the request lifecycle' })
+    .locator('.ch-wb-title', { hasText: 'Review the request lifecycle' })
     .waitFor();
   await openBrowser();
   await page.evaluate(() => window.__browserCaptureFixture.resolve(2, 12, 2));
@@ -642,7 +846,7 @@ try {
   // screenshot's coordinates are taken before Circle clicks.
   await page.setViewportSize({ width: 1400, height: 684 });
   await page.goto(server.resolvedUrls.local[0] + '#/session/session1');
-  await page.locator('.workbench').waitFor();
+  await page.locator('.ch-wb').waitFor();
   await page.evaluate(async () => {
     await (await import('/src/i18n/index.ts')).setLanguage('en');
     window.__browserCaptureFixture.drive(false);
@@ -656,7 +860,7 @@ try {
         .querySelector('.native-browser-frame')
         .getBoundingClientRect();
       const view = document
-        .querySelector('.native-browser-viewport')
+        .querySelector('.ch-browser-page')
         .getBoundingClientRect();
       const round = (value) => Math.round(value);
       return {

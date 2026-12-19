@@ -153,10 +153,10 @@ try {
   );
   assert.equal(state.sessions[0].state, 'ready');
   // A console that appears opens the terminal mode on its own, except in a narrow window
-  // (1050 px or less, as a Windows runner's screen gives), where it waits for the top-bar
+  // (under 1050 px, as a Windows runner's screen gives), where it waits for the top-bar
   // button; the button toggles it either way.
   const narrow = await page.evaluate(
-    () => matchMedia('(max-width: 1050px)').matches,
+    () => matchMedia('(width < 1050px)').matches,
   );
   const button = page.getByRole('button', {
     name: 'terminal panel',
@@ -177,10 +177,10 @@ try {
   await button.click();
   // The console is a tab of the row, named by the device, and in front when no shell is.
   const rack = page
-    .locator('.term-tab-main')
+    .locator('.term-tab > [role="tab"]')
     .filter({ hasText: 'rack · Telnet' });
   await rack.waitFor();
-  const screen = page.locator('.device-screen .xterm');
+  const screen = page.locator('[data-testid="device-screen"] .xterm');
   await screen.waitFor({ state: 'visible', timeout: 15000 });
   const shown = await page.evaluate(
     ({ id, one }) =>
@@ -205,10 +205,17 @@ try {
   // pulls focus back to the composer. Waiting for the xterm to be focused
   // first would miss that race. The character must not stay in the draft.
   const composer = page.getByRole('textbox', { name: 'message', exact: true });
-  // Filled without a click: in a narrow window the terminal lies over the
-  // conversation, and its screen is what a click there would hit.
-  await composer.fill('stays in the composer');
-  const deviceScreen = page.locator('.device-screen:not([hidden])');
+  // Filled without a click: its screen is what a click there would hit. In a
+  // narrow window the terminal lies over the conversation, which is then inert
+  // (#692): the composer can be neither filled nor focused, and stays as it was.
+  const covered = await page
+    .locator('.ch-wb-main')
+    .evaluate((node) => node.inert);
+  const draft = covered ? await composer.inputValue() : 'stays in the composer';
+  if (!covered) await composer.fill(draft);
+  const deviceScreen = page.locator(
+    '[data-testid="device-screen"]:not([hidden])',
+  );
   await deviceScreen.locator('.xterm-screen').click({ delay: 0 });
   const deviceTyping = page.keyboard.type('abc', { delay: 12 });
   await page.evaluate(() => {
@@ -221,7 +228,15 @@ try {
     () => received.join('').includes('abc'),
     'the keys after the click reached the device',
   );
-  assert.equal(await composer.inputValue(), 'stays in the composer');
+  assert.equal(await composer.inputValue(), draft);
+  if (covered)
+    assert.equal(
+      await page.evaluate(
+        () => !!document.activeElement?.closest('.ch-wb-main'),
+      ),
+      false,
+      'the focus reached the conversation under a narrow terminal',
+    );
   // Those keys are sitting in the console's line. End it, or the next line joins them.
   await page.evaluate(
     ({ id, one }) => window.circleDesktop.terminalInput(id, one, '\r'),
@@ -237,12 +252,12 @@ try {
   // Ctrl+K reaches it once as ^K and opens no search; on macOS ⌘K is no terminal
   // key and opens search from the console.
   const keys = page.locator(
-    '.device-screen:not([hidden]) .xterm-helper-textarea',
+    '[data-testid="device-screen"]:not([hidden]) .xterm-helper-textarea',
   );
   await page.waitForFunction(
     () =>
       !document.querySelector(
-        '.device-screen:not([hidden]) textarea[disabled]',
+        '[data-testid="device-screen"]:not([hidden]) textarea[disabled]',
       ),
   );
   await keys.focus();
@@ -346,11 +361,11 @@ try {
     );
   else {
     await page.getByRole('button', { name: 'full view', exact: true }).click();
-    await page.locator('.workspace-content.whole').waitFor();
+    await page.locator('.ch-wb.is-full').waitFor();
     await page
       .getByRole('button', { name: 'full view', pressed: true, exact: true })
       .click();
-    await page.locator('.workspace-content.whole').waitFor({ state: 'hidden' });
+    await page.locator('.ch-wb.is-full').waitFor({ state: 'detached' });
   }
   // A disconnect closes the console; its last screen stays readable
   await page.evaluate(

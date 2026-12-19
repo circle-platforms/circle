@@ -1,9 +1,3 @@
-.home-composer .composer-footbar:has(.home-worktree) {
-  flex-wrap: wrap;
-}
-.home-composer .composer-footbar > div:first-child:has(.home-worktree) {
-  flex-wrap: wrap;
-}
 /* The worktree choice is the design library's chip with a checkbox, and a location's value
    the library's menu meta; here only their room. */
 .home-worktree .ch-check-box {

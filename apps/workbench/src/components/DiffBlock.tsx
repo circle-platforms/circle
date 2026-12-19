@@ -40,6 +40,7 @@ export function DiffBlock({
   path,
   lead,
   compact = false,
+  fill = false,
   header = true,
 }: {
   diff: DiffView;
@@ -47,6 +48,11 @@ export function DiffBlock({
   /** What the head says first, in place of a plain path: the changes mode's letter and path. */
   lead?: ReactNode;
   compact?: boolean;
+  /**
+   * It takes the height its room gives it, the changes mode's view: a short one ends with
+   * its last line, a long one scrolls inside its frame.
+   */
+  fill?: boolean;
   /** Off where the row above already says the path and the summary, as a tool call's does. */
   header?: boolean;
 }) {
@@ -55,7 +61,7 @@ export function DiffBlock({
   // number, one row a line.
   return (
     <figure
-      className={`${diffClass({ compact, copy: true })} diff-block${compact ? ' compact' : ''}`}
+      className={`${diffClass({ compact, copy: true, fill })} diff-block${compact ? ' compact' : ''}`}
     >
       {header && (
         <figcaption className={`${DIFF_PARTS.head} diff-head`}>
@@ -78,17 +84,13 @@ export function DiffBlock({
               <Fragment key={index}>
                 {index ? '\n' : null}
                 {part.gutter === undefined ? (
-                  <span className={DIFF_PARTS.hunk}>
-                    <span className="diff-text diff-whole">{part.text}</span>
-                  </span>
+                  <span className={DIFF_PARTS.hunk}>{part.text}</span>
                 ) : (
                   <span className={`${DIFF_PARTS.row}${tone}`}>
                     <span className={`${DIFF_PARTS.gutter} diff-gutter`}>
                       {part.gutter}
                     </span>
-                    <span className={`${DIFF_PARTS.code} diff-text`}>
-                      {part.text}
-                    </span>
+                    <span className={DIFF_PARTS.code}>{part.text}</span>
                   </span>
                 )}
               </Fragment>

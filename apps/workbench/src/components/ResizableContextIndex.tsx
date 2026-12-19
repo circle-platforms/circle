@@ -6,11 +6,10 @@ import {
   type ReactNode,
 } from 'react';
 import {
-  SPLIT_PARTS,
   splitHandleClass,
+  splitSideClass,
 } from 'circle-design/components/split-pane';
 import { t } from '../i18n';
-import './resizable-context-index.css';
 
 const STORAGE_KEY = 'circle.workbench.context-index-widths.v1';
 const widths = new Map<string, number>();
@@ -63,9 +62,10 @@ const clamp = (width: number, min: number, max: number) =>
   Math.min(max, Math.max(min, width));
 
 /**
- * Right-side resource index. Its separator never resizes the containing work drawer. Beside
- * what it indexes (side), it is the design library's side pane, its separator the library's
- * handle on its edge; laid over that where there is no room, the pane lifts off it.
+ * Right-side resource index, the design library's side pane in a split row. Its separator,
+ * the library's handle on its edge, never resizes the containing work drawer. Beside what it
+ * indexes (side) it has the width the person gave it, and where there is no room it lies over
+ * that and lifts off it; with nothing beside it, it is the whole row.
  */
 export function ResizableContextIndex({
   ownerKey,
@@ -82,7 +82,7 @@ export function ResizableContextIndex({
   ownerKey: string;
   resourceKey: string;
   open: boolean;
-  /** Beside what it indexes, rather than the whole of its room. */
+  /** Beside what it indexes, rather than the whole of its row. */
   side?: boolean;
   children: ReactNode;
   className?: string;
@@ -165,11 +165,10 @@ export function ResizableContextIndex({
     <aside
       ref={box}
       hidden={!open}
-      className={`${side ? `${SPLIT_PARTS.side}${narrow ? ' is-over' : ''} ` : ''}resizable-context-index ${className}`}
+      className={`${splitSideClass({ alone: !side })}${side && narrow ? ' is-over' : ''}${className ? ` ${className}` : ''}`}
       data-context-index-resource={resourceKey}
       data-context-index-owner={ownerKey}
-      data-index-overlay={narrow ? '' : undefined}
-      style={{ width, flexBasis: width }}
+      style={side ? { width, flexBasis: width } : undefined}
     >
       <div
         role="separator"
@@ -179,7 +178,7 @@ export function ResizableContextIndex({
         aria-valuemax={Math.round(max)}
         aria-valuenow={Math.round(width)}
         tabIndex={open ? 0 : -1}
-        className={`${splitHandleClass({ edge: true })} context-index-resizer`}
+        className={splitHandleClass({ edge: true })}
         onKeyDown={(event) => {
           if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key))
             return;
@@ -235,7 +234,7 @@ export function ResizableContextIndex({
           if (drag.current?.pointer === event.pointerId) finish(false);
         }}
       />
-      <div className="context-index-content">{children}</div>
+      {children}
     </aside>
   );
 }

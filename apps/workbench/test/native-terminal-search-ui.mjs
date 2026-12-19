@@ -162,8 +162,11 @@ try {
             assert.equal(
               await page
                 .locator('.native-terminal')
-                .evaluate((element) => element.classList.contains('embedded')),
+                .evaluate((element) =>
+                  element.classList.contains('ch-drawer-mode'),
+                ),
               true,
+              'the terminal fills the drawer as every mode does',
             );
             assert.equal(
               await page

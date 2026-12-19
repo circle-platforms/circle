@@ -1,12 +1,5 @@
 /* The GitHub connection, laid out as a connector page: its summary and its sections are the
-   design library's cards, one under another. */
-.github-connector {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-  min-width: 0;
-  max-width: 760px;
-}
+   design library's cards in its stack of cards; the plugin's page sets the width. */
 .github-summary-title .ch-badge {
   max-width: 100%;
   overflow-wrap: anywhere;
@@ -23,17 +16,8 @@
 .github-summary-body > [role='alert'] > .context-source {
   margin: 8px 0 0;
 }
-.github-actions {
-  display: flex;
-  align-self: stretch;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-.github-actions.end {
-  justify-content: flex-end;
-}
-.github-actions > .github-disconnect {
+/* The actions are the design library's actions row; disconnecting stands apart at its end. */
+.github-disconnect {
   margin-left: auto;
 }
 .github-capabilities {

@@ -1,3 +1,4 @@
+import { DRAWER_PARTS } from 'circle-design/components/drawer';
 import { lazy, Suspense, useState } from 'react';
 import { SquareTerminal } from 'lucide-react';
 import { PaneEmpty } from '../components/common';
@@ -63,7 +64,7 @@ export function TerminalMode({
   const [NativeTerminal] = useState(() => loadedTerminal ?? LazyTerminal);
   if (paused)
     return (
-      <div className="terminal-mode">
+      <div className={DRAWER_PARTS.mode} data-drawer-mode="terminal">
         <PaneEmpty
           icon={SquareTerminal}
           title={t('terminal')}
@@ -72,11 +73,10 @@ export function TerminalMode({
       </div>
     );
   return (
-    <div className="terminal-mode">
+    <div className={DRAWER_PARTS.mode} data-drawer-mode="terminal">
       <Suspense fallback={<p role="status">{t('loading terminal…')}</p>}>
         <NativeResourceBoundary name={t('terminal')} resetKey={sessionId}>
           <NativeTerminal
-            embedded
             sessionId={sessionId}
             commandTerminal={commandTerminal}
             requestedTerminal={requestedTerminal}

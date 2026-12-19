@@ -388,11 +388,11 @@ try {
   await page.getByRole('button', { name: 'settings', exact: true }).click();
   // The connection is kept with the models, in settings.
   await page
-    .locator('.settings-index-list')
+    .locator('.ch-dialog-index-list')
     .getByRole('button', { name: 'models & connection', exact: true })
     .click();
   await page
-    .locator('.settings-sections')
+    .locator('.ch-dialog-page')
     .getByRole('button', { name: 'connection', exact: true })
     .click();
   await page

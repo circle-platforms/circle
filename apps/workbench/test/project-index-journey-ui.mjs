@@ -54,13 +54,10 @@ try {
               ? node.getBoundingClientRect()
               : null;
           };
-          const content = box(
-            '.drawer-document.has-file .drawer-document-content',
-          );
-          const index = box('.drawer-document.has-file .drawer-context-index');
+          const content = box('[data-drawer-mode="files"] .ch-drawer-file');
+          const index = box('[data-drawer-mode="files"] .ch-drawer-file-index');
           return (
-            document.getElementById('workbench-columns')?.dataset
-              .inspectorMode === mode &&
+            document.querySelector('.ch-wb')?.dataset.inspectorMode === mode &&
             !!content &&
             !!index &&
             content.width > 0 &&
@@ -68,7 +65,7 @@ try {
             index.left >= content.right - 1
           );
         },
-        width > 1050 ? 'split' : 'overlay',
+        width >= 1050 ? 'split' : 'overlay',
       );
       await page
         .locator('.file-view')

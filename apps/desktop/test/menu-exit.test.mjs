@@ -13,7 +13,7 @@ function stubPage({ animations = [] } = {}) {
     tagName: 'TEXTAREA',
     getAttribute: (name) => (name === 'aria-label' ? 'terminal input' : null),
     closest: (selector) =>
-      selector === '.native-terminal-surface' ? surface : null,
+      selector === '[data-testid="terminal-screen"]' ? surface : null,
   };
   const menu = {
     dataset: {},

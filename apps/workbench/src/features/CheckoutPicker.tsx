@@ -246,7 +246,7 @@ export function MoveCheckoutDialog({
                 )}
               </dd>
             </dl>
-            <p className={`${BASE.meta} checkout-move-note`}>
+            <p className={BASE.meta}>
               {t(
                 'only future execution moves; uncommitted changes stay in their checkout',
               )}
@@ -304,9 +304,7 @@ export function MoveCheckoutDialog({
                 );
               })}
               {!visible?.length && (
-                <li className={`${BASE.meta} checkout-move-note`}>
-                  {t('no matching worktrees')}
-                </li>
+                <li className={BASE.meta}>{t('no matching worktrees')}</li>
               )}
             </ul>
             {!query && (
@@ -324,7 +322,7 @@ export function MoveCheckoutDialog({
           <p role="status">{t('loading…')}</p>
         ) : null}
         {error && (
-          <p role="alert" className={`${FIELD_PARTS.error} checkout-move-note`}>
+          <p role="alert" className={FIELD_PARTS.error}>
             {error}
           </p>
         )}

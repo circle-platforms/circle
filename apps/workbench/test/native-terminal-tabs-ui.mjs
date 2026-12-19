@@ -37,6 +37,8 @@ try {
       for (const viewport of [
         { width: 760, height: 720 },
         { width: 500, height: 520 },
+        // The narrowest window the shell is checked at: an argument's row is 214 px
+        { width: 290, height: 720 },
       ]) {
         const page = await browser.newPage({ viewport });
         currentPage = page;
@@ -64,6 +66,7 @@ try {
                 start: '启动服务',
                 cancel: '取消',
                 add: '添加启动参数',
+                argument: /^第 \d+ 个启动参数$/,
                 port: '就绪端口',
                 log: '就绪日志文字',
               }
@@ -72,6 +75,7 @@ try {
                 start: 'start service',
                 cancel: 'cancel',
                 add: 'add service argument',
+                argument: /^service argument \d+$/,
                 port: 'ready port',
                 log: 'ready log text',
               };
@@ -126,7 +130,7 @@ try {
             .getByRole('button', { name: text.add, exact: true })
             .click();
         await dialog
-          .locator('.native-service-argument input')
+          .getByRole('textbox', { name: text.argument })
           .last()
           .fill('tail argument 中文');
         await dialog.getByLabel(text.port, { exact: true }).fill('43127');
@@ -136,6 +140,38 @@ try {
         const expanded = await footerGeometry();
         verifyFooter(expanded);
         assert.ok(expanded.fields.scrollHeight > expanded.fields.height);
+        // An argument's remove button stands at the end of its own field's line, however
+        // narrow the window: under the field it would read as the next argument's.
+        const argumentRows = await dialog
+          .getByRole('textbox', { name: text.argument })
+          .evaluateAll((inputs) =>
+            inputs.map((input) => {
+              const field = input.getBoundingClientRect();
+              const remove = input.parentElement
+                .querySelector('button')
+                .getBoundingClientRect();
+              return {
+                field: {
+                  top: field.top,
+                  right: field.right,
+                  bottom: field.bottom,
+                },
+                remove: {
+                  top: remove.top,
+                  left: remove.left,
+                  bottom: remove.bottom,
+                },
+              };
+            }),
+          );
+        assert.equal(argumentRows.length, 10);
+        for (const { field, remove } of argumentRows)
+          assert.ok(
+            remove.left >= field.right &&
+              remove.top >= field.top &&
+              remove.bottom <= field.bottom,
+            `an argument's remove button stands beside its field at ${viewport.width} px: ${JSON.stringify({ field, remove })}`,
+          );
         await page.screenshot({
           path: `${output}/${locale}-${theme}-${viewport.width}x${viewport.height}-service-scrolled.png`,
         });
@@ -280,7 +316,7 @@ try {
         .waitFor();
       const names = () =>
         strip
-          .locator('.term-tab-main')
+          .locator('.term-tab > [role="tab"]')
           .evaluateAll((nodes) => nodes.map((node) => node.textContent.trim()));
       const geometry = () =>
         strip.evaluate((el) => {
@@ -560,7 +596,7 @@ try {
       const manual = await geometry();
       await page.evaluate(() => window.terminalTabsFixture.log());
       await strip
-        .locator('.term-tab-main[title^="/synthetic/log-update"]')
+        .locator('.term-tab > [role="tab"][title^="/synthetic/log-update"]')
         .waitFor();
       const afterLog = await geometry();
       assert.equal(afterLog.scrollLeft, manual.scrollLeft);
@@ -651,7 +687,7 @@ try {
         .click();
       await page.waitForFunction(
         () =>
-          ![...document.querySelectorAll('.term-tab-main')].some(
+          ![...document.querySelectorAll('.term-tab > [role="tab"]')].some(
             (node) => node.textContent.trim() === 'terminal 1',
           ),
       );
@@ -728,7 +764,7 @@ try {
       // it came to be, so re-reading the list never moves one under the pointer.
       assert.equal(
         await strip
-          .locator('.term-tab-main')
+          .locator('.term-tab > [role="tab"]')
           .first()
           .getAttribute('aria-controls'),
         'terminal-terminal-2',
@@ -736,7 +772,7 @@ try {
       );
       assert.equal(
         await strip
-          .locator('.term-tab-main')
+          .locator('.term-tab > [role="tab"]')
           .last()
           .getAttribute('aria-controls'),
         'terminal-terminal-10',
@@ -756,10 +792,10 @@ try {
           name: 'background jobs panel, 1 job running',
           exact: true,
         })
-        .locator('.drawer-mode-badge');
+        .locator('.ch-count');
       await jobsBadge.waitFor();
       assert.equal(await jobsBadge.textContent(), '1');
-      assert.equal(await toggle.locator('.drawer-mode-badge').count(), 0);
+      assert.equal(await toggle.locator('.ch-count').count(), 0);
       assert.equal(
         await strip
           .getByRole('tab', { name: 'node managed-display.cjs', exact: true })

@@ -22,12 +22,6 @@
   padding: 24px 28px 16px;
   flex: none;
 }
-.knowledge-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
 /* Five actions beside a short title: the title block takes the room its words need, so the actions stay on its line
    while they fit, and go under it when they do not. */
 .knowledge-heading .ch-page-head-main {
@@ -153,27 +147,19 @@
   max-height: 55vh;
   overflow: auto;
 }
-.knowledge-sync-settings .knowledge-actions {
+/* The sync settings' rows of actions stand apart from what is above and below them. */
+.knowledge-sync-settings > .ch-actions {
   margin: 14px 0;
 }
 /* What the sync server last said: its words as they came, and a page to confirm on */
-.knowledge-server-answer {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
+.knowledge-sync-settings > .ch-section,
+.knowledge-dialog-body > .ch-section {
+  --section-gap: 8px;
   margin: 0 0 16px;
   overflow-wrap: anywhere;
 }
-.knowledge-server-answer > .knowledge-actions {
-  margin: 0;
-}
 .knowledge-sync-facts {
   margin: 24px 0;
-}
-.knowledge-sync-modes {
-  display: flex;
-  gap: 8px;
-  flex-wrap: wrap;
 }
 @media (max-width: 1179px) {
   .knowledge-shell {
