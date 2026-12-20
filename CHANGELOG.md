@@ -4,6 +4,8 @@ All notable changes to Circle are listed here, newest first. Circle generally fo
 
 ## Unreleased
 
+## 1.26.0 - 2026-12-20
+
 ### Added
 - **A workflow run has a page of its own in the terminal.** `/workflows` opened one list of the run's phases with their agents under them, and a run of a hundred agents was a list of more than a hundred rows. The page has the run's phases on the left, each with its lamp and `done/total`, and the agents of the phase you choose on the right: those running first, then failed, waiting and done, each with what it is doing, its time and its tokens. `enter` or a click on an agent shows its record beside the list, as a subagent's page shows it, with the error that ended it and its other sends where it was started again. What you type searches the agents, `tab` lists only those active or failed, and rows and the band's words answer a click.
 - **The run's row below the input box has a bar and a count, and a click opens the page.** `j3 workflow audit-routes  ██████░░░░░░ 5/8 · Audit · 3 running`.
