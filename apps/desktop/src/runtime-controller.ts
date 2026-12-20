@@ -62,6 +62,11 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { basename, join, relative, isAbsolute, resolve, sep } from 'node:path';
 import { AgentRuntime, type InteractionContext } from '../../../src/runtime.js';
 import {
+  workflowPhaseNow,
+  workflowPhases,
+  workflowProgress,
+} from '../../../src/workflows.js';
+import {
   classifyModelConnectionFailure,
   runErrorCodes,
 } from '../../../src/model_error.js';
@@ -326,6 +331,7 @@ import {
 import type { CircleEvent } from '../../../src/events.js';
 import type {
   WorkbenchSnapshot,
+  WorkflowRunRecord,
   Session,
   Message,
   Interaction,
@@ -3200,6 +3206,8 @@ export class RuntimeController {
         // A background subagent's job, by the session its record is: its stop and its
         // time in the subagents mode, while it works and after it has ended.
         ...(job.kind === 'agent' && job.agent ? { agentId: job.agent } : {}),
+        // A workflow's run: its row is among the jobs, and `workflows` has where it stands
+        ...(job.workflow ? { workflow: job.workflow.run } : {}),
         ...(job.execution?.terminal
           ? {
               terminal: job.execution.terminal,
@@ -3212,6 +3220,67 @@ export class RuntimeController {
     );
     this.jobOutputs = outputs;
     return jobs;
+  }
+  /**
+   * The workflow runs that have a job, for the jobs mode: each phase with how its agents
+   * stand, and the agents themselves. Only the runs started here: a run kept from an earlier
+   * start of the application has no job any more, and no row, so the folder is not read.
+   */
+  private projectWorkflows(): { workflows?: WorkflowRunRecord[] } {
+    const workflows = [...this.runtimes.values()].flatMap((owner) =>
+      owner.workflowRunViews(undefined, false).flatMap((run) => {
+        const job = run.job ? owner.jobs.get(run.job) : undefined;
+        if (!job) return [];
+        const phases = workflowPhases(run);
+        const progress = workflowProgress(run);
+        return [
+          {
+            id: run.id,
+            sessionId: job.sessionId,
+            jobId: `${job.sessionId}:${job.id}`,
+            name: run.name,
+            status: run.status,
+            phase: workflowPhaseNow(run),
+            done: progress.done,
+            total: progress.total,
+            phases: phases.map((phase) => ({
+              title: phase.title,
+              total: phase.total,
+              running: phase.running,
+              waiting: phase.waiting,
+              done: phase.done,
+              failed: phase.failed,
+            })),
+            agents: phases.flatMap((phase) =>
+              phase.agents.map((agent) => ({
+                index: agent.index,
+                label: agent.label,
+                phase: agent.phase,
+                state: agent.state,
+                attempt: agent.attempt,
+                tokens: agent.tokens,
+                ...(agent.started
+                  ? {
+                      elapsed: elapsed({
+                        started: agent.started,
+                        ended:
+                          agent.state === 'running'
+                            ? undefined
+                            : (agent.ended ?? agent.started),
+                      } as BackgroundJob),
+                    }
+                  : {}),
+                ...(agent.ended ? { endedAt: agent.ended } : {}),
+                ...(agent.error ? { error: agent.error } : {}),
+                ...(agent.result ? { result: agent.result } : {}),
+                ...(agent.session ? { agentId: agent.session } : {}),
+              })),
+            ),
+          },
+        ];
+      }),
+    );
+    return workflows.length ? { workflows } : {};
   }
   /** A job's tail, read again only when its file has grown. An ended job's never changes. */
   private jobOutput(
@@ -4080,6 +4149,7 @@ export class RuntimeController {
         ...nativeAgents,
       ],
       jobs: this.projectJobs(),
+      ...this.projectWorkflows(),
       interactions: [
         ...this.history,
         ...[...this.pending.values()].map((pending) => pending.row),

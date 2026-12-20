@@ -4,6 +4,12 @@ All notable changes to Circle are listed here, newest first. Circle generally fo
 
 ## Unreleased
 
+### Added
+- **A workflow run has a page of its own in the terminal.** `/workflows` opened a list with every agent of the run in the order it started, and a run of a hundred agents was a list of a hundred rows. The page has the run's phases on the left, each with its lamp and `done/total`, and the agents of the phase you choose on the right: those running first, then failed, waiting and done, each with what it is doing, its time and its tokens. `enter` or a click on an agent shows its record beside the list, as a subagent's page shows it, with the error that ended it and its other sends where it was started again. What you type searches the agents, `tab` lists only those active or failed, and rows and the band's words answer a click.
+- **The run's row below the input box has a bar and a count, and a click opens the page.** `j3 workflow audit-routes  ██████░░░░░░ 5/8 · Audit · 3 running`.
+- **The desktop application shows a workflow's run among the background jobs.** The run had no row there at all: the card and the mode listed commands only. Its row of the overview's card now says how many agents are done and its phase, and its card of the background jobs mode has the run's bar, its phases with `done/total` and the number that failed, and each phase's agents, those running first; a row opens that agent's conversation in the subagents mode.
+- **`phase(title, { total })` tells the display how many agents a phase will run.** A script that starts its agents as places free up has started only a few at any time, so the count of agents done was a count against those started. With `total` it is a count against what the phase will run.
+
 ## 1.25.0 - 2026-12-19
 
 ### Added

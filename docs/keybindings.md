@@ -190,6 +190,8 @@ A record keeps these keys while a card waits under it: `esc` leaves the record i
 
 On a job's page (from `/jobs`): `esc` goes back to the list, `ctrl+k` stops the job (after a card asks) or removes one that has ended, and the mouse wheel scrolls. Other keys do nothing there, except `ctrl+c` and `ctrl+z`.
 
+On a workflow run's page (from `/workflows`, or a click on the run's row in the strip): `↑` `↓` choose a phase, `enter` opens its agents with the record of the first, and there `↑` `↓` or `←` `→` step through the agents and `pageup` `pagedown` `home` `end` scroll the record. `tab` changes which agents are listed (all, those running or waiting, those failed or stopped). Typing searches the phase's agents; `esc` clears the search, then goes back to the phases, then to the conversation, and `backspace` does the same once the search is empty. `ctrl+k` stops the agent in focus, or with the phases in view the whole run, after a card asks. `ctrl+o` and `ctrl+t` fold and unfold as anywhere, and so do `ctrl+c`, `ctrl+z` and `ctrl+l`. See [Watch a run](workflows.md#watch-a-run).
+
 ## Device terminals
 
 A device terminal's page (from `/terminals`, or one the model hands you) has two states.
@@ -204,14 +206,16 @@ Click the user message at the top of the conversation to jump to its full text. 
 
 | Action | Effect |
 |---|---|
-| Wheel | Scroll the conversation by 3 rows, never past its first or last row. Over the plan box, scroll the plan. Over the subagent strip, when it has more subagents than it shows, scroll the strip. |
-| Point at a subagent's row in the strip, or a button on a record's band | It lights up. |
+| Wheel | Scroll the conversation by 3 rows, never past its first or last row. Over the plan box, scroll the plan. Over the subagent strip, when it has more subagents than it shows, scroll the strip. On a workflow run's page, scroll the list or the record the pointer is over. |
+| Point at a subagent's row in the strip, a workflow's row there, a button on a page's band, or a row of a workflow run's page that a click opens | It lights up. |
 | Drag | Select text and copy it when you let go. |
 | Drag to the top or bottom edge | Scroll while selecting. |
 | Double-click | Select a word. |
 | Triple-click | Select a line. |
 | Click an `Agent(…)` row | Open that subagent's record; with several subagents, a list to choose from. |
 | Click a subagent's row in the strip | Open that subagent's record. |
+| Click a workflow's row in the strip | Open that run's page. |
+| Click a phase, an agent or a word on the band of a workflow run's page | Choose the phase, open the agent's record, or do what the word says. |
 | `ctrl+c` with a selection | Copy it again. |
 | `esc` with a selection | Clear the selection. |
 

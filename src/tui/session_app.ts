@@ -89,7 +89,17 @@ import {
   type CompactionEvent,
 } from '../compaction.js';
 import { formatCosts } from '../pricing.js';
+import { printable } from '../ink/components/dialog_card.js';
+import type { WorkflowRunView } from '../workflows.js';
 import { SubagentNavigation, type SubagentView } from './subagents.js';
+import {
+  WORKFLOW_FILTERS,
+  workflowListing,
+  workflowPageState,
+  type WorkflowAction,
+  type WorkflowHit,
+  type WorkflowPageState,
+} from './workflow_page.js';
 import { TurnStatus } from './turn_status.js';
 import { PlanCompletionTracker, planVisible } from '../plan_state.js';
 import {
@@ -710,6 +720,7 @@ export class SessionApp {
         this.runtime?.jobs.list().some((job) => job.status === 'running') ||
         this.state.jobDetail ||
         this.state.agentDetail ||
+        this.state.workflowPage ||
         this.state.terminalDetail ||
         (this.state.terminals?.length ?? 0) > 0 ||
         this.connecting
@@ -923,6 +934,27 @@ export class SessionApp {
       );
       if (this.state.jobDetail)
         this.state.jobDetail = this.runtime.jobs.get(this.state.jobDetail.id);
+      // The run's page and the strip's workflow rows read the runs. Pages are exclusive: with
+      // another one open, or its run gone, the run's page is closed.
+      // An open page may be of a run the folder keeps; the strip's rows need only the runs started here.
+      this.state.workflowRuns = this.state.workflowPage
+        ? this.runtime.workflowRunViews()
+        : this.runtime.jobs
+              .list()
+              .some((job) => job.workflow && job.status === 'running')
+          ? this.runtime.workflowRunViews(undefined, false)
+          : undefined;
+      if (
+        this.state.workflowPage &&
+        (this.agents.detail ||
+          this.state.jobDetail ||
+          this.state.terminalDetail ||
+          !this.state.workflowRuns?.some(
+            (run) => run.id === this.state.workflowPage!.run,
+          ))
+      )
+        this.state.workflowPage = undefined;
+      if (!this.state.workflowPage) this.state.workflowHover = undefined;
       this.state.renderToolResult = (message) => {
         const renderer = this.runtime!.extensions.renderer(message.name || '');
         if (!renderer) return undefined;
@@ -3037,6 +3069,7 @@ export class SessionApp {
         this.repaint();
         return;
       }
+      if (this.workflowClick(event)) return;
       if (this.pageButton(event)) return;
       if (this.stripClick(event)) return;
       if (this.selectionMouse(event)) return;
@@ -3067,7 +3100,10 @@ export class SessionApp {
           );
       }
       const strip = this.state.stripAgents;
-      if (
+      if (this.workflowWheel(event)) {
+        // over a column of a workflow run's page: its list or its record moves
+        this.flushWheel();
+      } else if (
         event.action === 'wheel' &&
         strip?.scrollable &&
         event.y >= strip.row - 1 &&
@@ -3286,6 +3322,20 @@ export class SessionApp {
     }
     if (!this.state.dialog && !this.state.picker && this.selection.key(key))
       return;
+    // A workflow run's page keeps its keys, as the job page does: the arrows move through its
+    // phases or a phase's agents, enter opens the agents, tab changes which of them are listed,
+    // what is typed searches them, the page keys scroll, ctrl+k stops, esc goes back. The
+    // folds (ctrl+o, ctrl+t), ctrl+l, ctrl+c and ctrl+z are as anywhere.
+    if (
+      this.state.workflowPage &&
+      !this.state.dialog &&
+      !this.state.picker &&
+      !['ctrl+c', 'ctrl+z', 'ctrl+o', 'ctrl+t', 'ctrl+l'].includes(key)
+    ) {
+      this.workflowKey(key, char);
+      this.repaint();
+      return;
+    }
     const agentIds = (): string[] =>
       (this.state.subagents ?? [])
         .filter(
@@ -4313,6 +4363,7 @@ export class SessionApp {
       followJobs: (list, rows) => {
         owner.jobsList = { list, rows };
       },
+      openWorkflow: (id) => this.inView(owner, () => this.openWorkflow(id)),
       openAgent: (id) =>
         this.inView(owner, () => {
           if (!owner.runtime?.store.get(id)) return false;
@@ -5014,6 +5065,241 @@ export class SessionApp {
       return false;
     return this.selection.mouse(event);
   }
+  /** Open a workflow run's page. Pages are exclusive: it leaves a subagent's, a job's and a terminal's. */
+  private openWorkflow(id: string): void {
+    this.agents.clear();
+    this.state.agentDetail = undefined;
+    this.state.jobDetail = undefined;
+    this.state.terminalDetail = undefined;
+    this.state.terminalAttached = false;
+    this.state.find = undefined;
+    this.state.hoverJob = undefined;
+    this.state.workflowPage = workflowPageState(id);
+    this.state.scroll = 0;
+    this.repaint();
+  }
+  /** The run whose page is open, as it stands now, and what the page's keys move through. */
+  private workflowOpen():
+    | {
+        run: WorkflowRunView;
+        page: WorkflowPageState;
+        phases: number;
+        order: number[];
+      }
+    | undefined {
+    const page = this.state.workflowPage;
+    const run = page
+      ? this.runtime?.workflowRunViews().find((one) => one.id === page.run)
+      : undefined;
+    return page && run
+      ? { run, page, ...workflowListing(run, page) }
+      : undefined;
+  }
+  private setWorkflowPage(next: Partial<WorkflowPageState>): void {
+    if (this.state.workflowPage)
+      this.state.workflowPage = { ...this.state.workflowPage, ...next };
+  }
+  /** The agent before or after the one in focus, round the list as it is ordered. */
+  private stepWorkflowAgent(by: number): void {
+    const open = this.workflowOpen();
+    if (!open?.order.length) return;
+    const at = Math.max(0, open.order.indexOf(open.page.agent ?? -1));
+    this.setWorkflowPage({
+      agent: open.order[(at + by + open.order.length) % open.order.length],
+      listTop: undefined,
+      recordBack: 0,
+    });
+  }
+  /** What a row or button of the run's page does, for a click and for the key that does the same. */
+  private workflowAct(action: WorkflowAction): void {
+    const page = this.state.workflowPage;
+    if (!page) return;
+    if (action.kind === 'phase')
+      this.setWorkflowPage({
+        view: 'phases',
+        phase: action.phase,
+        listTop: undefined,
+      });
+    else if (action.kind === 'agent')
+      this.setWorkflowPage({
+        view: 'agents',
+        agent: action.agent,
+        recordBack: 0,
+        ...(page.view === 'phases' ? { listTop: undefined } : {}),
+      });
+    else if (action.button === 'main') this.state.workflowPage = undefined;
+    else if (action.button === 'phases')
+      this.setWorkflowPage({
+        view: 'phases',
+        listTop: undefined,
+        recordBack: 0,
+      });
+    else if (action.button === 'prev') this.stepWorkflowAgent(-1);
+    else if (action.button === 'next') this.stepWorkflowAgent(1);
+    else if (action.button === 'filter')
+      this.setWorkflowPage({
+        filter:
+          WORKFLOW_FILTERS[
+            (WORKFLOW_FILTERS.indexOf(page.filter) + 1) %
+              WORKFLOW_FILTERS.length
+          ]!,
+        listTop: undefined,
+      });
+    else this.stopWorkflow();
+  }
+  /** Stop the agent in focus, or with the phases in view the whole run, after a card asks. */
+  private stopWorkflow(): void {
+    const open = this.workflowOpen();
+    const runtime = this.runtime;
+    if (!open || !runtime) return;
+    const { run, page } = open;
+    const agent =
+      page.view === 'agents' && page.agent !== undefined
+        ? run.agents[page.agent]
+        : undefined;
+    void (async () => {
+      if (page.view === 'agents') {
+        if (!agent || !['running', 'queued'].includes(agent.state)) return;
+        if (
+          (await this.askChoice(`stop ${agent.label}`, `workflow ${run.name}`, [
+            'stop agent',
+            'keep running',
+          ])) === 'stop agent'
+        )
+          runtime.stopWorkflowAgent(run.id, agent.index);
+      } else if (run.status === 'running') {
+        if (
+          (await this.askChoice(
+            `stop ${run.job ?? run.id}`,
+            `workflow ${run.name}`,
+            ['stop workflow', 'keep running'],
+          )) === 'stop workflow'
+        )
+          await runtime.stopWorkflow(run.id);
+      }
+      this.repaint();
+    })().catch((error) => this.fail(error));
+  }
+  private workflowKey(key: string, char: string): void {
+    const open = this.workflowOpen();
+    if (!open) {
+      this.state.workflowPage = undefined;
+      return;
+    }
+    const { page } = open;
+    // How far a page key goes, and where the list stands: from what was last drawn
+    const drawn = this.state.workflowView?.page;
+    const rows = drawn?.page ?? 10;
+    const back = (): void => {
+      if (page.view === 'agents')
+        this.setWorkflowPage({
+          view: 'phases',
+          listTop: undefined,
+          recordBack: 0,
+        });
+      else this.state.workflowPage = undefined;
+    };
+    if (key === 'escape') {
+      if (page.query) this.setWorkflowPage({ query: '', listTop: undefined });
+      else back();
+    } else if (key === 'backspace') {
+      if (page.query)
+        this.setWorkflowPage({
+          query: Array.from(page.query).slice(0, -1).join(''),
+          listTop: undefined,
+        });
+      else back();
+    } else if (key === 'up' || key === 'down') {
+      const by = key === 'up' ? -1 : 1;
+      if (page.view === 'agents') this.stepWorkflowAgent(by);
+      else if (open.phases)
+        this.setWorkflowPage({
+          phase:
+            (Math.min(page.phase, open.phases - 1) + by + open.phases) %
+            open.phases,
+          listTop: undefined,
+        });
+    } else if ((key === 'left' || key === 'right') && page.view === 'agents')
+      this.stepWorkflowAgent(key === 'left' ? -1 : 1);
+    else if (key === 'enter') {
+      if (page.view === 'phases' && open.order.length)
+        this.workflowAct({ kind: 'agent', agent: open.order[0]! });
+    } else if (key === 'tab')
+      this.workflowAct({ kind: 'button', button: 'filter' });
+    else if (key === 'ctrl+k')
+      this.workflowAct({ kind: 'button', button: 'stop' });
+    else if (key === 'pageup' || key === 'pagedown') {
+      const by = key === 'pageup' ? rows : -rows;
+      if (page.view === 'agents')
+        this.setWorkflowPage({ recordBack: Math.max(0, page.recordBack + by) });
+      else
+        this.setWorkflowPage({
+          listTop: Math.max(0, (drawn?.listAt ?? page.listTop ?? 0) - by),
+        });
+    } else if (key === 'home' && page.view === 'agents')
+      this.setWorkflowPage({ recordBack: Number.MAX_SAFE_INTEGER });
+    else if (key === 'end' && page.view === 'agents')
+      this.setWorkflowPage({ recordBack: 0 });
+    else {
+      const typed = printable(key, char);
+      if (typed)
+        this.setWorkflowPage({ query: page.query + typed, listTop: undefined });
+    }
+  }
+  /** The row or button of the run's page at a place on the screen. */
+  private workflowHit(x: number, y: number): WorkflowHit | undefined {
+    const view = this.state.workflowView;
+    if (!view || this.state.dialog || this.state.picker) return undefined;
+    return view.page.hits.find(
+      (hit) =>
+        y === (hit.band ? view.bandRow : view.top + hit.row) &&
+        x >= hit.from &&
+        x < hit.to,
+    );
+  }
+  /** A press on a workflow's row in the strip opens its run's page; on the page, a press on a row or button does what it says. */
+  private workflowClick(
+    event: Extract<InputEvent, { type: 'mouse' }>,
+  ): boolean {
+    if (
+      event.action !== 'press' ||
+      event.button !== 0 ||
+      this.state.dialog ||
+      this.state.picker
+    )
+      return false;
+    const jobs = this.state.stripJobs;
+    const run = jobs?.runs[event.y - jobs.row];
+    if (run) {
+      this.openWorkflow(run);
+      return true;
+    }
+    const hit = this.workflowHit(event.x, event.y);
+    if (!hit) return false;
+    this.workflowAct(hit.action);
+    this.repaint();
+    return true;
+  }
+  /** The wheel over a column of the run's page: three rows of its list, or of its record. */
+  private workflowWheel(
+    event: Extract<InputEvent, { type: 'mouse' }>,
+  ): boolean {
+    const view = this.state.workflowView;
+    const page = this.state.workflowPage;
+    if (!view || !page || event.action !== 'wheel') return false;
+    if (event.y < view.top || event.y >= view.top + view.page.rows.length)
+      return false;
+    const column = view.page.wheels.find(
+      (one) => event.x >= one.from && event.x < one.to,
+    );
+    if (!column) return false;
+    const by = event.button === 0 ? -3 : 3;
+    if (column.moves === 'list')
+      this.setWorkflowPage({ listTop: Math.max(0, view.page.listAt + by) });
+    else
+      this.setWorkflowPage({ recordBack: Math.max(0, page.recordBack - by) });
+    return true;
+  }
   // The conversation, or the record that is open, by `rows` (positive goes back towards
   // the start), never past either end: rows past the top would have to be scrolled back
   // before anything moved.
@@ -5048,10 +5334,22 @@ export class SessionApp {
             ([start, end]) => event.x >= start && event.x < end,
           )?.[2]
         : undefined;
-    if (agent === this.state.hoverAgent && button === this.state.hoverButton)
+    // A workflow's row in the strip, and a row or button of a workflow run's page
+    const jobs = this.state.stripJobs;
+    const at = jobs ? event.y - jobs.row : -1;
+    const job = jobs?.runs[at] ? jobs.jobs[at] : undefined;
+    const hit = this.workflowHit(event.x, event.y)?.key;
+    if (
+      agent === this.state.hoverAgent &&
+      button === this.state.hoverButton &&
+      job === this.state.hoverJob &&
+      hit === this.state.workflowHover
+    )
       return;
     this.state.hoverAgent = agent;
     this.state.hoverButton = button;
+    this.state.hoverJob = job;
+    this.state.workflowHover = hit;
     this.repaint();
   }
   private scrollTranscript(delta: number): void {

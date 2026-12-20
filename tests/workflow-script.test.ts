@@ -487,3 +487,60 @@ return refused`,
   assert.deepEqual(ran, []);
   assert.equal(run.view.agents.length, 0);
 });
+
+test('phase() takes how many agents the phase will run, and a run counts its progress against it', async (t) => {
+  const { mkdtempSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { WorkflowRun, workflowPhases, workflowProgress } =
+    await import('../src/workflows.js');
+  const folder = mkdtempSync(join(tmpdir(), 'circle-workflow-run-'));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  const prepared = prepareWorkflowScript(
+    META +
+      `phase('Find', { total: 3 })
+const first = await agent('one')
+let refused = ''
+try { phase('Audit', { total: -1 }) } catch (error) { refused = error.message }
+phase('Audit', { total: 2 })
+phase('Find')
+const second = await agent('two')
+return { first, second, refused }`,
+    'totals.js',
+  );
+  const run = new WorkflowRun({
+    id: 'w00000003',
+    sessionId: 'session',
+    prepared,
+    folder,
+    script: 'totals.js',
+    scriptFile: join(folder, 'script.js'),
+    maxConcurrent: 4,
+    runner: async (request) => `ran ${request.index}`,
+  });
+  assert.deepEqual(JSON.parse(await run.run(new AbortController().signal)), {
+    first: 'ran 0',
+    second: 'ran 1',
+    refused: 'phase(): total is a whole number, 0 or more; it was -1',
+  });
+  // A total stays when the phase is entered again without one; a phase with no agent yet has its total
+  assert.deepEqual(
+    workflowPhases(run.view).map((phase) => [
+      phase.title,
+      phase.done,
+      phase.total,
+      phase.agents.length,
+    ]),
+    [
+      ['Find', 2, 3, 2],
+      ['Audit', 0, 2, 0],
+    ],
+  );
+  assert.deepEqual(workflowProgress(run.view), {
+    done: 2,
+    total: 5,
+    running: 0,
+    waiting: 0,
+    failed: 0,
+  });
+});
