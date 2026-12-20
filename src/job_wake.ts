@@ -151,7 +151,12 @@ export async function answerJobsBeforeLeaving(
     .filter((job) => job.kind === 'adopted' && job.status === 'running'))
     await runtime.jobs.stop(job.id, 'exit');
   let wakes = options.wakesSoFar ?? 0;
-  while (Date.now() < deadline && carryOn()) {
+  // A workflow run can last for hours, far past the window that ends the wait for other jobs, and
+  // stopping it there cancels the agents that still run. While one runs and CIRCLE_JOB_WAIT is not
+  // set, the wait lasts until the run ends or carryOn stops it; an explicit CIRCLE_JOB_WAIT applies
+  // to every job, a workflow's included.
+  let workflowDeadline = deadline;
+  while (Date.now() < workflowDeadline && carryOn()) {
     if (runtime.jobs.hasNotices(runtime.session.id, true)) {
       const most = mostWakesInARow();
       if (wakes >= most) return { why: 'limit', most };
@@ -159,12 +164,18 @@ export async function answerJobsBeforeLeaving(
       if (!carryOn()) return;
       wakes++;
       await options.wake();
-    } else if (
-      runtime.jobs
+    } else {
+      const running = runtime.jobs
         .list(runtime.session.id)
-        .some((job) => job.status === 'running' && job.startedBy !== 'user')
-    )
+        .filter((job) => job.status === 'running' && job.startedBy !== 'user');
+      if (!running.length) return;
+      workflowDeadline =
+        process.env.CIRCLE_JOB_WAIT === undefined &&
+        running.some((job) => job.workflow)
+          ? Number.POSITIVE_INFINITY
+          : deadline;
+      if (Date.now() >= workflowDeadline) return;
       await options.delay(50);
-    else return;
+    }
   }
 }
