@@ -385,6 +385,54 @@ export interface Job {
   terminal?: { id: string; epoch: string };
   /** The call that started it, by which its terminal opens. */
   toolCallId?: string;
+  /** The workflow run the job is, by the run's id: where it stands is in `workflows`. */
+  workflow?: string;
+}
+/** An agent of a workflow run, as a row of its phase. */
+export interface WorkflowAgentRow {
+  /** Its place in the order the run started its agents. */
+  index: number;
+  label: string;
+  phase: string;
+  state: 'queued' | 'running' | 'done' | 'failed' | 'cached' | 'stopped';
+  /** From 2 once it started over after a stall. */
+  attempt: number;
+  tokens: number;
+  /** How long it has taken, or took. */
+  elapsed?: string;
+  /** When it ended, in milliseconds. */
+  endedAt?: number;
+  /** What ended it. */
+  error?: string;
+  /** The start of what it returned. */
+  result?: string;
+  /** The subagent that is its conversation, when it has one. */
+  agentId?: string;
+}
+/** A phase of a workflow run: how many agents it will run, and how those it has stand. */
+export interface WorkflowPhaseRow {
+  title: string;
+  total: number;
+  running: number;
+  waiting: number;
+  done: number;
+  failed: number;
+}
+/** A workflow run that has a background job: where it stands, phase by phase. */
+export interface WorkflowRunRecord {
+  id: string;
+  sessionId: string;
+  /** Its job, by the job's id in `jobs`. */
+  jobId: string;
+  name: string;
+  status: 'running' | 'done' | 'failed' | 'stopped';
+  /** The phase it is in. */
+  phase: string;
+  /** The agents done, of those it will run as far as its script said. */
+  done: number;
+  total: number;
+  phases: WorkflowPhaseRow[];
+  agents: WorkflowAgentRow[];
 }
 export interface Interaction {
   callId?: string;
@@ -625,6 +673,8 @@ export interface WorkbenchSnapshot {
   >;
   agents: AgentRecord[];
   jobs: Job[];
+  /** The workflow runs that have a job; absent while there is none. */
+  workflows?: WorkflowRunRecord[];
   interactions: Interaction[];
   approvalRules: ApprovalRule[];
   models: Model[];

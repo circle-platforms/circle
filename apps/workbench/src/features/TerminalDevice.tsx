@@ -26,6 +26,7 @@ import { useTerminalState } from './useTerminalState';
 import { Button } from '../components/ui';
 import { t } from '../i18n';
 import { claimTerminalKeyboard } from '../model/terminal-keyboard';
+import { elapsedText } from '../model/elapsed';
 
 // The emulator's colours come from Circle's own palette, so the screen sits on the
 // window: background, text and the sixteen ANSI slots alike, refreshed on a theme switch.
@@ -141,7 +142,9 @@ export function deviceStateWord(row: TerminalSessionRow): string {
   if (row.state === 'ready')
     return row.quiet < 1500
       ? t('the device is answering')
-      : t('quiet {time}', { time: `${Math.round(row.quiet / 1000)}s` });
+      : t('quiet {time}', {
+          time: elapsedText(`${Math.round(row.quiet / 1000)}s`),
+        });
   return row.state === 'error' ? row.detail || t('failed') : t('closed');
 }
 

@@ -71,7 +71,7 @@ The body is plain JavaScript, not TypeScript, run as an async function: it can `
 | `execute(command, options)` | Runs a shell command in the workspace and resolves, once it has ended, to `{ code, output }`: its exit code and what it printed. One stopped when its seconds were over has a non-zero code, and its output ends with `Command ended: timeout`. See [Commands of the script](#commands-of-the-script). |
 | `parallel(tasks)` | Runs a list of functions at once and resolves when all have ended, to their results in order; one that throws gives `null`. A value that is not a function is taken as it is. |
 | `pipeline(items, stage1, stage2, …)` | Runs each item through the stages without waiting for the other items. A stage gets the previous stage's result, the item and its index; one that throws gives `null` for that item and skips its later stages. |
-| `phase(title)` | The agents started after it are grouped under that title. |
+| `phase(title, options)` | The agents started after it are grouped under that title. `total` in the options says how many agents the phase will run, when the script knows: the run's bar and its `done/total` count against it, and against the agents started where a phase has started more or said nothing. A total that is not a whole number, 0 or more, throws. |
 | `log(message)` | A line for `/workflows` and the run's output. `console.log` does the same. |
 | `args` | The `args` the call gave, as data, or `undefined`. A list or an object the model wrote as JSON text is read as that list or object: some models write a tool argument that has no type as text. |
 | `budget` | `budget.spent()` is the output tokens this run's agents have used; `budget.total` is `null` and `budget.remaining()` is `Infinity`. |
@@ -86,6 +86,7 @@ The options of `agent()`:
 | `model` | the model it uses, on the same endpoint |
 | `effort` | its thinking depth: `minimal`, `low`, `medium`, `high`, `xhigh` or `max` |
 | `agentType` | a subagent type `task` takes, such as `explore` or one of [yours](agents.md); without it, a workflow agent |
+| `maxDurationMs` | total time in milliseconds from taking a slot through all attempts (a whole number from 1 to 2147483647, the longest delay a timer takes). On expiry Circle requests cancellation, waits for the agent to stop and returns `null`. Omit it for no overall limit. |
 | `stallMs` | how long its model may send nothing before it starts over; see [When an agent stalls](#when-an-agent-stalls) |
 
 A run is meant to be repeatable: `Date.now()`, `Math.random()`, `Date()` and `new Date()` without an argument throw, and so does formatting the current time with `Intl`. Pass a time in through `args`. A script cannot read or write files, reach the network, `import` anything or make code from strings: its agents do that work, and `execute()` runs a command for it. A script that imports is refused before it runs, and so is one that does not parse, with the line.
@@ -135,10 +136,14 @@ When the script returns, the model's notice carries the result, up to 32 KB; a l
 
 ## Watch a run
 
-- **Below the input box**, the run is a job row, `j3 workflow audit-routes`, with its phase and how its agents stand: `Audit · 3 running · 5 done`.
-- **`/workflows`** lists this conversation's runs, newest first; with one run, or `/workflows <id or name>`, it opens that run. A run shows where it stands, its last three `log()` lines, then each phase with its agents. `enter` on an agent opens its conversation, as a subagent's page; `enter` on a phase lists that phase alone. `ctrl+k` on an agent stops it after asking (the script gets `null`), and on the first row stops the whole run.
+- **Below the input box**, the run is a job row, `j3 workflow audit-routes`, with a bar, the agents done of those it will run, its phase and how the others stand: `██████░░░░░░ 5/8 · Audit · 3 running`. Point at the row and it lights up; a click opens the run's page.
+- **`/workflows`** lists this conversation's runs, newest first; with one run, or `/workflows <id or name>`, it opens that run's page. The page has a band and two columns.
+  - The band says where the run stands (`j3 workflow audit-routes  ██████░░░░░░ 5/8 · running · ↑1.2M · 4m 10s`) and, under it, its last `log()` line. At its right are words to click: `show all` changes which agents are listed (all, those running or waiting, those failed or stopped; `tab` does the same), `stop` stops the run after a card asks (`ctrl+k`), `main` goes back to the conversation.
+  - On the left are the phases, each with a lamp and `done/total`, and the number that failed; `↑` `↓` or a click chooses one. On the right are that phase's agents: those running first, then failed, waiting, stopped and done. A row has the agent's lamp, its label, what it is doing (the step it is on, what it returned, or the error that ended it) and its time and tokens. An agent started again under the same label is `#2`; one that started over after a stall is `(retry 1)`.
+  - `enter`, or a click on an agent, puts the phase's agents on the left and that agent's record on the right, as a subagent's page shows it: its task, its thinking and calls in order (`ctrl+t` shows the thinking), and its result. An agent that failed has the error under its record, and one sent again has a row for each other send, which a click opens. `↑` `↓`, `←` `→` or `prev` and `next` step through the agents; `pageup` `pagedown` `home` `end` or the wheel scroll the record; `ctrl+k` stops the agent in focus after a card asks (the script gets `null`); `esc` or `phases` goes back.
+  - What you type searches the phase's agents by label, result and error (every word must be there), and the phases then say how many each has found; `esc` clears the search before it goes back.
 - **`/jobs`** and `stop_job` treat the run as any job: its output file holds the progress lines and, at the end, the result.
-- **In the desktop application** the run is a row of the background jobs card; `/workflows` opens that card. Stopping a run or leaving Circle stops its agents and commands.
+- **In the desktop application** the run is a job of the background jobs. Its row of the overview's card says how many of its agents are done and the phase it is in (`5/8 · Audit`), and `/workflows` or a click on that row opens the background jobs mode on it. There its card has the run's bar, then its phases, each a folding heading with `done/total` and the number that failed; the phases with agents running or waiting are open. A phase's agents are rows as a subagent's: its dot, its label (`#2` when it was started again), what it is doing, what it returned or the error that ended it, its time and tokens, those running first, then failed, waiting, stopped and done. A row opens that agent's conversation in the subagents mode. The card's stop button stops the run. Searching the agents, listing only those active or failed, and stopping one agent are in the terminal only ([known issues](known-issues.md)). Stopping a run or leaving Circle stops its agents and commands.
 
 ## Relaunch a run
 
@@ -149,7 +154,7 @@ When the script returns, the model's notice carries the result, up to 32 KB; a l
 - An agent that failed then, or that you stopped on its own, runs again, and so does every agent started after it.
 - An agent that was still running when the run stopped starts over; the others keep their saved results.
 
-Results come back in the order they came in the earlier run, so agents started side by side that ended in another order than they started are all handed back when nothing changed. A call counts as the same when its prompt, `schema`, `model`, `effort` and `agentType` are; a new `label` or `phase` does not make it differ.
+Results come back in the order they came in the earlier run, so agents started side by side that ended in another order than they started are all handed back when nothing changed. A call counts as the same when its prompt, `schema`, `model`, `effort`, `agentType` and, where it gives one, `maxDurationMs` are; a new `label` or `phase` does not make it differ.
 
 A relaunch is refused while the run is still running or its agents are still stopping, and fails with `nothing to resume` for a run this conversation does not have or one that saved no results. A run's files stay in the project's data folder, so a conversation you reopen later can relaunch its runs.
 

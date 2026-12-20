@@ -14,6 +14,11 @@ import {
 import { formatElapsed, formatTokens } from './status_rows.js';
 import type { SubagentView } from './subagents.js';
 import type { TerminalBandView, TerminalView } from '../terminal/sessions.js';
+import {
+  workflowPhaseNow,
+  workflowProgress,
+  type WorkflowRunView,
+} from '../workflows.js';
 
 export const AGENT_ROWS = 6;
 export const JOB_ROWS = 4;
@@ -205,8 +210,36 @@ export function jobActivity(job: Job): string {
   }
 }
 
+const BAR_CELLS = 12;
+/** A run's progress as the compaction row draws one: full blocks, then light shade; full only once every agent is done. */
+export function workflowBar(
+  done: number,
+  total: number,
+  cells = BAR_CELLS,
+): { filled: string; rest: string } {
+  let filled = total > 0 ? Math.round((cells * done) / total) : 0;
+  if (done < total) filled = Math.min(filled, cells - 1);
+  return { filled: '█'.repeat(filled), rest: '░'.repeat(cells - filled) };
+}
+// What a workflow's row says it is doing: its bar, the agents done of those it will run, the
+// phase it is in and how the others stand.
+function workflowActivity(run: WorkflowRunView): string {
+  const stand = workflowProgress(run);
+  if (!stand.total) return 'starting';
+  const bar = workflowBar(stand.done, stand.total);
+  return [
+    `${bar.filled}${bar.rest} ${stand.done}/${stand.total}`,
+    workflowPhaseNow(run),
+    stand.running ? `${stand.running} running` : '',
+    stand.waiting ? `${stand.waiting} waiting` : '',
+    stand.failed ? `${stand.failed} failed` : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
+}
 // One row per live job, `… +N more jobs` past `JOB_ROWS`. Commands carry the write tint,
-// agents the agent tint.
+// agents the agent tint. A workflow's row reads its run, and sits on `sel_bg` under the mouse:
+// a press opens the run's page.
 export function jobRows(
   jobs: Job[],
   options: {
@@ -215,6 +248,10 @@ export function jobRows(
     max?: number;
     // A background subagent's tokens, by its job: its meter reads like an agent row's.
     tokens?: Map<string, number>;
+    // A workflow's run, by its job.
+    runs?: Map<string, WorkflowRunView>;
+    // The job whose row the mouse is on.
+    hover?: string;
   },
 ): string[] {
   if (!jobs.length) return [];
@@ -228,7 +265,10 @@ export function jobRows(
   const names = shown.map(
     (job) => `${job.id} ${plainJobOutput(job.title).replace(/\s+/g, ' ')}`,
   );
-  const doings = shown.map(jobActivity);
+  const doings = shown.map((job) => {
+    const run = options.runs?.get(job.id);
+    return run ? workflowActivity(run) : jobActivity(job);
+  });
   const metas = shown.map((job) => {
     const tokens = options.tokens?.get(job.id);
     return tokens === undefined
@@ -246,16 +286,18 @@ export function jobRows(
     doingW = Math.max(0, width - 3 - nameW - 2 - metaW - 2 - 1);
   }
   nameW = Math.max(1, Math.min(nameW, width - 3 - 2 - doingW - 2 - metaW - 1));
-  const rows = shown.map((job, index) =>
-    row(
-      job.kind === 'agent' ? p.agent_bg : p.write_bg,
-      p.text,
+  const rows = shown.map((job, index) => {
+    const lit = job.id === options.hover;
+    return row(
+      lit ? p.sel_bg : job.kind === 'agent' ? p.agent_bg : p.write_bg,
+      lit ? p.em : p.text,
       job.detail === 'waiting for you' ? 'wait' : 'running',
       `${padTo(names[index]!, nameW)}  ${padTo(doings[index]!, doingW)}  `,
       rightTo(metas[index]!, metaW),
       now,
-    ),
-  );
+      lit ? p.text : p.dim,
+    );
+  });
   if (jobs.length > shown.length)
     rows.push(
       sgrJoin(p.panel_bg, p.faint) +

@@ -631,7 +631,7 @@ test('/jobs lists running jobs first; ctrl+k stops one after asking in the list 
   assert.equal(app.state.jobDetail?.id, running.id);
 });
 
-test('/workflows opens the run with its phases and agents; enter opens an agent, ctrl+k stops one after asking', async (t) => {
+test("/workflows and a press on the run's row in the strip open the run's page: its phases and agents, an agent's record, ctrl+k stops one after asking", async (t) => {
   const script = `export const meta = { name: 'pair', description: 'Two agents', phases: [{ title: 'Work' }] }
 phase('Work')
 const both = await parallel([() => agent('quick task'), () => agent('slow task', { label: 'slow one' })])
@@ -681,7 +681,7 @@ return both
       rules: [{ tool: 'workflow', pattern: '*', effect: 'allow' }],
     }),
   );
-  const { app, runtime, key } = await session(
+  const { app, ui, runtime, key } = await session(
     t,
     Array.from({ length: 6 }, () => route),
     { home },
@@ -693,27 +693,75 @@ return both
     () =>
       run().agents[0]?.state === 'done' && run().agents[1]?.state === 'running',
   );
-  // One run: /workflows opens it at once
-  await app.submit('/workflows');
-  const picker = app.state.picker!;
-  assert.equal(picker.title, 'pair · Two agents');
-  assert.deepEqual(
-    picker.items.map((item) => item.key),
-    ['run', 'phase:Work', 'agent:0', 'agent:1'],
-  );
+  // The strip's row for the run reads the run: a bar, the agents done of those it has, its phase
+  const frame = (): string[] => {
+    ui.repaint();
+    return (ui.frameRows as string[]).map((row) => stripAnsi(row));
+  };
+  const strip = frame().findIndex((row) => /^ ● j\d+ workflow pair /.test(row));
   assert.match(
-    picker.items[0]!.meta!,
-    /^running · Work · 1 running · 1 done · \d+s$/,
+    frame()[strip]!,
+    /workflow pair {2}█{6}░{6} 1\/2 · Work · 1 running /,
   );
-  assert.equal(picker.items[1]!.meta, '1 running · 1 done');
-  assert.equal(picker.items[2]!.label, '  quick task');
-  assert.match(picker.items[2]!.meta!, /^done · \d+s$/);
-  assert.equal(picker.items[3]!.label, '  slow one');
-  // ctrl+k on a running agent asks in the list; enter stops it, and the script gets null for it
-  picker.focus = 3;
+  // A press on that row opens the run's page; so does /workflows, at once when there is one run
+  ui.handle({ type: 'mouse', action: 'press', button: 0, x: 8, y: strip });
+  assert.equal(app.state.workflowPage?.run, run().id);
+  await key('escape');
+  assert.equal(app.state.workflowPage, undefined);
+  await app.submit('/workflows');
+  assert.equal(app.state.picker, undefined);
+  const page = () => app.state.workflowPage!;
+  assert.deepEqual(
+    [page().run, page().view, page().phase],
+    [run().id, 'phases', 0],
+  );
+  const shown = frame();
+  const band = shown.findIndex((row) => /^ ● j\d+ workflow pair /.test(row));
+  assert.match(
+    shown[band]!,
+    /1\/2 · running · .* show all {4}stop {4}main {2}$/,
+  );
+  assert.match(shown[band + 2]!, /^ {3}phases +Work · 2 agents · 1 running /);
+  assert.match(shown[band + 3]!, /^ > ● Work +1\/2 +● slow one +/);
+  assert.match(shown[band + 4]!, /● quick task +quick done +/);
+  // The pointer over an agent's row lights it, a press opens its record, and the band's
+  // `phases` goes back; the wheel over the list moves the list, not the conversation
+  const slow = shown.findIndex((row) => /● slow one/.test(row));
+  ui.handle({ type: 'mouse', action: 'move', button: 3, x: 40, y: slow });
+  assert.equal(app.state.workflowHover, 'agent:1');
+  ui.handle({ type: 'mouse', action: 'press', button: 0, x: 40, y: slow });
+  assert.deepEqual([page().view, page().agent], ['agents', 1]);
+  const words = frame()[band]!;
+  ui.handle({
+    type: 'mouse',
+    action: 'press',
+    button: 0,
+    x: words.indexOf(' phases ') + 2,
+    y: band,
+  });
+  assert.equal(page().view, 'phases');
+  ui.handle({ type: 'mouse', action: 'wheel', button: 1, x: 40, y: slow });
+  frame();
+  assert.deepEqual([page().listTop, app.state.scroll], [0, 0]);
+  // What is typed searches the phase's agents; esc clears it before it leaves the page
+  await key('q', 'q');
+  assert.equal(page().query, 'q');
+  assert.match(frame()[band + 3]!, /^ > ● Work +1 found +● quick task /);
+  await key('escape');
+  assert.deepEqual([page().query, page().view], ['', 'phases']);
+  // enter opens the phase's agents, the one running first; ctrl+k asks in a card, and stopping
+  // it gives the script null for it
+  await key('enter');
+  assert.deepEqual([page().view, page().agent], ['agents', 1]);
   await key('ctrl+k');
-  assert.ok(picker.asking);
-  assert.ok(picker.rows(400).some((row) => row.includes('Stop slow one?')));
+  assert.deepEqual(
+    [
+      app.state.dialog?.title,
+      app.state.dialog?.body,
+      app.state.dialog?.options,
+    ],
+    ['stop slow one', 'workflow pair', ['stop agent', 'keep running']],
+  );
   await key('enter');
   await until(() => run().status === 'done');
   assert.deepEqual(
@@ -727,12 +775,19 @@ return both
     ),
     '[\n  "quick done",\n  null\n]',
   );
-  // enter on an agent opens its conversation's page
-  await app.submit('/workflows');
-  app.state.picker!.focus = 2;
-  await key('enter');
-  assert.equal(app.state.agentDetail?.id, run().agents[0]!.session);
-  assert.equal(app.state.agentDetail?.messages[0]?.content, 'quick task');
+  // The page stays on the run once it has ended; the next agent's record is its own page's:
+  // the task it was given and what it answered
+  await key('down');
+  assert.equal(page().agent, 0);
+  const record = frame().join('\n');
+  assert.match(record, /^ ● quick task \(2 of 2\) · done /m);
+  assert.match(record, /Task · quick task/);
+  assert.match(record, /quick done/);
+  // esc goes back to the phases, then to the conversation
+  await key('escape');
+  assert.equal(page().view, 'phases');
+  await key('escape');
+  assert.equal(app.state.workflowPage, undefined);
 });
 
 test('/yolo takes off, 0, false and no as off; /plan takes on and off and says when nothing changes', async (t) => {

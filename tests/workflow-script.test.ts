@@ -487,3 +487,105 @@ return refused`,
   assert.deepEqual(ran, []);
   assert.equal(run.view.agents.length, 0);
 });
+
+test('agent() maxDurationMs is refused unless a timer can take it, so that the deadline cannot fire at once', async (t) => {
+  const { mkdtempSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { WorkflowRun } = await import('../src/workflows.js');
+  const folder = mkdtempSync(join(tmpdir(), 'circle-workflow-run-'));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  // 2 ** 31 is the first delay Node's timers answer with 1 ms and a TimeoutOverflowWarning
+  const prepared = prepareWorkflowScript(
+    META +
+      `const outcome = []
+for (const maxDurationMs of [0, 1.5, '5', 2 ** 31, 2 ** 31 - 1]) {
+  try { outcome.push(await agent('try', { maxDurationMs })) } catch (error) { outcome.push(error.message) }
+}
+return outcome`,
+    'durations.js',
+  );
+  const ran: number[] = [];
+  const run = new WorkflowRun({
+    id: 'w00000004',
+    sessionId: 'session',
+    prepared,
+    folder,
+    script: 'durations.js',
+    scriptFile: join(folder, 'script.js'),
+    runner: async (request) => {
+      ran.push(request.maxDurationMs!);
+      return 'ran';
+    },
+  });
+  const outcome = JSON.parse(await run.run(new AbortController().signal));
+  assert.deepEqual(ran, [2 ** 31 - 1]);
+  assert.equal(outcome[4], 'ran');
+  for (const [at, value] of [
+    [0, '0'],
+    [1, '1.5'],
+    [2, '"5"'],
+    [3, '2147483648'],
+  ] as const) {
+    assert.match(outcome[at], /maxDurationMs/);
+    assert.ok(outcome[at].includes('2147483647'), outcome[at]);
+    assert.ok(outcome[at].endsWith(value), outcome[at]);
+  }
+});
+
+test('phase() takes how many agents the phase will run, and a run counts its progress against it', async (t) => {
+  const { mkdtempSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { WorkflowRun, workflowPhases, workflowProgress } =
+    await import('../src/workflows.js');
+  const folder = mkdtempSync(join(tmpdir(), 'circle-workflow-run-'));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  const prepared = prepareWorkflowScript(
+    META +
+      `phase('Find', { total: 3 })
+const first = await agent('one')
+let refused = ''
+try { phase('Audit', { total: -1 }) } catch (error) { refused = error.message }
+phase('Audit', { total: 2 })
+phase('Find')
+const second = await agent('two')
+return { first, second, refused }`,
+    'totals.js',
+  );
+  const run = new WorkflowRun({
+    id: 'w00000003',
+    sessionId: 'session',
+    prepared,
+    folder,
+    script: 'totals.js',
+    scriptFile: join(folder, 'script.js'),
+    maxConcurrent: 4,
+    runner: async (request) => `ran ${request.index}`,
+  });
+  assert.deepEqual(JSON.parse(await run.run(new AbortController().signal)), {
+    first: 'ran 0',
+    second: 'ran 1',
+    refused: 'phase(): total is a whole number, 0 or more; it was -1',
+  });
+  // A total stays when the phase is entered again without one; a phase with no agent yet has its total
+  assert.deepEqual(
+    workflowPhases(run.view).map((phase) => [
+      phase.title,
+      phase.done,
+      phase.total,
+      phase.agents.length,
+    ]),
+    [
+      ['Find', 2, 3, 2],
+      ['Audit', 0, 2, 0],
+    ],
+  );
+  assert.deepEqual(workflowProgress(run.view), {
+    done: 2,
+    total: 5,
+    running: 0,
+    waiting: 0,
+    failed: 0,
+  });
+});

@@ -443,7 +443,8 @@ function prepare(source: string, filename: string): PreparedScript {
 
 export interface ScriptHost {
   call(id: number, spec: string): void;
-  phase(title: string): void;
+  /** `total`: how many agents the script says the phase will run, when it said so. */
+  phase(title: string, total?: number): void;
   log(message: string): void;
   done(json: string | undefined): void;
   failed(message: string): void;
@@ -558,8 +559,11 @@ const BOOTSTRAP = String.raw`(function (host, argsJson, fanOut, fileName) {
       return value;
     }));
   }
-  function phase(title) {
-    call('phase', String(title));
+  function phase(title, options) {
+    const total = options === undefined || options === null ? undefined : options.total;
+    if (total !== undefined && !(Number.isInteger(total) && total >= 0))
+      throw new TypeError('phase(): total is a whole number, 0 or more; it was ' + String(total));
+    call('phase', String(title), total);
   }
   function log(message) {
     call('log', text(message));
@@ -616,7 +620,7 @@ const bridge = (kind, first, second, third) => {
       const id = next++;
       waiting.set(id, { resolve: second, reject: third });
       post({ type: 'call', id, spec: first });
-    } else if (kind === 'phase') post({ type: 'phase', title: String(first) });
+    } else if (kind === 'phase') post({ type: 'phase', title: String(first), ...(typeof second === 'number' ? { total: second } : {}) });
     else if (kind === 'log') post({ type: 'log', message: String(first) });
     else if (kind === 'spent') return spent;
     else if (kind === 'done') {
@@ -758,7 +762,11 @@ export class ScriptWorker {
     if (this.ended) return;
     if (message.type === 'call')
       this.host.call(Number(message.id), String(message.spec));
-    else if (message.type === 'phase') this.host.phase(String(message.title));
+    else if (message.type === 'phase')
+      this.host.phase(
+        String(message.title),
+        typeof message.total === 'number' ? message.total : undefined,
+      );
     else if (message.type === 'log') this.host.log(String(message.message));
     else if (message.type === 'done')
       this.host.done(

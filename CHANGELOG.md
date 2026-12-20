@@ -4,6 +4,20 @@ All notable changes to Circle are listed here, newest first. Circle generally fo
 
 ## Unreleased
 
+## 1.26.0 - 2026-12-20
+
+### Added
+- **A workflow run has a page of its own in the terminal.** `/workflows` opened one list of the run's phases with their agents under them, and a run of a hundred agents was a list of more than a hundred rows. The page has the run's phases on the left, each with its lamp and `done/total`, and the agents of the phase you choose on the right: those running first, then failed, waiting and done, each with what it is doing, its time and its tokens. `enter` or a click on an agent shows its record beside the list, as a subagent's page shows it, with the error that ended it and its other sends where it was started again. What you type searches the agents, `tab` lists only those active or failed, and rows and the band's words answer a click.
+- **The run's row below the input box has a bar and a count, and a click opens the page.** `j3 workflow audit-routes  ██████░░░░░░ 5/8 · Audit · 3 running`.
+- **The desktop application shows a workflow's run among the background jobs.** The run had no row there at all: the card and the mode listed commands only. Its row of the overview's card now says how many agents are done and its phase, and its card of the background jobs mode has the run's bar, its phases with `done/total` and the number that failed, and each phase's agents, those running first; a row opens that agent's conversation in the subagents mode.
+- **`phase(title, { total })` tells the display how many agents a phase will run.** A script that starts its agents as places free up has started only a few at any time, so the count of agents done was a count against those started. With `total` it is a count against what the phase will run.
+- **`maxDurationMs` limits the total time of one workflow agent.** `agent(prompt, { maxDurationMs })` counts milliseconds from the moment the agent takes a slot, through all its attempts. When they are spent Circle cancels the agent, waits for it to stop, frees its slot, and the call gives `null`, as for an agent you stop. `stallMs` is another limit, on how long the model may send nothing before the agent starts over, and an agent that starts over goes on spending the same total. The value is a whole number from 1 to 2147483647; any other value makes the call throw, saying what it got. Without the option an agent has no overall time limit, as before. Add or change it and a relaunch with `resume_from_run_id` runs that agent again, and those started after it. See [A script](docs/workflows.md#a-script).
+
+### Changed
+- **`circle -p` and RPC mode wait for a running workflow until it ends.** After its answer, print mode, and RPC mode when its input ends, waited for the model's background jobs for `CIRCLE_JOB_WAIT` seconds, 1800 unless set, and stopped what still ran, so a workflow that took longer was stopped with its agents. While a workflow runs and `CIRCLE_JOB_WAIT` is not set they now wait for the run to end, however long that takes; an interrupt still ends the wait. A `CIRCLE_JOB_WAIT` you set applies to every job, a workflow included. See [When Circle ends](docs/background-jobs.md#when-circle-ends).
+- **The desktop application's Chinese interface writes durations in Chinese.** `12.4s`, `3m 5s` and `1h 2m` read `12.4 秒`, `3 分 5 秒` and `1 小时 2 分` in the turn's clock, the time a reply spent thinking, a reply's usage line, tool calls, subagents, background jobs, the clock of a compaction and a device console's quiet time. The English interface and the terminal keep the short form, and so does the runtime's own line in a finished job's notice, as in `j21 done · … · 7m 38s`.
+- **Tooltips in the desktop application appear after 0.45 seconds of hovering instead of 0.3.** A control that takes the keyboard's focus still shows its tooltip at once.
+
 ## 1.25.0 - 2026-12-19
 
 ### Added

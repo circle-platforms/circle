@@ -5,6 +5,7 @@ import {
   formatTokens,
   nextBusySeconds,
 } from '../model/format';
+import { elapsedText } from '../model/elapsed';
 import { t } from '../i18n';
 
 // What a retry is for (src/tui/turn_status.ts RETRY_CAUSE), then `3/10`.
@@ -72,7 +73,7 @@ export function TurnClock({
       {[
         ...(turn.verb ? [VERBS[turn.verb.toLowerCase()]?.() ?? turn.verb] : []),
         ...(turn.retry ? [retryText(turn.retry)] : []),
-        formatBusyElapsed(seconds),
+        elapsedText(formatBusyElapsed(seconds)),
         // An endpoint gives a request's tokens when it ends: none until then
         ...(turn.tokens
           ? [t('↓ {tokens} tokens', { tokens: formatTokens(turn.tokens) })]

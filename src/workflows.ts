@@ -57,6 +57,12 @@ export function agentStallMs(env: NodeJS.ProcessEnv = process.env): number {
   return whole(env.CIRCLE_ASYNC_AGENT_STALL_TIMEOUT_MS) ?? 600_000;
 }
 
+/**
+ * The longest delay a Node timer takes. A longer one fires after a millisecond with a TimeoutOverflowWarning,
+ * which for `maxDurationMs` would cancel the agent at once instead of after the time that was asked for.
+ */
+const LONGEST_TIMER_MS = 2_147_483_647;
+
 /** One `agent()` call as the runtime runs it. */
 export interface AgentRequest {
   /** Its place in the order agents were started, from 0. */
@@ -70,6 +76,7 @@ export interface AgentRequest {
   agentType?: string;
   command?: string;
   timeout?: number;
+  maxDurationMs?: number;
 }
 /** What one attempt of an agent tells the run while it works. */
 export interface AttemptHooks {
@@ -205,7 +212,8 @@ export interface WorkflowRunView {
   name: string;
   description: string;
   status: 'running' | 'done' | 'failed' | 'stopped';
-  phases: { title: string; detail?: string }[];
+  /** `total`: how many agents the script said the phase will run (`phase(title, { total })`). */
+  phases: { title: string; detail?: string; total?: number }[];
   agents: WorkflowAgentView[];
   logs: string[];
   started: number;
@@ -482,7 +490,7 @@ export class WorkflowRun {
                 script.settle(id, { json: json ?? 'null' }, this.output),
               (message) => script.settle(id, { error: message }, this.output),
             ),
-          phase: (title) => this.enterPhase(title),
+          phase: (title, total) => this.enterPhase(title, total),
           log: (message) => this.log(message),
           done: (json) => {
             this.outcome ??= { json };
@@ -517,9 +525,11 @@ export class WorkflowRun {
   private progress(line: string): void {
     this.options.progress?.(line);
   }
-  private enterPhase(title: string): void {
+  private enterPhase(title: string, total?: number): void {
     this.phase = title.trim();
     this.notePhase(this.phase);
+    const entry = this.view.phases.find((phase) => phase.title === this.phase);
+    if (entry && total !== undefined) entry.total = total;
     if (this.phase) this.progress(`phase ${this.phase}`);
     this.changed();
   }
@@ -622,6 +632,16 @@ export class WorkflowRun {
       )
     )
       return refuse('agent() option stallMs must be a number of milliseconds');
+    if (
+      options.maxDurationMs !== undefined &&
+      (typeof options.maxDurationMs !== 'number' ||
+        !Number.isInteger(options.maxDurationMs) ||
+        options.maxDurationMs < 1 ||
+        options.maxDurationMs > LONGEST_TIMER_MS)
+    )
+      return refuse(
+        `agent() option maxDurationMs must be a whole number of milliseconds from 1 to ${LONGEST_TIMER_MS}; it was ${JSON.stringify(options.maxDurationMs)}`,
+      );
     const effort = text('effort');
     if (effort && !(EFFORT_LEVELS as readonly string[]).includes(effort))
       return refuse(
@@ -658,6 +678,9 @@ export class WorkflowRun {
       ...(text('model') ? { model: text('model') } : {}),
       ...(text('effort') ? { effort: text('effort') } : {}),
       ...(agentType ? { agentType } : {}),
+      ...(typeof options.maxDurationMs === 'number'
+        ? { maxDurationMs: options.maxDurationMs }
+        : {}),
     };
     // What decides whether a relaunch may hand back the saved result: what the agent is asked and how
     const key = createHash('sha256')
@@ -668,6 +691,9 @@ export class WorkflowRun {
           request.model ?? null,
           request.effort ?? null,
           request.agentType ?? null,
+          ...(request.maxDurationMs === undefined
+            ? []
+            : [request.maxDurationMs]),
         ]),
       )
       .digest('hex');
@@ -871,6 +897,7 @@ export class WorkflowRun {
   }
   private async runLive(call: Call): Promise<void> {
     let placed = false;
+    let cancelDeadline: (() => void) | undefined;
     let outcome:
       { value: unknown } | { nothing: string } | { error: string } | undefined;
     try {
@@ -883,7 +910,18 @@ export class WorkflowRun {
       call.view.started = Date.now();
       this.progress(`${call.view.label}: started`);
       this.changed();
-      outcome = { value: await this.attempts(call) };
+      const duration = call.request.maxDurationMs;
+      if (duration !== undefined) {
+        cancelDeadline = (this.options.timer ?? realStallTimer)(
+          duration,
+          () => {
+            call.abort.abort(new Error('agent exceeded maxDurationMs'));
+          },
+        );
+      }
+      const value = await this.attempts(call);
+      call.abort.signal.throwIfAborted();
+      outcome = { value };
     } catch (error) {
       if (this.closed) return;
       const message = error instanceof Error ? error.message : String(error);
@@ -894,6 +932,7 @@ export class WorkflowRun {
           : // An error that ended the agent, such as its model failing after its retries: its result is null
             { nothing: message };
     } finally {
+      cancelDeadline?.();
       if (placed) this.slots.give();
     }
     if (this.closed) return;
@@ -1019,7 +1058,8 @@ export class WorkflowRun {
           },
         });
       } catch (error) {
-        if (this.closed || call.stopped) throw error;
+        if (this.closed || call.stopped || call.abort.signal.aborted)
+          throw error;
         const ending = stalled
           ? 'stalled'
           : lostReply(error)
@@ -1095,7 +1135,17 @@ export class WorkflowRun {
   }
 }
 
-/** One line for the strip and the run list: the phase it is in and how its agents stand. */
+/** The phase a run is in: that of its last agent still running or waiting, else of its last agent. */
+export function workflowPhaseNow(view: WorkflowRunView): string {
+  return (
+    view.agents.findLast(
+      (agent) => agent.state === 'running' || agent.state === 'queued',
+    )?.phase ??
+    view.agents.at(-1)?.phase ??
+    ''
+  );
+}
+/** One line for the run list and a job's activity: the phase it is in and how its agents stand. */
 export function workflowSummary(view: WorkflowRunView): string {
   const count = (...states: WorkflowAgentView['state'][]): number =>
     view.agents.filter(
@@ -1105,12 +1155,7 @@ export function workflowSummary(view: WorkflowRunView): string {
   const waiting = count('queued');
   const done = count('done', 'cached');
   const failed = count('failed', 'stopped');
-  const phase =
-    view.agents.findLast(
-      (agent) => agent.state === 'running' || agent.state === 'queued',
-    )?.phase ??
-    view.agents.at(-1)?.phase ??
-    '';
+  const phase = workflowPhaseNow(view);
   return (
     [
       phase,
@@ -1122,6 +1167,66 @@ export function workflowSummary(view: WorkflowRunView): string {
       .filter(Boolean)
       .join(' · ') || 'starting'
   );
+}
+/** How one phase of a run stands. */
+export interface WorkflowPhaseStand {
+  title: string;
+  detail?: string;
+  /** Its agents as a display lists them: every agent, and a command only while it waits, runs or has failed. */
+  agents: WorkflowAgentView[];
+  running: number;
+  waiting: number;
+  done: number;
+  failed: number;
+  /** How many it will run: what the script said, or what has started when that is more. */
+  total: number;
+}
+/** A run's phases, those `meta` lists first and then any other its agents named, each with how its agents stand. */
+export function workflowPhases(view: WorkflowRunView): WorkflowPhaseStand[] {
+  const titles = [
+    ...view.phases.map((phase) => phase.title),
+    ...view.agents.map((agent) => agent.phase),
+  ].filter((title, index, all) => all.indexOf(title) === index);
+  return titles.map((title) => {
+    const known = view.phases.find((phase) => phase.title === title);
+    const agents = view.agents.filter(
+      (agent) =>
+        agent.phase === title &&
+        (!agent.command ||
+          ['running', 'queued', 'failed'].includes(agent.state)),
+    );
+    const count = (...states: WorkflowAgentView['state'][]): number =>
+      agents.filter((agent) => states.includes(agent.state)).length;
+    return {
+      title,
+      ...(known?.detail ? { detail: known.detail } : {}),
+      agents,
+      running: count('running'),
+      waiting: count('queued'),
+      done: count('done', 'cached'),
+      failed: count('failed', 'stopped'),
+      total: Math.max(agents.length, known?.total ?? 0),
+    };
+  });
+}
+/** The run in numbers: the agents done, of those it will run as far as its script said. */
+export function workflowProgress(view: WorkflowRunView): {
+  done: number;
+  total: number;
+  running: number;
+  waiting: number;
+  failed: number;
+} {
+  const phases = workflowPhases(view);
+  const sum = (key: 'done' | 'total' | 'running' | 'waiting' | 'failed') =>
+    phases.reduce((all, phase) => all + phase[key], 0);
+  return {
+    done: sum('done'),
+    total: sum('total'),
+    running: sum('running'),
+    waiting: sum('waiting'),
+    failed: sum('failed'),
+  };
 }
 export function workflowArgs(value: unknown): unknown {
   if (typeof value !== 'string' || !/^\s*[[{]/.test(value)) return value;

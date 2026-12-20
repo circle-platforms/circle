@@ -9,7 +9,7 @@ A command or a subagent can keep running while you and the model go on: a dev se
 ## How a job starts
 
 - **The model asks for one.** `execute` with `background: true` runs a command as a job, and so do a pack's script run with `skill_run` and a pack's [typed tool](skills.md#how-a-packs-script-runs); `task` with `background: true` runs a [subagent](#background-subagents) as one. The call returns at once with the job's id (`j1`, `j2`…) and the file its output goes to.
-- **The model starts a workflow.** A [workflow](workflows.md) runs as one job, `workflow <name>`; its row shows its phase and how its agents stand, its output file holds its progress, and its notice carries the script's result.
+- **The model starts a workflow.** A [workflow](workflows.md) runs as one job, `workflow <name>`; its row shows a bar, the agents done of those it will run, its phase and how the others stand, and opens the run's page, its output file holds its progress, and its notice carries the script's result.
 - **A command takes longer than expected.** A command or a pack's script still running at the default timeout (120 seconds) goes on as a job instead of being ended. One the model gave its own `timeout` is still ended at that time.
 - **You press `ctrl+b`.** The command being waited on goes on as a job: the model's, a subagent's, or your own `!command`.
 - **A command leaves something running.** When a command ends but processes it started are still running (`server &`, `nohup … &`), those processes become a job, marked `left running`. Not on Windows; see [Known issues](known-issues.md#background-jobs).
@@ -77,7 +77,7 @@ Closing the terminal window, `SIGTERM` and `SIGHUP` stop every job too, but leav
 
 Without the full-screen interface:
 
-- **Print mode** (`circle -p`) waits after its answer while jobs the model started run, and lets the model answer again when they end, up to twenty times and for up to `CIRCLE_JOB_WAIT` seconds (1800 by default; `0` does not wait). Processes a command left running, usually servers, are stopped at once. What still runs at the end is stopped. Notices that the twenty left unread are named on standard error.
+- **Print mode** (`circle -p`) waits after its answer while jobs the model started run, and lets the model answer again when they end, up to twenty times and for up to `CIRCLE_JOB_WAIT` seconds (1800 by default; `0` does not wait). While a workflow runs and `CIRCLE_JOB_WAIT` is not set, it waits for the run to end, however long that takes. Processes a command left running, usually servers, are stopped at once. What still runs at the end is stopped. Notices that the twenty left unread are named on standard error.
 - **Line mode** prints `Background job j3 ended.` to standard error when a job ends; the model reads its notice with your next line.
 - **RPC mode** reports jobs as events, starts a turn when one ends while nothing runs, and writes a `job_notice_waiting` record when its notice waits for the next prompt, or is left unread when its input ends; see [RPC mode](rpc.md).
 

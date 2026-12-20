@@ -141,7 +141,7 @@ These are gaps to know about before you trust Circle with a repository or a mach
 - **`workflow()` inside a script and `isolation: 'worktree'` on an `agent()` call fail.** Run the other workflow on its own; agents that change files in parallel work in the same workspace, so give them files that do not overlap.
 - **`/workflows` cannot pause a run, restart one running agent or save a run's script.** Stop the run and relaunch it with `resume_from_run_id`; copy `/workflow_runs/<run>/script.js` into `.circle/workflows/` or the data folder's `workflows/` to keep it.
 - **A saved workflow is no slash command.** Ask the model to run it by name. There is also no setting that turns workflows off, no size guideline and no bundled workflow.
-- **The desktop application shows a run as a background job only**: its row and its output, which holds the progress lines. `/workflows` there opens the background jobs card; the phases and agents are in the terminal's `/workflows`.
+- **The desktop application's view of a run does less than the terminal's**: it has the run's bar, its phases and their agents, and opens an agent's conversation, but it cannot search the agents, list only those active or failed, or stop one agent. The terminal's `/workflows` does.
 - **A run's folders in the data folder are not removed** (`projects/<folder>-<id>/workflow_runs/`). Delete old ones by hand.
 - **`budget` has no target.** Circle has no token target for a turn: `budget.total` is `null`, `budget.remaining()` is `Infinity`, and `budget.spent()` counts this run's agents' output tokens, as of the last result the script received.
 

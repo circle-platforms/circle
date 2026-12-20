@@ -35,7 +35,9 @@ not TypeScript, with top-level await and return. What it returns is the run's re
   JSON Schema whose root is type 'object', it resolves to an object that fits it. It resolves
   to null when the agent was stopped or its model failed. Options: label, phase (its progress
   group; use it inside parallel work instead of phase()), schema, model, effort, agentType (a
-  subagent type task takes; the default is a workflow agent whose final text is data), stallMs.
+  subagent type task takes; the default is a workflow agent whose final text is data), stallMs,
+  maxDurationMs (milliseconds, a whole number from 1 to 2147483647: how long the agent may take
+  across all its attempts once it starts).
 - execute(command, options) runs a shell command as your own execute call would run: the same
   rules and hooks decide it. It resolves to { code, output } once the command has ended, and
   rejects when the command was not allowed to run. Options: label, phase, timeout (seconds, 120
@@ -46,7 +48,9 @@ not TypeScript, with top-level await and return. What it returns is the run's re
 - pipeline(items, stage1, stage2, ...) runs each item through the stages without waiting for
   the other items; a stage gets (previous result, item, index); one that throws gives null for
   its item. Prefer it to parallel() between stages unless a stage needs every earlier result.
-- phase(title), log(message), args (the args of this call, as given) and budget.spent().
+- phase(title, { total }) groups the agents started after it; total, when you know it, is how
+  many agents the phase will run, and the person's progress display counts against it.
+- log(message), args (the args of this call, as given) and budget.spent().
 
 Date.now(), Math.random() and new Date() without an argument throw, so that a relaunch repeats
 the same calls: pass a time in through args. The script cannot read or write files or import;

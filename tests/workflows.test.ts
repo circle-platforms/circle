@@ -2037,3 +2037,57 @@ return { a: a.output.trim(), b: b.output.trim(), c }
   assert.equal(m2[1], m2Mcp[1]);
   assert.notEqual(m2[1], run1Parts[0]!.traceId);
 });
+
+test('the total agent deadline cancels its active attempt and releases the slot after cancellation', async (t) => {
+  const paths = folders(t);
+  const timers: { ms: number; fire: () => void; live: boolean }[] = [];
+  const model = modelByAsker({
+    go: [
+      workflowCall('w1', {
+        script:
+          META('deadline') +
+          `const late=await agent('keeps working',{maxDurationMs:4567,stallMs:123})
+const next=await agent('next agent')
+return {late,next}`,
+      }),
+      reply('started'),
+    ],
+    'keeps working': [hang, hang],
+    'next agent': [reply('completed')],
+  });
+  const runtime = runtimeFor(t, paths, model, {
+    workflowStallTimer(ms, fire) {
+      const timer = { ms, fire, live: true };
+      timers.push(timer);
+      return () => {
+        timer.live = false;
+      };
+    },
+  });
+  await runtime.initialize();
+  await runtime.harness.run('go');
+  const { job } = started(runtime, 'w1');
+  await until(
+    () =>
+      requestsOf(model, 'keeps working').length === 1 &&
+      timers.some((v) => v.live && v.ms === 123),
+    { label: 'silent attempt' },
+  );
+  timers.find((v) => v.live && v.ms === 123)!.fire();
+  await until(() => requestsOf(model, 'keeps working').length === 2, {
+    label: 'second attempt',
+  });
+  assert.equal(timers.filter((v) => v.ms === 4567).length, 1);
+  timers.find((v) => v.live && v.ms === 4567)!.fire();
+  assert.equal((await finished(runtime, job)).status, 'done');
+  assert.equal(requestsOf(model, 'keeps working').length, 2);
+  const [view] = runtime.workflowRunViews();
+  const result = JSON.parse(
+    readFileSync(
+      join(runtime.workflowRunsFolder, view!.id, 'result.txt'),
+      'utf8',
+    ),
+  );
+  assert.deepEqual(result, { late: null, next: 'completed' });
+  assert.ok(timers.every((v) => !v.live));
+});

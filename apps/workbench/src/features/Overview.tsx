@@ -39,6 +39,7 @@ import { copyText, desktopHost } from '../host';
 import { locale, t, tn } from '../i18n';
 import { agentActivityText, agentDot } from '../model/activity';
 import { contextUsage } from '../model/context-usage';
+import { elapsedText } from '../model/elapsed';
 import { useOwnerState } from '../model/owner-state';
 import {
   agentLabel,
@@ -56,6 +57,7 @@ import { workspaceLabel } from '../model/workspace-label';
 import { SAMPLE_PULL_REQUESTS } from '../preview/pull-requests';
 import type { PullRequestSummary } from '../../../desktop/src/workspace/pulls-types';
 import { jobDot, sessionJobs } from '../model/jobs';
+import { jobRun } from '../model/workflows';
 
 // The context bar's state: near its limit when the usage is high, past it when the context is full.
 const METER_STATE = { '': undefined, high: 'near', full: 'over' } as const;
@@ -214,15 +216,15 @@ function jobEnd(job: Job): { word: string; title?: string } {
     case 'stopping':
       return { word: t('stopping') };
     case 'running':
-      return { word: job.elapsed || t('running') };
+      return { word: elapsedText(job.elapsed) || t('running') };
     case 'completed':
-      return { word: t('done'), title: job.elapsed };
+      return { word: t('done'), title: elapsedText(job.elapsed) };
     case 'failed':
-      return { word: t('failed'), title: job.elapsed };
+      return { word: t('failed'), title: elapsedText(job.elapsed) };
     case 'cancelled':
-      return { word: t('stopped'), title: job.elapsed };
+      return { word: t('stopped'), title: elapsedText(job.elapsed) };
     case 'interrupted':
-      return { word: t('interrupted'), title: job.elapsed };
+      return { word: t('interrupted'), title: elapsedText(job.elapsed) };
   }
 }
 
@@ -729,9 +731,12 @@ export function Overview({
         >
           {jobRows.map((job) => {
             const end = jobEnd(job);
+            // A workflow's run: how many of its agents are done, and the phase it is in
+            const run = jobRun(job, snapshot.workflows);
             return (
               <Row
                 key={job.id}
+                {...(run ? { kind: 'agent' as const } : {})}
                 icon={Activity}
                 title={job.command ?? job.title}
                 onClick={() => onPanel('jobs', job.id)}
@@ -745,6 +750,13 @@ export function Overview({
                 <span className={`${OVERVIEW_PARTS.name} overview-name`}>
                   {job.title}
                 </span>
+                {run && (
+                  <small className={`${OVERVIEW_PARTS.detail} overview-detail`}>
+                    {[`${run.done}/${run.total}`, run.phase]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </small>
+                )}
               </Row>
             );
           })}

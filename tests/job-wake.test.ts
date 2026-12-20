@@ -661,3 +661,59 @@ test('the sentence of a notice that waits says why: after the limit with its num
     'j21 done · stage 21 · 7m 38s · waits for your message',
   );
 });
+
+test('a model workflow waits for its actual completion past the ordinary print limit, however long that takes, unless the caller set a limit', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'] });
+  const saved = process.env.CIRCLE_JOB_WAIT;
+  t.after(() => {
+    if (saved === undefined) delete process.env.CIRCLE_JOB_WAIT;
+    else process.env.CIRCLE_JOB_WAIT = saved;
+  });
+  for (const [workflow, explicit, elapsed, expected] of [
+    [true, false, 1801000, 1],
+    [true, false, 172800000, 1],
+    [true, true, 1801000, 0],
+    [false, false, 1801000, 0],
+  ] as const) {
+    if (explicit) process.env.CIRCLE_JOB_WAIT = '1800';
+    else delete process.env.CIRCLE_JOB_WAIT;
+    let running = true,
+      notice = false,
+      wakes = 0,
+      delays = 0;
+    const runtime = {
+      session: { id: 's' },
+      jobs: {
+        list: () =>
+          running
+            ? [
+                {
+                  kind: 'agent',
+                  status: 'running',
+                  startedBy: 'model',
+                  ...(workflow
+                    ? { workflow: { run: 'w', name: 'compile' } }
+                    : {}),
+                },
+              ]
+            : [],
+        hasNotices: () => notice,
+      },
+    };
+    await answerJobsBeforeLeaving(runtime as never, {
+      delay: async () => {
+        assert.ok(++delays <= 3);
+        t.mock.timers.tick(elapsed);
+        if (running) {
+          running = false;
+          notice = true;
+        }
+      },
+      wake: async () => {
+        notice = false;
+        wakes++;
+      },
+    });
+    assert.equal(wakes, expected);
+  }
+});
