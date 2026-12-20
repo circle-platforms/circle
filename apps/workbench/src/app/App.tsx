@@ -174,6 +174,7 @@ import type { TerminalEvent } from '../../../desktop/src/contracts';
 import type { TerminalSnapshot } from '../../../desktop/src/workspace/terminal';
 import { isSessionTerminal } from '../features/useTerminalState';
 import { armComposerFocus, sealComposerFocus } from '../model/composer-focus';
+import { TOOLTIP_DELAY_MS } from '../model/tooltip';
 import {
   effectiveBindings,
   DESKTOP_QUICK_OPEN_CHORD,
@@ -1839,7 +1840,7 @@ export function App() {
     : [];
   // The provider holds the source previews too: an attachment's text copies itself
   const surface = (
-    <Tooltip.Provider delayDuration={300}>
+    <Tooltip.Provider delayDuration={TOOLTIP_DELAY_MS}>
       <SourceNavigation
         // A link in the conversation shows a page or PDF as the page; the files and changes
         // modes open the file itself, so a page's source stays editable there

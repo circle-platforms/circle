@@ -8,6 +8,7 @@ import { BASE } from 'circle-design/base';
 
 const BUTTON = btnClass({ size: 'sm' });
 import { t } from '../i18n';
+import { TOOLTIP_DELAY_MS } from '../model/tooltip';
 interface Props {
   name: string;
   resetKey?: string;
@@ -42,7 +43,7 @@ export class NativeResourceBoundary extends Component<Props, State> {
     if (!error) return this.props.children;
     // The last view left must not depend on what is around it: it brings its own tips
     return (
-      <Tooltip.Provider delayDuration={300}>
+      <Tooltip.Provider delayDuration={TOOLTIP_DELAY_MS}>
         <section
           className={`${errorClass({ framed: true })} native-resource-error`}
           role="alert"

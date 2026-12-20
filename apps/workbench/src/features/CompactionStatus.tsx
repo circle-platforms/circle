@@ -8,6 +8,7 @@ import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import type { CompactionSnapshot } from '../../../../src/compaction';
 import { t } from '../i18n';
 import { compactionStageText } from '../model/compaction';
+import { elapsedText } from '../model/elapsed';
 import { formatBusyElapsed, nextBusySeconds } from '../model/format';
 import './composer.css';
 
@@ -62,7 +63,7 @@ export function CompactionRow({ state }: { state?: CompactionSnapshot }) {
         </span>
       </span>
       <span className="compaction-clock" aria-live="off">
-        {`${percent}% · ${formatBusyElapsed(floor.current.seconds)}`}
+        {`${percent}% · ${elapsedText(formatBusyElapsed(floor.current.seconds))}`}
       </span>
     </div>
   );

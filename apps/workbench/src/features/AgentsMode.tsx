@@ -10,6 +10,7 @@ import { SourceNavigation } from '../components/SourceNavigation';
 import { ToolGroup } from '../components/ToolGroup';
 import { t } from '../i18n';
 import { agentActivityText, agentDot, isAgentActive } from '../model/activity';
+import { elapsedText } from '../model/elapsed';
 import { agentLabel, pendingFor } from '../model/overview';
 import { currentSession } from '../model/state';
 import type { AgentRecord, DialogId, Interaction } from '../model/types';
@@ -63,7 +64,7 @@ function Row({
       </span>
       {elapsed && (
         <small className={`${AGENTS_PARTS.time} agent-row-time`}>
-          {elapsed}
+          {elapsedText(elapsed)}
         </small>
       )}
     </button>
