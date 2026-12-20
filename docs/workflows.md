@@ -154,7 +154,7 @@ When the script returns, the model's notice carries the result, up to 32 KB; a l
 - An agent that failed then, or that you stopped on its own, runs again, and so does every agent started after it.
 - An agent that was still running when the run stopped starts over; the others keep their saved results.
 
-Results come back in the order they came in the earlier run, so agents started side by side that ended in another order than they started are all handed back when nothing changed. A call counts as the same when its prompt, `schema`, `model`, `effort` and `agentType` are; a new `label` or `phase` does not make it differ.
+Results come back in the order they came in the earlier run, so agents started side by side that ended in another order than they started are all handed back when nothing changed. A call counts as the same when its prompt, `schema`, `model`, `effort`, `agentType` and, where it gives one, `maxDurationMs` are; a new `label` or `phase` does not make it differ.
 
 A relaunch is refused while the run is still running or its agents are still stopping, and fails with `nothing to resume` for a run this conversation does not have or one that saved no results. A run's files stay in the project's data folder, so a conversation you reopen later can relaunch its runs.
 
