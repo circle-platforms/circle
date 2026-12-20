@@ -28,9 +28,10 @@ const QUOTA_CODE_TERMS = [
  * that goes over the tokens a model is allocated a minute with 429 "Allocated quota exceeded, please increase
  * your quota limit": Throttling.AllocationQuota, and the code insufficient_quota on its OpenAI-compatible
  * endpoints, where the code is the one of a used-up plan too. The same request goes through within the minute,
- * so it is retried as a rate limit. Only a message that begins with these words, on a 429, is meant: the Coding
- * Plan's "hour allocated quota exceeded", "week …" and "month …" say that an allowance is used up until hours or
- * days later, and "Free allocated quota exceeded" says it of the free tier.
+ * so it is retried as a rate limit; on 2026-12-14, 49 subagents ended on it in three hours, each without a
+ * retry. Only a message that begins with these words, on a 429, is meant: the Coding Plan's "hour allocated quota
+ * exceeded", "week …" and "month …" say that an allowance is used up until hours or days later, and "Free
+ * allocated quota exceeded" says it of the free tier.
  */
 const ALLOCATION_THROTTLE_PATTERN = /^(?:\d{3}\s+)?allocated quota exceeded\b/i;
 
