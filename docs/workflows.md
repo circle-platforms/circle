@@ -86,6 +86,7 @@ The options of `agent()`:
 | `model` | the model it uses, on the same endpoint |
 | `effort` | its thinking depth: `minimal`, `low`, `medium`, `high`, `xhigh` or `max` |
 | `agentType` | a subagent type `task` takes, such as `explore` or one of [yours](agents.md); without it, a workflow agent |
+| `maxDurationMs` | total time in milliseconds from taking a slot through all attempts (a whole number from 1 to 2147483647, the longest delay a timer takes). On expiry Circle requests cancellation, waits for the agent to stop and returns `null`. Omit it for no overall limit. |
 | `stallMs` | how long its model may send nothing before it starts over; see [When an agent stalls](#when-an-agent-stalls) |
 
 A run is meant to be repeatable: `Date.now()`, `Math.random()`, `Date()` and `new Date()` without an argument throw, and so does formatting the current time with `Intl`. Pass a time in through `args`. A script cannot read or write files, reach the network, `import` anything or make code from strings: its agents do that work, and `execute()` runs a command for it. A script that imports is refused before it runs, and so is one that does not parse, with the line.

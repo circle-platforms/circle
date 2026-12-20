@@ -57,6 +57,12 @@ export function agentStallMs(env: NodeJS.ProcessEnv = process.env): number {
   return whole(env.CIRCLE_ASYNC_AGENT_STALL_TIMEOUT_MS) ?? 600_000;
 }
 
+/**
+ * The longest delay a Node timer takes. A longer one fires after a millisecond with a TimeoutOverflowWarning,
+ * which for `maxDurationMs` would cancel the agent at once instead of after the time that was asked for.
+ */
+const LONGEST_TIMER_MS = 2_147_483_647;
+
 /** One `agent()` call as the runtime runs it. */
 export interface AgentRequest {
   /** Its place in the order agents were started, from 0. */
@@ -70,6 +76,7 @@ export interface AgentRequest {
   agentType?: string;
   command?: string;
   timeout?: number;
+  maxDurationMs?: number;
 }
 /** What one attempt of an agent tells the run while it works. */
 export interface AttemptHooks {
@@ -625,6 +632,16 @@ export class WorkflowRun {
       )
     )
       return refuse('agent() option stallMs must be a number of milliseconds');
+    if (
+      options.maxDurationMs !== undefined &&
+      (typeof options.maxDurationMs !== 'number' ||
+        !Number.isInteger(options.maxDurationMs) ||
+        options.maxDurationMs < 1 ||
+        options.maxDurationMs > LONGEST_TIMER_MS)
+    )
+      return refuse(
+        `agent() option maxDurationMs must be a whole number of milliseconds from 1 to ${LONGEST_TIMER_MS}; it was ${JSON.stringify(options.maxDurationMs)}`,
+      );
     const effort = text('effort');
     if (effort && !(EFFORT_LEVELS as readonly string[]).includes(effort))
       return refuse(
@@ -661,6 +678,9 @@ export class WorkflowRun {
       ...(text('model') ? { model: text('model') } : {}),
       ...(text('effort') ? { effort: text('effort') } : {}),
       ...(agentType ? { agentType } : {}),
+      ...(typeof options.maxDurationMs === 'number'
+        ? { maxDurationMs: options.maxDurationMs }
+        : {}),
     };
     // What decides whether a relaunch may hand back the saved result: what the agent is asked and how
     const key = createHash('sha256')
@@ -671,6 +691,9 @@ export class WorkflowRun {
           request.model ?? null,
           request.effort ?? null,
           request.agentType ?? null,
+          ...(request.maxDurationMs === undefined
+            ? []
+            : [request.maxDurationMs]),
         ]),
       )
       .digest('hex');
@@ -874,6 +897,7 @@ export class WorkflowRun {
   }
   private async runLive(call: Call): Promise<void> {
     let placed = false;
+    let cancelDeadline: (() => void) | undefined;
     let outcome:
       { value: unknown } | { nothing: string } | { error: string } | undefined;
     try {
@@ -886,7 +910,18 @@ export class WorkflowRun {
       call.view.started = Date.now();
       this.progress(`${call.view.label}: started`);
       this.changed();
-      outcome = { value: await this.attempts(call) };
+      const duration = call.request.maxDurationMs;
+      if (duration !== undefined) {
+        cancelDeadline = (this.options.timer ?? realStallTimer)(
+          duration,
+          () => {
+            call.abort.abort(new Error('agent exceeded maxDurationMs'));
+          },
+        );
+      }
+      const value = await this.attempts(call);
+      call.abort.signal.throwIfAborted();
+      outcome = { value };
     } catch (error) {
       if (this.closed) return;
       const message = error instanceof Error ? error.message : String(error);
@@ -897,6 +932,7 @@ export class WorkflowRun {
           : // An error that ended the agent, such as its model failing after its retries: its result is null
             { nothing: message };
     } finally {
+      cancelDeadline?.();
       if (placed) this.slots.give();
     }
     if (this.closed) return;
@@ -1022,7 +1058,8 @@ export class WorkflowRun {
           },
         });
       } catch (error) {
-        if (this.closed || call.stopped) throw error;
+        if (this.closed || call.stopped || call.abort.signal.aborted)
+          throw error;
         const ending = stalled
           ? 'stalled'
           : lostReply(error)
