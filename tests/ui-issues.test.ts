@@ -418,7 +418,7 @@ test('thinkingActivitySummary tracks closed bold headings and pure-text sentence
   );
 });
 
-test('stepAgentActivity follows Scheme B across round boundaries and approval waits', () => {
+test('the activity tracker preserves tools and approval state without publishing reasoning', () => {
   let state: AgentActivityState | undefined;
   state = stepAgentActivity(state, { kind: 'run_start', payload: {} });
   assert.equal(state.activity, 'working');
@@ -428,12 +428,14 @@ test('stepAgentActivity follows Scheme B across round boundaries and approval wa
     kind: 'llm_token',
     payload: { text: '**Reading ', thinking: true },
   });
-  assert.equal(state.activity, 'Reading');
+  assert.equal(state.activity, 'working');
+  assert.equal(state.thinking, '**Reading ');
   state = stepAgentActivity(state, {
     kind: 'llm_token',
     payload: { text: 'manual**', thinking: true },
   });
-  assert.equal(state.activity, 'Reading manual');
+  assert.equal(state.activity, 'working');
+  assert.equal(state.thinking, '**Reading manual**');
   state = stepAgentActivity(state, {
     kind: 'tool_start',
     payload: { name: 'write_file', args: { file_path: 'note.txt' } },
@@ -447,10 +449,12 @@ test('stepAgentActivity follows Scheme B across round boundaries and approval wa
     kind: 'llm_end',
     payload: { message: { thinking: 'Final check\n\nVerify output.' } },
   });
-  assert.equal(state.activity, 'Verify output.');
+  assert.equal(state.activity, 'Write(note.txt)');
+  assert.equal(state.lastStep, 'Write(note.txt)');
+  assert.equal(state.thinking, '');
 });
 
-test('foreground subagent strip shows live streaming thinking summary in dark and light palettes', async (t) => {
+test('foreground subagent strip shows the task title and keeps streaming thoughts in the record in both palettes', async (t) => {
   let entered!: () => void;
   const thinkingLive = new Promise<void>((resolve) => {
     entered = resolve;
@@ -486,7 +490,7 @@ test('foreground subagent strip shows live streaming thinking summary in dark an
   s.ui.repaint();
   await until(() =>
     (s.app.state.subagents ?? []).some(
-      (agent) => agent.activity === 'Inspecting schema',
+      (agent) => agent.liveThinking === '**Inspecting schema**',
     ),
   );
   for (const colors of [DEFAULT_DARK, DEFAULT_LIGHT]) {
@@ -494,7 +498,8 @@ test('foreground subagent strip shows live streaming thinking summary in dark an
     s.ui.repaint();
     const strip = s.app.state.stripAgents!;
     assert.ok(strip, 'subagent strip is visible');
-    assert.ok(s.rows()[strip.row]!.includes('Inspecting schema'));
+    assert.ok(s.rows()[strip.row]!.includes('compile script 1'));
+    assert.ok(!s.rows()[strip.row]!.includes('Inspecting schema'));
     assert.ok(!s.rows()[strip.row]!.includes('working'));
   }
   release();

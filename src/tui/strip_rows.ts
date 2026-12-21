@@ -3,6 +3,7 @@
 // column 1, the name, what it is doing (the column that gives way first) and a meter that
 // ends one column short of the edge.
 import { lampSgr, palette, sgrJoin, type LampState } from '../ink/theme.js';
+import { fallbackTitle } from '../session_title.js';
 import { stringWidth } from '../ink/string_width.js';
 import {
   elapsed,
@@ -106,15 +107,21 @@ export function agentName(agent: Pick<SubagentView, 'id' | 'name'>): string {
   const tail = agent.id.replace(/[^0-9A-Za-z]/g, '').slice(-8);
   return tail ? `${agent.name}·${tail}` : agent.name;
 }
-// What it is doing now; old/restored records without activity keep their task label.
-export function agentActivity(agent: SubagentView): string {
-  if (agent.state === 'waiting') return 'waiting for you';
-  if (agent.activity) return agent.activity;
+// Child sessions retain the original task for matching and for the detail page.
+export function agentTitle(agent: SubagentView): string {
   const prefix = `${agent.name}: `;
   const task = agent.description.startsWith(prefix)
     ? agent.description.slice(prefix.length)
     : agent.description;
-  return task.split(/\s+/).filter(Boolean).join(' ') || '—';
+  return (
+    plainJobOutput(agent.summary || fallbackTitle(task))
+      .replace(/\s+/g, ' ')
+      .trim() || '—'
+  );
+}
+export function agentActivity(agent: SubagentView): string {
+  if (agent.state === 'waiting') return 'waiting for you';
+  return agentTitle(agent);
 }
 export function agentSeconds(agent: SubagentView, now: number): number {
   const end = ['running', 'waiting'].includes(agent.state)

@@ -529,6 +529,8 @@ export interface RuntimeOptions {
    * sentence as a new session until that summary arrives.
    */
   holdTitle?: boolean;
+  /** Terminal clients show a generated topic for each child session. */
+  agentTitles?: boolean;
   /**
    * Open stored history without taking the lease. Another terminal is running
    * the session: this one can read it and cannot continue, change or delete it.
@@ -1950,10 +1952,16 @@ export class AgentRuntime {
     const childModel = ownModel
       ? this.modelWithSearch(this.gatewayModel(this.options.settings, ownModel))
       : this.wrapModel(caller.model);
+    // A resolved secret can be needed to run the call. The child label and title
+    // request use the description from before argument expansion.
+    const displayedTask = this.redact(
+      String(context.rawArgs?.description ?? description),
+      {},
+    );
     const session = this.store.create(
       this.options.workspace,
       childModel.model,
-      `${name}: ${description}`.slice(0, 160),
+      `${name}: ${displayedTask}`.slice(0, 160),
       undefined,
       context.sessionId,
     );
@@ -2398,6 +2406,8 @@ export class AgentRuntime {
             session.id,
             signal,
           );
+          if (this.options.agentTitles)
+            this.harness.nameAgent(session, displayedTask, childModel);
           let { answer } = await child.run(description);
           // SubagentStop hooks can send it back to work, a few times in a row at most, while it has turns left
           for (let again = 0; ; again++) {
@@ -2456,7 +2466,7 @@ export class AgentRuntime {
       ) {
         context.signal.throwIfAborted();
         const job = this.jobs.startAgent(
-          `${name}: ${description}`,
+          `${name}: ${displayedTask}`,
           { sessionId: root, startedBy: 'model' },
           async (signal, log, job) => {
             backgroundJob = job;

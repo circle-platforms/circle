@@ -15,7 +15,7 @@ import {
 } from '../workflows.js';
 import { agentSteps, detailRows } from './agent_rows.js';
 import { formatElapsed, formatTokens } from './status_rows.js';
-import { agentActivity, workflowBar } from './strip_rows.js';
+import { agentActivity, agentTitle, workflowBar } from './strip_rows.js';
 import type { SubagentView } from './subagents.js';
 import { tintedRow } from './tool_rows.js';
 
@@ -623,7 +623,9 @@ export function workflowPage(
               : [
                   on ? p.text : p.dim,
                   agent.state === 'done'
-                    ? (agent.result ?? '')
+                    ? record
+                      ? agentTitle(record)
+                      : (agent.result ?? '')
                     : stateWord(agent) +
                       (agent.state === 'cached' && agent.result
                         ? ' · ' + agent.result

@@ -4,6 +4,9 @@ All notable changes to Circle are listed here, newest first. Circle generally fo
 
 ## Unreleased
 
+### Changed
+- **Subagents show their task titles in the terminal.** Ordinary and workflow agents use the same title rules as the conversation. Thinking stays in the agent's record. Click the task, a background agent in the strip or a workflow agent to open it.
+
 ## 1.26.0 - 2026-12-20
 
 ### Added

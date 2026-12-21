@@ -8,6 +8,8 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { join } from 'node:path';
+import { Harness } from '../src/harness.js';
+import { titleConversation } from '../src/session_title.js';
 import { AgentRuntime, type RuntimeOptions } from '../src/runtime.js';
 import { defaultSettings, trustFolder } from '../src/settings.js';
 import type { ScriptedModel } from '../src/testing.js';
@@ -2090,4 +2092,125 @@ return {late,next}`,
   );
   assert.deepEqual(result, { late: null, next: 'completed' });
   assert.ok(timers.every((v) => !v.live));
+});
+
+test('ordinary and workflow children get a single title from their own task without changing the parent or its calls', async (t) => {
+  const paths = folders(t);
+  const task = 'Please check the default export in the test fixture';
+  const step = 'Please compare the two address records from this example';
+  const script =
+    META('stable-title', ['Read']) +
+    `phase('Read')\nreturn await agent(${JSON.stringify(step)}, { label: 'reader one' })\n`;
+  const finish = deferred();
+  const titleReady = deferred();
+  cleanup(t, () => {
+    finish.open();
+    titleReady.open();
+  });
+  const titleCalls: ModelRequest[] = [];
+  const name = (summary: string) => async (request: ModelRequest) => {
+    titleCalls.push(request);
+    await titleReady.promise;
+    return reply(summary);
+  };
+  const model = Object.assign(
+    modelByAsker({
+      go: [
+        reply('', [
+          {
+            id: 'task1',
+            name: 'task',
+            args: { description: task, subagent_type: 'general-purpose' },
+          },
+        ]),
+        workflowCall('flow1', { script }),
+        reply('parent response'),
+      ],
+      [task]: [reply('ordinary response')],
+      [step]: [after(finish.promise, reply('workflow response'))],
+      [titleConversation(task)]: [name('Export verification')],
+      [titleConversation(step)]: [name('Address comparison')],
+    }),
+    { sideRequests: true },
+  );
+  const runtime = runtimeFor(t, paths, model, { agentTitles: true });
+  await runtime.initialize();
+  await runtime.harness.run('go');
+  const { job } = started(runtime, 'flow1');
+  const children = () => runtime.store.children(runtime.session.id);
+  await until(() => children().length === 2 && titleCalls.length === 1);
+  const before = children().find((s) => s.title.endsWith(task))!;
+  assert.equal(before.agent_summary, null);
+  assert.equal(runtime.jobs.get(job)!.status, 'running');
+  titleReady.open();
+  await until(() => children().every((s) => s.agent_summary));
+  assert.equal(runtime.store.get(before.id)!.updated, before.updated);
+  assert.equal(runtime.store.get(runtime.session.id)!.title, 'go');
+  assert.equal(runtime.store.get(runtime.session.id)!.agent_summary, null);
+  assert.deepEqual(
+    children()
+      .map((s) => [s.title, s.agent_summary])
+      .sort(),
+    [
+      ['general-purpose: ' + task, 'Export verification'],
+      ['workflow: ' + step, 'Address comparison'],
+    ],
+  );
+  const view = runtime.workflowRunViews()[0]!.agents[0]!;
+  assert.equal(view.label, 'reader one');
+  assert.equal(
+    runtime.store.get(view.session!)!.agent_summary,
+    'Address comparison',
+  );
+  assert.match(resultOf(runtime, 'task1'), /ordinary response/);
+  for (const request of titleCalls) {
+    assert.equal(request.effort, '');
+    assert.equal(request.maxTokens, Harness.titleOutputTokens);
+    assert.deepEqual(request.tools, []);
+    assert.equal(request.messages.length, 1);
+  }
+  finish.open();
+  assert.equal((await finished(runtime, job)).status, 'done');
+  assert.equal(titleCalls.length, 2);
+  assert.doesNotMatch(
+    JSON.stringify(runtime.store.messages(runtime.session.id)),
+    /Export verification|Address comparison/,
+  );
+});
+
+test('a task and its separate title request both keep a saved value behind its placeholder', async (t) => {
+  const paths = folders(t);
+  const value = 'synthetic-replacement-521';
+  saveSecret(paths.home, 'DEMO_LABEL', value);
+  const task = 'Check the local fixture %DEMO_LABEL%';
+  const expanded = task.replace('%DEMO_LABEL%', value);
+  const model = Object.assign(
+    modelByAsker({
+      go: [
+        reply('', [
+          {
+            id: 'secret-task',
+            name: 'task',
+            args: { subagent_type: 'general-purpose', description: task },
+          },
+        ]),
+        reply('parent response'),
+      ],
+      [task]: [reply('checked')],
+      [titleConversation(task)]: [reply('Local fixture check')],
+    }),
+    { sideRequests: true },
+  );
+  const runtime = runtimeFor(t, paths, model, { agentTitles: true });
+  await runtime.initialize();
+  await runtime.harness.run('go');
+  await runtime.harness.finishTitle();
+  const [child] = runtime.store.children(runtime.session.id);
+  assert.equal(requestsOf(model, task).length, 1);
+  assert.equal(requestsOf(model, expanded).length, 0);
+  assert.match(resultOf(runtime, 'secret-task'), /checked/);
+  assert.equal(requestsOf(model, titleConversation(task)).length, 1);
+  assert.equal(child?.title, 'general-purpose: ' + task);
+  assert.equal(child.agent_summary, 'Local fixture check');
+  assert.equal(JSON.stringify(child).includes(value), false);
 });

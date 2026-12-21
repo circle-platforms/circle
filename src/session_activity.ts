@@ -101,29 +101,20 @@ export function stepAgentActivity(
         lastStep,
         thinking,
       };
-    const next = thinking + String(event.payload.text ?? '');
-    const summary = thinkingActivitySummary(next);
-    return summary
-      ? { activity: summary, lastStep: summary, thinking: next }
-      : {
-          activity: state?.activity ?? lastStep ?? 'working',
-          lastStep,
-          thinking: next,
-        };
+    // Live reasoning belongs only to the open record. It cannot replace a
+    // task title, leak into the job detail or become the next round's last step.
+    return {
+      activity: state?.activity ?? lastStep ?? 'working',
+      lastStep,
+      thinking: thinking + String(event.payload.text ?? ''),
+    };
   }
-  if (event.kind === 'llm_end') {
-    const raw = (event.payload.message as { thinking?: unknown } | undefined)
-      ?.thinking;
-    const summary =
-      typeof raw === 'string' ? thinkingActivitySummary(raw) : undefined;
-    return summary
-      ? { activity: summary, lastStep: summary, thinking: '' }
-      : {
-          activity: state?.activity ?? lastStep ?? 'working',
-          lastStep,
-          thinking: '',
-        };
-  }
+  if (event.kind === 'llm_end')
+    return {
+      activity: state?.activity ?? lastStep ?? 'working',
+      lastStep,
+      thinking: '',
+    };
   if (event.kind === 'run_end')
     return { activity: 'done', lastStep, thinking: '' };
   if (event.kind === 'run_error')
@@ -139,7 +130,7 @@ export function stepAgentActivity(
   };
 }
 
-/** Summaries come from the actual tool events and thinking summaries, never the agent's initial task or raw JSON. */
+/** Activity reports tool and lifecycle events. The title belongs to the session. */
 export function nextAgentActivity(
   previous: string | undefined,
   event: Pick<CircleEvent, 'kind' | 'payload'>,

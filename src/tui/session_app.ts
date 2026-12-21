@@ -41,7 +41,7 @@ import { SessionRuntimeManager } from '../session_manager.js';
 import { fromJsonl } from '../session_export.js';
 import { sessionOccupied, SessionOccupiedError } from '../session_lock.js';
 import { friendlyModelError, runErrorCodes } from '../model_error.js';
-import { agentName } from './strip_rows.js';
+import { agentName, agentTitle } from './strip_rows.js';
 import type { CircleSettings } from '../settings.js';
 import {
   applyProjectSettings,
@@ -857,13 +857,15 @@ export class SessionApp {
         if (!one || one.state !== 'ready') this.state.terminalAttached = false;
       }
       const cache = this.subagentCache;
+      // Opening a workflow record must reveal the tokens accumulated while its row was folded.
+      const detail = this.agents.detail ?? this.workflowDetail();
       if (
         cache &&
         cache.store === this.runtime.store &&
         cache.sessionId === this.runtime.session.id &&
         cache.version === this.runtime.store.version &&
         cache.activity === this.activityVersion &&
-        cache.detail === this.agents.detail
+        cache.detail === detail
       ) {
         this.state.subagents = cache.views;
       } else {
@@ -882,7 +884,8 @@ export class SessionApp {
             return {
               id: session.id,
               name: activity?.name || session.title.split(':')[0] || 'subagent',
-              description: session.title,
+              description: this.runtime!.redact(session.title, {}),
+              summary: session.agent_summary ?? undefined,
               activity: activity?.activity,
               liveThinking: activity?.tracker?.thinking || undefined,
               liveStreaming: activity?.streaming || undefined,
@@ -911,7 +914,7 @@ export class SessionApp {
           sessionId: this.runtime.session.id,
           version: this.runtime.store.version,
           activity: this.activityVersion,
-          detail: this.agents.detail,
+          detail,
           views,
         };
         this.state.subagents = views;
@@ -1593,6 +1596,7 @@ export class SessionApp {
     runtime = new AgentRuntime({
       ...options,
       deferSession: true,
+      agentTitles: true,
       // A person is at this terminal: the model keeps a memory of its own, unless they said no
       autoMemory: options.autoMemory ?? options.headless !== true,
       // An after_tool hook that asks for a screenshot gets the page the terminal's browser shows
@@ -1707,6 +1711,13 @@ export class SessionApp {
             this.refreshJobsList();
           // A background subagent reports every step on its job's row
           if (event.kind === 'job_updated') coalesce = true;
+          if (
+            event.kind === 'info' &&
+            typeof event.payload.agent_title === 'string'
+          ) {
+            this.requestRender();
+            return;
+          }
           if (event.tags.subagent) {
             const id = String(event.tags.subagent);
             const old = this.agentActivity.get(id);
@@ -1752,6 +1763,7 @@ export class SessionApp {
             const shown =
               !old ||
               this.agents.detail === id ||
+              this.workflowDetail() === id ||
               old.state !== next.state ||
               old.name !== next.name ||
               old.background !== next.background ||
@@ -3084,7 +3096,9 @@ export class SessionApp {
           this.state.scroll = 0;
           this.repaint();
         };
-        if (this.state.subagents.length === 1)
+        const child = this.state.taskLinks?.get(event.y);
+        if (child) open(child);
+        else if (this.state.subagents.length === 1)
           open(this.state.subagents[0]!.id);
         else
           this.picker(
@@ -3092,7 +3106,7 @@ export class SessionApp {
             this.state.subagents.map((agent) => ({
               key: agent.id,
               label: `${agent.name} · ${agent.state}`,
-              meta: agent.description,
+              meta: agentTitle(agent),
             })),
             async (item) => {
               open(item.key);
@@ -5257,7 +5271,14 @@ export class SessionApp {
         x < hit.to,
     );
   }
-  /** A press on a workflow's row in the strip opens its run's page; on the page, a press on a row or button does what it says. */
+  private workflowDetail(): string | undefined {
+    const page = this.state.workflowPage;
+    if (page?.view !== 'agents') return;
+    return this.state.workflowRuns
+      ?.find((run) => run.id === page.run)
+      ?.agents.find((agent) => agent.index === page.agent)?.session;
+  }
+  /** The strip opens the clicked run or background agent. Page rows and buttons act on that view. */
   private workflowClick(
     event: Extract<InputEvent, { type: 'mouse' }>,
   ): boolean {
@@ -5269,6 +5290,20 @@ export class SessionApp {
     )
       return false;
     const jobs = this.state.stripJobs;
+    const child = jobs?.agents[event.y - jobs.row];
+    if (child) {
+      this.state.jobDetail = undefined;
+      this.state.terminalDetail = undefined;
+      this.state.terminalAttached = false;
+      this.state.workflowPage = undefined;
+      this.state.find = undefined;
+      this.state.hoverAgent = undefined;
+      this.state.hoverJob = undefined;
+      this.agents.open(child);
+      this.state.scroll = 0;
+      this.repaint();
+      return true;
+    }
     const run = jobs?.runs[event.y - jobs.row];
     if (run) {
       this.openWorkflow(run);
@@ -5337,7 +5372,8 @@ export class SessionApp {
     // A workflow's row in the strip, and a row or button of a workflow run's page
     const jobs = this.state.stripJobs;
     const at = jobs ? event.y - jobs.row : -1;
-    const job = jobs?.runs[at] ? jobs.jobs[at] : undefined;
+    const job =
+      jobs && (jobs.runs[at] || jobs.agents[at]) ? jobs.jobs[at] : undefined;
     const hit = this.workflowHit(event.x, event.y)?.key;
     if (
       agent === this.state.hoverAgent &&

@@ -1063,12 +1063,41 @@ export class Harness {
   private pendingTitle?: { display: string; fallback: string };
   /** Title requests in flight, so close can let them land before the store goes. */
   private readonly titleTasks = new Set<Promise<void>>();
+  private agentTitles = Promise.resolve();
+  // The parent tracks the side request even after the child has finished. Use the
+  // child's model and task, without contributing any text to either conversation.
+  nameAgent(session: Session, task: string, model: ChatModel): void {
+    if (
+      !session.parent_id ||
+      session.agent_summary ||
+      session.title_locked ||
+      titleSkipReason(task.trim(), model.sideRequests)
+    )
+      return;
+    // A wave of agents shares a title queue. None waits for its title to start work.
+    this.agentTitles = this.agentTitles
+      .then(() => {
+        const current = this.storedSession(session.id);
+        if (
+          !current ||
+          current.title_locked ||
+          current.agent_summary ||
+          current.title !== session.title
+        )
+          return;
+        return this.requestTitle(task, session.title, session.id, model);
+      })
+      .catch((error) => titleTrace(String(error)));
+    this.trackTitle(this.agentTitles);
+  }
   private generateTitle(
     display: string,
     fallback: string,
     sessionId = this.sessionId,
   ): Promise<void> {
-    const task = this.requestTitle(display, fallback, sessionId);
+    return this.trackTitle(this.requestTitle(display, fallback, sessionId));
+  }
+  private trackTitle(task: Promise<void>): Promise<void> {
     this.titleTasks.add(task);
     void task.finally(() => this.titleTasks.delete(task));
     return task;
@@ -1085,12 +1114,14 @@ export class Harness {
     display: string,
     fallback: string,
     sessionId: string,
+    agentModel?: ChatModel,
   ): Promise<void> {
     // `this.model`, not the model passed at construction: /model and a reload replace it.
-    const model = this.model;
+    const model = agentModel ?? this.model;
     const prompt = display.trim();
     const report = (message: string): void => {
       titleTrace(`failed: ${message}`);
+      if (agentModel) return;
       this.bus.emit('info', {
         payload: { model_notice: { event: 'title_failed', message } },
       });
@@ -1144,6 +1175,12 @@ export class Harness {
     const unchanged = (title: string) => title === fallback || title === '';
     const remember = (title: string): boolean => {
       try {
+        if (agentModel) {
+          if (!this.options.store.saveAgentSummary(sessionId, fallback, title))
+            return false;
+          this.bus.emit('info', { payload: { agent_title: sessionId } });
+          return true;
+        }
         this.options.store.rename(sessionId, title);
       } catch (error) {
         if (
@@ -1159,7 +1196,7 @@ export class Harness {
     // The terminal already stored the short title. The desktop held the
     // sentence untitled: a failed summary must not quietly become that prompt.
     const keepFallback = (): void => {
-      if (this.options.holdTitle) return;
+      if (agentModel || this.options.holdTitle) return;
       const current = this.storedSession(sessionId);
       if (current && !current.title && !current.title_locked)
         remember(fallback);
@@ -1173,6 +1210,7 @@ export class Harness {
           const held = this.storedSession(sessionId);
           if (!held || held.title_locked) return;
           if (!unchanged(held.title)) {
+            if (agentModel) return;
             this.bus.emit('info', {
               payload: { title: held.title, session_id: sessionId },
             });
@@ -1201,6 +1239,7 @@ export class Harness {
         const current = this.storedSession(sessionId);
         if (!current || current.title_locked) return;
         if (!unchanged(current.title)) {
+          if (agentModel) return;
           // A repair that finished first already renamed it. The resume line
           // still has the old title until this event.
           this.bus.emit('info', {
