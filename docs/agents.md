@@ -140,6 +140,12 @@ A subagent can start subagents of its own with `task`, up to three layers below 
 
 At most 20 subagents run at once for one conversation, in the foreground or the background, at any depth (`CIRCLE_MAX_CONCURRENT_SUBAGENTS`). At the limit `task` fails with `Concurrent subagent limit reached` and tells the model not to retry; it works again once one of them has finished. There is no limit on how many a session starts over its life. The agents a [workflow](workflows.md) starts are not counted here: they keep to the workflow's own limit, 6 at once unless `CIRCLE_WORKFLOW_MAX_CONCURRENT_AGENTS` says otherwise.
 
+## Following a task in the terminal
+
+Ordinary subagents and workflow agents show a short title made from the task, using the same rules as the conversation title. Circle shows a shortened task description right away. If the model supports separate title requests, Circle asks for a title without tools or thinking. These requests run one at a time while the agents work. If a request fails, the short description stays.
+
+Click an `Agent` row, a running subagent below the input box, or an agent on a workflow page to see its record. Thinking stays in that record. Press `ctrl+t` to expand it and `esc` to return.
+
 ## Seeing them: `/agents`
 
 `/agents` lists what `task` can choose — the built-ins first, then the files and extensions — one line each. Under `Not offered:` it lists every definition that could not be used, with the reason, under `Not supported yet:` the keys Circle reads and does not apply yet, and under `Not applied:` a value a rule keeps from applying, with why:

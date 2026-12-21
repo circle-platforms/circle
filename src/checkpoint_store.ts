@@ -46,6 +46,8 @@ export interface Session {
   parent_id: string | null;
   /** 1 after /name or /rename. Automatic titles stay unset and can be replaced. */
   title_locked?: number;
+  /** A display title for a child. The original type and task stay in title for call matching. */
+  agent_summary?: string | null;
 }
 export interface Checkpoint {
   id: string;
@@ -167,6 +169,8 @@ function openDatabase(
           db.exec('ALTER TABLE sessions ADD COLUMN origin_workspace TEXT');
         if (!columns.some((row) => row.name === 'parent_id'))
           db.exec('ALTER TABLE sessions ADD COLUMN parent_id TEXT');
+        if (!columns.some((row) => row.name === 'agent_summary'))
+          db.exec('ALTER TABLE sessions ADD COLUMN agent_summary TEXT');
         if (!columns.some((row) => row.name === 'title_locked'))
           db.exec(
             'ALTER TABLE sessions ADD COLUMN title_locked INTEGER NOT NULL DEFAULT 0',
@@ -672,6 +676,18 @@ export class CheckpointStore {
       const next = source ? repairedTitle(session.title, source) : undefined;
       if (next) this.rename(session.id, next);
     }
+  }
+  // A side request can finish after a rename or deletion. It never moves the activity clock.
+  saveAgentSummary(id: string, original: string, summary: string): boolean {
+    const { changes } = this.db
+      .prepare(
+        'UPDATE sessions SET agent_summary = ? WHERE id = ? AND parent_id IS NOT NULL AND title = ? AND title_locked = 0 AND agent_summary IS NULL',
+      )
+      .run(summary, id, original);
+    if (!changes) return false;
+    this.writeVersion++;
+    this.wrote([id]);
+    return true;
   }
   rename(id: string, title: string, locked = false): void {
     const pending = this.deferred.get(id);
@@ -1216,7 +1232,7 @@ export class CheckpointStore {
         const session = node.session;
         this.db
           .prepare(
-            'INSERT INTO sessions (id,workspace,title,model,head,created,updated,parent_id) VALUES (?,?,?,?,?,?,?,?)',
+            'INSERT INTO sessions (id,workspace,title,model,head,created,updated,parent_id,agent_summary) VALUES (?,?,?,?,?,?,?,?,?)',
           )
           .run(
             sessionIds.get(session.id)!,
@@ -1227,6 +1243,9 @@ export class CheckpointStore {
             session.created,
             session.updated,
             session.parent_id ? sessionIds.get(session.parent_id)! : null,
+            session.parent_id && typeof session.agent_summary === 'string'
+              ? session.agent_summary
+              : null,
           );
       }
       for (const node of graph.sessions) {

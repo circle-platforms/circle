@@ -772,7 +772,10 @@ test('a press on a subagent row in the strip opens its page', async (t) => {
     opened = app.state.agentDetail?.id;
   };
   await app.submit('look');
-  assert.match(row, /^ ● general-purpose·\w+ +working +\d+s · \d+ tokens $/);
+  assert.match(
+    row,
+    /^ ● general-purpose·\w+ +look around +\d+s · \d+ tokens $/,
+  );
   assert.equal(header, undefined);
   assert.equal(opened, app.state.subagents![0]!.id);
   assert.equal(app.state.agentDetail?.id, opened);

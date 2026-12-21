@@ -1757,3 +1757,76 @@ test('closing waits a moment for a title, not for the endpoint', async (t) => {
   await run.finishTitle();
   assert.equal(store.get(session.id)!.title, 'Login bug fix');
 });
+
+test('an existing child keeps the task on a failed or stale title request and reloads its accepted display title', async (t) => {
+  const root = scratch(t);
+  const model = new TitleModel('done', '');
+  const { harness: run, store, session } = harness(root, model);
+  const original = 'general-purpose: ' + LONG;
+  const child = store.create(
+    root,
+    model.model,
+    original,
+    undefined,
+    session.id,
+  );
+  run.nameAgent(child, LONG, model);
+  await until(() => model.requests.length === 1);
+  model.releaseTitle();
+  await run.finishTitle();
+  assert.equal(store.get(child.id)!.title, original);
+  assert.equal(store.get(child.id)!.agent_summary, null);
+  assert.equal(
+    store.saveAgentSummary(session.id, session.title, 'Not a child'),
+    false,
+  );
+  assert.equal(
+    store.saveAgentSummary(child.id, original, 'Export inspection'),
+    true,
+  );
+  assert.equal(store.saveAgentSummary(child.id, original, 'Late reply'), false);
+  const other = store.create(
+    root,
+    model.model,
+    original,
+    undefined,
+    session.id,
+  );
+  store.rename(other.id, 'Manual title', true);
+  assert.equal(store.saveAgentSummary(other.id, original, 'Late reply'), false);
+  store.close();
+  const loaded = new CheckpointStore(root);
+  cleanup(t, () => loaded.close());
+  assert.equal(loaded.get(child.id)?.agent_summary, 'Export inspection');
+  assert.equal(loaded.get(child.id)?.title, original);
+  assert.equal(loaded.get(other.id)?.title, 'Manual title');
+});
+
+test('a pre-summary database keeps its child records and accepts new titles after opening', async (t) => {
+  const root = scratch(t);
+  const first = new CheckpointStore(root);
+  const parent = first.create(root, 'scripted', 'Parent');
+  const task = first.create(
+    root,
+    'scripted',
+    'explore: Review the sample',
+    undefined,
+    parent.id,
+  );
+  first.close();
+  const { DatabaseSync } = await import('node:sqlite');
+  const old = new DatabaseSync(join(root, 'circle.sqlite'));
+  old.exec('ALTER TABLE sessions DROP COLUMN agent_summary');
+  old.close();
+  const current = new CheckpointStore(root);
+  cleanup(t, () => current.close());
+  const [child] = current.children(parent.id);
+  assert.equal(child!.title, task.title);
+  assert.equal(child!.agent_summary, null);
+  assert.equal(
+    current.saveAgentSummary(child!.id, task.title, 'Sample review'),
+    true,
+  );
+  assert.equal(current.get(child!.id)?.agent_summary, 'Sample review');
+  assert.equal(current.get(parent.id)?.title, parent.title);
+});

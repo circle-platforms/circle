@@ -98,7 +98,11 @@ function bigScreen(t: Parameters<typeof scratch>[0]): void {
 
 // A session whose main turn starts `count` task subagents together. Each subagent holds
 // until released; one whose task says `write` first asks to write a file.
-async function subagents(t: Parameters<typeof scratch>[0], tasks: string[]) {
+async function subagents(
+  t: Parameters<typeof scratch>[0],
+  tasks: string[],
+  background = false,
+) {
   bigScreen(t);
   const root = scratch(t);
   const settings = trustFolder(defaultSettings(), root);
@@ -121,7 +125,11 @@ async function subagents(t: Parameters<typeof scratch>[0], tasks: string[]) {
             tasks.map((description, index) => ({
               id: `task-${index}`,
               name: 'task',
-              args: { description, subagent_type: 'general-purpose' },
+              args: {
+                description,
+                subagent_type: 'general-purpose',
+                ...(background ? { background: true } : {}),
+              },
             })),
           );
     if (first.includes('write') && last.role === 'user')
@@ -675,7 +683,7 @@ test('a row whose marker is a lamp keeps its tint after the lamp', () => {
   );
 });
 
-test('background subagent job shows live thinking summary and retains lastStep across rounds', async (t) => {
+test('background jobs withhold thinking and retain the last tool step across rounds', async (t) => {
   const root = scratch(t);
   let seenThinking: string | undefined;
   let seenRetained: string | undefined;
@@ -733,7 +741,7 @@ test('background subagent job shows live thinking summary and retains lastStep a
   });
   await runtime.harness.run('go');
   await until(() => seenRetained !== undefined);
-  assert.equal(seenThinking, 'Drafting plan');
+  assert.equal(seenThinking, 'working');
   assert.equal(seenRetained, 'Write(notes/a.md)');
   const [row] = jobRows(runtime.jobs.list(), { width: 120 }).map(stripAnsi);
   assert.match(row!, /Write\(notes\/a\.md\)/);
@@ -855,7 +863,8 @@ test("a subagent's tokens and progress draw nothing while nothing shown changes"
   const s = await heldSubagent(t);
   s.emit('llm_token', { text: '**Reading the notes**\n', thinking: true });
   s.frame();
-  assert.match(s.stripRow(), /Reading the notes/);
+  assert.match(s.stripRow(), /task a/);
+  assert.doesNotMatch(s.stripRow(), /Reading the notes/);
   const version = s.ui.activityVersion;
   const paints = s.paints();
   let stats = 0;
@@ -875,7 +884,8 @@ test("a subagent's tokens and progress draw nothing while nothing shown changes"
   assert.equal(s.ui.activityVersion, version, 'the rows were not rebuilt');
   // what they carried is kept, for the page when it opens
   const kept = s.ui.agentActivity.get(s.id);
-  assert.equal(kept.activity, 'Reading the notes');
+  assert.equal(kept.activity, 'working');
+  assert.match(kept.tracker.thinking, /Reading the notes/);
   assert.match(kept.tracker.thinking, /looking at part 99 $/);
   assert.match(kept.streaming, /answer 99 $/);
   s.ui.agents.open(s.id);
@@ -886,7 +896,7 @@ test("a subagent's tokens and progress draw nothing while nothing shown changes"
   );
 });
 
-test('a new thinking heading or an open page still draws', async (t) => {
+test('a thinking heading remains private until the record opens', async (t) => {
   const s = await heldSubagent(t);
   s.emit('llm_token', {
     text: '**Reading the notes**\nfirst ',
@@ -897,13 +907,16 @@ test('a new thinking heading or an open page still draws', async (t) => {
   s.emit('llm_token', { text: '\n**Writing the ', thinking: true });
   assert.equal(s.ui.renderQueued, false, 'a heading not yet closed');
   s.emit('llm_token', { text: 'answer**', thinking: true });
-  assert.equal(s.ui.renderQueued, true);
-  assert.equal(s.paints(), before, 'drawn with the next frame, not now');
-  await until(() => s.paints() > before);
-  assert.match(s.stripRow(), /Writing the answer/);
-  // with its page open, every token is on screen
+  assert.equal(s.ui.renderQueued, false);
+  assert.equal(s.paints(), before);
+  assert.match(s.stripRow(), /task a/);
+  assert.doesNotMatch(s.stripRow(), /Writing the answer/);
+  // The detail page still owns the complete stream.
   s.ui.agents.open(s.id);
-  s.frame();
+  assert.match(
+    s.frame().map(stripAnsi).join('\n'),
+    /Writing the answer|Reading the notes/,
+  );
   const version = s.ui.activityVersion;
   s.emit('llm_token', { text: 'Draft reply line' });
   assert.equal(s.ui.activityVersion, version + 1);
@@ -916,7 +929,7 @@ test('a new thinking heading or an open page still draws', async (t) => {
   );
 });
 
-test('its next step updates the strip on the next frame', async (t) => {
+test('a new tool step leaves the title stable and reaches the open record', async (t) => {
   const s = await heldSubagent(t);
   const before = s.paints();
   s.emit('tool_start', {
@@ -928,7 +941,8 @@ test('its next step updates the strip on the next frame', async (t) => {
   assert.equal(s.paints(), before, 'not drawn at once');
   assert.equal(s.ui.renderQueued, true);
   await until(() => s.paints() > before);
-  assert.match(s.stripRow(), /Read\(notes\/b\.md\)/);
+  assert.match(s.stripRow(), /task a/);
+  assert.doesNotMatch(s.stripRow(), /Read\(notes\/b\.md\)/);
 });
 
 test('an unchanged step does not rebuild the list', async (t) => {
@@ -951,7 +965,8 @@ test('an unchanged step does not rebuild the list', async (t) => {
   };
   s.frame();
   assert.equal(children, 0);
-  assert.match(s.stripRow(), /Read\(notes\/b\.md\)/);
+  assert.match(s.stripRow(), /task a/);
+  assert.doesNotMatch(s.stripRow(), /Read\(notes\/b\.md\)/);
 });
 
 test('a background job update draws on the next frame', async (t) => {
@@ -978,4 +993,92 @@ test('a background job update draws on the next frame', async (t) => {
     s.rows().some((row) => stripAnsi(row).includes('page 2 of 3')),
     s.rows().map(stripAnsi).join('\n'),
   );
+});
+
+test('a background agent opens from its title in the strip and keeps its live thought inside the record', async (t) => {
+  const s = await subagents(t, ['Please check the demo address'], true);
+  await until(() => s.model.requests.length >= 3 && s.running() === 1);
+  const child = s.runtime.store.children(s.runtime.session.id)[0]!;
+  s.runtime.bus.emit('llm_token', {
+    payload: { text: '**Hidden background detail**', thinking: true },
+    tags: { subagent: child.id, name: 'general-purpose' },
+  });
+  s.frame();
+  const jobs = s.app.state.stripJobs!;
+  assert.ok(jobs);
+  assert.deepEqual(jobs.agents, [child.id]);
+  assert.match(stripAnsi(s.rows()[jobs.row]!), /check the demo address/);
+  assert.doesNotMatch(
+    s.rows().map(stripAnsi).join('\n'),
+    /Hidden background detail/,
+  );
+  s.mouse('press', 0, 8, jobs.row);
+  assert.equal(s.app.state.agentDetail?.id, child.id);
+  assert.match(s.frame().map(stripAnsi).join('\n'), /Hidden background detail/);
+  s.key('escape');
+  assert.doesNotMatch(
+    s.frame().map(stripAnsi).join('\n'),
+    /Hidden background detail/,
+  );
+  s.release();
+  await s.turn;
+});
+
+test('a completed task remaps the cached row when the child and its title arrive separately', () => {
+  const description =
+    'Please examine the empty index in a synthetic test fixture and list the relevant records';
+  const messages: Message[] = [
+    {
+      id: 'a',
+      role: 'assistant',
+      content: '',
+      tool_calls: [{ id: 'task', name: 'task', args: { description } }],
+    },
+    {
+      id: 't',
+      role: 'tool',
+      tool_call_id: 'task',
+      name: 'task',
+      content: 'completed',
+    },
+  ];
+  const child = agent(1, {
+    description: 'general-purpose: ' + description,
+    state: 'done',
+    tokens: 9,
+  });
+  const links = new Map<number, string>();
+  const rows = (subagents: SubagentView[]) =>
+    transcriptRows(state({ messages, subagents }), 100, undefined, links).map(
+      stripAnsi,
+    );
+  rows([]);
+  assert.equal(links.size, 0);
+  const before = rows([child]);
+  assert.ok(before.some((row) => row.includes('9 tokens')));
+  const [[at, id]] = Array.from(links) as [[number, string]];
+  assert.equal(id, child.id);
+  assert.match(before[at]!, /Agent\(examine the empty index/);
+  child.summary = 'Index review';
+  assert.match(rows([child])[at]!, /Agent\(Index review\)/);
+  links.clear();
+  assert.match(rows([child])[at]!, /Agent\(Index review\)/);
+  assert.equal(links.get(at), child.id);
+});
+
+test('clicking the second of two task summaries opens its own record', async (t) => {
+  const s = await subagents(t, ['task one', 'task two']);
+  await until(() => s.running() === 2);
+  const rows = s.frame().map(stripAnsi);
+  const target = rows.findIndex((row) => row.includes('Agent(task two)'));
+  assert.ok(target >= 0);
+  s.mouse('press', 0, 8, target);
+  assert.equal(
+    s.app.state.agentDetail?.description,
+    'general-purpose: task two',
+  );
+  s.key('escape');
+  assert.equal(s.app.state.agentDetail, undefined);
+  s.release();
+  await s.turn;
 });

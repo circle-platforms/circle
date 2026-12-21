@@ -34,6 +34,7 @@ import {
 } from './status_rows.js';
 import {
   agentRows,
+  agentTitle,
   jobBand,
   jobRows,
   stripHeader,
@@ -121,6 +122,7 @@ export interface ScreenState {
   scroll: number;
   promptAnchor?: { id: string; offset: number; scroll: number };
   promptLink?: { id: string; row: number; start: number };
+  taskLinks?: Map<number, string>;
   /** Set by renderScreen: the transcript's screen rows and its first row shown. */
   viewport?: { top: number; height: number; first: number; total: number };
   dialog?: DialogState;
@@ -163,7 +165,12 @@ export interface ScreenState {
   workflowView?: { page: WorkflowPage; bandRow: number; top: number };
   /** Set by renderScreen: the screen row of the strip's first job row, the jobs its rows show
    * and, for a workflow's job, its run. */
-  stripJobs?: { row: number; jobs: string[]; runs: (string | undefined)[] };
+  stripJobs?: {
+    row: number;
+    jobs: string[];
+    runs: (string | undefined)[];
+    agents: (string | undefined)[];
+  };
   agentDetail?: SubagentView;
   /** Set by renderScreen: the screen row of a subagent page's band and its buttons. */
   pageButtons?: { row: number; spans: DetailBand['spans'] };
@@ -215,6 +222,7 @@ interface CachedBlock {
   key: string;
   rows: string[];
   outKind: string;
+  taskLinks?: Array<[number, string]>;
 }
 const blockCache = new WeakMap<Message, CachedBlock>();
 interface PromptRow {
@@ -226,9 +234,11 @@ export function transcriptRows(
   state: ScreenState,
   width: number,
   prompts?: PromptRow[],
+  taskLinks?: Map<number, string>,
 ): string[] {
   const p = palette();
   const rows: string[] = [...state.welcome];
+  const links: Array<[number, string]> = [];
   let lastKind = 'welcome';
   const gap = (kind: string): void => {
     if (
@@ -424,6 +434,13 @@ export function transcriptRows(
       state.renderToolResult ? 1 : 0,
       message.thinking_seconds ?? state.thinkingSeconds?.[message.id] ?? '',
       state.turnUsage?.[message.id]?.seconds ?? '',
+      // A child may finish before its title request. Repaint its folded call when the title arrives.
+      message.tool_calls
+        ?.map((call) => {
+          const child = agents.get(call.id);
+          return child ? JSON.stringify([child.id, agentTitle(child)]) : '';
+        })
+        .join('\0') ?? '',
       message.interrupted ? 1 : 0,
       inKind,
       lead,
@@ -498,13 +515,25 @@ export function transcriptRows(
         if (!result) first = false;
         if (HIDDEN_TOOLS.has(call.name)) continue;
         gap('tool');
+        if (agent) links.push([rows.length, agent.id]);
         rows.push(
-          toolRow(call, shownResult, {
-            width,
-            pending,
-            progress:
-              pending === 'running' ? state.toolProgress?.[call.id] : undefined,
-          }),
+          toolRow(
+            agent
+              ? {
+                  ...call,
+                  args: { ...call.args, description: agentTitle(agent) },
+                }
+              : call,
+            shownResult,
+            {
+              width,
+              pending,
+              progress:
+                pending === 'running'
+                  ? state.toolProgress?.[call.id]
+                  : undefined,
+            },
+          ),
         );
         if (together)
           rows.push(
@@ -561,6 +590,7 @@ export function transcriptRows(
   };
   for (const message of messages) {
     const startRow = rows.length;
+    links.length = 0;
     const frozen = cacheable(message);
     if (frozen) {
       const inKind = lastKind;
@@ -572,14 +602,24 @@ export function transcriptRows(
       if (cached && cached.key === key) {
         rows.push(...cached.rows);
         lastKind = cached.outKind;
+        for (const [offset, id] of cached.taskLinks ?? [])
+          taskLinks?.set(startRow + offset, id);
       } else {
         const start = rows.length;
         emit(message);
         const block = rows.slice(start);
         if (block.length)
-          blockCache.set(message, { key, rows: block, outKind: lastKind });
+          blockCache.set(message, {
+            key,
+            rows: block,
+            outKind: lastKind,
+            taskLinks: links.length
+              ? links.map(([row, id]) => [row - start, id])
+              : undefined,
+          });
       }
     } else emit(message);
+    for (const [row, id] of links) taskLinks?.set(row, id);
     if (
       message.role === 'user' &&
       !message.internal &&
@@ -623,7 +663,15 @@ function stripRows(
       !agent.background && ['running', 'waiting'].includes(agent.state),
   );
   const selected = state.agentDetail?.id ?? state.selectedAgent;
-  const jobs = (state.jobs ?? []).filter((job) => job.status === 'running');
+  const jobs = (state.jobs ?? [])
+    .filter((job) => job.status === 'running')
+    .map((job) => {
+      const child =
+        job.kind === 'agent' &&
+        job.agent &&
+        state.subagents?.find((agent) => agent.id === job.agent);
+      return child ? { ...job, title: agentTitle(child) } : job;
+    });
   const terminals = (state.terminals ?? []).filter(
     (one) => one.held || one.state === 'connecting' || one.state === 'ready',
   );
@@ -885,6 +933,7 @@ export function renderScreen(
     );
   let transcript: string[];
   const prompts: PromptRow[] = [];
+  const taskLinks = new Map<number, string>();
   // The workflow run whose page is open, unless another page is.
   const run =
     state.workflowPage &&
@@ -935,6 +984,7 @@ export function renderScreen(
         !state.picker
         ? prompts
         : undefined,
+      !run && !state.jobDetail && !state.terminalDetail ? taskLinks : undefined,
     );
   // A job's page: its band stays under the header, its output scrolls under it.
   let bandRows = band?.rows ?? [];
@@ -1091,17 +1141,27 @@ export function renderScreen(
     first,
     total: transcript.length,
   };
+  state.taskLinks = new Map();
+  for (const [row, id] of taskLinks)
+    if (row >= first && row < end)
+      state.taskLinks.set(state.viewport.top + row - first, id);
   state.workflowView = workflow && {
     page: workflow,
     bandRow: headerHeight - bandRows.length - Math.max(0, rows.length - height),
     top: headerHeight - Math.max(0, rows.length - height),
   };
-  // The strip's job rows that are a workflow's answer the mouse.
-  state.stripJobs = stripJobs.shown.some((job) => job.workflow)
+  // A workflow or an agent in the strip opens its own record.
+  state.stripJobs = stripJobs.shown.some((job) => job.workflow || job.agent)
     ? {
         row: Math.min(rows.length, height) - strip.length + stripJobs.at,
         jobs: stripJobs.shown.map((job) => job.id),
         runs: stripJobs.shown.map((job) => job.workflow?.run),
+        agents: stripJobs.shown.map((job) =>
+          job.kind === 'agent' &&
+          state.subagents?.some((agent) => agent.id === job.agent)
+            ? job.agent
+            : undefined,
+        ),
       }
     : undefined;
   state.pageButtons = band && {

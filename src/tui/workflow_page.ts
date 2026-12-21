@@ -15,7 +15,7 @@ import {
 } from '../workflows.js';
 import { agentSteps, detailRows } from './agent_rows.js';
 import { formatElapsed, formatTokens } from './status_rows.js';
-import { agentActivity, workflowBar } from './strip_rows.js';
+import { agentActivity, agentTitle, workflowBar } from './strip_rows.js';
 import type { SubagentView } from './subagents.js';
 import { tintedRow } from './tool_rows.js';
 
@@ -615,15 +615,26 @@ export function workflowPage(
           action: { kind: 'agent', agent: agent.index },
         });
         const record = sub(agent);
+        // The default label of a short task already is its title.
+        const topic = record && agentTitle(record);
         const doing: Segment =
           agent.state === 'failed'
             ? [p.red, agent.error ?? 'failed']
             : agent.state === 'running'
-              ? [on ? p.em : p.text, record ? agentActivity(record) : '—']
+              ? [
+                  on ? p.em : p.text,
+                  record
+                    ? topic === agent.label && record.state !== 'waiting'
+                      ? stateWord(agent)
+                      : agentActivity(record)
+                    : '—',
+                ]
               : [
                   on ? p.text : p.dim,
                   agent.state === 'done'
-                    ? (agent.result ?? '')
+                    ? topic && topic !== agent.label
+                      ? topic
+                      : (agent.result ?? '')
                     : stateWord(agent) +
                       (agent.state === 'cached' && agent.result
                         ? ' · ' + agent.result

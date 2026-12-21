@@ -3,6 +3,7 @@ export interface SubagentView {
   id: string;
   name: string;
   description: string;
+  summary?: string;
   activity?: string;
   liveThinking?: string;
   liveStreaming?: string;

@@ -429,3 +429,49 @@ test("a workflow's row in the strip reads its run: a bar, the agents done of tho
   });
   assert.ok(lit!.includes(sel));
 });
+
+test('a workflow row keeps its label and title until a click opens the live record', () => {
+  for (const colours of [DEFAULT_DARK, DEFAULT_LIGHT] as const) {
+    setPalette(buildPalette(...colours));
+    const one = run();
+    one.agents[4]!.session = 'session-held';
+    const writer: SubagentView = {
+      id: 'session-held',
+      name: 'workflow',
+      description: 'workflow: inspect a synthetic task description',
+      summary: 'Input validation',
+      activity: 'working',
+      liveThinking: '**Private heading**\nDetail body.',
+      messages: [],
+      state: 'running',
+      started: NOW - 1000,
+      updated: NOW,
+      tokens: 0,
+    };
+    const opts = {
+      width: 160,
+      height: 18,
+      subagents: [writer],
+      now: NOW,
+      expanded: true,
+    };
+    const state = { ...workflowPageState(one.id), phase: 1 };
+    const list = workflowPage(one, state, opts);
+    const row = list.hits.find(
+      (hit) => hit.action.kind === 'agent' && hit.action.agent === 4,
+    )!;
+    assert.match(text(list.rows)[row.row]!, /write 2 #2 .*Input validation/);
+    assert.doesNotMatch(
+      text(list.rows).join('\n'),
+      /Private heading|Detail body|synthetic task/,
+    );
+    const selected = workflowPage(
+      one,
+      { ...state, view: 'agents', agent: 4 },
+      opts,
+    );
+    assert.match(text(selected.rows).join('\n'), /Private heading/);
+    assert.match(text(selected.rows).join('\n'), /Detail body/);
+    assert.match(text(selected.rows).join('\n'), /synthetic task/);
+  }
+});
