@@ -4,7 +4,13 @@
 // status, calls, tokens, time, and the text buttons `main · prev · next`), then its record
 // top to bottom: a row per call with a summary of its result, each round's reasoning
 // where it happened, and how it ended. Colours come from the palette at every paint.
-import { lampSgr, palette, sgrJoin, type LampState } from '../ink/theme.js';
+import {
+  lampSgr,
+  palette,
+  paletteRev,
+  sgrJoin,
+  type LampState,
+} from '../ink/theme.js';
 import { stringWidth, truncate, wrap } from '../ink/string_width.js';
 import {
   markdownRows,
@@ -43,6 +49,33 @@ export function agentRunning(agent: SubagentView): boolean {
   return agent.state === 'running' || agent.state === 'waiting';
 }
 
+// Checkpoint messages and calls are immutable. A new head gets a new
+// message array but shares the earlier checkpoint objects. Keep at most one
+// layout per call or thought so old widths and palettes are not retained.
+type ThoughtStep = Extract<AgentStep, { kind: 'thinking' }>;
+const thoughts = new WeakMap<Message, ThoughtStep>();
+const callRows = new WeakMap<
+  ToolCall,
+  {
+    result: Message;
+    status: ToolStep['status'];
+    recoverable: boolean;
+    width: number;
+    theme: number;
+    row: string;
+  }
+>();
+const thoughtRows = new WeakMap<
+  ThoughtStep,
+  {
+    width: number;
+    theme: number;
+    expanded: boolean;
+    seconds?: number;
+    rows: string[];
+  }
+>();
+
 // The calls it made, in order, and its reasoning before each round's calls. Calls run one
 // after another: the first without a result is the one running (or, once the agent has
 // ended, the one that failed), and the ones after it never started.
@@ -56,8 +89,18 @@ export function agentSteps(agent: SubagentView): AgentStep[] {
   let open = false;
   for (const message of agent.messages) {
     if (message.role !== 'assistant') continue;
-    if (message.thinking?.trim())
-      steps.push({ kind: 'thinking', id: message.id, text: message.thinking });
+    if (message.thinking?.trim()) {
+      let thought = thoughts.get(message);
+      if (
+        !thought ||
+        thought.text !== message.thinking ||
+        thought.id !== message.id
+      ) {
+        thought = { kind: 'thinking', id: message.id, text: message.thinking };
+        thoughts.set(message, thought);
+      }
+      steps.push(thought);
+    }
     for (const call of message.tool_calls ?? []) {
       const result = results.get(call.id);
       if (result) {
@@ -418,18 +461,56 @@ export function detailRows(
   rows.push('');
   let calls = 0;
   let thinking = 0;
+  const theme = paletteRev();
   for (const step of agentSteps(agent)) {
     if (step.kind === 'tool') {
-      rows.push(callLine(step, width, now));
+      // Only a completed call has a stable result and lamp.
+      const cached = callRows.get(step.call);
+      if (
+        cached &&
+        step.result &&
+        cached.result === step.result &&
+        cached.status === step.status &&
+        cached.recoverable === step.recoverable &&
+        cached.width === width &&
+        cached.theme === theme
+      ) {
+        rows.push(cached.row);
+      } else {
+        const row = callLine(step, width, now);
+        if (step.result)
+          callRows.set(step.call, {
+            result: step.result,
+            status: step.status,
+            recoverable: step.recoverable,
+            width,
+            theme,
+            row,
+          });
+        rows.push(row);
+      }
       calls++;
     } else {
-      rows.push(
-        ...thinkingLines(step, {
+      const seconds = options.thinkingSeconds?.[step.id],
+        expanded = options.expanded;
+      let cached = thoughtRows.get(step);
+      if (
+        !cached ||
+        cached.width !== width ||
+        cached.theme !== theme ||
+        cached.expanded !== expanded ||
+        cached.seconds !== seconds
+      ) {
+        cached = {
           width,
-          expanded: options.expanded,
-          seconds: options.thinkingSeconds?.[step.id],
-        }),
-      );
+          theme,
+          expanded,
+          seconds,
+          rows: thinkingLines(step, { width, expanded, seconds }),
+        };
+        thoughtRows.set(step, cached);
+      }
+      for (const row of cached.rows) rows.push(row);
       thinking++;
     }
   }

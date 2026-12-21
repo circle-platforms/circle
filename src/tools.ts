@@ -39,6 +39,7 @@ import { oldStringMissing } from './edit_miss.js';
 import { mediaType, readMedia } from './media.js';
 import {
   LocalSkillsError,
+  type PackSync,
   installPack,
   listInstalled,
   resolveServer,
@@ -113,6 +114,7 @@ export interface ToolHooks {
   compact?: (hint: string, context: ToolContext) => Promise<string>;
   localSkills?: {
     home: string;
+    onPackSync?: (item: PackSync) => Promise<void>;
     settings: () => CircleSettings;
     secrets: () => Record<string, string>;
     variables: () => Record<string, string>;
@@ -760,21 +762,21 @@ export function buildTools(sandbox: Sandbox, hooks: ToolHooks = {}): Tool[] {
             allowHttp: true,
             fetcher,
           });
-          return JSON.stringify(
-            await installPack({
-              url,
-              token,
-              toolsBase,
-              ref: string(args, 'pack'),
-              root,
-              fetcher,
-              ...(typeof args.digest === 'string' && args.digest.length > 0
-                ? { digest: args.digest }
-                : {}),
-              replace: args.replace !== false,
-              signal: context.signal,
-            }),
-          );
+          const installation = await installPack({
+            url,
+            token,
+            toolsBase,
+            ref: string(args, 'pack'),
+            root,
+            fetcher,
+            ...(typeof args.digest === 'string' && args.digest.length > 0
+              ? { digest: args.digest }
+              : {}),
+            replace: args.replace !== false,
+            signal: context.signal,
+          });
+          await localSkills.onPackSync?.(installation);
+          return JSON.stringify(installation);
         } catch (error) {
           return failure(error);
         }

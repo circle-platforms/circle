@@ -25,7 +25,7 @@ Hooks from every place run together. A folder that is not trusted runs no hook o
 
 `"disableAllHooks": true` turns every hook off. The project's settings come after yours, and its local file after them, so a project that sets `false` turns them back on. A project that is not trusted cannot turn yours off.
 
-Circle reads the hooks when a session starts, on `/new`, when you switch or import a session, and on `/reload`.
+Circle reads the hooks when a session starts, on `/new`, when you switch or import a session, and on `/reload`. When Circle installs or syncs a pack, it also refreshes that pack’s hooks in the open session and its subagents. Removed hooks stop receiving events. An unchanged `once` hook that already ran stays inactive.
 
 An installed pack's files are checked against what was installed before its hooks first run, both those in `hooks/hooks.json` and those in its `SKILL.md` frontmatter. A pack whose files do not match runs none of its hooks, and the transcript says why; a hook of it with `onFailure: "block"` blocks, since the check failed it. A pack lists `hooks/hooks.json` in its `pack.json` like its other files.
 

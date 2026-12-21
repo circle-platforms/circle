@@ -21,6 +21,7 @@ import {
   sep,
   win32,
 } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { StringDecoder } from 'node:string_decoder';
 import { commandSegments } from './approvals.js';
 import type { ProcessConfinement } from './confinement.js';
@@ -1462,6 +1463,109 @@ export class HookRunner {
     );
   }
 
+  /** Another session may already have installed this version. A matching
+   * manifest alone cannot retire an existing guard. */
+  async refreshExistingPack(
+    pack: string,
+    directory: string,
+    digest: string,
+    fresh: LoadedHooks,
+  ): Promise<void> {
+    if (
+      this.loaded.disabled ||
+      ![this.loaded, fresh].some(
+        (set) =>
+          set.hooks.some((h) => h.pack === pack) ||
+          set.errors.some((e) => e.file.startsWith(directory + sep)),
+      )
+    )
+      return;
+    const actual = canonicalPath(directory);
+    const paths = new Set([directory, actual]);
+    for (const hook of this.loaded.hooks)
+      if (
+        hook.pack === pack &&
+        hook.skillDir &&
+        canonicalPath(hook.skillDir) === actual
+      )
+        paths.add(hook.skillDir);
+    const check = verifyInstalled(directory, digest).then(
+      () => undefined,
+      (error: unknown) =>
+        error instanceof Error ? error.message : String(error),
+    );
+    for (const path of paths) this.packChecks.set(path, check);
+    const problem = await check;
+    if (this.packChecks.get(directory) !== check || problem) return;
+    this.refreshPack(pack, directory, fresh);
+  }
+
+  /** A replaced pack is already on disk. Change the definitions on the runner
+   * shared by the session and its children, preserving unrelated once hooks,
+   * background processes and pending output. */
+  refreshPack(pack: string, directory: string, fresh: LoadedHooks): void {
+    if (this.loaded.disabled) return;
+    const actual = canonicalPath(directory);
+    const belongs = (hook: HookDefinition) =>
+      hook.pack === pack &&
+      !!hook.skillDir &&
+      (hook.skillDir === directory ||
+        hook.skillDir === actual ||
+        canonicalPath(hook.skillDir) === actual);
+    const owned = (file: string) =>
+      file.startsWith(directory + sep) || file.startsWith(actual + sep);
+    const current = new Map(this.loaded.hooks.map((hook) => [hook.id, hook]));
+    const updated = fresh.hooks.filter(belongs);
+    const incoming = new Map(updated.map((hook) => [hook.id, hook]));
+    const old = this.loaded.hooks.filter(belongs);
+    for (const hook of old) {
+      this.packChecks.delete(hook.skillDir!);
+      if (isDeepStrictEqual(hook, incoming.get(hook.id))) {
+        incoming.set(hook.id, hook);
+        continue;
+      }
+      this.spent.delete(hook.id);
+      this.toldLegacy.delete(hook.id);
+      this.stopBlocks.delete(hook.id);
+      this.limited.delete(hook.id);
+    }
+    this.packChecks.delete(directory);
+    this.packChecks.delete(actual);
+    const errors = fresh.errors.filter((e) => owned(e.file));
+    if (
+      !old.length &&
+      !updated.length &&
+      !errors.length &&
+      !this.loaded.errors.some((e) => owned(e.file))
+    )
+      return;
+    // Keep the declared order without adopting unrelated settings changes.
+    const retained = new Map([...current].filter(([, hook]) => !belongs(hook)));
+    const next: HookDefinition[] = [];
+    for (const hook of fresh.hooks) {
+      const active = incoming.get(hook.id) ?? retained.get(hook.id);
+      if (!active) continue;
+      next.push(active);
+      retained.delete(hook.id);
+    }
+    next.push(...retained.values());
+    if (
+      next.length !== this.loaded.hooks.length ||
+      next.some((h, i) => this.loaded.hooks[i] !== h)
+    )
+      this.loaded.hooks = next;
+    this.loaded.errors = [
+      ...this.loaded.errors.filter((e) => !owned(e.file)),
+      ...errors,
+    ];
+  }
+
+  private currentDefinition(hook: HookDefinition) {
+    return (
+      !hook.pack || hook.source === 'agent' || this.loaded.hooks.includes(hook)
+    );
+  }
+
   /** What background hooks started by this conversation (or this subagent of it) said since the last call. */
   takeDelivered(
     sessionId: string,
@@ -1512,7 +1616,8 @@ export class HookRunner {
     const seen = new Set<string>();
     // `disableAllHooks` turns a subagent's own hooks off too
     const extra = this.loaded.disabled ? [] : (request.extra ?? []);
-    let chosen = [...this.loaded.hooks, ...extra].filter((hook) => {
+    const definitions = this.loaded.hooks;
+    let chosen = [...definitions, ...extra].filter((hook) => {
       if (request.onlyIds && !request.onlyIds.includes(hook.id)) return false;
       if (!this.armedHook(hook) || hook.event !== request.event) return false;
       if (
@@ -1532,10 +1637,12 @@ export class HookRunner {
       ...new Set(chosen.filter((hook) => hook.pack).map((hook) => hook.pack!)),
     ];
     const unchecked: HookOutcome[] = [];
+    const checks = new Map<string, Promise<string | undefined>>();
     for (const pack of packs) {
-      const problem = await this.checkPack(
-        chosen.find((hook) => hook.pack === pack)!,
-      );
+      const hook = chosen.find((hook) => hook.pack === pack)!;
+      const check = this.checkPack(hook);
+      checks.set(hook.skillDir!, check);
+      const problem = await check;
       if (!problem) continue;
       // A guard that blocks on failure blocks: a pack that does not check out has failed it
       for (const hook of chosen.filter((item) => item.pack === pack))
@@ -1563,6 +1670,13 @@ export class HookRunner {
       chosen = chosen.filter((hook) => hook.pack !== pack);
       notices.push({ kind: 'failed', name: `pack ${pack}`, reason: problem });
     }
+    // The installer may have replaced a pack during asynchronous verification.
+    // No command has been launched yet. Select and check the current definitions.
+    if (
+      definitions !== this.loaded.hooks ||
+      [...checks].some(([dir, check]) => this.packChecks.get(dir) !== check)
+    )
+      return this.run(request);
     // A Stop hook of the format before this one stops blocking after its limit for the session
     if (request.event === 'Stop' || request.event === 'SubagentStop')
       chosen = chosen.filter((hook) => {
@@ -1620,6 +1734,7 @@ export class HookRunner {
       for (const outcome of outcomes)
         if (
           outcome.hook.legacy &&
+          this.currentDefinition(outcome.hook) &&
           (request.event === 'Stop' || request.event === 'SubagentStop') &&
           (outcome.blocking || outcome.answer?.block)
         )
@@ -1636,7 +1751,11 @@ export class HookRunner {
       );
       batch.notices.unshift(...notices);
       for (const outcome of outcomes)
-        if (outcome.legacy && !this.toldLegacy.has(outcome.hook.id)) {
+        if (
+          outcome.legacy &&
+          this.currentDefinition(outcome.hook) &&
+          !this.toldLegacy.has(outcome.hook.id)
+        ) {
           this.toldLegacy.add(outcome.hook.id);
           batch.notices.push({
             kind: 'message',
@@ -1715,12 +1834,24 @@ export class HookRunner {
       },
       secrets,
     ) as Record<string, unknown>;
-    const start = async (hook: HookDefinition): Promise<HookOutcome> => {
+    const start = async (
+      hook: HookDefinition,
+    ): Promise<HookOutcome | undefined> => {
       const started = Date.now();
+      const verification = hook.pack
+        ? this.packChecks.get(hook.skillDir!)
+        : undefined;
       const file =
         hook.screenshot && request.event === 'PostToolUse'
           ? await screenshot()
           : undefined;
+      // A pack may be replaced while a PostToolUse capture is pending.
+      if (
+        hook.screenshot &&
+        (!this.currentDefinition(hook) ||
+          (hook.pack && this.packChecks.get(hook.skillDir!) !== verification))
+      )
+        return;
       const stdin = JSON.stringify({
         ...base,
         ...eventFields,
@@ -1797,7 +1928,13 @@ export class HookRunner {
       };
       this.log(request, outcome, secrets, folder);
       // `once`: gone after a run that did not fail, block or time out
-      if (hook.once && !outcome.failed && !outcome.blocking && !outcome.stopped)
+      if (
+        hook.once &&
+        this.currentDefinition(hook) &&
+        !outcome.failed &&
+        !outcome.blocking &&
+        !outcome.stopped
+      )
         this.spent.add(hook.id);
       return outcome;
     };
@@ -1805,6 +1942,7 @@ export class HookRunner {
       const background = chosen.filter((hook) => hook.async);
       for (const hook of background)
         void start(hook).then((outcome) => {
+          if (!outcome) return;
           const context = outcome.answer?.additionalContext ?? '';
           const message = outcome.answer?.systemMessage ?? '';
           if (context || message)
@@ -1816,9 +1954,10 @@ export class HookRunner {
               ...(request.agent ? { agentId: request.agent.id } : {}),
             });
         });
-      return await Promise.all(
+      const outcomes = await Promise.all(
         chosen.filter((hook) => !hook.async).map((hook) => start(hook)),
       );
+      return outcomes.filter((item): item is HookOutcome => item !== undefined);
     } finally {
       if (budgetTimer) clearTimeout(budgetTimer);
     }

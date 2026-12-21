@@ -31,6 +31,7 @@ import {
   SKILL_DATA_FOLDER,
   SKILLS_ROOT,
   syncServerLocalTools,
+  type PackSync,
   type SyncServerLocalToolsResult,
 } from './local_skills.js';
 import { packTool, readPackTools } from './pack_tools.js';
@@ -1577,6 +1578,7 @@ export class AgentRuntime {
           written(this.store.messages(context.sessionId)),
         ),
       localSkills: {
+        onPackSync: (item) => this.syncPackHooks(item),
         home: this.options.home,
         settings: () => this.options.settings,
         secrets: () => this.runSecrets(),
@@ -4840,7 +4842,13 @@ export class AgentRuntime {
       for (const serverName of targets) {
         signal.throwIfAborted();
         if (this.closing) return;
+        let snapshot: ReturnType<AgentRuntime['readHooks']> | undefined;
         const result = await syncServerLocalTools({
+          onPackSync: async (item) => {
+            if (!this.hookRunner) return;
+            if (item.installed || !snapshot) snapshot = this.readHooks();
+            await this.syncPackHooks(item, snapshot);
+          },
           root,
           home: this.options.home,
           signal,
@@ -5211,6 +5219,35 @@ export class AgentRuntime {
     }
     return loaded;
   }
+  private readHooks(
+    trusted = isFolderTrusted(this.options.settings, this.options.workspace),
+  ) {
+    return loadHooks({
+      workspace: this.options.workspace,
+      home: this.options.home,
+      trusted,
+      userHome: this.options.userHome,
+      ...(this.options.localSkillsRoot
+        ? { packsRoot: this.options.localSkillsRoot }
+        : {}),
+    });
+  }
+  private async syncPackHooks(
+    item: PackSync,
+    fresh?: ReturnType<AgentRuntime['readHooks']>,
+  ): Promise<void> {
+    const runner = this.hookRunner;
+    if (!runner) return;
+    const loaded = fresh ?? this.readHooks();
+    if (item.installed) runner.refreshPack(item.pack, item.directory, loaded);
+    else
+      await runner.refreshExistingPack(
+        item.pack,
+        item.directory,
+        item.digest,
+        loaded,
+      );
+  }
   private ensureHooks(): HookRunner {
     if (!this.hookRunner) {
       const trusted = isFolderTrusted(
@@ -5224,25 +5261,14 @@ export class AgentRuntime {
         trusted,
         userHome: this.options.userHome,
       });
-      this.hookRunner = new HookRunner(
-        loadHooks({
-          workspace: this.options.workspace,
-          home: this.options.home,
-          trusted,
-          userHome: this.options.userHome,
-          ...(this.options.localSkillsRoot
-            ? { packsRoot: this.options.localSkillsRoot }
-            : {}),
-        }),
-        {
-          workspace: this.options.workspace,
-          home: this.options.home,
-          origin: () => this.session.origin_workspace ?? undefined,
-          ...(this.sandbox.confinement
-            ? { confinement: this.sandbox.confinement }
-            : {}),
-        },
-      );
+      this.hookRunner = new HookRunner(this.readHooks(trusted), {
+        workspace: this.options.workspace,
+        home: this.options.home,
+        origin: () => this.session.origin_workspace ?? undefined,
+        ...(this.sandbox.confinement
+          ? { confinement: this.sandbox.confinement }
+          : {}),
+      });
       this.hookRunner.loaded.notes.push(...notes);
       for (const name of this.armedSkills) this.hookRunner.activateSkill(name);
     }

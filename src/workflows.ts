@@ -1199,41 +1199,66 @@ export interface WorkflowPhaseStand {
 }
 /** A run's phases, those `meta` lists first and then any other its agents named, each with how its agents stand. */
 export function workflowPhases(view: WorkflowRunView): WorkflowPhaseStand[] {
-  const titles = [
-    ...view.phases.map((phase) => phase.title),
-    ...view.agents.map((agent) => agent.phase),
-  ].filter((title, index, all) => all.indexOf(title) === index);
-  return titles.map((title) => {
-    const known = view.phases.find((phase) => phase.title === title);
-    const agents = view.agents.filter(
-      (agent) =>
-        agent.phase === title &&
-        (!agent.command ||
-          ['running', 'queued', 'failed'].includes(agent.state)),
-    );
-    const count = (...states: WorkflowAgentView['state'][]): number =>
-      agents.filter((agent) => states.includes(agent.state)).length;
-    return {
-      title,
-      ...(known?.detail ? { detail: known.detail } : {}),
-      agents,
-      running: count('running'),
-      waiting: count('queued'),
-      done: count('done', 'cached'),
-      failed: count('failed', 'stopped'),
-      total: Math.max(agents.length, known?.total ?? 0),
-    };
-  });
+  const groups = new Map<string, WorkflowPhaseStand>();
+  const group = (
+    title: string,
+    detail?: string,
+    total = 0,
+  ): WorkflowPhaseStand => {
+    let row = groups.get(title);
+    if (!row) {
+      row = {
+        title,
+        ...(detail ? { detail } : {}),
+        total,
+        agents: [],
+        running: 0,
+        waiting: 0,
+        done: 0,
+        failed: 0,
+      };
+      groups.set(title, row);
+    }
+    return row;
+  };
+  for (const phase of view.phases)
+    group(phase.title, phase.detail, phase.total);
+  for (const agent of view.agents) {
+    const row = group(agent.phase);
+    if (agent.command && !['running', 'queued', 'failed'].includes(agent.state))
+      continue;
+    row.agents.push(agent);
+    row.total = Math.max(row.total, row.agents.length);
+    switch (agent.state) {
+      case 'running':
+        row.running++;
+        break;
+      case 'queued':
+        row.waiting++;
+        break;
+      case 'done':
+      case 'cached':
+        row.done++;
+        break;
+      case 'failed':
+      case 'stopped':
+        row.failed++;
+        break;
+    }
+  }
+  return [...groups.values()];
 }
 /** The run in numbers: the agents done, of those it will run as far as its script said. */
-export function workflowProgress(view: WorkflowRunView): {
+export function workflowProgress(
+  view: WorkflowRunView,
+  phases = workflowPhases(view),
+): {
   done: number;
   total: number;
   running: number;
   waiting: number;
   failed: number;
 } {
-  const phases = workflowPhases(view);
   const sum = (key: 'done' | 'total' | 'running' | 'waiting' | 'failed') =>
     phases.reduce((all, phase) => all + phase[key], 0);
   return {

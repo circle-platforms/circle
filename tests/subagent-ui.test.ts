@@ -454,7 +454,10 @@ test('two wheel reports over the strip in one burst move it two rows', async (t)
   assert.equal(strip.scrollable, true);
   const first = strip.ids;
   const down = `\x1b[<65;11;${strip.row + 3}M`;
+  const before = s.paints();
   s.ui.dataListener(down + down);
+  assert.equal(s.paints() - before, 1);
+
   assert.equal(s.app.state.scroll, 0);
   assert.deepEqual(s.app.state.stripAgents!.ids.slice(0, -2), first.slice(2));
 });
@@ -1081,4 +1084,162 @@ test('clicking the second of two task summaries opens its own record', async (t)
   assert.equal(s.app.state.agentDetail, undefined);
   s.release();
   await s.turn;
+});
+
+test('scrolling an agent record reuses completed calls and rewraps them when width or theme changes', () => {
+  const orig = palette();
+  let reads = 0;
+  const messages: Message[] = [];
+  for (let n = 0; n < 90; n++) {
+    const id = 'tool-' + n;
+    messages.push(
+      {
+        role: 'assistant',
+        id: 'q' + n,
+        content: '',
+        thinking: 'Notes ' + n,
+        tool_calls: [{ id, name: 'mcp__fixture__check', args: {} }],
+      },
+      {
+        id: 'a' + n,
+        role: 'tool',
+        tool_call_id: id,
+        get content() {
+          reads++;
+          return '{"status":"accepted"}';
+        },
+      },
+    );
+  }
+  const view = agent(1, { messages });
+  const draw = (width = 100, expanded = false) =>
+    detailRows(view, { width, expanded, now: 100000 });
+  try {
+    const first = draw();
+    assert.ok(reads >= 90);
+    const after = reads;
+    for (let i = 0; i < 6; i++) assert.deepEqual(draw(), first);
+    assert.equal(reads, after);
+    view.liveThinking = 'A new thought';
+    view.liveStreaming = 'New answer';
+    assert.ok(draw(100, true).map(stripAnsi).join('\n').includes('New answer'));
+    assert.equal(reads, after);
+    draw(65);
+    assert.ok(reads > after);
+    const narrow = reads;
+    setPalette(buildPalette(...DEFAULT_LIGHT));
+    draw(65);
+    assert.ok(reads > narrow);
+    const light = reads;
+    view.messages = [
+      ...view.messages,
+      {
+        id: 'last',
+        role: 'assistant',
+        content: '',
+        tool_calls: [{ name: 'ls', id: 'late', args: {} }],
+      },
+    ];
+    draw(65);
+    assert.equal(reads, light);
+    view.messages = [
+      ...view.messages,
+      { id: 'return', role: 'tool', content: 'changed', tool_call_id: 'late' },
+    ];
+    assert.ok(draw(65).map(stripAnsi).join('\n').includes('changed'));
+    assert.equal(reads, light);
+  } finally {
+    setPalette(orig);
+  }
+});
+test('streaming into the open record does not walk every child session', async (t) => {
+  const s = await heldSubagent(t);
+  const strip = s.app.state.stripAgents!;
+  s.mouse('press', 0, 8, strip.row);
+  s.frame();
+  assert.equal(s.app.state.agentDetail?.id, s.id);
+  let visits = 0;
+  const children = s.runtime.store.children.bind(s.runtime.store);
+  s.runtime.store.children = (parent: string) => {
+    visits++;
+    return children(parent);
+  };
+  s.emit('llm_token', { text: 'live token' });
+  s.frame();
+  assert.ok(s.rows().map(stripAnsi).join('\n').includes('live token'));
+  assert.equal(visits, 0);
+});
+
+test('the workflow page only lays out its own record and coalesces wheel bursts at both edges', async (t) => {
+  const s = await heldSubagent(t);
+  const run: import('../src/workflows.js').WorkflowRunView = {
+    id: 'w0000000a',
+    sessionId: s.runtime.session.id,
+    name: 'tasks',
+    description: 'suite',
+    status: 'running',
+    script: 'suite.js',
+    phases: [{ title: 'check' }],
+    logs: [],
+    started: Date.now(),
+    agents: Array.from({ length: 90 }, (_, index) => ({
+      index,
+      label: 'test',
+      phase: 'check',
+      state: 'done',
+      attempt: 1,
+      endings: [],
+      tokens: 0,
+      result: Array.from({ length: 100 }, (_, i) => 'line ' + i).join('\n'),
+    })),
+  };
+  const { workflowPageState } = await import('../src/tui/workflow_page.js');
+  const call = { name: 'read_file', id: 'read', args: { file_path: 'file' } };
+  let reads = 0;
+  const parent = state({
+    messages: [
+      { id: 'request', role: 'assistant', content: '', tool_calls: [call] },
+      {
+        id: 'result',
+        role: 'tool',
+        tool_call_id: 'read',
+        get content() {
+          reads++;
+          return 'parent data';
+        },
+      },
+    ],
+    workflowRuns: [run],
+    workflowPage: workflowPageState(run.id),
+  });
+  renderScreen(parent, 120, 50);
+  assert.equal(reads, 0);
+  parent.workflowPage = undefined;
+  renderScreen(parent, 120, 50);
+  assert.ok(reads > 0);
+  s.runtime.workflowRunViews = () => [run];
+  s.app.state.workflowPage = {
+    ...workflowPageState(run.id),
+    view: 'agents',
+    listTop: 0,
+    agent: 0,
+  };
+  s.frame();
+  const y = s.app.state.workflowView!.top + 2;
+  const wheel = (x: number, down: boolean) =>
+    `\x1b[<${down ? 65 : 64};${x + 1};${y + 1}M`;
+  const before = s.paints();
+  s.ui.dataListener(wheel(6, true).repeat(3));
+  assert.equal(s.paints(), before + 1);
+  assert.equal(s.app.state.workflowView!.page.listAt, 9);
+  s.ui.dataListener(wheel(6, true).repeat(40) + wheel(6, false));
+  const page = s.app.state.workflowView!.page;
+  assert.equal(page.listAt, page.listLast - 3);
+  const recordX = page.wheels.find((w) => w.moves === 'record')!.from + 1;
+  s.ui.dataListener(wheel(recordX, false).repeat(80) + wheel(recordX, true));
+  assert.equal(
+    s.app.state.workflowPage!.recordBack,
+    s.app.state.workflowView!.page.recordLast - 3,
+  );
+  assert.equal(s.app.state.scroll, 0);
 });

@@ -1830,3 +1830,58 @@ test('a pre-summary database keeps its child records and accepts new titles afte
   assert.equal(current.get(child!.id)?.agent_summary, 'Sample review');
   assert.equal(current.get(parent.id)?.title, parent.title);
 });
+
+test('complete numbers in technical titles are not fragments of other identifiers in the prompt', () => {
+  const source =
+    'Compile HTTP2 case 213456789 using version 1.23.4 for group 12345';
+  for (const text of [
+    'HTTP2 compilation',
+    'Version 1.23.4 upgrade',
+    'Group 12345 tests',
+  ]) {
+    assert.equal(isNumberFragment(text, source), false);
+    assert.equal(acceptGeneratedTitle(text, source).title, text);
+  }
+  assert.equal(isNumberFragment('Case 21345', source), true);
+  assert.equal(isNumberFragment('213456789', source), true);
+});
+test('a discarded title fragment keeps the readable task title without a terminal failure', async (t) => {
+  const root = scratch(t),
+    settings = defaultSettings(),
+    model = new TitleModel('done', '150');
+  const app = new SessionApp(root, root, settings);
+  const ui = app as unknown as {
+    screen: { render: () => void };
+    input: { close: () => void };
+    interactions: { close: () => void };
+    off?: () => void;
+    offSignals?: () => void;
+    sessions?: { close(): Promise<void> };
+  };
+  ui.screen.render = () => {};
+  await app.attach({
+    workspace: root,
+    home: root,
+    settings,
+    model,
+    headless: true,
+  });
+  cleanup(t, async () => {
+    ui.off?.();
+    ui.offSignals?.();
+    ui.input.close();
+    ui.interactions.close();
+    await (ui.sessions?.close() ?? app.runtime?.close());
+  });
+  const runtime = app.runtime!;
+  await runtime.harness.run(
+    'Prepare a 1500 word review of this project for contributors',
+  );
+  model.releaseTitle();
+  await runtime.harness.finishTitle();
+  assert.match(runtime.store.get(runtime.session.id)!.title, /1500/);
+  assert.doesNotMatch(
+    [app.state.flash, ...app.state.notices].join('\n'),
+    /title failed/,
+  );
+});

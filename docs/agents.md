@@ -144,7 +144,7 @@ A failed `task` returns its error to its caller. A background task reports the f
 
 ## Following a task in the terminal
 
-Ordinary subagents and workflow agents show a short title made from the task, using the same rules as the conversation title. Circle shows a shortened task description right away. If the model supports separate title requests, Circle asks for a title without tools or thinking. These requests run one at a time while the agents work. If a request fails, the short description stays.
+Ordinary subagents and workflow agents show a short title made from the task, using the same rules as the conversation title. Circle shows a shortened task description right away. If the model supports separate title requests, Circle asks for a title without tools or thinking. These requests run one at a time while the agents work. If a request fails, the short description stays. A number written in full in the task can appear in the title even if a longer ID starts with the same digits. Circle keeps the existing title if the suggestion cuts an ID short.
 
 Click an `Agent` row, a running subagent below the input box, or an agent on a workflow page to see its record. Thinking stays in that record. Press `ctrl+t` to expand it and `esc` to return.
 

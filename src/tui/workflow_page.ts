@@ -67,6 +67,9 @@ export interface WorkflowPage {
   page: number;
   /** The place in the list of the first agent drawn. */
   listAt: number;
+  /** Scroll bounds for a whole burst of wheel reports before the next paint. */
+  listLast: number;
+  recordLast: number;
   /** Whether the agent in focus can still be stopped. */
   stoppable: boolean;
 }
@@ -198,8 +201,11 @@ function sends(
   phase: WorkflowPhaseStand,
 ): Map<number, { place: number; of: number[] }> {
   const groups = new Map<string, number[]>();
-  for (const agent of phase.agents)
-    groups.set(agent.label, [...(groups.get(agent.label) ?? []), agent.index]);
+  for (const agent of phase.agents) {
+    const group = groups.get(agent.label);
+    if (group) group.push(agent.index);
+    else groups.set(agent.label, [agent.index]);
+  }
   const found = new Map<number, { place: number; of: number[] }>();
   for (const group of groups.values())
     group.forEach((index, place) =>
@@ -261,7 +267,7 @@ function listRows<T>(
   top: number,
   height: number,
   width: number,
-  draw: (item: T, row: number) => string,
+  draw: (item: T, row: number, index: number) => string,
   empty: string,
 ): { rows: string[]; top: number; shown: number; first: number } {
   const p = palette();
@@ -280,7 +286,9 @@ function listRows<T>(
   if (folds) rows.push(blank(from > 0 ? '   ↑ ' + from + ' more above' : ''));
   items
     .slice(from, from + shown)
-    .forEach((item, index) => rows.push(draw(item, first + index)));
+    .forEach((item, index) =>
+      rows.push(draw(item, first + index, from + index)),
+    );
   while (rows.length < first + shown) rows.push(blank());
   if (folds) {
     const below = items.length - from - shown;
@@ -399,7 +407,7 @@ export function workflowPage(
     focused || options.hover === key;
 
   // The band: the run, or the agent whose record is open.
-  const progress = workflowProgress(run);
+  const progress = workflowProgress(run, phases);
   const tokens = run.agents.reduce((sum, agent) => sum + agent.tokens, 0);
   const runName = (run.job ? run.job + ' ' : '') + 'workflow ' + run.name;
   const filterButton: [WorkflowButton, string] = [
@@ -568,7 +576,9 @@ export function workflowPage(
   let right: string[];
   let listTop: number | undefined = state.listTop;
   let recordBack = 0;
-  let listAt = 0;
+  let listAt = 0,
+    listLast = 0,
+    recordLast = 0;
   const wheels: WorkflowPage['wheels'] = [];
 
   // An agent as a row of the phase's list, in the strip's shape: lamp, name, what it is on, and
@@ -602,8 +612,7 @@ export function workflowPage(
       listTop ?? 0,
       body,
       size,
-      (agent, row) => {
-        const at = list.indexOf(agent);
+      (agent, row, at) => {
         const key = 'agent:' + agent.index;
         const on = lit(key);
         hits.push({
@@ -668,8 +677,7 @@ export function workflowPage(
       0,
       body,
       leftW,
-      (stand, row) => {
-        const index = phases.indexOf(stand);
+      (stand, row, index) => {
         const key = 'phase:' + index;
         const focused = index === phaseIndex;
         const on = lit(key, focused);
@@ -732,6 +740,7 @@ export function workflowPage(
     const agents = agentRows(rightW, rightX, 1);
     listTop = agents.top;
     listAt = agents.top;
+    listLast = Math.max(0, list.length - agents.shown);
     left = [title([[p.faint, 'phases']], p.panel_bg, leftW), ...drawn.rows];
     right = [
       titled(
@@ -753,7 +762,7 @@ export function workflowPage(
       state.listTop ?? at - Math.floor(shown / 2),
       body,
       leftW,
-      (agent, row) => {
+      (agent, row, index) => {
         const key = 'agent:' + agent.index;
         const focused = agent.index === focus?.index;
         const on = lit(key, focused);
@@ -781,10 +790,7 @@ export function workflowPage(
             [
               on ? p.em : p.text,
               ' ' +
-                nameTo(
-                  names[list.indexOf(agent)]!,
-                  Math.max(1, leftW - 5 - metaW - 1),
-                ) +
+                nameTo(names[index]!, Math.max(1, leftW - 5 - metaW - 1)) +
                 ' ',
             ],
             [on ? p.text : p.dim, meta],
@@ -798,6 +804,7 @@ export function workflowPage(
     );
     if (state.listTop !== undefined) listTop = drawn.top;
     listAt = drawn.top;
+    listLast = Math.max(0, list.length - drawn.shown);
     left = [
       titled(
         phase ? phaseWords(phase).slice(0, 1) : [],
@@ -879,6 +886,7 @@ export function workflowPage(
       }
     }
     const most = Math.max(0, record.length - body);
+    recordLast = most;
     recordBack = Math.max(0, Math.min(state.recordBack, most));
     const first = Math.max(0, record.length - body - recordBack);
     const window = record.slice(first, first + body);
@@ -931,6 +939,8 @@ export function workflowPage(
     },
     page: body,
     listAt,
+    listLast,
+    recordLast,
     stoppable,
   };
 }

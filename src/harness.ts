@@ -1116,11 +1116,17 @@ export class Harness {
     // `this.model`, not the model passed at construction: /model and a reload replace it.
     const model = agentModel ?? this.model;
     const prompt = display.trim();
-    const report = (message: string): void => {
+    const report = (message: string, retained = false): void => {
       titleTrace(`failed: ${message}`);
       if (agentModel) return;
       this.bus.emit('info', {
-        payload: { model_notice: { event: 'title_failed', message } },
+        payload: {
+          model_notice: {
+            event: 'title_failed',
+            message,
+            ...(retained ? { fallback_retained: true } : {}),
+          },
+        },
       });
     };
     // A greeting keeps the fallback and stays quiet. A long line with no side
@@ -1219,7 +1225,12 @@ export class Harness {
         if (!decision.title) {
           titleTrace(`discarded (${decision.reason})`);
           keepFallback();
-          report(decision.reason);
+          report(
+            decision.reason,
+            decision.reason === 'number fragment' &&
+              !agentModel &&
+              Boolean(this.storedSession(sessionId)?.title),
+          );
           return;
         }
         const title = decision.title;

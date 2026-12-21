@@ -121,8 +121,15 @@ export function isNumberFragment(title: string, source: string): boolean {
   const line = title.trim();
   if (!line) return false;
   if (/^\d+$/.test(line)) return true;
+  // An exact number (HTTP2, a version component or a count) may also be
+  // the prefix of a longer identifier elsewhere in the conversation.
+  const numbers = new Set(source.match(/\d+/g) ?? []);
   for (const run of line.match(/\d+/g) ?? []) {
-    if (new RegExp(`(?:^|\\D)${run}\\d`).test(source)) return true;
+    if (
+      !numbers.has(run) &&
+      [...numbers].some((value) => value.startsWith(run))
+    )
+      return true;
   }
   return false;
 }
