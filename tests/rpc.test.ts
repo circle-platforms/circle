@@ -385,7 +385,7 @@ test('closing RPC input waits for a model job and delivers its actual result in 
   assert.deepEqual(output.at(-1), { type: 'jobs_stopped', count: 0 });
 });
 
-test('an RPC conversation runs again the turn a finished job started when the model service broke off after it took the notice', async (t) => {
+test('a failed wake turn reports the model failure and preserves the notice for an explicit RPC prompt', async (t) => {
   const root = scratch(t);
   writeFileSync(
     join(root, 'job.cjs'),
@@ -435,7 +435,7 @@ test('an RPC conversation runs again the turn a finished job started when the mo
     await runtime.cancel();
     await runner;
   });
-  // Counted by tries, not by the clock, which is moved below
+  // Wait until the turn has reported its outcome before sending the next prompt.
   const settled = async (count: number) => {
     for (let tries = 0; tries < 500; tries++) {
       if (
@@ -453,9 +453,21 @@ test('an RPC conversation runs again the turn a finished job started when the mo
   await settled(2);
   assert.equal(model.requests.length, 3);
   assert.equal(runtime.jobs.hasNotices(runtime.session.id, true), false);
-  t.mock.timers.enable({ apis: ['Date'], now: Date.now() + 16_000 });
+  assert.deepEqual(
+    output.filter((record) => record.type === 'error'),
+    [{ type: 'error', message: 'the model service broke off' }],
+  );
+  input.write(
+    JSON.stringify({ id: 'read', type: 'prompt', message: 'read the result' }) +
+      '\n',
+  );
   await settled(3);
-  t.mock.timers.reset();
+  assert.ok(
+    model.requests[3]!.messages.some(
+      (message) =>
+        message.role === 'user' && message.content === 'read the result',
+    ),
+  );
   input.end();
   assert.equal(await runner, 0);
   assert.equal(model.requests.length, 4);

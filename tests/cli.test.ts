@@ -804,7 +804,7 @@ test('--verbose shows tool calls, calls not run, retries and tokens in print and
   assert.equal(run.code, 0, run.stderr);
   assert.equal(run.stdout, 'done\n');
   const lines = run.stderr.split('\n');
-  assert.ok(lines.includes('  … server error, retry 1/6 in 0.1s'), run.stderr);
+  assert.ok(lines.includes('  … server error, retry 1/10 in 0.1s'), run.stderr);
   assert.ok(lines.includes('● Read(notes.txt)'), run.stderr);
   assert.ok(lines.includes('● Bash(touch made.txt)'), run.stderr);
   assert.ok(
