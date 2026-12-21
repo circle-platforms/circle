@@ -1169,3 +1169,109 @@ test('path globs follow canonical paths and Windows or macOS case rules', (t) =>
   assert.equal(matchHookPath('/Repo/Src/App.ts', 'Src/**/*.TS', mac), false);
   assert.equal(matchHookPath('/Repo/Src/App.ts', '/Repo/Src/*.ts', mac), true);
 });
+
+test('a replacement during a capture does not launch a removed command or rearm another skill', async (t) => {
+  const dirs = layout(t);
+  const seen = join(dirs.root, 'seen');
+  const pack = join(dirs.userHome, '.agents', 'skills', 'kit');
+  const other = join(dirs.home, 'skills', 'other');
+  for (const folder of [pack, other]) mkdirSync(folder, { recursive: true });
+  writeFileSync(join(pack, 'pack.json'), '{}');
+  function skill(dir: string, name: string, cmd: string, screenshot = false) {
+    const path = answering(dirs.root, cmd, '', { seen });
+    writeFileSync(
+      join(dir, 'SKILL.md'),
+      [
+        '---',
+        'name: ' + name,
+        'description: Hook test',
+        'hooks:',
+        '  PostToolUse:',
+        '    - hooks:',
+        '        - type: command',
+        '          command: ' + JSON.stringify(process.execPath),
+        '          args: [' + JSON.stringify(path) + ']',
+        '          once: true',
+        ...(screenshot ? ['          screenshot: true'] : []),
+        '---',
+        'Fixture.',
+      ].join('\n'),
+    );
+  }
+  skill(other, 'other', 'other');
+  skill(pack, 'kit', 'old', true);
+  const fresh = () => loadHooks({ ...dirs, trusted: true });
+  const runner = new HookRunner(fresh(), {
+    workspace: dirs.workspace,
+    home: dirs.home,
+    verifyPack: async () => undefined,
+  });
+  runner.activateSkill('other');
+  const fire = (screenshot?: () => Promise<undefined>) =>
+    runner.run({
+      event: 'PostToolUse',
+      sessionId: 's',
+      cwd: dirs.workspace,
+      toolName: 'read_file',
+      toolInput: {},
+      screenshot,
+    });
+  await fire();
+  assert.equal(seenInputs(seen).length, 1);
+  runner.activateSkill('kit');
+  let captured = false;
+  await fire(async () => {
+    captured = true;
+    skill(pack, 'kit', 'new');
+    runner.refreshPack('kit', pack, fresh());
+    return undefined;
+  });
+  assert.equal(captured, true);
+  assert.equal(seenInputs(seen).length, 1);
+  await fire();
+  assert.equal(seenInputs(seen).length, 2);
+  runner.refreshPack('kit', pack, fresh());
+  await fire();
+  assert.equal(seenInputs(seen).length, 2);
+});
+test('an unchanged pack command still needs the replacement files to verify', async (t) => {
+  const dirs = layout(t);
+  const seen = join(dirs.root, 'seen');
+  const pack = join(dirs.userHome, '.agents', 'skills', 'kit');
+  mkdirSync(join(pack, 'hooks'), { recursive: true });
+  writeFileSync(join(pack, 'pack.json'), '{}');
+  writeHooks(join(pack, 'hooks', 'hooks.json'), {
+    PreToolUse: [
+      group(
+        undefined,
+        handler(answering(dirs.root, 'record', '', { seen }), {
+          onFailure: 'block',
+        }),
+      ),
+    ],
+  });
+  const fresh = () => loadHooks({ ...dirs, trusted: true });
+  let checks = 0;
+  const runner = new HookRunner(fresh(), {
+    workspace: dirs.workspace,
+    home: dirs.home,
+    verifyPack: async () => {
+      if (++checks !== 1) return 'replacement did not verify';
+      await Promise.resolve();
+      runner.refreshPack('kit', pack, fresh());
+      return undefined;
+    },
+  });
+  const batch = await runner.run({
+    event: 'PreToolUse',
+    sessionId: 's',
+    cwd: dirs.workspace,
+    toolName: 'read_file',
+    toolInput: {},
+  });
+  assert.equal(checks, 2);
+  assert.equal(seenInputs(seen).length, 0);
+  assert.ok(
+    batch.notices.some((n) => n.reason === 'replacement did not verify'),
+  );
+});

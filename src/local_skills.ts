@@ -70,6 +70,10 @@ export interface InstalledPack {
   installed: boolean;
 }
 
+export type PackSync = Pick<
+  InstalledPack,
+  'pack' | 'digest' | 'directory' | 'installed'
+>;
 export class LocalSkillsError extends Error {
   readonly fix: string;
   constructor(message: string, fix: string) {
@@ -640,6 +644,7 @@ export async function syncServerLocalTools(options: {
   home?: string;
   timeoutMs?: number;
   signal?: AbortSignal;
+  onPackSync?: (item: PackSync) => Promise<void>;
 }): Promise<SyncServerLocalToolsResult> {
   const root = options.root ?? SKILLS_ROOT;
   const controller = new AbortController();
@@ -727,15 +732,17 @@ export async function syncServerLocalTools(options: {
     signal.throwIfAborted();
     const parsed = parsePackRef(candidate.pack)!;
     const existing = await readInstalled(join(root, parsed.id));
-    if (
-      existing !== null &&
-      candidate.digest !== undefined &&
-      existing.digest === candidate.digest
-    ) {
-      skipped.push(candidate.pack);
-      continue;
-    }
     try {
+      if (existing !== null && existing.digest === candidate.digest) {
+        await options.onPackSync?.({
+          pack: parsed.id,
+          directory: join(root, parsed.id),
+          digest: existing.digest,
+          installed: false,
+        });
+        skipped.push(candidate.pack);
+        continue;
+      }
       const outcome = await installPack({
         url: resolved.url,
         token: resolved.token,
@@ -750,6 +757,7 @@ export async function syncServerLocalTools(options: {
         ...(options.home !== undefined ? { home: options.home } : {}),
         signal,
       });
+      await options.onPackSync?.(outcome);
       if (outcome.installed) installed.push(outcome);
       else skipped.push(candidate.pack);
     } catch (error) {

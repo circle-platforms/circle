@@ -973,18 +973,16 @@ export function renderScreen(
       thinkingSeconds: state.thinkingSeconds,
       result,
     });
+  } else if (run || state.jobDetail || state.terminalDetail) {
+    // A full-screen page supplies its own rows. Do not lay out the parent's
+    // transcript or populate links and prompts that the page would obscure.
+    transcript = [];
   } else
     transcript = transcriptRows(
       state,
       width,
-      !run &&
-        !state.jobDetail &&
-        !state.terminalDetail &&
-        !state.dialog &&
-        !state.picker
-        ? prompts
-        : undefined,
-      !run && !state.jobDetail && !state.terminalDetail ? taskLinks : undefined,
+      !state.dialog && !state.picker ? prompts : undefined,
+      taskLinks,
     );
   // A job's page: its band stays under the header, its output scrolls under it.
   let bandRows = band?.rows ?? [];

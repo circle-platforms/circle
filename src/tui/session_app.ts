@@ -423,6 +423,7 @@ export class SessionApp {
     version: number;
     activity: number;
     detail?: string;
+    saved: SubagentView[];
     views: NonNullable<ScreenState['subagents']>;
   };
   private activityVersion = 0;
@@ -857,64 +858,79 @@ export class SessionApp {
         if (!one || one.state !== 'ready') this.state.terminalAttached = false;
       }
       const cache = this.subagentCache;
-      // Opening a workflow record must reveal the tokens accumulated while its row was folded.
+      const store = this.runtime.store,
+        sessionId = this.runtime.session.id;
       const detail = this.agents.detail ?? this.workflowDetail();
-      if (
+      const current =
         cache &&
-        cache.store === this.runtime.store &&
-        cache.sessionId === this.runtime.session.id &&
-        cache.version === this.runtime.store.version &&
-        cache.activity === this.activityVersion &&
-        cache.detail === detail
+        cache.store === store &&
+        cache.sessionId === sessionId &&
+        cache.version === store.version
+          ? cache
+          : undefined;
+      if (
+        current &&
+        current.activity === this.activityVersion &&
+        current.detail === detail
       ) {
-        this.state.subagents = cache.views;
+        this.state.subagents = current.views;
       } else {
-        const collect = (
-          parent: string,
-        ): import('../checkpoint_store.js').Session[] =>
-          this.runtime!.store.children(parent).flatMap((child) => [
-            child,
-            ...collect(child.id),
-          ]);
-        const views: SubagentView[] = collect(this.runtime.session.id).map(
-          (session) => {
-            const activity = this.agentActivity.get(session.id);
-            const messages = this.runtime!.store.messages(session.id);
+        // Changing focus or streaming a token only changes the live overlay.
+        // Persisted titles, child membership and checkpoints follow the store.
+        const collect = (parent: string): SubagentView[] =>
+          store.children(parent).flatMap((session) => {
+            const messages = store.messages(session.id);
             const last = messages.at(-1);
-            return {
+            const saved: SubagentView = {
               id: session.id,
-              name: activity?.name || session.title.split(':')[0] || 'subagent',
-              description: this.runtime!.redact(session.title, {}),
+              name: session.title.split(':')[0] || 'subagent',
+              description: session.title,
               summary: session.agent_summary ?? undefined,
-              activity: activity?.activity,
-              liveThinking: activity?.tracker?.thinking || undefined,
-              liveStreaming: activity?.streaming || undefined,
-              background: activity?.background,
-              jobId: activity?.jobId,
               messages,
               state:
-                activity?.state ??
-                (last?.role === 'assistant' && !last.tool_calls?.length
+                last?.role === 'assistant' && !last.tool_calls?.length
                   ? 'done'
-                  : 'interrupted'),
+                  : 'interrupted',
               started: session.created,
-              updated: Math.max(session.updated, activity?.updated ?? 0),
+              updated: session.updated,
               tokens: messages.reduce(
-                (sum, message) =>
+                (sum, m) =>
                   sum +
-                  (message.usage?.input_tokens ?? 0) +
-                  (message.usage?.output_tokens ?? 0),
+                  (m.usage?.input_tokens ?? 0) +
+                  (m.usage?.output_tokens ?? 0),
                 0,
               ),
             };
-          },
-        );
+            return [saved, ...collect(session.id)];
+          });
+        const saved = current?.saved ?? collect(sessionId);
+        const views = saved.map((base) => {
+          const activity = this.agentActivity.get(base.id);
+          const description = this.runtime!.redact(base.description, {});
+          if (!activity) return { ...base, description };
+          return {
+            ...base,
+            description,
+            name: activity.name || base.name,
+            activity: activity.activity,
+            liveThinking: activity.tracker?.thinking || undefined,
+            liveStreaming: activity.streaming || undefined,
+            background: activity.background,
+            jobId: activity.jobId,
+            state: activity.state ?? base.state,
+            updated: Math.max(
+              base.updated ?? base.started,
+              activity.updated ?? 0,
+            ),
+          };
+        });
         this.subagentCache = {
-          store: this.runtime.store,
-          sessionId: this.runtime.session.id,
-          version: this.runtime.store.version,
+          store,
+          sessionId,
+          version: store.version,
           activity: this.activityVersion,
           detail,
+          saved,
           views,
         };
         this.state.subagents = views;
@@ -1909,7 +1925,10 @@ export class SessionApp {
               this.flash(
                 `Retry ${notice.attempt}/${notice.max} in ${(Number(notice.wait_ms) / 1000).toFixed(1)}s`,
               );
-            } else if (notice.event === 'title_failed') {
+            } else if (
+              notice.event === 'title_failed' &&
+              !notice.fallback_retained
+            ) {
               const message = String(notice.message)
                 .replace(/\s+/g, ' ')
                 .trim()
@@ -3115,17 +3134,14 @@ export class SessionApp {
       }
       const strip = this.state.stripAgents;
       if (this.workflowWheel(event)) {
-        // over a column of a workflow run's page: its list or its record moves
-        this.flushWheel();
+        // The page accumulates scroll offsets until the batch is painted.
       } else if (
         event.action === 'wheel' &&
         strip?.scrollable &&
         event.y >= strip.row - 1 &&
         event.y < strip.row - 1 + strip.rows
       ) {
-        // over the strip, with subagents folded away: the wheel moves the strip, one
-        // row along from the rows last drawn, so each report is drawn
-        this.flushWheel();
+        // Move one agent at a time, including multiple reports in a single read.
         this.scrollStrip(event.button === 0 ? -1 : 1);
       } else if (event.action === 'wheel') {
         const top = this.frameRows.findIndex((row) =>
@@ -3146,12 +3162,15 @@ export class SessionApp {
           this.plan.scroll(event.button === 0 ? -1 : 1);
           this.state.planStart = this.plan.start;
         } else this.scrollBy(event.button === 0 ? 3 : -3);
-        // A selection follows its text frame by frame, keeping the rows that leave the
-        // screen, so with one each report is drawn.
-        if (this.wheelBatch && !hasSelection(this.selection.state)) {
-          this.wheelPending = true;
-          return;
-        }
+      }
+      // Selections collect rows as they leave the screen, one frame at a time.
+      if (
+        event.action === 'wheel' &&
+        this.wheelBatch &&
+        !hasSelection(this.selection.state)
+      ) {
+        this.wheelPending = true;
+        return;
       }
       this.repaint();
       return;
@@ -5330,9 +5349,19 @@ export class SessionApp {
     if (!column) return false;
     const by = event.button === 0 ? -3 : 3;
     if (column.moves === 'list')
-      this.setWorkflowPage({ listTop: Math.max(0, view.page.listAt + by) });
+      this.setWorkflowPage({
+        listTop: Math.min(
+          view.page.listLast,
+          Math.max(0, (page.listTop ?? view.page.listAt) + by),
+        ),
+      });
     else
-      this.setWorkflowPage({ recordBack: Math.max(0, page.recordBack - by) });
+      this.setWorkflowPage({
+        recordBack: Math.min(
+          view.page.recordLast,
+          Math.max(0, page.recordBack - by),
+        ),
+      });
     return true;
   }
   // The conversation, or the record that is open, by `rows` (positive goes back towards
@@ -5356,7 +5385,14 @@ export class SessionApp {
       0,
       running.indexOf(this.state.stripAgents?.ids[0] ?? ''),
     );
-    this.state.stripStart = Math.max(0, first + step);
+    const last = Math.max(
+      0,
+      running.length - (this.state.stripAgents?.ids.length ?? 0),
+    );
+    const start = this.wheelPending
+      ? Math.min(last, this.state.stripStart ?? first)
+      : first;
+    this.state.stripStart = Math.min(last, Math.max(0, start + step));
   }
   // The strip row and the page button under the mouse; a repaint only when that changed.
   private hover(event: Extract<InputEvent, { type: 'mouse' }>): void {
