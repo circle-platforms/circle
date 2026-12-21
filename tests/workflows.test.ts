@@ -2368,3 +2368,35 @@ test('a background task waits through provider backoff and reports silence once 
   assert.equal(runtime.store.children(runtime.session.id).length, 1);
   assert.ok(timers.every((timer) => !timer.live));
 });
+test('an incomplete model reply containing structured_output is a provider failure, never a failed schema check', async (t) => {
+  const paths = folders(t);
+  const interrupted = structured('unfinished', { count: 3 });
+  interrupted.message.completion = { reason: 'missing' };
+  const model = modelByAsker({
+    go: [
+      workflowCall('incomplete', {
+        script:
+          META('incomplete') +
+          `return {result:await agent('interrupted output',{schema:{type:'object',properties:{count:{type:'integer'}}}})}`,
+      }),
+      reply('started'),
+    ],
+    'interrupted output': [interrupted],
+  });
+  const runtime = runtimeFor(t, paths, model);
+  await runtime.initialize();
+  await runtime.harness.run('go');
+  const { job, run } = started(runtime, 'incomplete');
+  assert.equal((await finished(runtime, job)).status, 'done');
+  assert.equal(requestsOf(model, 'interrupted output').length, 1);
+  assert.deepEqual(
+    JSON.parse(
+      readFileSync(join(runtime.workflowRunsFolder, run, 'result.txt'), 'utf8'),
+    ),
+    { result: null },
+  );
+  const agent = runtime.workflowRunViews()[0]!.agents[0]!;
+  assert.equal(agent.attempt, 1);
+  assert.equal(agent.state, 'failed');
+  assert.match(agent.error ?? '', /without a complete finish signal/);
+});

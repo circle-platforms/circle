@@ -2000,8 +2000,21 @@ export class AgentRuntime {
       // The job a card waits under: its own, the one of the background subagent it works under, or its workflow's
       const jobOf = (): string | undefined =>
         launch?.jobId ?? backgroundJob?.id ?? spawner?.job();
-      // A workflow agent with a schema returns its value with structured_output, within so many tries
       let silence: Error | undefined;
+      // A cancellation can fail while saving the input queue. Observe that
+      // failure immediately and keep it with the reason for stopping the task.
+      let cancellation: Promise<void> | undefined;
+      const stopChild = () => {
+        cancellation ??= child.cancel().catch((error: unknown) => {
+          const reason = silence ?? launch?.failure ?? context.signal.reason;
+          if (
+            reason instanceof Error &&
+            reason.cause === undefined &&
+            Object.isExtensible(reason)
+          )
+            reason.cause = error;
+        });
+      };
       const silenceMs = agentStallMs();
       const watch = launch
         ? undefined
@@ -2012,7 +2025,7 @@ export class AgentRuntime {
               silence = new Error(
                 `subagent ${name} stopped after ${silenceMs} ms without model output`,
               );
-              void child.cancel();
+              stopChild();
             },
           );
       let structuredError = '';
@@ -2058,6 +2071,7 @@ export class AgentRuntime {
           event.kind === 'tool_result' &&
           event.payload.name === STRUCTURED_OUTPUT &&
           event.payload.status === 'error' &&
+          !event.payload.not_run &&
           !launch.failure &&
           !context.signal.aborted &&
           launch.value === undefined
@@ -2065,10 +2079,10 @@ export class AgentRuntime {
           structuredError = String(event.payload.output ?? '');
           if (!event.payload.recoverable) {
             launch.failure = new AgentCallError(structuredError);
-            void child.cancel();
+            stopChild();
           } else if (++launch.structured.used >= launch.structured.limit) {
             launch.failure = structuredFailure(structuredError);
-            void child.cancel();
+            stopChild();
           }
         }
         if (event.kind === 'tool_call') {
@@ -2396,7 +2410,7 @@ export class AgentRuntime {
       child.planMode = builtinReadOnly;
       const runChild = async (signal: AbortSignal): Promise<string> => {
         const abort = (): void => {
-          void child.cancel();
+          stopChild();
         };
         signal.addEventListener('abort', abort, { once: true });
         // While it runs, a skill it loads can add its pack's tools to it, and it can start subagents of its own
@@ -2483,6 +2497,7 @@ export class AgentRuntime {
         } finally {
           watch?.('end');
           signal.removeEventListener('abort', abort);
+          await cancellation;
           await this.jobs.stopOwned(backgroundJob?.id ?? session.id);
           this.childJobOwners.delete(session.id);
           this.childHarnesses.delete(session.id);

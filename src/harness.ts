@@ -1607,16 +1607,19 @@ export class Harness {
             // No tool in an incomplete response is safe to execute, including
             // earlier calls whose arguments happened to parse before the cutoff.
             for (const call of calls)
-              this.finishCall({
-                id: randomUUID(),
-                role: 'tool',
-                tool_call_id: call.id,
-                name: call.name,
-                status: 'error',
-                content: incomplete
-                  ? `not run: ${incomplete.message}`
-                  : 'not run: goal token budget reached',
-              });
+              this.finishCall(
+                {
+                  id: randomUUID(),
+                  role: 'tool',
+                  tool_call_id: call.id,
+                  name: call.name,
+                  status: 'error',
+                  content: incomplete
+                    ? `not run: ${incomplete.message}`
+                    : 'not run: goal token budget reached',
+                },
+                true,
+              );
             if (
               incomplete?.code === 'repetition_stopped' &&
               !continuedAfterRepetition
@@ -1630,7 +1633,10 @@ export class Harness {
               });
               continue;
             }
-            if (incomplete) throw incomplete;
+            if (incomplete) {
+              markModelFailure(incomplete);
+              throw incomplete;
+            }
           }
           if (!calls.length || stopped) {
             answer = response.message.content;
@@ -2867,7 +2873,7 @@ export class Harness {
     };
   }
   // The result of a call goes into the conversation and onto the bus.
-  private finishCall(result: Message): void {
+  private finishCall(result: Message, notRun = false): void {
     this.save(result);
     const status = result.status ?? 'success';
     this.bus.emit('tool_result', {
@@ -2876,6 +2882,7 @@ export class Harness {
         name: result.name,
         status,
         output: result.content,
+        ...(notRun ? { not_run: true } : {}),
         ...(result.recoverable ? { recoverable: true } : {}),
         ...(result.commandExecutions
           ? { commandExecutions: result.commandExecutions }
