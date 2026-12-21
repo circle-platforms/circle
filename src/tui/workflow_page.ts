@@ -615,16 +615,25 @@ export function workflowPage(
           action: { kind: 'agent', agent: agent.index },
         });
         const record = sub(agent);
+        // The default label of a short task already is its title.
+        const topic = record && agentTitle(record);
         const doing: Segment =
           agent.state === 'failed'
             ? [p.red, agent.error ?? 'failed']
             : agent.state === 'running'
-              ? [on ? p.em : p.text, record ? agentActivity(record) : '—']
+              ? [
+                  on ? p.em : p.text,
+                  record
+                    ? topic === agent.label && record.state !== 'waiting'
+                      ? stateWord(agent)
+                      : agentActivity(record)
+                    : '—',
+                ]
               : [
                   on ? p.text : p.dim,
                   agent.state === 'done'
-                    ? record
-                      ? agentTitle(record)
+                    ? topic && topic !== agent.label
+                      ? topic
                       : (agent.result ?? '')
                     : stateWord(agent) +
                       (agent.state === 'cached' && agent.result
