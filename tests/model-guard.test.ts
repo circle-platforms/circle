@@ -13,6 +13,8 @@ import {
   retryAfterMs,
   backoffMs,
   rateLimitBudget,
+  modelRetryLimit,
+  RetriesExhausted,
 } from '../src/model_guard.js';
 import { GatewayModel } from '../src/model.js';
 import OpenAI from 'openai';
@@ -90,7 +92,7 @@ function model(
   saveCredentials({ api_key: 'fake-key' }, home);
   return new GatewayModel(settings, home, undefined, { wait, stallMs });
 }
-test('retry classification separates budgets and never retries exhausted quota or unrelated client errors', () => {
+test('retry classification distinguishes transient failures and never retries exhausted quota or unrelated client errors', () => {
   assert.equal(errorKind(error(429, 'rate limit')), 'rate_limit');
   assert.equal(errorKind(error(503, 'busy')), 'server');
   assert.equal(
@@ -164,7 +166,7 @@ test('retry classification separates budgets and never retries exhausted quota o
   assert.equal(retryAfterMs(error(429, 'try again in 2 minutes')), 120000);
   assert.equal(backoffMs('network', 2), 12000);
 });
-test('independent retry budgets, endpoint hints and no retry after streaming output', async () => {
+test('a shared retry count, endpoint hints and no retry after streaming output', async () => {
   const notices: ModelNotice[] = [];
   const waits: number[] = [];
   const guard = new ModelGuard(() => false, {
@@ -185,7 +187,7 @@ test('independent retry budgets, endpoint hints and no retry after streaming out
     return answer('done');
   });
   assert.equal(result.message.content, 'done');
-  assert.deepEqual(waits, [7000, 2000]);
+  assert.deepEqual(waits, [7000, 4000]);
   assert.deepEqual(
     notices.map((event) => event.kind),
     ['rate_limit', 'server'],
@@ -664,7 +666,7 @@ test('certificate and TLS failures are not retried: they fail the same way every
     );
 });
 
-test('a rate-limited request is sent again for as long as CIRCLE_RATE_LIMIT_PATIENCE_MS says, and for ten minutes without it', async () => {
+test('patience sets a deadline without adding attempts to the shared API limit', async () => {
   assert.deepEqual(rateLimitBudget({}), BUDGETS.rate_limit);
   assert.deepEqual(
     rateLimitBudget({ CIRCLE_RATE_LIMIT_PATIENCE_MS: 'soon' }),
@@ -680,7 +682,7 @@ test('a rate-limited request is sent again for as long as CIRCLE_RATE_LIMIT_PATI
   });
   assert.deepEqual(
     [patient.deadlineMs, patient.capMs, patient.maxRetries],
-    [6 * 3600_000, 120000, 188],
+    [6 * 3600_000, 120000, 10],
   );
 
   const run = async (budget: typeof patient, liftsAt: number) => {
@@ -710,21 +712,22 @@ test('a rate-limited request is sent again for as long as CIRCLE_RATE_LIMIT_PATI
       );
     return { outcome, calls, waited: clock, longest: Math.max(...waits) };
   };
+  // Previously the six-hour override could allow 188 retries.
+  const recovered = await run(patient, 3 * 60_000);
+  assert.equal(recovered.outcome, 'after the limit');
+  assert.equal(recovered.longest, 120000);
   const waited = await run(patient, 3 * 3600_000);
-  assert.equal(waited.outcome, 'after the limit');
-  assert.equal(waited.longest, 120000, 'two minutes apart at most');
-  assert.ok(
-    waited.calls > 80 && waited.waited < 3 * 3600_000 + 120000,
-    JSON.stringify(waited),
+  assert.deepEqual(
+    [waited.outcome, waited.calls, waited.waited],
+    ['RetriesExhausted', 11, 606000],
   );
   const gaveUp = await run(patient, 7 * 3600_000);
-  assert.equal(gaveUp.outcome, 'RetriesExhausted');
-  assert.ok(
-    gaveUp.waited >= 6 * 3600_000 && gaveUp.waited < 6 * 3600_000 + 120000,
-    JSON.stringify(gaveUp),
-  );
+  assert.deepEqual(gaveUp, waited);
   const usual = await run(BUDGETS.rate_limit, 3 * 3600_000);
-  assert.deepEqual([usual.outcome, usual.calls], ['RetriesExhausted', 6]);
+  assert.deepEqual(
+    [usual.outcome, usual.calls, usual.waited],
+    ['RetriesExhausted', 10, 486000],
+  );
 });
 
 test('a rate limit that lifts after the last try fails at once with what the endpoint said, and one that lifts in time is still waited for', async () => {
@@ -788,6 +791,7 @@ test('a rate limit that lifts after the last try fails at once with what the end
   assert.equal(minute.outcome, 'after the limit');
   assert.deepEqual(minute.waits, [60000]);
   const hours = await run(2 * 3600, 6 * 3600_000);
+  assert.deepEqual(hours.waits, [2 * 3600_000]);
   assert.equal(
     hours.outcome,
     'after the limit',
@@ -1171,3 +1175,173 @@ test('an endpoint that refuses reasoning_content is sent the request again witho
     false,
   );
 });
+
+test('one request has a single retry limit across changing transient failures', async () => {
+  assert.equal(modelRetryLimit({}), 10);
+  assert.equal(modelRetryLimit({ CLAUDE_CODE_MAX_RETRIES: '0' }), 0);
+  assert.equal(modelRetryLimit({ CLAUDE_CODE_MAX_RETRIES: '27' }), 15);
+  assert.equal(
+    modelRetryLimit({ CIRCLE_MAX_RETRIES: '4', CLAUDE_CODE_MAX_RETRIES: '11' }),
+    4,
+  );
+  for (const bad of ['-1', '1.5', 'NaN', ''])
+    assert.equal(modelRetryLimit({ CIRCLE_MAX_RETRIES: bad }), 10);
+  for (const [configured, expected] of [
+    [0, 0],
+    [2, 2],
+    [10, 10],
+    [15, 15],
+    [24, 15],
+  ] as const) {
+    let calls = 0;
+    const failures = [
+      error(429, 'busy'),
+      error(503, 'overloaded'),
+      Object.assign(new Error('disconnect'), { code: 'ECONNRESET' }),
+      error(504, 'upstream timeout'),
+    ];
+    const notices: ModelNotice[] = [];
+    const input = request();
+    input.notice = (entry) => notices.push(entry);
+    const guard = new ModelGuard(() => false, {
+      retryLimit: configured,
+      now: () => 0,
+      wait: async () => {},
+      random: () => 0.5,
+    });
+    await assert.rejects(
+      guard.execute(input, async () => {
+        throw failures[calls++ % failures.length];
+      }),
+      (cause) =>
+        expected === 0
+          ? cause === failures[0]
+          : cause instanceof RetriesExhausted && cause.retries === expected,
+    );
+    assert.equal(calls, 1 + expected);
+    assert.deepEqual(
+      notices.map((n) => [n.attempt, n.max]),
+      Array.from({ length: expected }, (_, i) => [i + 1, expected]),
+    );
+  }
+});
+test('provider repairs and the next transient error draw from the same request count', async () => {
+  let sends = 0;
+  const guard = new ModelGuard(() => false, {
+    retryLimit: 2,
+    wait: async () => {},
+  });
+  await assert.rejects(
+    guard.execute(request(), async (_req, retrySend) => {
+      sends++;
+      retrySend(error(400, 'old signature'));
+      sends++;
+      throw error(503, 'overload');
+    }),
+    (e) => e instanceof RetriesExhausted && e.retries === 2,
+  );
+  assert.equal(sends, 3);
+});
+
+test('a cancelled or overdue wait never spends the next send or compaction allowance', async () => {
+  const { RecoveryBudget } = await import('../src/request_budget.js');
+  for (const why of ['abort', 'late', 'allowed']) {
+    const controller = new AbortController();
+    const recovery = new RecoveryBudget();
+    const states: boolean[] = [];
+    let sends = 0;
+    let now = 0;
+    const guard = new ModelGuard(() => false, {
+      now: () => now,
+      wait: async () => {
+        assert.equal(recovery.used, 0);
+        if (why === 'abort') controller.abort(new Error('cancelled'));
+        now = why === 'late' ? 600001 : 600000;
+      },
+    });
+    const run = guard.execute(
+      {
+        ...request(),
+        signal: controller.signal,
+        recovery,
+        retryWait: (waiting) => states.push(waiting),
+      },
+      async () => {
+        if (++sends === 1) throw error(429, 'busy');
+        return answer('yes');
+      },
+    );
+    if (why === 'allowed') assert.equal((await run).message.content, 'yes');
+    else await assert.rejects(run, why === 'late' ? /busy/ : /cancelled/);
+    assert.equal(sends, why === 'allowed' ? 2 : 1);
+    assert.equal(recovery.used, sends - 1);
+    assert.deepEqual(states, sends === 1 ? [true] : [true, false]);
+  }
+});
+for (const protocol of ['anthropic', 'openai'] as const) {
+  test(
+    protocol +
+      ' uses the same last retry for a provider repair and a transient failure',
+    async (t) => {
+      let sends = 0;
+      const base = await gateway(t, (_req, res) => {
+        const first = ++sends === 1;
+        res.writeHead(first ? 400 : 503, {
+          'content-type': 'application/json',
+        });
+        res.end(
+          JSON.stringify({
+            error: {
+              type: 'invalid_request_error',
+              message: first
+                ? protocol === 'anthropic'
+                  ? 'messages.1.content.0: Invalid `signature` in `thinking` block'
+                  : 'Function call is missing a thought_signature in functionCall parts.'
+                : 'overloaded',
+            },
+          }),
+        );
+      });
+      const home = scratch(t);
+      const settings = defaultSettings();
+      settings.auth = {
+        ...settings.auth,
+        protocol,
+        base_url: base,
+        model: protocol === 'anthropic' ? 'claude-fixture' : 'gemini-test',
+      };
+      saveCredentials({ api_key: 'test-only' }, home);
+      const client = new GatewayModel(settings, home, undefined, {
+        retryLimit: 1,
+        wait: async () => {},
+      });
+      const req = request();
+      req.messages.push({
+        id: 'old',
+        role: 'assistant',
+        content: 'answer',
+        ...(protocol === 'anthropic'
+          ? {
+              provider_content: [
+                { type: 'thinking', thinking: 'old', signature: 'old' },
+                { type: 'text', text: 'answer' },
+              ],
+            }
+          : { tool_calls: [{ id: 'c', name: 'read_file', args: {} }] }),
+      });
+      if (protocol === 'openai')
+        req.messages.push({
+          id: 'r',
+          role: 'tool',
+          tool_call_id: 'c',
+          content: 'result',
+        });
+      else req.messages.push({ id: 'n', role: 'user', content: 'continue' });
+      const notices: string[] = [];
+      req.notice = (e) => notices.push(e.event);
+      await assert.rejects(client.complete(req), /gave up after 1 retry/);
+      assert.deepEqual(notices, ['thinking_signature_retry']);
+      assert.equal(sends, 2);
+    },
+  );
+}

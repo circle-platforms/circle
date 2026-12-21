@@ -2214,3 +2214,157 @@ test('a task and its separate title request both keep a saved value behind its p
   assert.equal(child.agent_summary, 'Local fixture check');
   assert.equal(JSON.stringify(child).includes(value), false);
 });
+
+test('a stalled ordinary task returns its failure to its caller once and does not restart', async (t) => {
+  const paths = folders(t);
+  const timers: Array<{ ms: number; fire: () => void; active: boolean }> = [];
+  const model = modelByAsker({
+    go: [
+      reply('', [
+        {
+          id: 'direct',
+          name: 'task',
+          args: {
+            subagent_type: 'general-purpose',
+            description: 'waiting for the model',
+          },
+        },
+      ]),
+      reply('kept going'),
+    ],
+    'waiting for the model': [
+      (req) => {
+        req.token('part');
+        return hang(req);
+      },
+    ],
+  });
+  const runtime = runtimeFor(t, paths, model, {
+    workflowStallTimer: (ms, fire) => {
+      const entry = { ms, fire, active: true };
+      timers.push(entry);
+      return () => {
+        entry.active = false;
+      };
+    },
+  });
+  await runtime.initialize();
+  const result = runtime.harness.run('go');
+  await until(() => timers.length === 2);
+  assert.equal(timers[0]!.active, false);
+  timers[0]!.fire();
+  assert.equal(timers[1]!.ms, 600000);
+  assert.ok(timers[1]!.active);
+  timers[1]!.fire();
+  assert.equal((await result).answer, 'kept going');
+  assert.equal(requestsOf(model, 'waiting for the model').length, 1);
+  assert.equal(runtime.store.children(runtime.session.id).length, 1);
+  assert.match(
+    resultOf(runtime, 'direct'),
+    /stopped after 600000 ms without model output/,
+  );
+});
+test('a workflow restart after silence cannot replenish the schema attempts of the same call', async (t) => {
+  const paths = folders(t);
+  const schema = {
+    type: 'object',
+    properties: { count: { type: 'integer' } },
+    required: ['count'],
+  };
+  const script =
+    META('counts') +
+    `return await parallel([()=>agent('count after restart',{schema:${JSON.stringify(schema)}})])`;
+  const invalid = (i: number) => structured('wrong' + i, { count: 'wrong' });
+  const model = modelByAsker({
+    go: [workflowCall('wf', { script }), reply('started')],
+    'count after restart': [
+      invalid(1),
+      invalid(2),
+      hang,
+      invalid(3),
+      invalid(4),
+      invalid(5),
+      structured('late', { count: 9 }),
+    ],
+  });
+  let end: (() => void) | undefined;
+  const runtime = runtimeFor(t, paths, model, {
+    workflowStallTimer: (_ms, fire) => {
+      end = fire;
+      return () => {
+        end = undefined;
+      };
+    },
+  });
+  await runtime.initialize();
+  await runtime.harness.run('go');
+  const { job, run } = started(runtime, 'wf');
+  await until(
+    () => requestsOf(model, 'count after restart').length === 3 && !!end,
+  );
+  end!();
+  assert.equal((await finished(runtime, job)).status, 'done');
+  const [agent] = runtime.workflowRunViews()[0]!.agents;
+  assert.equal(agent!.attempt, 2);
+  assert.match(agent!.error ?? '', /after 5 tries/);
+  assert.equal(requestsOf(model, 'count after restart').length, 6);
+  assert.deepEqual(
+    JSON.parse(
+      readFileSync(join(runtime.workflowRunsFolder, run, 'result.txt'), 'utf8'),
+    ),
+    [null],
+  );
+});
+test('a background task waits through provider backoff and reports silence once when the next send stalls', async (t) => {
+  const paths = folders(t);
+  const timers: { live: boolean; fire: () => void }[] = [];
+  const waiting = deferred();
+  const model = modelByAsker({
+    go: [
+      reply('', [
+        {
+          id: 'bg',
+          name: 'task',
+          args: {
+            subagent_type: 'general-purpose',
+            description: 'one background task',
+            background: true,
+          },
+        },
+      ]),
+      reply('started'),
+    ],
+    'one background task': [
+      async (req) => {
+        req.retryWait!(true);
+        await waiting.promise;
+        req.retryWait!(false);
+        return hang(req);
+      },
+    ],
+  });
+  const runtime = runtimeFor(t, paths, model, {
+    workflowStallTimer: (_ms, fire) => {
+      const timer = { live: true, fire };
+      timers.push(timer);
+      return () => {
+        timer.live = false;
+      };
+    },
+  });
+  await runtime.initialize();
+  await runtime.harness.run('go');
+  const job = /In background: (j\d+)/.exec(resultOf(runtime, 'bg'))![1]!;
+  await until(() => timers.length === 1 && !timers[0]!.live);
+  timers[0]!.fire();
+  assert.equal(runtime.jobs.get(job)!.status, 'running');
+  waiting.open();
+  await until(() => timers.length === 2 && timers[1]!.live);
+  timers[1]!.fire();
+  const ended = await finished(runtime, job);
+  assert.equal(ended.status, 'failed');
+  assert.equal(runtime.jobs.hasNotices(runtime.session.id, true), true);
+  assert.equal(requestsOf(model, 'one background task').length, 1);
+  assert.equal(runtime.store.children(runtime.session.id).length, 1);
+  assert.ok(timers.every((timer) => !timer.live));
+});
