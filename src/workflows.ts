@@ -29,7 +29,7 @@ export const SCRIPT_SLICE_MS = 5000;
 /** A positive whole number from the environment, or undefined. */
 function whole(value: string | undefined): number | undefined {
   const number = Number(value);
-  return value?.trim() && Number.isInteger(number) && number > 0
+  return value?.trim() && Number.isSafeInteger(number) && number > 0
     ? number
     : undefined;
 }
@@ -50,11 +50,17 @@ export function maxWorkflowAgents(
 export function structuredOutputAttempts(
   env: NodeJS.ProcessEnv = process.env,
 ): number {
-  return whole(env.CIRCLE_MAX_STRUCTURED_OUTPUT_RETRIES) ?? 5;
+  return (
+    whole(
+      env.CIRCLE_MAX_STRUCTURED_OUTPUT_RETRIES ??
+        env.MAX_STRUCTURED_OUTPUT_RETRIES,
+    ) ?? 5
+  );
 }
-/** How long an agent's model may send nothing before the agent starts over (`CIRCLE_ASYNC_AGENT_STALL_TIMEOUT_MS`). */
+/** How long an agent's model may send nothing before the task stops or the workflow restarts it (`CIRCLE_ASYNC_AGENT_STALL_TIMEOUT_MS`). */
 export function agentStallMs(env: NodeJS.ProcessEnv = process.env): number {
-  return whole(env.CIRCLE_ASYNC_AGENT_STALL_TIMEOUT_MS) ?? 600_000;
+  const ms = whole(env.CIRCLE_ASYNC_AGENT_STALL_TIMEOUT_MS);
+  return ms !== undefined && ms <= LONGEST_TIMER_MS ? ms : 600_000;
 }
 
 /**
@@ -82,6 +88,8 @@ export interface AgentRequest {
 export interface AttemptHooks {
   signal: AbortSignal;
   attempt: number;
+  /** Shared by all stall restarts of this single agent() call. */
+  structured: { used: number; limit: number };
   /** Its model request started, sent output, or ended. Only the time in between counts toward a stall. */
   activity(kind: 'start' | 'output' | 'end'): void;
   /** The session its conversation is kept in. */
@@ -128,6 +136,31 @@ export const realStallTimer: StallTimer = (ms, fire) => {
   timer.unref?.();
   return () => clearTimeout(timer);
 };
+
+// Only an outstanding model request can go silent. Tools, approvals and waiting
+// for a slot do not spend this window. A cancelled timer cannot stop a later turn.
+export function silenceWatch(
+  ms: number,
+  timer: StallTimer,
+  expired: () => void,
+): AttemptHooks['activity'] {
+  let cancel: (() => void) | undefined;
+  let generation = 0;
+  return (kind) => {
+    if (kind === 'output' && !cancel) return;
+    const current = ++generation;
+    cancel?.();
+    cancel = undefined;
+    if (kind !== 'end')
+      cancel = timer(ms, () => {
+        if (current !== generation) return;
+        generation++;
+        cancel?.();
+        cancel = undefined;
+        expired();
+      });
+  };
+}
 
 const ajv = new Ajv({ strict: false, allErrors: true, validateFormats: false });
 /**
@@ -623,25 +656,19 @@ export class WorkflowRun {
       )
     )
       return;
-    if (
-      options.stallMs !== undefined &&
-      !(
-        typeof options.stallMs === 'number' &&
-        Number.isFinite(options.stallMs) &&
-        options.stallMs > 0
+    for (const key of ['stallMs', 'maxDurationMs']) {
+      const ms = options[key];
+      if (
+        ms !== undefined &&
+        (typeof ms !== 'number' ||
+          !Number.isInteger(ms) ||
+          ms < 1 ||
+          ms > LONGEST_TIMER_MS)
       )
-    )
-      return refuse('agent() option stallMs must be a number of milliseconds');
-    if (
-      options.maxDurationMs !== undefined &&
-      (typeof options.maxDurationMs !== 'number' ||
-        !Number.isInteger(options.maxDurationMs) ||
-        options.maxDurationMs < 1 ||
-        options.maxDurationMs > LONGEST_TIMER_MS)
-    )
-      return refuse(
-        `agent() option maxDurationMs must be a whole number of milliseconds from 1 to ${LONGEST_TIMER_MS}; it was ${JSON.stringify(options.maxDurationMs)}`,
-      );
+        return refuse(
+          `agent() option ${key} must be a whole number of milliseconds from 1 to ${LONGEST_TIMER_MS}; it was ${JSON.stringify(ms)}`,
+        );
+    }
     const effort = text('effort');
     if (effort && !(EFFORT_LEVELS as readonly string[]).includes(effort))
       return refuse(
@@ -1011,41 +1038,28 @@ export class WorkflowRun {
       }
     }
     const endings: string[] = [];
+    const structured = { used: 0, limit: structuredOutputAttempts() };
     for (let attempt = 1; ; attempt++) {
       const controller = new AbortController();
       const signal = AbortSignal.any([call.abort.signal, controller.signal]);
       let stalled = false;
-      let modelRunning = false;
-      let cancel: (() => void) | undefined;
-      const timer = this.options.timer ?? realStallTimer;
-      const disarm = (): void => {
-        cancel?.();
-        cancel = undefined;
-      };
-      const arm = (): void => {
-        disarm();
-        cancel = timer(call.stallMs, () => {
+      const activity = silenceWatch(
+        call.stallMs,
+        this.options.timer ?? realStallTimer,
+        () => {
           stalled = true;
           controller.abort(new Error('stalled'));
-        });
-      };
+        },
+      );
       call.view.attempt = attempt;
       this.changed();
       try {
-        return await this.options.runner(call.request, {
+        const value = await this.options.runner(call.request, {
           signal,
           attempt,
+          structured,
           activity: (kind) => {
-            if (signal.aborted) return;
-            if (kind === 'start') {
-              modelRunning = true;
-              arm();
-            } else if (kind === 'output') {
-              if (modelRunning) arm();
-            } else {
-              modelRunning = false;
-              disarm();
-            }
+            if (!signal.aborted) activity(kind);
           },
           session: (id) => {
             call.view.session = id;
@@ -1057,6 +1071,8 @@ export class WorkflowRun {
             this.changed();
           },
         });
+        signal.throwIfAborted();
+        return value;
       } catch (error) {
         if (this.closed || call.stopped || call.abort.signal.aborted)
           throw error;
@@ -1082,7 +1098,7 @@ export class WorkflowRun {
           `${call.view.label}: attempt ${attempt} ${ending}, starting it again`,
         );
       } finally {
-        disarm();
+        activity('end');
       }
     }
   }

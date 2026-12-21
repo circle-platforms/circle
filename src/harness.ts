@@ -40,7 +40,12 @@ import {
   written,
   type Redactor,
 } from './secrets.js';
-import { errorCodes, httpStatus, isTimeoutFailure } from './model_guard.js';
+import {
+  errorCodes,
+  httpStatus,
+  isTimeoutFailure,
+  markModelFailure,
+} from './model_guard.js';
 import { isNetworkFailure, networkErrorReason } from './net.js';
 import {
   occupiedSessionMessage,
@@ -113,16 +118,6 @@ class InputPresentations extends Map<string, InputPresentation> {
     return super.set(text, presentation);
   }
 }
-/** Whether a title request failed because its own clock ran out. */
-function titleTimedOut(error: unknown): boolean {
-  for (let value = error; value instanceof Error;) {
-    if (/(?:Timeout|Abort)Error/.test(value.name)) return true;
-    if (/timed out|timeout/i.test(value.message)) return true;
-    value = value.cause instanceof Error ? value.cause : undefined;
-  }
-  return false;
-}
-
 function titleTrace(message: string): void {
   if (!process.env.CIRCLE_DEBUG) return;
   console.error(`[circle] title: ${message}`);
@@ -135,6 +130,8 @@ export type ApprovalDecision =
   // a rejection with the user's reason, which the model reads in the tool result
   | { decision: 'reject'; message: string };
 export interface HarnessOptions {
+  /** The child's silence clock runs only during model sends. */
+  modelActivity?: (kind: 'start' | 'output' | 'end') => void;
   /**
    * Set in a subagent (#550, #551): the conversation's session and this agent's type. Hooks, MCP servers and
    * child processes are told the conversation's session, with this harness's own as the agent's.
@@ -1143,7 +1140,7 @@ export class Harness {
       `request model=${model.model} chars=${prompt.length} maxTokens=${Harness.titleOutputTokens} thinking=disabled`,
     );
     const system = readPrompt('agent', 'title.md');
-    const ask = (text: string) =>
+    const call = (text: string) =>
       model.complete({
         system: text,
         messages: [
@@ -1161,16 +1158,6 @@ export class Harness {
         maxTokens: Harness.titleOutputTokens,
         token: () => {},
       });
-    // One retry for a dropped connection. A request the clock stopped is not
-    // sent again: a hanging gateway would spend the wait twice for nothing.
-    const call = async (text: string) => {
-      try {
-        return await ask(text);
-      } catch (error) {
-        if (!isNetworkFailure(error) || titleTimedOut(error)) throw error;
-        return await ask(text);
-      }
-    };
     // An empty title is the desktop's placeholder while the summary is pending.
     const unchanged = (title: string) => title === fallback || title === '';
     const remember = (title: string): boolean => {
@@ -1497,6 +1484,11 @@ export class Harness {
             ...frame,
             messages,
             signal: stepSignal,
+            retryWait: (waiting) =>
+              this.options.modelActivity?.(waiting ? 'end' : 'start'),
+            progress: (kind) => {
+              if (kind === 'tool') this.options.modelActivity?.('output');
+            },
             notice: (event) => {
               // The guard sends the request again and what the attempt before it wrote
               // is given up: it is not part of what this step has streamed
@@ -1511,6 +1503,7 @@ export class Harness {
             token: (text, thinking) => {
               // Stop forwards nothing that arrives after the person stops the turn.
               if (stepSignal.aborted) return;
+              if (text) this.options.modelActivity?.('output');
               if (thinking) {
                 const visible = text.replace(
                   /[\s\u200b\u200c\u200d\ufeff\u2060\u00ad]/g,
@@ -1537,6 +1530,7 @@ export class Harness {
           try {
             stepSignal.throwIfAborted();
             this.forcedThrough = undefined;
+            this.options.modelActivity?.('start');
             response = await this.model.complete(request);
             this.turnsTaken++;
           } catch (error) {
@@ -1559,7 +1553,10 @@ export class Harness {
               this.model.noteContextRefusal?.(input);
               continue;
             }
+            if (!stepSignal.aborted) markModelFailure(error);
             throw error;
+          } finally {
+            this.options.modelActivity?.('end');
           }
           refused = undefined;
           stepSignal.throwIfAborted();
@@ -1610,16 +1607,19 @@ export class Harness {
             // No tool in an incomplete response is safe to execute, including
             // earlier calls whose arguments happened to parse before the cutoff.
             for (const call of calls)
-              this.finishCall({
-                id: randomUUID(),
-                role: 'tool',
-                tool_call_id: call.id,
-                name: call.name,
-                status: 'error',
-                content: incomplete
-                  ? `not run: ${incomplete.message}`
-                  : 'not run: goal token budget reached',
-              });
+              this.finishCall(
+                {
+                  id: randomUUID(),
+                  role: 'tool',
+                  tool_call_id: call.id,
+                  name: call.name,
+                  status: 'error',
+                  content: incomplete
+                    ? `not run: ${incomplete.message}`
+                    : 'not run: goal token budget reached',
+                },
+                true,
+              );
             if (
               incomplete?.code === 'repetition_stopped' &&
               !continuedAfterRepetition
@@ -1633,7 +1633,10 @@ export class Harness {
               });
               continue;
             }
-            if (incomplete) throw incomplete;
+            if (incomplete) {
+              markModelFailure(incomplete);
+              throw incomplete;
+            }
           }
           if (!calls.length || stopped) {
             answer = response.message.content;
@@ -2870,7 +2873,7 @@ export class Harness {
     };
   }
   // The result of a call goes into the conversation and onto the bus.
-  private finishCall(result: Message): void {
+  private finishCall(result: Message, notRun = false): void {
     this.save(result);
     const status = result.status ?? 'success';
     this.bus.emit('tool_result', {
@@ -2879,6 +2882,8 @@ export class Harness {
         name: result.name,
         status,
         output: result.content,
+        ...(notRun ? { not_run: true } : {}),
+        ...(result.recoverable ? { recoverable: true } : {}),
         ...(result.commandExecutions
           ? { commandExecutions: result.commandExecutions }
           : {}),

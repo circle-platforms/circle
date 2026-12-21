@@ -254,7 +254,7 @@ import {
   readRunRecord,
   realStallTimer,
   savedRuns,
-  structuredOutputAttempts,
+  silenceWatch,
   workflowArgs,
   workflowSummary,
   type AgentRequest,
@@ -453,7 +453,7 @@ export interface RuntimeOptions {
   executeTool?: HarnessOptions['executeTool'];
   /** Called only for host-built coordination tools, before extension/extra tools are added. */
   classifyTool?: (tool: Tool, kind: 'control') => Tool;
-  /** How a workflow agent's stall window is timed; tests give their own. */
+  /** How a child model's silence window is timed. Tests give their own. */
   workflowStallTimer?: StallTimer;
   /** How long a stretch of a workflow script may run without waiting for an agent (ms). */
   workflowSliceMs?: number;
@@ -622,8 +622,9 @@ interface WorkflowLaunch {
   model?: string;
   effort?: string;
   schema?: Record<string, unknown>;
-  /** Tries the agent has to return a value that fits `schema`. */
-  attempts: number;
+  /** Structured-output attempts belong to the call, including any stall restarts. */
+  structured: AttemptHooks['structured'];
+  activity: AttemptHooks['activity'];
   /** Every event of the agent's own conversation, as it happens. */
   observe(event: CircleEvent): void;
   session(id: string): void;
@@ -1999,13 +2000,41 @@ export class AgentRuntime {
       // The job a card waits under: its own, the one of the background subagent it works under, or its workflow's
       const jobOf = (): string | undefined =>
         launch?.jobId ?? backgroundJob?.id ?? spawner?.job();
-      // A workflow agent with a schema returns its value with structured_output, within so many tries
-      let structuredTries = 0;
+      let silence: Error | undefined;
+      // A cancellation can fail while saving the input queue. Observe that
+      // failure immediately and keep it with the reason for stopping the task.
+      let cancellation: Promise<void> | undefined;
+      const stopChild = () => {
+        cancellation ??= child.cancel().catch((error: unknown) => {
+          const reason = silence ?? launch?.failure ?? context.signal.reason;
+          if (
+            reason instanceof Error &&
+            reason.cause === undefined &&
+            Object.isExtensible(reason)
+          )
+            reason.cause = error;
+        });
+      };
+      const silenceMs = agentStallMs();
+      const watch = launch
+        ? undefined
+        : silenceWatch(
+            silenceMs,
+            this.options.workflowStallTimer ?? realStallTimer,
+            () => {
+              silence = new Error(
+                `subagent ${name} stopped after ${silenceMs} ms without model output`,
+              );
+              stopChild();
+            },
+          );
       let structuredError = '';
-      const structuredFailure = (why: string): AgentCallError =>
-        new AgentCallError(
+      const structuredFailure = (why: string): AgentCallError => {
+        const structuredTries = launch!.structured.used;
+        return new AgentCallError(
           `the agent's output did not fit its schema after ${structuredTries} ${structuredTries === 1 ? 'try' : 'tries'}: ${why}`,
         );
+      };
       const interact = async <T>(
         action: (origin: InteractionContext) => Promise<T>,
       ): Promise<T> => {
@@ -2042,13 +2071,18 @@ export class AgentRuntime {
           event.kind === 'tool_result' &&
           event.payload.name === STRUCTURED_OUTPUT &&
           event.payload.status === 'error' &&
+          !event.payload.not_run &&
+          !launch.failure &&
+          !context.signal.aborted &&
           launch.value === undefined
         ) {
-          structuredTries++;
           structuredError = String(event.payload.output ?? '');
-          if (structuredTries >= launch.attempts && !launch.failure) {
+          if (!event.payload.recoverable) {
+            launch.failure = new AgentCallError(structuredError);
+            stopChild();
+          } else if (++launch.structured.used >= launch.structured.limit) {
             launch.failure = structuredFailure(structuredError);
-            void child.cancel();
+            stopChild();
           }
         }
         if (event.kind === 'tool_call') {
@@ -2208,6 +2242,11 @@ export class AgentRuntime {
           ? undefined
           : (this.instructions?.files ?? this.sessionInstructions());
       const child: Harness = new Harness({
+        modelActivity:
+          launch?.activity ??
+          ((kind) => {
+            if (!silence) watch?.(kind);
+          }),
         commandExecution: {
           epoch: this.jobs.runName,
           forCall: (sessionId, callId) =>
@@ -2371,7 +2410,7 @@ export class AgentRuntime {
       child.planMode = builtinReadOnly;
       const runChild = async (signal: AbortSignal): Promise<string> => {
         const abort = (): void => {
-          void child.cancel();
+          stopChild();
         };
         signal.addEventListener('abort', abort, { once: true });
         // While it runs, a skill it loads can add its pack's tools to it, and it can start subagents of its own
@@ -2436,19 +2475,29 @@ export class AgentRuntime {
           // calling it is told again, within its tries
           while (launch?.schema && launch.value === undefined) {
             if (launch.failure) throw launch.failure;
-            structuredTries++;
-            if (child.stoppedAtTurnLimit || structuredTries >= launch.attempts)
+            signal.throwIfAborted();
+            launch.structured.used++;
+            if (
+              child.stoppedAtTurnLimit ||
+              launch.structured.used >= launch.structured.limit
+            )
               throw structuredFailure(
                 structuredError || 'it ended without calling structured_output',
               );
             structuredError = 'it ended without calling structured_output';
             ({ answer } = await child.run(STRUCTURED_OUTPUT_REMINDER));
           }
+          if (silence) throw silence;
           return child.stoppedAtTurnLimit
             ? `Partial result: this subagent used its ${file?.maxTurns} turns (maxTurns) before it finished.\n\n${answer.trim() || '(it wrote no report)'}`
             : answer;
+        } catch (error) {
+          if (silence && !signal.aborted) throw silence;
+          throw error;
         } finally {
+          watch?.('end');
           signal.removeEventListener('abort', abort);
+          await cancellation;
           await this.jobs.stopOwned(backgroundJob?.id ?? session.id);
           this.childJobOwners.delete(session.id);
           this.childHarnesses.delete(session.id);
@@ -3002,18 +3051,15 @@ export class AgentRuntime {
       ...(model ? { model } : {}),
       ...(request.effort ? { effort: request.effort } : {}),
       ...(request.schema ? { schema: request.schema } : {}),
-      attempts: structuredOutputAttempts(),
+      structured: hooks.structured,
+      activity: hooks.activity,
       observe: (event) => {
-        if (event.kind === 'llm_start') hooks.activity('start');
-        else if (event.kind === 'llm_token') hooks.activity('output');
-        else if (event.kind === 'llm_end') {
-          hooks.activity('end');
+        if (event.kind === 'llm_end') {
           hooks.tokens(
             Number(event.usage?.input_tokens ?? 0),
             Number(event.usage?.output_tokens ?? 0),
           );
-        } else if (event.kind === 'run_end' || event.kind === 'run_error')
-          hooks.activity('end');
+        }
       },
       session: (id) => hooks.session(id),
     };

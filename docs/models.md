@@ -104,14 +104,14 @@ The cache holds only while the start of the request stays the same. The next req
 
 ## When a request fails
 
-Circle retries transient failures for you. While it does, the busy line says why and which try it is on, such as `Retrying… · timeout 3/10`.
+Circle retries a transient failure up to 10 times after the first send. The same limit applies to the entire request, even when the failure changes or the provider needs different parameters. Set `CIRCLE_MAX_RETRIES` to a whole number from 0 through 15. Zero disables retries and higher values are capped at 15. When this variable is unset, Circle reads `CLAUDE_CODE_MAX_RETRIES`. While it does, the busy line says why and which try it is on, such as `Retrying… · timeout 3/10`.
 
 | Failure                                                                                                                                                | Retries | Gives up after |
 | ------------------------------------------------------------------------------------------------------------------------------------------------------ | ------- | -------------- |
 | Timeout: no answer within `CIRCLE_LLM_TIMEOUT` (45 seconds), a stream with no content for `CIRCLE_LLM_STALL_TIMEOUT` (180 seconds), or 408, 504 or 524 | 10      | no time limit  |
-| Rate limit (429)                                                                                                                                       | 5       | 10 minutes     |
-| Server error (409, other 5xx)                                                                                                                          | 6       | 5 minutes      |
-| Network error (connection refused, reset or dropped)                                                                                                   | 6       | 5 minutes      |
+| Rate limit (429)                                                                                                                                       | 10      | 10 minutes     |
+| Server error (409, other 5xx)                                                                                                                          | 10      | 5 minutes      |
+| Network error (connection refused, reset or dropped)                                                                                                   | 10      | 5 minutes      |
 | Error inside an accepted stream                                                                                                                        | 3       | 2 minutes      |
 
 The wait between tries doubles each time up to a cap (2 minutes for rate limits, 30 seconds otherwise). If the endpoint sends `Retry-After`, `retry-after-ms` or says how long to wait in its error message, Circle uses that. After a timeout the next try also waits twice as long for the answer to start, up to 5 minutes (Node.js's own limit), and twice as long for content in the stream, up to 8 times as long. A timeout or a dropped connection is retried even after part of the answer came: that part is dropped and the answer starts again. Other failures after the answer has started are not retried, and neither are 402, quota or billing errors, other 4xx errors, or certificate and TLS errors. When the retries run out, the error says how many were made. `esc` stops a request and a wait alike.
@@ -126,7 +126,7 @@ Additional checks protect a turn:
 
 A 429 that says the quota or the balance is used up is not sent again. One refusal worded that way is a rate limit and is retried as one: Alibaba Cloud Model Studio's `Allocated quota exceeded, please increase your quota limit` (code `insufficient_quota`) means the request went over the tokens the model is allocated a minute.
 
-When the endpoint says when to come back (`Retry-After`) and that is later than the request's last try, the request fails at once with the endpoint's own message instead of being sent again: a monthly quota that resets in two weeks is not waited for. A rate limit that lifts hours later (a quota counted over several hours) outlasts those ten minutes, and the request fails. `CIRCLE_RATE_LIMIT_PATIENCE_MS` sets a longer time: the request is then sent again every two minutes at most until that many milliseconds have passed since its first try. A workflow agent waiting that long also needs `CIRCLE_ASYNC_AGENT_STALL_TIMEOUT_MS` at least as long, or it starts over after ten minutes without output.
+A rate limit with a `Retry-After` time beyond the request deadline ends the request immediately. Set `CIRCLE_RATE_LIMIT_PATIENCE_MS` to extend the ten-minute deadline. Circle waits for the requested interval in one go. The retry count stays the same. A child agent's silence timer pauses during the wait.
 
 `CIRCLE_LLM_TIMEOUT`, `CIRCLE_LLM_STALL_TIMEOUT` and `CIRCLE_LLM_REPEAT_GUARD` change timeouts and repetition checks. See [Environment variables](environment-variables.md#model-requests).
 

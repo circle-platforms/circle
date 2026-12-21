@@ -140,6 +140,8 @@ A subagent can start subagents of its own with `task`, up to three layers below 
 
 At most 20 subagents run at once for one conversation, in the foreground or the background, at any depth (`CIRCLE_MAX_CONCURRENT_SUBAGENTS`). At the limit `task` fails with `Concurrent subagent limit reached` and tells the model not to retry; it works again once one of them has finished. There is no limit on how many a session starts over its life. The agents a [workflow](workflows.md) starts are not counted here: they keep to the workflow's own limit, 6 at once unless `CIRCLE_WORKFLOW_MAX_CONCURRENT_AGENTS` says otherwise.
 
+A failed `task` returns its error to its caller. A background task reports the failure in a job notice. Neither starts over automatically. If the model sends no content for ten minutes during a request (`CIRCLE_ASYNC_AGENT_STALL_TIMEOUT_MS`), Circle stops the task. Tools, approvals and provider backoff do not use this time. Only [workflow agents](workflows.md#when-an-agent-stalls) restart after silence.
+
 ## Following a task in the terminal
 
 Ordinary subagents and workflow agents show a short title made from the task, using the same rules as the conversation title. Circle shows a shortened task description right away. If the model supports separate title requests, Circle asks for a title without tools or thinking. These requests run one at a time while the agents work. If a request fails, the short description stays.

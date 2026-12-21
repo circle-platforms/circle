@@ -18,32 +18,41 @@ export interface RetryBudget {
   capMs: number;
   jitter: number;
 }
+const DEFAULT_RETRIES = 10;
+const MAX_RETRIES = 15;
+
+/** One limit on additional sends, including changes of protocol or failure kind. */
+export function modelRetryLimit(env: NodeJS.ProcessEnv = process.env): number {
+  const raw = (env.CIRCLE_MAX_RETRIES ?? env.CLAUDE_CODE_MAX_RETRIES)?.trim();
+  if (!raw || !/^\d+$/.test(raw)) return DEFAULT_RETRIES;
+  return Math.min(MAX_RETRIES, Number(raw));
+}
+
 export const BUDGETS: Record<RetryKind, RetryBudget> = {
   rate_limit: {
-    maxRetries: 5,
+    maxRetries: DEFAULT_RETRIES,
     deadlineMs: 600000,
     initialMs: 2000,
     capMs: 120000,
     jitter: 0.1,
   },
   server: {
-    maxRetries: 6,
+    maxRetries: DEFAULT_RETRIES,
     deadlineMs: 300000,
     initialMs: 2000,
     capMs: 30000,
     jitter: 0.1,
   },
   network: {
-    maxRetries: 6,
+    maxRetries: DEFAULT_RETRIES,
     deadlineMs: 300000,
     initialMs: 3000,
     capMs: 30000,
     jitter: 0,
   },
-  // A slow endpoint, not a broken one: up to 10 tries however long each takes, and each
-  // waits longer for the answer to start and for content (TIMEOUT_GROWTH)
+  // Timeouts allow the next send to wait longer for a first answer and for content.
   timeout: {
-    maxRetries: 10,
+    maxRetries: DEFAULT_RETRIES,
     deadlineMs: 0,
     initialMs: 2000,
     capMs: 30000,
@@ -66,7 +75,6 @@ export function rateLimitBudget(
     return usual;
   return {
     ...usual,
-    maxRetries: Math.ceil(patience / usual.capMs) + 8,
     deadlineMs: patience,
   };
 }
@@ -77,6 +85,18 @@ export function envFlag(name: string): boolean {
 }
 /** The request and stall timeouts grow this many times at most over the timeout retries. */
 export const TIMEOUT_GROWTH = 8;
+// A terminal model error has already gone through the provider policy. A job
+// notice must not start the entire turn again with a fresh retry allowance.
+const terminalFailures = new WeakSet<object>();
+export function markModelFailure(error: unknown): void {
+  if (error instanceof Error) terminalFailures.add(error);
+}
+export function isModelFailure(error: unknown): boolean {
+  return (
+    error instanceof RetriesExhausted ||
+    (error instanceof Error && terminalFailures.has(error))
+  );
+}
 /** A model request that ran out of retries: the last error, and how many were made. */
 export class RetriesExhausted extends Error {
   constructor(
@@ -462,6 +482,7 @@ export function rejectedParameters(error: unknown): string[] {
 }
 export interface GuardOptions {
   budgets?: Record<RetryKind, RetryBudget>;
+  retryLimit?: number;
   wait?: (milliseconds: number, signal: AbortSignal) => Promise<void>;
   now?: () => number;
   random?: () => number;
@@ -479,9 +500,28 @@ export class ModelGuard {
   ) {}
   async execute(
     request: ModelRequest,
-    handler: (request: ModelRequest) => Promise<ModelResponse>,
+    handler: (
+      request: ModelRequest,
+      retrySend: (failure: unknown) => void,
+    ) => Promise<ModelResponse>,
   ): Promise<ModelResponse> {
-    const counts = new Map<RetryKind, number>();
+    const configured = this.options.retryLimit ?? modelRetryLimit();
+    const limit =
+      Number.isSafeInteger(configured) && configured >= 0
+        ? Math.min(MAX_RETRIES, configured)
+        : DEFAULT_RETRIES;
+    let retries = 0;
+    let timeouts = 0;
+    const exhausted = (error: unknown) =>
+      retries ? new RetriesExhausted(error, retries) : error;
+    // A provider can resend the request with compatibility fields removed. Count
+    // that physical send here too, without counting it again in the outer loop.
+    const retrySend = (error: unknown) => {
+      request.signal.throwIfAborted();
+      if (retries >= limit) throw exhausted(error);
+      request.recovery?.take();
+      retries++;
+    };
     const now = this.options.now ?? Date.now;
     const started = now();
     const budgets = this.options.budgets ?? {
@@ -490,7 +530,6 @@ export class ModelGuard {
     };
     let drops = 0;
     let repeats = 0;
-    let tries = 0;
     let current = request;
     const notice = (event: ModelNotice): void => {
       try {
@@ -501,7 +540,7 @@ export class ModelGuard {
     };
     while (true) {
       request.signal.throwIfAborted();
-      if (tries++ > 0) request.recovery?.take();
+
       const controller = new AbortController();
       const signal = AbortSignal.any([request.signal, controller.signal]);
       let yielded = false;
@@ -554,14 +593,16 @@ export class ModelGuard {
         },
       };
       try {
-        return await handler(guarded);
+        return await handler(guarded, retrySend);
       } catch (original) {
         request.signal.throwIfAborted();
+        if (original instanceof RetriesExhausted) throw original;
         const error = controller.signal.aborted
           ? controller.signal.reason
           : original;
         if (error instanceof TextRepetitionLoop) {
           if (error.answered || repeats >= 2) throw error;
+          retrySend(error);
           current = {
             ...current,
             messages: [
@@ -594,10 +635,11 @@ export class ModelGuard {
         // A timeout or a dropped connection is sent again even after part of the answer
         // came (a proxy's own timeout drops it): nothing of that part is kept
         if (yielded && kind !== 'timeout' && kind !== 'network') throw error;
-        if (!yielded && drops < 4) {
+        if (!yielded && drops < 4 && retries < limit) {
           let dropped = false;
           for (const parameter of rejectedParameters(error))
             if (this.dropParameter(parameter)) {
+              retrySend(error);
               drops++;
               this.downgrades.set(
                 parameter,
@@ -614,51 +656,58 @@ export class ModelGuard {
           if (dropped) continue;
         }
         if (!kind) throw error;
-        const attempts = counts.get(kind) ?? 0;
         const budget = budgets[kind];
+        const max =
+          this.options.budgets || kind === 'inband'
+            ? Math.min(limit, budget.maxRetries)
+            : limit;
         if (
-          attempts >= budget.maxRetries ||
+          retries >= max ||
           (budget.deadlineMs > 0 && now() - started >= budget.deadlineMs)
         )
-          throw attempts ? new RetriesExhausted(error, attempts) : error;
+          throw exhausted(error);
         // The endpoint said when to come back, and that is after this request's last try: asking again before then
         // only delays its answer. A monthly quota that reset sixteen days later kept each agent silent for ten minutes.
         const comeBackMs =
           kind === 'rate_limit' ? retryAfterMs(error) : undefined;
+        const waitMs =
+          comeBackMs ??
+          backoffMs(kind, retries, error, this.options.random, budgets);
+        // A long Retry-After is a single wait. A timer larger than Node accepts
+        // would wake immediately and retry before the endpoint allows it.
         if (
-          comeBackMs !== undefined &&
-          budget.deadlineMs > 0 &&
-          now() - started + comeBackMs > budget.deadlineMs
+          waitMs > 2_147_483_647 ||
+          (budget.deadlineMs > 0 &&
+            now() - started + waitMs > budget.deadlineMs)
         )
-          throw attempts ? new RetriesExhausted(error, attempts) : error;
-        const waitMs = backoffMs(
-          kind,
-          attempts,
-          error,
-          this.options.random,
-          budgets,
-        );
-        counts.set(kind, attempts + 1);
+          throw exhausted(error);
         // Each timeout doubles how long the next request waits for the answer to start
         if (kind === 'timeout')
           current = {
             ...current,
-            timeoutScale: Math.min(TIMEOUT_GROWTH, 2 ** (attempts + 1)),
+            timeoutScale: Math.min(TIMEOUT_GROWTH, 2 ** ++timeouts),
           };
         notice({
           event: 'retry',
           kind,
-          attempt: attempts + 1,
-          max: budget.maxRetries,
+          attempt: retries + 1,
+          max,
           wait_ms: waitMs,
         });
         try {
+          if (timer) clearTimeout(timer);
+          request.retryWait?.(true);
           await (
             this.options.wait ??
             (async (milliseconds, signal) => {
               await delay(milliseconds, undefined, { signal });
             })
           )(waitMs, request.signal);
+          request.signal.throwIfAborted();
+          if (budget.deadlineMs > 0 && now() - started > budget.deadlineMs)
+            throw exhausted(error);
+          retrySend(error);
+          request.retryWait?.(false);
         } catch (error) {
           request.signal.throwIfAborted();
           throw error;

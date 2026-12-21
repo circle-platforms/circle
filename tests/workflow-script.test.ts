@@ -357,10 +357,25 @@ test('the limits read their variables, and a schema that contradicts itself is n
   );
   assert.equal(structuredOutputAttempts({}), 5);
   assert.equal(
+    structuredOutputAttempts({ MAX_STRUCTURED_OUTPUT_RETRIES: '4' }),
+    4,
+  );
+  assert.equal(
+    structuredOutputAttempts({
+      CIRCLE_MAX_STRUCTURED_OUTPUT_RETRIES: '2',
+      MAX_STRUCTURED_OUTPUT_RETRIES: '4',
+    }),
+    2,
+  );
+  assert.equal(
     structuredOutputAttempts({ CIRCLE_MAX_STRUCTURED_OUTPUT_RETRIES: '2' }),
     2,
   );
   assert.equal(agentStallMs({}), 600_000);
+  assert.equal(
+    agentStallMs({ CIRCLE_ASYNC_AGENT_STALL_TIMEOUT_MS: '2147483648' }),
+    600000,
+  );
   assert.equal(
     agentStallMs({ CIRCLE_ASYNC_AGENT_STALL_TIMEOUT_MS: '1800000' }),
     1_800_000,
@@ -453,7 +468,7 @@ test('an agent() call with an option it cannot take is refused before anything s
   const prepared = prepareWorkflowScript(
     META +
       `const refused = []
-for (const options of [{ effort: 'huge' }, { stallMs: -1 }, { label: 3 }, { isolation: 'worktree' }, { agentType: 'nobody' }, { schema: { type: 'array' } }]) {
+for (const options of [{ effort: 'huge' }, { stallMs: -1 }, { stallMs: 2147483648 }, { label: 3 }, { isolation: 'worktree' }, { agentType: 'nobody' }, { schema: { type: 'array' } }]) {
   try { await agent('try', options) } catch (error) { refused.push(error.message) }
 }
 return refused`,
@@ -478,7 +493,8 @@ return refused`,
   });
   assert.deepEqual(JSON.parse(await run.run(new AbortController().signal)), [
     'agent() option effort must be one of minimal, low, medium, high, xhigh, max',
-    'agent() option stallMs must be a number of milliseconds',
+    'agent() option stallMs must be a whole number of milliseconds from 1 to 2147483647; it was -1',
+    'agent() option stallMs must be a whole number of milliseconds from 1 to 2147483647; it was 2147483648',
     'agent() option label must be a string',
     "agent() option isolation: 'worktree' is not supported in Circle yet; agents work in the workspace",
     'agentType nobody is not a subagent this session has',

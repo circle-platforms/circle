@@ -120,13 +120,13 @@ Each `agent()` call starts a subagent on the path `task` takes. It is a session 
 
 ### Results with a schema
 
-With `schema`, the agent gets a `structured_output` tool whose arguments are the schema, and is told to call it once with its result. A call that does not fit is refused before it runs, with the reason, and the agent tries again; ending without calling it counts as a try too. After 5 tries (`CIRCLE_MAX_STRUCTURED_OUTPUT_RETRIES`) the `agent()` call fails with the last reason. The call that fits ends the agent's turn.
+With `schema`, the agent gets a `structured_output` tool whose arguments are the schema, and is told to call it once with its result. A call that does not fit is refused before it runs, with the reason, and the agent tries again; ending without calling it counts as a try too. After 5 tries (`CIRCLE_MAX_STRUCTURED_OUTPUT_RETRIES`) the `agent()` call fails with the last reason. A restart after silence keeps the same count. The call that fits ends the agent's turn.
 
 A schema that cannot be met as written fails the call before any agent starts: one whose root is not `type: 'object'`, one that is not valid JSON Schema, a `required` key that `additionalProperties: false` rules out, a minimum above its maximum, or an empty `enum`.
 
 ### When an agent stalls
 
-An agent whose model sends nothing for 10 minutes while a request is out (`CIRCLE_ASYNC_AGENT_STALL_TIMEOUT_MS`, or `stallMs` on the call) starts over from its prompt, in a new session without the stalled attempt's conversation. Time spent on its tool calls, and waiting for your approval, does not count. A stream the model layer itself gave up on (`CIRCLE_LLM_STALL_TIMEOUT`, after its retries) also starts the agent over. Files the stalled attempt changed stay changed. `/workflows` shows `(retry 1)` after its label.
+An agent whose model sends nothing for 10 minutes while a request is out (`CIRCLE_ASYNC_AGENT_STALL_TIMEOUT_MS`, or `stallMs` on the call) starts over from its prompt, in a new session without the stalled attempt's conversation. Tool calls, approval waits and waits between provider requests do not count. The silence window is a whole number of milliseconds from 1 through 2147483647. A stream the model layer itself gave up on (`CIRCLE_LLM_STALL_TIMEOUT`, after its retries) also starts the agent over. Files the stalled attempt changed stay changed. `/workflows` shows `(retry 1)` after its label.
 
 An agent starts over five times at most. When its sixth attempt ends the same way, its call fails with `agent stalled on all 6 attempts`, `agent lost its reply on all 6 attempts`, or, when the attempts ended in different ways, `agent abandoned after 6 attempts:` and the list.
 

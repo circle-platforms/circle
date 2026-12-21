@@ -368,12 +368,12 @@ export class GatewayModel implements ChatModel {
     );
     try {
       response = await this.sentParameters.run(new Set<string>(), () =>
-        this.guard.execute(request, (current) =>
+        this.guard.execute(request, (current, retrySend) =>
           this.anthropic
-            ? this.completeAnthropic(current)
+            ? this.completeAnthropic(current, retrySend)
             : this.responsesApi
-              ? this.completeResponses(current)
-              : this.completeOpenAI(current),
+              ? this.completeResponses(current, retrySend)
+              : this.completeOpenAI(current, retrySend),
         ),
       );
     } catch (error) {
@@ -1008,7 +1008,10 @@ export class GatewayModel implements ChatModel {
       ? { google: { thought_signature: UNSIGNED_GEMINI_CALL } }
       : undefined;
   }
-  private async completeOpenAI(request: ModelRequest): Promise<ModelResponse> {
+  private async completeOpenAI(
+    request: ModelRequest,
+    retrySend: (failure: unknown) => void,
+  ): Promise<ModelResponse> {
     try {
       return await this.sendOpenAI(request);
     } catch (error) {
@@ -1042,7 +1045,7 @@ export class GatewayModel implements ChatModel {
       )
         this.omitReasoningContent = true;
       else throw error;
-      request.recovery?.take();
+      retrySend(error);
       try {
         request.notice?.({ event: 'thinking_signature_retry' });
       } catch {
@@ -1350,6 +1353,7 @@ export class GatewayModel implements ChatModel {
   }
   private async completeResponses(
     request: ModelRequest,
+    retrySend: (failure: unknown) => void,
   ): Promise<ModelResponse> {
     try {
       return await this.sendResponses(request);
@@ -1361,7 +1365,7 @@ export class GatewayModel implements ChatModel {
           message.role === 'assistant' && this.replaysReasoning(message),
       );
       if (!replayed.length) throw error;
-      request.recovery?.take();
+      retrySend(error);
       // The endpoint cannot read this history's reasoning (another account, or an
       // expired key). Send those turns once more without it, as Anthropic's signed
       // thinking is dropped after the same kind of rejection.
@@ -1662,6 +1666,7 @@ export class GatewayModel implements ChatModel {
   }
   private async completeAnthropic(
     request: ModelRequest,
+    retrySend: (failure: unknown) => void,
   ): Promise<ModelResponse> {
     const projected = this.projectThinking(request);
     try {
@@ -1675,7 +1680,7 @@ export class GatewayModel implements ChatModel {
           message.provider_content?.some(isThinkingBlock),
       );
       if (!signed.length) throw error;
-      request.recovery?.take();
+      retrySend(error);
       // Legacy/imported histories have no scope. Only an explicit server rejection
       // authorizes dropping their signed blocks, once, from requests to this model.
       // Keep original checkpoints intact, and keep newly generated thinking intact.

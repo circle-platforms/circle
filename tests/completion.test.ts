@@ -1,3 +1,4 @@
+import { isModelFailure } from '../src/model_guard.js';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { existsSync, writeFileSync } from 'node:fs';
@@ -84,7 +85,7 @@ for (const [reason, code] of failures) {
       cache_read_tokens: 2,
     };
     const state = setup(t, [{ message, usage }]);
-    await assert.rejects(state.harness.run('go'));
+    await assert.rejects(state.harness.run('go'), isModelFailure);
     assert.equal(state.model.requests.length, 1);
     assert.equal(state.events.filter((e) => e.kind === 'run_end').length, 0);
     const failure = state.events.find((e) => e.kind === 'run_error')!;

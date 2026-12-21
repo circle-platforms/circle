@@ -47,7 +47,7 @@ A list or a page that only shows this conversation's running work holds nothing 
 
 When a notice waits like this and nothing else holds the conversation, the terminal says so as the job ends, with a dim line: `j21 done · download returns · 7m 38s · waits for your message after 20 turns in a row started by jobs`. After `esc` or `ctrl+c` the line ends at `waits for your message`. The desktop application shows the same line as a notice in the conversation, under its last message, with what follows the job's line in the interface language, and [RPC mode](rpc.md#events) writes a `job_notice_waiting` record. The line is not part of the conversation's history: the model reads the notice itself with your next message, and the terminal draws its row, `◆ j21 done · …`, then. Turns that jobs start count from your last message, however long the jobs run, so a long run of jobs, each started in the turn the one before started, reaches the limit.
 
-A turn that failed, because the model did not answer, its service broke off or a compaction was running, is tried again after fifteen seconds, a minute and four minutes. The failed turn has usually read the notice already, so the retry asks the model about the conversation as it stands. After the third it waits for you.
+A model request that fails ends the turn after its [request retries](models.md#when-a-request-fails). Circle waits for your next message. Other failures starting a wake turn, such as a compaction in progress, allow another start after fifteen seconds, a minute and four minutes. After the third retry Circle waits for you.
 
 The [desktop application](desktop.md) starts such a turn too, with these differences:
 
