@@ -1,3 +1,4 @@
+import { isModelFailure } from './model_guard.js';
 import type { AgentRuntime } from './runtime.js';
 import type { JobHold } from './job_notice_words.js';
 
@@ -85,8 +86,10 @@ export class JobWake {
         this.failures = 0;
         this.owed = false;
       },
-      () => {
-        const wait = RETRY_AFTER_MS[this.failures++];
+      (failure) => {
+        const wait = isModelFailure(failure)
+          ? undefined
+          : RETRY_AFTER_MS[this.failures++];
         if (wait === undefined) {
           this.held = true;
           this.owed = false;

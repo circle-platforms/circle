@@ -1046,3 +1046,42 @@ test('Responses wire body puts the notice of a background job into the tool resu
     ['user', told],
   ]);
 });
+test('the Responses repair consumes the last retry before a server error', async (t) => {
+  let sends = 0;
+  const base = await server(t, (_req, res) => {
+    if (++sends === 1) return stream(res, toolTurn);
+    res.writeHead(sends === 2 ? 400 : 503, {
+      'content-type': 'application/json',
+    });
+    res.end(
+      JSON.stringify({
+        error:
+          sends === 2
+            ? {
+                type: 'invalid_request_error',
+                code: 'invalid_encrypted_content',
+                message: 'The encrypted content could not be verified.',
+              }
+            : { message: 'overloaded' },
+      }),
+    );
+  });
+  const home = scratch(t);
+  const client = new GatewayModel(model(base, home).settings, home, undefined, {
+    retryLimit: 1,
+    wait: async () => {},
+  });
+  const user: Message = { id: 'u', role: 'user', content: 'read a.txt' };
+  const first = await client.complete(request([user]));
+  const notices: string[] = [];
+  await assert.rejects(
+    client.complete(
+      request([user, first.message, tool], {
+        notice: (e) => notices.push(e.event),
+      }),
+    ),
+    /gave up after 1 retry/,
+  );
+  assert.equal(sends, 3);
+  assert.deepEqual(notices, ['thinking_signature_retry']);
+});

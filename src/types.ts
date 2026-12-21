@@ -314,6 +314,8 @@ export interface ModelRequest {
   progress?: (
     kind: 'connected' | 'keepalive' | 'text' | 'thinking' | 'tool' | 'usage',
   ) => void;
+  /** Only the outstanding provider request counts toward a child agent's silence window. */
+  retryWait?: (waiting: boolean) => void;
   notice?: (event: ModelNotice) => void;
   /** Wait this many times the configured request timeout for the answer to start. */
   timeoutScale?: number;

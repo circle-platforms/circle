@@ -717,3 +717,25 @@ test('a model workflow waits for its actual completion past the ordinary print l
     assert.equal(wakes, expected);
   }
 });
+test('a model failure ends the wake turn even when another notice is waiting', async (t) => {
+  const { RetriesExhausted, markModelFailure } =
+    await import('../src/model_guard.js');
+  const { state, wake, tick } = setup(t);
+  const refused = new Error('refused');
+  markModelFailure(refused);
+  for (const failure of [
+    new RetriesExhausted(new Error('busy'), 10),
+    refused,
+  ]) {
+    const before = state.starts;
+    wake.personSent();
+    state.start = () => Promise.reject(failure);
+    wake.jobEnded();
+    tick();
+    await settle();
+    tick(600000);
+    assert.equal(state.starts, before + 1);
+    assert.equal(wake.snoozed, true);
+  }
+  assert.equal(state.owed, 0);
+});
