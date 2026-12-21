@@ -4,6 +4,8 @@ All notable changes to Circle are listed here, newest first. Circle generally fo
 
 ## Unreleased
 
+## 1.26.2 - 2026-12-21
+
 ### Changed
 - **Model requests share one retry limit across temporary errors.** Circle allows ten retries by default. Set `CIRCLE_MAX_RETRIES` from 0 to 15. A wait requested by the provider pauses the subagent's silence timer.
 - **Ordinary subagents report failures to their caller.** After ten minutes without model output they stop. Workflow agents can restart up to five times after silence. All starts of the same workflow call share its five attempts to return a value that fits its schema.
