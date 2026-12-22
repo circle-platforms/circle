@@ -44,6 +44,7 @@ import {
   JOB_ROWS,
 } from './strip_rows.js';
 import type { WorkflowRunView } from '../workflows.js';
+import type { WorkflowCommandActivity } from '../workflow_command.js';
 import {
   workflowPage,
   type WorkflowPage,
@@ -157,6 +158,10 @@ export interface ScreenState {
   hoverJob?: string;
   /** This conversation's workflow runs, while one is running or its page is open. */
   workflowRuns?: WorkflowRunView[];
+  workflowCommand?: (
+    run: WorkflowRunView,
+    index: number,
+  ) => WorkflowCommandActivity | undefined;
   /** The workflow run whose page is open, and what the page shows. */
   workflowPage?: WorkflowPageState;
   // The row or button of the run's page under the mouse.
@@ -1028,6 +1033,9 @@ export function renderScreen(
       height: Math.max(1, height - bottom.length - 2 - 2),
       subagents: state.subagents ?? [],
       ...(state.workflowHover ? { hover: state.workflowHover } : {}),
+      ...(state.workflowCommand
+        ? { commandActivity: state.workflowCommand }
+        : {}),
       expanded: Boolean(state.thinkingExpanded),
       ...(state.thinkingSeconds
         ? { thinkingSeconds: state.thinkingSeconds }

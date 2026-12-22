@@ -2400,3 +2400,86 @@ test('an incomplete model reply containing structured_output is a provider failu
   assert.equal(agent.state, 'failed');
   assert.match(agent.error ?? '', /without a complete finish signal/);
 });
+
+test('a running workflow command shows its script and complete masked output only to the initiating session', async (t) => {
+  const paths = folders(t);
+  const task = join(paths.workspace, 'some tools');
+  mkdirSync(task);
+  writeFileSync(
+    join(task, 'work.mjs'),
+    [
+      "import { existsSync,writeFileSync } from 'node:fs';",
+      "console.log('first line');",
+      "console.log('\\x1b[31mchecking records\\x1b[0m');",
+      'console.log(process.argv.at(-1));',
+      "process.stdout.write('partial secret');",
+      "const timer=setInterval(()=>{if(!existsSync('release'))return;clearInterval(timer);writeFileSync('finished','yes');console.log(' complete');},25);",
+    ].join('\n'),
+  );
+  const sampleValue = crypto.randomUUID();
+  saveSecret(paths.home, 'TEST_CREDENTIAL', sampleValue);
+  const command =
+    'node "some tools/work.mjs" --source "project folder" --batch 7 --api-key %TEST_CREDENTIAL%';
+  const script =
+    META('search', ['Work']) +
+    "phase('Work')\nreturn await execute(" +
+    JSON.stringify(command) +
+    ", {label:'collect',timeout:60})\n";
+  const runtime = runtimeFor(
+    t,
+    paths,
+    modelByAsker({ go: [workflowCall('start', { script }), reply('started')] }),
+  );
+  await runtime.initialize();
+  await runtime.harness.run('go');
+  const { run, job } = started(runtime, 'start');
+  const id = run + '-0';
+  const sample = () =>
+    runtime.jobs.commandActivity(runtime.session.id, id, runtime.redact);
+  try {
+    await until(() => Boolean(sample()?.output?.includes('checking records')), {
+      timeout: 20000,
+    });
+    const view = runtime.workflowRunViews()[0]!;
+    const call = view.agents[0]!;
+    assert.equal(call.state, 'running');
+    assert.equal(call.command, true);
+    assert.equal(call.commandTimeout, 60);
+    assert.equal(
+      call.commandPreview,
+      'work.mjs --source … --batch 7 --api-key …',
+    );
+    assert.equal(call.label, 'collect');
+    const data = sample()!;
+    assert.equal(data.line, call.commandPreview);
+    assert.match(data.output!, /first line\nchecking records/);
+    assert.ok((data.bytes ?? 0) > 0);
+    assert.ok(!JSON.stringify(data).includes(sampleValue));
+    assert.doesNotMatch(data.output!, /partial|\x1b/);
+    assert.equal(
+      runtime.jobs.commandActivity('unrelated', id, runtime.redact),
+      undefined,
+    );
+    assert.equal(
+      runtime.jobs.commandActivity(
+        runtime.session.id,
+        run + '-1',
+        runtime.redact,
+      ),
+      undefined,
+    );
+    assert.ok(!JSON.stringify(view).includes('checking records'));
+    assert.ok(!JSON.stringify(view).includes(sampleValue));
+  } finally {
+    writeFileSync(join(paths.workspace, 'release'), '');
+  }
+  assert.equal((await finished(runtime, job)).status, 'done');
+  assert.equal(readFileSync(join(paths.workspace, 'finished'), 'utf8'), 'yes');
+  assert.equal(sample(), undefined);
+  const record = readFileSync(
+    join(runtime.workflowRunsFolder, run, 'run.json'),
+    'utf8',
+  );
+  assert.ok(!record.includes(sampleValue));
+  assert.doesNotMatch(record, /commandPreview|commandTimeout/);
+});

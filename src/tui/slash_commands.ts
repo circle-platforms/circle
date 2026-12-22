@@ -111,7 +111,7 @@ export const BUILTIN_SLASH: SlashCommand[] = [
   },
   {
     name: 'workflows',
-    description: 'Workflow runs: their phases and agents, or stop one',
+    description: 'See workflow phases, commands and agents or stop a run',
   },
   {
     name: 'terminals',
