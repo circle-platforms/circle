@@ -76,7 +76,7 @@ The graphical application lives in `apps/desktop`; `apps/workbench` is its share
 
 Before you change the window, sidebar, composer, overview or drawer modes, read [the owner's layout rules](docs/development/workbench-unification.md#the-owners-layout-rules) and keep to them. A change to one drawer mode is made to all six.
 
-The user has now authorized completing Circle's desktop frontend/backend integration first. Reuse the existing interactive AgentRuntime, connect its actual commands/events/interactions and verify isolated development and packaged execution. B/C/D/E production service integration remains a later phase. Use scripted models and isolated Circle home/workspaces; do not access real Circle data, production equipment or paid model endpoints for development verification.
+The desktop application runs on Circle's interactive AgentRuntime: reuse its commands, events and interactions ([docs/workbench/native-runtime.md](docs/workbench/native-runtime.md)). B/C/D/E production service integration is a later phase. Use scripted models and isolated Circle home/workspaces; do not access real Circle data, production equipment or paid model endpoints for development verification.
 
 Use `CIRCLE_WORKBENCH_DATA_DIR` and synthetic resources for native checks. Do not open real Circle user data. Keep the renderer sandboxed and the preload bridge restricted; workspace file access uses granted handles. Validate both the development app and the packaged app.
 
