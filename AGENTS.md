@@ -52,6 +52,8 @@ Read `docs/development/tui-contract.md` before you change anything on screen. Wh
 Several agents and people may work in this checkout at once.
 
 - Do not commit or push unless the user asked you to.
+- Pushing your own task branch to the owner's private `nas` remote is already allowed. Pushing to GitHub still needs the user's request.
+- Everything pushed to GitHub is public, and a merged branch keeps its earlier commits. Replace the names of companies and customers before that, in files, commit messages, pull requests and issues. If earlier commits contain such a name, squash the work onto a new branch from `origin/main`. Such names may stay in a branch that goes only to `nas`.
 - Use `gh pr merge <number> --merge` to merge through the merge queue. Use `--admin` only for releases.
 - Do not cancel and rerun queued CI runs; rerunning sends them to the back of the queue.
 - When main turns red, revert the commit confirmed to have caused the failure before merging other work. Do not guess which commit caused it.
