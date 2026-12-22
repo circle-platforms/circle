@@ -475,3 +475,82 @@ test('a workflow row keeps its label and title until a click opens the live reco
     assert.match(text(selected.rows).join('\n'), /synthetic task/);
   }
 });
+
+for (const [name, colours] of [
+  ['dark', DEFAULT_DARK],
+  ['light', DEFAULT_LIGHT],
+] as const)
+  test(
+    name +
+      ' workflow commands display their invocation and selected output without an agent conversation',
+    () => {
+      setPalette(buildPalette(...colours));
+      const r = run();
+      const first = agent(0, 'Work', 'step 5', 'running', {
+        command: true,
+        commandPreview: 'collect.ts --source … --batch 1',
+        commandTimeout: 600,
+        tokens: 0,
+      });
+      r.agents = [
+        first,
+        agent(1, 'Work', 'next', 'running', {
+          command: true,
+          commandPreview: 'lint --all',
+        }),
+      ];
+      r.phases = [{ title: 'Work' }];
+      let reads = 0;
+      const opts = {
+        width: 124,
+        height: 10,
+        now: NOW,
+        commandActivity: (current: WorkflowRunView, index: number) => {
+          assert.equal(current, r);
+          assert.equal(index, 0);
+          reads++;
+          return {
+            bytes: 321,
+            pid: 197,
+            output: 'processing rows\nlast complete line',
+          };
+        },
+      };
+      const state = workflowPageState(r.id);
+      const phases = workflowPage(r, state, opts);
+      assert.equal(reads, 0);
+      assert.match(
+        text(phases.rows).join('\n'),
+        /collect\.ts --source … --batch 1/,
+      );
+      for (const width of [124, 72, 48]) {
+        const detail = workflowPage(
+          r,
+          { ...state, view: 'agents', agent: 0, query: 'collect.ts' },
+          { ...opts, width },
+        );
+        assert.deepEqual(detail.order, [0]);
+        assert.ok(detail.stoppable);
+        for (const row of [...detail.band, ...detail.rows])
+          assert.equal(stringWidth(stripAnsi(row)), width, stripAnsi(row));
+        assert.doesNotMatch(text(detail.band).join('\n'), /↑0/);
+        if (width === 124) {
+          const body = text(detail.rows).join('\n');
+          assert.match(body, /\$ collect\.ts --source … --batch 1/);
+          assert.match(body, /pid 197.*timeout.*321 bytes/);
+          assert.match(body, /last complete line/);
+        }
+      }
+      assert.equal(reads, 3);
+      const old = { ...first };
+      delete old.commandPreview;
+      r.agents = [old];
+      const legacy = workflowPage(
+        r,
+        { ...state, view: 'agents', agent: 0 },
+        opts,
+      );
+      assert.equal(reads, 3);
+      assert.match(text(legacy.rows).join('\n'), /running/);
+    },
+  );

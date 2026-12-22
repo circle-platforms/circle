@@ -2934,6 +2934,7 @@ export class AgentRuntime {
             (phase) => phase.title === request.phase,
           )?.model,
         }),
+      maskCommand: (text) => this.redact(text),
       commandRunner: (request, signal) =>
         this.runWorkflowCommand(request, signal, {
           run: id,

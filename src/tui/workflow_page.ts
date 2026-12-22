@@ -14,6 +14,7 @@ import {
   type WorkflowRunView,
 } from '../workflows.js';
 import { agentSteps, detailRows } from './agent_rows.js';
+import type { WorkflowCommandActivity } from '../workflow_command.js';
 import { formatElapsed, formatTokens } from './status_rows.js';
 import { agentActivity, agentTitle, workflowBar } from './strip_rows.js';
 import type { SubagentView } from './subagents.js';
@@ -246,7 +247,15 @@ export function workflowAgentOrder(
             ? agent.state === 'running' || agent.state === 'queued'
             : agent.state === 'failed' || agent.state === 'stopped')) &&
         words.every((word) =>
-          (agent.label + ' ' + (agent.result ?? '') + ' ' + (agent.error ?? ''))
+          (
+            agent.label +
+            ' ' +
+            (agent.commandPreview ?? '') +
+            ' ' +
+            (agent.result ?? '') +
+            ' ' +
+            (agent.error ?? '')
+          )
             .toLowerCase()
             .includes(word),
         ),
@@ -372,6 +381,10 @@ export function workflowPage(
     width: number;
     height: number;
     subagents?: SubagentView[];
+    commandActivity?: (
+      run: WorkflowRunView,
+      index: number,
+    ) => WorkflowCommandActivity | undefined;
     /** The key of the row or button under the mouse. */
     hover?: string;
     expanded?: boolean;
@@ -432,7 +445,9 @@ export function workflowPage(
         ],
         [stateColour(focus.state), ' · ' + stateWord(focus)],
         ...(record ? ([[p.dim, ' · ' + calls + ' calls']] as Segment[]) : []),
-        [p.dim, ' · ↑' + formatTokens(focus.tokens)],
+        ...(focus.command
+          ? []
+          : ([[p.dim, ' · ↑' + formatTokens(focus.tokens)]] as Segment[])),
         ...(focus.started
           ? ([
               [p.dim, ' · ' + formatElapsed(agentSeconds(focus, now))],
@@ -560,7 +575,15 @@ export function workflowPage(
         ' · ' +
         stand.agents.length +
         (stand.total > stand.agents.length ? ' of ' + stand.total : '') +
-        (stand.total === 1 ? ' agent' : ' agents'),
+        (stand.agents.length && stand.agents.every((agent) => agent.command)
+          ? stand.total === 1
+            ? ' command'
+            : ' commands'
+          : stand.agents.some((agent) => agent.command)
+            ? ' tasks'
+            : stand.total === 1
+              ? ' agent'
+              : ' agents'),
     ],
     [
       p.dim,
@@ -636,7 +659,9 @@ export function workflowPage(
                     ? topic === agent.label && record.state !== 'waiting'
                       ? stateWord(agent)
                       : agentActivity(record)
-                    : '—',
+                    : agent.commandPreview
+                      ? middle(agent.commandPreview, doingW)
+                      : '—',
                 ]
               : [
                   on ? p.text : p.dim,
@@ -853,7 +878,36 @@ export function workflowPage(
             p.reset,
         });
       if (record.length) record.push({ row: '' });
-      if (subagent)
+      if (focus.command && focus.commandPreview) {
+        const live =
+          focus.state === 'running' && run.status === 'running'
+            ? options.commandActivity?.(run, focus.index)
+            : undefined;
+        const columns = Math.max(8, rightW - 2);
+        const invocation = live?.line ?? focus.commandPreview;
+        const info = [stateWord(focus)];
+        if (live?.pid !== undefined) info.push('pid ' + live.pid);
+        if (focus.commandTimeout !== undefined)
+          info.push('timeout ' + formatElapsed(focus.commandTimeout));
+        if (live?.bytes !== undefined) info.push(live.bytes + ' bytes');
+        for (const part of wrap('$ ' + invocation, columns))
+          record.push({ row: ' ' + p.em + part + p.reset });
+        for (const part of wrap(info.join(' · '), columns))
+          record.push({ row: ' ' + p.dim + part + p.reset });
+        if (live?.output) {
+          const lines = live.output
+            .split('\n')
+            .slice(-Math.max(1, body - record.length - 1));
+          record.push({ row: '' });
+          for (const output of lines)
+            record.push({
+              row: ' ' + p.text + truncate(output, columns) + p.reset,
+            });
+        }
+        if (focus.result)
+          for (const text of wrap(focus.result, columns))
+            record.push({ row: ' ' + text });
+      } else if (subagent)
         for (const row of detailRows(subagent, {
           width: rightW,
           expanded: Boolean(options.expanded),
@@ -907,7 +961,12 @@ export function workflowPage(
     right = [
       ' ' +
         p.faint +
-        fit([subagent?.name, model].filter(Boolean).join(' · '), rightW - 1) +
+        fit(
+          focus?.commandPreview
+            ? 'command'
+            : [subagent?.name, model].filter(Boolean).join(' · '),
+          rightW - 1,
+        ) +
         p.reset,
       ...window.map((entry) => entry.row),
     ];
@@ -917,12 +976,18 @@ export function workflowPage(
     );
   }
   const rows: string[] = [];
-  for (let index = 0; index < height; index++)
+  for (let index = 0; index < height; index++) {
+    const row = right[index] ?? '';
+    const pad = focus?.commandPreview
+      ? Math.max(0, rightW - stringWidth(row))
+      : 0;
     rows.push(
       (left[index] ?? line([], p.panel_bg, leftW)) +
         ' '.repeat(gap) +
-        (right[index] ?? ''),
+        row +
+        ' '.repeat(pad),
     );
+  }
   return {
     band: bandRows,
     rows,

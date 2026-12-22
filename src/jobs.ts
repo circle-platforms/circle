@@ -2,6 +2,8 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import {
   existsSync,
+  constants,
+  fstatSync,
   mkdirSync,
   openSync,
   closeSync,
@@ -23,6 +25,11 @@ import {
 } from './sandbox.js';
 import { shellProgram } from './confinement.js';
 import { redact } from './redact.js';
+import {
+  workflowCommandPreview,
+  workflowOutputPreview,
+  type WorkflowCommandActivity,
+} from './workflow_command.js';
 import { decodeOutput } from './output_encoding.js';
 import type { Message } from './types.js';
 import stripAnsi from 'strip-ansi';
@@ -340,6 +347,13 @@ export class JobRegistry {
   private entries = new Set<Entry>();
   private jobs = new Map<string, Entry>();
   private executions = new Map<string, Entry>();
+  private reading?: {
+    entry: Entry;
+    at: number;
+    size: number;
+    mtime: number;
+    view: WorkflowCommandActivity;
+  };
   private notices = new Map<string, Job[]>();
   private leftovers = new Set<Entry>();
   private changes = new EventEmitter();
@@ -539,6 +553,78 @@ export class JobRegistry {
       ? structuredClone(matches[0]!.execution!)
       : undefined;
   }
+  /** Only the focused workflow command reads its own private log. No transcript or event carries this tail. */
+  commandActivity(
+    sessionId: string,
+    callId: string,
+    mask: (text: string) => string,
+  ): WorkflowCommandActivity | undefined {
+    const prior = this.reading;
+    const execution = this.executionFor(sessionId, callId);
+    if (
+      !execution ||
+      execution.ownerSessionId !== sessionId ||
+      execution.status !== 'running'
+    )
+      return;
+    const entry = this.executions.get(execution.executionId);
+    if (!entry || entry.finished) return;
+    const now = Date.now();
+    if (prior?.entry === entry && now >= prior.at && now - prior.at < 250)
+      return prior.view;
+    try {
+      const fd = openSync(
+        entry.path,
+        constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+      );
+      try {
+        const stat = fstatSync(fd);
+        if (!stat.isFile()) return;
+        const { size, mtimeMs: mtime } = stat;
+        if (
+          prior?.entry === entry &&
+          prior.size === size &&
+          prior.mtime === mtime &&
+          prior.view.pid === execution.pid
+        ) {
+          prior.at = now;
+          return prior.view;
+        }
+        const view: WorkflowCommandActivity = {
+          bytes: size,
+          ...(execution.pid !== undefined ? { pid: execution.pid } : {}),
+          ...(execution.displayCommand
+            ? { line: workflowCommandPreview(mask(execution.displayCommand)) }
+            : {}),
+        };
+        if (size > 0) {
+          // Do not expose either edge of a split credential. Only complete lines
+          // can be passed to the session's redactor and then to the renderer.
+          const buffer = Buffer.alloc(Math.min(size, 16384));
+          const start = size - buffer.length;
+          const read = readSync(fd, buffer, 0, buffer.length, start);
+          const text = decodeOutput(buffer.subarray(0, read), {
+            cutStart: start > 0,
+          });
+          const end = text.lastIndexOf('\n');
+          const first = start > 0 ? text.indexOf('\n') + 1 : 0;
+          if ((start === 0 || first > 0) && end > first) {
+            const safe = workflowOutputPreview(
+              mask(plainJobOutput(text.slice(first, end))),
+              entry.command,
+            );
+            view.output = safe.trimEnd();
+          }
+        }
+        this.reading = { entry, at: now, size, mtime, view };
+        return view;
+      } finally {
+        closeSync(fd);
+      }
+    } catch {
+      return;
+    }
+  }
   executionForUserShell(
     executionSessionId: string,
     userShellId: string,
@@ -585,6 +671,7 @@ export class JobRegistry {
   private finish(entry: Entry): void {
     if (entry.finished) return;
     entry.finished = true;
+    if (this.reading?.entry === entry) this.reading = undefined;
     try {
       entry.unsubscribeCoverage?.();
     } catch {

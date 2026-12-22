@@ -14,6 +14,11 @@ import { parseToolInput } from './tool_call_compat.js';
 import type { CommandResult } from './types.js';
 import { newTraceId } from './sandbox.js';
 import {
+  workflowCommandPreview,
+  workflowCommandLabel,
+  workflowLabelText,
+} from './workflow_command.js';
+import {
   ScriptWorker,
   WORKFLOW_NAME,
   type PreparedScript,
@@ -237,6 +242,9 @@ export interface WorkflowAgentView {
   /** The start of what it returned. */
   result?: string;
   command?: true;
+  /** Live display only. The command sent for execution and the replay key are separate. */
+  commandPreview?: string;
+  commandTimeout?: number;
 }
 /** One run, as /workflows shows it. */
 export interface WorkflowRunView {
@@ -404,6 +412,7 @@ export interface WorkflowRunOptions {
   scriptFile: string;
   runner: AgentRunner;
   commandRunner?: CommandRunner;
+  maskCommand?: (text: string) => string;
   /** Checks an agent type before the agent starts: why it cannot be used, or nothing. */
   checkAgentType?: (name: string) => string | undefined;
   /** The run this one relaunches: its journal is replayed. */
@@ -591,6 +600,10 @@ export class WorkflowRun {
   private save(): void {
     const record: RunRecord = {
       ...this.view,
+      agents: this.view.agents.map(
+        ({ commandPreview: _line, commandTimeout: _timeout, ...record }) =>
+          record,
+      ),
       scriptFile: this.options.scriptFile,
       ...(this.options.args !== undefined ? { args: this.options.args } : {}),
     };
@@ -768,7 +781,13 @@ export class WorkflowRun {
     const index = this.calls.length;
     const phase = text('phase') ?? this.phase;
     this.notePhase(phase);
-    const label = text('label') ?? `$ ${firstLine(command, 58)}`;
+    const custom = text('label');
+    const label = custom ?? '$ ' + firstLine(command, 58);
+    const masked = this.options.maskCommand?.(command) ?? command;
+    const display =
+      custom !== undefined
+        ? workflowLabelText(this.options.maskCommand?.(custom) ?? custom)
+        : '$ ' + firstLine(workflowCommandLabel(masked), 58);
     const request: AgentRequest = {
       index,
       prompt: '',
@@ -781,23 +800,33 @@ export class WorkflowRun {
       .update(JSON.stringify(['command', command, request.timeout]))
       .digest('hex');
     this.commands++;
-    this.issue(request, key, this.stallMs(), ends);
+    this.issue(request, key, this.stallMs(), ends, {
+      label: display,
+      preview: workflowCommandPreview(masked),
+    });
   }
   private issue(
     request: AgentRequest,
     key: string,
     stallMs: number,
     ends: Pick<Call, 'resolve' | 'reject'>,
+    command?: { label: string; preview: string },
   ): void {
     const view: WorkflowAgentView = {
       index: request.index,
-      label: request.label,
+      label: command?.label ?? request.label,
       phase: request.phase,
       state: 'queued',
       attempt: 0,
       endings: [],
       tokens: 0,
-      ...(request.command !== undefined ? { command: true as const } : {}),
+      ...(command !== undefined
+        ? {
+            command: true as const,
+            commandPreview: command.preview,
+            commandTimeout: request.timeout ?? COMMAND_SECONDS,
+          }
+        : {}),
     };
     this.view.agents.push(view);
     const call: Call = {
@@ -849,7 +878,7 @@ export class WorkflowRun {
         t: 'start',
         i: call.index,
         key: call.key,
-        label: call.request.label,
+        label: call.view.label,
       });
       this.startLive(call);
     }
@@ -870,7 +899,7 @@ export class WorkflowRun {
         t: 'start',
         i: call.index,
         key: call.key,
-        label: call.request.label,
+        label: call.view.label,
       });
       const before = replay.ends.get(event.i);
       if (before?.status === 'done') {

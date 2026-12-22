@@ -974,6 +974,17 @@ export class SessionApp {
       )
         this.state.workflowPage = undefined;
       if (!this.state.workflowPage) this.state.workflowHover = undefined;
+      this.state.workflowCommand = this.state.workflowPage
+        ? (run, index) => {
+            const runtime = this.runtime;
+            if (!runtime || runtime.session.id !== run.sessionId) return;
+            return runtime.jobs.commandActivity(
+              run.sessionId,
+              run.id + '-' + index,
+              (text) => runtime.redact(text),
+            );
+          }
+        : undefined;
       this.state.renderToolResult = (message) => {
         const renderer = this.runtime!.extensions.renderer(message.name || '');
         if (!renderer) return undefined;
