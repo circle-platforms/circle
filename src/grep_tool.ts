@@ -62,10 +62,62 @@ function notSearchedNote(counts: Record<SkipReason, number>): string {
   );
 }
 const REGEX_HINT =
-  'Note: grep matches literal text, not regex, so characters like ' +
-  '`|`, `.*`, and `\\.` are searched verbatim. Search for the literal ' +
-  'text you need instead; for `|` alternation, run a separate search ' +
-  'per alternative.';
+  'Note: grep matches literal text; of regex syntax it reads only `|` and ' +
+  '`.*`, so this pattern was searched verbatim. Search for the literal ' +
+  'text you need instead.';
+/**
+ * What a pattern written as a regex asks for, where `|` and `.*` are all it uses: the alternatives, each as the pieces a line holds in this
+ * order. Undefined for any other regex, which stays refused by a note. Plain text search does this without a regex engine, so no line can stall it.
+ */
+export function plainAlternatives(pattern: string): string[][] | undefined {
+  const alternatives: string[][] = [['']];
+  const last = (): string[] => alternatives.at(-1)!;
+  for (let at = 0; at < pattern.length; at++) {
+    const char = pattern[at]!;
+    const next = pattern[at + 1];
+    if (char === '|' || (char === '\\' && next === '|')) {
+      if (char === '\\') at++;
+      alternatives.push(['']);
+    } else if (char === '.' && (next === '*' || next === '+')) {
+      at++;
+      last().push('');
+    } else if (char === '\\') {
+      if (next === undefined || /[A-Za-z0-9]/.test(next)) return undefined;
+      at++;
+      last()[last().length - 1] += next;
+    } else if (/[()[\]{}^$*+?]/.test(char)) return undefined;
+    else last()[last().length - 1] += char;
+  }
+  const pieces = alternatives.map((parts) => parts.filter(Boolean));
+  if (pieces.some((parts) => parts.length === 0)) return undefined;
+  return pieces.length === 1 &&
+    pieces[0]!.length === 1 &&
+    pieces[0]![0] === pattern
+    ? undefined
+    : pieces;
+}
+function alternativesNote(alternatives: string[][]): string {
+  return (
+    'Note: no line holds the pattern as literal text, so it was searched as ' +
+    alternatives.map((parts) => `\`${parts.join('.*')}\``).join(' or ') +
+    '. Only `|` and `.*` are read this way; other regex syntax is not.'
+  );
+}
+/** The first piece of the first alternative a line holds, or undefined. */
+function heldPiece(line: string, alternatives: string[][]): string | undefined {
+  for (const parts of alternatives) {
+    let from = 0;
+    if (
+      parts.every((part) => {
+        const at = line.indexOf(part, from);
+        from = at + part.length;
+        return at >= 0;
+      })
+    )
+      return parts[0];
+  }
+  return undefined;
+}
 const OUTPUT_MODES = ['files_with_matches', 'content', 'count'] as const;
 type OutputMode = (typeof OUTPUT_MODES)[number];
 
@@ -74,7 +126,8 @@ export const GREP_SCHEMA: Record<string, unknown> = {
   properties: {
     pattern: {
       type: 'string',
-      description: 'Text pattern to search for (literal string, not regex).',
+      description:
+        'Text to search for, taken literally. When no line holds it literally, `|` is read as "or" and `.*` as any text between; no other regex syntax works.',
     },
     path: {
       type: 'string',
@@ -247,49 +300,63 @@ export async function grepSearch(
     files = []; // a path that does not exist has no matches
   }
   const show = pathShower(sandbox);
-  const results = new Map<string, [number, string][]>();
+  const results = new Map<string, [number, string, string][]>();
   const counts: Record<SkipReason, number> = {
     too_big: 0,
     not_utf8: 0,
     unreadable: 0,
   };
-  // Raw byte pre-filter only works for ASCII patterns because non-ASCII encodings (e.g. GBK) differ from UTF-8 bytes.
-  const needle = Buffer.from(pattern, 'utf8');
-  const bytesFirst = needle.every((byte) => byte < 0x80);
   let total = 0;
   let truncated = false;
-  search: for (const file of files) {
-    signal.throwIfAborted();
-    const read = readSearchableFile(sandbox, file, root, directory);
-    if ('excluded' in read) continue;
-    if ('skip' in read) {
-      counts[read.skip]++;
-      continue;
-    }
-    if (bytesFirst && !read.data.includes(needle)) continue;
-    let text: string;
-    try {
-      text = new TextDecoder('utf-8', { fatal: true }).decode(read.data);
-    } catch {
-      counts.not_utf8++;
-      continue;
-    }
-    if (!bytesFirst && !text.includes(pattern)) continue;
-    const lines = text.split('\n');
-    if (lines.at(-1) === '') lines.pop();
-    const shown = show(file);
-    for (let index = 0; index < lines.length; index++) {
-      const line = lines[index]!.replace(/\r$/, '');
-      if (!line.includes(pattern)) continue;
-      if (total >= cap) {
-        truncated = true;
-        break search;
+  const search = (alternatives: string[][]): void => {
+    // Raw byte pre-filter only works for ASCII patterns because non-ASCII encodings (e.g. GBK) differ from UTF-8 bytes.
+    const needles = alternatives.map((parts) => Buffer.from(parts[0]!, 'utf8'));
+    const bytesFirst = needles.every((needle) =>
+      needle.every((byte) => byte < 0x80),
+    );
+    for (const reason of SKIP_REASONS) counts[reason] = 0;
+    for (const file of files) {
+      signal.throwIfAborted();
+      const read = readSearchableFile(sandbox, file, root, directory);
+      if ('excluded' in read) continue;
+      if ('skip' in read) {
+        counts[read.skip]++;
+        continue;
       }
-      if (!results.has(shown)) results.set(shown, []);
-      results.get(shown)!.push([index + 1, line]);
-      total++;
+      if (bytesFirst && !needles.some((needle) => read.data.includes(needle)))
+        continue;
+      let text: string;
+      try {
+        text = new TextDecoder('utf-8', { fatal: true }).decode(read.data);
+      } catch {
+        counts.not_utf8++;
+        continue;
+      }
+      if (
+        !bytesFirst &&
+        !alternatives.some((parts) => text.includes(parts[0]!))
+      )
+        continue;
+      const lines = text.split('\n');
+      if (lines.at(-1) === '') lines.pop();
+      const shown = show(file);
+      for (let index = 0; index < lines.length; index++) {
+        const line = lines[index]!.replace(/\r$/, '');
+        const held = heldPiece(line, alternatives);
+        if (held === undefined) continue;
+        if (total >= cap) {
+          truncated = true;
+          return;
+        }
+        if (!results.has(shown)) results.set(shown, []);
+        results.get(shown)!.push([index + 1, line, held]);
+        total++;
+      }
     }
-  }
+  };
+  search([[pattern]]);
+  const alternatives = results.size ? undefined : plainAlternatives(pattern);
+  if (alternatives) search(alternatives);
   let body: string;
   const paths = [...results.keys()].sort();
   if (!paths.length) body = 'No matches found';
@@ -304,7 +371,7 @@ export async function grepSearch(
         `${path}:`,
         ...results
           .get(path)!
-          .map(([line, text]) => `  ${line}: ${matchedLine(text, pattern)}`),
+          .map(([line, text, held]) => `  ${line}: ${matchedLine(text, held)}`),
       ])
       .join('\n');
   body = truncate(body);
@@ -312,6 +379,7 @@ export async function grepSearch(
   const missed = notSearchedNote(counts);
   if (missed) notes.push(missed);
   if (truncated) notes.push(GREP_TRUNCATION_NOTE);
-  if (!paths.length && looksLikeRegex(pattern)) notes.push(REGEX_HINT);
+  if (alternatives) notes.push(alternativesNote(alternatives));
+  else if (!paths.length && looksLikeRegex(pattern)) notes.push(REGEX_HINT);
   return notes.length ? `${body}\n\n${notes.join('\n\n')}` : body;
 }

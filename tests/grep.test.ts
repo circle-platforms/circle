@@ -11,6 +11,7 @@ import { buildTools } from '../src/tools.js';
 import {
   GREP_TRUNCATION_NOTE,
   matchedLine,
+  plainAlternatives,
   readSearchableFile,
 } from '../src/grep_tool.js';
 import { MAX_LINE_CHARS } from '../src/file_read.js';
@@ -90,9 +91,23 @@ test('grep lists matching files by default, and shows content or counts on reque
   // The pattern is literal text.
   assert.equal(await run({ pattern: 'log.*Error' }), '/regex.txt');
   assert.equal(await run({ pattern: 'a|b' }), '/regex.txt');
+  // Text no line holds literally is read as alternatives where `|` and `.*` are all it uses.
+  const note = (read: string): string =>
+    `Note: no line holds the pattern as literal text, so it was searched as ${read}. Only \`|\` and \`.*\` are read this way; other regex syntax is not.`;
   assert.equal(
-    await run({ pattern: 'needle|nothing' }),
-    'No matches found\n\nNote: grep matches literal text, not regex, so characters like `|`, `.*`, and `\\.` are searched verbatim. Search for the literal text you need instead; for `|` alternation, run a separate search per alternative.',
+    await run({
+      pattern: 'const.*= 2|nothing',
+      output_mode: 'content',
+    }),
+    `/src/app/view.ts:\n  1: const needle = 2;\n/top.py:\n  2: nothing\n\n${note('`const.*= 2` or `nothing`')}`,
+  );
+  assert.equal(
+    await run({ pattern: 'absent|gone' }),
+    `No matches found\n\n${note('`absent` or `gone`')}`,
+  );
+  assert.equal(
+    await run({ pattern: '(needle|\\d+)' }),
+    'No matches found\n\nNote: grep matches literal text; of regex syntax it reads only `|` and `.*`, so this pattern was searched verbatim. Search for the literal text you need instead.',
   );
   assert.equal(await run({ pattern: 'absent' }), 'No matches found');
   assert.equal(
@@ -388,4 +403,11 @@ test('a window of a very long line does not cut a character in two', () => {
   const shown = matchedLine(line, 'needle');
   assert.equal(Buffer.from(shown).toString(), shown);
   assert.match(shown, /\n {4}char_offset 2100: …😀z{239}needlez{239}😀…$/);
+});
+
+test('a pattern is split into plain alternatives only where | and .* are all the regex it uses', () => {
+  assert.deepEqual(plainAlternatives('a b|c\\.d.*e'), [['a b'], ['c.d', 'e']]);
+  assert.deepEqual(plainAlternatives('one\\|two'), [['one'], ['two']]);
+  for (const pattern of ['plain', 'a|', '|', '.*', 'a[bc]|d', 'a\\d', '^a|b'])
+    assert.equal(plainAlternatives(pattern), undefined, pattern);
 });
