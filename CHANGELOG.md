@@ -7,17 +7,19 @@ All notable changes to Circle are listed here, newest first. Circle generally fo
 ## 1.26.5 - 2026-12-23
 
 ### Added
-- **A build says which commit it was made from.** The welcome screen, the top row, the desktop application's about page and the version that MCP servers and a Hub are told carry it, as in `1.26.5+0c47b795`. `circle --print-build` prints the full commit without opening a session, and whether the sources held uncommitted changes. `circle --version` still prints the version alone. See [Which build this is](docs/cli.md#which-build-this-is).
+- **A build says which commit it was made from.** The welcome screen, the top row, the desktop application's about page and the version that MCP servers and a Hub are told carry it, as in `1.26.5+0c47b795`. `circle --print-build` prints the full commit, and whether the sources held uncommitted changes, without opening a session or touching the data folder. `circle --version` still prints the version alone. See [Which build this is](docs/cli.md#which-build-this-is).
 
 ### Changed
 - **`replay_reasoning` knows Alibaba Cloud Model Studio.** With this setting a model is sent its earlier reasoning back, and does not start each tool call without what it had worked out before. `qwen3.8-flash`, `qwen4-max` and the other models that keep it by default need no more than that; for another one, such as `qwen3.7-plus`, the request now also asks Model Studio to keep it. It stays off unless you set it: in two rounds of four real tasks the work took 41% and 25% less time with it, and readers who did not know which was which preferred the work done without it in five of eight pairs. See [Connect an endpoint](docs/models.md#connect-an-endpoint).
 - **`read_file` says when the file goes on.** An answer that ends at 2,000 lines, or at the 75,000 characters it now holds at most, says which lines it has and where to read on. A longer one used to be put aside in a file, and the model got its first 1,600 characters. A tab now stands between a line's number and its text, so that the blank is not taken for indentation.
 
 ### Fixed
+- **`edit_file` puts the new text in as it is written.** A new text with `$'`, `$&` or `$$` in it, as at the end of `grep -c 'READY$'`, brought parts of the file with it, and the answer said that the file was edited.
+- **A secret in a background command no longer reaches the model.** A background job without a description was titled with the command as it ran, the secret's value in it. Reminders about running jobs sent that title to the model, and the job list showed it. The title, and the refusal of a command that starts with a long `sleep`, now name the secret instead, as the approval card does.
 - **A secret in a command no longer shows in the process list.** A command that a saved secret's value went into was an argument of the shell, which every process of the computer can read. The shell now reads it from a pipe of its own, for the model's commands, a workflow's and a bot's, and a script run with `skill_run` gets such arguments the same way. On Windows the command line of `cmd.exe` still shows it. See [Secrets by name](docs/security.md#secrets-by-name).
 - **A search of one file says when it did not look into it.** For a file over 10 MB, a binary or credential file and a path that does not exist, `grep` answered `No matches found`. Its description now says that it reads `|` and `.*`, and no longer sends the model to `rg` in a shell.
 - **Answers keep their reasoning when older tool output is shortened.** Reasoning that goes back to the model as text was taken out of every answer after the first shortened output.
-- **What was cut is said where it was cut.** `glob` says how many paths there are when it lists the first 5,000 of them, and a tool call lost at the output limit is told how many tokens one response holds.
+- **What was cut is said where it was cut.** Of an answer over 80,000 characters the model now gets the last 800 beside the first 1,600, where a command says its exit code, and `grep` stops short of that with its notes. `glob` says how many paths there are when it lists the first 5,000 of them, and a tool call lost at the output limit is told how many tokens one response holds.
 
 ## 1.26.4 - 2026-12-23
 
