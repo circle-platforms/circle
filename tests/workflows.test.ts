@@ -389,6 +389,78 @@ return { counted, contradiction, missed }
   assert.equal(view!.agents.length, 2);
 });
 
+test('an agent that spends its model requests before it hands back a value fails its call with their number, not as a value that does not fit', async (t) => {
+  const paths = folders(t);
+  mkdirSync(join(paths.home, 'agents'), { recursive: true });
+  writeFileSync(
+    join(paths.home, 'agents', 'brief.md'),
+    '---\nname: brief\ndescription: Works within three requests.\nmaxTurns: 3\n---\nCount files.\n',
+  );
+  const options = JSON.stringify({
+    agentType: 'brief',
+    schema: {
+      type: 'object',
+      required: ['count'],
+      properties: { count: { type: 'integer' } },
+    },
+  });
+  const script =
+    META('spent') +
+    `const missed = []
+for (const prompt of ['look around', 'miss once', 'only talk'])
+  try { await agent(prompt, ${options}) } catch (error) { missed.push(error.message) }
+return missed
+`;
+  const look = (id: string) =>
+    reply('', [{ id, name: 'ls', args: { path: '.' } }]);
+  const model = modelByAsker({
+    go: [workflowCall('w1', { script }), reply('started')],
+    'look around': [look('a1'), look('a2'), look('a3')],
+    'miss once': [look('b1'), structured('b2', { count: 'many' }), look('b3')],
+    // Its last request is an answer: told to call the tool, it has none left for that
+    'only talk': [look('c1'), look('c2'), reply('There are two.')],
+  });
+  const runtime = runtimeFor(t, paths, model);
+  await runtime.initialize();
+  await runtime.harness.run('go');
+  const { job } = started(runtime, 'w1');
+  const ended = await finished(runtime, job);
+  assert.equal(ended.status, 'done');
+  const [view] = runtime.workflowRunViews();
+  const spent =
+    'the agent used all 3 model requests (maxTurns) and handed back no result';
+  const missed = JSON.parse(
+    readFileSync(
+      join(runtime.workflowRunsFolder, view!.id, 'result.txt'),
+      'utf8',
+    ),
+  );
+  assert.equal(missed[0], spent);
+  // What it tried before is told after that, with the count of tries
+  assert.match(
+    missed[1],
+    /^the agent used all 3 model requests \(maxTurns\) and handed back no result after 1 try: structured_output was called with invalid arguments: \/count: must be integer/,
+  );
+  assert.equal(
+    missed[2],
+    `${spent} after 1 try: it ended without calling structured_output`,
+  );
+  for (const prompt of ['look around', 'miss once', 'only talk'])
+    assert.equal(requestsOf(model, prompt).length, 3, prompt);
+  // The same words in what the run's page and the workbench show, in the run's log and in its journal
+  assert.equal(view!.agents[0]!.state, 'failed');
+  assert.equal(view!.agents[0]!.error, spent);
+  assert.ok(
+    readFileSync(ended.outputPath, 'utf8').includes(`look around: ${spent}\n`),
+  );
+  assert.deepEqual(
+    readJournal(
+      join(runtime.workflowRunsFolder, view!.id, 'journal.jsonl'),
+    ).flatMap((event) => (event.t === 'end' ? [event.error] : [])),
+    missed,
+  );
+});
+
 test('an agent whose model goes silent starts over from its prompt, five times at most, and then fails its call', async (t) => {
   const paths = folders(t);
   // The stall window's clock is the test's: a window ends when the test says so

@@ -2031,10 +2031,15 @@ export class AgentRuntime {
             },
           );
       let structuredError = '';
-      const structuredFailure = (why: string): AgentCallError => {
+      const structuredFailure = (
+        why: string,
+        what = "the agent's output did not fit its schema",
+      ): AgentCallError => {
         const structuredTries = launch!.structured.used;
         return new AgentCallError(
-          `the agent's output did not fit its schema after ${structuredTries} ${structuredTries === 1 ? 'try' : 'tries'}: ${why}`,
+          why
+            ? `${what} after ${structuredTries} ${structuredTries === 1 ? 'try' : 'tries'}: ${why}`
+            : what,
         );
       };
       const interact = async <T>(
@@ -2478,11 +2483,14 @@ export class AgentRuntime {
           while (launch?.schema && launch.value === undefined) {
             if (launch.failure) throw launch.failure;
             signal.throwIfAborted();
+            // Its requests ran out: no try of its own, and nothing that did not fit
+            if (child.stoppedAtTurnLimit)
+              throw structuredFailure(
+                structuredError,
+                `the agent used all ${file?.maxTurns} model ${file?.maxTurns === 1 ? 'request' : 'requests'} (maxTurns) and handed back no result`,
+              );
             launch.structured.used++;
-            if (
-              child.stoppedAtTurnLimit ||
-              launch.structured.used >= launch.structured.limit
-            )
+            if (launch.structured.used >= launch.structured.limit)
               throw structuredFailure(
                 structuredError || 'it ended without calling structured_output',
               );
