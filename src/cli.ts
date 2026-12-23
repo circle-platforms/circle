@@ -587,6 +587,15 @@ export function reportProjectHooks(
       'circle: --approve-hooks is no longer needed: a trusted folder runs its hooks\n',
     );
 }
+/** What the program prints of itself and exits: no request is made, and the data folder is neither read nor written. */
+const OF_ITSELF = new Set([
+  '-v',
+  '--version',
+  '-h',
+  '--help',
+  '--print-home',
+  '--print-build',
+]);
 let networkConfigured = false;
 export async function main(argv = process.argv.slice(2)): Promise<number> {
   let runtime: import('./runtime.js').AgentRuntime | undefined;
@@ -594,7 +603,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
   try {
     // HTTPS_PROXY, NO_PROXY, SSL_CERT_FILE and SSL_CERT_DIR, and trust_cert_files from
     // settings, before the first request (the update check and `circle update` need them too)
-    if (!networkConfigured) {
+    if (!networkConfigured && !(argv.length === 1 && OF_ITSELF.has(argv[0]!))) {
       networkConfigured = true;
       const network = initializeNetwork(circleHome());
       for (const problem of network.problems)

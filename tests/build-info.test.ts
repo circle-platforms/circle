@@ -4,16 +4,18 @@ import { spawnSync } from 'node:child_process';
 import {
   cpSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { join } from 'node:path';
+import { rootCertificates } from 'node:tls';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import stripAnsi from 'strip-ansi';
 import { buildVersion, readBuildInfo } from '../src/build_info.js';
 import { compareVersions, validVersion, VERSION } from '../src/version.js';
-import { defaultSettings } from '../src/settings.js';
+import { defaultSettings, saveSettings } from '../src/settings.js';
 import { readCheckout } from '../scripts/build-info.mjs';
 import { copyRuntimeAssets } from '../apps/desktop/scripts/runtime-assets.mjs';
 import { cleanup, scratch } from './helpers.js';
@@ -153,11 +155,18 @@ test('a build says its commit when it is asked, in the terminal and to a server 
       env: { ...process.env, CIRCLE_HOME: home },
       encoding: 'utf8',
     });
+  // Of a folder whose settings name an authority a session would write a bundle of them into it
+  const settings = defaultSettings();
+  settings.trust_cert_files = [join(root, 'authority.pem')];
+  writeFileSync(settings.trust_cert_files[0]!, rootCertificates[0]!);
+  saveSettings(settings, home);
   const asked = ask('--print-build');
   assert.equal(asked.status, 0, asked.stderr);
   assert.deepEqual(JSON.parse(asked.stdout), build);
   // What the installers of every release compare stays the version alone
   assert.equal(ask('--version').stdout, VERSION + '\n');
+  assert.equal(asked.stderr, '');
+  assert.deepEqual(readdirSync(home), ['settings.json']);
 
   const load = (name: string) =>
     import(pathToFileURL(join(root, 'src', name)).href);
