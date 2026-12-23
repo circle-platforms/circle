@@ -7,6 +7,7 @@ All notable changes to Circle are listed here, newest first. Circle generally fo
 ## 1.26.4 - 2026-12-23
 
 ### Fixed
+- **An answer that breaks off is asked for again.** When the endpoint reports an error in the middle of an answer, Circle sends the request again instead of ending the agent. The time it keeps trying counts from the failure, not from the start of a long answer.
 - **Two Circles that start at once both get their skills.** When another Circle with the same data folder has just put a skill of the hub in place, this one takes it as installed. A skill folder left without a readable `pack.json` is moved to the backup folder and installed again.
 
 ## 1.26.3 - 2026-12-23

@@ -432,6 +432,33 @@ test('each timeout doubles how long the next request waits for the answer to sta
   assert.equal(result.message.content, 'whole');
   assert.equal(attempts, 2);
 });
+test('an answer that breaks off with an error in its stream is asked for again, however long it had run', async () => {
+  let now = 0,
+    attempts = 0;
+  const guard = new ModelGuard(() => false, {
+    wait: async (ms) => {
+      now += ms;
+    },
+    now: () => now,
+  });
+  const result = await guard.execute(request(), async (current) => {
+    if (++attempts > 2) return answer('whole');
+    current.token('half an ans');
+    // Longer than the time a kind of failure is retried for: it counts from the failure.
+    now += 20 * 60_000;
+    throw new OpenAI.APIError(
+      undefined,
+      {
+        code: 'INTERNAL',
+        message: 'h2 protocol error: error reading a body from connection',
+      },
+      undefined,
+      undefined,
+    );
+  });
+  assert.equal(result.message.content, 'whole');
+  assert.equal(attempts, 3);
+});
 test('a request that times out waits longer the next time, so a slow endpoint answers in the end', async (t) => {
   const before = process.env.CIRCLE_LLM_TIMEOUT;
   process.env.CIRCLE_LLM_TIMEOUT = '5';

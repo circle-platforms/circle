@@ -523,7 +523,7 @@ export class ModelGuard {
       retries++;
     };
     const now = this.options.now ?? Date.now;
-    const started = now();
+    let since = now();
     const budgets = this.options.budgets ?? {
       ...BUDGETS,
       rate_limit: rateLimitBudget(),
@@ -634,7 +634,15 @@ export class ModelGuard {
         const kind = errorKind(error);
         // A timeout or a dropped connection is sent again even after part of the answer
         // came (a proxy's own timeout drops it): nothing of that part is kept
-        if (yielded && kind !== 'timeout' && kind !== 'network') throw error;
+        if (
+          yielded &&
+          kind !== 'timeout' &&
+          kind !== 'network' &&
+          kind !== 'inband'
+        )
+          throw error;
+        // An answer that had begun ran as long as it ran: the time to give up in counts from its failure.
+        if (yielded) since = now();
         if (!yielded && drops < 4 && retries < limit) {
           let dropped = false;
           for (const parameter of rejectedParameters(error))
@@ -663,7 +671,7 @@ export class ModelGuard {
             : limit;
         if (
           retries >= max ||
-          (budget.deadlineMs > 0 && now() - started >= budget.deadlineMs)
+          (budget.deadlineMs > 0 && now() - since >= budget.deadlineMs)
         )
           throw exhausted(error);
         // The endpoint said when to come back, and that is after this request's last try: asking again before then
@@ -677,8 +685,7 @@ export class ModelGuard {
         // would wake immediately and retry before the endpoint allows it.
         if (
           waitMs > 2_147_483_647 ||
-          (budget.deadlineMs > 0 &&
-            now() - started + waitMs > budget.deadlineMs)
+          (budget.deadlineMs > 0 && now() - since + waitMs > budget.deadlineMs)
         )
           throw exhausted(error);
         // Each timeout doubles how long the next request waits for the answer to start
@@ -704,7 +711,7 @@ export class ModelGuard {
             })
           )(waitMs, request.signal);
           request.signal.throwIfAborted();
-          if (budget.deadlineMs > 0 && now() - started > budget.deadlineMs)
+          if (budget.deadlineMs > 0 && now() - since > budget.deadlineMs)
             throw exhausted(error);
           retrySend(error);
           request.retryWait?.(false);
