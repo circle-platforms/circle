@@ -4,29 +4,40 @@ All notable changes to Circle are listed here, newest first. Circle generally fo
 
 ## Unreleased
 
+## 1.26.4 - 2026-12-23
+
+### Fixed
+
+- **Two Circles that start at once both get their skills.** When another Circle with the same data folder has just put a skill of the hub in place, this one takes it as installed. A skill folder left without a readable `pack.json` is moved to the backup folder and installed again.
+
 ## 1.26.3 - 2026-12-23
 
 ### Added
+
 - **A workflow's running commands say what they run.** The row of a running command shows the program or script, the tool it was asked for and its options next to the label, as in `tasks.ts next --label … --part 2`. Values stay hidden. Open the row for the process ID, time limit, output size and the latest lines of output.
 
 ### Fixed
+
 - **A search pattern with `|` or `.*` finds its alternatives.** When no line holds such a pattern literally, the search reads it as alternatives and wildcards and says so.
 - **The terminal is drawn less.** While the model works and while you scroll, Circle writes only the rows that changed and moves the others with the terminal, so a slow or remote terminal no longer flickers or lags.
 
 ## 1.26.2 - 2026-12-21
 
 ### Changed
+
 - **Model requests share one retry limit across temporary errors.** Circle allows ten retries by default. Set `CIRCLE_MAX_RETRIES` from 0 to 15. A wait requested by the provider pauses the subagent's silence timer.
 - **Ordinary subagents report failures to their caller.** After ten minutes without model output they stop. Workflow agents can restart up to five times after silence. All starts of the same workflow call share its five attempts to return a value that fits its schema.
 
 ## 1.26.1 - 2026-12-21
 
 ### Changed
+
 - **Subagents show their task titles in the terminal.** Ordinary and workflow agents use the same title rules as the conversation. Thinking stays in the agent's record. Click the task, a background agent in the strip or a workflow agent to open it.
 
 ## 1.26.0 - 2026-12-20
 
 ### Added
+
 - **A workflow run has a page of its own in the terminal.** `/workflows` opened one list of the run's phases with their agents under them, and a run of a hundred agents was a list of more than a hundred rows. The page has the run's phases on the left, each with its lamp and `done/total`, and the agents of the phase you choose on the right: those running first, then failed, waiting and done, each with what it is doing, its time and its tokens. `enter` or a click on an agent shows its record beside the list, as a subagent's page shows it, with the error that ended it and its other sends where it was started again. What you type searches the agents, `tab` lists only those active or failed, and rows and the band's words answer a click.
 - **The run's row below the input box has a bar and a count, and a click opens the page.** `j3 workflow audit-routes  ██████░░░░░░ 5/8 · Audit · 3 running`.
 - **The desktop application shows a workflow's run among the background jobs.** The run had no row there at all: the card and the mode listed commands only. Its row of the overview's card now says how many agents are done and its phase, and its card of the background jobs mode has the run's bar, its phases with `done/total` and the number that failed, and each phase's agents, those running first; a row opens that agent's conversation in the subagents mode.
@@ -34,6 +45,7 @@ All notable changes to Circle are listed here, newest first. Circle generally fo
 - **`maxDurationMs` limits the total time of one workflow agent.** `agent(prompt, { maxDurationMs })` counts milliseconds from the moment the agent takes a slot, through all its attempts. When they are spent Circle cancels the agent, waits for it to stop, frees its slot, and the call gives `null`, as for an agent you stop. `stallMs` is another limit, on how long the model may send nothing before the agent starts over, and an agent that starts over goes on spending the same total. The value is a whole number from 1 to 2147483647; any other value makes the call throw, saying what it got. Without the option an agent has no overall time limit, as before. Add or change it and a relaunch with `resume_from_run_id` runs that agent again, and those started after it. See [A script](docs/workflows.md#a-script).
 
 ### Changed
+
 - **`circle -p` and RPC mode wait for a running workflow until it ends.** After its answer, print mode, and RPC mode when its input ends, waited for the model's background jobs for `CIRCLE_JOB_WAIT` seconds, 1800 unless set, and stopped what still ran, so a workflow that took longer was stopped with its agents. While a workflow runs and `CIRCLE_JOB_WAIT` is not set they now wait for the run to end, however long that takes; an interrupt still ends the wait. A `CIRCLE_JOB_WAIT` you set applies to every job, a workflow included. See [When Circle ends](docs/background-jobs.md#when-circle-ends).
 - **The desktop application's Chinese interface writes durations in Chinese.** `12.4s`, `3m 5s` and `1h 2m` read `12.4 秒`, `3 分 5 秒` and `1 小时 2 分` in the turn's clock, the time a reply spent thinking, a reply's usage line, tool calls, subagents, background jobs, the clock of a compaction and a device console's quiet time. The English interface and the terminal keep the short form, and so does the runtime's own line in a finished job's notice, as in `j21 done · … · 7m 38s`.
 - **Tooltips in the desktop application appear after 0.45 seconds of hovering instead of 0.3.** A control that takes the keyboard's focus still shows its tooltip at once.
@@ -41,14 +53,17 @@ All notable changes to Circle are listed here, newest first. Circle generally fo
 ## 1.25.0 - 2026-12-19
 
 ### Added
+
 - **A failed turn's line in the desktop application has a button to go on with the turn.** **resume conversation** asks again from where the turn stopped, without running its finished tools again or sending your message twice. It is offered for a ChatGPT plan's usage limit, a rate limit, a used-up quota or balance, a spending limit and a network failure, until you send something or a turn runs, and only while going on is possible: not in a folder you have not trusted, and not when part of the answer had already come. See [When the runtime is slow](docs/desktop.md#when-the-runtime-is-slow).
 
 ### Changed
+
 - **A workflow runs 6 agents at once unless you set another number.** It ran 16, or two fewer than the machine's processors where that was less, whatever the model endpoint allowed the account in a minute, and a run on a busy account had agents refused. `CIRCLE_WORKFLOW_MAX_CONCURRENT_AGENTS` sets the number as before, from 1 to 256.
 - **A failed turn's cause is written whole in the desktop application, and its buttons go by the cause.** The line cut the cause with an ellipsis, and opening it did not complete it. The cause now wraps and can be selected, and its `https` addresses open with a click. The arrow after it is there only when the endpoint or the runtime said more, and opens those words; what to check stands under it, not folded. **review connection** is offered for a used-up quota or balance, a spending limit, the network, a rejected key, another refusal with 403 and a ChatGPT sign-in that is missing or over, no longer under every failure, and **return to message** and the reminder every failure carried are gone.
 - **Every screen of the desktop application is drawn with the parts of the Circle design library, now 0.23.0.** The window's frame, sidebar, top bar and pages, the six modes beside the conversation, the browser's and the terminal's screens, the changes mode, the settings dialog and the GitHub and Hub cards take their markup and styles from [circle-design](https://github.com/circle-platforms/circle-design). What you can see of it: a rule runs under the top bar; the rows of the sidebar are 32 px apart; in the changes mode a changed file's name takes its status colour, and in a mode 560 px wide or more the list stands beside the difference; the device console's last row is no longer cut off; the fields of the forms and cards moved by a few pixels.
 
 ### Fixed
+
 - **A request that goes over the tokens Alibaba Cloud Model Studio allocates a minute is sent again.** Its 429 says `Allocated quota exceeded, please increase your quota limit` with the code `insufficient_quota`, and Circle took it for a used-up quota: the request failed at once, and in a workflow the agent ended. It is a rate limit that lifts within the minute, and is now retried as one.
 - **A plan that the endpoint reports used up by its code is told as a used-up quota.** A 429 with the code `insufficient_quota` and words of its own, such as a Token Plan's `Your token-plan quota has been exhausted.`, was not sent again, but the terminal showed only those words, and the desktop's failure line and the kept turn took it for a rate limit, so the line offered **resume conversation** without **review connection**. The failed turn now carries the endpoint's `code` and `type`, and all three go by them.
 - **Circle's start, a reload and a server's reconnect no longer wait for a Hub's local tools.** A Hub that connected and then did not answer its pack list held them for up to 30 seconds (`CIRCLE_MCP_TIMEOUT`), and the desktop's commands queued behind them. The tools are now read and installed in the background. The next turn still waits for that before it asks the model, so the model is offered what was installed, and a Hub that does not answer holds that turn for the same 30 seconds; nothing on screen says the sync is still going. See [Local tools from an MCP server](docs/skills.md#local-tools-from-an-mcp-server).
@@ -65,9 +80,11 @@ All notable changes to Circle are listed here, newest first. Circle generally fo
 ## 1.24.0 - 2026-12-16
 
 ### Added
+
 - **`/cd <path>` moves the conversation you are in to another folder, its history with it.** After a project was renamed or moved, opening one of its conversations from the new place made a copy, and nothing moved one. The history, mode, model, thinking depth and plan come along, the session is listed under the new folder and no copy stays. The new folder's settings, hooks, MCP servers, skills, subagents and instruction files apply at once, and a folder you have not trusted is asked about first. The conversation has to be at rest. In the terminal the path can be relative, start with `~`, be quoted or dragged in, and `tab` completes folders; in the desktop application **move to folder…** in the session's ⋯ menu and the title menu, **choose folder…** in the banner of a folder that is gone, and `/cd` open the system's folder dialog. See [Move to another folder](docs/sessions.md#move-to-another-folder).
 
 ### Fixed
+
 - **A hook that refuses writes still refuses them when the workspace folder is gone.** The hook was started in the folder, so once the folder was deleted or renamed it could not start, a hook that cannot start has failed, and the write went through. Hooks now run in the first folder that exists of the project's folder, the project a worktree conversation came from, your home folder and the temporary folder; `cwd` still names the folder of the call. A hook whose own script was in the deleted folder still fails, and only `"onFailure": "block"` stops the call then. See [Hooks](docs/hooks.md).
 - **A scheduled run whose folder is gone fails and says why.** It used to start in the data folder, and with a space in the path it ran the prompt there with `--trust` (and `--yolo`, when the task had it).
 - **A conversation goes on when its workspace folder is deleted, renamed, replaced by a file or closed to you.** It used to end with `ENOENT … realpath`. Now the transcript says the folder is gone and the model is told, once, and again when it is back. Commands are not run, `grep` and `glob` answer with an error that names the folder instead of "No matches found", and writing a file makes the folder again in the terminal and the desktop alike, saying so. A folder made again at the same path is worked in without a restart. In the desktop application a banner shows while the folder is gone; signing out, secrets, the update check and other commands work, and the conversation can still be read and deleted. A last folder that is a file or cannot be read no longer stops the desktop from starting, and a conversation whose worktree was deleted goes on in its project. `circle` started in a deleted folder says what to do, and `--version` answers. See [When the folder is gone](docs/sessions.md#when-the-folder-is-gone).
@@ -76,24 +93,28 @@ All notable changes to Circle are listed here, newest first. Circle generally fo
 ## 1.23.1 - 2026-12-14
 
 ### Fixed
+
 - **While a turn works, the desktop application's message box has one frame, the ring of Circle's colours, in every approval mode.** In accept edits, plan and auto the mode's colour stayed round the box and the ring ran inside it, which read as two frames. The mode's colour is the frame again when the turn ends, and the mode's word under the box keeps its colour throughout.
 - **The model's name under the desktop application's message box shows its letters whole.** The design library set the button's line to the height of its letters and cut the name off at it, so the parts of g, j, p, q and y below the line were missing, as in `gpt-6-luna`.
 
 ## 1.23.0 - 2026-12-14
 
 ### Added
+
 - **Up to ten waiting messages, each of which you can edit, remove or send with the ones before it.** Messages you send while Circle works wait in a queue, in the terminal and in the desktop application. `/queue` lists them: send through a row (the model receives it and every earlier one, in order, as separate messages), edit it with `ctrl+r` or remove it with `ctrl+k`; on the desktop the same actions are in each row's menu above the input box. `ctrl+enter` sends through the draft, or the whole queue from an empty box, and moves a running foreground command to the background where it can. With only a background job running, a new message starts a turn at once. `/queue` with nothing waiting says so. See [Manage the queue](docs/usage.md#manage-the-queue).
 - **`/goal` works toward a condition across turns.** After each turn of work a separate request without tools reviews the conversation against the objective and says whether it is met, needs more work, needs something from you or cannot be met. `/goal pause`, `/goal resume` and `/goal clear` control it, `--budget TOKENS` caps what it spends, and a conversation reopened with a goal waits for `/goal resume`. See [Goals](docs/usage.md#goals).
 - **`/loop` repeats a prompt while the conversation is open,** at a fixed interval or as the model judges. `/loop` lists the loops and `/loop stop ID` ends one. See [Loops in an open conversation](docs/scheduled-tasks.md#loops-in-an-open-conversation).
 - **The top line of a conversation names the message of yours you are reading under,** in the terminal and the desktop application. Clicking it brings that message back, and the line then offers the one before it.
 
 ### Changed
+
 - **The desktop application is drawn by the Circle design library.** Every page, panel, dialog, menu, tooltip and control of the workbench now takes its markup and styles from [circle-design](https://github.com/circle-platforms/circle-design) 0.20.2, the library Circle Hub's console uses too, so the two look and behave alike. Some controls are now what they are for a screen reader: the theme, text size and language choices are radio groups, settings toggles are switches, and the mode and thinking-depth menus hold radio items. The desktop applies its language before its first render, so a Chinese window no longer shows English for a moment.
 - **A response stopped for repeating itself is continued once, and its repeats are not sent again.** When the model's answer falls into a loop, Circle stops the response, as before. The turn now goes on with one more request, which ends with a note that the repeats were not kept; a second response stopped that way in the same turn ends the turn as a failure. Later requests and summaries read the stopped response as what came before the repeats and one round of them, in conversations saved earlier too, while history keeps it as it was written. Until now the turn ended at the first stop, and the whole response, repeats included, went back to the model with every later request. See [When a request fails](docs/models.md#when-a-request-fails).
 - **A foreground command that starts by sleeping 25 seconds or more is refused.** `sleep 60`, or `cd build && sleep 120 && tail log`, is refused before it runs or asks for approval, and the model is told what to do instead: end its turn to wait for a background job, whose notice will come, or run a command that exits when a condition is true as a background job. The time counts when it is a plain number of seconds; a shorter bare `sleep` still ends as soon as one of the model's jobs ends. `CIRCLE_SLEEP_GUARD=0` turns the refusal off. The reminder a model gets when it keeps polling a running job now names the job and tells it to end its turn, and it no longer names a subagent's jobs, which send the conversation no notice. See [When a job ends](docs/background-jobs.md#when-a-job-ends).
 - **Moonshot's endpoints and the Kimi coding plans are sent the model's reasoning back.** On the OpenAI protocol a response's reasoning now goes back with it as `reasoning_content` to the endpoints that ask for the whole response back, as Moonshot does for its Kimi K3 models. It goes back only to the same API URL, key and model that wrote it. An endpoint that answers HTTP 400 or 422 naming `reasoning_content` gets the request once more without it, and that connection leaves it out from then on. `replay_reasoning` in a model's settings turns this on for another endpoint, or off for these. Until now no request on this protocol carried it. See [Connect an endpoint](docs/models.md#connect-an-endpoint).
 
 ### Fixed
+
 - **The desktop application's search opens at once in a long history.** Before anything was typed, every past message of every conversation matched and was drawn as a row, which held the window for seconds in a history of thousands of messages. The dialog now draws the first 100 results, in the same order as before, and typing narrows the rest into view.
 - **DOMPurify 3.5.0** cleans the Markdown and the pages the desktop application shows, in place of 3.4.17.
 - **The text of an attempt the model guard gave up is no longer saved with the response that failed after it.** When a response was sent again and the later attempt then failed, what the first attempt had streamed was kept as part of the saved response.
@@ -101,6 +122,7 @@ All notable changes to Circle are listed here, newest first. Circle generally fo
 ## 1.22.0 - 2026-12-07
 
 ### Added
+
 - **The WeCom adapter of a Circle Hub runs without a self-built application, and gives a person who is not bound a code.** A Hub whose WeCom bot has no self-built application can now open the private chat channel: the adapter names a sender by the id the bot receives and asks no enterprise interface. When the Hub does not know a sender, the adapter asks it for a six-digit bind code and sends the code to the person, once in five minutes, and tells them when the code has been entered on the Hub's personal settings. The earlier way, a code from the web page sent to the bot, is gone; with an older Hub the adapter keeps its earlier reply. Needs circle-hub 0.5.8.
 - **The WeCom adapter reports its connection, and its progress notices say what the bot is doing.** The adapter follows the official SDK's connection events and answers the Hub's question about the connection with connecting, connected, credentials refused, taken over by another connection, reconnecting, disconnected or given up, so that saving the bot's credentials on the Hub shows whether the bot is connected. Progress notices name what a step does (查阅手册, 查找资料, 执行命令, …) and count the finished steps, instead of listing tool names.
 - **A bot host lists model services and models for its Hub.** `circle remote-bot` answers two questions that only its Hub may ask: which services of Circle's own login need no browser sign-in, and which models one of them offers for a key, with the protocol and address it found. The Hub's console then picks the bot's model as Circle's login does; the Hub keeps no list of its own and calls no model. Needs circle-hub 0.5.8.
@@ -108,6 +130,7 @@ All notable changes to Circle are listed here, newest first. Circle generally fo
 ## 1.21.0 - 2026-12-04
 
 ### Added
+
 - **Instruction files are read from every folder above the workspace, and from more places in each.** A session opened in one folder of a repository now goes by the repository's `AGENTS.md` and `CLAUDE.md` as well as its own: every folder from the top of the disk down to the workspace is read, the outermost first, so what is nearer to the work is read later. In each folder `.claude/CLAUDE.md` and `.claude/AGENTS.md` are read too, and `CLAUDE.local.md` last, for what holds on this machine only. Your own `~/.claude/CLAUDE.md` is read with your other personal files. Only instruction files come from the folders above the workspace: skills, commands, settings and hooks are still the workspace's alone, and a session a bot host holds to a member's workspace reads no folder above it. The welcome screen lists the files of the folders above under what the folder brings. No more than the first megabyte of a file is read. Until now only the workspace's own folder was read, so a session opened in a package had none of its repository's rules. See [Instruction files](docs/configuration.md#instruction-files).
 - **An instruction file can import other files with `@path`.** The imported file is read with the one that names it and goes into the prompt after it: a relative path is from the folder of the file that writes it, `@~/…` from your home, and an imported file can import others, four times over at most. `@` in a word, in quotes, in a code span or a fenced code block is no import, and neither is a folder, a file that is not text or a credential file. A file already in the prompt is not put in twice, so a `CLAUDE.md` that says `@AGENTS.md` beside it reads as before. When a project's file imports from outside the folder the session works in, or is itself a link that leads out of it, Circle lists the files with where they are and asks once; none is opened before the answer, which is kept for the project. Your own files import from anywhere. See [Importing other files](docs/configuration.md#importing-other-files).
 - **The model keeps a memory of its own between sessions.** In a session with a person at it, in the terminal and in a conversation of the desktop application, the model notes what later sessions should know (a correction, a preference or decision, something of the project its files do not say) in a folder in Circle's data folder, one for a repository and shared by its checkouts. `MEMORY.md` there is an index whose first 200 lines or 25,000 bytes a session's prompt has; each memory is a file the model opens when its line bears on the work. The model writes them with `write_file` and `edit_file` under `/auto_memory/`, and these writes are not asked about; a text with a credential in it is refused. A turn that saved or read memories leaves a line (`saved 2 memories`). `/memory auto on|off`, `autoMemoryEnabled`, `autoMemoryDirectory` and `CIRCLE_DISABLE_AUTO_MEMORY` turn it on and off and say where it is kept, and a project's settings can turn it off for that project; print, line and RPC mode, tasks, bots and subagents keep none. See [The model's own memory](docs/configuration.md#the-models-own-memory).
@@ -121,6 +144,7 @@ All notable changes to Circle are listed here, newest first. Circle generally fo
 - **`InstructionsLoaded` hooks run.** Once for each instruction file a conversation reads, with `file_path`, `memory_type` and `load_reason` (`session_start`, or `compact` after a summary); the matcher is tested against the reason. Nothing waits for them and they cannot keep a file out. A hook for this event used to load nowhere. See [Hooks](docs/hooks.md#events).
 
 ### Changed
+
 - **The prompt for `beast` models no longer tells the model to keep a memory in `.github/instructions/memory.instruction.md`**, a file no session read. Where a session keeps a memory, every model is told of the one Circle reads.
 - **A conversation goes by the instruction and memory files as it read them.** It reads them with its first message, or when you open an earlier conversation. A file changed after that, by you or by the model, no longer changes the prompt in the middle of the conversation, which also cost the endpoint's cache of everything sent so far. The files are read again when you start or open another session, come back to one that is still open, switch models, when a summary takes the place of the earlier messages, and when you ask with `/reload` or `/memory refresh`. The documentation already said they were read when a session opens; the code read them again before every model step.
 - **Your own instruction files come before the project's in the prompt**, and the project's before the workspace's `MEMORY.md`. They came after the project's.
@@ -129,6 +153,7 @@ All notable changes to Circle are listed here, newest first. Circle generally fo
 - **You are told once in a conversation when an instruction file was cut at 24,000 bytes, or when the files are more than 48,000 bytes together.** Until now only a note in the prompt said that a file was cut.
 
 ### Fixed
+
 - **The `/init` prompt names Circle's own places.** Two lines still carried the text of a template (`settings or .agent/`) where `.circle/settings.json` was meant.
 - The cache hit rate now uses only the summary requests whose cache reads are known. A summary whose endpoint omitted that count used to lower the displayed rate as though every token had missed the cache.
 - **The subagent page shows what its tool returned.** For a multi-line JSON result, the row shows the status or first formatted field. The model still receives the original result.
@@ -136,12 +161,14 @@ All notable changes to Circle are listed here, newest first. Circle generally fo
 ## 1.20.4 - 2026-12-04
 
 ### Fixed
+
 - **The notice of a background job that follows a tool result is sent as part of that result, not as a message of yours.** Since 1.19.0 Circle's reminders travel in the tool result they follow or as developer messages (since 1.20.3 on the Anthropic protocol too), but the notice that a job ended was still sent as a user message wherever it stood. When nothing the model or you said stands between a tool result and the notice, as when the job ends between two steps of a turn, the notice is now sent inside that result on every protocol: it holds what a process printed, and travels with the tools' output. Any other notice stays a message of its own, marked as Circle's: the one that wakes an idle conversation is what the request ends with, and one taken together with words you sent during the turn follows your words. In a trial with an open model served on one machine (gpt-oss 20B; a todo list, twelve file reads and a background command came before the question; ten conversations on each of the three protocols) the model named the messages the user had sent correctly in 25 of 30 conversations, where with the notice as a user message it did in 13 of 30, and with no job in the conversation in 25 of 30. (#573)
 - **What a background job printed can no longer end its notice early.** The notice wraps the job's last output, a subagent's report or a workflow's result in a `<system-reminder>` tag. A closing tag in that text ended the notice there, and what came after it reached the model outside the notice, as words of yours when the notice was a message of its own. Such tags are now written as text, as they are in what a hook says.
 
 ## 1.20.3 - 2026-12-03
 
 ### Fixed
+
 - **A question asked beside subagents is shown at once.** When the model put a `question` and `task` calls into one reply, Circle ran them in the order they stood: with the subagents first, the card appeared only when they had ended, nine and a half minutes later in one report, while the model waited for the answer; with the question first, the subagents started only after it was answered. A `question` next to `task` calls is now asked while their subagents work, and the results reach the model in the order of the calls, as before. A question that keeps its answer under a name is still answered before the calls after it start, and two questions are still asked one after the other.
 - **On the Anthropic protocol, Circle's reminders no longer stand beside a tool result as words of yours.** Since 1.19.0 the OpenAI protocols keep the reminders of the loop guard, the plan, the context, running jobs and hooks out of your turn: Chat Completions puts them into the tool result or the message they follow, and the Responses API sends them as developer messages. On the Anthropic protocol they were still sent as text next to the results in the user's turn, which a relay that splits that turn hands to its model as a message from you. There too they are now part of the tool result they follow; one that follows a message of yours stays after your words, marked as Circle's own.
 - **A conversation is told which device consoles ended when Circle was closed or started again.** A console lives in the memory of the terminal interface or of the desktop's window. After a restart, and on macOS after the window was closed and opened again, `terminal_sessions` answered `none` and an action on `t1` that the conversation had no terminal yet, as if it never had one; the next console was `t1` again, which could be another device than the `t1` the conversation knew. Circle now keeps what was connected for each conversation (the id, the device and the profile's name; never a user name or a password): the consoles that ended are listed as closed with the reason, an action on one says how to connect to the device again, and the next console gets the next id. See [Sessions](docs/sessions.md#what-does-not-carry-over). (#599)
@@ -149,26 +176,31 @@ All notable changes to Circle are listed here, newest first. Circle generally fo
 ## 1.20.2 - 2026-12-03
 
 ### Fixed
+
 - **A conversation on a ChatGPT sign-in reads its system prompt from the endpoint's cache.** OpenAI's plan route reads a request's top-level `instructions` after the conversation, where no step finds them in the cache, so every step counted the system prompt again: about 1,970 tokens of each request in a trial with Circle's own tools and no project instructions to speak of. Circle now sends the system prompt as the conversation's first message, a `developer` message, and no `instructions` on that route. In conversations of ten steps a step then left about 175 tokens of the request before it unread, and 59 of 60 steps read what the step before had written, where 24 of 30 did; in conversations of 25 short steps 89% of the input was read from the cache instead of 77%. A Responses connection with a key sends `instructions` as before: nothing was measured there. See [Models](docs/models.md#prompt-caching).
 - **Old tool output is no longer pruned while the endpoint holds the conversation in its cache.** A batch shortens output in the middle of what was already sent, so the endpoint counted everything after it again at the full price, on a small window once for every 20,000 tokens of new output, and the model lost output it still needed. Pruning now waits while the model's latest answers say the endpoint reads the conversation from its cache: compaction makes the room there, and its summary sees the output in full. On an endpoint that caches nothing, keeps only the start of a request or does not say what it read, after an hour without a request and after a change of model, pruning is as it was; so it is when a compaction made no room and the next request does not fit. In a trial on a ChatGPT plan with a window of 130,000 tokens, ten files to read and their last lines to name, six results were shortened in three batches before, the model named 4 of the 10 lines and half of the input was read from the cache; now nothing is pruned, one compaction makes the room, the model names all 10 and 71% is read from the cache (five runs). See [Compaction](docs/sessions.md#compaction).
 
 ## 1.20.1 - 2026-12-03
 
 ### Fixed
+
 - **On Windows, stopping a command can no longer end another program.** Circle ends what a command started with `taskkill /T` by the command's process ID, and asked a second time half a second or a second later, when the command had usually ended. Windows gives the ID of an ended process to the next process it starts, so that second call could end a program that had nothing to do with the command, with all that program had started. This held for a script of `skill_run` or of a pack's tool that was stopped or ran out of time, for a background job that was stopped, and for a language server that had ended by itself before Circle closed it. Circle now asks `taskkill` only while the process is still the one it started; what an ended command left running is found by walking its tree, as before.
 
 ## 1.20.0 - 2026-12-02
 
 ### Added
+
 - **An MCP server entry can carry a `title`.** One line of at most 80 characters, read only in your own settings and never in a project's `.mcp.json`. `/mcp` shows it after the server's name, and the terminal uses it where it says that a server which signs in as another connected. The Hub extension gives the entries of a Hub's components the titles the Hub lists.
 
 ### Changed
+
 - **A slash command you typed stands above what it leaves in the terminal conversation.** `/extensions`, `/hub`, `/plan on` and the others each left a notice with nothing to say which command it came from. The command is now shown as you typed it, as your messages are, above the first line it leaves. A command that only opens a list or confirms in the footer leaves nothing, as before. What a command keeps off the screen is not shown with it: whatever is typed after a secret's name and the body of a proposal to memory or knowledge stand as `…`.
 - **`/extensions` lists one row for each extension, and turning one on or off shows only its row.** A row has the name, the version, where the extension is from, `on`, `off` or `failed`, the tools and commands it adds while it is on and what it says of itself, in columns that line up where a character takes two; a long description goes on under its own column, or under the row where the columns leave it less than a third of the line. How to turn one on is said once under the list, and `/extensions enable <name>` no longer prints the whole list again.
 - **A server that waits for your sign-in has a row in the terminal conversation, and how the sign-in ended takes the row's place.** `MCP <name> · waiting for sign-in in the browser`, or the code to type for a sign-in by code, with a lamp that waits, whatever started the sign-in: a command, a reload or Circle as it started. Then `MCP <name> signed in · <n> tools` in its place, or the `✖` line that says why not; when the conversation has gone on since, that line is said after its newest message instead, and the row is taken away. A server that takes that sign-in is said to have connected under it (`MCP Hub · Test environments connected · 3 tools`), which nothing said before. In the terminal `/hub <address>` no longer prints the sign-in page's address, which `/mcp` shows, nor a line for each component that waits for the Hub's sign-in; in the desktop application, whose conversation has no such row, it says both as before.
 - **The terminal's welcome, header and footer say less before there is something to say.** The welcome has the network line only where the network is not as Node.js has it (a proxy, an added certificate authority, a bundle for tools, a certificate file that could not be read); `/session` always has it. The key hint `? for shortcuts` moved from the header, where it stood alone while the welcome was on screen, to the right of the footer, and the footer has no meters before the session has sent or received anything.
 
 ### Fixed
+
 - **A background script that started at once is no longer reported as failed.** A script's entry takes the folder of its run file away as it starts. When it had done so before Circle began to watch that folder, the start ended with `ENOENT: no such file or directory, watch …` although the script was running: `skill_run` and a pack's declared tool with `background` then said the script had failed. A folder that is gone already now counts as what it is, a script that started.
 - **A conversation on a ChatGPT sign-in or a Responses connection reads the endpoint's cache again.** Circle named the conversation only in the request body (`prompt_cache_key`), which OpenAI's plan route does not route by, so each step reached a machine that had cached nothing of the conversation: in a ten-step trial no step read the cache, and a long session read a third of its input from it. Requests now carry the session's id in the `session_id` and `x-client-request-id` headers, and the sticky-routing token the endpoint gives a turn (`x-codex-turn-state`) goes back with that turn's later requests; a conversation longer than about 16,000 tokens then kept its steps on the cache of the step before (92 of 95 steps in trials and none reading nothing, up to 256,000 tokens), as Codex did on the same plan in the same minutes. A shorter conversation still loses steps (13% read nothing in trials): the endpoint routes by the start of the prompt, which changes with every step until the conversation is longer than the routed part. See [Models](docs/models.md#prompt-caching).
 - **A compaction reads the conversation from the endpoint's cache.** The summary is first asked of the conversation itself: its own request with one instruction after it, which starts as the last step's did. Before, every compaction sent the whole history anew under the summarizer's prompt, uncached: a session's two automatic compactions read 267,000 and 400,000 tokens that way and took 201 and 513 seconds. The summarizer's own requests remain for a conversation that does not fit a request of its own, and for an answer that is no usable summary: a tool call, nothing, a reply cut short, or one without the headings a summary is asked for. In a trial against a ChatGPT plan the summary of a 61,626-token conversation read 59,904 tokens from the cache. See [Compaction](docs/sessions.md#compaction).
@@ -179,9 +211,11 @@ All notable changes to Circle are listed here, newest first. Circle generally fo
 ## 1.19.2 - 2026-12-01
 
 ### Added
+
 - **The bot host says since when each member has had a request queued or running.** Besides `members`, the answer to the Hub's question `working` now carries `since`: for each member named, the UTC instant at which the earliest of his requests that is still queued or running was accepted, which is when the host took his message up or, for a request that had to wait for a place, when it joined the queue. The Hub can then say since when his bot has been at work. `members` is as it was, so an older Hub that does not read `since` and an older host that does not send it work with the new one as before. A request that waited in the queue and is still running when the host restarts is dated by when it started from then on. See [Private remote chat](docs/extensions.md#private-remote-chat).
 
 ### Fixed
+
 - Circle keeps the conversation intact when the model requests compaction before the context reminder threshold. You can still run `/compact` between turns.
 - OpenAI Responses and ChatGPT connections now record the cache-write token counts the endpoint reports.
 - Automatic compaction leaves room for the next request. Windows pack scripts verify that the runner received the invocation, and the desktop handles native drive paths when packaging updates.
@@ -191,6 +225,7 @@ All notable changes to Circle are listed here, newest first. Circle generally fo
 ## 1.19.1 - 2026-11-30
 
 ### Fixed
+
 - **Changing API connections refreshes the model picker.** Models from old conversations stay in their history. The desktop rejects stale selections, and a late terminal discovery response cannot replace the new connection's list. Zhipu's standard API and Coding Plan have separate model lists.
 - **Thinking depth follows the model and the API protocol.** Circle offers the published levels for the active connection and adapts a saved choice for each request. Switching back restores the original preference. Title requests use the supported off setting or the lowest published depth for an always-thinking model. See [Models](docs/models.md#thinking-depth).
 - **A Chinese 429 reporting insufficient balance or no usable resource package now stops after the first request.** Temporary rate limits keep their usual retry policy.
@@ -199,6 +234,7 @@ All notable changes to Circle are listed here, newest first. Circle generally fo
 ## 1.19.0 - 2026-11-30
 
 ### Added
+
 - **The member's bot can use the passwords he saved in his own Circle.** Circle seals each secret of the `/secrets` store with a key of its own, made on his computer and kept in `bot-secrets-key.secrets.json` in his data folder, and keeps the sealed copies on the Hub (`/api/bot/v1/member-secrets`), removing those he deleted; the key goes with each call to his bot in the header `Bot-Member-Secret-Key` and the Hub keeps it nowhere. The host opens a copy in memory when a tool names its secret (a device profile's `password_secret`, `%NAME%`) and holds the key only while a request of his is queued or running; the model knows the names and never a value. A secret that cannot be used says which case it is: none saved, a copy and no key at the moment, or a copy that does not open with the key. The Hub's own sign-in, the secrets of extensions and the keys of models are not sealed. See [Your bot and the secrets you saved](docs/security.md#your-bot-and-the-secrets-you-saved).
 - **The bot that `circle remote-bot` starts is the member's own Circle on the Hub's machine.** It works in the member's own workspace as the frame names it, with the tools of his own Circle (files, shell, device terminals, environment onboarding, skills, knowledge) and the Hub's own tools as him, with the credential, the address and the pinned certificate the Hub's frame brings. File tools are held to his workspace in every mode, and what the bot starts (a command, a script of a skill or a pack tool, a hook, a language server, the program of an MCP server) is held to his own folders by the operating system: `sandbox-exec` on macOS, `bubblewrap` on Linux. Where the system offers none the bot starts nothing and the conversation says why; a project's extension in his workspace is not loaded into the host. Approvals follow Circle's rules and wait in the conversation for him to decide on any computer (`decide`); a stop says the step it stopped at and what was done, and a request that came through the messaging app is told to him as it runs, the step it is at and what was done, after five seconds at a step of its own and then once a minute at most; later requests wait under the Hub's limit on runs at once and are told their place; files made in `deliverables/` can be downloaded from his file area; and a request a restart cut off goes on by itself. See [Private remote chat](docs/extensions.md#private-remote-chat) and the [known issues](docs/known-issues.md#private-remote-chat).
 - **A call of the member's bot that would put one of his saved passwords into anything but a device console always asks him.** In the bot host only, a command that names a secret (`%NAME%`, `${NAME}`), the arguments or standard input of a skill script, the declared environment of a pack tool and the arguments of any other tool, an MCP server's included, wait for his decision in every approval mode, automatic included, and each time: an answer for the rest of the conversation is taken as this once, and no rule, setting, hook or skill answers for it. The card names the secret (`puts your saved secret NAME in, and asks every time`) and never its value. A device console is asked about nothing beyond the host key it asks for. The servers a project names (`.mcp.json`) are connected in the bot with their `${NAME}` references left as written, filled in neither from his saved secrets nor from the host's environment. On his own computer nothing changes. See [Your bot and the secrets you saved](docs/security.md#your-bot-and-the-secrets-you-saved) and the [known issues](docs/known-issues.md#private-remote-chat).
@@ -238,6 +274,7 @@ All notable changes to Circle are listed here, newest first. Circle generally fo
 - **`glm-5.4` is the first model of the Zhipu GLM presets.** `/models`, `circle --list-models`, setup, `/login` and the desktop connection form list it before `glm-5.3`, on the OpenAI and the Anthropic route. A copy of models.dev fetched since its release gives it a 1,000,000-token window; models.dev has no pay-as-you-go price for it yet, so its cost reads `N/A`. The snapshot that ships with Circle predates it: with `CIRCLE_NO_MODELS_REFRESH` set, its window reads `N/A` and compaction assumes 128,000 tokens until `models` in `settings.json` sets `context_window` for it. See [Models](docs/models.md#cost-and-context-in-the-footer).
 
 ### Changed
+
 - **The environment check lists everything nobody read as not known, and reads through a console only what Circle's own rules class as reading.** A call of `env_precheck` (or `/terminals precheck`) that brought nothing said the start may go on, although what the devices hold, the runner's mirror and the function contract had never been read, and an empty `residuals` was taken for devices that hold nothing. Now every item of the layer that nobody read (the mirror, the rules identity, the run template, the function contract, the result channel, each device's leftovers) is listed as not known, with what is missing and the step that brings it, and the check is not ready; an ok flag, an empty list or a trusted-key flag in the call is no reading. `reads` has Circle read an item itself through a console of the conversation: a line the `execute` rules class as read-only for the jump host, a `show` or `display` view line for a device, typed only to the console that sits on that host or device, and counted only where the read was whole. The model gives the line and the text the printout must contain, so the answer tells the console, the line and what was printed, lists such items apart as not confirmed (未确认), and may then say the start can go on. The call asks as a line typed to a device does. See [Tools](docs/tools.md) and the [known issues](docs/known-issues.md).
 - **The onboarding record calls a step done only on evidence Circle itself holds.** `onboarding_checkpoint` recorded every step (`jump_connect`, `gateway_install`, `precheck`, `register_acquire`, a device's state) as done on the model's word. Now `jump_connect` is done only where a ready terminal of the conversation sits on the endpoint, `device_reachability` where every device of the record was shown reachable, `precheck` where the `env_precheck` Circle ran for the jump host answered that it may go on, and a device is `reachable` only where a terminal sits on the address of its saved profile. What the model says where Circle cannot tell is kept as its word, shown as not confirmed (未确认), left out of `completed_steps`, and the step stays to be done; `gateway_install`, `topology_diff` and `register_acquire` happen where Circle reads nothing and are never done in this record. `/terminals checkpoint` lists what is unconfirmed. See [Tools](docs/tools.md) and the [known issues](docs/known-issues.md).
 - **A scan of an environment asks only about what is new since he last confirmed it.** On a real host the scan counted every system process and every logged-in account as another system's activity, so he was asked about all of it at each scan. Now his word on a scan that read the host keeps what it read as the listing he last confirmed for that host, in `foreign-activity-baselines` under his Circle home and written by nothing else, never from a call's arguments (`ignore_users` and `ignore_processes` still only mark what they name). A later scan of the host asks him only about what is not in that listing, and says how much it left out and since when; the first scan of a host still lists everything. See [Tools](docs/tools.md) and the [known issues](docs/known-issues.md).
@@ -255,6 +292,7 @@ All notable changes to Circle are listed here, newest first. Circle generally fo
 - **`knowledge_search` says what it searches**: the local personal knowledge, by logical folder paths that start with `/`, not files on disk; when that knowledge is empty its answer says so.
 
 ### Fixed
+
 - **The member is told when the Hub's components could not be read for his request.** At the start of a turn the bot reads the list of the components the Hub hosts; when it could not (no answer in time, an answer over 256 KiB, one that is no Hub's) the turn went on without their tools and only the model was told. The conversation now says it to him too, once for the request, with a code of its own (`hub_components_unavailable`): the tools of the Hub's components are not available for this request, and sending the request again later may bring them back. The desktop application shows it in the language of its interface and WeChat Work in Chinese. See [Private remote chat](docs/extensions.md#private-remote-chat) and the [known issues](docs/known-issues.md#private-remote-chat).
 - **What the member's bot asks him to approve reaches him in his language.** The host writes each question in English, and its fixed words (`run …`, `trust the … host key … of …`, `puts your saved secret NAME in, and asks every time`, and the sentences for a saved password on a Telnet device and for an entry of `.mcp.json`) came to the desktop page and to WeChat Work as they were, inside a Chinese frame in WeChat Work. They are now shown in the language of the interface (the `zh-CN` translations) and in Chinese; the tool's name, the command, the names of secrets and the addresses stay exactly as written, and words the client does not know are shown as they came. The sentences the host writes and the reading of them are one module (`src/remote_bot_approval.ts`); the WeChat Work adapter keeps its own reading and its tests check it against the host's sentences. Also in WeChat Work: a question about a command of several lines, which the adapter could not read (it answered with a general line, kept no approval id and so could not take his reply as the answer), is now shown and answered like any other. See [Private remote chat](docs/extensions.md#private-remote-chat) and the [known issues](docs/known-issues.md#private-remote-chat).
 - **The member's bot connects an entry of its workspace's `.mcp.json` only after he agreed to it.** The file is one the model can write. Every entry of it was connected at the start of a turn, the program of a `stdio` entry started (confined), and nobody had agreed; an entry named `Hub` took the place of the bot's own entry for the Hub and was sent the credential the Hub had given the bot for the member. Now no entry connects, and no program starts, before he agreed to that entry as written: the host asks him in the conversation, in every approval mode, with what it would run or reach and any `${NAME}` by its name; the request goes on without it and the model is told; his yes is kept for his name and exactly that definition (a changed definition asks again) in `mcp-project-servers.json` in his own folder on the host, not in the workspace, and the server connects from his next request; his no holds for that conversation; an entry named like one of the bot's own servers is ignored. His own Circle keeps asking by name, as before. See [The project's .mcp.json](docs/mcp.md#the-projects-mcpjson), [Private remote chat](docs/extensions.md#private-remote-chat) and the [known issues](docs/known-issues.md#private-remote-chat).
@@ -276,15 +314,18 @@ All notable changes to Circle are listed here, newest first. Circle generally fo
 ## 1.18.1 - 2026-11-16
 
 ### Added
+
 - **Live thinking summaries.** A running subagent shows what it is thinking — the newest heading or the latest sentence of its reasoning — in the terminal's agent rows and detail view and on the desktop's Overview cards and in the Subagents drawer, instead of a bare `working` label. (#576)
 
 ### Fixed
+
 - **Responsive with many subagents.** With many subagents in a long conversation, the terminal and the desktop no longer rescan every subagent session on each frame: context state, footer totals and compaction history are cached per session and publications are coalesced, so the interface stays responsive. (#578)
 - **The native performance suite runs again.** The desktop's native performance suite, broken since the terminal mode replaced the inspector's terminal tab, runs on Apple silicon in CI on pushes to main and reports its latency there; on shared runners the budgets are reported, not enforced. Tests and CI only. (#580)
 
 ## 1.18.0 - 2026-11-15
 
 ### Added
+
 - **Workflows.** A workflow script can run many subagents in a declared order — `agent`, `parallel` and `pipeline` — as a background job, from `.circle/workflows/`, a pack, or written in the call; `/workflows` lists the runs. (#570)
 - **Subagents within subagents.** A subagent can start its own subagents, within a depth and a running limit, and a built-in `plan` subagent does read-only research. (#567)
 - **MCP elicitation.** A server can ask you for input in the middle of a call, as a form in the question panel or a page you agree to open first. (#561, #568)
@@ -298,6 +339,7 @@ All notable changes to Circle are listed here, newest first. Circle generally fo
 - **Pack subagents.** An installed pack's `agents/*.md` are offered from the session's start as `<pack>:<name>`. (#561)
 
 ### Changed
+
 - **Hooks take the documented format** — in settings, in a pack's `hooks/hooks.json` and in skill frontmatter. Your own `hooks.json` files are moved once and kept as `hooks.json.migrated`, and moved hooks keep the behaviour they were written for. An installed pack with hooks in the old format runs none of them until the pack moves them. (#564)
 - **MCP servers are written as `mcpServers`**, keyed by name, in settings or an approved `.mcp.json`. Your `mcp_servers` list is moved once, with the old file kept. (#568)
 - **MCP tools are named `mcp__<server>__<tool>`**, and your approval rules are renamed once, with a copy kept; a deny under its old name still denies. What decides whether a call asks is your rules and your mode — a server's annotations no longer decide it, and `trust_annotations` no longer means anything. (#568)
@@ -309,6 +351,7 @@ All notable changes to Circle are listed here, newest first. Circle generally fo
 - **A pattern error explains itself**: the model gets the field's description and examples instead of the whole regular expression. (#562)
 
 ### Fixed
+
 - **A dropped MCP server reconnects** up to five times, and a call that never left this machine is sent again; one cut after sending says so. (#568, #561)
 - **Progress shows on the call's row**, and a tool that declares `taskSupport` runs as a task you can cancel with `esc`. (#561)
 - **Two checks no longer fail under load**: the browser-close checks in the test suite, and the MCP placeholder test's 400 ms wall clock. (Tests only.) (#569, #568)
@@ -317,12 +360,14 @@ All notable changes to Circle are listed here, newest first. Circle generally fo
 ## 1.17.0 - 2026-11-13
 
 ### Added
+
 - **An `after_tool` hook can ask for a screenshot of the browser's page.** The hook gets a PNG of the page the conversation's browser shows, as a file named in its JSON's `files`; the model never sees it. (#536, #502 item 4)
 - **The home project menu lets people search local starting branches or reuse an existing worktree, and a new worktree is created on the first send.** (#512)
 - **Existing conversations show the source and destination before moving**, keep their transcript, and leave uncommitted changes in the source checkout. (#512)
 - **The connect confirmation says personal content will sync to this server**, only when the account has never finished a sync on this device. (#536, #502 item 2)
 
 ### Changed
+
 - **A tool result is no longer thrown away because its structure does not match the output schema cached when Circle connected.** The result arrives whole, with a fixed note when it does not match. (#536, fixes #513)
 - **When a server that declares `tools.listChanged` sends `notifications/tools/list_changed`, its tools are listed again for the next turn.** The turn under way keeps its tools, and when that listing fails the earlier tools stay. (#536)
 - **The Hub shows on its extension card, with its status and tool count, and no longer on the MCP servers page.** Local tools install with the sign-in the Hub's MCP entry already has, and typing only the Hub's IP address finds it on the default port. (#536, fixes #514)
@@ -331,6 +376,7 @@ All notable changes to Circle are listed here, newest first. Circle generally fo
 - **The branch menu opens a terminal in the actual checkout** and selects the new tab. (#512)
 
 ### Fixed
+
 - **A knowledge change of 63 or 64 objects no longer fails at commit after approval.** (#536, fixes #525)
 - **A file whose content is the last commit's again is no longer listed in changes mode just because Git's index has not been refreshed.** (#536, fixes #515)
 - **The native journey no longer reads the browser address before its navigation lands.** (#536, fixes #518)
@@ -343,6 +389,7 @@ All notable changes to Circle are listed here, newest first. Circle generally fo
 ## 1.16.0 - 2026-11-11
 
 ### Added
+
 - **Prompt caching reuses the prompt prefix across turns.** Anthropic requests place cache breakpoints on the system prompt and near the end of the conversation; OpenAI-format requests use a conversation-specific cache key. The `prompt_cache` setting controls breakpoint lifetime (`5m`, `1h`, or `off`). (#507)
 - **Eight built-in workflow skills.** Circle help, skill authoring, verification, code review, debugging, security review, frontend design, and browser testing join the existing PR workflows, discoverable on demand and overridable by user or project skills. (#504)
 - **Choose a checkout for a conversation.** Pick or create a checkout from the home page, or move an idle session to another worktree of the same repository from its project and branch chip; the conversation and its settings move with it. (#507)
@@ -356,6 +403,7 @@ All notable changes to Circle are listed here, newest first. Circle generally fo
 - **An `all terminals` overflow menu lists every terminal tab** with its status, when tabs overflow the panel. (#501)
 
 ### Changed
+
 - **The desktop conversation takes the window's room up to 1280 pixels, and a step's calls stack in one frame.** (#489)
 - **Copy from the text itself, and open files and terminals from the row's head**, with shared components. (#491)
 - **A difference's long lines wrap under their text**, with the sign and line number in a column of their own. (#487)
@@ -365,6 +413,7 @@ All notable changes to Circle are listed here, newest first. Circle generally fo
 - **In accept-edits mode, proven read-only commands run without asking**; changes under `.git` and `.circle` still ask each time. (#507)
 
 ### Fixed
+
 - **A command typed into the terminal no longer stops arriving partway through.** In-flight input coalesces into one batched write in causal order, and clicking a terminal tab claims keyboard focus for it. (#501, fixes #499)
 - **Collapsed terminal items can be expanded again** when many terminals are open. (#501, fixes #500)
 - **A live browser group is stopped even when the process listing leaves it out.** (#462)
@@ -445,6 +494,7 @@ All notable changes to Circle are listed here, newest first. Circle generally fo
 - **Circle says how to reach a file outside the workspace.** A file outside the session's workspace no longer fails with only a grant error: the message says to open its project as a workspace and start a session there, or grant that one file in settings → file access for the session.
 - **The interaction summary keeps its rounded corners.** Its rounding no longer depends on a rule it shared with the message queue.
 - **The narrow settings dialog stays on whole pixels.** The settings dialog is pinned to whole pixels instead of centred with a transform, so it no longer flips by half a pixel at odd widths such as 375.
+
 ## 1.14.0 - 2026-10-30
 
 ### Added
