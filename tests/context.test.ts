@@ -427,6 +427,11 @@ test('loop analysis groups parallel empty results as one round and permits order
   }
   assert.equal(analyze(messages).emptyRounds, 4);
   assert.equal(loopReminder(messages)?.internal, 'loop-guard');
+  // A search of what is not there finds as little
+  for (const message of messages)
+    if (message.role === 'tool')
+      message.content = 'Not searched: src/gone does not exist.';
+  assert.equal(analyze(messages).emptyRounds, 4);
   const pages = Array.from({ length: 8 }, (_, index) =>
     assistant('page' + index, '', 'read_file', {
       file_path: 'a',

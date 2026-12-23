@@ -33,6 +33,8 @@ const empty = (content: string): boolean => {
         '(empty)',
         'no files found',
         'no results',
+        // What grep answers of the one file or folder it was given and did not look in
+        'not searched: ',
       ].some((marker) => low.includes(marker)))
   );
 };
