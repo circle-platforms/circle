@@ -248,6 +248,7 @@ export interface Tool {
   /**
    * Why this call is not run, for the model, when the tool itself refuses it: asked before
    * the hooks and the approval, so nothing is approved and then refused. Nothing otherwise.
+   * `args` has the plain variables' values and the secrets' names, not their values.
    */
   refuse?: (
     args: Record<string, unknown>,

@@ -2435,9 +2435,10 @@ export class Harness {
         if (review.verdict === 'DENY')
           throw new Error(review.message || review.reason);
         // The tool's own refusal: the model can write the call another way, and is told how
+        // It quotes the call, cut short: it gets each secret by its name, as the person does
         const refusal = quiet
           ? undefined
-          : tool.refuse?.(resolved, { sessionId: this.sessionId });
+          : tool.refuse?.(call.args, { sessionId: this.sessionId });
         if (refusal)
           throw new RecoverableToolError(
             this.redact(refusal, secrets, () => written(this.messages)),

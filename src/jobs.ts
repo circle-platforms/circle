@@ -474,28 +474,23 @@ export class JobRegistry {
   ): Job {
     if (entry.job) return entry.job;
     const id = `j${this.next++}`;
+    const origin = entry.owner.origin;
+    // The interface, the hooks and the model are told of a command that a secret's value went
+    // into by the command that names the secret: of a value cut short no redaction finds the rest
+    const told =
+      entry.ready || origin?.secretNames?.length
+        ? origin?.displayCommand
+        : entry.command;
     // Do not rename an open output file: Windows and child-inherited file handles
     // must keep writing to the exact same inode after foreground promotion.
     const job: Job = {
       ...entry.owner,
       id,
       kind,
-      title: (
-        entry.owner.origin?.description?.trim() ||
-        (entry.ready
-          ? (entry.owner.origin?.displayCommand ?? 'command')
-          : entry.command)
-      )
+      title: (origin?.description?.trim() || (told ?? 'command'))
         .replace(/\s+/g, ' ')
         .slice(0, 160),
-      ...((entry.ready ? entry.owner.origin?.displayCommand : entry.command)
-        ? {
-            command: (entry.ready
-              ? entry.owner.origin!.displayCommand!
-              : entry.command
-            ).slice(0, 4000),
-          }
-        : {}),
+      ...(told ? { command: told.slice(0, 4000) } : {}),
       status: 'running',
       reason: '',
       started: entry.started,

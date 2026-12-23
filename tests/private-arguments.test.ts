@@ -223,6 +223,71 @@ test(
 );
 
 test(
+  'a job and a refusal tell of a secret by its name, also where the command is cut short',
+  posix,
+  async (t) => {
+    // The first characters of the value: no redaction knows a part of it
+    const part = SECRET.slice(0, 6);
+    // The name just fits into what is shown, and the longer value would be cut: a title has 160 characters, a refusal quotes 200
+    const beside = (shown: number) =>
+      `: ${'x'.repeat(shown - 14)} %LAB_TOKEN% end`;
+    const model = new ScriptedModel([
+      calls({
+        id: 'cut',
+        name: 'execute',
+        args: { command: `${beside(160)}; sleep 60`, background: true },
+      }),
+      calls({
+        id: 'whole',
+        name: 'execute',
+        args: { command: ': %LAB_TOKEN%; sleep 60', background: true },
+      }),
+      calls({ id: 'poll', name: 'list_jobs', args: {} }),
+      calls({ id: 'poll again', name: 'list_jobs', args: {} }),
+      calls({
+        id: 'sleep',
+        name: 'execute',
+        args: { command: `sleep 60; ${beside(200)}` },
+      }),
+      said('waiting'),
+      said('read the notices'),
+    ]);
+    const { runtime } = runtimeWith(t, model);
+    const events: string[] = [];
+    runtime.bus.subscribe((event) => {
+      events.push(JSON.stringify(event));
+    });
+    await runtime.harness.run('go');
+    const jobs = runtime.jobs.list();
+    assert.match(jobs[0]!.title, /^: x+ %LAB_TOKEN%$/);
+    assert.equal(jobs[1]!.title, ': %LAB_TOKEN%; sleep 60');
+    assert.equal(jobs[1]!.command, ': %LAB_TOKEN%; sleep 60');
+    const content = (id: string) =>
+      runtime.store
+        .messages(runtime.session.id)
+        .find((message) => message.tool_call_id === id)!.content;
+    assert.match(
+      content('sleep'),
+      /^Blocked: .* %LAB_TOKEN%…`\. Nothing was run/,
+    );
+    await Promise.all(jobs.map((job) => runtime.jobs.stop(job.id, 'timeout')));
+    await runtime.harness.run('and then?');
+
+    const sent = JSON.stringify(model.requests);
+    assert.match(sent, /You are polling background jobs/);
+    assert.match(sent, /This is a background-job notice/);
+    for (const [where, text] of Object.entries({
+      'to the model': sent,
+      'into the conversation': JSON.stringify(
+        runtime.store.messages(runtime.session.id),
+      ),
+      'to the interface': events.join('\n') + JSON.stringify(jobs),
+    }))
+      assert.equal(text.includes(part), false, `a part of it went ${where}`);
+  },
+);
+
+test(
   "a workflow script's command takes a secret the same way",
   posix,
   async (t) => {
