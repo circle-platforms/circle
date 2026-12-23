@@ -18,7 +18,9 @@ const LINE_END = '#circle:end-of-command';
  *
  * Two things a shell does differently, and neither can be given back from outside. A line that is one program alone the
  * shell would have become; here it stays and waits for it, so that a signal that ends the program is told as a shell
- * tells it, by an exit code over 128. And of a line it cannot parse the shell says that it was evaluating it.
+ * tells it, by an exit code over 128, and of a program that ends by itself when it is stopped not its own exit code is
+ * told but that the shell was stopped. And of a line it cannot parse the shell says that it was evaluating it, on macOS
+ * with exit code 1 for 2.
  */
 const READ_LINE =
   'set -- "$(PATH=/bin:/usr/bin:$PATH; cat <&3)"; ' +

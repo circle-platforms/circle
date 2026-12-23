@@ -136,7 +136,7 @@ export const GREP_SCHEMA: Record<string, unknown> = {
     path: {
       type: 'string',
       description:
-        'Directory to search in. Defaults to current working directory.',
+        'File or directory to search in. Defaults to the current working directory.',
     },
     glob: {
       type: 'string',
