@@ -12,6 +12,7 @@ import {
   schemaContradiction,
   structuredOutputAttempts,
   agentStallMs,
+  workflowReturns,
   workflowSummary,
 } from '../src/workflows.js';
 
@@ -421,6 +422,21 @@ test('the limits read their variables, and a schema that contradicts itself is n
       ],
     } as never),
     'Audit · 1 running · 1 waiting · 1 done · 1 failed',
+  );
+  // A saved result is one; an agent that failed or was stopped gave none; a command is no agent
+  assert.deepEqual(
+    workflowReturns({
+      agents: [
+        { state: 'done' },
+        { state: 'cached' },
+        { state: 'cached' },
+        { state: 'failed' },
+        { state: 'stopped' },
+        { state: 'done', command: true },
+        { state: 'failed', command: true },
+      ],
+    } as never),
+    { returned: 3, without: 2 },
   );
 });
 

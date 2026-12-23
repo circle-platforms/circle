@@ -21,6 +21,7 @@ import {
 } from '../src/types.js';
 import {
   readJournal,
+  readRunRecord,
   schemaContradiction,
   workflowSummary,
 } from '../src/workflows.js';
@@ -234,6 +235,8 @@ return { first, second }
           notice,
           /Result:\n\{\n {2}"first": "first read",\n {2}"second": "second read"\n\}/,
         );
+        // Both handed back a result, so nothing is said of agents that did not
+        assert.doesNotMatch(notice, /without/);
         return reply('Both files were read.');
       },
     ],
@@ -319,6 +322,75 @@ return { first, second }
 
   // The notice starts the next turn, and the model reads the result there
   assert.equal(await runtime.runJobNotices(), 'Both files were read.');
+});
+
+test('the end of a run tells the model and the person how many of its agents ended without a result', async (t) => {
+  const paths = folders(t);
+  commandFiles(paths.workspace);
+  // One hands back a result, one has a model that fails, one is not waited for; the command is no agent
+  const script =
+    META('partly') +
+    `const [good, bad] = await parallel([() => agent('good'), () => agent('bad')])
+await execute('node emit.mjs nothing 3')
+agent('not waited for')
+return { good, bad }
+`;
+  let notice = '';
+  const model = modelByAsker({
+    go: [
+      workflowCall('w1', { script }),
+      reply('started'),
+      (request) => {
+        notice = request.messages.at(-1)!.content;
+        // It opens the file the notice names
+        const path = /\S+\/run\.json/.exec(notice)?.[0];
+        return reply('', [
+          { id: 'why', name: 'read_file', args: { file_path: path } },
+        ]);
+      },
+      reply('One is missing.'),
+    ],
+    good: [reply('found it')],
+    bad: [
+      () => {
+        throw Object.assign(new Error('the endpoint failed'), { status: 400 });
+      },
+    ],
+  });
+  const runtime = runtimeFor(t, paths, model);
+  await runtime.initialize();
+  await runtime.harness.run('go');
+  const { run, job } = started(runtime, 'w1');
+  assert.equal((await finished(runtime, job)).status, 'done');
+  assert.equal(await runtime.runJobNotices(), 'One is missing.');
+  assert.ok(
+    notice.includes(
+      `\nSubagents: 1 handed back a result, 2 ended without one. /workflow_runs/${run}/run.json has each one's state and error.\nResult:\n{`,
+    ),
+    notice,
+  );
+  assert.deepEqual(noticeResult(notice), { good: 'found it', bad: null });
+  assert.match(
+    resultOf(runtime, 'why'),
+    /"state": "failed"[\s\S]*"error": ".*the endpoint failed.*"[\s\S]*"state": "stopped"/,
+  );
+  const record = readRunRecord(join(runtime.workflowRunsFolder, run))!;
+  assert.deepEqual(
+    record.agents
+      .filter((agent) => !agent.command)
+      .map((agent) => [agent.label, agent.state]),
+    [
+      ['good', 'done'],
+      ['bad', 'failed'],
+      ['not waited for', 'stopped'],
+    ],
+  );
+  assert.match(
+    runtime.store
+      .messages(runtime.session.id)
+      .find((message) => message.internal === 'job_notice')!.display!,
+    /^◆ j1 done · workflow partly · \d+s · 2 of 3 agents without a result$/,
+  );
 });
 
 test('a schema is met through structured_output within five tries, a contradictory one fails before any agent starts, and five misses fail the call', async (t) => {

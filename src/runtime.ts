@@ -257,6 +257,7 @@ import {
   savedRuns,
   silenceWatch,
   workflowArgs,
+  workflowReturns,
   workflowSummary,
   type AgentRequest,
   type AttemptHooks,
@@ -2967,7 +2968,7 @@ export class AgentRuntime {
     const job = this.jobs.startAgent(
       `workflow ${prepared.meta.name}`,
       { sessionId: options.sessionId, startedBy: 'model' },
-      async (signal, log) => {
+      async (signal, log, job) => {
         // A line for its log; the strip keeps showing where the run is
         write = (line) => {
           log(line);
@@ -2976,6 +2977,7 @@ export class AgentRuntime {
         try {
           return await run.run(signal);
         } finally {
+          job.workflow!.agents = workflowReturns(run.view);
           this.workflowApprovals.delete(id);
         }
       },

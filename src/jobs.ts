@@ -98,7 +98,13 @@ export interface Job extends JobOwner {
   execution?: CommandExecution;
   agent?: string;
   pending?: number;
-  workflow?: { run: string; name: string; result?: string };
+  workflow?: {
+    run: string;
+    name: string;
+    result?: string;
+    /** Once the run has ended: how many of its agents handed back a result, and how many ended without one. */
+    agents?: { returned: number; without: number };
+  };
 }
 export function jobReachable(owner: JobOwner, job: Job): boolean {
   if (owner.parent)
@@ -255,7 +261,11 @@ export function noticeLine(job: Job): string {
     .filter(Boolean)
     .join(' ');
   const chars = Array.from(title);
-  return `◆ ${job.id} ${outcomeWords(job)} · ${chars.length > 60 ? chars.slice(0, 59).join('') + '…' : title} · ${elapsed(job)}`;
+  const line = `◆ ${job.id} ${outcomeWords(job)} · ${chars.length > 60 ? chars.slice(0, 59).join('') + '…' : title} · ${elapsed(job)}`;
+  const { returned = 0, without = 0 } = job.workflow?.agents ?? {};
+  return without
+    ? `${line} · ${without} of ${returned + without} agents without a result`
+    : line;
 }
 function mayWake(job: Job): boolean {
   return job.status !== 'stopped' && job.startedBy !== 'user' && !job.parent;
@@ -274,12 +284,19 @@ const RESULT_NOTICE_BYTES = 32_768;
 export const REPORT_NOTICE_CHARS = 8_192;
 const REPORT_KEPT_CHARS = 65_536;
 const AGENT_TAIL_BYTES = 4_096;
+/** What the model's notice starts with: the job's line and, when agents of a workflow's run gave no result, how many. */
+function noticeHead(job: Job): string {
+  const { returned, without } = job.workflow?.agents ?? {};
+  return without
+    ? `${jobLine(job)}\nSubagents: ${returned} handed back a result, ${without} ended without one. /workflow_runs/${job.workflow!.run}/run.json has each one's state and error.`
+    : jobLine(job);
+}
 export function jobNotice(job: Job): string {
   if (job.workflow?.result && job.status === 'done')
     try {
       const size = statSync(job.workflow.result).size;
       const result = readHead(job.workflow.result, RESULT_NOTICE_BYTES);
-      return `${jobLine(job)}\nResult:\n${redact(result) || '(empty)'}${
+      return `${noticeHead(job)}\nResult:\n${redact(result) || '(empty)'}${
         size > RESULT_NOTICE_BYTES
           ? `\n… the whole result is in /workflow_runs/${job.workflow.run}/result.txt`
           : ''
@@ -315,7 +332,7 @@ export function jobNotice(job: Job): string {
   } catch {
     /* Preserve the notice even if an external process removed its output. */
   }
-  return `${jobLine(job)}\n${job.kind === 'call' ? 'Result' : 'Last output'}:\n${output}`;
+  return `${noticeHead(job)}\n${job.kind === 'call' ? 'Result' : 'Last output'}:\n${output}`;
 }
 export const SCRATCH_FOLDER = 'scratch';
 function alive(pid: number): boolean {

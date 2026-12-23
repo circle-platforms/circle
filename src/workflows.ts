@@ -1237,16 +1237,25 @@ export function workflowPhaseNow(view: WorkflowRunView): string {
     ''
   );
 }
+/** How many of a run's agents are in one of these states. Its commands are not counted. */
+const countAgents = (
+  view: WorkflowRunView,
+  ...states: WorkflowAgentView['state'][]
+): number =>
+  view.agents.filter((agent) => !agent.command && states.includes(agent.state))
+    .length;
+/** How many of a run's agents handed back a result, and how many ended `without` one: they failed or were stopped. */
+export const workflowReturns = (
+  view: WorkflowRunView,
+): { returned: number; without: number } => ({
+  returned: countAgents(view, 'done', 'cached'),
+  without: countAgents(view, 'failed', 'stopped'),
+});
 /** One line for the run list and a job's activity: the phase it is in and how its agents stand. */
 export function workflowSummary(view: WorkflowRunView): string {
-  const count = (...states: WorkflowAgentView['state'][]): number =>
-    view.agents.filter(
-      (agent) => !agent.command && states.includes(agent.state),
-    ).length;
-  const running = count('running');
-  const waiting = count('queued');
-  const done = count('done', 'cached');
-  const failed = count('failed', 'stopped');
+  const running = countAgents(view, 'running');
+  const waiting = countAgents(view, 'queued');
+  const { returned: done, without: failed } = workflowReturns(view);
   const phase = workflowPhaseNow(view);
   return (
     [

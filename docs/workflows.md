@@ -134,6 +134,8 @@ An agent starts over five times at most. When its sixth attempt ends the same wa
 
 When the script returns, the model's notice carries the result, up to 32 KB; a longer one is in `/workflow_runs/<run>/result.txt`, which the notice names. A run that failed ends with `failed · script error` and the reason; one you stopped ends `stopped`.
 
+When some of the run's agents ended without a result, because they failed or were stopped, the notice says so before the result, however the run ended: how many handed back a result, how many ended without one, and that `/workflow_runs/<run>/run.json` has the state and error of each. The conversation's line for the run says it at its end: `◆ j3 done · workflow audit-routes · 2h 4m · 3 of 40 agents without a result`. When every agent handed back a result, neither says anything of it. Commands are not counted.
+
 ## Watch a run
 
 - **Below the input box**, the run is a job row, `j3 workflow audit-routes`, with a bar, the agents done of those it will run, its phase and how the others stand: `██████░░░░░░ 5/8 · Audit · 3 running`. Point at the row and it lights up; a click opens the run's page.
