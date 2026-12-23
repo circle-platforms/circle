@@ -147,6 +147,8 @@ A fork or clone takes the branch with what Circle knows about it: an earlier com
 
 Before sending a complete tool-call batch to the model, Circle places its mode changes, hook notices and background-job notices after all matching tool results. The stored history keeps their original order. Missing or duplicate results and ordinary user input are left as stored; Circle does not invent results to repair an incomplete batch.
 
+A result of a call that failed is marked as an error on Anthropic Messages, whose results have a field for it. Chat Completions and the Responses API have none: there the text of such a result starts with the line `Failed (exit code 1)`, or `Failed` where there is no exit code. The line is made for each request, the same every time; the stored result and the screen do not have it.
+
 ## Compaction
 
 Long conversations are summarized when the estimated next request reaches 85% of the model's context window, or sooner when its input, output reservation and safety margin would not fit (see [Models](models.md#cost-and-context-in-the-footer)). Circle normally keeps the most recent tenth of the window, retains the latest user input verbatim, and cuts only between balanced tool rounds. A large completed round can be summarized in full when necessary. The originals are saved under `projects/<folder>-<id>/conversation_history/` and remain readable by the model at `/conversation_history/`. Stored messages are never rewritten.

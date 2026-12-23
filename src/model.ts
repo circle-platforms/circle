@@ -228,6 +228,25 @@ function isResultNotice(message: Message): boolean {
   );
 }
 
+/** The line a failed result starts with where the interface has no field for it. */
+const FAILED_LINE = /^Failed(?: \(exit code -?\d+\))?(?=\r?\n|$)/;
+
+/**
+ * The text of a tool result for an interface whose results have no field that says the call
+ * failed (Chat Completions, the Responses API): a failed one starts with a line that says so, with
+ * the exit code that a command's answer ends with (`commandAnswer`). It is made for each request
+ * from what is stored, so an endpoint's cache finds the same text every time, and neither the
+ * history nor the screen has it.
+ */
+function toolResultText(message: Message): string {
+  const text = commandExecutionModelContent(message) || EMPTY_TOOL_RESULT;
+  if (message.status !== 'error' || FAILED_LINE.test(text)) return text;
+  const code = [
+    ...message.content.matchAll(/^Exit code: (?:(-?\d+)|none)$/gm),
+  ].at(-1)?.[1];
+  return `Failed${code === undefined ? '' : ` (exit code ${code})`}\n${text}`;
+}
+
 function appendTextToChatContent(
   existing: string | ChatCompletionContentPart[],
   note: string,
@@ -862,7 +881,7 @@ export class GatewayModel implements ChatModel {
         flushPendingNotes();
         messages.push({
           role: 'tool',
-          content: commandExecutionModelContent(message) || EMPTY_TOOL_RESULT,
+          content: toolResultText(message),
           tool_call_id: message.tool_call_id!,
         });
         toolMedia.push(...(message.attachments ?? []));
@@ -1286,8 +1305,7 @@ export class GatewayModel implements ChatModel {
       if (message.role === 'system') {
         if (message.content.trim()) text('developer', message.content);
       } else if (message.role === 'tool') {
-        const output =
-          commandExecutionModelContent(message) || EMPTY_TOOL_RESULT;
+        const output = toolResultText(message);
         lastResult = {
           type: 'function_call_output',
           call_id: message.tool_call_id!,

@@ -821,6 +821,182 @@ test('OpenAI Chat Completions puts the notice of a background job into the tool 
     ],
   );
 });
+test('a failed tool result starts with a line that says so on Chat Completions, which has no field for it, and not on Anthropic Messages, which has one', async (t) => {
+  let requestBody: Record<string, unknown> = {};
+  const base = await server(t, (request, response, body) => {
+    requestBody = body;
+    if (request.url !== '/v1/chat/completions') return anthropicOk(response);
+    response.writeHead(200, { 'Content-Type': 'text/event-stream' });
+    sse(response, {
+      choices: [{ index: 0, delta: { content: 'ok' }, finish_reason: 'stop' }],
+    });
+    response.end('data: [DONE]\n\n');
+  });
+  const home = scratch(t);
+  saveCredentials({ api_key: 'test-key' }, home);
+  const ask = async (
+    connection: { base_url: string; protocol?: 'anthropic' },
+    messages: import('../src/types.js').Message[],
+  ) => {
+    const settings = defaultSettings();
+    settings.auth = { ...settings.auth, model: 'gateway', ...connection };
+    await new GatewayModel(settings, home).complete({
+      system: 'system',
+      messages,
+      tools: [],
+      signal: new AbortController().signal,
+      token: () => {},
+    });
+    return requestBody.messages as { role: string; content: unknown }[];
+  };
+  // What each failed call left in the history, and the line a request puts before it
+  const failed: [stored: string, line: string][] = [
+    ['two tests failed\nExit code: 1', 'Failed (exit code 1)\n'],
+    ['not run: needs --yolo or approval', 'Failed\n'],
+    // Its own exit code is the last: not one it printed, and a hook's words can follow it
+    ['Exit code: 3\nCommand ended: timeout\nExit code: none', 'Failed\n'],
+    [
+      'crashed\nExit code: -1073741819\n\nHook output (lint):\nlook again',
+      'Failed (exit code -1073741819)\n',
+    ],
+    // A text that begins with such a line is sent as it is
+    ['Failed (exit code 2)\nno such file\nExit code: 2', ''],
+    ['Failed\r\nno such file', ''],
+    ['Failed', ''],
+    // Other words are no such line
+    ['Failed to connect', 'Failed\n'],
+  ];
+  const passed = 'Failed: 0, passed: 12\nExit code: 0';
+  const messages: import('../src/types.js').Message[] = [
+    { id: 'u1', role: 'user', content: 'check it' },
+    {
+      id: 'a1',
+      role: 'assistant',
+      content: '',
+      tool_calls: [...failed, passed].map((_, index) => ({
+        id: `c${index}`,
+        name: 'execute',
+        args: { command: 'npm test' },
+      })),
+    },
+    ...[...failed.map(([stored]) => stored), passed].map(
+      (content, index): import('../src/types.js').Message => ({
+        id: `t${index}`,
+        role: 'tool',
+        tool_call_id: `c${index}`,
+        content,
+        status: index < failed.length ? 'error' : 'success',
+      }),
+    ),
+  ];
+  const kept = structuredClone(messages);
+  const chat = { base_url: base + '/v1' };
+  const sent = await ask(chat, messages);
+  assert.deepEqual(
+    sent
+      .filter((message) => message.role === 'tool')
+      .map((message) => message.content),
+    [...failed.map(([stored, line]) => line + stored), passed],
+  );
+  // Each later request begins as this one did, which is what an endpoint's cache goes by
+  const later = await ask(chat, [
+    ...messages,
+    { id: 'a2', role: 'assistant', content: 'fixed' },
+    { id: 'u2', role: 'user', content: 'check it again' },
+  ]);
+  assert.deepEqual(later.slice(0, sent.length), sent);
+  // Nothing a call returned is not the same as nothing went wrong
+  const silent = await ask(chat, [
+    ...messages.slice(0, 2),
+    { ...messages[2]!, content: '' },
+  ]);
+  assert.equal(silent.at(-1)!.content, 'Failed\n(no output)');
+  const marked = await ask({ base_url: base, protocol: 'anthropic' }, messages);
+  assert.deepEqual(
+    (marked[2]!.content as { content: string; is_error: boolean }[]).map(
+      (result) => [result.content, result.is_error],
+    ),
+    [...failed.map(([stored]) => [stored, true]), [passed, false]],
+  );
+  assert.deepEqual(messages, kept);
+});
+test('the line that says a command failed is in the next request and not in the stored result', async (t) => {
+  const root = scratch(t);
+  const home = join(root, 'home');
+  const script = join(root, 'check.cjs');
+  writeFileSync(script, "console.log('two tests failed'); process.exit(3);");
+  const bodies: { messages: { role: string; content: unknown }[] }[] = [];
+  const base = await server(t, (_request, response, body) => {
+    response.writeHead(200, { 'Content-Type': 'text/event-stream' });
+    // A request without tools is a side request (a title), no step of the turn
+    const step = (body.tools as unknown[] | undefined)?.length;
+    if (step) bodies.push(body as (typeof bodies)[number]);
+    sse(response, {
+      choices: [
+        step && bodies.length === 1
+          ? {
+              index: 0,
+              delta: {
+                tool_calls: [
+                  {
+                    index: 0,
+                    id: 'c1',
+                    type: 'function',
+                    function: {
+                      name: 'execute',
+                      arguments: JSON.stringify({
+                        command: `"${process.execPath}" "${script}"`,
+                        description: 'run the tests',
+                      }),
+                    },
+                  },
+                ],
+              },
+              finish_reason: 'tool_calls',
+            }
+          : { index: 0, delta: { content: 'seen' }, finish_reason: 'stop' },
+      ],
+    });
+    response.end('data: [DONE]\n\n');
+  });
+  const settings = defaultSettings();
+  settings.auth = {
+    ...settings.auth,
+    base_url: base + '/v1',
+    model: 'gateway',
+  };
+  saveCredentials({ api_key: 'test-key' }, home);
+  const runtime = new AgentRuntime({
+    workspace: root,
+    home,
+    userHome: root,
+    headless: true,
+    model: new GatewayModel(settings, home),
+    settings,
+  });
+  try {
+    runtime.policy.setYolo(runtime.session.id, true);
+    await runtime.harness.run('run the tests');
+    await runtime.harness.run('and what now');
+    const stored = runtime.store
+      .messages(runtime.session.id)
+      .find((message) => message.role === 'tool')!;
+    assert.equal(stored.status, 'error');
+    assert.match(stored.content, /^two tests failed\s+Exit code: 3$/);
+    assert.equal(bodies.length, 3);
+    const [, second, third] = bodies;
+    assert.equal(
+      second!.messages.at(-1)!.content,
+      `Failed (exit code 3)\n${stored.content}`,
+    );
+    assert.deepEqual(
+      third!.messages.slice(0, second!.messages.length),
+      second!.messages,
+    );
+  } finally {
+    await runtime.close();
+  }
+});
 test('a background command that ends during a turn reaches the endpoint in the result of the step it followed', async (t) => {
   const root = scratch(t);
   const home = join(root, 'home');
