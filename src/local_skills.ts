@@ -14,6 +14,7 @@ import {
 import { homedir, tmpdir } from 'node:os';
 import { StringDecoder } from 'node:string_decoder';
 import {
+  basename,
   delimiter,
   dirname,
   join,
@@ -384,6 +385,59 @@ async function readInstalled(
   }
 }
 
+const otherVersion = (existing: {
+  pack: string;
+  version: string;
+  digest: string;
+}): LocalSkillsError =>
+  new LocalSkillsError(
+    `已经装有 ${existing.pack}@${existing.version}（包号 ${existing.digest}），与这次的不同`,
+    '确认要替换旧版本时用 replace:true；旧版本会备份到技能根之外的 .local-skills-backup',
+  );
+
+const moved = (error: unknown): boolean =>
+  ['ENOTEMPTY', 'EEXIST', 'ENOENT'].includes(
+    (error as NodeJS.ErrnoException | null)?.code ?? '',
+  );
+
+/**
+ * Moves a complete staged pack to its place, and what stood there out of the
+ * skills root. Another Circle that syncs the same root can put the pack there
+ * between the look and the rename: the same pack counts as placed, and
+ * anything else is looked at again. A directory without a readable pack.json
+ * is moved aside as well, so that a damaged install does not stay.
+ */
+async function placePack(
+  staging: string,
+  target: string,
+  digest: string,
+  root: string,
+  replace: boolean,
+): Promise<boolean> {
+  for (let attempt = 1; ; attempt++) {
+    const there = await readInstalled(target);
+    if (there?.digest === digest) return false;
+    if (there !== null && !replace) throw otherVersion(there);
+    try {
+      if ((await lstat(target).catch(() => null)) !== null) {
+        const backup = join(
+          backupRootFor(root),
+          there === null
+            ? `${basename(target)}@unreadable`
+            : `${there.pack}@${there.version}`,
+        );
+        await mkdir(dirname(backup), { recursive: true });
+        await rm(backup, { recursive: true, force: true });
+        await rename(target, backup);
+      }
+      await rename(staging, target);
+      return true;
+    } catch (error) {
+      if (attempt >= 3 || !moved(error)) throw error;
+    }
+  }
+}
+
 export interface SyncServerLocalToolsResult {
   installed: InstalledPack[];
   skipped: string[];
@@ -472,14 +526,10 @@ export async function installPack(options: {
       installed: false,
     };
   }
-  if (existing !== null && !replace) {
-    throw new LocalSkillsError(
-      `已经装有 ${existing.pack}@${existing.version}（包号 ${existing.digest}），与这次的不同`,
-      '确认要替换旧版本时用 replace:true；旧版本会备份到技能根之外的 .local-skills-backup',
-    );
-  }
+  if (existing !== null && !replace) throw otherVersion(existing);
 
   const staging = await mkdtempIn(root);
+  let placed: boolean;
   try {
     for (const file of manifest.files) {
       const bytes = await fetchBytes(
@@ -507,17 +557,9 @@ export async function installPack(options: {
       await writeFile(destination, bytes);
     }
     await writeFile(join(staging, 'pack.json'), manifestBytes);
-    if (existing !== null) {
-      const backup = join(
-        backupRootFor(root),
-        `${existing.pack}@${existing.version}`,
-      );
-      await mkdir(dirname(backup), { recursive: true });
-      await rm(backup, { recursive: true, force: true });
-      await rename(target, backup);
-    }
     await mkdir(root, { recursive: true });
-    await rename(staging, target);
+    placed = await placePack(staging, target, computed, root, replace);
+    if (!placed) await rm(staging, { recursive: true, force: true });
   } catch (error) {
     await rm(staging, { recursive: true, force: true });
     throw error;
@@ -528,7 +570,7 @@ export async function installPack(options: {
     digest: computed,
     directory: target,
     files: manifest.files,
-    installed: true,
+    installed: placed,
   };
 }
 
