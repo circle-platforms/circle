@@ -320,6 +320,8 @@ export interface ModelRequest {
   notice?: (event: ModelNotice) => void;
   /** Wait this many times the configured request timeout for the answer to start. */
   timeoutScale?: number;
+  /** A workflow's agent sends it: an outage is waited out (`workflowPatienceMs`). */
+  unattended?: boolean;
   /**
    * Thinking depth for this request only. A side request (a session title) uses it so the
    * turn's depth stays put. `''` asks for no thinking on this request.

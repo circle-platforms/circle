@@ -132,6 +132,8 @@ A 429 that says the quota or the balance is used up is not sent again. One refus
 
 A rate limit with a `Retry-After` time beyond the request deadline ends the request immediately. Set `CIRCLE_RATE_LIMIT_PATIENCE_MS` to extend the ten-minute deadline. Circle waits for the requested interval in one go. The retry count stays the same. A child agent's silence timer pauses during the wait.
 
+An agent of a [workflow](workflows.md) waits longer, because nobody may be there to start its work again. When its request has used up these limits, they begin again, for up to two hours after the request first failed (`CIRCLE_WORKFLOW_PATIENCE_MS`). This holds for a rate limit, an overloaded service (503, 529) and a lost network. It holds for a timeout or another service error only as long as the service answers no request that Circle sent later: a failure of one request alone keeps the usual limits, and so does an answer that breaks off each time. A used-up quota, a refused key and a `Retry-After` beyond the two hours still end the request at once.
+
 `CIRCLE_LLM_TIMEOUT`, `CIRCLE_LLM_STALL_TIMEOUT` and `CIRCLE_LLM_REPEAT_GUARD` change timeouts and repetition checks. See [Environment variables](environment-variables.md#model-requests).
 
 ## Cost and context in the footer

@@ -1259,6 +1259,41 @@ test('an agent whose reply the model layer gave up on starts over as one that st
   assert.deepEqual(agent!.endings, ['lost its reply']);
 });
 
+test("the requests of a workflow's agent wait an outage out, and those of the conversation do not", async (t) => {
+  const paths = folders(t);
+  const marks: Record<string, unknown[]> = { conversation: [], agent: [] };
+  const seen =
+    (who: string, response: ModelResponse): AskerReply =>
+    async (request) => {
+      marks[who]!.push(request.unattended);
+      return response;
+    };
+  const model = modelByAsker({
+    go: [
+      seen(
+        'conversation',
+        workflowCall('w1', {
+          script: META('patient') + `return await agent('look twice')`,
+        }),
+      ),
+      seen('conversation', reply('started')),
+    ],
+    'look twice': [
+      seen('agent', reply('', [{ id: 'l1', name: 'ls', args: {} }])),
+      seen('agent', reply('seen')),
+    ],
+  });
+  const runtime = runtimeFor(t, paths, model);
+  await runtime.initialize();
+  await runtime.harness.run('go');
+  const { job } = started(runtime, 'w1');
+  assert.equal((await finished(runtime, job)).status, 'done');
+  assert.deepEqual(marks, {
+    conversation: [undefined, undefined],
+    agent: [true, true],
+  });
+});
+
 test('an agent of a workflow takes the skills its definition names, not those the conversation has loaded', async (t) => {
   const paths = folders(t);
   for (const [name, text] of [

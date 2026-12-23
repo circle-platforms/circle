@@ -376,10 +376,10 @@ export class GatewayModel implements ChatModel {
       this.anthropic ? 'anthropic' : 'openai',
       settings.default_thinking,
     );
-    this.guard = new ModelGuard(
-      (parameter) => this.dropParameter(parameter),
-      guardOptions,
-    );
+    this.guard = new ModelGuard((parameter) => this.dropParameter(parameter), {
+      service: `${settings.auth.base_url} ${this.model}`,
+      ...guardOptions,
+    });
   }
   async complete(request: ModelRequest): Promise<ModelResponse> {
     request = {
