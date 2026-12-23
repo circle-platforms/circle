@@ -4,6 +4,22 @@ All notable changes to Circle are listed here, newest first. Circle generally fo
 
 ## Unreleased
 
+## 1.26.6 - 2026-12-24
+
+### Added
+- **The record of a workflow run says how far it is.** `run.json` in the run's folder is written anew whenever a subagent has ended, with the state, the times and the error of each; it was written only at the start and at the end. Every line of `journal.jsonl` now has its time. A run that was going when Circle was killed is listed as stopped once its conversation is open again, with the agents that had ended. See [A run's files](docs/workflows.md#a-runs-files).
+- **The end of a workflow run says how many of its agents gave no result.** The model reads it before the result, and the run's line in the conversation ends with it, as in `3 of 40 agents without a result`. When all of them handed one back, neither says anything of it.
+
+### Changed
+- **A workflow's agents wait an outage out.** A rate limit of ten minutes, or some four minutes without a network, ended every agent that had a request out, and its work was lost with nobody there to start it again. Such a request now waits for up to two hours after its first failure, for a rate limit, an overloaded service and a lost network, and goes on where it was. `CIRCLE_WORKFLOW_PATIENCE_MS` sets the time; `0` keeps the limits of any other request. A used-up quota and a refused key still end it at once, and so does a failure of that one request alone after its usual retries. See [When a request fails](docs/models.md#when-a-request-fails).
+- **A failed tool call says so in its first line** where the interface has no field for it, on Chat Completions and the Responses API: `Failed (exit code 1)`. The model had to find the exit code in the last line. The stored conversation and the screen do not have the line.
+
+### Fixed
+- **The loop reminder leaves alone what is no loop.** The same command counted as repeated although the agent had changed a file since it last ran, as a check after each edit does, and reading on in a long file counted as reading without a plan. A subagent, which has nobody to ask, is no longer told to ask the user.
+- **An agent that has spent its model requests is said to have done so.** A workflow's agent with `maxTurns` that handed nothing back was reported as `did not fit its schema after 1 try`. The report is now `used all 100 model requests (maxTurns) and handed back no result`.
+- **An agent near its last request is told how its result gets back.** The reminder said that what it had said by then is kept, which does not hold for an agent whose result is a call of `structured_output`. It now tells such an agent to keep a request for that call.
+- **The welcome screen lists only the instruction files that the session has read,** without those that `instructionExcludes` or `--no-context-files` leaves out.
+
 ## 1.26.5 - 2026-12-23
 
 ### Added
