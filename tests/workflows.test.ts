@@ -24,6 +24,7 @@ import {
   readRunRecord,
   schemaContradiction,
   workflowSummary,
+  type WorkflowRunView,
 } from '../src/workflows.js';
 import { saveSecret } from '../src/secrets.js';
 import { approvalRequest } from '../src/tui/approval_preview.js';
@@ -1164,6 +1165,83 @@ return [a, b]
   );
   assert.equal(requestsOf(model, 'quick').length, 1);
   assert.equal(requestsOf(model, 'stuck').length, 2);
+});
+
+test('a run that was cut off with its Circle is listed as stopped once the conversation is open again, and a relaunch hands back what had ended', async (t) => {
+  const paths = folders(t);
+  const script =
+    META('cut-off') +
+    `return await parallel([() => agent('quick'), () => agent('stuck')])`;
+  const runtime = runtimeFor(
+    t,
+    paths,
+    modelByAsker({
+      go: [workflowCall('c1', { script }), reply('started')],
+      quick: [reply('Q')],
+      stuck: [hang],
+    }),
+  );
+  await runtime.initialize();
+  await runtime.harness.run('go');
+  const { run } = started(runtime, 'c1');
+  const session = runtime.session.id;
+  const folder = join(runtime.workflowRunsFolder, run);
+  await until(() => readRunRecord(folder)?.agents[0]?.state === 'done');
+  // What a Circle killed now leaves in the run's folder: put back once this one has closed in good order
+  const left = ['run.json', 'journal.jsonl'].map((name) => {
+    const path = join(folder, name);
+    return { path, bytes: readFileSync(path) };
+  });
+  await runtime.close();
+  assert.equal(readRunRecord(folder)!.status, 'stopped');
+  for (const { path, bytes } of left) writeFileSync(path, bytes);
+  const states = (view: WorkflowRunView) => [
+    view.status,
+    ...view.agents.map((agent) => agent.state),
+  ];
+  assert.deepEqual(states(readRunRecord(folder)!), [
+    'running',
+    'done',
+    'running',
+  ]);
+
+  const again = runtimeFor(
+    t,
+    paths,
+    modelByAsker({
+      relaunch: [
+        workflowCall('c2', { resume_from_run_id: run }),
+        reply('relaunched'),
+      ],
+      stuck: [reply('S')],
+    }),
+    { session },
+  );
+  await again.initialize();
+  // Only this Circle can run the conversation's workflows, and it does not run this one
+  const [cut] = again.workflowRunViews();
+  assert.deepEqual(states(cut!), ['stopped', 'done', 'stopped']);
+  assert.ok(cut!.ended! >= cut!.agents[0]!.ended!);
+  await again.harness.run('relaunch');
+  const second = started(again, 'c2');
+  await finished(again, second.job);
+  assert.equal(
+    readFileSync(
+      join(again.workflowRunsFolder, second.run, 'result.txt'),
+      'utf8',
+    ),
+    '[\n  "Q",\n  "S"\n]',
+  );
+  // One that only watches a conversation another Circle holds leaves it as recorded: there the run may go on
+  const watching = runtimeFor(t, paths, modelByAsker({}), {
+    session,
+    inspect: true,
+    yolo: false,
+  });
+  assert.deepEqual(
+    states(watching.workflowRunViews().find((view) => view.id === run)!),
+    ['running', 'done', 'running'],
+  );
 });
 
 test('saved workflows come from the project, the data folder and installed packs, by name, and the tool lists them', async (t) => {

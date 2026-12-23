@@ -250,6 +250,7 @@ import {
   RUN_ID,
   WorkflowRun,
   agentStallMs,
+  cutOff,
   maxWorkflowAgents,
   readJournal,
   readRunRecord,
@@ -2743,9 +2744,10 @@ export class AgentRuntime {
         at: Date.now(),
         runs: savedRuns(this.workflowRunsFolder, sessionId),
       };
-    const saved = this.keptRuns.runs.filter(
-      (record) => !live.some((view) => view.id === record.id),
-    );
+    const saved = this.keptRuns.runs
+      .filter((record) => !live.some((view) => view.id === record.id))
+      // Only the Circle that holds a conversation runs its workflows: here, a run that is not live was cut off
+      .map((record) => (this.viewOnly ? record : cutOff(record)));
     return [...live, ...saved].sort((a, b) => b.started - a.started);
   }
   /** Stops a run and every agent it started; its notice says it was stopped. */

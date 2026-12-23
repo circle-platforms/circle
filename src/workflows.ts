@@ -358,6 +358,27 @@ export function savedRuns(root: string, sessionId: string): RunRecord[] {
     .sort((a, b) => b.started - a.started);
 }
 
+/**
+ * A kept run once nobody runs it: one whose record says `running` was cut off, and what its agents were at with it.
+ * Its end is the last thing the record knows of.
+ */
+export function cutOff(run: WorkflowRunView): WorkflowRunView {
+  if (run.status !== 'running') return run;
+  return {
+    ...run,
+    status: 'stopped',
+    ended: Math.max(
+      run.started,
+      ...run.agents.map((agent) => agent.ended ?? agent.started ?? 0),
+    ),
+    agents: run.agents.map((agent) =>
+      agent.state === 'running' || agent.state === 'queued'
+        ? { ...agent, state: 'stopped' }
+        : agent,
+    ),
+  };
+}
+
 const firstLine = (text: string, width = 80): string => {
   const line = text.split('\n').find((part) => part.trim()) ?? '';
   const plain = line.replace(/\s+/g, ' ').trim();

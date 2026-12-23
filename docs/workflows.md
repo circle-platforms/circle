@@ -160,7 +160,7 @@ When some of the run's agents ended without a result, because they failed or wer
 
 Results come back in the order they came in the earlier run, so agents started side by side that ended in another order than they started are all handed back when nothing changed. A call counts as the same when its prompt, `schema`, `model`, `effort`, `agentType` and, where it gives one, `maxDurationMs` are; a new `label` or `phase` does not make it differ.
 
-A relaunch is refused while the run is still running or its agents are still stopping, and fails with `nothing to resume` for a run this conversation does not have or one that saved no results. A run's files stay in the project's data folder, so a conversation you reopen later can relaunch its runs.
+A relaunch is refused while the run is still running or its agents are still stopping, and fails with `nothing to resume` for a run this conversation does not have or one that saved no results. A run's files stay in the project's data folder, so a conversation you reopen later can relaunch its runs. A run that was going when Circle was killed is listed as `stopped` then, with every agent that had ended as it ended, and is relaunched as a stopped one is.
 
 ## Saved workflows
 
