@@ -136,6 +136,8 @@ An agent starts over five times at most. When its sixth attempt ends the same wa
 
 When the script returns, the model's notice carries the result, up to 32 KB; a longer one is in `/workflow_runs/<run>/result.txt`, which the notice names. A run that failed ends with `failed · script error` and the reason; one you stopped ends `stopped`.
 
+When some of the run's agents ended without a result, because they failed or were stopped, the notice says so before the result, however the run ended: how many handed back a result, how many ended without one, and that `/workflow_runs/<run>/run.json` has the state and error of each. The conversation's line for the run says it at its end: `◆ j3 done · workflow audit-routes · 2h 4m · 3 of 40 agents without a result`. When every agent handed back a result, neither says anything of it. Commands are not counted.
+
 ## Watch a run
 
 - **Below the input box**, the run is a job row, `j3 workflow audit-routes`, with a bar, the agents done of those it will run, its phase and how the others stand: `██████░░░░░░ 5/8 · Audit · 3 running`. Point at the row and it lights up; a click opens the run's page.
@@ -160,7 +162,7 @@ When the script returns, the model's notice carries the result, up to 32 KB; a l
 
 Results come back in the order they came in the earlier run, so agents started side by side that ended in another order than they started are all handed back when nothing changed. A call counts as the same when its prompt, `schema`, `model`, `effort`, `agentType` and, where it gives one, `maxDurationMs` are; a new `label` or `phase` does not make it differ.
 
-A relaunch is refused while the run is still running or its agents are still stopping, and fails with `nothing to resume` for a run this conversation does not have or one that saved no results. A run's files stay in the project's data folder, so a conversation you reopen later can relaunch its runs.
+A relaunch is refused while the run is still running or its agents are still stopping, and fails with `nothing to resume` for a run this conversation does not have or one that saved no results. A run's files stay in the project's data folder, so a conversation you reopen later can relaunch its runs. A run that was going when Circle was killed is listed as `stopped` then, with every agent that had ended as it ended, and is relaunched as a stopped one is.
 
 ## Saved workflows
 
@@ -181,8 +183,8 @@ Each run has a folder in the project's data folder, `projects/<folder>-<id>/work
 | File | What it holds |
 |---|---|
 | `script.js` | the script as the run started it |
-| `journal.jsonl` | each agent's start and end, with what it returned: what a relaunch replays |
-| `run.json` | the run as `/workflows` shows it after Circle restarts |
+| `journal.jsonl` | a line when the script calls an agent and one when it has ended, with what it returned: what a relaunch replays. `ts` is when the line was written, in UTC. An agent that waited for a place began after its first line; `run.json` says when |
+| `run.json` | the run as `/workflows` shows it after Circle restarts: its state, its times in milliseconds since 1970, and the same of each agent, with what it returned (the start) or the error that ended it. It is written when the run starts, whenever an agent has ended (a command's end goes in with the next agent's) and when the run ends. As long as `status` is `running` and there is no `ended`, the run had not ended when the file was written: it goes on, or Circle was killed before its end |
 | `result.txt` | the result, once the run has returned one |
 
 These folders are not removed; delete old ones by hand.
