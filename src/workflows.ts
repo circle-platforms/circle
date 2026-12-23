@@ -337,7 +337,7 @@ async function replaceFile(path: string, text: string): Promise<void> {
       return await rename(temporary, path);
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code ?? '';
-      if (!['EPERM', 'EACCES', 'EBUSY'].includes(code) || attempt >= 5)
+      if (!['EPERM', 'EACCES', 'EBUSY'].includes(code) || attempt >= 10)
         throw error;
       await delay(10 * attempt);
     }
