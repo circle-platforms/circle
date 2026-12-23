@@ -97,7 +97,7 @@ A model that does not read images can have pictures described by a side vision m
 | Variable                      | Effect                                                                                                                                    | Default |
 | ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- | ------- |
 | `CIRCLE_LOOP_GUARD`           | `0`, `false`, `no` or `off` turns off the loop guard.                                                                                     | on      |
-| `CIRCLE_LOOP_DUP_THRESHOLD`   | The same tool call this many times among the last few triggers a reminder.                                                                | `3`     |
+| `CIRCLE_LOOP_DUP_THRESHOLD`   | The same tool call this many times among the last few, with no file changed in between by a file tool, triggers a reminder.               | `3`     |
 | `CIRCLE_LOOP_EMPTY_THRESHOLD` | This many rounds of tool calls in a row that all come back empty trigger a reminder. Calls made together in one reply count as one round. | `4`     |
 | `CIRCLE_LOOP_SOFT_BUDGET`     | Tool calls in one turn before a soft note that says to carry on.                                                                          | `25`    |
 | `CIRCLE_LOOP_WINDOW`          | Minimum model replies between reminders, and how many recent calls are compared.                                                          | `8`     |

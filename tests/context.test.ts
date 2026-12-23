@@ -522,6 +522,149 @@ test('loop analysis groups parallel empty results as one round and permits order
   assert.equal(analyze(patchedReads).loose, 0);
   assert.equal(analyze(patchedReads).duplicate, 1);
 });
+type MadeCall = [
+  name: string,
+  args: Record<string, unknown>,
+  status?: 'success' | 'error',
+];
+/** A conversation that makes these calls one after another, each with its result. */
+const conversationOf = (calls: MadeCall[]): Message[] => [
+  { id: 'u', role: 'user', content: 'go' },
+  ...calls.flatMap(([name, args, status = 'success'], index) => [
+    assistant(`made-${index}`, '', name, args),
+    { ...tool(`made-${index}`, name, 'its answer'), status },
+  ]),
+];
+test('a call is repeated only when no file was changed since it was last made', () => {
+  const check: MadeCall = ['execute', { command: 'node check.mjs plan.json' }];
+  const edit = (step: number, status?: 'success' | 'error'): MadeCall => [
+    'edit_file',
+    {
+      file_path: 'plan.json',
+      old_string: `v${step}`,
+      new_string: `v${step + 1}`,
+    },
+    status,
+  ];
+  const write: MadeCall = [
+    'write_file',
+    { file_path: 'plan.json', content: '{}' },
+  ];
+  // The same check after each kind of change has something new to say
+  const working = conversationOf([
+    check,
+    edit(0),
+    check,
+    write,
+    check,
+    [
+      'apply_patch',
+      {
+        patchText:
+          '*** Begin Patch\n*** Update File: plan.json\n@@\n-{}\n+[]\n*** End Patch',
+      },
+    ],
+    check,
+    ['delete', { file_path: 'plan.json' }],
+    check,
+  ]);
+  assert.equal(analyze(working).duplicate, 1);
+  assert.equal(loopReminder(working), undefined);
+  // A search and a read of another file as well
+  for (const look of [
+    ['grep', { pattern: 'todo' }],
+    ['read_file', { file_path: 'TASK.md' }],
+  ] as MadeCall[])
+    assert.equal(
+      loopReminder(
+        conversationOf([look, edit(0), look, edit(1), look, edit(2), look]),
+      ),
+      undefined,
+      look[0],
+    );
+  // An edit that failed changed nothing
+  const stuck = conversationOf([
+    check,
+    edit(0, 'error'),
+    check,
+    edit(1, 'error'),
+    check,
+  ]);
+  assert.equal(analyze(stuck).duplicate, 3);
+  assert.match(loopReminder(stuck)!.content, /: 3 duplicate calls, /);
+  // Nor has a change from before the runs
+  assert.equal(
+    analyze(conversationOf([check, edit(0), check, check, check])).duplicate,
+    3,
+  );
+  // The same change made again and again is a repetition itself
+  assert.equal(
+    analyze(conversationOf([write, check, write, check, write])).duplicate,
+    3,
+  );
+});
+test('reading on in a file, or once more from its top, is no aimless reading, and the same part again and again is', () => {
+  const part = (offset: number): MadeCall => [
+    'read_file',
+    { file_path: 'TASK.md', offset, limit: 200 },
+  ];
+  const twice = conversationOf([1, 201, 401, 601, 1, 201, 401, 601].map(part));
+  assert.equal(analyze(twice).loose, 2);
+  assert.equal(loopReminder(twice), undefined);
+  const top = (limit: number): MadeCall => [
+    'read_file',
+    { file_path: 'TASK.md', limit },
+  ];
+  const again = conversationOf([20, 40, 60, 80, 100, 120].map(top));
+  assert.equal(analyze(again).loose, 6);
+  assert.match(loopReminder(again)!.content, /, 6 unordered reads\./);
+  // Work on another file in between is no going in circles
+  const between = conversationOf([
+    ...[20, 40, 60].map(top),
+    ['write_file', { file_path: 'notes.md', content: 'read so far' }],
+    ...[80, 100, 120].map(top),
+  ]);
+  assert.equal(analyze(between).loose, 3);
+});
+test('a subagent that repeats a call is not told to ask the user, as the conversation is', async (t) => {
+  const root = scratch(t);
+  const looking = (who: string) =>
+    Array.from({ length: 3 }, (_, index) => ({
+      message: assistant(`${who}-${index}`, '', 'ls', { path: '.' }),
+    }));
+  const model = new ScriptedModel([
+    {
+      message: assistant('start', '', 'task', {
+        description: 'look around',
+        subagent_type: 'general-purpose',
+      }),
+    },
+    ...looking('sub'),
+    { message: assistant('report', 'an empty folder') },
+    ...looking('own'),
+    { message: assistant('done', 'an empty folder') },
+  ]);
+  const runtime = new AgentRuntime({
+    home: root,
+    workspace: root,
+    settings: defaultSettings(),
+    model,
+    headless: true,
+  });
+  cleanup(t, () => runtime.close());
+  assert.equal((await runtime.harness.run('go')).answer, 'an empty folder');
+  const reminded = (request: Pick<ModelRequest, 'messages'>) =>
+    request.messages.filter((message) => message.internal === 'loop-guard');
+  const [ofSubagent, ofConversation] = [4, 8].map((index) => {
+    const [reminder, ...more] = reminded(model.requests[index]!);
+    assert.equal(more.length, 0);
+    return reminder!.content;
+  });
+  assert.match(ofSubagent!, /going in circles: 3 duplicate calls/);
+  assert.doesNotMatch(ofSubagent!, /\buser\b/);
+  assert.match(ofConversation!, /going in circles: 3 duplicate calls/);
+  assert.match(ofConversation!, /ask the user for the missing information/);
+});
 test('productive long turns are not cut off at the prototype one-hundred-call limit', async (t) => {
   const root = scratch(t);
   const replies = Array.from({ length: 105 }, (_, index) => ({

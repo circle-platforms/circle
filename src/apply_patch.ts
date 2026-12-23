@@ -23,7 +23,7 @@ function patchLines(patch: string): string[] {
   return lines;
 }
 
-export function patchPaths(patch: string): string[] {
+function patchPaths(patch: string): string[] {
   return patchLines(patch).flatMap(
     (line) =>
       /^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+)$/.exec(

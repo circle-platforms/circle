@@ -874,6 +874,50 @@ test('Responses wire body sends internal reminders as developer messages instead
     developerTexts.some((text) => text.includes('data-source="circle-plan"')),
   );
 });
+test('Responses wire body starts a failed tool result with a line that says so, since it has no field for it', async (t) => {
+  let capturedBody: Record<string, unknown> = {};
+  const base = await server(t, (_request, response, body) => {
+    capturedBody = body;
+    stream(response, [completed()]);
+  });
+  const results: [content: string, status: Message['status']][] = [
+    ['two tests failed\nExit code: 1', 'error'],
+    ['no such file: a.ts', 'error'],
+    ['all passed\nExit code: 0', 'success'],
+  ];
+  await model(base, scratch(t)).complete(
+    request([
+      { id: 'u1', role: 'user', content: 'check it' },
+      {
+        id: 'a1',
+        role: 'assistant',
+        content: '',
+        tool_calls: results.map((_, index) => ({
+          id: `c${index}`,
+          name: 'execute',
+          args: { command: 'npm test' },
+        })),
+      },
+      ...results.map(([content, status], index): Message => ({
+        id: `t${index}`,
+        role: 'tool',
+        tool_call_id: `c${index}`,
+        content,
+        status,
+      })),
+    ]),
+  );
+  assert.deepEqual(
+    (capturedBody.input as { type?: string; output?: string }[])
+      .filter((item) => item.type === 'function_call_output')
+      .map((item) => item.output),
+    [
+      'Failed (exit code 1)\ntwo tests failed\nExit code: 1',
+      'Failed\nno such file: a.ts',
+      'all passed\nExit code: 0',
+    ],
+  );
+});
 test('Responses wire body puts the notice of a background job into the tool result it follows, and keeps one that follows anything else a message of its own', async (t) => {
   let capturedBody: Record<string, unknown> = {};
   const base = await server(t, (_request, response, body) => {

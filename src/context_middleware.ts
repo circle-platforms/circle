@@ -334,7 +334,7 @@ export class ContextManager {
     const visible = this.store.projectedMessages(sessionId);
     const reminders = [
       planReminder(raw, visible, restoredTodos(raw), subagent),
-      loopReminder(raw),
+      loopReminder(raw, subagent),
       ...(!subagent
         ? [pollingJobReminder(this.options.runningJobs?.(sessionId) ?? [], raw)]
         : []),

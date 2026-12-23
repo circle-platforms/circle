@@ -114,7 +114,7 @@ export type CommandRunner = (
 export const COMMAND_SECONDS = 120;
 const MAX_COMMAND_SECONDS = 600;
 const MAX_RUN_COMMANDS = 10_000;
-/** The call itself failed, and the script gets the error: its schema never fit, or it stalled every time. */
+/** The call itself failed, and the script gets the error: its schema never fit, its model requests ran out first, or it stalled every time. */
 export class AgentCallError extends Error {
   constructor(message: string) {
     super(message);
