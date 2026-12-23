@@ -139,6 +139,46 @@ test('native read versions belong to the actual calling session', async (t) => {
   assert.equal(readFileSync(path, 'utf8'), 'original');
 });
 
+test('an edit puts its new text in as it is written, dollar signs and all', async (t) => {
+  // What String.replace reads in a replacement: the rest of the file, the match, what stands before it, a `$`
+  const line = 'grep -c \'READY$\' log; echo "$&" $` $$ $1 $<name>';
+  for (const native of [false, true]) {
+    const workspace = realpathSync(scratch(t));
+    const path = join(workspace, 'plan.json');
+    const backend: FileMutations = {
+      async read(path) {
+        return { path, content: readFileSync(path, 'utf8'), revision: 'v1' };
+      },
+      async apply(changes) {
+        for (const change of changes)
+          writeFileSync(change.path, change.content!);
+      },
+    };
+    const tools = buildTools(
+      new Sandbox(workspace),
+      native ? { fileMutations: backend } : {},
+    );
+    const context = { signal: new AbortController().signal, sessionId: 's' };
+    const run = (name: string, args: Record<string, unknown>) =>
+      tools
+        .find((tool) => tool.name === name)!
+        .run({ file_path: 'plan.json', ...args }, context);
+    writeFileSync(path, 'first\nCHECK\nX and X\nlast\n');
+    await run('read_file', {});
+    await run('edit_file', { old_string: 'CHECK', new_string: line });
+    assert.equal(readFileSync(path, 'utf8'), `first\n${line}\nX and X\nlast\n`);
+    await run('edit_file', {
+      old_string: 'X',
+      new_string: "$'",
+      replace_all: true,
+    });
+    assert.equal(
+      readFileSync(path, 'utf8'),
+      `first\n${line}\n$' and $'\nlast\n`,
+    );
+  }
+});
+
 for (const mode of ['read-only', 'credential'] as const) {
   test(`harness ${mode} denial happens before optional preparation can read or write`, async (t) => {
     const home = scratch(t);

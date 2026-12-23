@@ -1353,7 +1353,10 @@ async function init(host: CommandHost, args: string): Promise<void> {
     host.fail('Missing prompts/commands/initialize.md');
     return;
   }
-  await host.send(template.replaceAll('$ARGUMENTS', args.trim() || '(none)'));
+  // By a function: in a text, `$&` and `$'` would stand for parts of the template
+  await host.send(
+    template.replaceAll('$ARGUMENTS', () => args.trim() || '(none)'),
+  );
 }
 
 // The subagents `task` may choose: the three that ship with Circle, the ones the folders

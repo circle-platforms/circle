@@ -478,10 +478,12 @@ export function buildTools(sandbox: Sandbox, hooks: ToolHooks = {}): Tool[] {
         throw new Error(
           'Found multiple matches for oldString. Provide more surrounding lines or use replaceAll.',
         );
+      // By a function: in a text, `$'`, `$&` and `$$` would stand for parts of the file
+      const put = (): string => replacement;
       const replaced =
         args.replace_all || args.replaceAll
-          ? content.replaceAll(old, replacement)
-          : content.replace(old, replacement);
+          ? content.replaceAll(old, put)
+          : content.replace(old, put);
       const memory = sandbox.isMemoryFileFor(context.sessionId, path);
       const edited = memory ? memoryFileText(replaced) : replaced;
       if (worthRecording(path, context))
