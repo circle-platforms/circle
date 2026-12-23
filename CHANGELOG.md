@@ -4,6 +4,21 @@ All notable changes to Circle are listed here, newest first. Circle generally fo
 
 ## Unreleased
 
+## 1.26.5 - 2026-12-23
+
+### Added
+- **A build says which commit it was made from.** The welcome screen, the top row, the desktop application's about page and the version that MCP servers and a Hub are told carry it, as in `1.26.5+0c47b795`. `circle --print-build` prints the full commit without opening a session, and whether the sources held uncommitted changes. `circle --version` still prints the version alone. See [Which build this is](docs/cli.md#which-build-this-is).
+
+### Changed
+- **Qwen and Kimi models of Alibaba Cloud Model Studio are sent their reasoning back.** `qwen3.8-flash`, `qwen3.8-max`, `qwen4-max` and the other models whose page says that they keep earlier reasoning no longer start each tool call without what they had worked out before. In a trial of four real tasks the work took 41% less time, with 49% less thinking. The reasoning counts as input, and goes back only to the address, key and model that wrote it. `replay_reasoning` in a model's settings turns it off, or on for another model. See [Connect an endpoint](docs/models.md#connect-an-endpoint).
+- **`read_file` says when the file goes on.** An answer that ends at 2,000 lines, or at the 75,000 characters it now holds at most, says which lines it has and where to read on. A longer one used to be put aside in a file, and the model got its first 1,600 characters. A tab now stands between a line's number and its text, so that the blank is not taken for indentation.
+
+### Fixed
+- **A secret in a command no longer shows in the process list.** A command that a saved secret's value went into was an argument of the shell, which every process of the computer can read. The shell now reads it from a pipe of its own, for the model's commands, a workflow's and a bot's, and a script run with `skill_run` gets such arguments the same way. On Windows the command line of `cmd.exe` still shows it. See [Secrets by name](docs/security.md#secrets-by-name).
+- **A search of one file says when it did not look into it.** For a file over 10 MB, a binary or credential file and a path that does not exist, `grep` answered `No matches found`. Its description now says that it reads `|` and `.*`, and no longer sends the model to `rg` in a shell.
+- **Answers keep their reasoning when older tool output is shortened.** Reasoning that goes back to the model as text was taken out of every answer after the first shortened output.
+- **What was cut is said where it was cut.** `glob` says how many paths there are when it lists the first 5,000 of them, and a tool call lost at the output limit is told how many tokens one response holds.
+
 ## 1.26.4 - 2026-12-23
 
 ### Fixed
