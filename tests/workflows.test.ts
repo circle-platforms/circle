@@ -461,6 +461,50 @@ return missed
   );
 });
 
+test('an agent whose result is a call is told, when few requests are left, to keep one for that call', async (t) => {
+  const paths = folders(t);
+  mkdirSync(join(paths.home, 'agents'), { recursive: true });
+  writeFileSync(
+    join(paths.home, 'agents', 'brief.md'),
+    '---\nname: brief\ndescription: Works within ten requests.\nmaxTurns: 10\n---\nCount files.\n',
+  );
+  const schema = {
+    type: 'object',
+    required: ['count'],
+    properties: { count: { type: 'integer' } },
+  };
+  const looks = (id: string, count: number) =>
+    Array.from({ length: count }, (_, n) =>
+      reply('', [{ id: `${id}${n}`, name: 'ls', args: { path: '.' } }]),
+    );
+  const model = modelByAsker({
+    go: [
+      workflowCall('w1', {
+        script:
+          META('told') +
+          `await agent('count them', ${JSON.stringify({ agentType: 'brief', schema })})\nreturn await agent('look at them', { agentType: 'brief' })`,
+      }),
+      reply('started'),
+    ],
+    'count them': [...looks('a', 8), structured('a9', { count: 2 })],
+    'look at them': [...looks('b', 8), reply('There are two.')],
+  });
+  const runtime = runtimeFor(t, paths, model);
+  await runtime.initialize();
+  await runtime.harness.run('go');
+  const { job } = started(runtime, 'w1');
+  assert.equal((await finished(runtime, job)).status, 'done');
+  const told = (key: string) =>
+    requestsOf(model, key)
+      .at(-1)!
+      .messages.filter((message) => message.internal === 'turn_limit')
+      .map((message) => String(message.content));
+  assert.equal(told('count them').length, 1);
+  assert.match(told('count them')[0]!, /call of structured_output/);
+  assert.equal(told('look at them').length, 1);
+  assert.doesNotMatch(told('look at them')[0]!, /structured_output/);
+});
+
 test('an agent whose model goes silent starts over from its prompt, five times at most, and then fails its call', async (t) => {
   const paths = folders(t);
   // The stall window's clock is the test's: a window ends when the test says so

@@ -153,6 +153,8 @@ export interface HarnessOptions {
    * `stoppedAtTurnLimit` says so.
    */
   maxTurns?: number;
+  /** The tool that hands the result back: what this agent says does not reach its caller. */
+  resultTool?: string;
   /** Trusted host lookup, never model-supplied execution metadata or authority. */
   commandExecution?: {
     epoch: string;
@@ -1434,7 +1436,10 @@ export class Harness {
               internal: 'turn_limit',
               content:
                 '<system-reminder data-source="turn-limit">\n' +
-                `This session can make ${left} more model ${left === 1 ? 'request' : 'requests'} of its ${this.options.maxTurns}. When they are spent it ends with what it has written to files and said by then, and anything learned and not written down is lost. Write the result the task asks for now; use the requests that remain to check and correct it.\n` +
+                `This session can make ${left} more model ${left === 1 ? 'request' : 'requests'} of its ${this.options.maxTurns}. ` +
+                (this.options.resultTool
+                  ? `When they are spent it ends with what it has written to files by then, and without a call of ${this.options.resultTool} its caller gets no result. Write the result the task asks for now; use the requests that remain to check and correct it, and keep one of them for that call.\n`
+                  : 'When they are spent it ends with what it has written to files and said by then, and anything learned and not written down is lost. Write the result the task asks for now; use the requests that remain to check and correct it.\n') +
                 '</system-reminder>',
             });
           }

@@ -2261,6 +2261,7 @@ export class AgentRuntime {
           ? undefined
           : (this.instructions?.files ?? this.sessionInstructions());
       const child: Harness = new Harness({
+        ...(launch?.schema ? { resultTool: STRUCTURED_OUTPUT } : {}),
         modelActivity:
           launch?.activity ??
           ((kind) => {
