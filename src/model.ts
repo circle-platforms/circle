@@ -54,6 +54,7 @@ import { isRecord } from './settings.js';
 import { desktopText } from './locale.js';
 import { circleHome } from './paths.js';
 import { ModelCatalog, type ModelFacts } from './model_catalog.js';
+import { isModelStudio } from './providers.js';
 import {
   modelProfile,
   fitEffort,
@@ -156,6 +157,30 @@ const REASONING_REPLAY = new Set([
   'kimi-code-plan-cn',
   'kimi-code-plan-global',
 ]);
+/**
+ * The models that Alibaba Cloud Model Studio gives the reasoning of earlier responses unless a
+ * request says otherwise: `preserve_thinking` is true by default for them, and the client sends
+ * each earlier response in full, with its `reasoning_content`. For another model of its table
+ * the parameter is false by default. As its page of Chat Completions parameters had it on
+ * 2026-12-23: https://help.aliyun.com/en/model-studio/qwen-api-via-openai-chat-completions
+ */
+const MODEL_STUDIO_REPLAY = new Set([
+  'qwen4-max',
+  'qwen3.8-max',
+  'qwen3.8-max-0902',
+  'qwen3.8-flash',
+  'qwen3.8-omni-flash',
+  'kimi-k3.1-pro',
+  'kimi-k3',
+  'kimi-k2.7-code',
+  'kimi/kimi-k2.7-code',
+  'kimi/kimi-k2.7-code-highspeed',
+]);
+/**
+ * The one of them of which the page does not say that it takes an earlier response without its
+ * reasoning while the parameter is on, as it says of the others.
+ */
+const MODEL_STUDIO_WANTS_REASONING = 'qwen3.8-omni-flash';
 const INTERNAL_REMINDERS = new Set([
   'loop-guard',
   'plan-reminder',
@@ -236,6 +261,8 @@ export class GatewayModel implements ChatModel {
   private readonly responsesApi: boolean;
   /** A ChatGPT plan: OAuth tokens and the plan route's request rules. */
   private readonly planRoute: boolean;
+  /** Alibaba Cloud Model Studio itself, whichever of its addresses is saved. */
+  private readonly modelStudio: boolean;
   // How long a request waits for the answer to start (`CIRCLE_LLM_TIMEOUT`)
   private readonly timeout: number;
   effort: string;
@@ -288,6 +315,7 @@ export class GatewayModel implements ChatModel {
       throw new Error('no model name in settings; re-run circle --init');
     this.planRoute = settings.auth.protocol === CHATGPT_PROTOCOL;
     this.responsesApi = speaksResponses(settings.auth.protocol);
+    this.modelStudio = isModelStudio(settings.auth.base_url);
     let apiKey: string | (() => Promise<string>);
     let identity: string;
     if (this.planRoute) {
@@ -750,6 +778,7 @@ export class GatewayModel implements ChatModel {
         'include',
         'cache_control',
         'prompt_cache_key',
+        'preserve_thinking',
       ].includes(root) ||
       !this.sent(root)
     )
@@ -905,6 +934,25 @@ export class GatewayModel implements ChatModel {
       // See `responsesBody`: the conversation's steps reach the machine that cached it.
       ...(request.cacheKey ? { prompt_cache_key: request.cacheKey } : {}),
     };
+    if (this.modelStudio) {
+      const model = this.model.toLowerCase();
+      // A model that Model Studio does not give earlier reasoning by default would be sent it
+      // back for nothing: where the setting asks for the replay, the request asks for it too.
+      if (
+        replay &&
+        !this.omitReasoningContent &&
+        !MODEL_STUDIO_REPLAY.has(model)
+      )
+        Object.assign(body, { preserve_thinking: true });
+      else if (
+        model === MODEL_STUDIO_WANTS_REASONING &&
+        messages.some(
+          (message) =>
+            message.role === 'assistant' && !('reasoning_content' in message),
+        )
+      )
+        Object.assign(body, { preserve_thinking: false });
+    }
     const effort = this.effortFor(request);
     if (effort)
       body.reasoning_effort =
@@ -972,13 +1020,16 @@ export class GatewayModel implements ChatModel {
   }
   /**
    * Whether this connection is sent its own reasoning back on Chat Completions: the model's
-   * `replay_reasoning` setting when it has one, and otherwise yes for the routes that ask
-   * for the whole response back (Moonshot's Kimi models).
+   * `replay_reasoning` setting when it has one, and otherwise yes for the endpoints that ask
+   * for the whole response back (Moonshot's Kimi models, and the models Model Studio lists).
    */
   private replaysReasoningContent(): boolean {
     const chosen = this.settings.models[this.model]?.replay_reasoning;
     if (typeof chosen === 'boolean') return chosen;
-    return REASONING_REPLAY.has(this.modelFacts.connectionProvider ?? '');
+    return (
+      REASONING_REPLAY.has(this.modelFacts.connectionProvider ?? '') ||
+      (this.modelStudio && MODEL_STUDIO_REPLAY.has(this.model.toLowerCase()))
+    );
   }
   /**
    * What a stored response sends back in `reasoning_content`: the reasoning this connection

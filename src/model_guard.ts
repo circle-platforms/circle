@@ -468,6 +468,7 @@ export function rejectedParameters(error: unknown): string[] {
     // Before `thinking`: a breakpoint's place may name the block it sits on.
     'cache_control',
     'prompt_cache_key',
+    'preserve_thinking',
     'betas',
     'anthropic-beta',
     'reasoning_effort',
