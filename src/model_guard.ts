@@ -78,6 +78,21 @@ export function rateLimitBudget(
     deadlineMs: patience,
   };
 }
+const WORKFLOW_PATIENCE_MS = 2 * 60 * 60_000;
+/**
+ * How long a request of a workflow's agent waits out an outage. Nobody sits before a workflow that runs for
+ * hours, and an agent that ends takes its work with it. `0` keeps the limits of any other request.
+ */
+export function workflowPatienceMs(
+  env: Record<string, string | undefined> = process.env,
+): number {
+  const raw = env.CIRCLE_WORKFLOW_PATIENCE_MS?.trim();
+  return raw && /^\d{1,10}$/.test(raw) ? Number(raw) : WORKFLOW_PATIENCE_MS;
+}
+/** An endpoint that says it is overloaded; 529 is Anthropic's. */
+const OVERLOADED = [503, 529];
+// When the newest request was sent that a service has answered in full.
+const answeredSend = new Map<string, number>();
 export function envFlag(name: string): boolean {
   return !['0', 'false', 'off', 'no'].includes(
     (process.env[name] || '1').trim().toLowerCase(),
@@ -488,6 +503,10 @@ export interface GuardOptions {
   now?: () => number;
   random?: () => number;
   stallMs?: number;
+  /** For an `unattended` request, instead of `CIRCLE_WORKFLOW_PATIENCE_MS`. */
+  patienceMs?: number;
+  /** Names the service, whose answers to other requests show that it is up. */
+  service?: string;
 }
 const REPEAT_REMINDERS = [
   'You have been repeating the same text without progress. Stop and take a different approach: produce a small useful piece, call the intended tool now, or state the blocker. Do not repeat the text.',
@@ -512,19 +531,30 @@ export class ModelGuard {
         ? Math.min(MAX_RETRIES, configured)
         : DEFAULT_RETRIES;
     let retries = 0;
+    // Of them, those since the limits began to count: an outage that is waited out starts them again.
+    let tries = 0;
     let timeouts = 0;
     const exhausted = (error: unknown) =>
       retries ? new RetriesExhausted(error, retries) : error;
+    const patience =
+      request.unattended && limit > 0
+        ? (this.options.patienceMs ?? workflowPatienceMs())
+        : 0;
+    const service = this.options.service ?? '';
     // A provider can resend the request with compatibility fields removed. Count
     // that physical send here too, without counting it again in the outer loop.
     const retrySend = (error: unknown) => {
       request.signal.throwIfAborted();
-      if (retries >= limit) throw exhausted(error);
-      request.recovery?.take();
+      if (tries >= limit) throw exhausted(error);
+      // What a summary may repeat is no measure for an outage that is waited out
+      if (!patience) request.recovery?.take();
       retries++;
+      tries++;
     };
     const now = this.options.now ?? Date.now;
     let since = now();
+    let failedAt: number | undefined;
+    let othersAnswered = false;
     const budgets = this.options.budgets ?? {
       ...BUDGETS,
       rate_limit: rateLimitBudget(),
@@ -541,7 +571,7 @@ export class ModelGuard {
     };
     while (true) {
       request.signal.throwIfAborted();
-
+      const sentAt = now();
       const controller = new AbortController();
       const signal = AbortSignal.any([request.signal, controller.signal]);
       let yielded = false;
@@ -594,7 +624,12 @@ export class ModelGuard {
         },
       };
       try {
-        return await handler(guarded, retrySend);
+        const response = await handler(guarded, retrySend);
+        answeredSend.set(
+          service,
+          Math.max(sentAt, answeredSend.get(service) ?? sentAt),
+        );
+        return response;
       } catch (original) {
         request.signal.throwIfAborted();
         if (original instanceof RetriesExhausted) throw original;
@@ -644,7 +679,17 @@ export class ModelGuard {
           throw error;
         // An answer that had begun ran as long as it ran: the time to give up in counts from its failure.
         if (yielded) since = now();
-        if (!yielded && drops < 4 && retries < limit) {
+        failedAt ??= now();
+        if (
+          patience &&
+          !othersAnswered &&
+          (answeredSend.get(service) ?? failedAt) > failedAt
+        ) {
+          othersAnswered = true;
+          since = now();
+          tries = 0;
+        }
+        if (!yielded && drops < 4 && tries < limit) {
           let dropped = false;
           for (const parameter of rejectedParameters(error))
             if (this.dropParameter(parameter)) {
@@ -670,11 +715,6 @@ export class ModelGuard {
           this.options.budgets || kind === 'inband'
             ? Math.min(limit, budget.maxRetries)
             : limit;
-        if (
-          retries >= max ||
-          (budget.deadlineMs > 0 && now() - since >= budget.deadlineMs)
-        )
-          throw exhausted(error);
         // The endpoint said when to come back, and that is after this request's last try: asking again before then
         // only delays its answer. A monthly quota that reset sixteen days later kept each agent silent for ten minutes.
         const comeBackMs =
@@ -682,13 +722,25 @@ export class ModelGuard {
         const waitMs =
           comeBackMs ??
           backoffMs(kind, retries, error, this.options.random, budgets);
+        const spent =
+          tries >= max ||
+          (budget.deadlineMs > 0 &&
+            (now() - since >= budget.deadlineMs ||
+              now() - since + waitMs > budget.deadlineMs));
+        // A limit lifts, and a network comes back. Another failure may be of this request alone: it is taken
+        // for an outage while the service answers no request sent after it. An answer had begun: no outage.
+        const waitsOut =
+          !yielded &&
+          now() - failedAt + waitMs <= patience &&
+          (kind === 'rate_limit' ||
+            kind === 'network' ||
+            OVERLOADED.includes(httpStatus(error) ?? 0) ||
+            !othersAnswered);
         // A long Retry-After is a single wait. A timer larger than Node accepts
         // would wake immediately and retry before the endpoint allows it.
-        if (
-          waitMs > 2_147_483_647 ||
-          (budget.deadlineMs > 0 && now() - since + waitMs > budget.deadlineMs)
-        )
+        if (waitMs > 2_147_483_647 || (spent && !waitsOut))
           throw exhausted(error);
+        if (spent) tries = 0;
         // Each timeout doubles how long the next request waits for the answer to start
         if (kind === 'timeout')
           current = {
@@ -698,7 +750,7 @@ export class ModelGuard {
         notice({
           event: 'retry',
           kind,
-          attempt: retries + 1,
+          attempt: tries + 1,
           max,
           wait_ms: waitMs,
         });
@@ -712,6 +764,7 @@ export class ModelGuard {
             })
           )(waitMs, request.signal);
           request.signal.throwIfAborted();
+          if (spent) since = now();
           if (budget.deadlineMs > 0 && now() - since > budget.deadlineMs)
             throw exhausted(error);
           retrySend(error);

@@ -43,6 +43,7 @@ import type {
   ToolCall,
 } from './types.js';
 import { GatewayModel, EFFORT_LEVELS, defaultEffort } from './model.js';
+import { wrapModelCompletion } from './model_wrapper.js';
 import { WebSearchService } from './websearch_service.js';
 import type { NativeSearchConnection } from './native_websearch.js';
 import {
@@ -786,6 +787,16 @@ export class AgentRuntime {
         : this.searchConnections.get(base);
     if (connection) this.searchConnections.set(wrapped, connection);
     return wrapped;
+  }
+  /** The model of a workflow's agent: all its requests, steps and summaries, wait an outage out. */
+  private unattended(model: ChatModel): ChatModel {
+    const patient = wrapModelCompletion(model, (request, send) =>
+      send({ ...request, unattended: true }),
+    );
+    const connection = this.searchConnections.get(model);
+    if (connection) this.searchConnections.set(patient, connection);
+    if (this.wrappedModels.has(model)) this.wrappedModels.add(patient);
+    return patient;
   }
   private async searchFromModel(
     model: ChatModel,
@@ -1952,9 +1963,10 @@ export class AgentRuntime {
     // A subagent without a model of its own runs on the model of the one that started it; a workflow's script
     // can name one for the call, which comes first
     const ownModel = launch?.model ?? custom?.spec.model;
-    const childModel = ownModel
+    const model = ownModel
       ? this.modelWithSearch(this.gatewayModel(this.options.settings, ownModel))
       : this.wrapModel(caller.model);
+    const childModel = launch ? this.unattended(model) : model;
     // A resolved secret can be needed to run the call. The child label and title
     // request use the description from before argument expansion.
     const displayedTask = this.redact(

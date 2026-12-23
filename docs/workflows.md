@@ -128,6 +128,8 @@ A schema that cannot be met as written fails the call before any agent starts: o
 
 An agent whose model sends nothing for 10 minutes while a request is out (`CIRCLE_ASYNC_AGENT_STALL_TIMEOUT_MS`, or `stallMs` on the call) starts over from its prompt, in a new session without the stalled attempt's conversation. Tool calls, approval waits and waits between provider requests do not count. The silence window is a whole number of milliseconds from 1 through 2147483647. A stream the model layer itself gave up on (`CIRCLE_LLM_STALL_TIMEOUT`, after its retries) also starts the agent over. Files the stalled attempt changed stay changed. `/workflows` shows `(retry 1)` after its label.
 
+An outage is no stall. While the model service limits the rate, is overloaded or cannot be reached, an agent waits for up to two hours and then goes on where it was. See [When a request fails](models.md#when-a-request-fails).
+
 An agent starts over five times at most. When its sixth attempt ends the same way, its call fails with `agent stalled on all 6 attempts`, `agent lost its reply on all 6 attempts`, or, when the attempts ended in different ways, `agent abandoned after 6 attempts:` and the list.
 
 ### The result

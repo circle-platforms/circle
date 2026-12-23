@@ -14,6 +14,7 @@ import {
   backoffMs,
   rateLimitBudget,
   modelRetryLimit,
+  workflowPatienceMs,
   RetriesExhausted,
 } from '../src/model_guard.js';
 import { GatewayModel } from '../src/model.js';
@@ -823,6 +824,155 @@ test('a rate limit that lifts after the last try fails at once with what the end
     hours.outcome,
     'after the limit',
     'a limit within the patience is waited out',
+  );
+});
+
+/** One request to a service that fails until `upAt`. The clock moves only while the guard waits. */
+async function outage(
+  failure: () => Error,
+  upAt: number,
+  options: {
+    unattended?: boolean;
+    patienceMs?: number;
+    recovery?: ModelRequest['recovery'];
+    /** The service answers another request that is sent after each failure. */
+    answersOthers?: boolean;
+    /** The answer begins before it fails. */
+    begins?: boolean;
+  } = {},
+) {
+  let clock = 0;
+  const sends: number[] = [];
+  const service = crypto.randomUUID();
+  const settings = {
+    service,
+    now: () => clock,
+    random: () => 0.5,
+    patienceMs: options.patienceMs,
+    wait: async (milliseconds: number) => {
+      clock += milliseconds;
+    },
+  };
+  const other = new ModelGuard(() => false, settings);
+  const outcome = await new ModelGuard(() => false, settings)
+    .execute(
+      {
+        ...request(),
+        unattended: options.unattended ?? true,
+        recovery: options.recovery,
+      },
+      async (sent) => {
+        sends.push(clock);
+        if (clock >= upAt) return answer('answered');
+        if (options.answersOthers) {
+          clock++;
+          await other.execute(request(), async () => answer('another'));
+        }
+        if (options.begins) sent.token('The answer be');
+        throw failure();
+      },
+    )
+    .then(
+      (response) => String(response.message.content),
+      (failed: unknown) =>
+        failed instanceof RetriesExhausted
+          ? 'gave up'
+          : failed instanceof Error
+            ? failed.message
+            : 'error',
+    );
+  return { outcome, sends: sends.length, last: sends.at(-1)! };
+}
+const minutes = (count: number) => count * 60_000;
+const lostNetwork = () =>
+  new OpenAI.APIConnectionError({
+    cause: Object.assign(new Error('reset'), { code: 'ECONNRESET' }),
+  });
+
+test("a workflow's agent waits out a rate limit, an overload, a failing service and a lost network, where any other request gives up", async () => {
+  for (const failure of [
+    () => error(429, 'too many requests'),
+    () => error(503, 'the service is overloaded'),
+    () => error(529, 'overloaded'),
+    () => error(500, 'internal error'),
+    lostNetwork,
+  ]) {
+    const label = failure().message;
+    const waited = await outage(failure, minutes(90));
+    assert.equal(waited.outcome, 'answered', label);
+    assert.ok(waited.last < minutes(90) + 130_000, label);
+    // It asks no more often than at the longest pause between two tries
+    assert.ok(waited.sends < 220, `${label}: ${waited.sends} requests`);
+    const usual = await outage(failure, minutes(90), { unattended: false });
+    assert.equal(usual.outcome, 'gave up', label);
+    assert.ok(usual.last <= minutes(10), label);
+  }
+});
+
+test('the wait of an unattended request ends with its patience, and does not begin for a used-up quota or a refused key', async () => {
+  const over = await outage(lostNetwork, minutes(180));
+  assert.equal(over.outcome, 'gave up');
+  assert.ok(over.last > minutes(115) && over.last <= minutes(125));
+  const short = await outage(lostNetwork, minutes(180), {
+    patienceMs: minutes(20),
+  });
+  assert.ok(short.last > minutes(15) && short.last <= minutes(25));
+  assert.deepEqual(
+    await outage(lostNetwork, minutes(180), { patienceMs: 0 }),
+    await outage(lostNetwork, minutes(180), { unattended: false }),
+  );
+  for (const failure of [
+    () => error(402, 'payment required'),
+    () => error(429, 'You exceeded your current quota'),
+    () => error(401, 'incorrect API key'),
+  ])
+    assert.equal((await outage(failure, minutes(180))).sends, 1);
+
+  assert.equal(workflowPatienceMs({}), minutes(120));
+  assert.equal(workflowPatienceMs({ CIRCLE_WORKFLOW_PATIENCE_MS: '0' }), 0);
+  assert.equal(
+    workflowPatienceMs({ CIRCLE_WORKFLOW_PATIENCE_MS: '600000' }),
+    minutes(10),
+  );
+  assert.equal(
+    workflowPatienceMs({ CIRCLE_WORKFLOW_PATIENCE_MS: 'soon' }),
+    minutes(120),
+  );
+});
+
+test('a failure of one request alone keeps the usual limits, and an overload or a lost network does not', async () => {
+  const alone = await outage(() => error(500, 'internal error'), minutes(90), {
+    answersOthers: true,
+  });
+  assert.equal(alone.outcome, 'gave up');
+  assert.ok(alone.last <= minutes(10));
+  for (const failure of [
+    () => error(503, 'the service is overloaded'),
+    () => error(429, 'too many requests'),
+    lostNetwork,
+  ])
+    assert.equal(
+      (await outage(failure, minutes(90), { answersOthers: true })).outcome,
+      'answered',
+      failure().message,
+    );
+  // The endpoint was reached each time: no outage
+  const brokenOff = await outage(lostNetwork, minutes(90), { begins: true });
+  assert.deepEqual([brokenOff.outcome, brokenOff.sends], ['gave up', 11]);
+});
+
+test('an outage that is waited out takes nothing from what a summary may repeat', async () => {
+  const { RecoveryBudget } = await import('../src/request_budget.js');
+  const recovery = new RecoveryBudget(2);
+  assert.equal(
+    (await outage(lostNetwork, minutes(60), { recovery })).outcome,
+    'answered',
+  );
+  assert.equal(recovery.used, 0);
+  assert.equal(
+    (await outage(lostNetwork, minutes(60), { recovery, unattended: false }))
+      .outcome,
+    'compaction recovery budget exhausted',
   );
 });
 
