@@ -231,6 +231,7 @@ send none. Both are remembered for that instance.
 | `install_processes.ts` | The processes running a program of an installation, which `circle uninstall` (`uninstall.ts`) looks for before it removes anything. Held Windows programs are matched by native process name and canonical path; an unidentified busy executable stops the removal. |
 | `update.ts`            | The daily update reminder and `circle update`.                                                                                                                                                                                                                      |
 | `version.ts`           | The version and version comparison.                                                                                                                                                                                                                                 |
+| `build_info.ts` | Which commit the program was built from, read from the `build.json` that the build writes beside it (`scripts/build-info.mjs`), and the version with it, as the interface shows it and servers are told it. |
 
 `install.sh`, `install.ps1` and these modules share one layout; `tests/install-layout.test.ts`, `tests/install-manager.test.ts` and `npm run release:smoke` pin it. See [Releasing](releasing.md).
 

@@ -64,6 +64,7 @@ circle -p "review this" @src/app.ts "now list the risks"
 | `-v`, `--version` | Print the version and exit. |
 | `--task [NAME]` | Work in a folder of Circle's own under the task folder, named `NAME` or today's date and a short id: for work that belongs to no project. The folder is made and trusted. Without the flag, Circle still works in the folder you started it in. See [Tasks with no project](desktop.md#tasks-with-no-project). |
 | `--print-home` | Print the data folder (see [Configuration](configuration.md#where-circle-keeps-things)) and exit. Nothing is created. |
+| `--print-build` | Print which build this is and exit, as one line of JSON: `{"version":"1.26.5","commit":"<40 hex digits>","modified":false}`. See [Which build this is](#which-build-this-is). |
 | `--init` | Run model setup again, even if Circle is already set up. See [Setting up again](#setting-up-again). |
 | `--line` | Use the plain line-by-line mode instead of the full-screen interface. |
 | `-h`, `--help` | Show usage. |
@@ -184,6 +185,16 @@ When the full-screen interface starts, Circle checks once a day whether a newer 
 
 Turn it off with `"update_check": false` in [settings](settings.md#keys), or `CIRCLE_NO_UPDATE_CHECK=1` in the environment.
 
+## Which build this is
+
+Two builds of one version need not be the same program, so a build knows the commit it was made from. `npm run build` and the packages of a release write it into the program as `dist/build.json`, and:
+
+- `circle --print-build` prints it without opening a session: the version, the full commit, and `modified`, which is `true` when the sources held a change that was in no commit. A script can compare the commit with the branch it means to run: `git merge-base --is-ancestor <commit> "$(node dist/cli.js --print-build | jq -r .commit)"` says whether the build has a commit in it.
+- The welcome screen and the top row show it after the version, as `circle 1.26.5+0c47b795`, with `.modified` after that where it applies. The desktop application shows the same under settings → about & updates.
+- An MCP server is told that version when Circle connects (`clientInfo.version`), and so is a Hub that a bot or its member's Circle calls.
+
+`circle --version` prints the version alone, as the installers expect. The commit is `null`, and nothing stands after the version, in a Circle run from its sources with `npm run dev` and in one built outside a Git checkout.
+
 ## Uninstalling
 
 ```bash
@@ -227,7 +238,7 @@ Approvals follow the same rules as print mode, and `--yolo` and `--verbose` work
 
 | Code | When |
 |---|---|
-| `0` | Normal exit, `--version`, `--print-home`, `--help`. Leaving the setup or trust question of the full-screen interface also exits `0`. |
+| `0` | Normal exit, `--version`, `--print-home`, `--print-build`, `--help`. Leaving the setup or trust question of the full-screen interface also exits `0`. |
 | `1` | Setup or the trust question was left unanswered in line mode, the last line's turn failed in line mode, an unknown `--session`, `-c` with nothing saved in this folder, or Circle crashed. |
 | `2` | A usage error: an unknown option, options that cannot go together, a folder that does not exist, a `settings.json` that cannot be read, an unknown `--export` session. Without a terminal: settings not set up, or the folder not trusted. |
 | `130` | Line mode stopped with `ctrl+c`. |

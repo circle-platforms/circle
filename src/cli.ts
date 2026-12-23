@@ -41,6 +41,7 @@ import { installExitGuard } from './exit_guard.js';
 import { initializeNetwork } from './network_bootstrap.js';
 import { hangingWrap, pad, stringWidth } from './ink/string_width.js';
 import { networkSummary } from './net.js';
+import { buildInfo } from './build_info.js';
 import { VERSION } from './version.js';
 import { UsageError } from './usage_error.js';
 import { startedIn } from './workspace_folder.js';
@@ -50,6 +51,8 @@ export interface CliOptions {
   version: boolean;
   help: boolean;
   printHome: boolean;
+  /** Print which build this is, without opening anything. */
+  printBuild: boolean;
   print: boolean;
   line: boolean;
   init: boolean;
@@ -87,6 +90,7 @@ const FLAGS: Record<
   '-h': 'help',
   '--help': 'help',
   '--print-home': 'printHome',
+  '--print-build': 'printBuild',
   '-c': 'continue',
   '--continue': 'continue',
   '-r': 'resume',
@@ -128,6 +132,7 @@ export function parseCli(argv: string[], cwd?: string): CliOptions {
     version: false,
     help: false,
     printHome: false,
+    printBuild: false,
     print: false,
     line: false,
     init: false,
@@ -271,6 +276,7 @@ export function parseCli(argv: string[], cwd?: string): CliOptions {
       options.version ||
       options.help ||
       options.printHome ||
+      options.printBuild ||
       options.listModels !== null ||
       options.export ||
       options.task !== undefined
@@ -362,6 +368,7 @@ const HELP_ROWS: [string, string][] = [
     "Work in a folder of Circle's own for this task, under the task folder",
   ],
   ['--print-home', 'Print the data directory'],
+  ['--print-build', 'Print the version and the commit this build is from'],
   ['schedule COMMAND', 'Run prompts on a clock · circle schedule --help'],
   ['-v, --version', 'Print version'],
   ['-h, --help', 'Show help'],
@@ -613,7 +620,12 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     }
     const options = parseCli(argv);
     if (options.version) {
+      // The version alone: the installers of every release compare it with the release they install
       process.stdout.write(VERSION + '\n');
+      return 0;
+    }
+    if (options.printBuild) {
+      process.stdout.write(JSON.stringify(buildInfo()) + '\n');
       return 0;
     }
     if (options.help) {

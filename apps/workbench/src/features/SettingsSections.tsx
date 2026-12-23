@@ -193,7 +193,8 @@ export function AboutSection() {
     >
       <Facts
         values={{
-          [t('version')]: VERSION,
+          // The runtime's own, which names the commit it was built from
+          [t('version')]: snapshot.runtime?.coreVersion ?? VERSION,
           [t('runtime')]: snapshot.runtime?.connected
             ? t('connected')
             : t('not connected'),

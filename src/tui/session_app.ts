@@ -153,6 +153,7 @@ import {
 } from '../conversation_move.js';
 import { folderProblem } from '../workspace_folder.js';
 import { folderInventory, folderItemText } from './folder_inventory.js';
+import { buildVersion } from '../build_info.js';
 import { VERSION } from '../version.js';
 import {
   availableUpdate,
@@ -605,7 +606,7 @@ export class SessionApp {
       draftCursor: 0,
       model: settings.auth.model || '',
       workspace: folder,
-      version: VERSION,
+      version: buildVersion(),
       busy: false,
       waiting: false,
       planMode: false,
@@ -1091,7 +1092,7 @@ export class SessionApp {
     this.state.welcome = welcomeRows(
       process.stdout.columns || 80,
       this.welcomeState.info({
-        version: VERSION,
+        version: buildVersion(),
         settings: this.settings,
         runtime: this.runtime,
         connected: this.state.connected,

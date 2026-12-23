@@ -5,6 +5,7 @@ import { cp } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import { copyBuiltinSkills } from '../../../scripts/builtin-skills.mjs';
+import { writeBuildInfo } from '../../../scripts/build-info.mjs';
 
 const sourceRoot = fileURLToPath(new URL('../../../src/', import.meta.url));
 
@@ -18,4 +19,6 @@ export async function copyRuntimeAssets(dist) {
   ))
     await cp(join(sourceRoot, folder), join(dist, folder), { recursive: true });
   await copyBuiltinSkills(dist);
+  // Which commit the application is built from, its own two folders included
+  writeBuildInfo(dist, ['apps/desktop', 'apps/workbench']);
 }

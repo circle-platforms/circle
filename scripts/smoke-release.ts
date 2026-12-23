@@ -131,10 +131,15 @@ try {
   const relocated = join(temporary, 'relocated package');
   extract(archive, relocated);
   const root = join(relocated, ARCHIVE_ROOT);
-  validateRelease(root);
+  const release = validateRelease(root);
   const node = join(root, 'runtime', windows ? 'node.exe' : 'node');
   const cli = join(root, 'app/dist/cli.js');
   assert.equal(sync(node, [cli, '--version']).trim(), VERSION);
+  // The program names the commit its release was built from
+  assert.equal(
+    JSON.parse(sync(node, [cli, '--print-build'])).commit,
+    release.commit,
+  );
   const home = join(temporary, 'data');
   const workspace = join(temporary, 'workspace');
   mkdirSync(home);
