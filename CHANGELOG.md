@@ -4,6 +4,14 @@ All notable changes to Circle are listed here, newest first. Circle generally fo
 
 ## Unreleased
 
+## 1.26.3 - 2026-12-23
+
+### Added
+- **A workflow's running commands say what they run.** The row of a running command shows the program or script, the tool it was asked for and its options next to the label, as in `tasks.ts next --label … --part 2`. Values stay hidden. Open the row for the process ID, time limit, output size and the latest lines of output.
+
+### Fixed
+- **A search pattern with `|` or `.*` finds its alternatives.** When no line holds such a pattern literally, the search reads it as alternatives and wildcards and says so.
+
 ## 1.26.2 - 2026-12-21
 
 ### Changed

@@ -50,6 +50,22 @@ test('command summaries are generic, hiding stdin and inline data without rewrit
   );
 });
 
+test('the summary of a script says which of its tools runs, and hides words that may be data', () => {
+  for (const [command, shown] of [
+    [
+      "node '/a b/tasks.ts' next --label 'Audit 60' --part 2",
+      'tasks.ts next --label … --part 2',
+    ],
+    ['python3 tasks.py --part 2 next', 'tasks.py --part 2 …'],
+    ['node tasks.ts words', 'tasks.ts …'],
+    ['node tasks.ts words more --part 2', 'tasks.ts … --part 2'],
+    ['node tasks.ts Words --part 2', 'tasks.ts … --part 2'],
+    ['node tasks.ts token --part 2', 'tasks.ts … --part 2'],
+    ['tool words --part 2', 'tool … --part 2'],
+  ])
+    assert.equal(workflowCommandPreview(command!), shown, command);
+});
+
 test('shell data never supplies a program name or a workflow activity row', () => {
   assert.equal(workflowCommandPreview("printf '|' 'private'"), 'printf …');
   assert.equal(

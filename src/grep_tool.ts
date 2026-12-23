@@ -127,7 +127,7 @@ export const GREP_SCHEMA: Record<string, unknown> = {
     pattern: {
       type: 'string',
       description:
-        'Text to search for, taken literally. When no line holds it literally, `|` is read as "or" and `.*` as any text between; no other regex syntax works.',
+        'Literal text to search for; `|` and `.*` also work, no other regex.',
     },
     path: {
       type: 'string',

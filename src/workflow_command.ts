@@ -63,6 +63,7 @@ export function workflowCommandPreview(raw: string): string {
   let i = 0;
   while (/^[a-zA-Z_]\w*=/.test(args[i] ?? '') || args[i] === 'env') i++;
   let name = leaf(args[i++] ?? '');
+  let script = false;
   if (interpreter.test(name)) {
     if (args[i] === '-m' && /^[a-zA-Z_][.\w]*$/.test(args[i + 1] ?? '')) {
       name = args[i + 1]!;
@@ -82,6 +83,7 @@ export function workflowCommandPreview(raw: string): string {
       ) {
         name = leaf(args[at]!);
         i = at + 1;
+        script = true;
       }
     }
   }
@@ -114,7 +116,16 @@ export function workflowCommandPreview(raw: string): string {
     } else if (
       !hide &&
       ((i > first && args[i - 1]!.startsWith('-') && /^\d{1,3}$/.test(token)) ||
-        (i === first && subcommands.test(name) && /^[a-z][a-z-]*$/.test(token)))
+        (i === first &&
+          subcommands.test(name) &&
+          /^[a-z][a-z-]*$/.test(token)) ||
+        // One script may hold several tools: `tasks.ts next --label …`. A word on
+        // its own, or before another value, may be data and stays hidden.
+        (i === first &&
+          script &&
+          /^[a-z][a-z-]{1,23}$/.test(token) &&
+          !sensitive.test(token) &&
+          /^--?[a-zA-Z]/.test(args[i + 1] ?? '')))
     ) {
       parts.push(token);
     } else if (parts.at(-1) !== '…') parts.push('…');
