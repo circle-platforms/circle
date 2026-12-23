@@ -7,7 +7,9 @@ import {
   readdirSync,
   writeFileSync,
 } from 'node:fs';
+import { rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { Ajv } from 'ajv';
 import { EFFORT_LEVELS } from './effort.js';
 import { parseToolInput } from './tool_call_compat.js';
@@ -303,7 +305,10 @@ export function readJournal(path: string): JournalEvent[] {
   }
   return events;
 }
-/** A run as its folder keeps it: written when it starts and when it ends. */
+/**
+ * A run as its folder keeps it: written when it starts, whenever an agent has ended and when it ends. One that
+ * says `running` and has no `ended` had not ended when it was written.
+ */
 export interface RunRecord extends WorkflowRunView {
   args?: unknown;
   scriptFile: string;
@@ -319,6 +324,23 @@ export function readRunRecord(folder: string): RunRecord | undefined {
   } catch {
     return undefined;
   }
+}
+/**
+ * Puts a new text in a file's place whole, so that a reader finds the old one or the new one. Windows refuses
+ * that while another program has the file open.
+ */
+async function replaceFile(path: string, text: string): Promise<void> {
+  const temporary = `${path}.tmp`;
+  await writeFile(temporary, text);
+  for (let attempt = 1; ; attempt++)
+    try {
+      return await rename(temporary, path);
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code ?? '';
+      if (!['EPERM', 'EACCES', 'EBUSY'].includes(code) || attempt >= 5)
+        throw error;
+      await delay(10 * attempt);
+    }
 }
 /** The runs one conversation kept in a project's runs folder, newest first. */
 export function savedRuns(root: string, sessionId: string): RunRecord[] {
@@ -469,6 +491,9 @@ export class WorkflowRun {
     waiting: Map<number, Call>;
   };
   private journalBroken = false;
+  /** The last write of the record that was asked for, and the same one until it begins. */
+  private lastSave: Promise<void> = Promise.resolve();
+  private nextSave?: Promise<void>;
   constructor(private readonly options: WorkflowRunOptions) {
     this.traceId = options.traceId ?? newTraceId();
     const { meta } = options.prepared;
@@ -514,7 +539,7 @@ export class WorkflowRun {
   run(signal: AbortSignal): Promise<string> {
     mkdirSync(this.options.folder, { recursive: true });
     writeFileSync(this.journal, '');
-    this.save();
+    void this.save();
     return new Promise<string>((resolve, reject) => {
       this.finish = (value) =>
         typeof value === 'string' ? resolve(value) : reject(value);
@@ -602,8 +627,19 @@ export class WorkflowRun {
       this.journalBroken = true;
     }
   }
+  /**
+   * Writes the run's record anew. One write runs at a time and takes the run as it stands when it begins, so all
+   * who ask while another is under way share the one after it: agents that end together do not queue for the disk.
+   */
+  private save(): Promise<void> {
+    this.nextSave ??= this.lastSave = this.lastSave.then(() => {
+      this.nextSave = undefined;
+      return this.writeRecord();
+    });
+    return this.nextSave;
+  }
   /** What the run keeps in its folder, for /workflows after Circle restarts and for a relaunch. */
-  private save(): void {
+  private async writeRecord(): Promise<void> {
     const record: RunRecord = {
       ...this.view,
       agents: this.view.agents.map(
@@ -614,12 +650,12 @@ export class WorkflowRun {
       ...(this.options.args !== undefined ? { args: this.options.args } : {}),
     };
     try {
-      writeFileSync(
+      await replaceFile(
         join(this.options.folder, 'run.json'),
         JSON.stringify(record, null, 2) + '\n',
       );
     } catch {
-      /* The run goes on; only its record is missing. */
+      /* The run goes on; only its record is not up to date. */
     }
   }
   private checkStringOptions(
@@ -942,10 +978,15 @@ export class WorkflowRun {
     }
     return false;
   }
+  /** A call has ended. An agent's end goes into the record at once; a command's with the next agent's. */
+  private settled(call: Call): void {
+    call.settled = true;
+    if (!call.view.command) void this.save();
+  }
   /** A saved result goes back to the script as the earlier run's agent returned it. */
   private handBack(call: Call): void {
     const result = call.cached?.result;
-    call.settled = true;
+    this.settled(call);
     call.view.state = 'cached';
     call.view.result = preview(result ?? null);
     this.record({ t: 'end', i: call.index, status: 'done', result });
@@ -1012,7 +1053,7 @@ export class WorkflowRun {
     call: Call,
     outcome: { value: unknown } | { nothing: string } | { error: string },
   ): void {
-    call.settled = true;
+    this.settled(call);
     call.view.ended = Date.now();
     if ('value' in outcome) {
       call.view.state = 'done';
@@ -1178,7 +1219,7 @@ export class WorkflowRun {
           /* The notice carries the result itself. */
         }
       }
-      this.save();
+      await this.save();
       this.changed();
       this.finish?.(result);
     })();

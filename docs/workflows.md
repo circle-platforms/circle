@@ -180,7 +180,7 @@ Each run has a folder in the project's data folder, `projects/<folder>-<id>/work
 |---|---|
 | `script.js` | the script as the run started it |
 | `journal.jsonl` | a line when the script calls an agent and one when it has ended, with what it returned: what a relaunch replays. `ts` is when the line was written, in UTC. An agent that waited for a place began after its first line; `run.json` says when |
-| `run.json` | the run as `/workflows` shows it after Circle restarts |
+| `run.json` | the run as `/workflows` shows it after Circle restarts: its state, its times in milliseconds since 1970, and the same of each agent, with what it returned (the start) or the error that ended it. It is written when the run starts, whenever an agent has ended (a command's end goes in with the next agent's) and when the run ends. As long as `status` is `running` and there is no `ended`, the run had not ended when the file was written: it goes on, or Circle was killed before its end |
 | `result.txt` | the result, once the run has returned one |
 
 These folders are not removed; delete old ones by hand.
