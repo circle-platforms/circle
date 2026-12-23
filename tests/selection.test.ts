@@ -264,6 +264,28 @@ test('with a selection, ctrl+c copies it again instead of clearing the draft, an
   assert.equal(s.writes.length, 2);
 });
 
+test('a wheel that turns on at either end of the conversation draws nothing', async (t) => {
+  const lines = Array.from({ length: 60 }, (_, i) => `line ${i + 1}`);
+  const s = await session(t, [lines.join('\n\n')]);
+  const { total, height } = s.app.state.viewport!;
+  assert.ok(total > height);
+  const before = s.paints();
+  // The newest end, where the conversation is.
+  s.burst(s.report.wheelDown.repeat(5));
+  assert.equal(s.paints(), before);
+  s.burst(s.report.wheelUp.repeat(100));
+  assert.equal(s.paints(), before + 1);
+  const start = s.app.state.scroll;
+  assert.ok(start > 0);
+  s.burst(s.report.wheelUp.repeat(5));
+  assert.equal(s.paints(), before + 1);
+  assert.equal(s.app.state.scroll, start);
+  // Turned back it moves, also when the same read still turned past the end first.
+  s.burst(s.report.wheelUp + s.report.wheelDown);
+  assert.equal(s.paints(), before + 2);
+  assert.equal(s.app.state.scroll, start - 3);
+});
+
 test('wheel scrolling moves the selection with its text and keeps the rows that scroll out of sight', async (t) => {
   const lines = Array.from(
     { length: 60 },

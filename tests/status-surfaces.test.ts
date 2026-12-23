@@ -17,7 +17,7 @@ import {
 } from '../src/ink/theme.js';
 import { ThemeWatch } from '../src/ink/theme_watch.js';
 import { stringWidth, stripAnsi } from '../src/ink/string_width.js';
-import { loopFrame } from '../src/ink/components/loop_frame.js';
+import { frameElapsed, loopFrame } from '../src/ink/components/loop_frame.js';
 import {
   LOGO_MIN_WIDTH,
   logoCellsFor,
@@ -241,6 +241,9 @@ test('the busy word is a verb from the list with the turn time and written token
     );
     const later = loopFrame(30, { elapsed: 4, label: 'Busy' });
     assert.notEqual(later.top, frame.top);
+    // The rainbow moves on its beat: a draw between two beats, for a piece of the stream, gives the same frame.
+    assert.equal(frameElapsed(2.0801), frameElapsed(2.2399));
+    assert.notEqual(frameElapsed(2.2399), frameElapsed(2.2401));
     // Stops are used as they are on a dark background and darkened just enough on a light one.
     p.rainbow_stops.forEach(([, rgb], index) => {
       const own = GRADIENT_STOPS[index]![1];

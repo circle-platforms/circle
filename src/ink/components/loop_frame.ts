@@ -22,6 +22,18 @@ export interface LoopFrameOptions {
   border?: string;
 }
 
+/** The rainbow moves on this beat, which is the animation's, however often the screen is drawn. */
+export const FRAME_BEAT_MS = 160;
+
+/** The turn's seconds at the last beat: every draw between two beats gives the same frame, so nothing of it is written again. */
+export function frameElapsed(seconds: number): number {
+  return (
+    (Math.floor((Math.max(0, seconds) * 1000) / FRAME_BEAT_MS) *
+      FRAME_BEAT_MS) /
+    1000
+  );
+}
+
 export function shimmerEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
   return (env.CIRCLE_TUI_SHIMMER ?? '').trim() !== '0';
 }

@@ -1,6 +1,22 @@
-import stringWidth from 'string-width';
+import measureWidth from 'string-width';
 import stripAnsi from 'strip-ansi';
-export { stringWidth, stripAnsi };
+export { stripAnsi };
+
+// A frame measures every row on the screen, and nearly all of them are the rows of the frame before.
+const WIDTHS_KEPT = 4096;
+const widths = new Map<string, number>();
+/** Columns `text` takes, colour codes not counted. */
+export function stringWidth(text: string): number {
+  const known = widths.get(text);
+  if (known !== undefined) return known;
+  const width = measureWidth(text);
+  // A row is short: a long text is measured once and would only hold memory.
+  if (text.length <= 4096) {
+    if (widths.size >= WIDTHS_KEPT) widths.clear();
+    widths.set(text, width);
+  }
+  return width;
+}
 export function truncate(
   text: string,
   width: number,
