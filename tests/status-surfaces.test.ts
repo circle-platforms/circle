@@ -1137,7 +1137,7 @@ test('a real turn renders short tool rows, a folded read, a folded thought with 
     // ctrl+o shows the read in full.
     state.showTools = true;
     plain = renderScreen(state, 80, 40).map(stripAnsi);
-    assert.ok(plain.some((row) => row.includes('⎿ 1: one')));
+    assert.ok(plain.some((row) => row.includes('⎿ 1    one')));
   }
 });
 

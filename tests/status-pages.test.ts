@@ -348,9 +348,9 @@ test('a subagent folds under its Agent row while it runs and when it is done, an
     assert.ok(rows[5]!.includes(p.reason.slice(2, -1)));
     assert.ok(!rows[5]!.includes(p.think_bg.slice(2, -1)));
     assert.ok(!rows[5]!.includes('\x1b[48'));
-    assert.equal(plain[6]!.trimEnd(), ' ● Read(a.txt) 1: a1');
+    assert.equal(plain[6]!.trimEnd(), ' ● Read(a.txt) 1 a1');
     assert.ok(rows[6]!.includes(p.read_bg.slice(2, -1)));
-    assert.equal(plain[9]!.trimEnd(), ' ● Read(d.txt) 1: d1');
+    assert.equal(plain[9]!.trimEnd(), ' ● Read(d.txt) 1 d1');
     assert.equal(plain[10]!.trim(), '');
     assert.equal(plain[11]!.trimEnd(), ' 4 tool calls · 1 thinking');
     assert.match(plain[12]!, /^ Result · done · 4 calls · ↑5\.5k · \d+s +$/);

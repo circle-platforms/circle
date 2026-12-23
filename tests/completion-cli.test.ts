@@ -236,7 +236,7 @@ for (const auto of [false, true]) {
     assert.equal(toolResults[0]!.status, 'error');
     assert.equal(
       toolResults[0]!.content,
-      'not run: model output limit reached; response incomplete',
+      'not run: model output limit reached; response incomplete. One response holds at most 4096 tokens',
     );
   });
 }

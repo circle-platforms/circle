@@ -96,12 +96,15 @@ export function fitSummary(
   return truncate(summary, available);
 }
 
-const NUMBERED = /^(\d+): /;
-// A `read_file` that came back as numbered lines: how many, and from where to where.
+// A line of `read_file`: its number and a tab, which is four blanks on screen; `12: ` in a session of before 1.26.5.
+const NUMBERED = /^(\d+)(?:\t| {4}|: )/;
+// A `read_file` that came back as numbered lines: how many, and from where to where. What it says after them of
+// lines it cut, or of a file that goes on, is no line of the file.
 function readWindow(
   output: string,
 ): { first: number; last: number; count: number } | undefined {
   const lines = output.replace(/\n+$/, '').split('\n');
+  while (lines.at(-1)?.startsWith('System reminder: ')) lines.pop();
   const first = lines[0]?.match(NUMBERED);
   const last = lines.at(-1)?.match(NUMBERED);
   if (!first || !last) return undefined;

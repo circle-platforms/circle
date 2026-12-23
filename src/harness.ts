@@ -1617,6 +1617,10 @@ export class Harness {
           if (incomplete || stopped) {
             // No tool in an incomplete response is safe to execute, including
             // earlier calls whose arguments happened to parse before the cutoff.
+            const cap =
+              incomplete?.code === 'output_limit'
+                ? message.completion?.output_limit
+                : undefined;
             for (const call of calls)
               this.finishCall(
                 {
@@ -1625,8 +1629,9 @@ export class Harness {
                   tool_call_id: call.id,
                   name: call.name,
                   status: 'error',
+                  // How much a response can hold is said nowhere else to the model
                   content: incomplete
-                    ? `not run: ${incomplete.message}`
+                    ? `not run: ${incomplete.message}${cap ? `. One response holds at most ${cap} tokens` : ''}`
                     : 'not run: goal token budget reached',
                 },
                 true,

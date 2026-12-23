@@ -61,6 +61,9 @@ function notSearchedNote(counts: Record<SkipReason, number>): string {
     'or open the file with read_file.'
   );
 }
+/** The answer about the one file a search names, when it was not looked in: nothing is known of what it holds. */
+const notSearched = (file: string, why: string): string =>
+  `Not searched: ${file} ${why}.`;
 const REGEX_HINT =
   'Note: grep matches literal text; of regex syntax it reads only `|` and ' +
   '`.*`, so this pattern was searched verbatim. Search for the literal ' +
@@ -149,8 +152,7 @@ export const GREP_SCHEMA: Record<string, unknown> = {
     max_count: {
       type: 'integer',
       minimum: 1,
-      description:
-        'Cap on matches across all files. Unset uses the default. A hit cap truncates and says so.',
+      description: `Cap on matches across all files, ${GREP_DEFAULT_MAX_COUNT} unless set. A hit cap truncates and says so.`,
     },
   },
   required: ['pattern'],
@@ -215,7 +217,11 @@ function pathShower(sandbox: Sandbox): (path: string) => string {
   };
 }
 
-type Read = { data: Buffer } | { skip: SkipReason } | { excluded: true };
+type Read =
+  | { data: Buffer }
+  | { skip: SkipReason }
+  /** Left out by rule. `as` says what it is, where that and not its absence is why. */
+  | { excluded: true; as?: 'a credential file' | 'a binary file' };
 
 // Resolve symlinks only for symlink entries: on Windows per-file realpathSync dominates tree scan time.
 export function readSearchableFile(
@@ -226,13 +232,15 @@ export function readSearchableFile(
 ): Read {
   try {
     const info = lstatSync(file);
-    if (sandbox.isCredentialPath(file)) return { excluded: true };
+    if (sandbox.isCredentialPath(file))
+      return { excluded: true, as: 'a credential file' };
     let data: Buffer;
     if (info.isSymbolicLink()) {
       const real = realpathSync(file);
       if (directory && inside(root, real) === undefined)
         return { excluded: true };
-      if (sandbox.isCredentialPath(real)) return { excluded: true };
+      if (sandbox.isCredentialPath(real))
+        return { excluded: true, as: 'a credential file' };
       const target = statSync(real);
       if (target.isDirectory()) return { excluded: true };
       if (target.size > MAX_FILE_BYTES) return { skip: 'too_big' };
@@ -241,7 +249,7 @@ export function readSearchableFile(
       if (info.size > MAX_FILE_BYTES) return { skip: 'too_big' };
       data = readFileSync(file);
     }
-    if (data.includes(0)) return { excluded: true };
+    if (data.includes(0)) return { excluded: true, as: 'a binary file' };
     return { data };
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT')
@@ -296,8 +304,14 @@ export async function grepSearch(
       if (matcher) files = files.filter((rel) => matcher(rel));
       files = files.map((rel) => join(root, rel));
     } else files = [base];
-  } catch {
-    files = []; // a path that does not exist has no matches
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code ?? '';
+    return notSearched(
+      String(args.path || '.'),
+      ['ENOENT', 'ENOTDIR'].includes(code)
+        ? 'does not exist'
+        : 'is not readable',
+    );
   }
   const show = pathShower(sandbox);
   const results = new Map<string, [number, string, string][]>();
@@ -308,6 +322,7 @@ export async function grepSearch(
   };
   let total = 0;
   let truncated = false;
+  let excluded: string | undefined;
   const search = (alternatives: string[][]): void => {
     // Raw byte pre-filter only works for ASCII patterns because non-ASCII encodings (e.g. GBK) differ from UTF-8 bytes.
     const needles = alternatives.map((parts) => Buffer.from(parts[0]!, 'utf8'));
@@ -318,7 +333,10 @@ export async function grepSearch(
     for (const file of files) {
       signal.throwIfAborted();
       const read = readSearchableFile(sandbox, file, root, directory);
-      if ('excluded' in read) continue;
+      if ('excluded' in read) {
+        excluded = read.as;
+        continue;
+      }
       if ('skip' in read) {
         counts[read.skip]++;
         continue;
@@ -357,6 +375,19 @@ export async function grepSearch(
   search([[pattern]]);
   const alternatives = results.size ? undefined : plainAlternatives(pattern);
   if (alternatives) search(alternatives);
+  if (!directory && !results.size) {
+    const reason = SKIP_REASONS.find((reason) => counts[reason] > 0);
+    if (reason || excluded)
+      return (
+        notSearched(
+          show(base),
+          `is ${reason ? SKIP_LABELS[reason] : excluded}`,
+        ) +
+        (reason === 'too_big'
+          ? ' Read the part you need with read_file (offset and limit).'
+          : '')
+      );
+  }
   let body: string;
   const paths = [...results.keys()].sort();
   if (!paths.length) body = 'No matches found';

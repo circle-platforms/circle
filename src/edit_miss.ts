@@ -12,8 +12,8 @@ const quoted = (lines: string[], from: number, count: number): string =>
 
 /**
  * What an edit says when its old text is not in the file, beyond that it is not: where the
- * file has the same lines with other spacing, which read_file's `N: text` lines make easy to
- * miscount, or where the old text's first line is, quoting the file's lines so their exact
+ * file has the same lines with other spacing, which is easy to miscount in what read_file
+ * shows, or where the old text's first line is, quoting the file's lines so their exact
  * spacing shows. The text before the first `.` stays what it always was.
  */
 export function oldStringMissing(content: string, old: string): string {
