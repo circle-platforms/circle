@@ -179,7 +179,7 @@ Each run has a folder in the project's data folder, `projects/<folder>-<id>/work
 | File | What it holds |
 |---|---|
 | `script.js` | the script as the run started it |
-| `journal.jsonl` | each agent's start and end, with what it returned: what a relaunch replays |
+| `journal.jsonl` | a line when the script calls an agent and one when it has ended, with what it returned: what a relaunch replays. `ts` is when the line was written, in UTC. An agent that waited for a place began after its first line; `run.json` says when |
 | `run.json` | the run as `/workflows` shows it after Circle restarts |
 | `result.txt` | the result, once the run has returned one |
 

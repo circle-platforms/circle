@@ -265,15 +265,19 @@ export interface WorkflowRunView {
   resumedFrom?: string;
   error?: string;
 }
-/** One line of a run's journal: an agent started, or its call ended. */
+/**
+ * One line of a run's journal: an agent started, or its call ended. `ts` is when the line was written (ISO, UTC);
+ * a journal of an earlier version has none, and a relaunch does not look at it.
+ */
 export type JournalEvent =
-  | { t: 'start'; i: number; key: string; label: string }
+  | { t: 'start'; i: number; key: string; label: string; ts?: string }
   | {
       t: 'end';
       i: number;
       status: 'done' | 'failed';
       result?: unknown;
       error?: string;
+      ts?: string;
     };
 /** The journal a run kept, line by line; a line cut short at the end is left out. */
 export function readJournal(path: string): JournalEvent[] {
@@ -586,8 +590,10 @@ export class WorkflowRun {
     this.changed();
   }
   private record(event: JournalEvent): void {
+    // The time stands first: what an agent returned can be long
+    const line = { ts: new Date().toISOString(), ...event };
     try {
-      appendFileSync(this.journal, JSON.stringify(event) + '\n');
+      appendFileSync(this.journal, JSON.stringify(line) + '\n');
     } catch (error) {
       if (!this.journalBroken)
         this.log(
