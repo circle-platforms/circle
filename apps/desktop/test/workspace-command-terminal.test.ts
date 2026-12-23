@@ -769,6 +769,40 @@ test(
   },
 );
 
+test(
+  "a command with a secret's value shows it in no argument of its shell, and keeps the terminal as its input",
+  { skip: !unix },
+  async (t) => {
+    const f = await setup(t),
+      secret = 'managed-private-heredoc-value';
+    const run = (command: string, secretNames?: string[]) =>
+      f.jobs.execute(
+        command,
+        {
+          sessionId: 'owner',
+          origin: { executionSessionId: 'owner', secretNames },
+        },
+        new AbortController().signal,
+      );
+    const command = (name: string) =>
+      `ps -ww -o args= -p $$ > ${name}; [ -t 0 ] && echo terminal; cat > received <<'EOF'\n${secret}\nEOF\nexit 4`;
+    const result = await run(command('arguments'), ['MANAGED_SECRET']);
+    assert.equal(result.exit_code, 4);
+    assert.equal(result.output.trim(), 'terminal');
+    assert.equal(await read(join(f.workspace, 'received')), secret + '\n');
+    const shown = await read(join(f.workspace, 'arguments'));
+    assert.match(shown, /\/bin\/sh/);
+    assert.equal(shown.includes(secret), false);
+    // Any other command is the shell's argument, as it was
+    const plain = await run(command('plain'));
+    assert.deepEqual(
+      [plain.exit_code, plain.output.trim()],
+      [result.exit_code, result.output.trim()],
+    );
+    assert.match(await read(join(f.workspace, 'plain')), /cat > received/);
+  },
+);
+
 test('managed terminal rejects mixed human and tool origins before any process allocation', async (t) => {
   const f = await setup(t);
   await assert.rejects(

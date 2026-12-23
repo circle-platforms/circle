@@ -666,6 +666,7 @@ export function buildTools(sandbox: Sandbox, hooks: ToolHooks = {}): Tool[] {
         context.signal,
         Math.max(1, Number(args.timeout) || 120) * 1000,
         context.identity,
+        Boolean(context.secretNames?.length),
       );
       return answerCommand(
         context,

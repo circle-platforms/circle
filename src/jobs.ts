@@ -1,4 +1,8 @@
-import { spawn, type ChildProcess } from 'node:child_process';
+import {
+  spawn,
+  type ChildProcess,
+  type StdioOptions,
+} from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import {
   existsSync,
@@ -24,6 +28,7 @@ import {
   type Sandbox,
 } from './sandbox.js';
 import { shellProgram } from './confinement.js';
+import { givePrivately, privateCommand } from './private_arguments.js';
 import { redact } from './redact.js';
 import {
   workflowCommandPreview,
@@ -853,6 +858,11 @@ export class JobRegistry {
     }
     // Said before anything is started or kept: the system would only say that the shell is missing
     requireFolder(this.sandbox.workspace, COMMAND_NOT_RUN);
+    // A command a secret's value went into is handed to the shell where no other process can read it
+    const hidden =
+      owner.origin?.secretNames?.length && process.platform !== 'win32'
+        ? privateCommand(command)
+        : undefined;
     const env = given ?? shellEnvironment();
     const entry = this.entry(command, owner);
     owner = entry.owner;
@@ -970,6 +980,7 @@ export class JobRegistry {
     try {
       confined = confinement?.wrap({
         ...shellProgram(command),
+        ...(hidden ? { args: hidden.args } : {}),
         env: { ...given, ...identityEnvironment(owner.origin?.identity) },
         cwd: this.sandbox.workspace,
         streams: [entry.path],
@@ -981,23 +992,29 @@ export class JobRegistry {
     }
     const fd = openSync(entry.path, 'a', 0o600);
     try {
+      const stdio: StdioOptions = [
+        'ignore',
+        fd,
+        fd,
+        ...(hidden ? (['pipe'] as const) : []),
+      ];
+      const own = {
+        cwd: this.sandbox.workspace,
+        env: { ...env, ...identityEnvironment(owner.origin?.identity) },
+        detached: process.platform !== 'win32',
+        stdio,
+      };
       const child = confined
         ? spawn(confined.file, confined.args, {
             cwd: confined.cwd,
             env: confined.env,
             detached: true,
-            stdio: ['ignore', fd, fd],
+            stdio,
           })
-        : spawn(command, {
-            cwd: this.sandbox.workspace,
-            env: {
-              ...env,
-              ...identityEnvironment(owner.origin?.identity),
-            },
-            shell: true,
-            detached: process.platform !== 'win32',
-            stdio: ['ignore', fd, fd],
-          });
+        : hidden
+          ? spawn(shellProgram(command).file, hidden.args, own)
+          : spawn(command, { ...own, shell: true });
+      givePrivately(child, hidden?.input);
       entry.child = child;
       entry.pid = child.pid;
       if (child.pid)

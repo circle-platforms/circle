@@ -35,6 +35,7 @@ import {
 import { discoverServer, serverBaseUrl } from './server_resolution.js';
 import { redact } from './redact.js';
 import { tlsAwareFetch } from './tls_trust.js';
+import { givePrivately, privateScript } from './private_arguments.js';
 import { expandVariables, redactSecrets } from './secrets.js';
 import { assertNoCaseCollisions, isSafePackPath } from './pack_files.js';
 import { visibleLine } from './visible_text.js';
@@ -1012,6 +1013,8 @@ export interface PreparedRun {
   packDir: string;
   target: string;
   args: string[];
+  /** A secret's value went into `args`: the script gets them where no other process can read them. */
+  secretArgs?: boolean;
   stdin: string;
   env: NodeJS.ProcessEnv;
 }
@@ -1072,6 +1075,8 @@ export async function prepareRun(
   const nodeExecutable = await resolveNodeExecutable(givenNode);
   const resolvedPackDir = await realpath(packDir);
   const values = { ...variables, ...secrets };
+  const named = new Set<string>();
+  const filledArgs = expand ? expandVariables(args, values, named) : args;
   const data = dataRoot === undefined ? undefined : join(dataRoot, pack);
   if (data !== undefined) await mkdir(data, { recursive: true, mode: 0o700 });
   const resolvedEnv = Object.fromEntries(
@@ -1088,7 +1093,10 @@ export async function prepareRun(
     nodeExecutable,
     packDir: resolvedPackDir,
     target,
-    args: expand ? expandVariables(args, values) : args,
+    args: filledArgs,
+    ...([...named].some((name) => Object.hasOwn(secrets, name))
+      ? { secretArgs: true }
+      : {}),
     stdin: expand ? expandVariables(stdin, values) : stdin,
     env: {
       ...scriptEnvironment(nodeExecutable),
@@ -1100,6 +1108,14 @@ export async function prepareRun(
   };
 }
 
+/** How Node starts the script: with its arguments, or without them and given them privately. */
+const scriptStart = (
+  prepared: Pick<PreparedRun, 'target' | 'args' | 'secretArgs'>,
+): { args: string[]; input?: string } =>
+  prepared.secretArgs
+    ? privateScript(prepared.target, prepared.args)
+    : { args: [prepared.target, ...prepared.args] };
+
 const RUNNER = `import { readFileSync, rmSync, unlinkSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { dirname } from 'node:path';
@@ -1107,9 +1123,14 @@ const specPath = process.argv[2];
 const spec = JSON.parse(readFileSync(specPath, 'utf8'));
 try { unlinkSync(specPath); } catch {}
 try { rmSync(dirname(specPath), { recursive: true, force: true }); } catch {}
-const child = spawn(process.execPath, [spec.target, ...spec.args], { stdio: ['pipe', 'inherit', 'inherit'] });
+const given = spec.input === undefined ? [] : ['pipe'];
+const child = spawn(process.execPath, spec.args, { stdio: ['pipe', 'inherit', 'inherit', ...given] });
 child.stdin.on('error', () => {});
 child.stdin.end(spec.stdin);
+if (given.length) {
+  child.stdio[3].on('error', () => {});
+  child.stdio[3].end(spec.input);
+}
 for (const name of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(name, () => child.kill(name));
 child.on('error', (error) => { process.stderr.write(\`skill_run spawn failed (\${process.execPath}): \${error.message}\\n\`); process.exit(127); });
 child.on('exit', (code, signal) => process.exit(code ?? (signal ? 1 : 0)));
@@ -1148,11 +1169,7 @@ export async function prepareScriptCommand(
     await writeFile(runPath, RUNNER, { mode: 0o600 });
     await writeFile(
       specPath,
-      JSON.stringify({
-        target: prepared.target,
-        args: prepared.args,
-        stdin: prepared.stdin,
-      }),
+      JSON.stringify({ ...scriptStart(prepared), stdin: prepared.stdin }),
       { mode: 0o600 },
     );
   } catch (error) {
@@ -1196,24 +1213,31 @@ export async function runTool(
   } = options;
   signal?.throwIfAborted();
   const prepared = await prepareRun(options);
+  const start = scriptStart(prepared);
   const confined = confinement?.wrap({
     file: prepared.nodeExecutable,
-    args: [prepared.target, ...prepared.args],
+    args: start.args,
     env: prepared.env,
     cwd,
   });
   return await new Promise((resolvePromise, reject) => {
     const child = spawn(
       confined?.file ?? prepared.nodeExecutable,
-      confined?.args ?? [prepared.target, ...prepared.args],
+      confined?.args ?? start.args,
       {
         cwd: confined?.cwd ?? cwd,
         env: confined?.env ?? prepared.env,
-        stdio: ['pipe', 'pipe', 'pipe'],
+        stdio: [
+          'pipe',
+          'pipe',
+          'pipe',
+          ...(start.input === undefined ? [] : (['pipe'] as const)),
+        ],
         // Own process group on POSIX so abort/timeout terminates descendants too.
         detached: process.platform !== 'win32',
       },
     );
+    givePrivately(child, start.input);
     let truncated = false;
     let timedOut = false;
     const collect = () => {
@@ -1247,9 +1271,9 @@ export async function runTool(
       cancelKill ??= stopProcessTree(child);
     };
     signal?.addEventListener('abort', abort, { once: true });
-    child.stdout.on('data', (chunk: Buffer) => stdout.add(chunk));
-    child.stderr.on('data', (chunk: Buffer) => stderr.add(chunk));
-    child.stdin.on('error', () => {});
+    child.stdout!.on('data', (chunk: Buffer) => stdout.add(chunk));
+    child.stderr!.on('data', (chunk: Buffer) => stderr.add(chunk));
+    child.stdin!.on('error', () => {});
     child.on('error', (error) => {
       clearTimeout(timer);
       signal?.removeEventListener('abort', abort);
@@ -1276,6 +1300,6 @@ export async function runTool(
         timed_out: timedOut,
       });
     });
-    child.stdin.end(prepared.stdin);
+    child.stdin!.end(prepared.stdin);
   });
 }

@@ -10,6 +10,7 @@ import type {
   CommandPtyRootExit,
   CommandPtyCompletion,
 } from '../../../../src/command_process.js';
+import { privateCommand } from '../../../../src/private_arguments.js';
 import type {
   TerminalManager,
   ManagedTerminalCommandHandle,
@@ -195,9 +196,17 @@ export function createTerminalCommandLauncher(
               client.write(JSON.stringify({ kind: 'stop' }) + '\n');
               continue;
             }
+            // A command a secret's value went into: the shell reads it from a pipe of
+            // its own, so that its arguments, which any process can list, do not show it
+            const hidden = request.origin.secretNames?.length
+              ? privateCommand(request.command)
+              : undefined;
             const payload =
-              JSON.stringify({ kind: 'start', command: request.command }) +
-              '\n';
+              JSON.stringify({
+                kind: 'start',
+                command: hidden ? hidden.args.at(-1) : request.command,
+                ...(hidden ? { input: hidden.input } : {}),
+              }) + '\n';
             if (Buffer.byteLength(payload) > 4 * 1024 * 1024) {
               fail(
                 'approved command is too large for its private control pipe',

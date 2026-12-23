@@ -267,19 +267,28 @@ if (process.platform === 'win32') {
       if (
         message.kind !== 'start' ||
         starting ||
-        typeof message.command !== 'string'
+        typeof message.command !== 'string' ||
+        !['string', 'undefined'].includes(typeof message.input)
       ) {
         fail('invalid command start');
         continue;
       }
       starting = true;
-      const command = message.command;
+      const { command, input } = message;
       message = undefined;
       child = spawn(command, {
         shell: '/bin/sh',
-        stdio: 'inherit',
+        // The command of a start with an input reads it from file descriptor 3 and runs that
+        stdio:
+          input === undefined
+            ? 'inherit'
+            : ['inherit', 'inherit', 'inherit', 'pipe'],
         env: process.env,
       });
+      if (input !== undefined) {
+        child.stdio?.[3]?.on('error', () => {});
+        child.stdio?.[3]?.end(input);
+      }
       let observedExit, exitFailed;
       exitObservation = new Promise((resolve, reject) => {
         observedExit = resolve;
