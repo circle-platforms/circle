@@ -19,6 +19,8 @@ type Test = Parameters<typeof scratch>[0] & {
   mock: { method(...args: any[]): unknown };
 };
 const BEIJING = 'https://dashscope.aliyuncs.com/compatible-mode/v1';
+/** What a person sets for a model of Model Studio, where the replay is off otherwise. */
+const ON = { replay_reasoning: true };
 const SUMMARY =
   '## Goal\nship\n\n## Constraints\nnone\n\n## Decisions\nnone\n\n## Progress\nhalf\n\n## Open tasks\nrest\n\n## Files & evidence\nnone';
 
@@ -117,7 +119,7 @@ async function secondRequest(
   return bodies.at(-1)!;
 }
 
-test('Model Studio is sent the reasoning back for the models whose page says they keep it, at each of its own addresses', async (t) => {
+test('Model Studio is sent the reasoning back where replay_reasoning asks for it, at each of its own addresses, and not otherwise', async (t) => {
   const bodies = endpoint(t);
   for (const base of [
     BEIJING,
@@ -129,109 +131,88 @@ test('Model Studio is sent the reasoning back for the models whose page says the
     'https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1',
     'https://coding.dashscope.aliyuncs.com/v1',
   ]) {
-    const body = await secondRequest(studio(t, { base }), bodies);
+    let body = await secondRequest(studio(t, { base }), bodies);
+    assert.deepEqual(replayed(body), [undefined], `${base} was not asked to`);
+    assert.equal('preserve_thinking' in body, false);
+    // A model that keeps none by default is told to: so the address is known as its own
+    const own = { base, model: 'qwen3.7-plus', own: ON };
+    body = await secondRequest(studio(t, own), bodies);
     assert.deepEqual(
       replayed(body),
       [`thought ${bodies.length - 1}`],
       `no reasoning went back to ${base}`,
     );
-    // It is the provider's own default: nothing has to ask for it
-    assert.equal('preserve_thinking' in body, false);
+    assert.equal(body.preserve_thinking, true, base);
   }
+  // It is the provider's own default for these: nothing has to ask for it
   for (const model of [
     'qwen4-max',
     'qwen3.8-max',
     'qwen3.8-max-0902',
+    'qwen3.8-flash',
     'qwen3.8-omni-flash',
     'kimi-k3.1-pro',
     'kimi-k3',
     'kimi-k2.7-code',
     'kimi/kimi-k2.7-code',
     'kimi/kimi-k2.7-code-highspeed',
-  ])
+  ]) {
+    const body = await secondRequest(studio(t, { model, own: ON }), bodies);
     assert.deepEqual(
-      replayed(await secondRequest(studio(t, { model }), bodies)),
+      replayed(body),
       [`thought ${bodies.length - 1}`],
       `no reasoning went back to ${model}`,
     );
-});
-
-test('reasoning goes back to no other model of Model Studio and to no address that is not its own', async (t) => {
-  const bodies = endpoint(t);
-  for (const model of [
-    'qwen3.7-max',
-    'qwen3.7-plus',
-    'qwen3.6-flash',
-    'qwen3.8-27b',
-    'kimi-k2.6',
-    'kimi/kimi-k3.1-pro',
-    'deepseek-v4-pro',
-  ])
-    assert.deepEqual(
-      replayed(await secondRequest(studio(t, { model }), bodies)),
-      [undefined],
-      `${model} is not one that keeps it by default`,
-    );
-  for (const base of [
-    'https://relay.example.com/compatible-mode/v1',
-    'https://dashscope.aliyuncs.com.example.com/compatible-mode/v1',
-    'https://example.com/dashscope.aliyuncs.com/v1',
-    'https://help.aliyun.com/v1',
-  ]) {
-    assert.equal(isModelStudio(base), false, base);
-    assert.deepEqual(
-      replayed(await secondRequest(studio(t, { base }), bodies)),
-      [undefined],
-      `${base} is not Model Studio's`,
-    );
+    assert.equal('preserve_thinking' in body, false, model);
   }
-  assert.equal(isModelStudio('not an address'), false);
 });
 
-test('replay_reasoning wins over the default both ways, and asks Model Studio to keep what it would leave out', async (t) => {
+test('a model of Model Studio that keeps no reasoning by default is asked to, and an address that is not its own is not', async (t) => {
   const bodies = endpoint(t, {
     refuse: (body) =>
       body.model === 'qwen3.6-flash' && 'preserve_thinking' in body
         ? 'Unknown parameter: preserve_thinking'
         : undefined,
   });
-  const off = studio(t, { own: { replay_reasoning: false } });
-  let body = await secondRequest(off, bodies);
-  assert.deepEqual(replayed(body), [undefined]);
-  assert.equal('preserve_thinking' in body, false);
-
-  const on = { replay_reasoning: true };
-  body = await secondRequest(
-    studio(t, { model: 'qwen3.7-plus', own: on }),
-    bodies,
-  );
-  assert.deepEqual(replayed(body), [`thought ${bodies.length - 1}`]);
-  assert.equal(
-    body.preserve_thinking,
-    true,
-    'its page has the parameter off for this model unless a request sets it',
-  );
+  for (const model of [
+    'qwen3.7-max',
+    'qwen3.7-plus',
+    'qwen3.8-27b',
+    'kimi-k2.6',
+    'kimi/kimi-k3.1-pro',
+    'deepseek-v4-pro',
+  ]) {
+    const body = await secondRequest(studio(t, { model, own: ON }), bodies);
+    assert.deepEqual(replayed(body), [`thought ${bodies.length - 1}`], model);
+    assert.equal(body.preserve_thinking, true, model);
+  }
   // The parameter is Model Studio's: a relay is sent the reasoning alone
-  body = await secondRequest(
-    studio(t, {
-      base: 'https://relay.example.com/v1',
-      model: 'qwen3.7-plus',
-      own: on,
-    }),
-    bodies,
-  );
-  assert.deepEqual(replayed(body), [`thought ${bodies.length - 1}`]);
-  assert.equal('preserve_thinking' in body, false);
+  for (const base of [
+    'https://relay.example.com/compatible-mode/v1',
+    'https://dashscope.aliyuncs.com.example.com/compatible-mode/v1',
+    'https://dashscope.aliyuncs.com@example.com/compatible-mode/v1',
+    'https://example.com/dashscope.aliyuncs.com/v1',
+    'https://help.aliyun.com/v1',
+  ]) {
+    assert.equal(isModelStudio(base), false, base);
+    const body = await secondRequest(
+      studio(t, { base, model: 'qwen3.7-plus', own: ON }),
+      bodies,
+    );
+    assert.deepEqual(replayed(body), [`thought ${bodies.length - 1}`], base);
+    assert.equal('preserve_thinking' in body, false, base);
+  }
+  assert.equal(isModelStudio('not an address'), false);
   // And a model that does not know it is asked again without it
-  const refused = studio(t, { model: 'qwen3.6-flash', own: on });
-  body = await secondRequest(refused, bodies);
+  const refused = studio(t, { model: 'qwen3.6-flash', own: ON });
+  const body = await secondRequest(refused, bodies);
   assert.equal('preserve_thinking' in body, false);
   assert.deepEqual(Object.keys(refused.downgrades), ['preserve_thinking']);
 });
 
 test('the model that wants every earlier answer with its reasoning is told when one has none', async (t) => {
   const bodies = endpoint(t);
-  const omni = studio(t, { model: 'qwen3.8-omni-flash' });
+  const omni = studio(t, { model: 'qwen3.8-omni-flash', own: ON });
   const { message } = await omni.complete(request());
   await omni.complete(request([message, next]));
   assert.equal('preserve_thinking' in bodies.at(-1)!, false);
@@ -241,37 +222,44 @@ test('the model that wants every earlier answer with its reasoning is told when 
   assert.deepEqual(replayed(bodies.at(-1)!), [undefined, 'thought 1']);
   assert.equal(bodies.at(-1)!.preserve_thinking, false);
   // The others take such an answer as it is, and keep the reasoning there is
-  const flash = studio(t);
+  const flash = studio(t, { own: ON });
   const own = await flash.complete(request());
   await flash.complete(request([other, next, own.message, next]));
   assert.equal(replayed(bodies.at(-1)!).length, 2);
   assert.equal('preserve_thinking' in bodies.at(-1)!, false);
+  // Without the setting it is sent none, and is told so too
+  const without = studio(t, { model: 'qwen3.8-omni-flash' });
+  await secondRequest(without, bodies);
+  assert.deepEqual(replayed(bodies.at(-1)!), [undefined]);
+  assert.equal(bodies.at(-1)!.preserve_thinking, false);
 });
 
 test('Model Studio is sent the reasoning of the same address, key and model alone', async (t) => {
   const bodies = endpoint(t);
-  const first = await studio(t).complete(request());
+  const first = await studio(t, { own: ON }).complete(request());
   assert.equal(first.message.thinking, 'thought 1');
   for (const other of [
     { key: 'another key' },
     { model: 'qwen3.8-max' },
     { base: 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1' },
   ]) {
-    await studio(t, other).complete(request([first.message, next]));
+    await studio(t, { own: ON, ...other }).complete(
+      request([first.message, next]),
+    );
     assert.deepEqual(
       replayed(bodies.at(-1)!),
       [undefined],
       JSON.stringify(other),
     );
   }
-  await studio(t).complete(request([first.message, next]));
+  await studio(t, { own: ON }).complete(request([first.message, next]));
   assert.deepEqual(replayed(bodies.at(-1)!), ['thought 1']);
 });
 
 /**
- * A conversation of `turns` answers as Circle 1.26.4 left it with Model Studio: each answer has
- * its reasoning and whose it is, no request took any of it back, and the counts are those of
- * the requests as they were sent.
+ * A conversation of `turns` answers from before the replay was turned on for its model: each
+ * answer has its reasoning and whose it is, no request took any of it back, and the counts are
+ * those of the requests as they were sent.
  */
 async function begunWithout(
   t: Test,
@@ -281,7 +269,6 @@ async function begunWithout(
   own: Record<string, unknown>,
 ): Promise<string> {
   const before = studio(t, { own });
-  Object.assign(before, { replaysReasoningContent: () => false });
   const session = store.create(root, 'test');
   for (let turn = 0; turn < turns; turn++) {
     store.append(session.id, [
@@ -311,7 +298,7 @@ test('a conversation begun without its reasoning goes on with it, and the reason
   assert.deepEqual(replayed(bodies.at(-1)!), [undefined, undefined]);
   const without = counted(bodies.at(-1)!);
 
-  const model = studio(t, { own });
+  const model = studio(t, { own: { ...own, ...ON } });
   const manager = new ContextManager(store, join(root, 'data'));
   const signal = new AbortController().signal;
   const messages = await manager.prepare(session, model, 'system', [], signal);
@@ -331,7 +318,7 @@ test('a conversation begun without its reasoning goes on with it, and the reason
 });
 
 test('a conversation that has no room for the reasoning it was begun without is summarized first, never sent too long', async (t) => {
-  // Room for the conversation as 1.26.4 sent it, and not for its reasoning beside it
+  // Room for the conversation as it was sent, and not for its reasoning beside it
   const own = { context_window: 12000, output_limit: 1000 };
   const tooLong: number[] = [];
   const bodies = endpoint(t, {
@@ -353,7 +340,7 @@ test('a conversation that has no room for the reasoning it was begun without is 
   const session = await begunWithout(t, store, root, 6, own);
   assert.ok(counted(bodies.at(-1)!) < own.context_window / 10);
 
-  const model = studio(t, { own });
+  const model = studio(t, { own: { ...own, ...ON } });
   const manager = new ContextManager(store, join(root, 'data'));
   const messages = await manager.prepare(
     session,
@@ -382,7 +369,7 @@ test('a conversation that has no room for the reasoning it was begun without is 
 
 test('reasoning that is text alone stays with its answer when older tool output is pruned', async (t) => {
   const bodies = endpoint(t);
-  const model = studio(t);
+  const model = studio(t, { own: ON });
   const messages: Message[] = [];
   for (let step = 0; step < 3; step++) {
     const { message } = await model.complete(request(messages));

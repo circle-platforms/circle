@@ -158,13 +158,13 @@ const REASONING_REPLAY = new Set([
   'kimi-code-plan-global',
 ]);
 /**
- * The models that Alibaba Cloud Model Studio gives the reasoning of earlier responses unless a
- * request says otherwise: `preserve_thinking` is true by default for them, and the client sends
- * each earlier response in full, with its `reasoning_content`. For another model of its table
- * the parameter is false by default. As its page of Chat Completions parameters had it on
- * 2026-12-23: https://help.aliyun.com/en/model-studio/qwen-api-via-openai-chat-completions
+ * The models that Alibaba Cloud Model Studio gives the reasoning of earlier responses that is
+ * sent back to it, unless a request says otherwise: `preserve_thinking` is true by default for
+ * them. For another model of its table the parameter is false by default. As its page of Chat
+ * Completions parameters had it on 2026-12-23:
+ * https://help.aliyun.com/en/model-studio/qwen-api-via-openai-chat-completions
  */
-const MODEL_STUDIO_REPLAY = new Set([
+const MODEL_STUDIO_KEEPS = new Set([
   'qwen4-max',
   'qwen3.8-max',
   'qwen3.8-max-0902',
@@ -941,7 +941,7 @@ export class GatewayModel implements ChatModel {
       if (
         replay &&
         !this.omitReasoningContent &&
-        !MODEL_STUDIO_REPLAY.has(model)
+        !MODEL_STUDIO_KEEPS.has(model)
       )
         Object.assign(body, { preserve_thinking: true });
       else if (
@@ -1020,16 +1020,15 @@ export class GatewayModel implements ChatModel {
   }
   /**
    * Whether this connection is sent its own reasoning back on Chat Completions: the model's
-   * `replay_reasoning` setting when it has one, and otherwise yes for the endpoints that ask
-   * for the whole response back (Moonshot's Kimi models, and the models Model Studio lists).
+   * `replay_reasoning` setting when it has one, and otherwise yes for the routes that ask
+   * for the whole response back (Moonshot's Kimi models). Model Studio would keep it for the
+   * models it lists, and there it takes the setting: in trials on 2026-12-23 the work was done
+   * faster with it, and readers who did not know which was which more often preferred the other.
    */
   private replaysReasoningContent(): boolean {
     const chosen = this.settings.models[this.model]?.replay_reasoning;
     if (typeof chosen === 'boolean') return chosen;
-    return (
-      REASONING_REPLAY.has(this.modelFacts.connectionProvider ?? '') ||
-      (this.modelStudio && MODEL_STUDIO_REPLAY.has(this.model.toLowerCase()))
-    );
+    return REASONING_REPLAY.has(this.modelFacts.connectionProvider ?? '');
   }
   /**
    * What a stored response sends back in `reasoning_content`: the reasoning this connection
