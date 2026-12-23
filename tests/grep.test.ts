@@ -234,6 +234,26 @@ test('grep stops at max_count, 1000 by default, and says the result is incomplet
   );
 });
 
+test('an answer of grep with its notes is never so long that the model is sent only a part of it', async (t) => {
+  const root = realpathSync(scratch(t));
+  writeFileSync(
+    join(root, 'wide.txt'),
+    Array.from({ length: 1200 }, (_, i) => `needle ${i} ${'y'.repeat(90)}`)
+      .join('\n')
+      .concat('\n'),
+  );
+  const search = grep(root);
+  for (const [pattern, note] of [
+    ['needle', GREP_TRUNCATION_NOTE],
+    ['needle.*y|absent', '`needle.*y` or `absent`'],
+  ] as const) {
+    const answer = await search({ pattern, output_mode: 'content' });
+    assert.match(answer, /\[results truncated, try being more specific/);
+    assert.ok(answer.includes(note), pattern);
+    assert.ok(answer.length > 79_000 && answer.length <= 80_000, pattern);
+  }
+});
+
 test('grep shows paths outside the folder as they are and does not follow links out of the search root', async (t) => {
   const root = realpathSync(scratch(t));
   const outside = realpathSync(scratch(t));

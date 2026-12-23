@@ -77,6 +77,12 @@ export function nextMediaState(
   if (dropped.size === before) return state;
   return { ...state, droppedMedia: [...dropped] };
 }
+/**
+ * What a request carries of a tool's answer too large for it: its start, and its end, which for a command says how it
+ * ended and where its output goes on. In characters.
+ */
+const SHOWN_START = 1600;
+const SHOWN_END = 800;
 export interface ContextOptions {
   readOnly?: () => boolean;
   runningJobs?: (sessionId: string) => Job[];
@@ -300,9 +306,14 @@ export class ContextManager {
           };
         const path = state.offloaded[message.id];
         if (message.role !== 'tool' || !path) return message;
+        const chars = Array.from(message.content);
+        const start = chars.slice(0, SHOWN_START).join('');
+        const end = chars
+          .slice(Math.max(SHOWN_START, chars.length - SHOWN_END))
+          .join('');
         return {
           ...message,
-          content: `Tool output is too large to include here. Full output saved at ${path}. Use read_file with offset and limit to recover it.\n\n${Array.from(message.content).slice(0, 1600).join('')}\n…`,
+          content: `Tool output is too large to include here. Full output saved at ${path}. Use read_file with offset and limit to recover it. Its start and its end:\n\n${start}\n…\n${end}`,
         };
       }),
       state,

@@ -180,6 +180,44 @@ test('summary projections belong to their branch and fork, not a session-wide mu
   store.select(session.id, b);
   assert.match(store.projectedMessages(session.id)[0]!.content, /summary B/);
 });
+test('of an answer too large for a request the model is sent the start and the end, where a command says how it ended', async (t) => {
+  const root = scratch(t);
+  const store = new CheckpointStore(root);
+  cleanup(t, () => store.close());
+  const session = store.create(root, 'test');
+  const ending = '\nCommand ended: timeout\nExit code: 3';
+  const answers = [
+    'first line\n' + 'x'.repeat(90000) + ending,
+    // Little more than its start: nothing of it is sent twice
+    'first line\n' + '中'.repeat(1700),
+  ];
+  store.append(session.id, [
+    { id: 'user', role: 'user', content: 'go' },
+    assistant('long', '', 'execute', {}),
+    tool('long', 'execute', answers[0]!),
+    assistant('short', '', 'execute', {}),
+    tool('short', 'execute', answers[1]!),
+  ]);
+  const manager = new ContextManager(store, join(root, 'data'), {
+    autoCompact: false,
+    offloadChars: 1650,
+  });
+  const projected = await manager.prepare(
+    session.id,
+    new ScriptedModel(),
+    '',
+    [],
+    new AbortController().signal,
+  );
+  const [long, short] = projected
+    .filter((message) => message.role === 'tool')
+    .map((message) => message.content);
+  assert.match(long!, /Full output saved at \/large_tool_results\//);
+  assert.match(long!, /\n\nfirst line\nx+\n…\nx+\nCommand ended: timeout\n/);
+  assert.ok(long!.endsWith(ending));
+  assert.ok(long!.length < 2800, `${long!.length} characters`);
+  assert.equal(short!.match(/中/g)!.length, 1700);
+});
 test('large tool output is offloaded as exact bytes, recovered after relocation, and corrupt artifacts are rejected', async (t) => {
   const root = scratch(t);
   const store = new CheckpointStore(root);

@@ -35,6 +35,7 @@ export function matchedLine(line: string, pattern: string): string {
   return `[line of ${length} characters with ${hits} match${hits === 1 ? '' : 'es'}${hits > windows.length ? `, the first ${windows.length} shown` : ''}; read_file with char_offset and char_limit reads more of it]\n${windows.join('\n')}`;
 }
 const MAX_FILE_BYTES = 10 * 1024 * 1024;
+/** What an answer may come to with its notes. A longer one is put aside, and the model is sent its two ends alone. */
 const RESULT_LIMIT = 20000 * 4;
 const TRUNCATION_GUIDANCE =
   '... [results truncated, try being more specific with your parameters]';
@@ -172,9 +173,9 @@ function looksLikeRegex(pattern: string): boolean {
   return /\||\.\*|\.\+|\\[.wWdDsSbB(){}[\]|+*?^$]/.test(pattern);
 }
 
-function truncate(text: string): string {
-  return text.length > RESULT_LIMIT
-    ? text.slice(0, RESULT_LIMIT - TRUNCATION_GUIDANCE.length - 1) +
+function truncate(text: string, limit: number): string {
+  return text.length > limit
+    ? text.slice(0, Math.max(0, limit - TRUNCATION_GUIDANCE.length - 1)) +
         '\n' +
         TRUNCATION_GUIDANCE
     : text;
@@ -405,12 +406,12 @@ export async function grepSearch(
           .map(([line, text, held]) => `  ${line}: ${matchedLine(text, held)}`),
       ])
       .join('\n');
-  body = truncate(body);
   const notes: string[] = [];
   const missed = notSearchedNote(counts);
   if (missed) notes.push(missed);
   if (truncated) notes.push(GREP_TRUNCATION_NOTE);
   if (alternatives) notes.push(alternativesNote(alternatives));
   else if (!paths.length && looksLikeRegex(pattern)) notes.push(REGEX_HINT);
-  return notes.length ? `${body}\n\n${notes.join('\n\n')}` : body;
+  const after = notes.length ? `\n\n${notes.join('\n\n')}` : '';
+  return truncate(body, RESULT_LIMIT - after.length) + after;
 }
