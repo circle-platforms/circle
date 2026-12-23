@@ -128,7 +128,8 @@ return await parallel([
   () => agent('goes on'),
   async () => { await agent('fails'); return agent('goes on too') },
 ])`;
-  const { run, folder, stop, ended } = start(t, script, runner);
+  const places = { maxConcurrent: 4 };
+  const { run, folder, stop, ended } = start(t, script, runner, places);
   const before = run.view.started;
   await until(
     () =>
@@ -163,6 +164,7 @@ return await parallel([
   assert.equal(going!.ended, undefined);
 
   // The end is written over it
+  await until(() => run.view.agents[3]?.state === 'running');
   stop.abort();
   await assert.rejects(ended, /stopped/);
   const last = readRunRecord(folder)!;
@@ -177,6 +179,7 @@ return await parallel([
   // Relaunched from what was left: a saved result that is handed back is in the new record as well, with the
   // conversation the earlier record knows
   const again = start(t, script, runner, {
+    ...places,
     previous: {
       id: record.id,
       events: readJournal(join(left, 'journal.jsonl')),
@@ -260,10 +263,51 @@ return [await early, rest.filter(Boolean).length, await late]`,
   assert.equal(record.status, 'done');
   assert.equal(record.ended, run.view.ended);
   assert.equal(states(record.agents), COUNT + 2);
-  // The start, the first agent, the ${COUNT} that ended together, the last agent, and the end
+  // The start, the first agent, the 300 that ended together, the last agent, and the end
   assert.deepEqual(
     steps,
     Array.from({ length: 5 }, () => ['write', 'in place']).flat(),
+  );
+});
+
+test("a command's end is in run.json with the end of the next agent, not by a write of its own", async (t) => {
+  let writes = 0;
+  const real = disk(t, {
+    rename: async (from, to) => {
+      await real.rename(from, to);
+      writes++;
+    },
+  });
+  const [command, agent] = [gate(), gate()];
+  const { run, folder, ended } = start(
+    t,
+    `await execute('prepare')
+return await agent('one')`,
+    async () => {
+      await agent.promise;
+      return 'one done';
+    },
+    {
+      commandRunner: async () => {
+        await command.promise;
+        return { code: 0, output: 'ready' };
+      },
+    },
+  );
+  await until(() => writes === 1);
+  command.resolve();
+  await until(() => run.view.agents[1]?.state === 'running');
+  assert.equal(run.view.agents[0]!.state, 'done');
+  assert.equal(writes, 1, 'only the start of the run is written');
+  agent.resolve();
+  assert.equal(await ended, 'one done');
+  assert.equal(writes, 3, 'the end of the agent and the end of the run');
+  assert.deepEqual(
+    readRunRecord(folder)!.agents.map((entry) => [entry.command, entry.state]),
+    [
+      [true, 'done'],
+      [undefined, 'done'],
+    ],
   );
 });
 
