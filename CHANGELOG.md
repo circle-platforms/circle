@@ -11,6 +11,7 @@ All notable changes to Circle are listed here, newest first. Circle generally fo
 
 ### Fixed
 - **A search pattern with `|` or `.*` finds its alternatives.** When no line holds such a pattern literally, the search reads it as alternatives and wildcards and says so.
+- **The terminal is drawn less.** While the model works and while you scroll, Circle writes only the rows that changed and moves the others with the terminal, so a slow or remote terminal no longer flickers or lags.
 
 ## 1.26.2 - 2026-12-21
 
