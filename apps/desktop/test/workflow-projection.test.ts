@@ -161,7 +161,15 @@ return both
     'quick done',
   );
   release();
-  await wait(() => run()?.status === 'done', 'the run ends');
+  // The job is settled a moment after its run
+  await wait(
+    () =>
+      run()?.status === 'done' &&
+      sessionJobs(sessionId, controller.snapshot().jobs).ended.some(
+        (one) => one.id === job.id,
+      ),
+    'the run and its job end',
+  );
   const ended = controller.snapshot();
   assert.deepEqual([run()!.done, run()!.total], [2, 3]);
   // Ended, the job keeps its row and its run
