@@ -57,7 +57,8 @@ test('the context notice comes between 80% and 100% of the compaction point, the
     false,
   );
   assert.doesNotMatch(subagent!.content, /compact_conversation/);
-  assert.match(subagent!.content, /in your next message/);
+  assert.match(subagent!.content, /beside your next tool call/);
+  assert.match(subagent!.content, /without a call would end your work/);
 });
 
 test('a request near the compaction point carries the notice once; after the summary the next context carries it again', async (t) => {
