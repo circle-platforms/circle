@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import xterm from '@xterm/headless';
 import { ScreenRenderer } from '../src/ink/screen.js';
 import { stripAnsi } from '../src/ink/string_width.js';
 import { renderScreen, type ScreenState } from '../src/tui/render.js';
@@ -73,6 +74,57 @@ test('the real cursor parks on the given cell and hides when no cell is given, r
   // No composer on screen (a dialog owns it): the cursor hides.
   screen.render(['b'], undefined);
   assert.equal(writes[3], '\x1b[?25l');
+});
+
+test('while the conversation scrolls, the cursor shows nowhere but in the composer, wherever a frame is cut', async () => {
+  // A terminal reads a frame in pieces and may draw after any character of it.
+  const height = 24;
+  const terminal = new xterm.Terminal({
+    cols: 80,
+    rows: height,
+    allowProposedApi: true,
+  });
+  const story = Array.from({ length: 200 }, (_, index) =>
+    ` line ${index} `.padEnd(20 + (index % 50), '·'),
+  );
+  const cell = { row: height - 1, col: 10 };
+  const astray: string[] = [];
+  let step = 0;
+  let sent = '';
+  let shown = false;
+  let seen = 0;
+  const screen = new ScreenRenderer((frame) => {
+    for (const char of frame) {
+      sent = (sent + char).slice(-6);
+      if (sent === '\x1b[?25h') shown = true;
+      if (sent === '\x1b[?25l') shown = false;
+      if (!shown) {
+        terminal.write(char);
+        continue;
+      }
+      const during = step;
+      // Called once this character is on the terminal, before the next one is.
+      terminal.write(char, () => {
+        seen++;
+        const { cursorX, cursorY } = terminal.buffer.active;
+        if (cursorY + 1 !== cell.row || cursorX + 1 !== cell.col)
+          astray.push(`step ${during}: ${cursorY + 1};${cursorX + 1}`);
+      });
+    }
+  });
+  for (; step < 24; step++) {
+    // Down through the conversation, then with one row changing at its end; once drawn anew.
+    const at = Math.min(step * 3, 48);
+    if (step === 10) screen.invalidate();
+    screen.render(
+      [...story.slice(at, at + height - 3), `busy ${step}`, '│ › hello │', ''],
+      cell,
+    );
+  }
+  await new Promise<void>((done) => terminal.write('', done));
+  assert.deepEqual(astray.slice(0, 5), []);
+  assert.ok(seen >= 24, 'the cursor is back after every frame');
+  terminal.dispose();
 });
 
 test('the parked cell is the composer cursor: the ▏ cell of its draft line', () => {
