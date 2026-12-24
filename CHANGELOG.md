@@ -4,6 +4,16 @@ All notable changes to Circle are listed here, newest first. Circle generally fo
 
 ## Unreleased
 
+## 1.26.8 - 2026-12-24
+
+### Changed
+- **Every model is sent its own reasoning back.** A model that works through tool calls goes on from what it has worked out, instead of working it out again before each call. On Chat Completions only Kimi's endpoints were sent it, and another model with `"replay_reasoning": true`. It goes only to the address, the key and the model that wrote it, and an endpoint that refuses it gets the request again without it. `"replay_reasoning": false` for a model turns it off. See [Connect an endpoint](docs/models.md#connect-an-endpoint).
+
+### Fixed
+- **A conversation that Circle summarizes keeps what you asked for, word for word.** Your messages stand before the summary, up to a tenth of the window; a subagent and a workflow's agent used to go on from the summary's account of their task alone. The work goes on from the last tool result, which stays as it is, and is no longer started over. See [Compaction](docs/sessions.md#compaction).
+- **A subagent whose context fills goes on with its work.** The reminder asked for a note in its next message, and a message without a tool call ends a subagent.
+- **A conversation can change to DeepSeek in the middle of its work.** DeepSeek refused every request after the change, because the steps of the other model came without reasoning.
+
 ## 1.26.7 - 2026-12-24
 
 ### Changed
