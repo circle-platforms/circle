@@ -39,7 +39,9 @@ import {
   isEncryptedReasoningError,
   isMissingThoughtSignatureError,
   isExtraContentError,
+  isMissingReasoningError,
   isReasoningContentError,
+  isUnexplainedRefusal,
 } from './model_guard.js';
 import { apiFamily, CHATGPT_PROTOCOL, speaksResponses } from './protocols.js';
 import { zstdCompressSync } from 'node:zlib';
@@ -79,7 +81,10 @@ import {
   resolveBudget,
   keepInputReceipt,
   receiptFactor,
+  finishedReasoning,
+  LEAST_BELIEVED_RECEIPT,
   wholeInput,
+  type FinishedReasoning,
   type InputReceipt,
   type RequestFrame,
 } from './request_budget.js';
@@ -147,16 +152,10 @@ export function defaultEffort(
   return chosen;
 }
 /**
- * The catalog routes whose endpoints ask for a response's `reasoning_content` back with the
- * response: Moonshot's, for the Kimi models that always think. Another model is given it
- * with `replay_reasoning` in its settings.
+ * What stands for the reasoning of an earlier answer that has none to send, where the endpoint
+ * asks for it. Not an empty text: DeepSeek's Responses route takes that for a missing one.
  */
-const REASONING_REPLAY = new Set([
-  'moonshotai',
-  'moonshotai-cn',
-  'kimi-code-plan-cn',
-  'kimi-code-plan-global',
-]);
+const NO_REASONING = ' ';
 /**
  * The models that Alibaba Cloud Model Studio gives the reasoning of earlier responses that is
  * sent back to it, unless a request says otherwise: `preserve_thinking` is true by default for
@@ -297,8 +296,12 @@ export class GatewayModel implements ChatModel {
   private signUnsignedSteps = false;
   /** The endpoint refused a call's `extra_content`: none is sent from then on. */
   private omitExtraContent = false;
-  /** The endpoint refused a response's `reasoning_content`: none is sent from then on. */
-  private omitReasoningContent = false;
+  /** The fields in which the endpoint refused a response's reasoning: none is sent in them from then on. */
+  private readonly omitReasoning = new Set<string>();
+  /** The endpoint asked for reasoning that an earlier answer has not got: such an answer gets `NO_REASONING`. */
+  private fillReasoning = false;
+  /** The endpoint has answered a request that sent reasoning back. */
+  private takesReasoning = false;
   private observedContextLimit?: number;
   private observedInputLimit?: number;
   private observedOutputLimit?: number;
@@ -612,8 +615,50 @@ export class GatewayModel implements ChatModel {
   estimateFactorFor(estimate: number): number | undefined {
     return receiptFactor(this.inputReceipts, estimate);
   }
-  noteInputReceipt(estimate: number, input: number, whole = true): void {
-    keepInputReceipt(this.inputReceipts, estimate, input, whole);
+  /**
+   * What the endpoint counts of a token of the estimate, by its last request that sent back
+   * little or no reasoning of finished turns.
+   */
+  private countedShare = 1;
+  /** Its counts show that it leaves that reasoning out: it is sent, and not reckoned with. */
+  private leavesFinishedOut = false;
+  noteInputReceipt(
+    estimate: number,
+    input: number,
+    whole = true,
+    finished?: FinishedReasoning,
+  ): void {
+    const tokens = finished?.tokens ?? 0;
+    const all = estimate + (finished?.counted === false ? tokens : 0);
+    const rest = all - tokens;
+    if (input >= rest * LEAST_BELIEVED_RECEIPT) {
+      if (tokens * 10 < all) this.countedShare = input / rest;
+      // Nearer to what the rest alone comes to than to the whole
+      else
+        this.leavesFinishedOut =
+          input < this.countedShare * (rest + tokens / 2);
+    }
+    keepInputReceipt(
+      this.inputReceipts,
+      this.leavesFinishedOut ? rest : all,
+      input,
+      whole,
+    );
+  }
+  /** The estimate of a request's input, and what it sends back of the reasoning of finished turns. */
+  private measured(frame: {
+    system: unknown;
+    messages: unknown;
+    tools: unknown;
+  }): { estimate: number; finished?: FinishedReasoning } {
+    const all = providerInputEstimate(frame);
+    const tokens = finishedReasoning(frame.messages);
+    if (!tokens) return { estimate: all };
+    const counted = !this.leavesFinishedOut;
+    return {
+      estimate: counted ? all : all - tokens,
+      finished: { tokens, counted },
+    };
   }
   estimateInput(request: RequestFrame): number {
     const full = {
@@ -639,11 +684,11 @@ export class GatewayModel implements ChatModel {
     const body = this.anthropic
       ? this.anthropicBody(this.projectThinking(projected))
       : this.openAIBody(projected);
-    return providerInputEstimate({
+    return this.measured({
       system: 'system' in body ? body.system : undefined,
       messages: body.messages,
       tools: body.tools,
-    });
+    }).estimate;
   }
   private observeRequest(
     request: ModelRequest,
@@ -655,7 +700,7 @@ export class GatewayModel implements ChatModel {
       max_completion_tokens?: number | null;
     },
   ) {
-    const estimate = providerInputEstimate({
+    const { estimate, finished } = this.measured({
       system: body.system,
       messages: body.messages,
       tools: body.tools,
@@ -669,6 +714,7 @@ export class GatewayModel implements ChatModel {
         resolveBudget(this).output,
       request.messages,
     );
+    if (finished) budget.finished = finished;
     if (request.enforceBudget && !budget.fits) throw new BudgetExceeded(budget);
     const id = randomUUID();
     const report = (
@@ -683,6 +729,7 @@ export class GatewayModel implements ChatModel {
           estimate,
           wholeInput(usage, false),
           cacheReported,
+          finished,
         );
       request.observeAttempt?.({
         id,
@@ -821,7 +868,6 @@ export class GatewayModel implements ChatModel {
   private openAIBody(
     request: ModelRequest,
   ): ChatCompletionCreateParamsStreaming {
-    const replay = this.replaysReasoningContent();
     const messages: ChatCompletionMessageParam[] = [
       { role: 'system', content: request.system },
     ];
@@ -890,15 +936,13 @@ export class GatewayModel implements ChatModel {
         // Preserve it in history, but do not send it: there is nothing to say.
         if (!message.content?.trim() && !message.tool_calls?.length) continue;
         flushPendingNotes();
-        const reasoning = this.sentReasoning(message, replay);
         // Content is a string on every row, '' beside tool calls. OpenAI takes
         // '' as it takes null; strict gateways such as DashScope reject null
         // ("The content field is a required field") and accept ''.
         messages.push({
           role: 'assistant',
           content: message.content || '',
-          // Not a field of the OpenAI API: the endpoints that write it ask for it back
-          ...(reasoning ? { reasoning_content: reasoning } : {}),
+          ...this.sentReasoning(message),
           ...(message.tool_calls?.length
             ? {
                 tool_calls: message.tool_calls.map((call, index) => {
@@ -955,20 +999,19 @@ export class GatewayModel implements ChatModel {
     };
     if (this.modelStudio) {
       const model = this.model.toLowerCase();
+      const answers = messages.filter(
+        (message) => message.role === 'assistant',
+      );
+      const reasoned = answers.filter(
+        (message) => 'reasoning_content' in message,
+      );
       // A model that Model Studio does not give earlier reasoning by default would be sent it
-      // back for nothing: where the setting asks for the replay, the request asks for it too.
-      if (
-        replay &&
-        !this.omitReasoningContent &&
-        !MODEL_STUDIO_KEEPS.has(model)
-      )
+      // back for nothing: a request that has some asks for it to be read.
+      if (reasoned.length && !MODEL_STUDIO_KEEPS.has(model))
         Object.assign(body, { preserve_thinking: true });
       else if (
         model === MODEL_STUDIO_WANTS_REASONING &&
-        messages.some(
-          (message) =>
-            message.role === 'assistant' && !('reasoning_content' in message),
-        )
+        reasoned.length < answers.length
       )
         Object.assign(body, { preserve_thinking: false });
     }
@@ -1038,28 +1081,49 @@ export class GatewayModel implements ChatModel {
     (body as unknown as Record<string, unknown>).cache_control = cache;
   }
   /**
-   * Whether this connection is sent its own reasoning back on Chat Completions: the model's
-   * `replay_reasoning` setting when it has one, and otherwise yes for the routes that ask
-   * for the whole response back (Moonshot's Kimi models). Model Studio would keep it for the
-   * models it lists, and there it takes the setting: in trials on 2026-12-23 the work was done
-   * faster with it, and readers who did not know which was which more often preferred the other.
+   * What a stored response sends back of its reasoning on Chat Completions, in the field it came
+   * in: what this connection wrote, and nothing of another model's or endpoint's. Without it a
+   * model that calls tools works out before each call what it had worked out before the last.
+   * It is no field of the OpenAI API, and the model's `replay_reasoning` setting turns it off.
    */
-  private replaysReasoningContent(): boolean {
-    const chosen = this.settings.models[this.model]?.replay_reasoning;
-    if (typeof chosen === 'boolean') return chosen;
-    return REASONING_REPLAY.has(this.modelFacts.connectionProvider ?? '');
-  }
-  /**
-   * What a stored response sends back in `reasoning_content`: the reasoning this connection
-   * wrote, and nothing of another model's or endpoint's.
-   */
-  private sentReasoning(message: Message, replay: boolean): string | undefined {
-    return replay &&
-      !this.omitReasoningContent &&
+  private sentReasoning(
+    message: Message,
+    { omitted, filled } = this.reasoningRules(),
+  ): Record<string, string> {
+    const field = message.thinking_field ?? 'reasoning_content';
+    if (
+      this.settings.models[this.model]?.replay_reasoning !== false &&
+      !this.leavesReasoningOut &&
+      !omitted.has(field) &&
       message.thinking_scope === this.thinkingScope &&
       message.thinking?.trim()
-      ? message.thinking
-      : undefined;
+    )
+      return { [field]: message.thinking };
+    return filled && !omitted.has('reasoning_content')
+      ? { reasoning_content: NO_REASONING }
+      : {};
+  }
+  /** What the connection knows now. A request keeps what it was built with: another may learn more meanwhile. */
+  private reasoningRules() {
+    return { omitted: new Set(this.omitReasoning), filled: this.fillReasoning };
+  }
+  /** Model Studio gives a model none of it that does not take the request to: see `MODEL_STUDIO_KEEPS`. */
+  private get leavesReasoningOut(): boolean {
+    return (
+      this.modelStudio &&
+      this.dropped.has('preserve_thinking') &&
+      !MODEL_STUDIO_KEEPS.has(this.model.toLowerCase())
+    );
+  }
+  /**
+   * Whether the refusal of a request asks for reasoning that an earlier answer has not got:
+   * another model wrote the answer, or none was kept. From then on such an answer goes with
+   * `NO_REASONING`. A request that was `filled` already is not sent again for it.
+   */
+  private asksForReasoning(error: unknown, filled: boolean): boolean {
+    if (filled || !isMissingReasoningError(error)) return false;
+    this.fillReasoning = true;
+    return true;
   }
   /**
    * What a stored call sends back in `extra_content`: its own, to the connection that
@@ -1081,8 +1145,16 @@ export class GatewayModel implements ChatModel {
     request: ModelRequest,
     retrySend: (failure: unknown) => void,
   ): Promise<ModelResponse> {
+    const rules = this.reasoningRules();
+    const sent = new Set(
+      request.messages
+        .filter((message) => message.role === 'assistant')
+        .flatMap((message) => Object.keys(this.sentReasoning(message, rules))),
+    );
     try {
-      return await this.sendOpenAI(request);
+      const response = await this.sendOpenAI(request);
+      if (sent.size) this.takesReasoning = true;
+      return response;
     } catch (error) {
       request.signal.throwIfAborted();
       const steps = request.messages.filter(
@@ -1106,21 +1178,41 @@ export class GatewayModel implements ChatModel {
         )
       )
         this.omitExtraContent = true;
-      else if (
-        isReasoningContentError(error) &&
-        !this.omitReasoningContent &&
-        this.replaysReasoningContent() &&
-        request.messages.some((message) => this.sentReasoning(message, true))
-      )
-        this.omitReasoningContent = true;
-      else throw error;
+      else if (sent.size && isReasoningContentError(error, sent)) {
+        // The refused value may be quoted too, with the other name in it
+        const named = ['reasoning_content', 'reasoning'].find(
+          (field) =>
+            sent.has(field) &&
+            new RegExp(`\\b${field}\\b`, 'i').test(String(error)),
+        );
+        for (const field of named ? [named] : sent)
+          this.omitReasoning.add(field);
+      } else if (this.asksForReasoning(error, rules.filled)) {
+        /* The gaps are filled from now on. */
+      } else if (
+        sent.size &&
+        !this.takesReasoning &&
+        isUnexplainedRefusal(error)
+      ) {
+        // An endpoint that does not say what it refuses, and has not yet taken any reasoning
+        retrySend(error);
+        for (const field of sent) this.omitReasoning.add(field);
+        try {
+          return await this.completeOpenAI(request, retrySend);
+        } catch {
+          request.signal.throwIfAborted();
+          for (const field of sent) this.omitReasoning.delete(field);
+          throw error;
+        }
+      } else throw error;
       retrySend(error);
       try {
         request.notice?.({ event: 'thinking_signature_retry' });
       } catch {
         /* Display subscribers cannot stop recovery. */
       }
-      return this.sendOpenAI(request);
+      // Each time something else is left out or filled in, so this ends
+      return this.completeOpenAI(request, retrySend);
     }
   }
   private async sendOpenAI(request: ModelRequest): Promise<ModelResponse> {
@@ -1143,6 +1235,8 @@ export class GatewayModel implements ChatModel {
     request.progress?.('connected');
     let content = '';
     let thinking = '';
+    // Whether the reasoning came as `reasoning_content`
+    let named = false;
     let finish = '';
     let servedModel = this.model;
     const calls = new Map<string, StreamedCall>();
@@ -1193,8 +1287,9 @@ export class GatewayModel implements ChatModel {
           request.token(delta.content);
         }
         const extra = delta as unknown as Record<string, unknown>;
-        const reasoning = extra.reasoning_content ?? extra.reasoning;
+        const reasoning = extra.reasoning_content || extra.reasoning;
         if (typeof reasoning === 'string') {
+          named ||= Boolean(extra.reasoning_content);
           thinking += reasoning;
           request.token(reasoning, true);
         }
@@ -1236,6 +1331,9 @@ export class GatewayModel implements ChatModel {
         model: servedModel,
         content,
         thinking,
+        ...(thinking.trim() && !named
+          ? { thinking_field: 'reasoning' as const }
+          : {}),
         tool_calls,
         // Whose reasoning and signed calls these are: sent back to this connection only
         ...(thinking.trim() || tool_calls.some((call) => call.extra_content)
@@ -1325,6 +1423,16 @@ export class GatewayModel implements ChatModel {
               typeof item.encrypted_content === 'string'
             )
               input.push(item as unknown as ResponseReasoningItem);
+        if (
+          this.fillReasoning &&
+          input.length === sent &&
+          (message.content?.trim() || message.tool_calls?.length)
+        )
+          input.push({
+            type: 'reasoning',
+            summary: [],
+            content: [{ type: 'reasoning_text', text: NO_REASONING }],
+          } as unknown as ResponseReasoningItem);
         // The text and calls are rebuilt from the stored message, so a call the
         // harness rewrote for privacy is sent as it was stored.
         if (message.content?.trim())
@@ -1423,16 +1531,19 @@ export class GatewayModel implements ChatModel {
     request: ModelRequest,
     retrySend: (failure: unknown) => void,
   ): Promise<ModelResponse> {
+    const { filled } = this.reasoningRules();
     try {
       return await this.sendResponses(request);
     } catch (error) {
       request.signal.throwIfAborted();
-      if (!isEncryptedReasoningError(error)) throw error;
-      const replayed = request.messages.filter(
-        (message) =>
-          message.role === 'assistant' && this.replaysReasoning(message),
-      );
-      if (!replayed.length) throw error;
+      const replayed = isEncryptedReasoningError(error)
+        ? request.messages.filter(
+            (message) =>
+              message.role === 'assistant' && this.replaysReasoning(message),
+          )
+        : [];
+      if (!replayed.length && !this.asksForReasoning(error, filled))
+        throw error;
       retrySend(error);
       // The endpoint cannot read this history's reasoning (another account, or an
       // expired key). Send those turns once more without it, as Anthropic's signed
@@ -1737,17 +1848,19 @@ export class GatewayModel implements ChatModel {
     retrySend: (failure: unknown) => void,
   ): Promise<ModelResponse> {
     const projected = this.projectThinking(request);
+    const { filled } = this.reasoningRules();
     try {
       return await this.sendAnthropic(projected);
     } catch (error) {
       request.signal.throwIfAborted();
-      if (!isThinkingSignatureError(error)) throw error;
-      const signed = projected.messages.filter(
-        (message) =>
-          message.role === 'assistant' &&
-          message.provider_content?.some(isThinkingBlock),
-      );
-      if (!signed.length) throw error;
+      const signed = isThinkingSignatureError(error)
+        ? projected.messages.filter(
+            (message) =>
+              message.role === 'assistant' &&
+              message.provider_content?.some(isThinkingBlock),
+          )
+        : [];
+      if (!signed.length && !this.asksForReasoning(error, filled)) throw error;
       retrySend(error);
       // Legacy/imported histories have no scope. Only an explicit server rejection
       // authorizes dropping their signed blocks, once, from requests to this model.
@@ -1842,6 +1955,16 @@ export class GatewayModel implements ChatModel {
                 input: call.args,
               })),
             ];
+        if (
+          this.fillReasoning &&
+          content.length &&
+          !content.some(isThinkingBlock)
+        )
+          content.unshift({
+            type: 'thinking',
+            thinking: NO_REASONING,
+            signature: '',
+          });
       } else {
         role = 'user';
         // A reminder of Circle's own goes into the tool result it follows, as on Chat

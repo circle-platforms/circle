@@ -1229,29 +1229,27 @@ async function moonshot(
 /** A Chat Completions endpoint that thinks, answers, and keeps every request it was sent. */
 async function thinker(
   t: Parameters<typeof scratch>[0],
-  refuse = false,
+  refusal?: string,
+  field = 'reasoning_content',
 ): Promise<{ base: string; bodies: Record<string, any>[] }> {
   const bodies: Record<string, any>[] = [];
   const base = await gateway(t, (_request, response, body) => {
     bodies.push(body);
     const sentBack = (body.messages as Record<string, unknown>[]).some(
-      (message) => 'reasoning_content' in message,
+      (message) => 'reasoning_content' in message || 'reasoning' in message,
     );
-    if (refuse && sentBack) {
+    if (refusal && sentBack) {
       response.writeHead(400, { 'Content-Type': 'application/json' });
       response.end(
         JSON.stringify({
-          error: {
-            type: 'invalid_request_error',
-            message: 'messages[1]: unknown field reasoning_content',
-          },
+          error: { type: 'invalid_request_error', message: refusal },
         }),
       );
       return;
     }
     response.writeHead(200, { 'Content-Type': 'text/event-stream' });
-    chunk(response, { reasoning_content: 'weigh the options, ' });
-    chunk(response, { reasoning_content: 'then pick one' });
+    chunk(response, { [field]: 'weigh the options, ' });
+    chunk(response, { [field]: 'then pick one' });
     chunk(response, { content: `answer ${bodies.length}` }, 'stop');
     response.end('data: [DONE]\n\n');
   });
@@ -1265,12 +1263,15 @@ const followUp = (first: ModelResponse): ModelRequest => ({
     { id: 'next', role: 'user', content: 'and then?' },
   ],
 });
-const sentReasoning = (body: Record<string, any>): unknown[] =>
+const sentReasoning = (
+  body: Record<string, any>,
+  field = 'reasoning_content',
+): unknown[] =>
   (body.messages as Record<string, unknown>[])
     .filter((message) => message.role === 'assistant')
-    .map((message) => message.reasoning_content);
+    .map((message) => message[field]);
 
-test('a Moonshot route is sent the reasoning it wrote back with the response, and a gateway that is not one is not', async (t) => {
+test('an endpoint is sent the reasoning its model wrote back with the response, in the field it came in, whether the catalog knows it or not', async (t) => {
   const { base, bodies } = await thinker(t);
   const kimi = await moonshot(t, base);
   const first = await kimi.complete(request());
@@ -1282,14 +1283,68 @@ test('a Moonshot route is sent the reasoning it wrote back with the response, an
   ]);
   assert.equal(bodies[1]!.messages[2].content, 'answer 1');
 
-  // A gateway the catalog does not know keeps the reasoning and sends none of it
   const plain = model(t, base);
   const plainFirst = await plain.complete(request());
   assert.equal(plainFirst.message.thinking, 'weigh the options, then pick one');
+  assert.equal(plainFirst.message.thinking_field, undefined);
   await plain.complete(followUp(plainFirst));
-  assert.deepEqual(sentReasoning(bodies[3]!), [undefined]);
+  assert.deepEqual(sentReasoning(bodies[3]!), [
+    'weigh the options, then pick one',
+  ]);
+
+  // Some call it `reasoning`, and may refuse the other name
+  const short = await thinker(t, undefined, 'reasoning');
+  const named = model(t, short.base);
+  const shortFirst = await named.complete(request());
+  assert.equal(shortFirst.message.thinking_field, 'reasoning');
+  await named.complete(followUp(shortFirst));
+  assert.deepEqual(sentReasoning(short.bodies[1]!, 'reasoning'), [
+    'weigh the options, then pick one',
+  ]);
+  assert.deepEqual(sentReasoning(short.bodies[1]!), [undefined]);
 });
-test("the reasoning sent back is the connection's own, and a model's setting turns it on or off", async (t) => {
+test('an answer stored without the name of its field costs the others nothing where the endpoint takes one name only', async (t) => {
+  const bodies: Record<string, any>[] = [];
+  const base = await gateway(t, (_request, response, body) => {
+    bodies.push(body);
+    if (JSON.stringify(body.messages).includes('reasoning_content')) {
+      response.writeHead(400, { 'Content-Type': 'application/json' });
+      response.end(
+        JSON.stringify({
+          error: { message: "property 'reasoning_content' is unsupported" },
+        }),
+      );
+      return;
+    }
+    response.writeHead(200, { 'Content-Type': 'text/event-stream' });
+    // Some name both fields and leave one empty
+    chunk(response, { reasoning_content: '', reasoning: 'a thought' });
+    chunk(response, { content: 'answer' }, 'stop');
+    response.end('data: [DONE]\n\n');
+  });
+  const named = model(t, base);
+  const { message } = await named.complete(request());
+  assert.equal(message.thinking, 'a thought');
+  assert.equal(message.thinking_field, 'reasoning');
+  const old = { ...message, id: 'old', thinking_field: undefined };
+  await named.complete({
+    ...request(),
+    messages: [
+      { id: 'user', role: 'user', content: 'hello' },
+      old,
+      { id: 'more', role: 'user', content: 'and?' },
+      message,
+      { id: 'next', role: 'user', content: 'and then?' },
+    ],
+  });
+  assert.equal(bodies.length, 3);
+  assert.deepEqual(sentReasoning(bodies[2]!), [undefined, undefined]);
+  assert.deepEqual(sentReasoning(bodies[2]!, 'reasoning'), [
+    undefined,
+    'a thought',
+  ]);
+});
+test("the reasoning sent back is the connection's own, and a model's setting turns it off", async (t) => {
   const { base, bodies } = await thinker(t);
   const kimi = await moonshot(t, base);
   const first = await kimi.complete(request());
@@ -1307,28 +1362,30 @@ test("the reasoning sent back is the connection's own, and a model's setting tur
   );
   assert.deepEqual(sentReasoning(bodies.at(-1)!), [undefined]);
 
-  // `replay_reasoning: false` leaves it out on a Moonshot route
   const off = await moonshot(t, base, 'kimi-k3.1-pro', {
     replay_reasoning: false,
   });
   await off.complete(followUp(await off.complete(request())));
   assert.deepEqual(sentReasoning(bodies.at(-1)!), [undefined]);
-
-  // `replay_reasoning: true` sends it on a gateway the catalog does not know
-  const home = scratch(t);
-  const settings = defaultSettings();
-  settings.auth.base_url = base;
-  settings.auth.model = 'test-model';
-  settings.models['test-model'] = { replay_reasoning: true };
-  saveCredentials({ api_key: 'fake-key' }, home);
-  const on = new GatewayModel(settings, home);
-  await on.complete(followUp(await on.complete(request())));
-  assert.deepEqual(sentReasoning(bodies.at(-1)!), [
-    'weigh the options, then pick one',
-  ]);
 });
-test('an endpoint that refuses reasoning_content is sent the request again without it, and none after that', async (t) => {
-  const { base, bodies } = await thinker(t, true);
+test('an endpoint that refuses the reasoning is sent the request again without it, and none after that', async (t) => {
+  // The same with the other name for it
+  const other = await thinker(
+    t,
+    "'messages.2' : property 'reasoning' is unsupported",
+    'reasoning',
+  );
+  const named = model(t, other.base);
+  const again = await named.complete(followUp(await named.complete(request())));
+  assert.equal(again.message.content, 'answer 3');
+  assert.deepEqual(sentReasoning(other.bodies[2]!, 'reasoning'), [undefined]);
+  await named.complete(followUp(again));
+  assert.equal(other.bodies.length, 4);
+
+  const { base, bodies } = await thinker(
+    t,
+    'messages[1]: unknown field reasoning_content',
+  );
   const kimi = await moonshot(t, base);
   const first = await kimi.complete(request());
   const second = await kimi.complete(followUp(first));
@@ -1347,9 +1404,20 @@ test('an endpoint that refuses reasoning_content is sent the request again witho
   const refusal = error(400, 'messages[1]: unknown field reasoning_content');
   assert.equal(isReasoningContentError(refusal), true);
   assert.deepEqual(rejectedParameters(refusal), []);
-  assert.equal(
-    isReasoningContentError(error(500, 'reasoning_content failed')),
-    false,
+  for (const [status, text] of [
+    [500, 'reasoning_content failed'],
+    // About the depth, not about a message
+    [400, 'reasoning_effort: this model does not support reasoning'],
+    [400, 'messages with images are not supported when reasoning is on'],
+    // The opposite: it wants the field
+    [400, 'messages[3].reasoning_content is missing'],
+  ] as const)
+    assert.equal(isReasoningContentError(error(status, text)), false, text);
+  assert.ok(
+    rejectedParameters(
+      error(400, 'reasoning_effort is not supported: no reasoning here'),
+    ).includes('reasoning_effort'),
+    'the depth is still left out where it is refused',
   );
 });
 

@@ -380,6 +380,7 @@ test('a step Circle rewrites for privacy is not replayed with its thought, and s
           delta:
             bodies.length === 1
               ? {
+                  reasoning_content: `The person gave ${secret}, so I save it.`,
                   // Gemini signs the step on its first call; the secret is in the second.
                   tool_calls: [
                     {
@@ -674,6 +675,67 @@ test('an endpoint that refuses extra_content back gets the request once more wit
   assert.equal(bodies.length, 3);
   assert.equal((await send(history)).message.content, 'ok');
   assert.equal(bodies.length, 4);
+});
+
+test('an endpoint that takes back neither extra_content nor the reasoning is asked until it has what it takes, once', async (t) => {
+  const bodies: Body[] = [];
+  const base = await server(t, (_request, response, body) => {
+    bodies.push(body);
+    const sent = JSON.stringify(body.messages);
+    const refused = ['extra_content', 'reasoning_content'].find((name) =>
+      sent.includes(name),
+    );
+    if (refused) {
+      response.writeHead(400, { 'Content-Type': 'application/json' });
+      response.end(
+        JSON.stringify({ error: { message: `unknown field ${refused}` } }),
+      );
+      return;
+    }
+    response.writeHead(200, { 'Content-Type': 'text/event-stream' });
+    sse(response, {
+      choices: [
+        {
+          index: 0,
+          delta: {
+            reasoning_content: 'read it first',
+            tool_calls: [
+              {
+                extra_content: { relay: { trace: 'T' } },
+                function: { name: 'read_file', arguments: '{}' },
+                id: 'one',
+                type: 'function',
+              },
+            ],
+          },
+          finish_reason: 'tool_calls',
+        },
+      ],
+    });
+    response.end('data: [DONE]\n\n');
+  });
+  const home = scratch(t);
+  saveCredentials({ api_key: 'test-key' }, home);
+  const model = new GatewayModel(geminiSettings(base), home);
+  const send = (messages: Message[]) =>
+    model.complete({
+      system: 'system',
+      messages,
+      tools: [],
+      signal: new AbortController().signal,
+      token: () => {},
+    });
+  const user: Message = { id: 'u', role: 'user', content: 'read' };
+  const { message } = await send([user]);
+  const history: Message[] = [
+    user,
+    message,
+    { id: 'r', role: 'tool', tool_call_id: 'one', content: 'first' },
+  ];
+  await send(history);
+  assert.equal(bodies.length, 4, 'refused for one, then for the other');
+  await send(history);
+  assert.equal(bodies.length, 5);
 });
 
 test('a saved session refuses a tool call whose extra_content is not an object', () => {
