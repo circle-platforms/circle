@@ -4,6 +4,9 @@ All notable changes to Circle are listed here, newest first. Circle generally fo
 
 ## Unreleased
 
+### Fixed
+- **The terminal's cursor stays in the input box while the conversation scrolls.** A terminal that drew in the middle of a frame showed the cursor at the row being written, so it seemed to jump about while the mouse wheel turned. It is now hidden while a frame is written.
+
 ## 1.26.2 - 2026-12-21
 
 ### Changed
