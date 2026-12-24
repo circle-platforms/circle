@@ -299,7 +299,8 @@ test('compaction that cannot get below its point fails without replacing the con
     manager.prepare(
       session.id,
       model,
-      's'.repeat(43500),
+      // No room for a summary, not even with none of the conversation beside it
+      's'.repeat(47000),
       [],
       new AbortController().signal,
     ),

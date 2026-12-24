@@ -101,6 +101,7 @@ import {
   FILE_TOKENS as RESTORE_FILE_TOKENS,
   FILES as RESTORE_FILES,
   loadedSkills,
+  namedFiles,
   restoredMessage,
   skillsWithin,
   withLess,
@@ -1340,7 +1341,8 @@ export class AgentRuntime {
       },
       // A summary starts a context of its own: it reads the instruction and memory files as they are now
       compacted: (sessionId) => {
-        if (sessionId !== this.session.id) return;
+        if (sessionId !== this.session.id)
+          return this.restoreAfterSummary(sessionId);
         this.instructions = undefined;
         this.instructionReason = 'compact';
         try {
@@ -1864,7 +1866,7 @@ export class AgentRuntime {
         saveMediaAttachment(this.offloadImages(), item),
       webSearch: (model, query, count, context) =>
         this.searchFromModel(model, query, count, context),
-      prepareMessages: (signal) => {
+      prepareMessages: (signal, newTurn) => {
         const frame = this.harness.requestFrame();
         return this.context.prepare(
           this.session.id,
@@ -1874,6 +1876,7 @@ export class AgentRuntime {
           signal,
           false,
           frame.effort,
+          newTurn,
         );
       },
       settled: () => {
@@ -2397,7 +2400,7 @@ export class AgentRuntime {
           saveMediaAttachment(this.offloadImages(), item),
         webSearch: (model, query, count, context) =>
           this.searchFromModel(model, query, count, context),
-        prepareMessages: (signal): Promise<Message[]> => {
+        prepareMessages: (signal, newTurn): Promise<Message[]> => {
           const frame = child.requestFrame();
           return this.context
             .prepare(
@@ -2408,6 +2411,7 @@ export class AgentRuntime {
               signal,
               true,
               frame.effort,
+              newTurn,
             )
             .then((messages) => {
               // Read means this: the message is in the request that goes to the
@@ -3780,30 +3784,48 @@ export class AgentRuntime {
    * After a summary took the place of the conversation's earlier messages: the skills it
    * loaded, the files it worked on last and its plan, as they are now, in a message of Circle's
    * own after the summary (compaction_restore.ts). The request keeps short of the point at which
-   * the model is told its context fills: what does not fit is left out, a file first. The files
-   * given back count as read. Nothing given back is no reason for the summary to fail.
+   * the model is told its context fills: what does not fit is left out, a file first. Skills and
+   * the plan, which the work goes by, may come nearer to the next summary. The files given back
+   * count as read. A subagent gets the skills it loaded and the names of its files. Nothing given
+   * back is no reason for the summary to fail.
    */
   private async restoreAfterSummary(sessionId: string): Promise<void> {
     try {
       const record = this.store.messages(sessionId);
-      const plan = this.plan();
+      const child = sessionId !== this.session.id;
+      const harness = child
+        ? this.childHarnesses.get(sessionId)?.harness
+        : this.harness;
+      if (!harness) return;
+      const frame = harness.requestFrame();
+      const plan = child ? undefined : this.plan();
+      const worked = workedFiles(record);
       let restored: Restored | undefined = {
         skills: skillsWithin(loadedSkills(record)),
-        files: await this.filesToRestore(workedFiles(record), sessionId),
+        ...(frame.tools.some((tool) => tool.name === 'skill')
+          ? {}
+          : { cannotLoad: true }),
+        files: child
+          ? namedFiles(this.differentFiles(worked))
+          : await this.filesToRestore(worked, sessionId),
+        ...(child ? { byName: true } : {}),
         ...(plan?.text.trim()
           ? {
               plan: { path: plan.file, text: this.redact(plan.text, {}) },
             }
           : {}),
       };
-      const frame = this.harness.requestFrame();
       while (restored) {
         const message = restoredMessage(randomUUID(), restored);
         if (!message) return;
         if (
-          this.context.fitsBeforeNotice(sessionId, this.harness.model, frame, [
-            message,
-          ])
+          this.context.fitsBeforeNotice(
+            sessionId,
+            harness.model,
+            frame,
+            [message],
+            !restored.files.length,
+          )
         ) {
           this.store.append(sessionId, [message]);
           let read = this.readFiles.get(sessionId);
@@ -3817,6 +3839,20 @@ export class AgentRuntime {
     } catch {
       /* The summary stands without them. */
     }
+  }
+  /** The paths a model used, each file by the name it used last, without Circle's own output. */
+  private differentFiles(paths: readonly string[]): string[] {
+    const files = new Map<string, string>();
+    for (const path of paths)
+      try {
+        const full = this.sandbox.resolvePath(path);
+        if (this.sandbox.isOffloadOutput(full)) continue;
+        files.delete(full);
+        files.set(full, path);
+      } catch {
+        /* Not a file this conversation may use. */
+      }
+    return [...files.values()];
   }
   /**
    * The files to give back after a summary, of those the conversation read or changed: those of

@@ -231,7 +231,11 @@ export interface HarnessOptions {
     context: ToolContext,
     run: () => Promise<string>,
   ) => Promise<string>;
-  prepareMessages?: (signal: AbortSignal) => Promise<Message[]>;
+  /** `newTurn` while nothing of the turn's prompt is answered yet. */
+  prepareMessages?: (
+    signal: AbortSignal,
+    newTurn: boolean,
+  ) => Promise<Message[]>;
   approvalSessionId?: string;
   parentPlanMode?: () => boolean;
   /**
@@ -893,7 +897,7 @@ export class Harness {
     workspace: string,
     signal: AbortSignal,
     given?: MediaAttachment[],
-  ): Promise<Pick<Message, 'content' | 'attachments'>> {
+  ): Promise<Pick<Message, 'content' | 'attachments' | 'inlined'>> {
     const { message, leftOut, saved, problems } = await attachPrompt(
       prompt,
       workspace,
@@ -941,7 +945,7 @@ export class Harness {
   }
   private consumeInput(
     input: StoredInput,
-    message: Pick<Message, 'content' | 'attachments'>,
+    message: Pick<Message, 'content' | 'attachments' | 'inlined'>,
   ): void {
     this.options.store.appendInput(this.sessionId, input.id, this.inputEpoch, {
       id: input.id,
@@ -1404,6 +1408,8 @@ export class Harness {
     try {
       // Every step of this turn names it, for an endpoint that routes a turn's requests together.
       const turn = randomUUID();
+      // A turn that goes on after a stop has no prompt of its own
+      let answered = prompt === undefined;
       for (let step = 0; step < (this.options.maxSteps ?? 9999); step++) {
         signal.throwIfAborted();
         // A subagent whose turns are spent ends here with what it has written: the run is cut short, not failed
@@ -1487,7 +1493,7 @@ export class Harness {
           this.options.store.noteTurn(this.sessionId);
           const messages = orderModeToolResults(
             this.options.prepareMessages
-              ? await this.options.prepareMessages(signal)
+              ? await this.options.prepareMessages(signal, !answered)
               : this.options.store
                   .projectedMessages(this.sessionId)
                   .map(leaveOutRepetition),
@@ -1609,6 +1615,7 @@ export class Harness {
               ),
           };
           this.save(message);
+          answered = true;
           this.streamed = '';
           this.streamedThinking = '';
           addUsage(usage, response.usage);

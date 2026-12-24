@@ -17,6 +17,7 @@ import type { RewindEntry } from './file_rewind.js';
 import type { ModelPauseReason, ModelPauseState } from './model_pause.js';
 import { CompactionStore } from './compaction_store.js';
 import type { CompactionOperation } from './compaction.js';
+import { summaryMessage } from './compaction_message.js';
 import {
   validateSessionGraph,
   orderedCheckpoints,
@@ -65,6 +66,16 @@ interface CheckpointRows {
   tree: (Checkpoint & { message: Message })[];
   byId: Map<string, Checkpoint>;
 }
+/**
+ * A context state as its row holds it. Up to 1.26.7 a prompt that was to stay beside a summary
+ * could be saved without its checkpoint, as a null; it is still known by its message.
+ */
+function storedState(row: unknown): ContextState {
+  const state = JSON.parse(String(row)) as ContextState;
+  if (state.summary?.pinnedCheckpointIds?.some((id) => typeof id !== 'string'))
+    delete state.summary.pinnedCheckpointIds;
+  return state;
+}
 export interface ContextState {
   compactionOperationId?: string;
   subagentSessionIds?: string[];
@@ -75,12 +86,16 @@ export interface ContextState {
     cost?: import('./pricing.js').PriceReceipt;
   }[];
   summary?: {
+    /** Prompts that a summary of 1.26.7 or earlier left out, because they were sent beside it. */
     pinnedMessageIds?: string[];
     pinnedCheckpointIds?: string[];
     cutoffCheckpointId?: string;
     cutoffMessageId: string;
     text: string;
     historyPath?: string;
+    resumes?: boolean;
+    quoteTokens?: number;
+    media?: boolean;
     usage?: import('./types.js').Usage;
     response?: Message;
     model?: string;
@@ -280,10 +295,12 @@ export class CheckpointStore {
   private closed = false;
   // The messages of each session's current head, so a repaint does not walk the checkpoint
   // chain (one query per message) again. The array and its messages are shared: callers
-  // must not modify them. Invalidated by every write that moves a head.
+  // must not modify them. Invalidated by every write that moves a head. `ids` are the
+  // checkpoints of the messages, one for one: a message is known by them, since checkpointCache
+  // may hold another decoding of the same row.
   private messageCache = new Map<
     string,
-    { head: string | null; messages: Message[] }
+    { head: string | null; messages: Message[]; ids: string[] }
   >();
   // Every checkpoint of each session, decoded, so a repaint does not read and parse the
   // whole conversation again, pictures included: the desktop shows every session's history
@@ -889,12 +906,14 @@ export class CheckpointStore {
       // When the cache holds the head this append started from, the new messages extend
       // it; otherwise the chain is walked again on the next read. It extends with what was
       // written, decoded, not the caller's objects: a read returns what the database holds.
-      // Both caches hold the same decoded messages.
       const cached = this.messageCache.get(sessionId);
       if (cached && cached.head === session.head) {
         cached.head = head;
         cached.messages = cached.messages.concat(
           written.map(({ checkpoint }) => checkpoint.message!),
+        );
+        cached.ids = cached.ids.concat(
+          written.map(({ checkpoint }) => checkpoint.id),
         );
       } else this.messageCache.delete(sessionId);
       const extended = current && this.extendCheckpoints(rows, written);
@@ -920,6 +939,7 @@ export class CheckpointStore {
     const cached = this.messageCache.get(sessionId);
     if (cached && cached.head === resolved) return cached.messages;
     const messages: Message[] = [];
+    const ids: string[] = [];
     const seen = new Set<string>();
     const checkpoints = resolved ? this.checkpoints(sessionId).byId : undefined;
     let cursor = resolved;
@@ -929,11 +949,15 @@ export class CheckpointStore {
       const row = checkpoints!.get(cursor);
       if (!row || row.session_id !== sessionId)
         throw new Error('invalid checkpoint ancestry');
-      if (row.message) messages.push(row.message);
+      if (row.message) {
+        messages.push(row.message);
+        ids.push(row.id);
+      }
       cursor = row.parent;
     }
     messages.reverse();
-    this.messageCache.set(sessionId, { head: resolved, messages });
+    ids.reverse();
+    this.messageCache.set(sessionId, { head: resolved, messages, ids });
     return messages;
   }
   select(sessionId: string, head: string | null): void {
@@ -1164,7 +1188,7 @@ export class CheckpointStore {
           .filter((row) => checkpointIds.has(String(row.checkpoint_id)))
           .map((row) => ({
             checkpoint_id: String(row.checkpoint_id),
-            state: JSON.parse(String(row.state)) as ContextState,
+            state: storedState(row.state),
             created: Number(row.created),
           }));
         const effective = this.contextState(item.id, selected);
@@ -1445,6 +1469,15 @@ export class CheckpointStore {
       last.content === INTERRUPTED_TOOL_RESULT
     );
   }
+  /** Whether a failure stopped the turn this session ends in, so that it can go on without a new prompt. */
+  stoppedByFailure(sessionId: string): boolean {
+    const paused = this.pausedTurn(sessionId);
+    return (
+      (paused !== undefined && paused.head === this.get(sessionId)?.head) ||
+      this.canContinueInterrupted(sessionId) ||
+      this.canContinueNetworkInterrupted(sessionId)
+    );
+  }
   /** Mark the current interrupted checkpoint head as claimed once so reopen auto-continue cannot loop. */
   claimInterruptedContinue(sessionId: string): boolean {
     return this.writing([sessionId], () => {
@@ -1656,7 +1689,7 @@ export class CheckpointStore {
         .get(cursor);
       if (row)
         return {
-          state: JSON.parse(String(row.state)) as ContextState,
+          state: storedState(row.state),
           legacy: false,
         };
       cursor = checkpoint.parent;
@@ -1759,51 +1792,49 @@ export class CheckpointStore {
     }
   }
   projectedMessages(sessionId: string): Message[] {
-    const raw = this.messages(sessionId);
+    const { messages: raw, ids } = this.branch(sessionId);
     const projection = this.contextState(sessionId).summary;
     if (!projection) return raw;
     const index = this.summaryCutoffIndex(sessionId, projection);
     if (index < 0) return raw;
-    const byId = projection.pinnedCheckpointIds
-      ? this.checkpoints(sessionId).byId
-      : undefined;
-    const pinned = new Set(
-      projection.pinnedCheckpointIds?.map((id) => byId?.get(id)?.message),
-    );
+    const checkpoints = new Set(projection.pinnedCheckpointIds);
+    const pinned = raw
+      .slice(0, index + 1)
+      .filter((message, at) =>
+        projection.pinnedCheckpointIds
+          ? checkpoints.has(ids[at]!)
+          : projection.pinnedMessageIds?.includes(message.id),
+      );
     return [
-      {
-        id: 'summary-' + projection.cutoffMessageId,
-        role: 'user',
-        content: `Earlier conversation summary:\n${projection.text}${projection.historyPath ? '\nFull earlier history: ' + projection.historyPath : ''}`,
-        internal: 'summary',
-      },
-      ...raw
-        .slice(0, index + 1)
-        .filter((message) =>
-          projection.pinnedCheckpointIds
-            ? pinned.has(message)
-            : projection.pinnedMessageIds?.includes(message.id),
-        ),
+      // Before the summary, as they came: after it a prompt reads as a new one, and the work
+      // on it is started over
+      ...pinned,
+      summaryMessage(
+        projection.cutoffMessageId,
+        projection,
+        raw.slice(0, index + 1),
+      ),
       ...raw.slice(index + 1),
     ];
+  }
+  /** The messages of the current head with the checkpoint of each. */
+  private branch(sessionId: string): { messages: Message[]; ids: string[] } {
+    this.messages(sessionId);
+    return this.messageCache.get(sessionId)!;
   }
   summaryCutoffIndex(
     sessionId: string,
     summary: NonNullable<ContextState['summary']>,
   ): number {
-    const raw = this.messages(sessionId);
-    if (summary.cutoffCheckpointId) {
-      const message = this.checkpoints(sessionId).byId.get(
-        summary.cutoffCheckpointId,
-      )?.message;
-      return message ? raw.indexOf(message) : -1;
-    }
-    return raw.findIndex((message) => message.id === summary.cutoffMessageId);
+    const { messages, ids } = this.branch(sessionId);
+    return summary.cutoffCheckpointId
+      ? ids.indexOf(summary.cutoffCheckpointId)
+      : messages.findIndex((message) => message.id === summary.cutoffMessageId);
   }
+  /** The checkpoint of a message that `messages` gave for the current head. */
   messageCheckpointId(sessionId: string, message: Message): string | undefined {
-    return this.checkpoints(sessionId).tree.find(
-      (checkpoint) => checkpoint.message === message,
-    )?.id;
+    const { messages, ids } = this.branch(sessionId);
+    return ids[messages.indexOf(message)];
   }
   close(): void {
     if (this.closed) return;

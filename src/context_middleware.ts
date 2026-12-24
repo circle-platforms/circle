@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ChatModel, Message, ModelNotice, Tool, Usage } from './types.js';
@@ -34,7 +34,11 @@ import {
   PROMPT_CACHE_LIFETIME_MS,
 } from './request_budget.js';
 import { CompactionEngine, type CompactionFrame } from './compaction_engine.js';
-import { laterRestoredOnly } from './compaction_restore.js';
+import {
+  endsGivenBack,
+  laterRestoredOnly,
+  restoredLeftOut,
+} from './compaction_restore.js';
 import { leaveOutRepetition } from './text_repetition.js';
 // When a request would carry more images and PDFs than MEDIA_LIMIT, the older ones are left
 // out down to the newest that fit MEDIA_KEEP, all in one go, so the requests after stay the
@@ -327,6 +331,7 @@ export class ContextManager {
     signal: AbortSignal,
     subagent = false,
     effort?: string,
+    newTurn = false,
   ): Promise<Message[]> {
     signal.throwIfAborted();
     const raw = this.store.messages(sessionId);
@@ -366,6 +371,17 @@ export class ContextManager {
       { system, tools, messages: projected },
       this.options.contextWindow,
     );
+    if (!budget.fits && endsGivenBack(projected)) {
+      // The endpoint takes less than was believed when a summary gave files and skills back:
+      // these go before anything that the user said
+      this.store.append(sessionId, [restoredLeftOut(randomUUID())]);
+      projected = this.project(sessionId);
+      budget = requestBudget(
+        model,
+        { system, tools, messages: projected },
+        this.options.contextWindow,
+      );
+    }
     const estimate = budget.input;
     const autoCompact = this.options.autoCompact ?? true;
     if (
@@ -376,6 +392,7 @@ export class ContextManager {
         system,
         tools,
         ...(effort ? { effort } : {}),
+        ...(newTurn ? { newTurn } : {}),
         trigger:
           estimate >= budget.window * AUTO_COMPACT_SHARE ? 'auto' : 'overflow',
       });
@@ -447,13 +464,15 @@ export class ContextManager {
   /**
    * Whether a conversation's next request, with these messages after what it has now, stays
    * short of the point at which the model is told that its context fills: what a summary gives
-   * back may not have a summary asked for again at once.
+   * back may not have a summary asked for again at once. With `nearer`, short of nine tenths of
+   * the point at which it is summarized: hooks and the next step need room too.
    */
   fitsBeforeNotice(
     sessionId: string,
     model: ChatModel,
     frame: { system: string; tools: Tool[] },
     extra: Message[],
+    nearer = false,
   ): boolean {
     const budget = requestBudget(
       model,
@@ -465,7 +484,12 @@ export class ContextManager {
       },
       this.options.contextWindow,
     );
-    return budget.fits && !atContextNoticeThreshold(budget);
+    return (
+      budget.fits &&
+      (nearer
+        ? budget.input < compactionPoint(budget) * 0.9
+        : !atContextNoticeThreshold(budget))
+    );
   }
   async compact(
     sessionId: string,

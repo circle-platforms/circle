@@ -43,6 +43,16 @@ function validateMessage(message: Message, previous: Set<string>): Set<string> {
     validateAttachments(message.attachments);
   }
   if (
+    message.inlined !== undefined &&
+    (message.role !== 'user' ||
+      !isRecord(message.inlined) ||
+      !Number.isInteger(message.inlined.start) ||
+      !Number.isInteger(message.inlined.end) ||
+      !Array.isArray(message.inlined.paths) ||
+      !message.inlined.paths.every(string))
+  )
+    throw new Error('invalid prompt files');
+  if (
     message.shell !== undefined &&
     (message.role !== 'user' ||
       !isRecord(message.shell) ||

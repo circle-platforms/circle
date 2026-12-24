@@ -207,7 +207,7 @@ test('a summary is first asked of the conversation itself: its own request with 
   assert.match(instruction, /do not call tools/);
   assert.match(
     instruction,
-    /Use headings Goal, Constraints, Decisions, Progress, Open tasks, Files & evidence/,
+    /Use headings Goal, Constraints, Decisions, Progress, Files & evidence, Open tasks, Current work/,
   );
   assert.match(instruction, /Additional focus: keep the plan/);
   assert.match(instruction, /approximately \d+ tokens/);
@@ -232,7 +232,9 @@ test('a summary is first asked of the conversation itself: its own request with 
     f.seen.findLast((item) => item.session)!.body.input,
   );
   assert.match(next, /Earlier conversation summary:\\n## Goal\\nship the fix/);
-  assert.doesNotMatch(next, /older message 0/);
+  // Of what it replaced, the user's messages are quoted and the answers are not
+  assert.match(next, /word for word:\\n<user_message>\\nolder message 0 /);
+  assert.doesNotMatch(next, /older message 1 /);
 });
 
 test("when the conversation answers with a tool call instead of a summary, the summarizer's own request takes over", async (t) => {
@@ -479,12 +481,12 @@ test("the summary request thinks at the depth of the conversation's own steps", 
 test('the instruction says what stays when a compaction keeps no recent message', async (t) => {
   const f = await chat(t, 32000);
   f.store.append(f.session.id, turns(8, 1200));
-  await compact(f, { minimalTail: true });
+  await compact(f, { tail: 'nothing' });
   assert.deepEqual(asked(f), ['conversation']);
   const instruction = last(f.bodies[0]!);
-  assert.match(instruction, /only the user's latest request stays as it is/);
+  assert.match(instruction, /none of its answers and results stay/);
   assert.doesNotMatch(instruction, /most recent messages stay/);
-  assert.equal(record(f).kept, 1, 'the request alone, below the summary');
+  assert.equal(record(f).kept, 0, 'nothing after the summary');
 });
 
 for (const [refused, error] of [
