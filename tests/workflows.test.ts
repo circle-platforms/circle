@@ -2748,7 +2748,7 @@ test('a running workflow command shows its script and complete masked output onl
     assert.equal(call.commandTimeout, 60);
     assert.equal(
       call.commandPreview,
-      'work.mjs --source … --batch 7 --api-key …',
+      "work.mjs --source 'project folder' --batch 7 --api-key …",
     );
     assert.equal(call.label, 'collect');
     const data = sample()!;

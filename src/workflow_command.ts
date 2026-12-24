@@ -17,8 +17,6 @@ const sensitive =
   /(?:passw(?:or)?d|pwd|secret|token|auth|cookie|credential|bearer|key|header|signature|pin\b)/i;
 const interpreter =
   /^(?:node(?:js)?|tsx|bun|deno|python[\d.]*|ruby|perl|(?:ba|da|z|k|fi|pw)?sh)(?:\.exe)?$/i;
-const subcommands =
-  /^(?:git|npm|pnpm|yarn|cargo|go|make|docker|podman|uv|pip|brew)$/;
 
 // Find the last pipeline stage on the first command line, before redirects.
 // commandTokens removes quotes, so it cannot distinguish '|' from a pipe.
@@ -56,14 +54,45 @@ function invocation(raw: string): string {
   return quote ? '' : line.slice(start);
 }
 
+// What an option or an argument is given, for a screen. The value of a saved
+// secret stands as %NAME% before it comes here. What may be one all the same is
+// hidden: a text that calls itself one, and a long run of letters and digits.
+// Files, models and numbers are shown: without them the line does not say what
+// the command works on.
+const namedSecret =
+  /(?:passw(?:or)?d|pwd|secret|token|cookie|credential|bearer|authorization|api[-_]?key|signature)["']?\s*[:=\s]\s*\S/i;
+const random = (part: string): boolean =>
+  (part.length >= 20 && /[a-z]/i.test(part) && /\d/.test(part)) ||
+  (part.length >= 32 && /[a-z]/.test(part) && /[A-Z]/.test(part));
+function shownValue(value: string): string {
+  let text = value.replace(/\s+/g, ' ').trim();
+  // An address without who logs in there and without its query.
+  const url =
+    /^([a-z][a-z0-9+.-]*:\/\/)(?:[^\s/@]*@)?([^\s?#]*)([?#].*)?$/i.exec(text);
+  if (url) text = url[1]! + url[2]! + (url[3] ? url[3][0] + '…' : '');
+  if (namedSecret.test(text)) return '…';
+  if (text.split(/[^A-Za-z0-9+=]+/).some(random))
+    return '… (' + value.length + ' characters)';
+  const folders = text.split(/[\\/]/);
+  if (
+    /^(?:[\\/~]|[a-z]:)/i.test(text) &&
+    !/\s/.test(text) &&
+    folders.length > 4
+  )
+    text = '…/' + folders.slice(-3).join('/');
+  if (text.length > 160) text = text.slice(0, 120) + '…' + text.slice(-32);
+  return text === '' || /[\s"'|&;<>()`]/.test(text) ? "'" + text + "'" : text;
+}
+
 // Only a display summary. Do not send it back to the shell, hooks or approval.
 export function workflowCommandPreview(raw: string): string {
-  const args = commandTokens(redact(invocation(raw)));
+  // Read word for word before anything is taken out: a quote that is taken out
+  // with a value leaves no command to read.
+  const args = commandTokens(invocation(raw))?.map(redact);
   if (!args) return '…';
   let i = 0;
   while (/^[a-zA-Z_]\w*=/.test(args[i] ?? '') || args[i] === 'env') i++;
   let name = leaf(args[i++] ?? '');
-  let script = false;
   if (interpreter.test(name)) {
     if (args[i] === '-m' && /^[a-zA-Z_][.\w]*$/.test(args[i + 1] ?? '')) {
       name = args[i + 1]!;
@@ -83,13 +112,11 @@ export function workflowCommandPreview(raw: string): string {
       ) {
         name = leaf(args[at]!);
         i = at + 1;
-        script = true;
       }
     }
   }
   if (!name || !/^[\p{L}\d_.@+-]+$/u.test(name)) return '…';
   const parts = [name];
-  const first = i;
   let hide = false;
   for (; i < args.length; i++) {
     const token = args[i]!;
@@ -97,38 +124,26 @@ export function workflowCommandPreview(raw: string): string {
       parts.push('-- …');
       break;
     }
-    const option = /^(--[a-zA-Z][a-zA-Z0-9_-]*|-[a-zA-Z])(?:=(.*))?$/.exec(
+    const option = /^(--[a-zA-Z][a-zA-Z0-9_-]*|-[a-zA-Z])(?:=(.*))?$/s.exec(
       token,
     );
     if (option) {
       const flag = option[1]!;
-      hide = sensitive.test(flag) || /^-[Hupke]$/.test(flag);
+      hide =
+        sensitive.test(flag) || /^(?:-[Hupke]|--(?:proxy-)?user)$/.test(flag);
       const value = option[2];
       parts.push(
         value === undefined
           ? flag
-          : flag + '=' + (!hide && /^\d{1,3}$/.test(value) ? value : '…'),
+          : flag + '=' + (hide ? '…' : shownValue(value)),
       );
       if (/^(-c|-e|--eval|--command|--execute)$/.test(flag)) {
         if (value === undefined) parts.push('…');
         break;
       }
-    } else if (
-      !hide &&
-      ((i > first && args[i - 1]!.startsWith('-') && /^\d{1,3}$/.test(token)) ||
-        (i === first &&
-          subcommands.test(name) &&
-          /^[a-z][a-z-]*$/.test(token)) ||
-        // One script may hold several tools: `tasks.ts next --label …`. A word on
-        // its own, or before another value, may be data and stays hidden.
-        (i === first &&
-          script &&
-          /^[a-z][a-z-]{1,23}$/.test(token) &&
-          !sensitive.test(token) &&
-          /^--?[a-zA-Z]/.test(args[i + 1] ?? '')))
-    ) {
-      parts.push(token);
-    } else if (parts.at(-1) !== '…') parts.push('…');
+    } else if (/^-[Hupke]./.test(token)) parts.push(token.slice(0, 2) + '…');
+    else if (!hide) parts.push(shownValue(token));
+    else if (parts.at(-1) !== '…') parts.push('…');
   }
   const line = parts.join(' ');
   return line.length > 1024
