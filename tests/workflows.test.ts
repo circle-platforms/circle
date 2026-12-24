@@ -725,6 +725,34 @@ return results.length`;
     );
   });
 
+test('the output of a run says that a step is being done only until it has ended', async (t) => {
+  const paths = folders(t);
+  const script =
+    META('steps') +
+    `await agent('write it', { label: '正在编写 06 号' })
+await agent('check it', { label: '正在审核 06 号' })
+return 'done'`;
+  const model = modelByAsker({
+    go: [workflowCall('w1', { script }), reply('started')],
+    'write it': [reply('written')],
+    'check it': [() => Promise.reject(new Error('no such model'))],
+  });
+  const runtime = runtimeFor(t, paths, model);
+  await runtime.initialize();
+  await runtime.harness.run('go');
+  const { job } = started(runtime, 'w1');
+  const { outputPath } = await finished(runtime, job);
+  const lines = readFileSync(outputPath, 'utf8')
+    .split('\n')
+    .filter((line) => line.includes('06 号'));
+  assert.deepEqual(lines.slice(0, 3), [
+    '正在编写 06 号: started',
+    '编写 06 号: done',
+    '正在审核 06 号: started',
+  ]);
+  assert.match(lines[3]!, /^审核 06 号: .*no such model/);
+});
+
 test('a subagent cannot start a workflow: it is not offered one, and a call it makes anyway is refused', async (t) => {
   const paths = folders(t);
   const model = modelByAsker({

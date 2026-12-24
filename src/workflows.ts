@@ -17,6 +17,7 @@ import { parseToolInput } from './tool_call_compat.js';
 import type { CommandResult } from './types.js';
 import { newTraceId } from './sandbox.js';
 import { isWorkflowAgents } from './settings.js';
+import { stepName } from './workflow_step.js';
 import {
   workflowCommandPreview,
   workflowCommandLabel,
@@ -721,6 +722,10 @@ export class WorkflowRun {
   private changed(): void {
     this.options.changed?.(this.view);
   }
+  /** How a call that has ended came out, under the name that it has from then on. */
+  private told(call: Call, how: string): void {
+    this.progress(`${stepName(call.view.label, false)}: ${how}`);
+  }
   private progress(line: string): void {
     this.options.progress?.(line);
   }
@@ -1129,7 +1134,7 @@ export class WorkflowRun {
     call.view.state = 'cached';
     call.view.result = this.preview(result ?? null);
     this.record({ t: 'end', i: call.index, status: 'done', result });
-    this.progress(`${call.view.label}: saved result`);
+    this.told(call, 'saved result');
     this.changed();
     this.deliver(call.resolve, JSON.stringify(result ?? null));
   }
@@ -1203,7 +1208,7 @@ export class WorkflowRun {
         status: 'done',
         result: outcome.value,
       });
-      this.progress(`${call.view.label}: done`);
+      this.told(call, 'done');
       this.changed();
       this.deliver(call.resolve, JSON.stringify(outcome.value ?? null));
     } else if ('nothing' in outcome) {
@@ -1216,7 +1221,7 @@ export class WorkflowRun {
         result: null,
         error: outcome.nothing,
       });
-      this.progress(`${call.view.label}: ${outcome.nothing}`);
+      this.told(call, outcome.nothing);
       this.changed();
       this.deliver(call.resolve, 'null');
     } else {
@@ -1228,7 +1233,7 @@ export class WorkflowRun {
         status: 'failed',
         error: outcome.error,
       });
-      this.progress(`${call.view.label}: ${outcome.error}`);
+      this.told(call, outcome.error);
       this.changed();
       this.deliver(call.reject, outcome.error);
     }
