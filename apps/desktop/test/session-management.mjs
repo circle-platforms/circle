@@ -567,7 +567,13 @@ try {
     );
     for (const source of network.sources)
       await panel
-        .getByRole('cell', { name: `${source.certificates} certificates` })
+        .getByRole('cell', {
+          name:
+            source.certificates === 1
+              ? '1 certificate'
+              : `${source.certificates} certificates`,
+          exact: true,
+        })
         .first()
         .waitFor();
     await page.screenshot({ path: join(output, `network-trust-${theme}.png`) });

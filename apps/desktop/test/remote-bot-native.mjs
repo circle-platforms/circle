@@ -29,6 +29,9 @@ const standalone = !hubRepo;
 const afterExit = 'finish after desktop exits';
 const held = Promise.withResolvers();
 const issued = [];
+/** The version a client says it has, without the commit of its build after the `+`: that takes no part in a comparison. */
+const toldVersion = (headers) =>
+  String(headers['bot-client-version'] ?? '').split('+')[0];
 // Under the name the system resolves it to: the application names its settings file that way, and on Windows the temporary
 // folder is reached through an 8.3 short name, so the path the page shows would not contain the one made here.
 const scratch = await realpath(
@@ -74,7 +77,7 @@ async function startStandaloneBackend() {
     if (reqUrl.pathname === '/api/bot/v1') {
       logs.push(`POST /api/bot/v1\n`);
       seenBotHeaders.push({ ...req.headers });
-      if (req.headers['bot-client-version'] !== VERSION) {
+      if (toldVersion(req.headers) !== VERSION) {
         return json(res, 400, {
           code: 'BOT_VERSION_INVALID',
           message: 'invalid bot client version',
@@ -729,7 +732,7 @@ try {
   assert.ok(enForbiddenText.includes('Bearer <token>'), enForbiddenText);
   if (standalone) {
     assert.ok(backend.seenBotHeaders.length >= 1);
-    assert.equal(backend.seenBotHeaders[0]['bot-client-version'], VERSION);
+    assert.equal(toldVersion(backend.seenBotHeaders[0]), VERSION);
     assert.equal(backend.seenBotHeaders[0]['circle-version'], undefined);
   }
 
