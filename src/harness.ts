@@ -1598,6 +1598,15 @@ export class Harness {
             // still hold the original calls.
             response.message.provider_content = undefined;
             response.message.reasoning_items = undefined;
+            // The thought may quote the credential, and would go back with the step
+            if (
+              response.message.tool_calls.some((call) =>
+                /\bcredential\b/.test(call.argument_error ?? ''),
+              )
+            ) {
+              response.message.thinking = '';
+              response.message.thinking_field = undefined;
+            }
             response.message.tool_calls = response.message.tool_calls.map(
               (call, index) => unsignedCall(call, originalCalls![index]!),
             );

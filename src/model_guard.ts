@@ -421,17 +421,62 @@ export function isExtraContentError(error: unknown): boolean {
   if (![400, 422].includes(statusOf(error) ?? 0)) return false;
   return /\bextra_content\b/i.test(String(record(error).message || error));
 }
-/** An endpoint that will not take a response's `reasoning_content` back. */
-export function isReasoningContentError(error: unknown): boolean {
+/** Words with which an endpoint refuses a field that it was sent, and never asks for one. */
+const REFUSES_FIELD =
+  /\b(?:extra_forbidden|unknown|unsupported|unexpected|unrecognized)\b|\bnot (?:permitted|allowed|accepted|supported)\b|\badditional ?propert/i;
+/**
+ * An endpoint that wants the reasoning of its model's earlier answers back and found one
+ * without it, as after a change of model. DeepSeek names `reasoning_content`,
+ * `content[].thinking` or `reasoning_text`, by protocol, and says that it "must be passed back
+ * to the API". A refusal of the field can hold such words too, of another field or quoted.
+ */
+export function isMissingReasoningError(error: unknown): boolean {
   if (![400, 422].includes(statusOf(error) ?? 0)) return false;
-  return /\breasoning_content\b/i.test(String(record(error).message || error));
+  const text = String(record(error).message || error);
+  return (
+    !REFUSES_FIELD.test(text) &&
+    /\breasoning_(?:content|text)\b|\bcontent\[\d*\]\.thinking\b/i.test(text) &&
+    /\bmust be (?:passed|provided|included)\b|\bmissing\b|\brequired\b/i.test(
+      text,
+    )
+  );
 }
+/**
+ * An endpoint that will not take a response's reasoning back, in `reasoning_content` or in the
+ * `reasoning` of a message. That name alone may be about the depth: it counts where the text
+ * points into a message, or where a message was `sent` with it.
+ */
+export function isReasoningContentError(
+  error: unknown,
+  sent?: ReadonlySet<string>,
+): boolean {
+  if (![400, 422].includes(statusOf(error) ?? 0)) return false;
+  const text = String(record(error).message || error);
+  if (isMissingReasoningError(error)) return false;
+  if (/\breasoning_content\b/i.test(text)) return true;
+  const named = /\breasoning\b(?![._ ]?(?:effort|summary)\b)/i.test(text);
+  return (
+    named &&
+    (sent?.has('reasoning')
+      ? REFUSES_FIELD.test(text)
+      : /\bmessages?(?:\.|\[)\d[^]*['"`.]reasoning\b/i.test(text))
+  );
+}
+/** A refusal as malformed that names nothing Circle can mend: no missing field, no parameter, no length. */
+export const isUnexplainedRefusal = (error: unknown): boolean =>
+  [400, 422].includes(statusOf(error) ?? 0) &&
+  !isContextLimitError(error) &&
+  !isMissingReasoningError(error) &&
+  !isMissingThoughtSignatureError(error) &&
+  !isExtraContentError(error) &&
+  !rejectedParameters(error).length;
 export function rejectedParameters(error: unknown): string[] {
   if (
     isThinkingSignatureError(error) ||
     isEncryptedReasoningError(error) ||
     isMissingThoughtSignatureError(error) ||
     isExtraContentError(error) ||
+    isMissingReasoningError(error) ||
     isReasoningContentError(error)
   )
     return [];

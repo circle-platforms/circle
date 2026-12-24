@@ -10,7 +10,7 @@ import {
   pruneMessages,
   tokenLen,
 } from '../src/middleware/tool_result_prune.js';
-import { requestBudget } from '../src/request_budget.js';
+import { recallInputReceipts, requestBudget } from '../src/request_budget.js';
 import { defaultSettings } from '../src/settings.js';
 import type { Message, ModelRequest } from '../src/types.js';
 import { cleanup, scratch } from './helpers.js';
@@ -19,8 +19,8 @@ type Test = Parameters<typeof scratch>[0] & {
   mock: { method(...args: any[]): unknown };
 };
 const BEIJING = 'https://dashscope.aliyuncs.com/compatible-mode/v1';
-/** What a person sets for a model of Model Studio, where the replay is off otherwise. */
-const ON = { replay_reasoning: true };
+/** What a person sets for a model that is not to be sent its reasoning back. */
+const OFF = { replay_reasoning: false };
 const SUMMARY =
   '## Goal\nship\n\n## Constraints\nnone\n\n## Decisions\nnone\n\n## Progress\nhalf\n\n## Open tasks\nrest\n\n## Files & evidence\nnone';
 
@@ -34,6 +34,9 @@ function endpoint(
     think?: (index: number) => string;
     say?: (body: Record<string, any>, index: number) => string;
     refuse?: (body: Record<string, any>) => string | undefined;
+    count?: (body: Record<string, any>) => number;
+    /** Whether it says what it read from its cache. */
+    cached?: boolean;
   } = {},
 ): Record<string, any>[] {
   const bodies: Record<string, any>[] = [];
@@ -63,9 +66,11 @@ function endpoint(
           `data: ${JSON.stringify({
             choices: [],
             usage: {
-              prompt_tokens: counted(body),
+              prompt_tokens: (options.count ?? counted)(body),
               completion_tokens: 10,
-              prompt_tokens_details: { cached_tokens: 0 },
+              ...(options.cached === false
+                ? {}
+                : { prompt_tokens_details: { cached_tokens: 0 } }),
             },
           })}\n\ndata: [DONE]\n\n`,
         { headers: { 'Content-Type': 'text/event-stream' } },
@@ -119,7 +124,7 @@ async function secondRequest(
   return bodies.at(-1)!;
 }
 
-test('Model Studio is sent the reasoning back where replay_reasoning asks for it, at each of its own addresses, and not otherwise', async (t) => {
+test('Model Studio is sent the reasoning back at each of its own addresses, and not where replay_reasoning is false', async (t) => {
   const bodies = endpoint(t);
   for (const base of [
     BEIJING,
@@ -131,12 +136,13 @@ test('Model Studio is sent the reasoning back where replay_reasoning asks for it
     'https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1',
     'https://coding.dashscope.aliyuncs.com/v1',
   ]) {
-    let body = await secondRequest(studio(t, { base }), bodies);
-    assert.deepEqual(replayed(body), [undefined], `${base} was not asked to`);
+    let body = await secondRequest(studio(t, { base, own: OFF }), bodies);
+    assert.deepEqual(replayed(body), [undefined], `${base} was told not to`);
     assert.equal('preserve_thinking' in body, false);
     // A model that keeps none by default is told to: so the address is known as its own
-    const own = { base, model: 'qwen3.7-plus', own: ON };
-    body = await secondRequest(studio(t, own), bodies);
+    const asked = studio(t, { base, model: 'qwen3.7-plus' });
+    body = await secondRequest(asked, bodies);
+    assert.equal('preserve_thinking' in bodies.at(-2)!, false, 'none to keep');
     assert.deepEqual(
       replayed(body),
       [`thought ${bodies.length - 1}`],
@@ -157,7 +163,7 @@ test('Model Studio is sent the reasoning back where replay_reasoning asks for it
     'kimi/kimi-k2.7-code',
     'kimi/kimi-k2.7-code-highspeed',
   ]) {
-    const body = await secondRequest(studio(t, { model, own: ON }), bodies);
+    const body = await secondRequest(studio(t, { model }), bodies);
     assert.deepEqual(
       replayed(body),
       [`thought ${bodies.length - 1}`],
@@ -182,7 +188,7 @@ test('a model of Model Studio that keeps no reasoning by default is asked to, an
     'kimi/kimi-k3.1-pro',
     'deepseek-v4-pro',
   ]) {
-    const body = await secondRequest(studio(t, { model, own: ON }), bodies);
+    const body = await secondRequest(studio(t, { model }), bodies);
     assert.deepEqual(replayed(body), [`thought ${bodies.length - 1}`], model);
     assert.equal(body.preserve_thinking, true, model);
   }
@@ -196,7 +202,7 @@ test('a model of Model Studio that keeps no reasoning by default is asked to, an
   ]) {
     assert.equal(isModelStudio(base), false, base);
     const body = await secondRequest(
-      studio(t, { base, model: 'qwen3.7-plus', own: ON }),
+      studio(t, { base, model: 'qwen3.7-plus' }),
       bodies,
     );
     assert.deepEqual(replayed(body), [`thought ${bodies.length - 1}`], base);
@@ -204,15 +210,17 @@ test('a model of Model Studio that keeps no reasoning by default is asked to, an
   }
   assert.equal(isModelStudio('not an address'), false);
   // And a model that does not know it is asked again without it
-  const refused = studio(t, { model: 'qwen3.6-flash', own: ON });
+  const refused = studio(t, { model: 'qwen3.6-flash' });
   const body = await secondRequest(refused, bodies);
   assert.equal('preserve_thinking' in body, false);
   assert.deepEqual(Object.keys(refused.downgrades), ['preserve_thinking']);
+  // It would leave the reasoning out: none is sent, and none counted
+  assert.deepEqual(replayed(body), [undefined]);
 });
 
 test('the model that wants every earlier answer with its reasoning is told when one has none', async (t) => {
   const bodies = endpoint(t);
-  const omni = studio(t, { model: 'qwen3.8-omni-flash', own: ON });
+  const omni = studio(t, { model: 'qwen3.8-omni-flash' });
   const { message } = await omni.complete(request());
   await omni.complete(request([message, next]));
   assert.equal('preserve_thinking' in bodies.at(-1)!, false);
@@ -222,13 +230,13 @@ test('the model that wants every earlier answer with its reasoning is told when 
   assert.deepEqual(replayed(bodies.at(-1)!), [undefined, 'thought 1']);
   assert.equal(bodies.at(-1)!.preserve_thinking, false);
   // The others take such an answer as it is, and keep the reasoning there is
-  const flash = studio(t, { own: ON });
+  const flash = studio(t);
   const own = await flash.complete(request());
   await flash.complete(request([other, next, own.message, next]));
   assert.equal(replayed(bodies.at(-1)!).length, 2);
   assert.equal('preserve_thinking' in bodies.at(-1)!, false);
-  // Without the setting it is sent none, and is told so too
-  const without = studio(t, { model: 'qwen3.8-omni-flash' });
+  // Where the setting is off it is sent none, and is told so too
+  const without = studio(t, { model: 'qwen3.8-omni-flash', own: OFF });
   await secondRequest(without, bodies);
   assert.deepEqual(replayed(bodies.at(-1)!), [undefined]);
   assert.equal(bodies.at(-1)!.preserve_thinking, false);
@@ -236,23 +244,21 @@ test('the model that wants every earlier answer with its reasoning is told when 
 
 test('Model Studio is sent the reasoning of the same address, key and model alone', async (t) => {
   const bodies = endpoint(t);
-  const first = await studio(t, { own: ON }).complete(request());
+  const first = await studio(t).complete(request());
   assert.equal(first.message.thinking, 'thought 1');
   for (const other of [
     { key: 'another key' },
     { model: 'qwen3.8-max' },
     { base: 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1' },
   ]) {
-    await studio(t, { own: ON, ...other }).complete(
-      request([first.message, next]),
-    );
+    await studio(t, other).complete(request([first.message, next]));
     assert.deepEqual(
       replayed(bodies.at(-1)!),
       [undefined],
       JSON.stringify(other),
     );
   }
-  await studio(t, { own: ON }).complete(request([first.message, next]));
+  await studio(t).complete(request([first.message, next]));
   assert.deepEqual(replayed(bodies.at(-1)!), ['thought 1']);
 });
 
@@ -268,7 +274,7 @@ async function begunWithout(
   turns: number,
   own: Record<string, unknown>,
 ): Promise<string> {
-  const before = studio(t, { own });
+  const before = studio(t, { own: { ...own, ...OFF } });
   const session = store.create(root, 'test');
   for (let turn = 0; turn < turns; turn++) {
     store.append(session.id, [
@@ -298,7 +304,7 @@ test('a conversation begun without its reasoning goes on with it, and the reason
   assert.deepEqual(replayed(bodies.at(-1)!), [undefined, undefined]);
   const without = counted(bodies.at(-1)!);
 
-  const model = studio(t, { own: { ...own, ...ON } });
+  const model = studio(t, { own });
   const manager = new ContextManager(store, join(root, 'data'));
   const signal = new AbortController().signal;
   const messages = await manager.prepare(session, model, 'system', [], signal);
@@ -340,7 +346,7 @@ test('a conversation that has no room for the reasoning it was begun without is 
   const session = await begunWithout(t, store, root, 6, own);
   assert.ok(counted(bodies.at(-1)!) < own.context_window / 10);
 
-  const model = studio(t, { own: { ...own, ...ON } });
+  const model = studio(t, { own });
   const manager = new ContextManager(store, join(root, 'data'));
   const messages = await manager.prepare(
     session,
@@ -367,9 +373,78 @@ test('a conversation that has no room for the reasoning it was begun without is 
   );
 });
 
+/** What an endpoint counts that gives the model no reasoning of turns that are over. */
+const forgetful = (body: Record<string, any>): number => {
+  const last = body.messages.findLastIndex(
+    (message: Record<string, unknown>) => message.role === 'user',
+  );
+  return tokenLen(
+    JSON.stringify(
+      body.messages.map((message: Record<string, unknown>, at: number) =>
+        at < last ? { ...message, reasoning_content: undefined } : message,
+      ),
+    ),
+  );
+};
+for (const cached of [true, false])
+  test(`a conversation is not taken for full where the endpoint counts no reasoning of finished turns${cached ? '' : ', and names no cache'}`, async (t) => {
+    const bodies = endpoint(t, { think: THOUGHT, count: forgetful, cached });
+    const own = { context_window: 100000, output_limit: 2000 };
+    const model = studio(t, { own });
+    const messages: Message[] = [];
+    for (let turn = 0; turn < 12; turn++) {
+      messages.push({ id: `ask-${turn}`, role: 'user', content: `q ${turn}` });
+      const { message, usage } = await model.complete({
+        ...request(),
+        messages,
+        enforceBudget: true,
+      });
+      messages.push({ ...message, usage, request_model: model.model });
+    }
+    messages.push(next);
+    const frame = { system: '', tools: [], messages };
+    const last = bodies.at(-1)!;
+    assert.ok(counted(last) > 20_000 && forgetful(last) < 2000);
+    // Once two turns with reasoning behind them have been counted, none of it is reckoned with
+    const measured = requestBudget(model, frame).input;
+    assert.ok(measured < 4500, String(measured));
+    // A new conversation without any is not measured the smaller for it
+    const plain = {
+      id: 'long',
+      role: 'user' as const,
+      content: 'word '.repeat(8000),
+    };
+    const other = requestBudget(model, { ...frame, messages: [plain] });
+    assert.ok(other.input >= 9000, String(other.input));
+    // After a restart the stored answers say the same
+    const again = studio(t, { own });
+    recallInputReceipts(again, messages);
+    assert.equal(requestBudget(again, frame).input, measured);
+  });
+
+test('an endpoint that counts the reasoning of finished turns is reckoned with as it counts', async (t) => {
+  const bodies = endpoint(t, { think: THOUGHT });
+  const model = studio(t, {
+    own: { context_window: 100000, output_limit: 2000 },
+  });
+  const messages: Message[] = [];
+  for (let turn = 0; turn < 8; turn++) {
+    messages.push({ id: `ask-${turn}`, role: 'user', content: `q ${turn}` });
+    const { message, usage } = await model.complete({
+      ...request(),
+      messages,
+      enforceBudget: true,
+    });
+    messages.push({ ...message, usage, request_model: model.model });
+  }
+  messages.push(next);
+  const { input } = requestBudget(model, { system: '', tools: [], messages });
+  assert.ok(input >= counted(bodies.at(-1)!) + 2000, String(input));
+});
+
 test('reasoning that is text alone stays with its answer when older tool output is pruned', async (t) => {
   const bodies = endpoint(t);
-  const model = studio(t, { own: ON });
+  const model = studio(t);
   const messages: Message[] = [];
   for (let step = 0; step < 3; step++) {
     const { message } = await model.complete(request(messages));

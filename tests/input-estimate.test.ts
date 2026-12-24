@@ -533,13 +533,13 @@ test('a connection that has measured is not fed stored receipts again', () => {
   assert.deepEqual(noted, []);
   model.inputEstimateFactor = undefined;
   recallInputReceipts(model as ChatModel, messages);
-  assert.deepEqual(noted, [[1000, 1000, true]]);
+  assert.deepEqual(noted, [[1000, 1000, true, undefined]]);
   // An answer whose endpoint named no cache is recalled as the partial count it may be.
   noted.length = 0;
   recallInputReceipts(model as ChatModel, [
     { ...messages[0]!, cache_reported: false },
   ]);
-  assert.deepEqual(noted, [[1000, 1000, false]]);
+  assert.deepEqual(noted, [[1000, 1000, false, undefined]]);
 });
 
 test("an extension's model wrapper passes receipts on to the model and reads its factor", async (t) => {

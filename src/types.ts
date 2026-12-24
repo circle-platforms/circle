@@ -102,6 +102,11 @@ export interface Message {
   inlined?: { start: number; end: number; paths: string[] };
   shell?: { id?: string; command: string; output: string; exit_code: number };
   thinking?: string;
+  /**
+   * The field of a Chat Completions stream that `thinking` came in, when it is not
+   * `reasoning_content`. It goes back in the same one: an endpoint knows its own name for it.
+   */
+  thinking_field?: 'reasoning';
   tool_calls?: ToolCall[];
   tool_call_id?: string;
   name?: string;
@@ -383,9 +388,15 @@ export interface ChatModel {
   /**
    * An endpoint reported `input` tokens for a request Circle estimated at `estimate`. Not
    * `whole` when it did not say what it read from its cache: the count may then be of the rest
-   * alone, and can raise what the estimate is multiplied by but not lower it.
+   * alone, and can raise what the estimate is multiplied by but not lower it. `finished` is
+   * the reasoning of finished turns in the request, which the endpoint may leave out.
    */
-  noteInputReceipt?: (estimate: number, input: number, whole?: boolean) => void;
+  noteInputReceipt?: (
+    estimate: number,
+    input: number,
+    whole?: boolean,
+    finished?: import('./request_budget.js').FinishedReasoning,
+  ) => void;
   /**
    * The endpoint refused a request of this many input tokens, as Circle measures them, as
    * too long for its context. The model holds no larger a context from then on.
