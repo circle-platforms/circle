@@ -4,6 +4,8 @@ All notable changes to Circle are listed here, newest first. Circle generally fo
 
 ## Unreleased
 
+## 1.26.7 - 2026-12-24
+
 ### Changed
 - **A command of a workflow is shown with its values.** The page of a run printed the names of the options and, for nearly every value, `…`: `open-merge.ts --hub … --open … --plans … --batch 22`. It now prints the files, the folders, the model and the numbers. What may be a secret stays hidden: the value of an option that names one, a text that calls itself one, a long run of letters and digits, and the login and query of an address. The value of a saved secret was and is `%NAME%`.
 

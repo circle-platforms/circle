@@ -1,4 +1,4 @@
-export const VERSION = '1.26.6';
+export const VERSION = '1.26.7';
 export function validVersion(value: string): boolean {
   return (
     value === value.trim() &&
