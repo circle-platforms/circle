@@ -8,7 +8,7 @@ import {
 } from 'node:fs';
 import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { MediaAttachment } from './types.js';
+import type { MediaAttachment, Message } from './types.js';
 import {
   MAX_ATTACHMENTS,
   fitMedia,
@@ -50,14 +50,14 @@ function realRoot(root: string): string {
     return root;
   }
 }
-export function attachFiles(
+/** The text files a message mentions in the workspace: the path of each from there, and its text as a block. */
+function mentionedFiles(
   text: string,
   root: string,
-  allowed: (path: string) => boolean = () => true,
-): string {
-  root = realRoot(root);
+  allowed: (path: string) => boolean,
+): { path: string; block: string }[] {
   const seen = new Set<string>();
-  const blocks: string[] = [];
+  const files: { path: string; block: string }[] = [];
   for (const raw of mentions(text)) {
     const path = resolve(root, expandUser(raw));
     try {
@@ -77,14 +77,16 @@ export function attachFiles(
       const data = readFileSync(full);
       const body = new TextDecoder('utf-8', { fatal: true }).decode(data);
       seen.add(full);
-      blocks.push(
-        `<file path="${rel.split(sep).join('/')}">\n${body.trimEnd()}\n</file>`,
-      );
+      const name = rel.split(sep).join('/');
+      files.push({
+        path: name,
+        block: `<file path="${name}">\n${body.trimEnd()}\n</file>`,
+      });
     } catch {
       /* Missing, outside, binary, or oversized attachments are omitted. */
     }
   }
-  return blocks.length ? text + '\n\n' + blocks.join('\n\n') : text;
+  return files;
 }
 /**
  * A prompt as the model gets it: the text files it mentions in the workspace added after it,
@@ -104,7 +106,7 @@ export async function attachPrompt(
   given: MediaAttachment[] = [],
   save?: (item: MediaAttachment) => string,
 ): Promise<{
-  message: { content: string; attachments?: MediaAttachment[] };
+  message: Pick<Message, 'content' | 'attachments' | 'inlined'>;
   leftOut: number;
   /** How many of the pictures left out were written by `save`, their paths in the text. */
   saved: number;
@@ -181,11 +183,12 @@ export async function attachPrompt(
   }
   signal.throwIfAborted();
   validateAttachments(attachments);
-  const content = attachFiles(
+  const files = mentionedFiles(
     text,
     root,
     (path) => allowed(path) && !mediaType(path),
   );
+  const content = [text, ...files.map((file) => file.block)].join('\n\n');
   const notes = [
     ...(scaled.length ? [`[Scaled down to send: ${scaled.join('; ')}]`] : []),
     ...(savedImages.length
@@ -198,6 +201,15 @@ export async function attachPrompt(
     message: {
       content: notes.length ? `${content}\n\n${notes.join('\n')}` : content,
       ...(attachments.length ? { attachments } : {}),
+      ...(files.length
+        ? {
+            inlined: {
+              start: text.length,
+              end: content.length,
+              paths: files.map((file) => file.path),
+            },
+          }
+        : {}),
     },
     leftOut,
     saved: savedImages.length,

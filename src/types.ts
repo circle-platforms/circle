@@ -98,6 +98,8 @@ export interface Message {
   /** A deterministic hook's transcript line. The model reads `content`, not this. */
   hook?: import('./hooks.js').HookNotice;
   attachments?: MediaAttachment[];
+  /** Where `content` holds the text of the files that the prompt names with `@`, and their paths. */
+  inlined?: { start: number; end: number; paths: string[] };
   shell?: { id?: string; command: string; output: string; exit_code: number };
   thinking?: string;
   tool_calls?: ToolCall[];

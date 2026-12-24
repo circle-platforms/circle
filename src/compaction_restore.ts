@@ -35,8 +35,12 @@ export interface RestoredFile {
 export interface Restored {
   /** Oldest loaded first. */
   skills: RestoredSkill[];
+  /** The conversation has no tool to load a skill again with: a subagent that was given it. */
+  cannotLoad?: boolean;
   /** Most recently changed first. */
   files: RestoredFile[];
+  /** The files are only named, whatever their length: a subagent reads again what it needs. */
+  byName?: boolean;
   plan?: { path: string; text: string };
 }
 
@@ -116,6 +120,14 @@ export function workedFiles(messages: readonly Message[]): string[] {
   return [...found];
 }
 
+/** The files to name to a subagent after a summary: the last ones it used, the latest first. */
+export function namedFiles(paths: readonly string[]): RestoredFile[] {
+  return paths
+    .slice(-FILES)
+    .reverse()
+    .map((path) => ({ path }));
+}
+
 /** A text cut to its start, at a line end where one is near, so that it costs `tokens` at most. */
 export function startOf(text: string, tokens: number): string {
   if (tokenLen(text) <= tokens) return text;
@@ -187,9 +199,11 @@ export function restoredMessage(
           .map(
             (skill) =>
               escapeReminder(skill.text) +
-              (skill.cut
-                ? `\n[the skill goes on: load ${attribute(skill.name)} again for the rest]`
-                : ''),
+              (!skill.cut
+                ? ''
+                : restored.cannotLoad
+                  ? '\n[the skill goes on, left out here]'
+                  : `\n[the skill goes on: load ${attribute(skill.name)} again for the rest]`),
           )
           .join('\n\n'),
     );
@@ -205,7 +219,9 @@ export function restoredMessage(
     );
   if (named.length)
     parts.push(
-      'Also worked on, too long to give again; read one with read_file before you change it:\n' +
+      (restored.byName
+        ? 'The files you worked on last, by name; read one with read_file when you need its text, and before you change it:\n'
+        : 'Also worked on, too long to give again; read one with read_file before you change it:\n') +
         named.map((file) => `- ${attribute(file.path)}`).join('\n'),
     );
   if (restored.plan)
@@ -226,6 +242,25 @@ export function restoredMessage(
  */
 export const EARLIER_RESTORED =
   '<system-reminder data-source="circle-restored">\nWhat an earlier summary gave back is given again after a later one.\n</system-reminder>';
+
+/** What stands in place of a give-back that an endpoint had no room for. */
+export const restoredLeftOut = (id: string): Message => ({
+  id,
+  role: 'user',
+  internal: 'restored',
+  content:
+    '<system-reminder data-source="circle-restored">\nWhat the summary gave back is left out: the request was too long for the model. Load a skill or read a file again when you need it.\n</system-reminder>',
+});
+/** Whether something was given back that no answer has followed yet. */
+export const endsGivenBack = (messages: readonly Message[]): boolean => {
+  const last = messages.findLast(
+    (message) => message.role !== 'user' || message.internal === 'restored',
+  );
+  return (
+    last?.internal === 'restored' &&
+    last.content !== restoredLeftOut('').content
+  );
+};
 
 /** Messages with every give-back but the last made the short one that says so. */
 export function laterRestoredOnly(messages: readonly Message[]): Message[] {
