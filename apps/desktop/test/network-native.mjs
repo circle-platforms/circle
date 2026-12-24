@@ -288,7 +288,8 @@ try {
     (message) => message.tool?.id === 'native-search',
   ).tool;
   assert.equal(searchTool.status, 'error');
-  assert.equal(searchTool.output, searchDiagnostic);
+  // Chat Completions has no field for a failure, so the model reads it as the first line
+  assert.equal(searchDiagnostic, 'Failed\n' + searchTool.output);
   assert(
     tunnels.includes('lite.duckduckgo.com:443') &&
       tunnels.includes('html.duckduckgo.com:443'),
