@@ -37,6 +37,14 @@ export interface FileMutations {
   ): void | Promise<void>;
   /** A missing file returns null content and revision; denied paths must reject. */
   read(path: string, signal: AbortSignal): Promise<FileMutationSnapshot>;
+  /** Gives the text of a file that is too large for `read` piece by piece, under the same checks, and
+   * what `use` made of it. Undefined, with `use` not called, for a file that `read` takes. A backend
+   * without it refuses such a file. */
+  readLarge?<T>(
+    path: string,
+    signal: AbortSignal,
+    use: (pieces: AsyncIterable<string>) => Promise<T>,
+  ): Promise<{ value: T } | undefined>;
   /** Checked all-file restore with compensation on failure; never ordinary partial apply. */
   restoreAtomic?(
     changes: FileMutationRestore[],
@@ -105,6 +113,23 @@ export class FileMutationTools {
     return value;
   }
 
+  /**
+   * What `use` makes of the text of a file too large to be held for an edit; undefined for any
+   * other. No version of it is kept: such a file is read, and not edited.
+   */
+  async readLarge<T>(
+    path: string,
+    context: ToolContext,
+    use: (pieces: AsyncIterable<string>) => Promise<T>,
+  ): Promise<{ value: T } | undefined> {
+    context.signal.throwIfAborted();
+    await this.authorize(path, context, 'read');
+    const large = await this.backend.readLarge?.(path, context.signal, use);
+    context.signal.throwIfAborted();
+    if (large) this.session(context).delete(path);
+    return large;
+  }
+
   private async snapshot(
     path: string,
     context: ToolContext,
@@ -113,10 +138,11 @@ export class FileMutationTools {
     this.sandbox.checkMutablePath(path);
     await this.authorize(path, context, 'write');
     const previous = this.session(context).get(path);
-    if (requireRead && !previous)
-      throw Error('read_file must be called before editing this file');
+    // First, so that a file too large to edit is refused for that, however often it was read
     const current = await this.backend.read(path, context.signal);
     context.signal.throwIfAborted();
+    if (requireRead && !previous)
+      throw Error('read_file must be called before editing this file');
     if (!this.sandbox.isInside(path) && current.content === null)
       throw Error(`an external file grant cannot create a new file: ${path}`);
     if (previous && previous.revision !== current.revision)

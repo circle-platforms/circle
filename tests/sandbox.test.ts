@@ -164,3 +164,41 @@ test('a confined sandbox keeps every path a tool names inside its workspace and 
   );
   assert.equal(sandbox.isInside('notes.txt'), true);
 });
+
+test('the files of a skill are those in its folder: no link out of it, no credential or private name, and nothing in a confined session', (t) => {
+  const workspace = scratch(t);
+  const home = scratch(t);
+  const skill = join(home, 'skills', 'demo');
+  mkdirSync(join(skill, '.git'), { recursive: true });
+  for (const path of ['notes.md', '.env', join('.git', 'config')])
+    writeFileSync(join(skill, path), 'x');
+  const other = join(home, 'other');
+  mkdirSync(other);
+  writeFileSync(join(home, 'skills', 'other.md'), 'x');
+  writeFileSync(join(other, 'notes.md'), 'x');
+  // A junction on Windows, which needs no privilege
+  symlinkSync(
+    other,
+    join(skill, 'out'),
+    process.platform === 'win32' ? 'junction' : 'dir',
+  );
+  const sandbox = new Sandbox(workspace);
+  const has = (...names: string[]) =>
+    sandbox.isSkillFile(join(home, 'skills', ...names));
+  assert.equal(has('demo', 'notes.md'), false, 'no skills are known');
+  sandbox.skillFolders = () => [skill, join(home, 'gone')];
+  assert.deepEqual(
+    [
+      has('demo', 'notes.md'),
+      has('demo'),
+      has('demo', '.env'),
+      has('demo', '.git', 'config'),
+      has('demo', 'out', 'notes.md'),
+      has('other.md'),
+      has('demo-other', 'notes.md'),
+    ],
+    [true, true, false, false, false, false, false],
+  );
+  sandbox.confined = true;
+  assert.equal(has('demo', 'notes.md'), false);
+});

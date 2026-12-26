@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import stripAnsi from 'strip-ansi';
 import { AgentRuntime } from '../src/runtime.js';
+import { readTextContentWindow, readTextPieces } from '../src/file_read.js';
 import { Sandbox } from '../src/sandbox.js';
 import { defaultSettings } from '../src/settings.js';
 import { ScriptedModel } from '../src/testing.js';
@@ -343,4 +344,32 @@ test('write_file and apply_patch maintain per-session read state for subsequent 
     },
     context,
   );
+});
+
+test('a text in pieces gives the lines that the whole text gives, wherever it is cut', async () => {
+  async function* cut(text: string, size: number): AsyncGenerator<string> {
+    for (let at = 0; at < text.length; at += size)
+      yield text.slice(at, at + size);
+    yield '';
+  }
+  for (const text of [
+    'one\ntwo\r\nthree\rfour',
+    'one\r\n\r\ntwo\r\n',
+    '\r\r\n\n',
+    'a\n\r',
+    ' \n \n',
+    'only',
+    '\n',
+  ])
+    for (const size of [1, 2, 3, 100])
+      for (const [offset, limit] of [
+        [0, undefined],
+        [1, 1],
+        [9, 2],
+      ] as const)
+        assert.equal(
+          await readTextPieces(cut(text, size), offset, limit),
+          readTextContentWindow(text, offset, limit),
+          JSON.stringify([text, size, offset]),
+        );
 });

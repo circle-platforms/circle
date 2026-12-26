@@ -1,11 +1,20 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import test, { type TestContext } from 'node:test';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { RuntimeController } from '../src/runtime-controller.ts';
+import type { AgentRuntime } from '../../../src/runtime.ts';
 import { ScriptedModel } from '../../../src/testing.ts';
 import { emptyUsage } from '../../../src/types.ts';
 import {
@@ -669,4 +678,145 @@ test('revoke and regrant cannot reuse a prior file-undo preview', async (t) => {
   assert.equal(restore.ok, false);
   assert.match(restore.error!, /changed|conflict|revision/i);
   assert.equal(await readFile(path, 'utf8'), 'after\n');
+});
+
+test('a conversation and its subagents read the files of an installed skill and write into the scratch folder of the run; what the person granted holds for both, and nothing else outside opens', async (t) => {
+  const places = { notes: '', script: '', granted: '', sibling: '', skill: '' };
+  const f = await fixture(t, [
+    async () => assistant('m1', 'read_file', { file_path: places.notes }),
+    assistant('m2', 'task', {
+      subagent_type: 'general-purpose',
+      description: 'read and write the files',
+    }),
+    async () => assistant('c1', 'read_file', { file_path: places.notes }),
+    async () =>
+      assistant('c2', 'write_file', {
+        file_path: places.script,
+        content: 'print(1)\n',
+      }),
+    async () => assistant('c3', 'read_file', { file_path: places.script }),
+    async () =>
+      assistant('c4', 'edit_file', {
+        file_path: places.script,
+        old_string: 'print(1)',
+        new_string: 'print(2)',
+      }),
+    async () =>
+      assistant('c5', 'grep', { pattern: 'second line', path: places.skill }),
+    async () => assistant('c6', 'read_file', { file_path: places.granted }),
+    async () => assistant('c7', 'read_file', { file_path: places.sibling }),
+    async () =>
+      assistant('c8', 'write_file', {
+        file_path: places.notes,
+        content: 'changed\n',
+      }),
+    async () =>
+      assistant('c9', 'read_file', {
+        file_path: join(places.skill, 'linked', 'sibling.txt'),
+      }),
+    assistant('child-end'),
+    assistant('end'),
+  ]);
+  const root = await realpath(f.root);
+  places.skill = join(root, 'home', '.agents', 'skills', 'demo');
+  places.notes = join(places.skill, 'tools', 'notes.md');
+  places.granted = join(root, 'granted.txt');
+  places.sibling = join(root, 'sibling.txt');
+  await mkdir(join(places.skill, 'tools'), { recursive: true });
+  await writeFile(
+    join(places.skill, 'SKILL.md'),
+    '---\nname: demo\ndescription: a skill for a test\n---\nRead tools/notes.md\n',
+  );
+  await writeFile(places.notes, 'first line\nsecond line\n');
+  await writeFile(places.granted, 'granted text\n');
+  await writeFile(places.sibling, 'sibling text\n');
+  await mkdir(join(root, 'private'));
+  await writeFile(join(root, 'private', 'sibling.txt'), 'sibling text\n');
+  await symlink(
+    join(root, 'private'),
+    join(places.skill, 'linked'),
+    process.platform === 'win32' ? 'junction' : 'dir',
+  );
+  const owner = f.controller.snapshot().activeSessionId;
+  await f.controller.grantExternalFile(owner, places.granted, 'read');
+  const runtime = (
+    f.controller as unknown as { runtimes: Map<string, AgentRuntime> }
+  ).runtimes.get(owner)!;
+  places.script = join(runtime.commandOutputFolder()!, 'check.py');
+  assert.equal((await f.call('set-mode', { mode: 'auto' })).ok, true);
+  assert.equal((await f.call('prompt', { text: 'use the skill' })).ok, true);
+  await f.until(
+    () =>
+      f.model.requests.length >= 13 &&
+      f.controller.snapshot().sessions.find((s) => s.id === owner)?.state !==
+        'waiting',
+  );
+  const results = new Map(
+    f.model.requests.flatMap((request) =>
+      request.messages
+        .filter((message) => message.role === 'tool')
+        .map((message) => [message.tool_call_id, String(message.content)]),
+    ),
+  );
+  const said = (id: string): string => results.get(id + '-call') ?? '(none)';
+  assert.doesNotMatch(said('m2'), /invalid arguments/);
+  assert.ok(
+    f.controller
+      .snapshot()
+      .sessions.find((s) => s.id === owner)!
+      .messages.every((message) => message.tool?.id !== 'c1-call'),
+    'the reads after that are those of the subagent',
+  );
+  for (const id of ['m1', 'c1']) assert.match(said(id), /2\tsecond line/, id);
+  assert.equal(await readFile(places.script, 'utf8'), 'print(2)\n', said('c4'));
+  assert.match(said('c3'), /1\tprint\(1\)/);
+  assert.match(said('c5'), /notes\.md/);
+  assert.match(said('c6'), /granted text/);
+  // The subagent is told what the conversation is told: where a command's output can be read back
+  assert.match(said('c7'), /lacks an exact-file grant.*scratch/s);
+  assert.doesNotMatch(said('c7'), /sibling text/);
+  assert.match(said('c8'), /lacks an exact-file grant/);
+  assert.equal(
+    await readFile(places.notes, 'utf8'),
+    'first line\nsecond line\n',
+  );
+  assert.match(said('c9'), /lacks an exact-file grant/);
+});
+
+test('a file over the limit of an edit is read by its lines, and an edit of it names the limit', async (t) => {
+  const f = await fixture(t, [
+    assistant('window', 'read_file', {
+      file_path: 'manual.txt',
+      offset: 120_000,
+      limit: 2,
+    }),
+    assistant('edit', 'edit_file', {
+      file_path: 'manual.txt',
+      old_string: 'line 120001 of the manual',
+      new_string: 'changed',
+    }),
+    assistant('end'),
+  ]);
+  const text = Array.from(
+    { length: 200_000 },
+    (_, n) => `line ${n + 1} of the manual\n`,
+  ).join('');
+  assert.ok(text.length > 4_000_000);
+  await writeFile(join(f.workspace, 'manual.txt'), text);
+  assert.equal((await f.call('set-mode', { mode: 'auto' })).ok, true);
+  assert.equal((await f.call('prompt', { text: 'read the manual' })).ok, true);
+  await f.until(() => f.model.requests.length >= 3);
+  const said = f.model.requests
+    .at(-1)!
+    .messages.filter((message) => message.role === 'tool')
+    .map((message) => String(message.content));
+  assert.equal(
+    said[0],
+    '120001\tline 120001 of the manual\n120002\tline 120002 of the manual',
+  );
+  assert.match(
+    said[1]!,
+    /file is too large to edit: \d+ bytes, and the limit is 4000000 bytes/,
+  );
+  assert.equal(await readFile(join(f.workspace, 'manual.txt'), 'utf8'), text);
 });
