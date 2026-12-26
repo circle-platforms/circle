@@ -2,12 +2,14 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { join } from 'node:path';
 import { realpathSync, writeFileSync } from 'node:fs';
-import { scratch } from '../../../tests/helpers';
+import { cleanup, scratch } from '../../../tests/helpers';
+import { CheckpointStore } from '../../../src/checkpoint_store';
 import { TaskStore, type TaskRecord } from '../src/workspace/task-store';
 import {
   readArchivedTaskAttempts,
   taskToolAgentIds,
   assertReadonlyTaskRequest,
+  taskUsers,
 } from '../src/workspace/task-agent-projection';
 
 const task = (
@@ -240,6 +242,73 @@ test('adopted proposal links use exact ledger attempts and reviewers while propo
     undefined,
   );
 });
+test('a conversation has used the tasks whose records a tool has answered it with, wherever it is now', async (t) => {
+  const store = new CheckpointStore(scratch(t));
+  cleanup(t, () => store.close());
+  const started = new Map(
+    ['enqueued', 'adopted', 'cancelled', 'listed', 'named'].map((id) => [
+      id,
+      'deleted',
+    ]),
+  );
+  started.set('shared name', 'another deleted');
+  const say = (name: string, answer: object | string, workspace = '/work') => {
+    const { id } = store.create(workspace, 'm');
+    store.append(id, [
+      {
+        id: `ask-${id}`,
+        role: 'assistant',
+        content: 'the task "named" of "deleted"',
+        tool_calls: [{ id: 'call', name, args: { id: 'named' } }],
+      },
+      {
+        id: `answer-${id}`,
+        role: 'tool',
+        tool_call_id: 'call',
+        name,
+        content: typeof answer === 'string' ? answer : JSON.stringify(answer),
+      },
+    ]);
+    return id;
+  };
+  const of = (id: string, conversation = 'deleted') =>
+    task('/work', id, 1, conversation);
+  assert.deepEqual(await taskUsers(store, started), new Map());
+  // One of the same name that another conversation has started
+  say('native_tasks_enqueue', { tasks: [of('shared name', 'left')] });
+  say('native_tasks_list', { tasks: [...started.keys()].map((id) => of(id)) });
+  // In the task's own conversation, which stays
+  say('native_tasks_propose', {
+    source: { taskId: 'named', sessionId: 'deleted' },
+    taskKeys: ['next'],
+  });
+  say('native_tasks_wait', 'Error: deadline');
+  say('execute', { tasks: [of('named')] });
+  assert.deepEqual(await taskUsers(store, started), new Map());
+  const first = say('native_tasks_enqueue', {
+    tasks: [of('enqueued'), of('shared name', 'left')],
+    artifacts: [],
+  });
+  const second = say(
+    'native_tasks_adopt_proposal',
+    { tasks: [of('adopted')] },
+    '/elsewhere',
+  );
+  const third = say(
+    'native_tasks_cancel',
+    `${JSON.stringify({ task: of('cancelled') })}\n\nwhat a hook has added`,
+  );
+  const fourth = say('native_tasks_wait', { tasks: [of('enqueued')] });
+  assert.deepEqual(
+    await taskUsers(store, started),
+    new Map([
+      ['enqueued', new Set([first, fourth])],
+      ['adopted', new Set([second])],
+      ['cancelled', new Set([third])],
+    ]),
+  );
+});
+
 test('read-only source policy permits inspection but rejects disk mutation', () => {
   for (const method of [
     'read',

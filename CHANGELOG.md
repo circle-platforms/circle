@@ -4,6 +4,52 @@ All notable changes to Circle are listed here, newest first. Circle generally fo
 
 ## Unreleased
 
+## 1.27.0 - 2026-12-26
+
+### Added
+- **Use your OpenCode Go plan.** `OpenCode Go plan` in setup, `/login`, `circle --init` and the desktop connection form asks for your key and nothing else, checks it, and lists the plan's models by name. Circle asks each model through the API that the service lists for it, also when you change the model in the middle of a conversation. Models that train on what they are sent are marked and stand last. `OpenCode · pay as you go` is the same without the subscription. See [Use your OpenCode Go plan](docs/models.md#use-your-opencode-go-plan).
+- **`/usage` shows how much of your plan is used**: the five-hour, the weekly and the monthly limit and when each resets, then this session's requests, tokens, cache hit rate and, where calls have a price, cost. In the desktop application the overview has a card for it, which `/usage` opens. When a limit stops a turn, Circle says which one and when it resets, and does not ask again until you do. Only OpenCode Go says how much is used; for a ChatGPT plan `/usage` in the terminal names the page that does.
+
+### Fixed
+- **MiniMax M3 thinks before it answers.** On Messages it thinks only where a request turns that on, and Circle sent it a depth instead, which it ignores. Circle now turns it on, also at MiniMax's own address, and leaves to the model for how long it thinks: it has no depths to choose from, and its answer has more room, because its thoughts count toward the same limit. The same holds for any other model on Messages whose catalog entry has a switch for thinking and no levels, except at Bailian, where nothing changes.
+- **Circle names itself to model services.** Requests carried the name of the library they were made with; `User-Agent` is `circle/<version>` now, on every connection.
+- **The check of a goal has room to think.** It had room for a short verdict alone, and a model that thinks before it answers could use all of it: the goal then paused with `model output limit reached`. A model that decides itself for how long it thinks is asked for the verdict without thinking.
+- **A key goes to the address it was saved for.** With two Circles on one data folder, `/models` in the one still open sent the key of the connection saved in the other to the address before it; it says now that the connection has changed. A side vision model that is changed in the files gets its own key. After a ChatGPT sign-in, choosing OpenAI no longer offers to keep the key of the provider before.
+- **An OpenCode key is masked** where Circle masks other keys, such as in the output of your own `!` commands.
+
+## 1.26.9 - 2026-12-26
+
+### Changed
+- **Deleting a conversation removes more of it.** Its pictures and screenshots, the folders of its workflow runs, the logs of its commands and terminals, its very long tool results, the messages that summaries replaced and the records of the tasks it started go with it, and in the desktop application the conversations of those tasks too. This cannot be undone. What another conversation names stays, and so do a task's conversation in which you took part yourself and every file that a task changed; what is shared with a copy made with `/fork` or `/clone` goes with the last of them. Archiving removes nothing.
+- **The log of a command is removed a week after the command ended.** The conversation keeps the output it shows. The desktop application kept the output three times and now keeps it once.
+- **In the desktop application a workflow's subagent opens beside its run.** Its page says which run and phase it belongs to, and it can be stopped alone.
+
+### Fixed
+- **A saved secret no longer reaches the model where its value comes back**, such as in a file, in what a command prints, in what a server says or in the parameters of its tools. The model reads `%NAME%`, and a program still gets the exact value: also where a hook rewrites a call, a search looks for the value or a line is taken back. The values stay out of the list of processes for your own commands too. The few cases in which a part of a value can still be read are in [Known issues](docs/known-issues.md).
+- **Deleting a long conversation is quick.** Every deleted message looked through the whole table: 1,000 messages beside 20,000 others took 6 seconds and take 0.1.
+- **A second ctrl+k in the terminal no longer ends Circle** while the conversation on screen, which the first one deleted, still started its MCP servers.
+- **Quitting while a conversation is being deleted ends without an error** in the terminal.
+- **A summarized conversation can be imported on the computer it was exported from.** Where an instruction file had been read in it, every turn failed.
+- **The log of a terminal is read whole** when what it printed has one of the line separators of Unicode in it.
+- **The record of operations opens again** when the process id of the Circle that had it last belongs to another program now.
+- **Selecting with the mouse keeps up in a long conversation.** Every cell that the mouse crossed laid the whole conversation out anew, and the output of a `!` command, a long notice and the reply being written were wrapped again each time: with a few long outputs on screen one step took over half a second. A drag now draws the selection on the frame that is there, and a frame lays out again only the texts that changed, so typing and scrolling are quicker there too.
+- **A deeply indented line with full-width punctuation no longer hangs Circle.** Where the indent left one column, a wide character and the closing mark after it were moved on to a new row for ever, until the memory ran out: eighty blanks and `（括号）` in a window of 80 columns were enough, and the conversation hung again when it was opened.
+- **Resizing the window does not freeze a long conversation.** Every width on the way of the window's edge laid the whole conversation out: with three long outputs, 30 widths took almost 6 seconds. Where a layout takes longer than a frame, the conversation now keeps its rows, cut to the window, and is laid out once when the edge stands still. The input box and the footer follow at once.
+- **ctrl+o and ctrl+t lay out only what they fold.** They laid out every message again, also those without tool output or thinking, which took over a second in a conversation of long answers.
+- **A long reply is written with less work.** Each piece that arrived laid out the reply from its first character; now only the paragraph it falls in is. The results that are in are no longer laid out again while another call of the same message runs, and with find open only the rows that changed are prepared for the search again.
+- **A conversation at work does not hold up another one.** Every message saved in one conversation, in this window or in another Circle, made the next frame of the others read their whole history from the disk again, and that of all their subagents: almost 0.1 seconds with 70 subagents. Now only what that message changed is read. One step of one subagent also rebuilt the rows of all that the conversation ever started.
+- **The pages of a device, a background job and a subagent keep up with typing and scrolling.** Every frame drew three screens of a device's console and worked out its colours for each character, about 30 ms for a key in a wide window, wrapped the whole end of a job's output again, and laid out what a subagent was writing from its start. Now only the rows in view and the lines that are new are worked on. The page of a workflow run no longer reads the records of all the other runs every two seconds.
+- **A background job with a long last line no longer slows down every key.** The line under the footer was cut to its width one character at a time and measured again after each, about 30 ms for a job that prints long lines of JSON.
+- **`/tree` and `/resume` answer at once.** Every key in `/tree` measured the whole text of every answer in the list, and `/resume` read the first reply of all sessions of a title again for each of them, about a second for 200 sessions with one title.
+- **A card with a very long line does not slow Circle down while it waits.** The text to approve was wrapped again six times a second and on every key: an edit in a one-line file of 200 KB kept the screen busy for half the time. What the card shows is as before.
+- **Typing has no pauses.** `@` read all the folders of the project again for every character, and now once for a word and again after two seconds. Text that arrives at once, from an input method, dictation or a terminal that does not mark a paste, drew the whole screen for every character. ctrl+u copied the whole draft for every character of the line.
+- **`@` can be used in a project with a folder that Circle may not read.** The first character that searched the project by name failed with an error that nothing caught.
+- **The welcome is not looked up again while it is far out of view.** Every saved message read the skills and commands of the folder and listed its sessions, also with the welcome far above the view. Now a saved message does that only when the welcome is less than two screens above the view or find is open. It is up to date in the frame that shows it again, and a selection stays on its text when the welcome gets higher.
+- **Less work before each model request.** The whole conversation was taken apart character by character several times at every step. The counts and the requests are the same.
+- **`/export` and `/share` with a subagent's page open write the whole conversation.** They left out `!` commands that were still running or had been stopped, and afterwards a command could stand twice in the conversation.
+- **Results are drawn again when an extension that draws them is turned on, reloaded or turned off.** Those already on the screen kept the rows they had.
+- **A device's page shows the colours that a device names by number.** Text and backgrounds in one of the 256 colours (`38;5;n`), which prompts, editors and monitors use, were drawn without any colour. Both, and full RGB colours, are now drawn in the nearest of the theme's sixteen colours of the same hue; faint tints become a grey. Plain, black and white text takes a grey that reads where it was hard to see, such as on green, yellow or cyan in a dark theme and white text in a light one.
+
 ## 1.26.8 - 2026-12-24
 
 ### Changed

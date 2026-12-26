@@ -6,7 +6,7 @@ import {
   markdownRows,
   terminalText,
 } from '../src/ink/components/markdown_renderer.js';
-import { stripAnsi, stringWidth } from '../src/ink/string_width.js';
+import { stripAnsi, stringWidth, wrap } from '../src/ink/string_width.js';
 import {
   DEFAULT_DARK,
   DEFAULT_LIGHT,
@@ -79,6 +79,17 @@ test('CJK wrap does not start a line with closing punctuation', () => {
     assert.equal(rows.join('').replaceAll(' ', ''), text.replaceAll(' ', ''));
   }
 });
+test('a line indented to the edge ends its wrap at a pair that no row has room for', () => {
+  // A wide glyph and the closing mark after it moved on to a new row for ever.
+  for (const text of ['（括号）', '中，文', '甲。乙。'])
+    for (const indent of [77, 78, 79, 80, 120]) {
+      const rows = wrap(' '.repeat(indent) + text, 80);
+      assert.equal(rows.join('').replaceAll(' ', ''), text);
+      assert.ok(rows.length <= text.length, `${indent}: ${rows.length}`);
+    }
+  assert.ok(plain('```\n' + ' '.repeat(80) + '（括号）\n```').includes('括'));
+});
+
 test('CommonMark emphasis, inline code, links and literal underscore URLs remain distinct in nested formatting', () => {
   const rows = markdownRows(
     '**outer *inner* tail** and ~~old~~; `a_b *literal*` https://example.com/a_b_c',

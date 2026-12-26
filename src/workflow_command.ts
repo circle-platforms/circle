@@ -85,10 +85,15 @@ function shownValue(value: string): string {
 }
 
 // Only a display summary. Do not send it back to the shell, hooks or approval.
-export function workflowCommandPreview(raw: string): string {
+export function workflowCommandPreview(
+  raw: string,
+  mask: (text: string) => string = (text) => text,
+): string {
   // Read word for word before anything is taken out: a quote that is taken out
   // with a value leaves no command to read.
-  const args = commandTokens(invocation(raw))?.map(redact);
+  const args = commandTokens(invocation(raw))?.map((word) =>
+    redact(mask(word)),
+  );
   if (!args) return '…';
   let i = 0;
   while (/^[a-zA-Z_]\w*=/.test(args[i] ?? '') || args[i] === 'env') i++;
@@ -163,7 +168,10 @@ export function workflowLabelText(value: string): string {
 }
 // Unlabelled commands supply a label to the journal. Keep simple labels
 // readable without repeating a payload that the summary deliberately hides.
-export function workflowCommandLabel(command: string): string {
+export function workflowCommandLabel(
+  command: string,
+  mask?: (text: string) => string,
+): string {
   const head = stripAnsi(
     command.trimStart().split(/[\r\n]/, 1)[0] ?? '',
   ).replace(control, ' ');
@@ -171,7 +179,7 @@ export function workflowCommandLabel(command: string): string {
     /[|<>;&`]|(?:^|\s)-(?:[Hupkce]|-(?:eval|command|execute))(?:\s|=)|:\/\//.test(
       head,
     )
-    ? workflowCommandPreview(command)
+    ? workflowCommandPreview(command, mask)
     : redact(head);
 }
 

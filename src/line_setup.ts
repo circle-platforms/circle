@@ -4,9 +4,19 @@
 // keeps only the answers.
 import { createInterface } from 'node:readline';
 import { Writable } from 'node:stream';
-import { normalizeBaseUrl } from './probe.js';
-import { connectionModels, connectionSummary } from './connection_models.js';
-import { PROVIDER_PRESETS } from './providers.js';
+import { addressAlone, normalizeBaseUrl } from './probe.js';
+import {
+  connectionModels,
+  connectionSummary,
+  modelRow,
+  type ConnectionModels,
+} from './connection_models.js';
+import {
+  openCodeProvider,
+  PROVIDER_PRESETS,
+  providerPreset,
+  type ProviderPreset,
+} from './providers.js';
 import {
   defaultAuth,
   defaultSettings,
@@ -20,8 +30,9 @@ import {
   withConnection,
   type CircleSettings,
 } from './settings.js';
-import { normalizeWorkspace } from './paths.js';
-import { PROTOCOLS } from './protocols.js';
+import { circleHome, normalizeWorkspace } from './paths.js';
+import { OPENCODE_PROTOCOL, PROTOCOLS } from './protocols.js';
+import { OpenCodeLists } from './opencode.js';
 import {
   CHATGPT_RESOURCE,
   chatgptModels,
@@ -96,39 +107,96 @@ export function terminalPrompter(
     },
   };
 }
+/** `kept`: the option an empty enter keeps. */
 async function pick(
   io: LinePrompter,
   label: string,
   options: string[],
+  kept?: string,
 ): Promise<string | undefined> {
   io.say(label);
   options.forEach((option, index) => io.say(`  [${index + 1}] ${option}`));
+  const question = `number${kept ? ` [${options.indexOf(kept) + 1}]` : ''}: `;
   while (true) {
-    const raw = (await io.ask('number: '))?.trim();
+    const raw = (await io.ask(question))?.trim();
     if (raw === undefined) return undefined;
+    if (!raw && kept) return kept;
     const index = /^\d+$/.test(raw) ? Number(raw) : 0;
     if (index >= 1 && index <= options.length) return options[index - 1];
     io.say('Pick one of the numbers.');
   }
 }
+/**
+ * `notListed`: what to say of an id outside the list, for a service that takes no other. `kept`: the
+ * model an empty enter keeps, where the list still has it.
+ */
 async function pickModel(
   io: LinePrompter,
   models: string[],
+  named?: ConnectionModels['named'],
+  notListed?: (model: string) => string,
+  kept = '',
 ): Promise<string | undefined> {
   io.say(
-    models.length
-      ? 'Model (a number, or any model id; an id that is not listed is not checked):'
-      : 'Model id (the endpoint listed none, so it is not checked):',
+    notListed
+      ? 'Model (a number, or an id from the list):'
+      : models.length
+        ? 'Model (a number, or any model id; an id that is not listed is not checked):'
+        : 'Model id (the endpoint listed none, so it is not checked):',
   );
-  models.forEach((model, index) => io.say(`  [${index + 1}] ${model}`));
+  models.forEach((model, index) => {
+    const { label, about } = modelRow(model, named);
+    io.say(`  [${index + 1}] ${label}${about ? ` · ${about}` : ''}`);
+  });
+  const keep = models.includes(kept);
   while (true) {
-    const raw = (await io.ask('model: '))?.trim();
+    const raw = (await io.ask(keep ? `model [${kept}]: ` : 'model: '))?.trim();
     if (raw === undefined) return undefined;
+    if (!raw && keep) return kept;
     if (/^\d+$/.test(raw) && models.length) {
       const index = Number(raw);
       if (index >= 1 && index <= models.length) return models[index - 1];
+    } else if (raw && notListed && !models.includes(raw)) {
+      io.say(notListed(raw));
+      continue;
     } else if (raw) return raw;
     io.say('Type a model id, or one of the numbers.');
+  }
+}
+/**
+ * The key of a provider that is asked for nothing else, and the address it is for: `url`, or one
+ * typed in place of the key.
+ */
+async function askKeyOnly(
+  io: LinePrompter,
+  provider: ProviderPreset,
+  url: string,
+  previous: CircleSettings,
+  savedKey: string,
+): Promise<{ url: string; key: string } | undefined> {
+  io.say(`Make a key at ${provider.keyPage}, under API keys.`);
+  while (true) {
+    const keep = Boolean(savedKey) && keepsSavedKey(previous, url);
+    io.say(`The key is for ${url}. To use another address, type it here.`);
+    const typed = (
+      await io.ask(
+        keep ? 'API KEY (enter keeps the saved one): ' : 'API KEY: ',
+        true,
+      )
+    )?.trim();
+    if (typed === undefined) return undefined;
+    if (/^https?:\/\//i.test(typed) && !addressAlone(typed))
+      io.say('Enter the address alone, then the key.');
+    else if (/^https?:\/\//i.test(typed))
+      try {
+        url = normalizeBaseUrl(typed, provider.protocol!);
+      } catch (error) {
+        io.say(
+          `Not an API URL: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+    else if (typed || keep) return { url, key: typed || savedKey };
+    else io.say('Enter a key.');
   }
 }
 // Setup: the URL, the key, the protocol when the endpoint does not tell, and the model.
@@ -155,8 +223,12 @@ export async function runLineInit(
     }
     let savedUrl = '';
     let savedKey = '';
+    /** The plan in use, whose address asks for nothing but a key. */
+    let inUse: ProviderPreset | undefined;
     if (previous.initialized) {
       savedUrl = previous.auth.base_url;
+      const own = openCodeProvider(savedUrl, previous.auth);
+      if (own) inUse = providerPreset(own);
       try {
         savedKey =
           loadCredentials(home)[previous.auth.api_key_ref || 'api_key'] || '';
@@ -168,42 +240,74 @@ export async function runLineInit(
       io,
       'which provider?',
       PROVIDER_PRESETS.map((item) => item.name),
+      inUse?.name,
     );
     if (!providerName) {
       io.say('Setup was not finished.');
       return undefined;
     }
-    const provider = PROVIDER_PRESETS.find(
-      (item) => item.name === providerName,
-    )!;
+    let provider = PROVIDER_PRESETS.find((item) => item.name === providerName)!;
     if (provider.source === 'signin') return await lineSignIn(home, io, plan);
+    // The address in use is offered where it answers: a plan's own answers nothing under custom
     const defaultUrl =
-      provider.baseUrl || (provider.id === 'custom' ? savedUrl : '');
-    const typedUrl = await io.ask(
-      `API URL${defaultUrl ? ` [${defaultUrl}]` : ''}: `,
-    );
-    const url = typedUrl?.trim() || defaultUrl;
-    // A key saved for another host is not sent to this one
-    const keep = Boolean(savedKey) && keepsSavedKey(previous, url);
-    const typedKey =
-      typedUrl === undefined
-        ? undefined
-        : await io.ask(
-            keep ? 'API KEY (enter keeps the saved one): ' : 'API KEY: ',
-            true,
-          );
-    if (typedKey === undefined) {
-      io.say('Setup was not finished.');
-      return undefined;
+      provider.id === (inUse?.id ?? 'custom') ? savedUrl : provider.baseUrl;
+    let url: string;
+    let key: string;
+    if (provider.keyPage) {
+      const answered = await askKeyOnly(
+        io,
+        provider,
+        defaultUrl,
+        previous,
+        savedKey,
+      );
+      if (!answered) {
+        io.say('Setup was not finished.');
+        return undefined;
+      }
+      ({ url, key } = answered);
+    } else {
+      const typedUrl = await io.ask(
+        `API URL${defaultUrl ? ` [${defaultUrl}]` : ''}: `,
+      );
+      url = typedUrl?.trim() || defaultUrl;
+      // OpenCode's own address, typed as a custom one: its list says how each model is asked
+      const own =
+        provider.id === 'custom'
+          ? openCodeProvider(
+              url,
+              previous.initialized ? previous.auth : undefined,
+            )
+          : undefined;
+      if (own) {
+        provider = providerPreset(own);
+        io.say(`This is ${provider.name}.`);
+      }
+      // A key saved for another host is not sent to this one
+      const keep = Boolean(savedKey) && keepsSavedKey(previous, url);
+      const typedKey =
+        typedUrl === undefined
+          ? undefined
+          : await io.ask(
+              keep ? 'API KEY (enter keeps the saved one): ' : 'API KEY: ',
+              true,
+            );
+      if (typedKey === undefined) {
+        io.say('Setup was not finished.');
+        return undefined;
+      }
+      key = typedKey.trim() || (keep ? savedKey : '');
     }
-    const key = typedKey.trim() || (keep ? savedKey : '');
     if (!url || (!key && !savedKey)) {
       io.say('Both the URL and the key are needed.');
       return undefined;
     }
     let base: string;
     try {
-      base = normalizeBaseUrl(url, 'openai');
+      base = normalizeBaseUrl(
+        url,
+        provider.keyPage ? provider.protocol! : 'openai',
+      );
     } catch (error) {
       io.say(
         `Not an API URL: ${error instanceof Error ? error.message : String(error)}`,
@@ -216,19 +320,34 @@ export async function runLineInit(
     }
     if (provider.source === 'endpoint')
       io.say('Asking the endpoint for its models…');
-    const found = await connectionModels(
-      base,
-      key,
-      provider.id,
-      undefined,
-      home,
-    );
-    io.say(connectionSummary(found));
+    let found: ConnectionModels;
+    try {
+      found = await connectionModels(base, key, provider.id, undefined, home);
+    } catch (error) {
+      if (!provider.keyPage) throw error;
+      // The service's own sentence: a refused key, no plan, or no list to choose from
+      io.say(error instanceof Error ? error.message : String(error));
+      io.say('Setup was not finished.');
+      return undefined;
+    }
+    io.say(found.kept ?? connectionSummary(found));
+    if (found.usage) io.say(found.usage);
     const protocol =
       (found.inferred || found.status === 'failed') && !provider.protocol
         ? await pick(io, 'Which kind of API is it?', [...PROTOCOLS])
         : found.protocol;
-    const model = protocol && (await pickModel(io, found.models));
+    const model =
+      protocol &&
+      (await pickModel(
+        io,
+        found.models,
+        found.named,
+        protocol === OPENCODE_PROTOCOL
+          ? (id) =>
+              new OpenCodeLists(circleHome(home)).notListed(base, id).refusal
+          : undefined,
+        protocol === OPENCODE_PROTOCOL ? previous.auth.model : undefined,
+      ));
     if (!protocol || !model) {
       io.say('Setup was not finished.');
       return undefined;

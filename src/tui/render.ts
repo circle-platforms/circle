@@ -2,14 +2,20 @@ import { palette, sgrJoin, statusLight } from '../ink/theme.js';
 import { DATABASE_WAIT_STATUS } from '../locale.js';
 import type { LampState } from '../ink/theme.js';
 import { wrap, pad, truncate, truncateStyled } from '../ink/string_width.js';
+import { Kept } from '../ink/kept.js';
 import type { Message, Usage } from '../types.js';
 import type { Todo } from '../tools.js';
 import { planVisible } from '../plan_state.js';
-import { dialogRows, type DialogState } from '../ink/components/dialog_card.js';
+import {
+  dialogRows,
+  forgetCard,
+  type DialogState,
+} from '../ink/components/dialog_card.js';
 import type { Picker } from '../ink/components/picker.js';
 import { planRows } from '../ink/components/plan_panel.js';
 import type { UserShellView } from '../user_shell.js';
-import { outputTail, plainJobOutput, type Job } from '../jobs.js';
+import { outputTail, plainJobOutput, shownEnd, type Job } from '../jobs.js';
+import { MAX_SECRET } from '../secrets.js';
 import type { CompactionProgress } from '../compaction.js';
 import type { SubagentView } from './subagents.js';
 import { TranscriptFind, highlightMatches } from './transcript_find.js';
@@ -77,6 +83,8 @@ import { paletteRev } from '../ink/theme.js';
 import { PLAN_CHOICES } from '../plan_file.js';
 import { COMMAND_MARK, DONE_MARK, WAITING_MARK } from './notice_marks.js';
 import { withoutHookLines } from '../hook_display.js';
+// Of a job's output, its end is on the page.
+const PAGE_BYTES = 64_000;
 export interface ScreenState {
   messages: Message[];
   notices: string[];
@@ -87,6 +95,7 @@ export interface ScreenState {
   draft: string;
   draftCursor: number;
   draftTop?: number;
+  draftRows?: number;
   completion?: Completion;
   /** Written by renderScreen: the conversation's rows in view, and how far up it scrolls. */
   view?: { rows: number; maxScroll: number };
@@ -121,17 +130,35 @@ export interface ScreenState {
   extensionStatus?: { text: string; lamp: LampState }[];
   started: number;
   scroll: number;
-  promptAnchor?: { id: string; offset: number; scroll: number };
+  /** The columns the conversation is laid out at while the window's own are still changing:
+   * its rows are cut to the window. Unset, the window's. */
+  layoutWidth?: number;
+  /** The first row in view of a scrolled conversation, how many rows were in view, and the
+   * columns they were laid out at. */
+  promptAnchor?: {
+    id: string;
+    offset: number;
+    scroll: number;
+    rows?: number;
+    width?: number;
+  };
   promptLink?: { id: string; row: number; start: number };
   taskLinks?: Map<number, string>;
   /** Set by renderScreen: the transcript's screen rows and its first row shown. */
   viewport?: { top: number; height: number; first: number; total: number };
+  /**
+   * Set by renderScreen: the rows between the welcome and the first one in view. Below zero
+   * some of the welcome is on the screen; a page in its place is any number of rows away.
+   */
+  welcomeAway?: number;
   dialog?: DialogState;
   picker?: Picker;
   hiddenTurns: number;
   jobs?: Job[];
   otherSessions?: { id: string; title: string; waiting: boolean }[];
   jobDetail?: Job;
+  /** What a job printed, as it is shown: a saved secret's value reads as its name. */
+  jobText?: (text: string, sessionId: string) => string;
   // This conversation's live device terminals for the strip, and the one the page shows.
   terminals?: TerminalView[];
   terminalDetail?: TerminalSession;
@@ -191,6 +218,8 @@ export interface ScreenState {
   find?: TranscriptFind;
   historySearch?: { query: string; match: boolean };
   renderToolResult?: (message: Message) => string[] | undefined;
+  /** Changes with what draws the results in `renderToolResult`: rows kept from before go. */
+  rendererRev?: number;
   // ctrl+t: thinking rows show their text; otherwise they are one folded row each.
   thinkingExpanded?: boolean;
   // How long each answer's thinking took, by message id, and the one streaming now.
@@ -230,6 +259,53 @@ interface CachedBlock {
   taskLinks?: Array<[number, string]>;
 }
 const blockCache = new WeakMap<Message, CachedBlock>();
+// The rows under a call, by its stored result: a message with several calls is not frozen until
+// the last one has ended, and the results of the others are there before.
+const resultCache = new WeakMap<
+  Message,
+  { key: string; shown: Message; rows?: string[] }
+>();
+// The output of a `!` command cut into lines, by the command it is of. ctrl+o shows more or
+// fewer of them, and another conversation comes and goes.
+const outputCache = new WeakMap<
+  object,
+  { output: string; width: number; lines: string[] }
+>();
+function outputLines(owner: object, output: string, width: number): string[] {
+  let cached = outputCache.get(owner);
+  if (cached?.output !== output || cached.width !== width) {
+    cached = { output, width, lines: wrap(terminalText(output), width) };
+    outputCache.set(owner, cached);
+  }
+  return cached.lines;
+}
+// Rows of a text that no frozen message holds: a notice, the output of a `!` command, the reply
+// being written, a message that such a command stands under. Each frame keeps what it used for
+// the next one; what that one does not use goes.
+interface LaidText {
+  key: string;
+  rows: string[];
+}
+let laidBefore = new Map<string, LaidText[]>();
+let laidNow = new Map<string, LaidText[]>();
+function laidOut(text: string, key: string, make: () => string[]): string[] {
+  const used = laidNow.get(text);
+  const again = used?.find((one) => one.key === key);
+  if (again) return again.rows;
+  const laid = laidBefore.get(text)?.find((one) => one.key === key) ?? {
+    key,
+    rows: make(),
+  };
+  if (used) used.push(laid);
+  else laidNow.set(text, [laid]);
+  return laid.rows;
+}
+// The rows of a line that a job printed, by the line as it is shown: a saved secret is already
+// its name there. The page has the end of the output on every frame, and mostly the same lines.
+const printed = new Kept<string[]>(200_000);
+function printedRows(line: string, width: number): string[] {
+  return printed.of(`${width}\0${line}`, () => wrap(line, width));
+}
 interface PromptRow {
   id: string;
   text: string;
@@ -242,6 +318,8 @@ export function transcriptRows(
   taskLinks?: Map<number, string>,
 ): string[] {
   const p = palette();
+  laidBefore = laidNow;
+  laidNow = new Map();
   const rows: string[] = [...state.welcome];
   const links: Array<[number, string]> = [];
   let lastKind = 'welcome';
@@ -276,32 +354,44 @@ export function transcriptRows(
     kind = 'other',
   ): void => {
     gap(kind);
-    const lines = markdown
-      ? markdownRows(content, width - 3, { base, background: style })
-      : wrap(terminalText(content), width - 3);
-    // A lamp for a marker ends in a reset: the row's tint and colour come back after it.
-    const lead =
-      ' ' + marker.replaceAll(p.reset, p.reset + sgrJoin(style, base)) + ' ';
-    rows.push(
-      ...lines.map(
-        (line, index) =>
-          sgrJoin(style, base) +
-          pad((index === 0 ? lead : '   ') + line, width) +
-          p.reset,
-      ),
+    const laid = laidOut(
+      content,
+      [paletteRev(), width, markdown, marker, style, base].join('\0'),
+      () => {
+        const lines = markdown
+          ? markdownRows(content, width - 3, { base, background: style })
+          : wrap(terminalText(content), width - 3);
+        // A lamp for a marker ends in a reset: the row's tint and colour come back after it.
+        const lead =
+          ' ' +
+          marker.replaceAll(p.reset, p.reset + sgrJoin(style, base)) +
+          ' ';
+        return lines.map(
+          (line, index) =>
+            sgrJoin(style, base) +
+            pad((index === 0 ? lead : '   ') + line, width) +
+            p.reset,
+        );
+      },
     );
+    for (const row of laid) rows.push(row);
   };
   // Your words: the blue `›` in the marker column, the words emphasised.
   const user = (content: string): void => {
     gap('user');
-    wrap(terminalText(content), width - 3).forEach((line, index) =>
-      rows.push(
-        (index === 0 ? ` ${p.blue}›${p.reset} ` : '   ') +
-          p.em +
-          line +
-          p.reset,
-      ),
+    const laid = laidOut(
+      content,
+      [paletteRev(), width, 'user'].join('\0'),
+      () =>
+        wrap(terminalText(content), width - 3).map(
+          (line, index) =>
+            (index === 0 ? ` ${p.blue}›${p.reset} ` : '   ') +
+            p.em +
+            line +
+            p.reset,
+        ),
     );
+    for (const row of laid) rows.push(row);
   };
   const thinking = (text: string, done: boolean, seconds?: number): void => {
     if (
@@ -310,22 +400,24 @@ export function transcriptRows(
     )
       return;
     gap('thinking');
-    rows.push(
-      ...thinkingRows(text, {
-        done,
-        seconds,
-        expanded: Boolean(state.thinkingExpanded),
-        width,
-      }),
+    const expanded = Boolean(state.thinkingExpanded);
+    const laid = laidOut(
+      text,
+      [paletteRev(), width, 'thinking', done, seconds, expanded].join('\0'),
+      () => thinkingRows(text, { done, seconds, expanded, width }),
     );
+    for (const row of laid) rows.push(row);
   };
-  const shellRows = (shell: {
-    command: string;
-    output: string;
-    exitCode?: number;
-    status: UserShellView['status'];
-    quiet?: boolean;
-  }): void => {
+  const shellRows = (
+    shell: {
+      command: string;
+      output: string;
+      exitCode?: number;
+      status: UserShellView['status'];
+      quiet?: boolean;
+    },
+    owner: object = shell,
+  ): void => {
     block('›', (shell.quiet ? '!!' : '!') + shell.command, '', p.blue);
     block(
       statusLight(
@@ -340,13 +432,24 @@ export function transcriptRows(
       `execute(${shell.command})${shell.exitCode !== undefined ? ` · exit ${shell.exitCode}` : ''}${shell.status === 'background' ? ' · background' : ''}`,
       p.write_bg,
     );
-    const lines = wrap(terminalText(shell.output), width - 5);
-    for (const line of state.showTools ? lines : lines.slice(0, 3))
-      rows.push('   ' + p.dim + '⎿ ' + line + p.reset);
-    if (!state.showTools && lines.length > 3)
-      rows.push(p.faint + `… +${lines.length - 3} lines · ctrl+o` + p.reset);
+    const laid = laidOut(
+      shell.output,
+      [paletteRev(), width, 'shell', state.showTools].join('\0'),
+      () => {
+        const lines = outputLines(owner, shell.output, width - 5);
+        const shown = (state.showTools ? lines : lines.slice(0, 3)).map(
+          (line) => '   ' + p.dim + '⎿ ' + line + p.reset,
+        );
+        if (!state.showTools && lines.length > 3)
+          shown.push(
+            p.faint + `… +${lines.length - 3} lines · ctrl+o` + p.reset,
+          );
+        return shown;
+      },
+    );
+    for (const row of laid) rows.push(row);
   };
-  const localShells = state.agentDetail ? [] : (state.userShells ?? []);
+  const localShells = state.userShells ?? [];
   const localIds = new Set(
     localShells.map((shell) => shell.persistedMessageId),
   );
@@ -428,15 +531,23 @@ export function transcriptRows(
       }
     return !anchored.has(message.id);
   };
+  // A fold flag counts only for a message that has what it folds: the others keep their rows
+  // when it changes.
   const blockKey = (message: Message, inKind: string, lead: number): string =>
     [
       paletteRev(),
       width,
-      state.showTools ? 1 : 0,
-      state.showThinking ? 1 : 0,
+      state.showTools &&
+      (message.role === 'tool' || message.tool_calls?.length || message.shell)
+        ? 1
+        : 0,
+      state.showThinking && message.thinking ? 1 : 0,
       state.showHookAllow ? 1 : 0,
-      state.thinkingExpanded ? 1 : 0,
-      state.renderToolResult ? 1 : 0,
+      state.thinkingExpanded && message.thinking ? 1 : 0,
+      // An extension draws only the results that stand under a call.
+      message.tool_calls?.length && state.renderToolResult
+        ? `x${state.rendererRev ?? 0}`
+        : 0,
       message.thinking_seconds ?? state.thinkingSeconds?.[message.id] ?? '',
       state.turnUsage?.[message.id]?.seconds ?? '',
       // A child may finish before its title request. Repaint its folded call when the title arrives.
@@ -447,18 +558,27 @@ export function transcriptRows(
         })
         .join('\0') ?? '',
       message.interrupted ? 1 : 0,
+      // A command of this session is drawn after the message it was typed under.
+      message.shell && localIds.has(message.id) ? 1 : 0,
+      // A result is drawn by itself only while its call is not in view.
+      message.role === 'tool' && calledIds.has(message.tool_call_id ?? '')
+        ? 1
+        : 0,
       inKind,
       lead,
     ].join('|');
   const emit = (message: Message): void => {
     if (message.shell) {
       if (!localIds.has(message.id))
-        shellRows({
-          command: message.shell.command,
-          output: message.shell.output,
-          exitCode: message.shell.exit_code,
-          status: message.shell.exit_code === 0 ? 'done' : 'error',
-        });
+        shellRows(
+          {
+            command: message.shell.command,
+            output: message.shell.output,
+            exitCode: message.shell.exit_code,
+            status: message.shell.exit_code === 0 ? 'done' : 'error',
+          },
+          message.shell,
+        );
       for (const shell of localShells.filter(
         (shell) => shell.anchor === message.id,
       ))
@@ -494,14 +614,21 @@ export function transcriptRows(
       let first = true;
       for (const call of message.tool_calls ?? []) {
         const result = toolResults.get(call.id);
-        const shownResult = result
-          ? { ...result, content: withoutHookLines(result.content) }
-          : undefined;
+        let laid = result && resultCache.get(result);
+        const laidKey = [paletteRev(), width, state.showTools, call.name].join(
+          '\0',
+        );
+        if (result && laid?.key !== laidKey) {
+          laid = {
+            key: laidKey,
+            shown: { ...result, content: withoutHookLines(result.content) },
+          };
+          resultCache.set(result, laid);
+        }
+        const shownResult = laid?.shown;
         // A call left without a result by a turn that has ended (interrupted, or a
         // session from an older version) is not running: its lamp stays unlit.
-        const live = state.agentDetail
-          ? ['running', 'waiting'].includes(state.agentDetail.state)
-          : (state.busy || state.waiting) && message === newestReply;
+        const live = (state.busy || state.waiting) && message === newestReply;
         // A subagent folded under its row; one in the background is a job instead.
         const agent = agents.get(call.id);
         const together = agent && call.args.background !== true;
@@ -544,17 +671,18 @@ export function transcriptRows(
           rows.push(
             ...taskSummaryRows(agent, { width, expanded: state.showTools }),
           );
-        if (!shownResult) continue;
-        rows.push(
-          ...(extensionRows(state.renderToolResult?.(shownResult), call, {
+        if (!laid) continue;
+        // An extension may start to draw this tool's results at any time: it is asked again.
+        const drawn =
+          extensionRows(state.renderToolResult?.(laid.shown), call, {
             width,
             expanded: state.showTools,
           }) ??
-            resultRows(call, shownResult, {
-              width,
-              expanded: state.showTools,
-            })),
-        );
+          (laid.rows ??= resultRows(call, laid.shown, {
+            width,
+            expanded: state.showTools,
+          }));
+        for (const row of drawn) rows.push(row);
       }
     } else if (message.role === 'tool') {
       // A result whose call is not in view (the turn was cut short of it).
@@ -723,6 +851,7 @@ function stripRows(
         ),
       ),
       ...(state.hoverJob ? { hover: state.hoverJob } : {}),
+      ...(state.jobText ? { jobText: state.jobText } : {}),
       // A job's tokens: its subagent's and those of the subagents that one started
       tokens: (state.subagents ?? []).reduce(
         (sum, agent) =>
@@ -764,6 +893,7 @@ export function renderScreen(
 ): string[] {
   width = Math.max(12, width);
   height = Math.max(8, height);
+  const laidWidth = Math.max(12, state.layoutWidth ?? width);
   const p = palette();
   const bottom: string[] = [];
   let cursorInBottom: { index: number; col: number } | undefined;
@@ -850,6 +980,7 @@ export function renderScreen(
       ),
     );
   else {
+    forgetCard();
     // The frame says whose turn it is: the rainbow runs while the model works.
     const seconds = (Date.now() - state.started) / 1000;
     const waiting = state.storeWait ? DATABASE_WAIT_STATUS : '';
@@ -973,7 +1104,7 @@ export function renderScreen(
             !backgroundJob(message),
         )?.content;
     transcript = detailRows(agent, {
-      width,
+      width: laidWidth,
       expanded: Boolean(state.thinkingExpanded),
       thinkingSeconds: state.thinkingSeconds,
       result,
@@ -982,45 +1113,65 @@ export function renderScreen(
     // A full-screen page supplies its own rows. Do not lay out the parent's
     // transcript or populate links and prompts that the page would obscure.
     transcript = [];
-  } else
-    transcript = transcriptRows(
-      state,
-      width,
-      !state.dialog && !state.picker ? prompts : undefined,
-      taskLinks,
-    );
+  } else transcript = transcriptRows(state, laidWidth, prompts, taskLinks);
   // A job's page: its band stays under the header, its output scrolls under it.
   let bandRows = band?.rows ?? [];
   if (state.jobDetail) {
     const job = state.jobDetail;
     let output = '';
     try {
-      output = outputTail(job.outputPath, 64_000, Math.max(20, height * 2));
+      const text = plainJobOutput(
+        outputTail(
+          job.outputPath,
+          PAGE_BYTES + MAX_SECRET,
+          Math.max(20, height * 2),
+        ),
+      );
+      output = shownEnd(
+        text,
+        PAGE_BYTES,
+        (text) => state.jobText?.(text, job.sessionId) ?? text,
+      );
     } catch {
       output = 'Output is unavailable.';
     }
     bandRows = jobBand(job, width);
-    transcript = wrap(plainJobOutput(output), width).map(
-      (row) => p.dim + row + p.reset,
-    );
+    transcript = output
+      .split('\n')
+      .flatMap((line) => printedRows(line, width))
+      .map((row) => p.dim + row + p.reset);
   }
   // A device's page: its band under the header, and under that the emulated screen as
   // the device drew it — colours and cursor and all. A bounded tail of lines, as the
-  // job page reads a bounded tail of its file; the page's own keys scroll it.
+  // job page reads a bounded tail of its file; the page's own keys scroll it. Its rows are
+  // drawn once it is known which are in view: find alone needs them all.
+  let deviceRows: ((from: number, end: number) => string[]) | undefined;
   if (state.terminalDetail) {
     const session = state.terminalDetail;
     bandRows = terminalBand(session, width, state.terminalAttached === true);
+    const gone = ['The device screen is gone.'];
     try {
       const lines = terminalScreenLines(session);
       const shown = Math.min(lines, Math.max(20, height * 3));
-      transcript = terminalScreenRows(session, {
-        width,
-        rows: shown,
-        from: lines - shown,
-        cursor: state.terminalAttached === true,
-      });
+      const draw = (from: number, end: number): string[] => {
+        try {
+          return terminalScreenRows(session, {
+            width,
+            rows: end - from,
+            from: lines - shown + from,
+            cursor: state.terminalAttached === true,
+          });
+        } catch {
+          return gone;
+        }
+      };
+      if (state.find) transcript = draw(0, shown);
+      else {
+        transcript = new Array<string>(shown).fill('');
+        deviceRows = draw;
+      }
     } catch {
-      transcript = ['The device screen is gone.'];
+      transcript = gone;
     }
   }
   // A workflow run's page: its band under the header, and under it the two columns, drawn
@@ -1046,7 +1197,9 @@ export function renderScreen(
     transcript = workflow.rows;
   }
   // two header rows (and a page's band) above the transcript
-  const hasPromptLine = prompts.length > 0 && height - bottom.length - 2 > 1;
+  const asking = Boolean(state.dialog || state.picker);
+  const hasPromptLine =
+    !asking && prompts.length > 0 && height - bottom.length - 2 > 1;
   const available = Math.max(
     1,
     height - bottom.length - 2 - bandRows.length - Number(hasPromptLine),
@@ -1066,18 +1219,28 @@ export function renderScreen(
   const anchored =
     anchor &&
     anchor.scroll === state.scroll &&
-    hasPromptLine &&
+    // A card or a list came while the new width was waited for: the place is kept all the same.
+    (hasPromptLine || (asking && anchor.width !== laidWidth)) &&
     !state.find?.query
       ? prompts.find((row) => row.id === anchor.id)
       : undefined;
-  const end = anchored
-    ? Math.max(0, anchored.start + anchor!.offset) + available
-    : state.find?.row !== undefined
-      ? Math.min(
-          transcript.length,
-          state.find.row + Math.max(1, Math.floor((available * 2) / 3)),
-        )
-      : Math.max(available, transcript.length - state.scroll);
+  const top = anchored && Math.max(0, anchored.start + anchor!.offset);
+  // A card hides the first rows of the view it came over. The scroll counts from the last one,
+  // so that the whole view is back when the card goes.
+  if (top !== undefined && asking)
+    state.scroll = Math.max(
+      1,
+      transcript.length - top - (anchor!.rows ?? available),
+    );
+  const end =
+    top !== undefined && !asking
+      ? top + available
+      : state.find?.row !== undefined
+        ? Math.min(
+            transcript.length,
+            state.find.row + Math.max(1, Math.floor((available * 2) / 3)),
+          )
+        : Math.max(available, transcript.length - state.scroll);
   if (state.find?.query)
     transcript = transcript.map((row, index) =>
       index === state.find!.row
@@ -1085,7 +1248,7 @@ export function renderScreen(
         : row,
     );
   const first = Math.min(transcript.length, Math.max(0, end - available));
-  if (anchored)
+  if (anchored && !asking)
     state.scroll = Math.max(1, transcript.length - first - available);
   const reading = prompts.findLast((row) => row.start <= first) ?? prompts[0];
   if (
@@ -1099,9 +1262,15 @@ export function renderScreen(
       id: reading.id,
       offset: first - reading.start,
       scroll: state.scroll,
+      rows: available,
+      width: laidWidth,
     };
-  } else state.promptAnchor = undefined;
+  } else if (!asking || laidWidth === width) state.promptAnchor = undefined;
   // While the welcome is on screen it says who and where; the header hands off to it.
+  state.welcomeAway =
+    state.agentDetail || state.jobDetail || state.terminalDetail || workflow
+      ? Infinity
+      : first - state.welcome.length;
   const rows = headerRows(
     {
       version: state.version,
@@ -1110,13 +1279,7 @@ export function renderScreen(
       workspace: state.workspace,
       branch: state.branch,
       gate: state.gate,
-      welcomeInView:
-        !state.agentDetail &&
-        !state.jobDetail &&
-        !state.terminalDetail &&
-        !workflow &&
-        state.welcome.length > 0 &&
-        first < state.welcome.length,
+      welcomeInView: state.welcomeAway < 0,
     },
     width,
   );
@@ -1138,7 +1301,11 @@ export function renderScreen(
     );
   }
   const headerHeight = rows.length;
-  rows.push(...transcript.slice(first, end));
+  const inView = deviceRows
+    ? deviceRows(first, Math.min(end, transcript.length))
+    : transcript.slice(first, end);
+  for (const row of inView)
+    rows.push(laidWidth > width ? truncateStyled(row, width, false) : row);
   while (rows.length < height - bottom.length) rows.push('');
   rows.push(...bottom);
   state.viewport = {

@@ -11,10 +11,11 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
+  rmSync,
   statSync,
   writeFileSync,
 } from 'node:fs';
-import { dirname, isAbsolute, join, relative, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { PNG } from 'pngjs';
 import {
   VisionService,
@@ -35,7 +36,11 @@ import {
 import type { FileMutations } from '../src/file_mutations.js';
 import { readFileBytes } from '../src/file_access.js';
 import { projectDataDir } from '../src/paths.js';
-import { defaultSettings, saveCredentials } from '../src/settings.js';
+import {
+  defaultSettings,
+  saveCredentials,
+  saveSettings,
+} from '../src/settings.js';
 import { ScriptedModel } from '../src/testing.js';
 import type { CircleEvent } from '../src/events.js';
 import type { ModelResponse, Tool, ToolCall } from '../src/types.js';
@@ -331,6 +336,39 @@ function visionRuntime(
   });
   return runtime;
 }
+
+test('a side vision model that was changed in the files is asked at its own address, with its own key', (t) => {
+  const home = scratch(t);
+  const settings = defaultSettings();
+  settings.vision = {
+    base_url: 'https://first.example/v1',
+    model: 'one',
+    api_key_ref: 'vision_key',
+  };
+  saveSettings(settings, home);
+  saveCredentials({ vision_key: 'key-of-first' }, home);
+  const runtime = new AgentRuntime({
+    workspace: scratch(t),
+    home,
+    settings: structuredClone(settings),
+    model: new ScriptedModel(),
+    headless: true,
+  });
+  cleanup(t, () => runtime.close());
+  const asked = (): VisionConnection | undefined =>
+    (
+      runtime as unknown as { visionForRun(): VisionConnection | undefined }
+    ).visionForRun();
+  assert.equal(asked()!.apiKey, 'key-of-first');
+  settings.vision.base_url = 'https://second.example/v1';
+  saveSettings(settings, home);
+  saveCredentials({ vision_key: 'key-of-second' }, home);
+  assert.deepEqual(asked(), {
+    baseUrl: 'https://second.example/v1',
+    model: 'one',
+    apiKey: 'key-of-second',
+  });
+});
 
 test('a model that cannot read images has read_file describe the picture, and the vision tool answers only its question', async (t) => {
   const root = realpathSync.native(scratch(t, 'circle-vision-'));
@@ -647,6 +685,8 @@ test('with a side vision model, the screenshot tool takes the picture for a mode
   assert.ok(saved.startsWith(join(root, 'projects')));
   // the window was listed once and the screen captured once
   assert.equal(calls.length, 2);
+  await runtime.deleteSession();
+  assert.equal(existsSync(saved), false);
 });
 
 test('without a side vision model the screenshot tool still takes nothing, and its error says why', async (t) => {
@@ -728,6 +768,8 @@ test('a browser screenshot for such a model is saved under the run data and desc
   const saved = result.match(/saved as (\S+\.png)/)![1]!;
   assert.ok(existsSync(saved));
   assert.ok(saved.startsWith(join(root, 'projects')));
+  await runtime.deleteSession();
+  assert.equal(existsSync(saved), false);
 });
 
 test('a model without vision can explicitly save a browser screenshot as a file', async (t) => {
@@ -874,6 +916,8 @@ test('save-only is explicit for a model that can read images too', async (t) => 
   assert.ok(saved);
   assert.deepEqual(readFileSync(saved), picture);
   assert.equal(results.save!.attachments?.length ?? 0, 0);
+  await runtime.deleteSession();
+  assert.equal(existsSync(saved), false);
 });
 
 test('a picture given with the prompt is saved under the run data and its path stays in the message', async (t) => {
@@ -930,6 +974,8 @@ test('a picture given with the prompt is saved under the run data and its path s
     ),
     { event: 'images_left_out', model: 'scripted', count: 1, saved: true },
   );
+  await runtime.deleteSession();
+  assert.equal(existsSync(saved), false);
 });
 
 test('an unknown model whose endpoint refuses pictures is marked text-only, and the next request carries the paths only', async (t) => {
@@ -1215,31 +1261,32 @@ test('only an endpoint that says the model takes no pictures marks it text-only'
     assert.equal(endpointRefusesImages(said), false, said);
 });
 
-test('saveMediaAttachment writes each picture once under the folder it is given', (t) => {
+test('saveMediaAttachment writes each picture once for its conversation under the folder it is given', (t) => {
   const root = scratch(t, 'circle-vision-');
   const folder = join(root, 'media');
   const picture = makeAttachment(png(3, 2), 'image/png', 'a.png');
-  const first = saveMediaAttachment(folder, picture);
+  const first = saveMediaAttachment(folder, picture, 'one');
   assert.ok(first.startsWith(join(folder, 'images')));
   assert.ok(first.endsWith('.png'));
   assert.deepEqual(readFileSync(first), Buffer.from(picture.data, 'base64'));
-  assert.equal(saveMediaAttachment(folder, picture), first);
-  assert.equal(root.length > 0, true);
+  assert.equal(saveMediaAttachment(folder, picture, 'one'), first);
+  // Another conversation has it by itself: the first one takes its own along when it is deleted
+  assert.notEqual(saveMediaAttachment(folder, picture, 'two'), first);
 });
 
 test('a saved picture is whole: a cut-off file under its name is replaced, a copy another save wrote meanwhile is kept, and no temporary file stays', (t) => {
   const root = scratch(t, 'circle-vision-');
   const picture = makeAttachment(png(9, 7), 'image/png', 'a.png');
   const bytes = Buffer.from(picture.data, 'base64');
-  const target = join(root, 'images', picture.sha256.slice(0, 16) + '.png');
-  mkdirSync(dirname(target), { recursive: true });
+  const target = saveMediaAttachment(root, picture, 'one');
   // what a crash in the middle of a write left behind
   writeFileSync(target, bytes.subarray(0, 10));
-  assert.equal(saveMediaAttachment(root, picture), target);
+  assert.equal(saveMediaAttachment(root, picture, 'one'), target);
   assert.deepEqual(readFileSync(target), bytes);
   // another Circle saves the same picture while this save is under way
   const other = makeAttachment(png(8, 8), 'image/png', 'b.png');
-  const otherTarget = join(root, 'images', other.sha256.slice(0, 16) + '.png');
+  const otherTarget = saveMediaAttachment(root, other, 'one');
+  rmSync(otherTarget);
   let raced = false;
   const racing = {
     ...other,
@@ -1251,17 +1298,14 @@ test('a saved picture is whole: a cut-off file under its name is replaced, a cop
       return other.data;
     },
   };
-  assert.equal(saveMediaAttachment(root, racing), otherTarget);
+  assert.equal(saveMediaAttachment(root, racing, 'one'), otherTarget);
   assert.deepEqual(
     readFileSync(otherTarget),
     Buffer.from(other.data, 'base64'),
   );
   assert.deepEqual(
     readdirSync(join(root, 'images')).sort(),
-    [
-      other.sha256.slice(0, 16) + '.png',
-      picture.sha256.slice(0, 16) + '.png',
-    ].sort(),
+    [basename(target), basename(otherTarget)].sort(),
   );
 });
 

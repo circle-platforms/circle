@@ -13,6 +13,9 @@ export const dialogs: Record<string, string> = {
     '下一步可选择提供商预设，或填写模型 ID。密钥和模型未经验证。',
   'Next asks this endpoint for its online model list. You can also type a model id.':
     '下一步会获取端点的线上模型列表，也可手填模型 ID。',
+  'Next checks the key and asks for the models it can use.':
+    '下一步会检查密钥，并获取可用的模型。',
+  'Make a key at {page}, under API keys.': '在 {page} 的 API keys 页创建密钥。',
   'Enter your resource base URL and deployment name. Public model names are not deployment names.':
     '请填写资源的 API 地址和部署名。公开模型名不等于部署名。',
   'provider models · access unverified': '提供商模型 · 访问权限未验证',
@@ -178,6 +181,8 @@ export const dialogs: Record<string, string> = {
   'response sent to Circle': '答复已发送给 Circle',
   'Delete “{title}” and its saved conversation?':
     '删除“{title}”及其保存的对话？',
+  'Its tasks go too, except those you wrote to or ran something in and those another session uses. The files they changed stay.':
+    '它的任务会一起删除，手动发过消息、运行过命令的和其他会话仍在使用的除外。任务改过的文件会保留。',
   'Quitting stops Circle and the background jobs it started.':
     '退出会停止 Circle 及其启动的后台任务。',
   'send; while Circle works, it reads it after its current step':

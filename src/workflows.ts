@@ -5,6 +5,7 @@ import {
   mkdirSync,
   readFileSync,
   readdirSync,
+  statSync,
   writeFileSync,
 } from 'node:fs';
 import { rename, writeFile } from 'node:fs/promises';
@@ -21,6 +22,7 @@ import {
   workflowLabelText,
 } from './workflow_command.js';
 import {
+  MAX_DESCRIPTION,
   ScriptWorker,
   WORKFLOW_NAME,
   type PreparedScript,
@@ -82,6 +84,8 @@ export interface AgentRequest {
   index: number;
   prompt: string;
   label: string;
+  /** Which send of its label it is in its phase, from 1. */
+  send: number;
   phase: string;
   schema?: Record<string, unknown>;
   model?: string;
@@ -90,6 +94,40 @@ export interface AgentRequest {
   command?: string;
   timeout?: number;
   maxDurationMs?: number;
+}
+/**
+ * What a run knows one attempt of an agent as. It is kept with the agent's own conversation from its start, so that a
+ * list of subagents can say where each belongs whatever became of the run: ended, relaunched, of an earlier start or cut
+ * off.
+ */
+export interface AgentOrigin {
+  run: string;
+  /** The workflow's name. */
+  workflow: string;
+  phase: string;
+  label: string;
+  /** Its place in the order the run started its agents, from 0. */
+  index: number;
+  /** Which send of its label it is in its phase, from 1. */
+  send: number;
+  /** From 1, and higher once it started over after a stall. */
+  attempt: number;
+}
+/** The origin a session keeps, or nothing: for a subagent no run started, and for text that is no origin. */
+export function readAgentOrigin(text: unknown): AgentOrigin | undefined {
+  if (typeof text !== 'string') return undefined;
+  try {
+    const { run, workflow, phase, label, index, send, attempt } = JSON.parse(
+      text,
+    ) as AgentOrigin;
+    return [run, workflow, phase, label].every(
+      (value) => typeof value === 'string',
+    ) && [index, send, attempt].every((value) => Number.isSafeInteger(value))
+      ? { run, workflow, phase, label, index, send, attempt }
+      : undefined;
+  } catch {
+    return undefined;
+  }
 }
 /** What one attempt of an agent tells the run while it works. */
 export interface AttemptHooks {
@@ -342,18 +380,64 @@ async function replaceFile(path: string, text: string): Promise<void> {
       await delay(10 * attempt);
     }
 }
-/** The runs one conversation kept in a project's runs folder, newest first. */
-export function savedRuns(root: string, sessionId: string): RunRecord[] {
+/** A record as it was last read: which file it was, whose run, and the run itself for the conversation that asked. */
+export interface ReadRun {
+  file: string;
+  sessionId: string;
+  record?: RunRecord;
+}
+/** Which file is there: another one is put in its place for every change, with a number and times of its own. */
+function fileNow(path: string): string | undefined {
+  try {
+    const { ino, size, mtimeNs, ctimeNs } = statSync(path, { bigint: true });
+    return [ino, size, mtimeNs, ctimeNs].join(':');
+  } catch {
+    return undefined;
+  }
+}
+/**
+ * The runs one conversation kept in a project's runs folder, newest first. With `read`, which
+ * holds what was read before by folder name, only the records that changed since are read.
+ */
+export function savedRuns(
+  root: string,
+  sessionId: string,
+  read = new Map<string, ReadRun>(),
+): RunRecord[] {
   let names: string[];
   try {
     names = readdirSync(root);
   } catch {
+    read.clear();
     return [];
   }
+  const there = new Set(names);
+  for (const name of read.keys()) if (!there.has(name)) read.delete(name);
   return names
     .flatMap((name) => {
-      const record = readRunRecord(join(root, name));
-      return record?.sessionId === sessionId ? [record] : [];
+      const folder = join(root, name);
+      // Looked at before the text is read: a change in between shows the next time
+      const file = fileNow(join(folder, 'run.json'));
+      if (!file) return [];
+      const known = read.get(name);
+      if (
+        known?.file === file &&
+        (known.sessionId !== sessionId || known.record)
+      )
+        return known.sessionId === sessionId ? [known.record!] : [];
+      const record = readRunRecord(folder);
+      // One that could not be read is tried again
+      if (!record) {
+        read.delete(name);
+        return [];
+      }
+      const own = record.sessionId === sessionId;
+      read.set(name, {
+        file,
+        sessionId: record.sessionId,
+        ...(own ? { record } : {}),
+      });
+      return own ? [record] : [];
     })
     .sort((a, b) => b.started - a.started);
 }
@@ -379,19 +463,20 @@ export function cutOff(run: WorkflowRunView): WorkflowRunView {
   };
 }
 
-const firstLine = (text: string, width = 80): string => {
-  const line = text.split('\n').find((part) => part.trim()) ?? '';
-  const plain = line.replace(/\s+/g, ' ').trim();
-  return plain.length > width ? plain.slice(0, width - 1) + '…' : plain;
+const firstLine = (
+  text: string,
+  width = 80,
+  cut = (_text: string, at: number): number => at,
+): string => {
+  const line = (text.split('\n').find((part) => part.trim()) ?? '').trim();
+  const plain = (part: string) => part.replace(/\s+/g, ' ');
+  if (plain(line).length <= width) return plain(line);
+  // Cut before its blanks are joined: a value with two in a row is known only as it was saved
+  const fits = new RegExp(`^(?:\\s+|\\S){${width - 1}}`).exec(line)![0];
+  return plain(line.slice(0, cut(line, fits.length))) + '…';
 };
 const asText = (value: unknown): string =>
   typeof value === 'string' ? value : (JSON.stringify(value, null, 2) ?? '');
-/** The start of what an agent returned, on one line. */
-const preview = (value: unknown): string =>
-  firstLine(
-    typeof value === 'string' ? value : (JSON.stringify(value) ?? 'null'),
-  );
-
 /** A fixed number of places: an agent waits for one, in the order it was started. */
 class Slots {
   private queue: { go: () => void; signal: AbortSignal; drop: () => void }[] =
@@ -460,6 +545,12 @@ export interface WorkflowRunOptions {
   runner: AgentRunner;
   commandRunner?: CommandRunner;
   maskCommand?: (text: string) => string;
+  /**
+   * The last place up to `at` where a line can be cut with no part of a saved secret's value left:
+   * one that stays as the model or the person wrote it is shown whole or not at all, since what
+   * hides it for the desktop knows only the whole.
+   */
+  cut?: (text: string, at: number) => number;
   /** Checks an agent type before the agent starts: why it cannot be used, or nothing. */
   checkAgentType?: (name: string) => string | undefined;
   /** The run this one relaunches: its journal is replayed. */
@@ -522,7 +613,7 @@ export class WorkflowRun {
       id: options.id,
       sessionId: options.sessionId,
       name: meta.name,
-      description: meta.description,
+      description: meta.description.slice(0, MAX_DESCRIPTION),
       status: 'running',
       phases: meta.phases.map((phase) => ({
         title: phase.title,
@@ -610,6 +701,20 @@ export class WorkflowRun {
     call.stopped = true;
     call.abort.abort(new Error('stopped'));
     return true;
+  }
+  private mask(text: string): string {
+    return this.options.maskCommand?.(text) ?? text;
+  }
+  private line(text: string, width?: number): string {
+    return firstLine(text, width, this.options.cut);
+  }
+  /** The start of what an agent returned, on one line. */
+  private preview(value: unknown): string {
+    return this.line(
+      this.mask(
+        typeof value === 'string' ? value : (JSON.stringify(value) ?? 'null'),
+      ),
+    );
   }
   private changed(): void {
     this.options.changed?.(this.view);
@@ -771,11 +876,20 @@ export class WorkflowRun {
     const index = this.calls.length;
     const phase = text('phase') ?? this.phase;
     this.notePhase(phase);
-    const label = text('label') ?? firstLine(parsed.prompt, 60);
+    // Masked before it is cut: the start of a secret's value would be no value to mask any more
+    const label = text('label') ?? this.line(this.mask(parsed.prompt), 60);
     const request: AgentRequest = {
       index,
       prompt: parsed.prompt,
       label,
+      send:
+        1 +
+        this.calls.filter(
+          ({ request }) =>
+            request.command === undefined &&
+            request.phase === phase &&
+            request.label === label,
+        ).length,
       phase,
       ...(schema ? { schema } : {}),
       ...(text('model') ? { model: text('model') } : {}),
@@ -845,16 +959,18 @@ export class WorkflowRun {
     const phase = text('phase') ?? this.phase;
     this.notePhase(phase);
     const custom = text('label');
-    const label = custom ?? '$ ' + firstLine(command, 58);
-    const masked = this.options.maskCommand?.(command) ?? command;
+    const masked = this.mask(command);
+    const label = custom ?? '$ ' + this.line(masked, 58);
+    const mask = (text: string): string => this.mask(text);
     const display =
       custom !== undefined
-        ? workflowLabelText(this.options.maskCommand?.(custom) ?? custom)
-        : '$ ' + firstLine(workflowCommandLabel(masked), 58);
+        ? workflowLabelText(mask(custom))
+        : '$ ' + this.line(workflowCommandLabel(masked, mask), 58);
     const request: AgentRequest = {
       index,
       prompt: '',
       label,
+      send: 1,
       phase,
       command,
       timeout: (timeout as number | undefined) ?? COMMAND_SECONDS,
@@ -865,7 +981,7 @@ export class WorkflowRun {
     this.commands++;
     this.issue(request, key, this.stallMs(), ends, {
       label: display,
-      preview: workflowCommandPreview(masked),
+      preview: workflowCommandPreview(masked, mask),
     });
   }
   private issue(
@@ -1009,7 +1125,7 @@ export class WorkflowRun {
     const result = call.cached?.result;
     this.settled(call);
     call.view.state = 'cached';
-    call.view.result = preview(result ?? null);
+    call.view.result = this.preview(result ?? null);
     this.record({ t: 'end', i: call.index, status: 'done', result });
     this.progress(`${call.view.label}: saved result`);
     this.changed();
@@ -1078,7 +1194,7 @@ export class WorkflowRun {
     call.view.ended = Date.now();
     if ('value' in outcome) {
       call.view.state = 'done';
-      call.view.result = preview(outcome.value);
+      call.view.result = this.preview(outcome.value);
       this.record({
         t: 'end',
         i: call.index,

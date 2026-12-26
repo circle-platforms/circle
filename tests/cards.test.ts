@@ -604,6 +604,99 @@ test('a secret is typed masked and capped, an empty one is refused, and the draf
   assert.equal(s.app.state.draft, 'draft');
 });
 
+test('a waiting card wraps a long line once, not on every beat and key, and keeps nothing of it once it is answered', async (t) => {
+  const original = palette();
+  t.after(() => setPalette(original));
+  const line =
+    '{' +
+    Array.from({ length: 1500 }, (_, i) => `"key_${i}":"第 ${i} 项"`).join(
+      ', ',
+    ) +
+    '}';
+  const s = session(t, [
+    calls('a1', {
+      id: 'write',
+      name: 'write_file',
+      args: { file_path: 'one.json', content: line },
+    }),
+    answer('a2', 'understood'),
+  ]);
+  const run = s.runtime.harness.run('write it');
+  await until(() => Boolean(s.app.state.dialog));
+  s.screen();
+  let laidOut = 0;
+  const segment = Intl.Segmenter.prototype.segment;
+  t.mock.method(
+    Intl.Segmenter.prototype,
+    'segment',
+    function (this: Intl.Segmenter, text: string) {
+      laidOut += text.length;
+      return segment.call(this, text);
+    },
+  );
+  const first = s.screen();
+  assert.match(first, /"key_0":"第 0 项"/);
+  assert.match(first, /… \+\d+ lines/);
+  for (const name of ['down', 'down', 'enter']) s.key(name);
+  s.type('not this file');
+  assert.match(s.screen(), /› not this file▏/);
+  assert.ok(laidOut < line.length / 2, `${laidOut} characters laid out`);
+  // What is kept is the text by its width: another width, palette or text is drawn as it is.
+  const dialog = s.app.state.dialog!;
+  for (const colours of [
+    buildPalette(...DEFAULT_DARK),
+    buildPalette(...DEFAULT_LIGHT),
+  ]) {
+    setPalette(colours);
+    const kept = dialogRows(dialog, 100, 400);
+    for (const row of dialogRows(dialog, 61, 400))
+      assert.equal(stringWidth(row), 61);
+    assert.deepEqual(dialogRows(dialog, 100, 400), kept);
+    assert.ok(kept[4]!.includes(colours.write_bg.slice(2, -1)));
+    const text = kept.map((row) => stripAnsi(row).slice(1, -1).trim()).join('');
+    assert.ok(text.replaceAll(' ', '').includes('"key_1499":"第1499项"}'));
+  }
+  const said = (text: string) =>
+    cardRows({ ...dialog, lines: [{ text }] }, 60)
+      .map(stripAnsi)
+      .join('\n');
+  assert.match(said('token abc-123'), /token abc-123/);
+  assert.match(said('token API_KEY'), /token API_KEY/);
+  assert.doesNotMatch(said('token API_KEY'), /abc-123/);
+  dialogRows(dialog, 100, 40);
+  s.key('enter');
+  await run;
+  assert.equal(s.app.state.dialog, undefined);
+  s.screen();
+  laidOut = 0;
+  dialogRows(dialog, 100, 40);
+  assert.ok(laidOut >= line.length, 'the answered card was forgotten');
+});
+
+test('a card of many lines colours only the rows it shows', (t) => {
+  const original = palette();
+  t.after(() => setPalette(original));
+  // Every row that is coloured reads the reset code
+  let resets = 0;
+  setPalette({
+    ...original,
+    get reset() {
+      resets++;
+      return original.reset;
+    },
+  });
+  const body = Array.from({ length: 2000 }, (_, i) => `row ${i}`).join('\n');
+  const rows = cardRows(
+    { title: 'write_file', body, options: ['yes', 'no'], focus: 0 },
+    60,
+    20,
+  ).map((row) => stripAnsi(row).trim());
+  assert.equal(rows.length, 20);
+  assert.ok(rows.includes('row 14'));
+  assert.ok(rows.includes('… +1985 lines'));
+  assert.ok(resets < 100, `the reset code was read ${resets} times`);
+});
+
 test('cards keep their width on dark and light palettes, wrap a command at spaces, tint the asking tool, and keep the options on a short screen', (t) => {
   const original = palette();
   t.after(() => setPalette(original));

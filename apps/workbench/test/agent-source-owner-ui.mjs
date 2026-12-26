@@ -5,7 +5,10 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createServer } from 'vite';
 import { launchTestBrowser } from './helpers/browser.mjs';
-import { WorkspaceDocuments } from '../../desktop/src/workspace/documents.ts';
+import {
+  WorkspaceDocuments,
+  changedFiles,
+} from '../../desktop/src/workspace/documents.ts';
 const temp = await mkdtemp(join(tmpdir(), 'child-owner-')),
   parent = join(temp, 'parent'),
   child = join(temp, 'child');
@@ -38,7 +41,7 @@ const changed = async (id) => {
     seq,
     cursor: { seq, offset: seq * 100 },
     at: new Date().toISOString(),
-    data: { kind: 'files', snapshot },
+    data: { kind: 'files', snapshot: changedFiles(snapshot) },
   };
   journal.push(event);
   for (const stream of streams)

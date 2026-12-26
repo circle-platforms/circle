@@ -55,8 +55,16 @@ import {
 } from '../settings.js';
 import {
   availableModels,
+  keptModels,
+  modelRow,
   type ConnectionModels,
 } from '../connection_models.js';
+import { openCodeNote } from '../opencode.js';
+import {
+  planUsageLine,
+  PlanUsageReader,
+  type PlanUsageView,
+} from '../plan_usage.js';
 import { PROVIDER_PRESETS } from '../providers.js';
 import { SetupCard, SetupFlow } from './setup_flow.js';
 import {
@@ -79,7 +87,7 @@ import { dismissWhatsNew, pendingWhatsNew } from '../whats_new_state.js';
 import { whatsNewRows } from './whats_new_rows.js';
 import { renderScreen, type ScreenCursor, type ScreenState } from './render.js';
 import { InputHistory } from './input_history.js';
-import { Composer } from './composer.js';
+import { Composer, followCursor } from './composer.js';
 import { TranscriptFind } from './transcript_find.js';
 import { InteractionQueue, ParkedDraft } from './interaction_queue.js';
 import {
@@ -194,13 +202,13 @@ import { loadProfiles, saveProfiles } from '../terminal/profiles.js';
 import { TrustedHostKeys } from '../terminal/hostkeys.js';
 import { terminalKeyBytes } from '../terminal/keys.js';
 import type { TerminalApproval } from '../terminal/protocol.js';
-import { loadSecrets } from '../secrets.js';
+import { loadSecrets, shownEach } from '../secrets.js';
 import { KnowledgeService } from '../knowledge/service.js';
 import { knowledgeLamp, knowledgeSyncNotice } from './knowledge_view.js';
 import { isSignInRow, signInChanges } from './sign_in_notice.js';
 import { COMMAND_MARK, DONE_MARK, WAITING_MARK } from './notice_marks.js';
 import { commandEcho, commandHistory } from './command_echo.js';
-import { PROTOCOLS } from '../protocols.js';
+import { OPENCODE_PROTOCOL, pricedPerCall, PROTOCOLS } from '../protocols.js';
 import { JobWake, unsaidNotices, waitingSentence } from '../job_wake.js';
 import {
   HUB_SERVER,
@@ -254,6 +262,10 @@ interface SessionView {
 }
 /** The command being run, as it was typed, until the conversation has shown it above the first line it leaves there. */
 const typedCommand = new AsyncLocalStorage<{ text: string; shown: boolean }>();
+// A layout of the whole conversation that takes longer than a frame is put off while the
+// window's edge is dragged. A few rows never take that long, whatever else slowed their frame.
+const SLOW_LAYOUT_MS = 16;
+const SHORT_ROWS = 500;
 export class SessionApp {
   private view!: SessionView;
   private selectedView!: SessionView;
@@ -283,6 +295,8 @@ export class SessionApp {
   private knownModelsEndpoint = '';
   private knownModelsStatus?: ConnectionModels['status'];
   private knownModelsDetail = '';
+  /** How much of the connection's plan is used, for /usage, /login and /models. */
+  private readonly planUsage: PlanUsageReader;
   private runScopeOnly?: boolean;
   /** Optional override for running terminal upgrades in tests. */
   upgradeRunner?: (
@@ -427,6 +441,14 @@ export class SessionApp {
     detail?: string;
     saved: SubagentView[];
     views: NonNullable<ScreenState['subagents']>;
+    /** What each one's messages come to, by the head they were read at. */
+    read: Map<
+      string,
+      { head: string | null } & Pick<
+        SubagentView,
+        'messages' | 'state' | 'tokens'
+      >
+    >;
   };
   private activityVersion = 0;
   // The terminal's and the system's clipboard; tests put their own in its place.
@@ -463,17 +485,26 @@ export class SessionApp {
   // and is drawn once, before anything else in the read and at its end.
   private wheelBatch = false;
   private wheelPending = false;
+  // A drag sends a report for every cell the mouse crosses; those of one read are drawn once too.
+  private selectionPending = false;
+  // An input method, dictation or a paste without marks sends many characters in one read: they
+  // are drawn once, and so are the cursor keys held while the last frame was drawn.
+  private editPending = false;
+  private drawnInRead = false;
+  // Where the last frame parked the cursor
+  private frameCursor?: ScreenCursor;
   private dataListener = (data: string): void => {
     if (this.externalEditor) return;
     const events = this.input.feed(data);
     let drop = false;
     this.wheelBatch = true;
+    this.drawnInRead = false;
     try {
       for (const event of events) {
         if (drop && event.type === 'key') continue;
-        // a click after the wheel lands on what the wheel brought into view
-        if (event.type !== 'mouse' || event.action !== 'wheel')
-          this.flushWheel();
+        // A click after the wheel lands on what the wheel brought into view, and enter after
+        // text acts on what a frame reads from the runtime
+        if (!this.canWait(event)) this.flushFrame();
         const open = Boolean(this.state.dialog);
         this.handle(event);
         // Keys already in this burst were typed at the card. Closing it must
@@ -482,12 +513,24 @@ export class SessionApp {
       }
     } finally {
       this.wheelBatch = false;
-      this.flushWheel();
+      this.flushFrame();
+      if (this.selectionPending) this.repaintSelection();
     }
   };
-  private flushWheel(): void {
-    if (!this.wheelPending) return;
+  /** Whether an event needs nothing of the frame that was put off: the wheel after the wheel, an edit after an edit. */
+  private canWait(event: InputEvent): boolean {
+    if (event.type === 'mouse')
+      return this.wheelPending && event.action === 'wheel';
+    return (
+      this.editPending &&
+      event.type === 'key' &&
+      this.composer.onlyEdits(this.remap[event.key] || event.key, event.char)
+    );
+  }
+  private flushFrame(): void {
+    if (!this.wheelPending && !this.editPending) return;
     this.wheelPending = false;
+    this.editPending = false;
     this.repaint();
   }
   // A terminal that gets shorter drops rows at the top and moves the rest up, and a width
@@ -495,8 +538,30 @@ export class SessionApp {
   // written again, as ctrl+l does, without clearing, which would flicker during a drag.
   private resizeListener = (): void => {
     this.screen.invalidate();
+    if (
+      this.relayoutMs > SLOW_LAYOUT_MS &&
+      (this.state.viewport?.total ?? 0) > SHORT_ROWS &&
+      (process.stdout.columns || 80) !== this.laidColumns
+    ) {
+      if (this.resizeTimer) clearTimeout(this.resizeTimer);
+      this.resizeTimer = setTimeout(
+        () => {
+          this.resizeTimer = undefined;
+          this.repaint();
+        },
+        Math.min(400, Math.max(80, this.relayoutMs)),
+      );
+    }
     this.repaint();
   };
+  // Dragging a window edge reports every width on the way, and a new width lays the whole
+  // conversation out. Where that takes long it keeps the width it has, cut to the window, until
+  // the edge has stood still: set while it is waited for.
+  private resizeTimer?: NodeJS.Timeout;
+  // The columns the conversation is laid out at, and how long that takes: the last change of
+  // them, or a slower frame since, such as the first one of a conversation that was opened
+  private laidColumns = 0;
+  private relayoutMs = 0;
   // The terminal and the process as lending the screen out uses them (ctrl+z to the shell,
   // /editor to $EDITOR). Tests put their own in place.
   terminal: {
@@ -557,6 +622,7 @@ export class SessionApp {
     public settings: CircleSettings,
   ) {
     this.settingsFolder = startFolder;
+    this.planUsage = new PlanUsageReader(home);
     const keys = loadRemap(home);
     this.remap = keys.remap;
     this.keyProblems = keys.problems;
@@ -663,7 +729,7 @@ export class SessionApp {
     view.selection = new MouseSelection({
       scroll: (delta) => this.inView(view, () => this.scrollTranscript(delta)),
       copy: (text) => this.inView(view, () => this.copySelection(text)),
-      repaint: () => this.repaint(),
+      repaint: () => this.inView(view, () => this.repaintSelection()),
     });
     view.interactions = new InteractionQueue(
       () =>
@@ -692,7 +758,8 @@ export class SessionApp {
         void this.command(name, '').catch((error) => this.fail(error)),
       flash: (text) => this.flash(text),
       commands: () => this.completionCommands(),
-      files: (partial, limit) => complete(partial, this.workspace, limit),
+      files: (partial, limit, walk) =>
+        complete(partial, this.workspace, limit, walk),
       folders: (partial, limit) =>
         completeFolder(partial, this.workspace, limit),
     });
@@ -737,22 +804,40 @@ export class SessionApp {
     }, FRAME_BEAT_MS);
     this.repaint();
   }
-  private repaint(): void {
-    // A repaint can come from work that settles after leaving (a stopped job, a late reply):
-    // the session store may be closed by then.
-    if (
+  // A repaint can come from work that settles after leaving (a stopped job, a late reply):
+  // the session store may be closed by then.
+  private get mayDraw(): boolean {
+    return !(
       this.view !== this.selectedView ||
       this.ended ||
       this.externalEditor ||
       (this.runtime?.isClosing &&
         this.sessions?.lifecycle(this.runtime.session.id) !== 'deleting')
-    )
+    );
+  }
+  // The mouse moved the selection and nothing else changed: the last frame is drawn again with
+  // it. Laying the conversation out anew for every cell the mouse crosses made a long one crawl.
+  private repaintSelection(): void {
+    if (this.wheelBatch) {
+      this.selectionPending = true;
       return;
+    }
+    this.selectionPending = false;
+    if (!this.mayDraw) return;
+    const rows = this.selection.painted();
+    if (rows.length) this.screen.render(rows, this.frameCursor);
+    else this.repaint();
+  }
+  private repaint(): void {
+    if (!this.mayDraw) return;
     // A direct draw supersedes any coalesced frame still waiting.
     if (this.renderTimer) clearTimeout(this.renderTimer);
     this.renderTimer = undefined;
     this.renderQueued = false;
     this.wheelPending = false;
+    this.editPending = false;
+    this.selectionPending = false;
+    this.drawnInRead = true;
     this.lastRenderAt = performance.now();
     if (this.runtime && !this.runtime.isClosing) {
       this.state.messages = this.undo.visible(this.runtime.harness.messages);
@@ -842,11 +927,10 @@ export class SessionApp {
           USD: (costs.estimated_amounts?.USD ?? 0) + extra,
         };
       }
-      // A ChatGPT plan has no cost to show, not even an unknown one.
-      this.state.costText =
-        this.settings.auth.protocol === 'chatgpt'
-          ? ''
-          : formatCosts([costs], priced);
+      // A plan has no cost to show, not even an unknown one.
+      this.state.costText = pricedPerCall(this.settings.auth.protocol)
+        ? formatCosts([costs], priced)
+        : '';
       this.state.jobs = this.runtime.jobs.list();
       const terminals = this.terminalManager;
       this.state.terminals = terminals?.views(this.runtime.session.id) ?? [];
@@ -878,37 +962,56 @@ export class SessionApp {
         this.state.subagents = current.views;
       } else {
         // Changing focus or streaming a token only changes the live overlay.
-        // Persisted titles, child membership and checkpoints follow the store.
-        const collect = (parent: string): SubagentView[] =>
-          store.children(parent).flatMap((session) => {
-            const messages = store.messages(session.id);
-            const last = messages.at(-1);
-            const saved: SubagentView = {
+        // Persisted titles, child membership and checkpoints follow the store: the list is
+        // read again with every write, the messages of one only when its head has moved.
+        const known = cache?.store === store ? cache.read : undefined;
+        const read: NonNullable<typeof cache>['read'] =
+          current?.read ?? new Map();
+        const collect = (): SubagentView[] =>
+          store.descendants(sessionId).map((session) => {
+            let one = known?.get(session.id);
+            if (one?.head !== session.head) {
+              const messages = store.messages(session.id);
+              const last = messages.at(-1);
+              one = {
+                head: session.head,
+                messages,
+                state:
+                  last?.role === 'assistant' && !last.tool_calls?.length
+                    ? 'done'
+                    : 'interrupted',
+                tokens: messages.reduce(
+                  (sum, m) =>
+                    sum +
+                    (m.usage?.input_tokens ?? 0) +
+                    (m.usage?.output_tokens ?? 0),
+                  0,
+                ),
+              };
+            }
+            read.set(session.id, one!);
+            const { messages, state, tokens } = one!;
+            return {
               id: session.id,
               name: session.title.split(':')[0] || 'subagent',
               description: session.title,
               summary: session.agent_summary ?? undefined,
               messages,
-              state:
-                last?.role === 'assistant' && !last.tool_calls?.length
-                  ? 'done'
-                  : 'interrupted',
+              state,
               started: session.created,
               updated: session.updated,
-              tokens: messages.reduce(
-                (sum, m) =>
-                  sum +
-                  (m.usage?.input_tokens ?? 0) +
-                  (m.usage?.output_tokens ?? 0),
-                0,
-              ),
+              tokens,
             };
-            return [saved, ...collect(session.id)];
           });
-        const saved = current?.saved ?? collect(sessionId);
-        const views = saved.map((base) => {
+        const saved = current?.saved ?? collect();
+        // At every rebuild: a secret can have been saved since the last one
+        const descriptions = shownEach(
+          saved.map((base) => base.description),
+          (text) => this.runtime!.redact(text, {}),
+        );
+        const views = saved.map((base, index) => {
           const activity = this.agentActivity.get(base.id);
-          const description = this.runtime!.redact(base.description, {});
+          const description = descriptions[index]!;
           if (!activity) return { ...base, description };
           return {
             ...base,
@@ -934,6 +1037,7 @@ export class SessionApp {
           detail,
           saved,
           views,
+          read,
         };
         this.state.subagents = views;
       }
@@ -953,13 +1057,13 @@ export class SessionApp {
       this.state.agentDetail = this.state.subagents.find(
         (agent) => agent.id === this.agents.detail,
       );
+      this.state.jobText = this.runtime.jobs.redact;
       if (this.state.jobDetail)
         this.state.jobDetail = this.runtime.jobs.get(this.state.jobDetail.id);
       // The run's page and the strip's workflow rows read the runs. Pages are exclusive: with
       // another one open, or its run gone, the run's page is closed.
-      // An open page may be of a run the folder keeps; the strip's rows need only the runs started here.
       this.state.workflowRuns = this.state.workflowPage
-        ? this.runtime.workflowRunViews()
+        ? this.workflowPageRuns(this.state.workflowPage.run)
         : this.runtime.jobs
               .list()
               .some((job) => job.workflow && job.status === 'running')
@@ -987,6 +1091,7 @@ export class SessionApp {
             );
           }
         : undefined;
+      this.state.rendererRev = this.runtime.extensions.rendererRev();
       this.state.renderToolResult = (message) => {
         const renderer = this.runtime!.extensions.renderer(message.name || '');
         if (!renderer) return undefined;
@@ -1016,13 +1121,28 @@ export class SessionApp {
     if (!this.runtime?.isClosing) this.syncStatus();
     else this.state.busy = false;
     const cursor: { value?: ScreenCursor } = {};
-    const rows = renderScreen(
-      this.state,
-      process.stdout.columns || 80,
-      process.stdout.rows || 24,
-      cursor,
-    );
+    const columns = process.stdout.columns || 80;
+    const laidColumns = this.resizeTimer ? this.laidColumns : columns;
+    this.state.layoutWidth = laidColumns;
+    const draw = () =>
+      renderScreen(this.state, columns, process.stdout.rows || 24, cursor);
+    const begun = performance.now();
+    let rows = draw();
+    const took = performance.now() - begun;
+    if (
+      this.state.welcomeAway! < 0 &&
+      this.welcomeState.behind &&
+      !this.runtime?.isClosing
+    ) {
+      // It came into view: the frame that shows it has what is there now
+      this.renewWelcome();
+      rows = draw();
+    }
+    if (laidColumns !== this.laidColumns || took > this.relayoutMs)
+      this.relayoutMs = took;
+    this.laidColumns = laidColumns;
     this.frameRows = rows;
+    this.frameCursor = cursor.value;
     this.screen.render(this.selection.frame(rows, this.state), cursor.value);
     this.sizeOpenTerminal();
   }
@@ -1054,9 +1174,63 @@ export class SessionApp {
       this.repaint();
     }, wait);
   }
+  // The welcome's rows: what of them a saved message can change waits while they are far out
+  // of view, unless they are searched. Two screens away they are kept up to date, so that
+  // scrolling there knows how high they are.
+  private syncWelcome(): void {
+    const { welcomeAway = 0, view, find } = this.state;
+    const inView =
+      welcomeAway < 2 * (view?.rows ?? 1) ||
+      find !== undefined ||
+      this.transcriptIsHome();
+    this.state.welcome = welcomeRows(
+      process.stdout.columns || 80,
+      this.welcomeState.info(
+        {
+          version: buildVersion(),
+          settings: this.settings,
+          runtime: this.runtime,
+          connected: this.state.connected ?? false,
+          trusted: isFolderTrusted(this.settings, this.workspace),
+          settingUp: this.settingUp,
+        },
+        Date.now(),
+        inView,
+      ),
+      logoCellsFor(),
+    );
+    if (!networkIsPlain())
+      this.state.welcome.splice(
+        -1,
+        0,
+        palette().dim +
+          truncate(
+            ' ' + terminalText(networkSummary()),
+            Math.max(12, (process.stdout.columns || 80) - 1),
+          ) +
+          palette().reset,
+      );
+    if (this.whatsNew && this.transcriptIsHome()) {
+      this.whatsNewShown = true;
+      const blank = this.state.welcome.pop() ?? '';
+      this.state.welcome.push(
+        ...whatsNewRows(this.whatsNew, process.stdout.columns || 80),
+        blank,
+      );
+    }
+  }
+  // It can come out higher or lower. The conversation keeps its place, which is counted from
+  // the end, and a view that was scrolled to the top stays there.
+  private renewWelcome(): void {
+    const { scroll, view, viewport, welcome } = this.state;
+    this.syncWelcome();
+    if (!scroll || !view || !viewport) return;
+    const total = viewport.total + this.state.welcome.length - welcome.length;
+    const top = Math.max(0, total - view.rows);
+    this.state.scroll = scroll < view.maxScroll ? Math.min(scroll, top) : top;
+  }
   // The header, the welcome and the window title follow the session.
   private syncStatus(): void {
-    const trusted = isFolderTrusted(this.settings, this.workspace);
     this.state.gate = !this.runtime && Boolean(this.state.dialog);
     this.state.connected = Boolean(this.runtime) && !this.connecting;
     this.state.branch = this.welcomeState.branch();
@@ -1089,37 +1263,10 @@ export class SessionApp {
         this.state.compaction.snapshot.usage.output_tokens +
         this.state.compaction.snapshot.liveTokens;
     }
-    this.state.welcome = welcomeRows(
-      process.stdout.columns || 80,
-      this.welcomeState.info({
-        version: buildVersion(),
-        settings: this.settings,
-        runtime: this.runtime,
-        connected: this.state.connected,
-        trusted,
-        settingUp: this.settingUp,
-      }),
-      logoCellsFor(),
-    );
-    if (!networkIsPlain())
-      this.state.welcome.splice(
-        -1,
-        0,
-        palette().dim +
-          truncate(
-            ' ' + terminalText(networkSummary()),
-            Math.max(12, (process.stdout.columns || 80) - 1),
-          ) +
-          palette().reset,
-      );
-    if (this.whatsNew && this.transcriptIsHome()) {
-      this.whatsNewShown = true;
-      const blank = this.state.welcome.pop() ?? '';
-      this.state.welcome.push(
-        ...whatsNewRows(this.whatsNew, process.stdout.columns || 80),
-        blank,
-      );
-    }
+    // Behind, it can come out higher or lower than in the frame the keys went by
+    if (this.welcomeState.behind && Number.isFinite(this.state.welcomeAway))
+      this.renewWelcome();
+    else this.syncWelcome();
     if (this.started && !this.ended && !this.externalEditor)
       this.terminalStatus.report(
         this.terminalState(),
@@ -1303,7 +1450,7 @@ export class SessionApp {
   }
   /** Where a notice goes now: after the newest message on screen, `''` before the first, nothing with no session open. */
   private noticeAnchor(): string | undefined {
-    return this.runtime
+    return this.runtime?.store.open
       ? (this.undo
           .visible(this.runtime.harness.messages)
           .filter(
@@ -1915,7 +2062,11 @@ export class SessionApp {
                   friendly +
                   (status !== undefined &&
                   [401, 403].includes(status) &&
-                  !friendly.includes('/login')
+                  !friendly.includes('/login') &&
+                  // Another key would not help: it is a balance, a model or a region
+                  !/^OpenCode (?:refused this|does not let this key use)\b/.test(
+                    friendly,
+                  )
                     ? ' · /login to change the key'
                     : ''),
               );
@@ -1944,8 +2095,7 @@ export class SessionApp {
             ) {
               const message = String(notice.message)
                 .replace(/\s+/g, ' ')
-                .trim()
-                .slice(0, 120);
+                .trim();
               const text = `title failed · ${message}`;
               // The turn already said this, for example a missing key.
               if (
@@ -1966,6 +2116,10 @@ export class SessionApp {
             else if (notice.event === 'files_left_out')
               this.notice(
                 `✖ Not attached: ${(notice.problems as string[]).join('; ')}`,
+              );
+            else if (notice.event === 'model_api_changed')
+              this.notice(
+                `OpenCode now serves ${notice.model} over ${notice.api} (${notice.was} before) · reasoning of earlier answers is not sent back`,
               );
             else if (
               ['repeat_retry', 'missing_finish_retry'].includes(notice.event)
@@ -2308,51 +2462,51 @@ export class SessionApp {
     const runtime =
       this.sessions!.get(id) ?? this.sessions!.open(source.workspace, id);
     const view = this.views.get(runtime)!;
-    const listed =
-      active === runtime
-        ? runtime.store
-            .list(this.workspace)
-            .find(
-              (session) =>
-                session.id !== id &&
-                this.sessions!.lifecycle(session.id) === 'open' &&
-                (this.sessions!.get(session.id) ||
-                  !sessionOccupied(this.home, session.id)),
-            )?.id
-        : undefined;
-    // Another /new may still be deferred, so it is absent from the table.
-    const nextId =
-      listed ??
-      (active === runtime
-        ? [...this.sessions!.values()].find(
-            (other) =>
-              other.session.id !== id &&
-              other.options.workspace === runtime.options.workspace &&
-              this.sessions!.lifecycle(other.session.id) === 'open',
-          )?.session.id
-        : undefined);
-    await this.sessions!.delete(id, { confirmed: true });
+    const sessions = this.sessions!;
+    const listed = runtime.store.list(this.workspace);
+    await sessions.delete(id, { confirmed: true });
     await this.dropView(runtime);
     if (this.previousSession === id) this.previousSession = '';
-    if (this.selectedView === view) {
-      let next: AgentRuntime;
-      try {
-        next = nextId
-          ? this.sessions!.open(this.workspace, nextId)
-          : this.sessions!.create(this.workspace);
-      } catch (error) {
-        if (
-          !(error instanceof SessionOccupiedError) &&
-          !(error instanceof Error && error.message === 'unknown session')
-        )
-          throw error;
-        next = this.sessions!.create(this.workspace);
-      }
-      await this.selectRuntime(next);
-      this.previousSession = '';
-      return true;
+    if (this.selectedView !== view) return false;
+    // Chosen now: one that was listed then can have been deleted meanwhile
+    const nextId = [
+      ...listed,
+      // Another /new may still be deferred, so it is absent from the table.
+      ...[...sessions.values()]
+        .filter((other) => other.options.workspace === this.workspace)
+        .map((other) => other.session),
+    ].find(
+      ({ id: other }) =>
+        other !== id &&
+        sessions.lifecycle(other) === 'open' &&
+        (sessions.get(other) || !sessionOccupied(this.home, other)),
+    )?.id;
+    let next: AgentRuntime;
+    try {
+      next = nextId
+        ? sessions.open(this.workspace, nextId)
+        : sessions.create(this.workspace);
+    } catch {
+      next = sessions.create(this.workspace);
     }
-    return false;
+    // On screen before its MCP servers have started: the one that is gone takes no more keys
+    const shown = this.views.get(next)!;
+    this.view = this.selectedView = shown;
+    this.useFolder(shown.folder);
+    this.connecting = true;
+    this.screen.invalidate();
+    this.repaint();
+    try {
+      await next.initialize();
+    } finally {
+      this.connecting = false;
+    }
+    // Another one can have been chosen meanwhile
+    if (this.selectedView !== shown) return true;
+    await this.selectRuntime(next);
+    next.reopened();
+    this.previousSession = '';
+    return true;
   }
   // Approvals, questions and secrets reach the runtime through the card queue: one card at
   // a time, the turn's own before a background agent's, none while you are typing.
@@ -3354,6 +3508,8 @@ export class SessionApp {
       }
       this.history.endSearch(false);
       this.state.historySearch = undefined;
+      // The search's row under the box goes too: scrolled back, the next edit draws that first
+      this.drawnInRead = false;
     }
     if (!this.state.dialog && !this.state.picker && key === 'ctrl+f') {
       this.state.find = new TranscriptFind();
@@ -3725,8 +3881,38 @@ export class SessionApp {
     } else if (key === 'ctrl+v' || key === 'alt+v')
       // alt+v where the terminal keeps ctrl+v for its own paste (Windows Terminal)
       void this.pasteImage().catch((error) => this.fail(error));
-    else this.composer.key(key, char);
+    else {
+      const { completion, draftRows } = this.state;
+      const edit = this.wheelBatch && this.composer.onlyEdits(key, char);
+      this.composer.key(key, char);
+      if (edit && !completion && this.putOff(draftRows)) return;
+    }
     this.repaint();
+  }
+  /**
+   * Leave the frame of an edit to the rest of the read. Not where more than the input box
+   * changes with it: a completion list, a page that typing closes, a selection.
+   */
+  private putOff(before: number | undefined): boolean {
+    const { state } = this;
+    if (
+      state.completion ||
+      state.agentDetail ||
+      this.agents.detail ||
+      hasSelection(this.selection.state)
+    )
+      return false;
+    // The box scrolls after the cursor from where it was: a frame left out moves it too
+    const { shown } = followCursor(
+      state,
+      Math.max(12, process.stdout.columns || 80),
+      Math.max(8, process.stdout.rows || 24),
+    );
+    // Scrolled back, the conversation keeps its place from one frame to the next: what came
+    // since the last read and a box with more or fewer rows than `before` are drawn first
+    if (state.scroll && !(this.drawnInRead && shown === before)) return false;
+    this.editPending = true;
+    return true;
   }
   // ctrl+v: a picture on the clipboard goes in the box as `[Image #N]`, kept as a PNG with the
   // project's data; image files copied in the file manager go in as they are.
@@ -4117,6 +4303,33 @@ export class SessionApp {
     this.commandList = found;
     return found;
   }
+  // What the command line gave to start with: the first message starts a turn, with the text of
+  // the files named there; the others follow it, one turn each.
+  begin(
+    prompts: string[],
+    attached?: (shown: (body: string) => string) => string,
+    shown: string[] = [],
+  ): Promise<void> | undefined {
+    const { runtime } = this;
+    if (!runtime) return;
+    const [typed, ...rest] = prompts;
+    // Read for the person, not written by them: a saved secret in a file reads as its name
+    const own = [...prompts, ...shown];
+    const files = attached?.((body) =>
+      runtime.jobs.redact(body, runtime.session.id, own),
+    );
+    const first = [typed, files].filter(Boolean).join('\n\n');
+    const turn = first
+      ? this.submit(first, first, false, shown[0] || first)
+      : undefined;
+    for (const [index, prompt] of rest.entries()) {
+      const display = shown[index + 1];
+      if (display && display !== prompt)
+        runtime.harness.shown.set(prompt, { display });
+      runtime.harness.queue(prompt, 'followUp');
+    }
+    return turn;
+  }
   // `raw` is the box as it was sent: with a space before it, a mistyped /command goes to the
   // model as text. `plain` text (from /init or a custom command) is never read as a command.
   // `shown` and `pastes`: the box showed long pastes folded; the model reads `message` whole.
@@ -4188,7 +4401,7 @@ export class SessionApp {
       return;
     }
     if (!plain && message.startsWith('!')) {
-      await runtime.userShells.run(
+      await runtime.userShells.runLine(
         message.slice(message.startsWith('!!') ? 2 : 1),
         message.startsWith('!!'),
       );
@@ -4273,7 +4486,10 @@ export class SessionApp {
         .then(() => this.inView(view, work))
         .then(
           () => this.repaint(),
-          (error) => this.inView(view, () => this.fail(error)),
+          (error) => {
+            // While Circle quits, what the work comes back to is closed: nobody is left to tell
+            if (!this.closing) this.inView(view, () => this.fail(error));
+          },
         );
     };
     this.state.picker = list;
@@ -4437,6 +4653,7 @@ export class SessionApp {
       cutTerminal: (id) => this.inView(owner, () => this.cutTerminal(id)),
       secretValue: (body) =>
         this.inView(owner, () => this.showCard(new SecretCard(body, true))),
+      planUsage: this.planUsage,
       clearContextMeter: () => {
         owner.meterCleared =
           owner.runtime?.harness.messages
@@ -4514,10 +4731,7 @@ export class SessionApp {
     );
     if (endpoint !== this.modelsEndpoint(runtime))
       throw Error('connection changed during model discovery');
-    this.knownModels = result.models;
-    this.knownModelsStatus = result.status;
-    this.knownModelsDetail = result.detail;
-    this.knownModelsEndpoint = endpoint;
+    this.keepKnown(runtime, result);
     return {
       ...result,
       models:
@@ -4525,6 +4739,14 @@ export class SessionApp {
           ? modelScope(this.scopedModels(), [], runtime.harness.model.model)
           : modelScope(result.models, [], runtime.harness.model.model),
     };
+  }
+  /** By conversation, how many times its model has been chosen: an answer to an older choice is dropped. */
+  private readonly modelChoices = new WeakMap<AgentRuntime, number>();
+  private keepKnown(runtime: AgentRuntime, found: ConnectionModels): void {
+    this.knownModels = found.models;
+    this.knownModelsStatus = found.status;
+    this.knownModelsDetail = found.detail;
+    this.knownModelsEndpoint = this.modelsEndpoint(runtime);
   }
   private async cycleModel(): Promise<void> {
     const runtime = this.runtime;
@@ -4537,10 +4759,25 @@ export class SessionApp {
     if (
       !this.knownModels ||
       this.knownModelsEndpoint !== this.modelsEndpoint(runtime)
-    )
-      await this.loadModels(runtime);
+    ) {
+      const kept = keptModels(runtime.options.settings.auth, runtime.catalog);
+      if (kept) this.keepKnown(runtime, kept);
+      else await this.loadModels(runtime);
+    }
     if (runtime.isClosing) return;
-    const scope = this.inView(view, () => this.scopedModels());
+    const chosen = this.runScopeOnly
+      ? runtime.runOptions.models
+      : this.settings.enabled_models;
+    const { auth } = runtime.options.settings;
+    const { openCode } = runtime.catalog;
+    // A key pressed in passing brings nobody to a model that trains on what it is sent
+    const scope = this.inView(view, () => this.scopedModels()).filter(
+      (id) =>
+        chosen.length > 0 ||
+        auth.protocol !== OPENCODE_PROTOCOL ||
+        id === runtime.harness.model.model ||
+        !openCode.model(auth.base_url, id)?.training,
+    );
     if (scope.length < 2) {
       this.inView(view, () =>
         this.flash('Only one model to cycle through · /models lists them'),
@@ -4694,23 +4931,72 @@ export class SessionApp {
     const view = this.view;
     if (!runtime) return;
     if (name === 'models') {
-      const choose = (model: string, extra = ''): void => {
-        if (runtime.harness.busy) throw new Error('a turn is running');
-        runtime.setModel(model);
-        // One space around each separator. The footer flash goes away; the
-        // transcript line stays, including when the available list omitted the id.
-        const line = `model set to ${model}${extra} · this session`.replace(
-          / {2,}/g,
-          ' ',
+      const { auth } = runtime.options.settings;
+      const listedOnly = auth.protocol === OPENCODE_PROTOCOL;
+      // The newest choice of a conversation counts: an answer can come after a later one was made
+      const newest = (): (() => boolean) => {
+        const mine = (this.modelChoices.get(runtime) ?? 0) + 1;
+        this.modelChoices.set(runtime, mine);
+        return () => this.modelChoices.get(runtime) === mine;
+      };
+      // OpenCode's list says how a model is asked: one that is not in it is refused, by its sentence
+      const allowed = async (
+        model: string,
+        wanted: () => boolean,
+      ): Promise<boolean> => {
+        const endpoint = this.modelsEndpoint(runtime);
+        await runtime.requireListedModel(model);
+        return (
+          wanted() &&
+          !runtime.isClosing &&
+          endpoint === this.modelsEndpoint(runtime)
         );
-        this.notice(line);
-        this.flash(`${line} (alt+d in /models saves it)`, 4000);
-        this.maybeResumePausedTurn();
+      };
+      /** What to know of a model of OpenCode's list, behind the line that names it. */
+      const noteOf = (model: string): string => {
+        const listed = listedOnly
+          ? runtime.catalog.openCode.model(auth.base_url, model)
+          : undefined;
+        const note = listed ? openCodeNote(listed) : '';
+        return note && ` · ${note}`;
+      };
+      const choose = async (
+        model: string,
+        extra = '',
+        wanted = newest(),
+      ): Promise<void> => {
+        if (!(await allowed(model, wanted))) return;
+        // The person can have gone to another conversation meanwhile: this is said and done in its own
+        this.inView(view, () => {
+          if (runtime.harness.busy) throw new Error('a turn is running');
+          extra += noteOf(model);
+          runtime.setModel(model);
+          // One space around each separator. The footer flash goes away; the
+          // transcript line stays, including when the available list omitted the id.
+          const line = `model set to ${model}${extra} · this session`.replace(
+            / {2,}/g,
+            ' ',
+          );
+          this.notice(line);
+          this.flash(`${line} (alt+d in /models saves it)`, 4000);
+          this.maybeResumePausedTurn();
+        });
       };
       if (args.trim()) {
         const model = args.trim();
+        const wanted = newest();
         let extra = '';
         const endpoint = this.modelsEndpoint(runtime);
+        if (listedOnly) {
+          try {
+            await choose(model, '', wanted);
+          } catch (error) {
+            // alt+m goes by the list of now the next time, not by one with a model that has gone
+            this.knownModels = undefined;
+            throw error;
+          }
+          return;
+        }
         try {
           // alt+m calls this with an id from the list just loaded. Ask the
           // endpoint again only when that list is missing.
@@ -4729,87 +5015,137 @@ export class SessionApp {
           extra = '';
         }
         if (!runtime.isClosing && endpoint === this.modelsEndpoint(runtime))
-          choose(model, extra);
+          await choose(model, extra, wanted);
       } else {
-        const found = await this.loadModels(runtime);
-        const models = found.models;
+        // The list that is kept stands at once, and the service's takes its place when it answers
+        const before = keptModels(auth, runtime.catalog);
+        let found = before
+          ? {
+              ...before,
+              models: modelScope(
+                before.models,
+                [],
+                runtime.harness.model.model,
+              ),
+            }
+          : await this.loadModels(runtime);
+        let { models } = found;
         if (runtime.isClosing) return;
+        if (before) this.keepKnown(runtime, before);
         this.inView(view, () => {
           this.scopedModels();
+          const isCurrent = (model: string): boolean =>
+            listedOnly
+              ? model === runtime.harness.model.model
+              : sameModel(model, runtime.harness.model.model);
           const rows = (): PickerItem[] =>
-            models.map((model) => ({
-              key: model,
-              label: model,
-              current: sameModel(model, runtime.harness.model.model),
-              meta: [
-                model === this.settings.auth.model ? 'default' : '',
-                (this.runScopeOnly
-                  ? runtime.runOptions.models
-                  : this.settings.enabled_models
-                ).length && this.scopedModels().includes(model)
-                  ? 'in alt+m'
-                  : '',
-              ]
-                .filter(Boolean)
-                .join(' · '),
-            }));
+            models.map((model) => {
+              const { label, about } = modelRow(model, found.named);
+              return {
+                key: model,
+                label,
+                current: isCurrent(model),
+                meta: [
+                  about,
+                  model === this.settings.auth.model ? 'default' : '',
+                  (this.runScopeOnly
+                    ? runtime.runOptions.models
+                    : this.settings.enabled_models
+                  ).length && this.scopedModels().includes(model)
+                    ? 'in alt+m'
+                    : '',
+                ]
+                  .filter(Boolean)
+                  .join(' · '),
+              };
+            });
           const source =
             found.status === 'preset'
               ? 'provider presets · '
               : found.status === 'failed'
                 ? `endpoint did not list models${this.knownModelsDetail ? ` (${this.knownModelsDetail})` : ''} · `
                 : '';
-          this.picker('Model', rows(), (item) => choose(item.key), {
-            hint:
-              source +
-              'enter uses it in this session · alt+d also makes it the default · tab adds it to alt+m or takes it out',
-            empty: (query) =>
-              query.trim()
-                ? `use "${query.trim()}"`
-                : 'No model matches · /models <id> uses an id the endpoint does not list',
-            freeText: (text) => choose(text),
-            focusKey:
-              models.find((model) =>
-                sameModel(model, runtime.harness.model.model),
-              ) ?? runtime.harness.model.model,
-            keys: {
-              'alt+d': (item) => {
-                if (!item) return;
-                runtime.setModel(item.key);
-                this.settings.auth.model = item.key;
-                saveSettingsChange(this.home, (saved) => {
-                  saved.auth.model = item.key;
-                });
-                this.state.picker = undefined;
-                this.notice(`Model → ${item.key} · saved as the default`);
-                this.maybeResumePausedTurn();
-              },
-              tab: (item) => {
-                if (!item) return;
-                const scoped = this.runScopeOnly
-                  ? runtime.runOptions.models
-                  : this.settings.enabled_models;
-                const chosen = scoped.length ? this.scopedModels() : [];
-                const next = chosen.includes(item.key)
-                  ? chosen.filter((model) => model !== item.key)
-                  : [...chosen, item.key];
-                if (this.runScopeOnly) runtime.runOptions.models = next;
-                else {
-                  this.settings.enabled_models = next;
-                  saveSettingsChange(this.home, (saved) => {
-                    saved.enabled_models = next;
+          const list = this.picker(
+            'Model',
+            rows(),
+            (item) => choose(item.key),
+            {
+              hint:
+                source +
+                'enter uses it in this session · alt+d also makes it the default · tab adds it to alt+m or takes it out',
+              empty: (query) =>
+                query.trim()
+                  ? `use "${query.trim()}"`
+                  : 'No model matches · /models <id> uses an id the endpoint does not list',
+              freeText: (text) => choose(text),
+              focusKey: models.find(isCurrent) ?? runtime.harness.model.model,
+              keys: {
+                'alt+d': async (item) => {
+                  if (!item || !(await allowed(item.key, newest()))) return;
+                  this.inView(view, () => {
+                    runtime.setModel(item.key);
+                    this.settings.auth.model = item.key;
+                    saveSettingsChange(this.home, (saved) => {
+                      saved.auth.model = item.key;
+                    });
+                    if (this.state.picker === list)
+                      this.state.picker = undefined;
+                    this.notice(
+                      `Model → ${item.key}${noteOf(item.key)} · saved as the default`,
+                    );
+                    this.maybeResumePausedTurn();
                   });
-                }
-                this.state.picker?.setItems(rows());
-                this.flash(
-                  next.length
-                    ? `alt+m goes through ${next.length} model${next.length === 1 ? '' : 's'}`
-                    : 'alt+m goes through every listed model',
-                  2000,
-                );
+                },
+                tab: (item) => {
+                  if (!item) return;
+                  const scoped = this.runScopeOnly
+                    ? runtime.runOptions.models
+                    : this.settings.enabled_models;
+                  const chosen = scoped.length ? this.scopedModels() : [];
+                  const next = chosen.includes(item.key)
+                    ? chosen.filter((model) => model !== item.key)
+                    : [...chosen, item.key];
+                  if (this.runScopeOnly) runtime.runOptions.models = next;
+                  else {
+                    this.settings.enabled_models = next;
+                    saveSettingsChange(this.home, (saved) => {
+                      saved.enabled_models = next;
+                    });
+                  }
+                  this.state.picker?.setItems(rows());
+                  this.flash(
+                    next.length
+                      ? `alt+m goes through ${next.length} model${next.length === 1 ? '' : 's'}`
+                      : 'alt+m goes through every listed model',
+                    2000,
+                  );
+                },
               },
             },
+          );
+          let used = '';
+          const note = (): void => {
+            list.note = [found.kept, used].filter(Boolean).join('\n');
+          };
+          note();
+          this.showUsage(runtime.options.settings, (line) => {
+            used = line;
+            note();
           });
+          if (before)
+            void this.loadModels(runtime).then(
+              (newer) =>
+                this.inView(view, () => {
+                  if (this.state.picker !== list) return;
+                  found = newer;
+                  ({ models } = newer);
+                  list.setItems(rows());
+                  note();
+                  this.repaint();
+                }),
+              () => {}, // the connection has changed: the list is of the one before
+            );
+          this.repaint();
         });
       }
       return;
@@ -4861,6 +5197,24 @@ export class SessionApp {
     }
     this.flash(`Unknown command /${name} · try /help`);
   }
+  /**
+   * How much of the plan is used, on a list that is open: what is known already, then what the
+   * service answers. The list never waits for it, and shows nothing where it cannot be read.
+   */
+  private showUsage(
+    settings: CircleSettings,
+    show: (line: string) => void,
+  ): void {
+    const draw = (view?: PlanUsageView): void => {
+      const line = planUsageLine(view);
+      if (!line) return;
+      show(line);
+      this.repaint();
+    };
+    draw(this.planUsage.view(settings));
+    // /login opens one list after the other: they share a reading
+    void this.planUsage.read(settings, 10_000).then(draw);
+  }
   // /login: setup's questions asked in a list, the URL and the key (as dots) on its search
   // line; Circle signs in only with an API URL and key. Nothing is saved before a model is
   // chosen; esc on the key goes back to the URL, esc on the URL leaves.
@@ -4869,12 +5223,43 @@ export class SessionApp {
     const flow = new SetupFlow(this.home);
     this.loginFlow = flow;
     const title = (): string =>
-      'Sign in' + (flow.error ? ` · ${flow.error}` : '');
+      !flow.keyPage
+        ? 'Sign in' + (flow.error ? ` · ${flow.error}` : '')
+        : flow.step === 'key'
+          ? `Sign in to ${endpointName(flow.baseUrl)}`
+          : 'Sign in';
+    // Where the key is all that is asked for: the service's own sentence on the last one, whole, and
+    // where a key comes from
+    const note = (): string =>
+      !flow.keyPage
+        ? ''
+        : [
+            flow.error ? `✖ ${flow.error}` : '',
+            flow.step === 'key'
+              ? `${flow.keySource} To use another address, type it here.`.trim()
+              : '',
+            flow.step === 'model' ? flow.usage : '',
+          ]
+            .filter(Boolean)
+            .join('\n');
+    // What is in use now, with how much of its plan is used
+    const now = (usage: string): string =>
+      this.settings.initialized
+        ? [
+            `now ${endpointName(this.settings.auth.base_url)}`,
+            this.settings.auth.model,
+            usage,
+          ]
+            .filter(Boolean)
+            .join(' · ')
+        : 'not signed in';
     const leave = (): void => {
+      flow.leave();
       if (this.loginFlow === flow) this.loginFlow = undefined;
     };
     const askUrl = (list: Picker, text: string): void => {
       list.title = title();
+      list.note = note();
       list.ask(
         'base url',
         text,
@@ -4889,6 +5274,7 @@ export class SessionApp {
     };
     const askKey = (list: Picker): void => {
       list.title = title();
+      list.note = note();
       list.ask(
         'api key' + (flow.keepsKey ? ' (enter keeps the saved one)' : ''),
         '',
@@ -4909,19 +5295,19 @@ export class SessionApp {
     };
     // The list the URL and the key are asked on; under them, what is in use now.
     const ask = (): void => {
-      const auth = this.settings.auth;
+      let usage = '';
       const list = this.picker(
         title(),
         [],
         () => {},
-        {
-          empty: this.settings.initialized
-            ? `now ${endpointName(auth.base_url)} · ${auth.model}`
-            : 'not signed in',
-        },
+        { empty: () => now(usage) },
         leave,
       );
-      askUrl(list, flow.baseUrl);
+      if (flow.step === 'key') askKey(list);
+      else askUrl(list, flow.baseUrl);
+      this.showUsage(this.settings, (line) => {
+        usage = line;
+      });
       // picker() painted the list before the question was put on it
       this.repaint();
     };
@@ -4943,10 +5329,11 @@ export class SessionApp {
           this.applyRunSettings();
           this.settings.auth.model = this.state.model = chosen;
           this.refreshConnections();
+          const note = flow.named?.[chosen]?.note;
           this.notice(
             this.settings.auth.protocol === 'chatgpt'
               ? `Signed in with ChatGPT · model ${this.settings.auth.model}`
-              : `Signed in to ${endpointName(this.settings.auth.base_url)} · model ${this.settings.auth.model}`,
+              : `Signed in to ${endpointName(this.settings.auth.base_url)} · model ${this.settings.auth.model}${note ? ` · ${note}` : ''}`,
           );
           this.maybeResumePausedTurn();
         } else if (flow.step === 'probing') {
@@ -4954,7 +5341,11 @@ export class SessionApp {
             title(),
             [],
             () => {},
-            { empty: `asking ${endpointName(flow.baseUrl)} for its models…` },
+            {
+              empty: `asking ${endpointName(flow.baseUrl)} for its models…`,
+              // What is pasted while it waits can be a key: it is shown nowhere
+              idle: true,
+            },
             leave,
           );
           void flow.runProbe().then(
@@ -4983,13 +5374,17 @@ export class SessionApp {
           );
         else if (flow.step === 'model') {
           const current = this.settings.auth.model;
-          this.picker(
+          const list = this.picker(
             title(),
-            flow.models.map((model) => ({
-              key: model,
-              label: model,
-              current: model === current,
-            })),
+            flow.models.map((model) => {
+              const { label, about } = modelRow(model, flow.named);
+              return {
+                key: model,
+                label,
+                current: model === current,
+                ...(about ? { meta: about } : {}),
+              };
+            }),
             (item) => {
               flow.use(item.key);
               next();
@@ -5002,14 +5397,19 @@ export class SessionApp {
                 flow.use(text);
                 next();
               },
-              empty: flow.models.length
-                ? 'No model matches · enter uses what you typed'
-                : 'Type the model id your endpoint uses',
+              empty: flow.named
+                ? 'No model matches'
+                : flow.models.length
+                  ? 'No model matches · enter uses what you typed'
+                  : 'Type the model id your endpoint uses',
             },
             leave,
           );
+          list.note = note();
+          // picker() painted the list before the note was put on it
+          this.repaint();
         } else if (flow.step === 'provider') {
-          this.picker(
+          const list = this.picker(
             title(),
             PROVIDER_PRESETS.map((item) => ({
               key: item.id,
@@ -5022,9 +5422,15 @@ export class SessionApp {
                 next();
               } else ask();
             },
-            { hint: flow.error || 'which provider?' },
+            {
+              hint: flow.error || 'which provider?',
+              focusKey: flow.startsOn,
+            },
             leave,
           );
+          this.showUsage(this.settings, (line) => {
+            list.note = now(line);
+          });
         } else if (flow.step === 'signin') {
           // The browser signs in; the address it ends on can be pasted here instead.
           const list = this.picker(
@@ -5113,7 +5519,11 @@ export class SessionApp {
       this.state.subagents?.length
     )
       return false;
-    return this.selection.mouse(event);
+    const taken = this.selection.mouse(event);
+    // A press draws the whole frame, as a key does: what changed without a draw, such as the
+    // plan's focus or the branch, shows. The drag after it moves the selection alone.
+    if (taken && event.action === 'press') this.repaint();
+    return taken;
   }
   /** Open a workflow run's page. Pages are exclusive: it leaves a subagent's, a job's and a terminal's. */
   private openWorkflow(id: string): void {
@@ -5128,6 +5538,13 @@ export class SessionApp {
     this.state.scroll = 0;
     this.repaint();
   }
+  /** The runs started here, which is all a page and the strip need. The page of a run that only the folder keeps needs that too. */
+  private workflowPageRuns(run: string): WorkflowRunView[] {
+    const started = this.runtime?.workflowRunViews(undefined, false) ?? [];
+    return started.some((one) => one.id === run)
+      ? started
+      : (this.runtime?.workflowRunViews() ?? []);
+  }
   /** The run whose page is open, as it stands now, and what the page's keys move through. */
   private workflowOpen():
     | {
@@ -5139,7 +5556,7 @@ export class SessionApp {
     | undefined {
     const page = this.state.workflowPage;
     const run = page
-      ? this.runtime?.workflowRunViews().find((one) => one.id === page.run)
+      ? this.workflowPageRuns(page.run).find((one) => one.id === page.run)
       : undefined;
     return page && run
       ? { run, page, ...workflowListing(run, page) }
@@ -5569,6 +5986,7 @@ export class SessionApp {
   private async closeOnce(): Promise<void> {
     this.ended = true;
     this.beginClose();
+    this.planUsage.stop();
     this.off?.();
     this.offSignals?.();
     for (const view of this.views.values()) {
@@ -5582,6 +6000,7 @@ export class SessionApp {
     if (this.animation) clearInterval(this.animation);
     if (this.flashTimer) clearTimeout(this.flashTimer);
     if (this.renderTimer) clearTimeout(this.renderTimer);
+    if (this.resizeTimer) clearTimeout(this.resizeTimer);
     this.selection.close();
     process.stdout.off('resize', this.resizeListener);
     process.off('SIGINT', this.signalListener);
@@ -5632,6 +6051,8 @@ export async function runTui(
     trust?: boolean;
     pickSession?: boolean;
     prompts?: string[];
+    // Reads the files named on the command line, for the first message
+    attached?: (shown: (body: string) => string) => string;
     // What the conversation shows for each prompt, when it differs (`@file`)
     shown?: string[];
   },
@@ -5643,20 +6064,13 @@ export async function runTui(
     app.applyRunSettings(options.modelOverride);
     await app.attach({
       ...options,
-      suppressInterruptedContinue: Boolean(options.prompts?.length),
+      suppressInterruptedContinue: Boolean(
+        options.prompts?.length || options.attached,
+      ),
     });
     void app.checkForUpdate();
     if (options.pickSession) await app.command('resume', '');
-    // The first message starts a turn; the others follow it, one turn each.
-    const [first, ...rest] = options.prompts ?? [];
-    if (first !== undefined)
-      void app.submit(first, first, false, options.shown?.[0] || first);
-    for (const [index, prompt] of rest.entries()) {
-      const shown = options.shown?.[index + 1];
-      if (shown && shown !== prompt)
-        app.runtime?.harness.shown.set(prompt, { display: shown });
-      app.runtime?.harness.queue(prompt, 'followUp');
-    }
+    void app.begin(options.prompts ?? [], options.attached, options.shown);
     return await app.wait();
   } finally {
     await app.close();

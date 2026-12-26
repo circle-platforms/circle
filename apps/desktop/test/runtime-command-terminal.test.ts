@@ -3,10 +3,11 @@ import test from 'node:test';
 import { randomUUID } from 'node:crypto';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { readFile, readdir, writeFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { loadSettings, saveSettings } from '../../../src/settings.ts';
 import { createCommandTerminalControllerFixture } from './helpers/command-terminal-controller-fixture.ts';
+import { terminalsFolder } from './helpers/terminal-log.mjs';
 import type {
   CommandTerminalAvailable,
   CommandTerminalCommandReply,
@@ -1348,7 +1349,11 @@ test(
       'stored original receipt',
     );
     await f.controller.close();
-    const metadataPath = join(dirname(stopped.value.logPath), 'metadata.json');
+    const metadataPath = join(
+      terminalsFolder(f.data, f.workspace),
+      stopped.value.id,
+      'metadata.json',
+    );
     const metadata = JSON.parse(
       await readFile(metadataPath, 'utf8'),
     ) as TerminalSnapshot;

@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { readMedia } from './media.js';
 import { isRecord, type CircleSettings } from './settings.js';
 import { isNetworkFailure, networkError, networkErrorReason } from './net.js';
+import { USER_AGENT } from './version.js';
 
 /** A side vision model, as an OpenAI-compatible chat/completions endpoint. */
 export interface VisionConnection {
@@ -166,6 +167,7 @@ export class VisionService {
         method: 'POST',
         headers: {
           'content-type': 'application/json',
+          'user-agent': USER_AGENT,
           authorization: `Bearer ${connection.apiKey}`,
         },
         body: JSON.stringify({

@@ -180,9 +180,12 @@ function sentBack(task: TaskRecord): string[] {
     ].join('\n'),
   ];
 }
+/** How the one message begins that an attempt's conversation gets from here. */
+export const taskOpening = ({ spec, attempt }: TaskRecord): string =>
+  `Task ${spec.id}, attempt ${attempt}.`;
 function prompt(task: TaskRecord, context: TaskExecutionContext): string {
   return [
-    `Task ${task.spec.id}, attempt ${task.attempt}.`,
+    taskOpening(task),
     task.spec.prompt,
     `Acceptance criteria:\n${task.spec.acceptanceCriteria.map((criterion, index) => `${index + 1}. ${criterion}`).join('\n')}`,
     ...sentBack(task),

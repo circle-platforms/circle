@@ -79,8 +79,10 @@ async function session(t: TestContext, replies: string[] = []) {
   const ui = app as any;
   let frame: string[] = [];
   let paints = 0;
-  ui.screen.render = (rows: string[]) => {
+  let parked: unknown;
+  ui.screen.render = (rows: string[], cursor?: unknown) => {
     frame = rows;
+    parked = cursor;
     paints++;
   };
   const writes: string[] = [];
@@ -128,6 +130,8 @@ async function session(t: TestContext, replies: string[] = []) {
     /** One read from the terminal, as the screen takes it from stdin. */
     burst: (data: string): void => ui.dataListener(data),
     paints: () => paints,
+    /** Where the last frame left the terminal's own cursor. */
+    parked: () => parked,
     frame: () => frame,
     plain: () => frame.map(stripAnsi),
     /** Screen column and row of `text` in the painted frame. */
@@ -262,6 +266,70 @@ test('with a selection, ctrl+c copies it again instead of clearing the draft, an
   await settle();
   assert.equal(s.app.state.draft, '');
   assert.equal(s.writes.length, 2);
+});
+
+test('a drag paints the selection on the last frame and lays nothing out, once for all the reports of a read', async (t) => {
+  const lines = Array.from({ length: 60 }, (_, i) => `line ${i + 1}`);
+  const s = await session(t, [lines.join('\n\n')]);
+  const { x, y } = s.find('line 55');
+  s.mouse.press(x, y);
+  const laidOut = s.ui.frameRows;
+  const parked = s.parked();
+  assert.ok(parked, 'the cursor stands in the input box');
+  let paints = s.paints();
+  s.mouse.drag(x + 3, y);
+  s.mouse.drag(x + 6, y + 2);
+  assert.equal(s.paints(), paints + 2);
+  assert.deepEqual(s.parked(), parked);
+  paints = s.paints();
+  const reports = Array.from(
+    { length: 30 },
+    (_, i) => `\x1b[<32;${x + 1 + (i % 7)};${y + 1 + (i % 5)}M`,
+  );
+  s.burst(reports.join(''));
+  assert.equal(s.paints(), paints + 1);
+  assert.equal(s.ui.frameRows, laidOut);
+  // What shows is what a frame laid out anew shows.
+  const shown = s.frame();
+  assert.ok(shown.some((row) => selectedIn(row)));
+  s.ui.repaint();
+  assert.notEqual(s.ui.frameRows, laidOut);
+  assert.deepEqual(s.frame(), shown);
+  // Released in the same read as the last reports, it copies what they reached.
+  s.burst(reports[4]! + s.report.release(x + 4, y + 4));
+  const text = getSelectedText(s.ui.selection.state, s.ui.selection.grid);
+  assert.match(text, /^line 55\n[\s\S]*\n.*line$/);
+  await settle();
+  assert.equal(s.writes.at(-1), osc52(text));
+  s.feed('\x1b[27u');
+  assert.ok(!s.frame().some((row) => selectedIn(row)));
+});
+
+test('a press outside the focused plan draws it without the focus, also when a key took the focus undrawn', async (t) => {
+  const s = await session(t, ['alpha beta']);
+  let now = 0;
+  s.ui.selection.now = () => (now += 1000); // no two presses make a double click
+  s.runtime.todos.push(
+    { content: 'first step', status: 'in_progress' },
+    { content: 'second step', status: 'pending' },
+  );
+  s.ui.repaint();
+  const plain = s.frame();
+  const plan = plain.findIndex((row) => /^┌.*Plan \d+\//.test(stripAnsi(row)));
+  assert.ok(plan >= 0, s.plain().join('\n'));
+  s.mouse.press(3, plan + 1);
+  assert.equal(s.app.state.planFocused, true);
+  assert.notDeepEqual(s.frame(), plain);
+  const { x, y } = s.find('alpha');
+  s.mouse.press(x, y);
+  assert.equal(s.app.state.planFocused, false);
+  assert.deepEqual(s.frame(), plain);
+  s.mouse.release(x, y);
+  s.mouse.press(3, plan + 1);
+  assert.notDeepEqual(s.frame(), plain);
+  s.app.state.planFocused = false;
+  s.mouse.press(x, y);
+  assert.deepEqual(s.frame(), plain);
 });
 
 test('a wheel that turns on at either end of the conversation draws nothing', async (t) => {

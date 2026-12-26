@@ -2,26 +2,35 @@ import type { Message } from '../types.js';
 import type { ContextState } from '../checkpoint_store.js';
 import { envFlag } from '../model_guard.js';
 import { isRecord } from '../settings.js';
+import { characterCount, firstCharacters } from '../characters.js';
 
+/**
+ * A token for each CJK character and one for every four others. Every step of a turn counts the
+ * whole conversation with it, so it reads code units and makes no string of each character.
+ */
 export function tokenLen(text: string): number {
   let cjk = 0;
-  let other = 0;
-  for (const character of text) {
-    const code = character.codePointAt(0)!;
-    if (
-      (code >= 0x3400 && code <= 0x4dbf) ||
-      (code >= 0x4e00 && code <= 0x9fff) ||
-      (code >= 0xf900 && code <= 0xfaff) ||
-      (code >= 0x20000 && code <= 0x2a6df)
-    )
-      cjk++;
-    else other++;
+  let pairs = 0;
+  for (let at = 0; at < text.length; at++) {
+    const unit = text.charCodeAt(at);
+    if (unit < 0x3400) continue;
+    if (unit <= 0x9fff) {
+      if (unit <= 0x4dbf || unit >= 0x4e00) cjk++;
+    } else if (unit >= 0xd800 && unit <= 0xdbff) {
+      const code = text.codePointAt(at)!;
+      if (code <= 0xffff) continue;
+      pairs++;
+      at++;
+      if (code >= 0x20000 && code <= 0x2a6df) cjk++;
+    } else if (unit >= 0xf900 && unit <= 0xfaff) cjk++;
   }
-  return cjk + Math.ceil(other / 4);
+  return cjk + Math.ceil((text.length - pairs - cjk) / 4);
 }
 
 export function completeJson(text: string): boolean {
   if (!/^\s*[{[]/.test(text)) return false;
+  // A log's `[12] …` ends otherwise, and a parse that fails is slow
+  if (!/[}\]]/.test(text.trimEnd().slice(-1))) return false;
   try {
     const value: unknown = JSON.parse(text);
     return isRecord(value) || Array.isArray(value);
@@ -134,7 +143,7 @@ export function pruneMessages(
       return {
         ...message,
         attachments: undefined,
-        content: `${Array.from(message.content).slice(0, 160).join('')}\n…[older tool output pruned to free context: ${Array.from(message.content).length} characters originally. Call the tool again if you need the full text.]`,
+        content: `${firstCharacters(message.content, 160)}\n…[older tool output pruned to free context: ${characterCount(message.content)} characters originally. Call the tool again if you need the full text.]`,
       };
     if (message.role === 'assistant' && stripped.has(message.id))
       return {

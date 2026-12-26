@@ -68,6 +68,7 @@ async function run() {
     },
     // The supervisor keeps home as runtime-home inside the application's data folder
     dataFolder: dirname(home),
+    appRun: process.env.CIRCLE_DESKTOP_APP_RUN,
     model,
     browser,
     credentialStore,

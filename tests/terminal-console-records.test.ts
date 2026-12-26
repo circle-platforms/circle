@@ -172,6 +172,24 @@ test('a host that stopped without closing leaves the same record, and a console 
   );
 });
 
+test('a record says that a person took a console over, also after the next start and when none is left, and not of the model’s own', async (t) => {
+  const root = scratch(t);
+  const first = host(t, root);
+  const records = new ConsoleRecords(join(root, CONSOLE_RECORDS_FOLDER));
+  await first.ask('c1', 'connect', telnet('a.lan'));
+  await first.ask('c2', 'connect', telnet('b.lan'));
+  assert.equal(records.read('c1')?.person, undefined);
+  assert.equal(first.sessions.attach('c1', 't1'), true);
+  assert.equal(records.read('c1')?.person, true);
+  first.sessions.detach('c1', 't1');
+  await first.ask('c1', 'disconnect', { session: 't1' });
+  first.sessions.close();
+  const second = host(t, root);
+  await second.ask('c1', 'connect', telnet('a.lan'));
+  assert.equal(records.read('c1')?.person, true);
+  assert.equal(records.read('c2')?.person, undefined);
+});
+
 test('every console had ended before the host did: nothing is listed, and the numbers still go on', async (t) => {
   const root = scratch(t);
   const first = host(t, root);

@@ -8,7 +8,9 @@ import type {
   CommandTerminalCommandReply,
   CommandTerminalResolution,
   CommandTerminalTarget,
+  CommandTerminalUnavailable,
 } from '../../../workbench/src/command-terminal-target.js';
+import { LOG_KEPT_MS } from './log-cleanup.js';
 import type {
   TerminalManager,
   TerminalSnapshot,
@@ -242,6 +244,22 @@ async function bind(
   };
 }
 
+/** Why no terminal answers for an execution that had one. */
+async function unbound(
+  source: CommandTerminalSource,
+  execution: CommandExecution,
+): Promise<CommandTerminalUnavailable> {
+  const terminals = await source.terminals?.list(execution.executionSessionId);
+  const { transportAndLogClosed, rootExit } = execution.completion ?? {};
+  const ended =
+    (transportAndLogClosed ?? rootExit)?.observedAt ?? execution.started;
+  const cleaned =
+    !!terminals &&
+    !terminals.some(({ id }) => id === execution.terminal?.id) &&
+    Date.now() - ended > LOG_KEPT_MS;
+  return { available: false, reason: cleaned ? 'cleaned' : 'stale' };
+}
+
 /** Resolve an existing original execution only. There is no runtime open or spawn. */
 export async function resolveCommandTerminal(
   access: CommandTerminalAccess,
@@ -268,7 +286,7 @@ export async function resolveCommandTerminal(
   if (!execution.terminal || execution.completion?.kind !== 'pty-group')
     return { available: false, reason: 'not-native' };
   const binding = await bind(source, viewSessionId, execution, current);
-  return binding?.resolution ?? { available: false, reason: 'stale' };
+  return binding?.resolution ?? unbound(source, execution);
 }
 
 /** Every action checks the same ledger, execution and terminal identity again. */
@@ -309,7 +327,7 @@ export async function commandTerminalAction(
     return { available: false, reason: 'stale' };
   const { execution, current } = original;
   const binding = await bind(source, viewSessionId, execution, current);
-  if (!binding) return { available: false, reason: 'stale' };
+  if (!binding) return unbound(source, execution);
   if (!current && action !== 'list' && action !== 'replay')
     throw Error('historical original command terminals are read-only');
   const params = request.params ?? {};

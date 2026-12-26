@@ -219,6 +219,20 @@ test(
     // What the interface shows of a running command is what it showed before
     assert.match(runtime.jobs.get(job.id)!.execution!.displayCommand!, /%LAB_/);
     assert.equal(JSON.stringify(model.requests).includes(SECRET), false);
+
+    // The person's own command takes the value the same way
+    for (const quiet of [false, true]) {
+      const folder = quiet ? 'quiet' : 'own';
+      await runtime.userShells.runLine(
+        `mkdir -p ${folder}; cd ${folder}; ${command}`,
+        quiet,
+      );
+      assert.equal(
+        readFileSync(join(workspace, folder, 'given.txt'), 'utf8'),
+        `Bearer ${SECRET}\n`,
+      );
+      assert.equal(listed(join(workspace, folder)).includes(SECRET), false);
+    }
   },
 );
 

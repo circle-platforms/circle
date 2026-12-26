@@ -13,6 +13,7 @@ import type {
   RecoverableInputs,
   ResolveInputsResult,
 } from '../../../src/input_outbox.js';
+import { saveSecret } from '../../../src/secrets.js';
 import { ScriptedModel } from '../../../src/testing.js';
 import {
   defaultSettings,
@@ -382,6 +383,56 @@ test('real renderer and controller lifecycle preserves full input, stable edited
   );
   assert.equal(server.model.requests.length, 4);
   assert.equal((await server.inputs('list')).items.length, 0);
+});
+
+test("a queued message is itself when it is sent again after a saved secret in its file reads otherwise, and words that still wait in the queue are the person's in it", async (t) => {
+  const f = await fixture(t);
+  saveSecret(f.home, 'API_TOKEN', 'queued-private-value');
+  saveSecret(f.home, 'LAB_PASSWORD', 'admin');
+  saveSecret(f.home, 'OLD_PASSWORD', 'operator');
+  const server = host(f, new ScriptedModel([waitForAbort]));
+  cleanup(t, () => server.controller.close());
+  await server.call('prompt', { text: 'held' });
+  await until(() => server.model.requests.length === 1);
+  const say = async (text: string) => {
+    const reply = await server.call('prompt', { text, kind: 'follow-up' });
+    assert.equal(reply.ok, true, reply.error);
+  };
+  const queue = () => server.controller.snapshot().sessions[0]!.queue;
+  await say('I sign in as admin');
+  const words = 'see the file';
+  const file = (text: string) =>
+    `${words}\n\n<attachment name="conf.txt">\n${text}\n</attachment>`;
+  const command = {
+    id: 'with-a-file',
+    name: 'prompt' as const,
+    sessionId: server.controller.snapshot().activeSessionId,
+    payload: {
+      text: file('admin, operator, queued-private-value'),
+      display: words,
+      attachmentOffset: words.length,
+      filesOffset: words.length,
+      kind: 'follow-up',
+    },
+  };
+  assert.equal((await server.controller.dispatch(command)).ok, true);
+  const shown = file('admin, %OLD_PASSWORD%, %API_TOKEN%');
+  assert.equal(queue()[1]!.text, shown);
+  await say('operator is my word too');
+  // The controller has forgotten that it answered the command
+  for (let i = 0; i < 105; i++)
+    await server.call('rename-session', {
+      id: command.sessionId,
+      title: 'receipt eviction fixture',
+    });
+  const again = await server.controller.dispatch(command);
+  assert.equal(again.ok, true, again.error);
+  assert.equal(queue().length, 3);
+  const other = await server.controller.dispatch({
+    ...command,
+    payload: { ...command.payload, text: file('another file') },
+  });
+  assert.equal(other.ok, false);
 });
 
 test('application close during real pending write approval preserves queued media but never replays the unapproved side effect', async (t) => {

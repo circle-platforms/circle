@@ -1,5 +1,6 @@
 import { createHash, createHmac, randomUUID } from 'node:crypto';
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { setTimeout as delay } from 'node:timers/promises';
 import OpenAI from 'openai';
 import Anthropic from '@anthropic-ai/sdk';
 import type {
@@ -31,8 +32,12 @@ import { emptyUsage, sortTools, UNSIGNED_GEMINI_CALL } from './types.js';
 import { commandExecutionModelContent } from './command_process.js';
 import { loadCredentials, type CircleSettings } from './settings.js';
 import {
+  errorCodes,
+  httpStatus,
   ModelGuard,
   MissingFinish,
+  PlanLimitReached,
+  retryAfterMs,
   TextRepetitionLoop,
   type GuardOptions,
   isThinkingSignatureError,
@@ -43,7 +48,22 @@ import {
   isReasoningContentError,
   isUnexplainedRefusal,
 } from './model_guard.js';
-import { apiFamily, CHATGPT_PROTOCOL, speaksResponses } from './protocols.js';
+import {
+  apiFamily,
+  CHATGPT_PROTOCOL,
+  OPENCODE_PROTOCOL,
+  speaksResponses,
+} from './protocols.js';
+import {
+  OPENCODE_APIS,
+  OpenCodeError,
+  openCodeApiName,
+  openCodeFailure,
+  usualPath,
+  type OpenCodeModel,
+  type ReachedLimit,
+} from './opencode.js';
+import { USER_AGENT } from './version.js';
 import { zstdCompressSync } from 'node:zlib';
 import {
   chatgptAccessToken,
@@ -55,7 +75,7 @@ import { parseToolInput } from './tool_call_compat.js';
 import { isRecord } from './settings.js';
 import { desktopText } from './locale.js';
 import { circleHome } from './paths.js';
-import { ModelCatalog, type ModelFacts } from './model_catalog.js';
+import { isClaude, ModelCatalog, type ModelFacts } from './model_catalog.js';
 import { isModelStudio } from './providers.js';
 import {
   modelProfile,
@@ -139,17 +159,36 @@ function completion(
     ...(repetition ? { client_stop: 'repetition' as const } : {}),
   };
 }
-/** Depth when the user has not chosen one. Anthropic used to fall back to `xhigh`. */
+/**
+ * Depth when the user has not chosen one: the one that the model's own list starts at (`start`),
+ * else the protocol's. Anthropic used to fall back to `xhigh`.
+ */
 export function defaultEffort(
   protocol: string,
   saved = '',
   env = process.env.CIRCLE_REASONING_EFFORT || '',
+  start = '',
 ): string {
-  const fallback = protocol === 'anthropic' ? 'medium' : '';
+  const fallback = start || (protocol === 'anthropic' ? 'medium' : '');
   const chosen = (env || saved || fallback).trim();
   if (chosen && !(EFFORT_LEVELS as readonly string[]).includes(chosen))
     return fallback;
   return chosen;
+}
+/**
+ * The SDKs add the lines of these variables to every request. A person sets them for the gateway of
+ * another service: what they hold, such as its key, is not for OpenCode, whose key it would replace.
+ */
+function withoutHeaderVariables(make: () => void): void {
+  const names = ['ANTHROPIC_CUSTOM_HEADERS', 'OPENAI_CUSTOM_HEADERS'];
+  const kept = names.map((name) => [name, process.env[name]] as const);
+  for (const name of names) delete process.env[name];
+  try {
+    make();
+  } finally {
+    for (const [name, value] of kept)
+      if (value !== undefined) process.env[name] = value;
+  }
 }
 /**
  * What stands for the reasoning of an earlier answer that has none to send, where the endpoint
@@ -268,6 +307,18 @@ function prependNotesToChatContent(
   ];
 }
 
+/** The answer of a read that others share, or the end of waiting for it when this request is stopped. */
+function unlessStopped<T>(read: Promise<T>, signal: AbortSignal): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const stop = () => reject(signal.reason);
+    if (signal.aborted) return stop();
+    signal.addEventListener('abort', stop, { once: true });
+    void read
+      .then(resolve, reject)
+      .finally(() => signal.removeEventListener('abort', stop));
+  });
+}
+
 export class GatewayModel implements ChatModel {
   readonly model: string;
   /** A title request may call `complete` while a turn is in flight. */
@@ -276,7 +327,20 @@ export class GatewayModel implements ChatModel {
   private openai?: OpenAI;
   private anthropic?: Anthropic;
   /** The connection speaks the Responses API through the OpenAI client. */
-  private readonly responsesApi: boolean;
+  private responsesApi = false;
+  /** OpenCode: the API and its address are the model's, by the service's list. */
+  private readonly openCode: boolean;
+  /**
+   * The list's entry that this client began with. A list read later moves no conversation to
+   * another API; the next start or change of model goes by it.
+   */
+  private listed?: OpenCodeModel;
+  /** The API the requests are made for, and its address; none while the model is not known to the list. */
+  private wire?: { protocol: string; baseUrl: string };
+  private readonly credential: {
+    apiKey: string | (() => Promise<string>);
+    identity: string;
+  };
   /** A ChatGPT plan: OAuth tokens and the plan route's request rules. */
   private readonly planRoute: boolean;
   /** Alibaba Cloud Model Studio itself, whichever of its addresses is saved. */
@@ -290,7 +354,7 @@ export class GatewayModel implements ChatModel {
    * Titles and parallel summaries must not replace each other's rejection evidence.
    */
   private readonly sentParameters = new AsyncLocalStorage<Set<string>>();
-  private readonly thinkingScope: string;
+  private thinkingScope = '';
   private readonly rejectedThinking = new Set<string>();
   /** Gemini refused a step with no thought signature: such steps get Google's skip value. */
   private signUnsignedSteps = false;
@@ -317,7 +381,7 @@ export class GatewayModel implements ChatModel {
   private readonly searchConnection?: import('./native_websearch.js').NativeSearchConnection;
   /**
    * A snapshot of the same connection used by the main model client. Never persisted.
-   * A ChatGPT plan has none: hosted search is not part of its route.
+   * A ChatGPT plan and OpenCode have none: hosted search is not part of what they offer.
    */
   webSearchConnection():
     import('./native_websearch.js').NativeSearchConnection | undefined {
@@ -336,7 +400,7 @@ export class GatewayModel implements ChatModel {
     if (!this.model)
       throw new Error('no model name in settings; re-run circle --init');
     this.planRoute = settings.auth.protocol === CHATGPT_PROTOCOL;
-    this.responsesApi = speaksResponses(settings.auth.protocol);
+    this.openCode = settings.auth.protocol === OPENCODE_PROTOCOL;
     this.modelStudio = isModelStudio(settings.auth.base_url);
     let apiKey: string | (() => Promise<string>);
     let identity: string;
@@ -355,7 +419,7 @@ export class GatewayModel implements ChatModel {
       if (!key)
         throw new Error(desktopText('missing API key; re-run circle --init'));
       apiKey = identity = key;
-      if (suppliedKey === undefined)
+      if (suppliedKey === undefined && !this.openCode)
         this.searchConnection = Object.freeze({
           baseUrl: settings.auth.base_url,
           protocol:
@@ -364,46 +428,244 @@ export class GatewayModel implements ChatModel {
           apiKey: key,
         });
     }
-    // Keyed identity lets saved history detect account/endpoint/model changes without
-    // storing a key or endpoint in the transcript. Rotation conservatively drops replay.
-    this.thinkingScope = createHmac('sha256', identity)
-      .update(
-        JSON.stringify([
-          settings.auth.protocol,
-          settings.auth.base_url.replace(/\/+$/, ''),
-          this.model,
-        ]),
-      )
-      .digest('hex');
+    this.credential = { apiKey, identity };
     // Whole milliseconds: the SDKs refuse a fractional per-request timeout
     this.timeout = Math.max(
       5000,
       Math.round((Number(process.env.CIRCLE_LLM_TIMEOUT) || 45) * 1000),
     );
-    const options = {
-      baseURL: settings.auth.base_url,
-      timeout: this.timeout,
-      maxRetries: 0,
-    };
-    if (settings.auth.protocol === 'anthropic')
-      this.anthropic = new Anthropic({ ...options, apiKey: apiKey as string });
-    else
-      this.openai = new OpenAI({
-        ...options,
-        apiKey,
-        // The plan route takes compressed bodies and refuses large plain ones.
-        ...(this.planRoute ? { fetch: compressedFetch } : {}),
+    if (this.openCode) {
+      this.listed = this.catalog.openCode.model(
+        settings.auth.base_url,
+        this.model,
+      );
+      if (this.listed) this.connectListed(this.listed);
+    } else
+      this.connect({
+        protocol: settings.auth.protocol,
+        baseUrl: settings.auth.base_url,
       });
-    this.effort = defaultEffort(
-      this.anthropic ? 'anthropic' : 'openai',
-      settings.default_thinking,
-    );
+    this.effort = this.startEffort(settings.default_thinking);
     this.guard = new ModelGuard((parameter) => this.dropParameter(parameter), {
       service: `${settings.auth.base_url} ${this.model}`,
       ...guardOptions,
     });
   }
+  private connectListed(listed: OpenCodeModel): void {
+    withoutHeaderVariables(() => this.connect(this.listedWire(listed)));
+  }
+  private listedWire(listed: OpenCodeModel): {
+    protocol: string;
+    baseUrl: string;
+  } {
+    return {
+      protocol: listed.protocol,
+      baseUrl: this.settings.auth.base_url.replace(/\/+$/, '') + listed.path,
+    };
+  }
+  /**
+   * Whose reasoning an answer holds. Keyed identity lets saved history detect account/endpoint/model
+   * changes without storing a key or endpoint in the transcript. Rotation conservatively drops replay.
+   */
+  private scopeOf(wire: { protocol: string; baseUrl: string }): string {
+    return createHmac('sha256', this.credential.identity)
+      .update(
+        JSON.stringify([
+          wire.protocol,
+          wire.baseUrl.replace(/\/+$/, ''),
+          this.model,
+        ]),
+      )
+      .digest('hex');
+  }
+  /** Make the client for the API that the requests are sent through. */
+  private connect(wire: { protocol: string; baseUrl: string }): void {
+    this.wire = wire;
+    this.responsesApi = speaksResponses(wire.protocol);
+    const { apiKey } = this.credential;
+    this.thinkingScope = this.scopeOf(wire);
+    const options = {
+      baseURL: wire.baseUrl,
+      timeout: this.timeout,
+      maxRetries: 0,
+      defaultHeaders: { 'User-Agent': USER_AGENT },
+      // The conversation is for this address alone, and an account set for OpenAI's own is not meant
+      ...(this.openCode
+        ? { fetchOptions: { redirect: 'error' as const } }
+        : {}),
+    };
+    if (wire.protocol === 'anthropic')
+      this.anthropic = new Anthropic({
+        ...options,
+        // OpenCode reads its key as a bearer token on every path
+        ...(this.openCode
+          ? { apiKey: null, authToken: apiKey as string }
+          : { apiKey: apiKey as string }),
+      });
+    else
+      this.openai = new OpenAI({
+        ...options,
+        apiKey,
+        ...(this.openCode ? { organization: null, project: null } : {}),
+        // The plan route takes compressed bodies and refuses large plain ones.
+        ...(this.planRoute ? { fetch: compressedFetch } : {}),
+      });
+  }
+  /** The depth in use while the user has chosen none: `saved` is the choice. */
+  startEffort(saved = ''): string {
+    return defaultEffort(
+      this.wire?.protocol ?? 'openai',
+      saved,
+      undefined,
+      this.listed?.startEffort,
+    );
+  }
+  /** Have the service's model list read again when the kept one is a day old. */
+  refreshModelList(): void {
+    if (this.openCode && !process.env.CIRCLE_NO_MODELS_REFRESH)
+      this.catalog.openCode.refreshIfStale(
+        this.settings.auth.base_url,
+        this.credential.apiKey as string,
+      );
+  }
+  /**
+   * A model that the kept list did not have when this client was made: the service is asked before
+   * the first request is measured. A service that is away for a moment is asked again, twice.
+   */
+  async ready(signal: AbortSignal): Promise<void> {
+    for (let tries = 0; this.openCode && !this.wire; tries++)
+      try {
+        const listed = await unlessStopped(
+          this.catalog.openCode.find(
+            this.settings.auth.base_url,
+            this.model,
+            this.credential.apiKey as string,
+          ),
+          signal,
+        );
+        if (this.wire) return; // another request of this client was quicker
+        this.listed = listed;
+        this.connectListed(listed);
+        this.effort ||= this.startEffort();
+      } catch (error) {
+        signal.throwIfAborted();
+        const status = error instanceof OpenCodeError ? error.status : 0;
+        // Refused, or not in the list: the next answer is the same one
+        if (tries >= 2 || status === undefined || [401, 403].includes(status))
+          throw error;
+        await delay(1000 * (tries + 1), undefined, { signal });
+      }
+  }
+  /** Said once to a conversation whose newest answer of this model has reasoning over another API: it is not sent back. */
+  private tellChangedApi(request: ModelRequest): void {
+    const { listed } = this;
+    if (!listed || !request.notice) return;
+    const newest = request.messages.findLast(
+      (message) =>
+        message.role === 'assistant' && message.request_model === this.model,
+    );
+    const written = newest?.thinking_scope;
+    if (!written || written === this.thinkingScope) return;
+    if (
+      !newest.thinking?.trim() &&
+      !newest.reasoning_items?.length &&
+      !newest.tool_calls?.some((call) => call.extra_content)
+    )
+      return;
+    const conversation = this.conversationOf(request);
+    if (this.toldOfApi.has(conversation)) return;
+    const root = this.settings.auth.base_url.replace(/\/+$/, '');
+    const was = OPENCODE_APIS.find(
+      (api) =>
+        api !== listed.protocol &&
+        this.scopeOf({ protocol: api, baseUrl: root + usualPath(api) }) ===
+          written,
+    );
+    if (!was) return;
+    this.toldOfApi.add(conversation);
+    request.notice({
+      event: 'model_api_changed',
+      model: listed.id,
+      api: openCodeApiName(listed.protocol),
+      was: openCodeApiName(was),
+    });
+  }
+  private readonly toldOfApi = new Set<string>();
+  private conversationOf(request: ModelRequest): string {
+    return request.conversation ?? request.cacheKey ?? this.unnamed;
+  }
+  /** What OpenCode is told beside a request: the conversation it belongs to, the same for all its requests. */
+  private conversationHeaders(request: ModelRequest): Record<string, string> {
+    if (!this.openCode) return {};
+    const id = this.conversationOf(request);
+    return {
+      'x-opencode-session': HEADER_VALUE.test(id)
+        ? id
+        : createHash('sha256').update(id).digest('hex'),
+    };
+  }
+  /** Names the requests of a caller that names no conversation. */
+  private readonly unnamed = randomUUID();
+  /** One try of a request. A 429 of OpenCode's plan is held against the plan's own account of its limits. */
+  private async send(
+    request: ModelRequest,
+    retrySend: (failure: unknown) => void,
+    seen: { refusals: number },
+  ): Promise<ModelResponse> {
+    try {
+      return await (this.anthropic
+        ? this.completeAnthropic(request, retrySend)
+        : this.responsesApi
+          ? this.completeResponses(request, retrySend)
+          : this.completeOpenAI(request, retrySend));
+    } catch (error) {
+      if (
+        !this.openCode ||
+        request.signal.aborted ||
+        (httpStatus(error) !== 429 &&
+          !errorCodes(error).some((code) => /(?:rate|usage).?limit/.test(code)))
+      )
+        throw error;
+      const limit = await this.limitInTheWay(request);
+      // Past a limit the service goes on where a balance pays, and refuses a request for a moment as
+      // it always does: one that names a time before the reset, or that names nothing and is the
+      // first. Refused ten times, it is the limit.
+      const again = retryAfterMs(error);
+      const short =
+        !errorCodes(error).some((code) => /usage.?limit/.test(code)) &&
+        seen.refusals < (again === undefined ? 1 : 10) &&
+        Date.now() + (again ?? 0) < (limit?.resetsAt ?? Infinity) - 60_000;
+      seen.refusals++;
+      throw limit && !short ? this.planLimit(limit, error) : error;
+    }
+  }
+  private planLimit(limit: ReachedLimit, error: unknown): PlanLimitReached {
+    const again = retryAfterMs(error);
+    return new PlanLimitReached(
+      limit.said,
+      error,
+      limit.resetsAt ?? (again === undefined ? undefined : Date.now() + again),
+    );
+  }
+  /** The limit of the plan that is used up, as the service says now; none for a model that costs nothing. */
+  private limitInTheWay(
+    request: ModelRequest,
+  ): Promise<ReachedLimit | undefined> {
+    return this.listed?.free
+      ? Promise.resolve(undefined)
+      : unlessStopped(
+          this.catalog.openCode.limitInTheWay(
+            this.settings.auth.base_url,
+            this.credential.apiKey as string,
+          ),
+          request.signal,
+        );
+  }
   async complete(request: ModelRequest): Promise<ModelResponse> {
+    if (this.openCode) {
+      await this.ready(request.signal);
+      this.tellChangedApi(request);
+    }
     request = {
       ...request,
       messages: leaveOutImages(
@@ -413,22 +675,39 @@ export class GatewayModel implements ChatModel {
     };
     checkRequestMedia(request.messages);
     let response: ModelResponse;
+    const seen = { refusals: 0 };
     const hadImages = request.messages.some((message) =>
       (message.attachments ?? []).some((item) => item.kind === 'image'),
     );
     try {
       response = await this.sentParameters.run(new Set<string>(), () =>
         this.guard.execute(request, (current, retrySend) =>
-          this.anthropic
-            ? this.completeAnthropic(current, retrySend)
-            : this.responsesApi
-              ? this.completeResponses(current, retrySend)
-              : this.completeOpenAI(current, retrySend),
+          this.send(current, retrySend, seen),
         ),
       );
     } catch (error) {
       if (request.signal.aborted) throw error;
+      // Also where the guard gave up on one, or on short refusals while a limit is used up
+      for (
+        let cause: unknown = error;
+        cause;
+        cause = (cause as { cause?: unknown }).cause
+      )
+        if (cause instanceof PlanLimitReached) throw cause;
+      if (this.openCode && httpStatus(error) === 429) {
+        const limit = await this.limitInTheWay(request);
+        if (limit) throw this.planLimit(limit, error);
+      }
       const records = providerErrorRecords(error);
+      if (this.openCode) {
+        const refused = openCodeFailure(
+          records,
+          httpStatus(error),
+          this.settings.auth.base_url,
+          this.model,
+        );
+        if (refused) throw new Error(refused, { cause: error });
+      }
       if (this.planRoute) {
         // A sign-in that has ended says so itself, not as the SDK's key failure.
         for (
@@ -541,13 +820,14 @@ export class GatewayModel implements ChatModel {
   }
   /** Model profiles are kept per API family; a Responses connection reads OpenAI's. */
   private get profileProtocol(): string {
-    return apiFamily(this.settings.auth.protocol);
+    return apiFamily(this.wire?.protocol ?? this.settings.auth.protocol);
   }
   get modelFacts(): ModelFacts {
     const facts = this.catalog.facts(
       this.model,
       this.settings,
       modelProfile(this.profileProtocol, this.model)?.max_input_tokens,
+      this.listed,
     );
     return this.observedContextLimit === undefined ||
       this.observedContextLimit >= facts.contextWindow
@@ -769,13 +1049,20 @@ export class GatewayModel implements ChatModel {
       );
     const profile = modelProfile('anthropic', this.model);
     const legacy =
-      this.model.toLowerCase().split('/').at(-1)?.startsWith('claude') &&
+      isClaude(this.model) &&
       profile &&
       !profile.reasoning_effort_levels?.length;
+    // What another vendor's model thinks counts toward this limit, and nothing else bounds it: at
+    // 32,000 its answer can break off
+    const unbounded =
+      !isClaude(this.model) &&
+      (this.openCode || this.modelFacts.thinkingSwitch);
     const desired =
       legacy && this.effort
         ? (THINKING_BUDGET[this.effort] ?? 16000) + 8192
-        : 32000;
+        : unbounded
+          ? (this.outputLimit ?? 64000)
+          : 32000;
     return Math.max(
       1,
       Math.min(
@@ -1223,6 +1510,7 @@ export class GatewayModel implements ChatModel {
     const stream = await this.openai!.chat.completions.create(body, {
       signal: request.signal,
       timeout: this.requestTimeout(request),
+      headers: this.conversationHeaders(request),
     });
     const stopStream = () => {
       try {
@@ -1605,7 +1893,10 @@ export class GatewayModel implements ChatModel {
       await this.openai!.responses.create(body, {
         signal: request.signal,
         timeout: this.requestTimeout(request),
-        headers: this.affinityHeaders(request),
+        headers: {
+          ...this.affinityHeaders(request),
+          ...this.conversationHeaders(request),
+        },
       }).withResponse();
     this.noteTurnRouting(request, answered.headers);
     const stopStream = () => {
@@ -2022,13 +2313,11 @@ export class GatewayModel implements ChatModel {
     ) {
       // Messages uses an explicit switch for a side request that asks to skip reasoning.
       body.thinking = { type: 'disabled' };
+    } else if (this.modelFacts.thinkingSwitch) {
+      body.thinking = { type: 'adaptive' };
     } else if (effort) {
       const profile = modelProfile('anthropic', this.model);
-      const claude = this.model
-        .toLowerCase()
-        .split('/')
-        .at(-1)
-        ?.startsWith('claude');
+      const claude = isClaude(this.model);
       if (claude && profile && !profile.reasoning_effort_levels?.length) {
         const requested = THINKING_BUDGET[effort] ?? 16000;
         const budget =
@@ -2109,6 +2398,7 @@ export class GatewayModel implements ChatModel {
       {
         signal: request.signal,
         timeout: this.requestTimeout(request),
+        headers: this.conversationHeaders(request),
       },
     );
     const stopStream = () => {

@@ -52,15 +52,15 @@ function folderOrNone(): string {
   }
 }
 
-// The command, or '' when there is nothing to open again: an in-memory run (--no-session), or
-// a conversation where nothing was said or named.
+// The command, or '' when there is nothing to open again: an in-memory run (--no-session), a
+// conversation that was just deleted, or one where nothing was said or named.
 export function resumeHint(
   runtime: AgentRuntime,
   workspace: string,
   cwd = folderOrNone(),
   platform = process.platform,
 ): string {
-  if (runtime.runOptions.no_session) return '';
+  if (runtime.runOptions.no_session || !runtime.store.open) return '';
   const session = runtime.store.get(runtime.session.id);
   if (!session || (!session.title && !runtime.store.tree(session.id).length))
     return '';

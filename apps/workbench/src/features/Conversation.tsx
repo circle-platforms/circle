@@ -67,7 +67,12 @@ import { DropdownMenu } from 'radix-ui';
 import { BUILTIN_SLASH } from '../../../../src/tui/slash_commands';
 import { slashText } from '../model/slash-text';
 import { useRuntime } from '../app/context';
-import { currentSession, visibleMessages, modelEfforts } from '../model/state';
+import {
+  currentSession,
+  cycledModels,
+  visibleMessages,
+  modelEfforts,
+} from '../model/state';
 import { showTurnClock } from '../model/turn-line';
 import { composerActivity } from '../model/composer-activity';
 import { workspaceLabel } from '../model/workspace-label';
@@ -147,7 +152,7 @@ const MEDIA_TYPES = new Set([
 const MAX_MEDIA_BYTES = 20 * 1024 * 1024;
 /** Scroll a transcript item inside the transcript. scrollIntoView also scrolls
     every ancestor, which walks the composer off the window. */
-function revealIn(scroller: HTMLElement, target: Element): void {
+export function revealIn(scroller: HTMLElement, target: Element): void {
   const box = scroller.getBoundingClientRect();
   const item = target.getBoundingClientRect();
   if (item.top >= box.top && item.bottom <= box.bottom) return;
@@ -756,10 +761,9 @@ export function Conversation({
         else if (mapped === 'mode.cycle')
           setMode(nextMode(sessionMode(current)));
         else if (mapped === 'model.cycle') {
-          const models = snapshot.models.filter(
-            (model) =>
-              !snapshot.settings.enabledModels.length ||
-              snapshot.settings.enabledModels.includes(model.id),
+          const cycled = cycledModels(snapshot);
+          const models = snapshot.models.filter((model) =>
+            cycled.includes(model.id),
           );
           const next = models.length
             ? models[

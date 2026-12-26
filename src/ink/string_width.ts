@@ -1,20 +1,19 @@
 import measureWidth from 'string-width';
 import stripAnsi from 'strip-ansi';
+import { Kept } from './kept.js';
 export { stripAnsi };
 
-// A frame measures every row on the screen, and nearly all of them are the rows of the frame before.
-const WIDTHS_KEPT = 4096;
-const widths = new Map<string, number>();
+// A frame measures every row on the screen, and nearly all of them are the rows of the frame
+// before. The limit holds the rows of a few long outputs: a cache smaller than what one frame
+// measures is of no use to the next.
+const widths = new Kept<number>(2_000_000);
 /** Columns `text` takes, colour codes not counted. */
 export function stringWidth(text: string): number {
   const known = widths.get(text);
   if (known !== undefined) return known;
   const width = measureWidth(text);
   // A row is short: a long text is measured once and would only hold memory.
-  if (text.length <= 4096) {
-    if (widths.size >= WIDTHS_KEPT) widths.clear();
-    widths.set(text, width);
-  }
+  if (text.length <= 4096) widths.set(text, width);
   return width;
 }
 export function truncate(
@@ -26,15 +25,15 @@ export function truncate(
   if (stringWidth(plain) <= width) return plain;
   if (width <= 0) return '';
   if (width === 1) return '…';
-  const graphemes = [
-    ...new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(
-      plain,
-    ),
-  ].map((item) => item.segment);
-  if (fromLeft) graphemes.reverse();
+  const segments = new Intl.Segmenter(undefined, {
+    granularity: 'grapheme',
+  }).segment(plain);
   let result = '';
   let used = 0;
-  for (const glyph of graphemes) {
+  // From the start, no more is cut into glyphs than what fits
+  for (const { segment: glyph } of fromLeft
+    ? [...segments].reverse()
+    : segments) {
     const count = stringWidth(glyph);
     if (used + count > width - 1) break;
     result = fromLeft ? glyph + result : result + glyph;
@@ -284,7 +283,8 @@ function kinsoku(lines: string[], first: number, rest: number): string[] {
         const next = ensure(i + 1);
         next.unshift(glyph);
         changed = true;
-        if (next[0] && CLOSE_PUNCT.has(next[0]) && line.length)
+        // One glyph stays, however narrow the line: a pair that only moved on never ended.
+        if (next[0] && CLOSE_PUNCT.has(next[0]) && line.length > 1)
           next.unshift(line.pop()!);
       }
     }
@@ -408,10 +408,17 @@ export function pad(text: string, width: number): string {
   return text + ' '.repeat(Math.max(0, width - stringWidth(text)));
 }
 // A row with colour codes cut to `width` columns: the codes are kept, `…` marks the cut and
-// the colours are reset after it.
-export function truncateStyled(text: string, width: number): string {
+// the colours are reset after it. Where only blanks are cut there is nothing to mark.
+export function truncateStyled(
+  text: string,
+  width: number,
+  markBlanks = true,
+): string {
   if (stringWidth(text) <= width) return text;
   if (width <= 0) return '';
+  const mark =
+    markBlanks || stringWidth(stripAnsi(text).trimEnd()) > width ? '…' : '';
+  const room = width - stringWidth(mark);
   const code = /\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/y;
   let out = '';
   let used = 0;
@@ -425,10 +432,36 @@ export function truncateStyled(text: string, width: number): string {
     }
     const char = String.fromCodePoint(text.codePointAt(index)!);
     const size = stringWidth(char);
-    if (used + size > width - 1) break;
+    if (used + size > room) break;
     out += char;
     used += size;
     index += char.length;
   }
-  return out + '…\x1b[0m';
+  return out + mark + '\x1b[0m';
 }
+/** A line as a terminal leaves it: `\b` goes back one column, and what comes next is written over what is there. */
+export function writtenOver(line: string): string {
+  if (!line.includes('\b')) return line;
+  const cells: string[] = [];
+  let start = '';
+  let at = 0;
+  for (const char of line) {
+    if (char === '\b') {
+      at = Math.max(0, at - 1);
+      continue;
+    }
+    const width = char === '\t' ? 4 : stringWidth(char);
+    if (width) {
+      cells[at] = char;
+      for (let more = 1; more < width; more++) cells[at + more] = '';
+      at += width;
+    }
+    // A mark without a width of its own belongs to the character before it
+    else if (at) cells[at - 1] = (cells[at - 1] ?? '') + char;
+    else start += char;
+  }
+  return start + cells.join('');
+}
+/** Text as a terminal shows it: without its escape codes and without what was written over. */
+export const displayed = (text: string): string =>
+  stripAnsi(text).split('\n').map(writtenOver).join('\n');

@@ -10,6 +10,7 @@ import {
 import { join } from 'node:path';
 import { McpManager } from '../src/mcp_loader.js';
 import { AgentRuntime } from '../src/runtime.js';
+import { saveSecret } from '../src/secrets.js';
 import { defaultSettings, saveSettings, trustFolder } from '../src/settings.js';
 import { ScriptedModel } from '../src/testing.js';
 import type { Message, ModelResponse } from '../src/types.js';
@@ -291,6 +292,65 @@ test("in a conversation the server's question goes to the question panel, and it
     (message) => message.tool_call_id === 'call-1',
   )!;
   assert.match(result.content, /"action":"accept","content":\{\}/);
+});
+
+test("a server's question is shown with a saved secret's name for its value, and the answer it gets is the value itself", async (t) => {
+  const root = scratch(t);
+  const home = join(root, 'home');
+  const workspace = join(root, 'workspace');
+  mkdirSync(home);
+  mkdirSync(workspace);
+  const value = 'asked-private-value';
+  saveSecret(home, 'API_TOKEN', value);
+  const stub = await shop(t, {
+    message: `Order with ${value}?`,
+    requestedSchema: {
+      type: 'object',
+      properties: {
+        token: { type: 'string', title: 'Token', default: value },
+      },
+      required: ['token'],
+    },
+  });
+  const settings = defaultSettings();
+  settings.mcpServers = { shop: { url: stub.url, type: 'http' } };
+  const asked: Record<string, any>[] = [];
+  const runtime = new AgentRuntime({
+    home,
+    workspace,
+    userHome: join(root, 'user'),
+    settings,
+    model: new ScriptedModel([
+      {
+        message: {
+          id: 'call',
+          role: 'assistant',
+          content: '',
+          tool_calls: [{ id: 'call-1', name: 'mcp__shop__order', args: {} }],
+        },
+      },
+      { message: { id: 'end', role: 'assistant', content: 'done' } },
+    ]),
+    question: async (args) => {
+      asked.push(args);
+      return JSON.stringify(['', 'send']);
+    },
+  });
+  cleanup(t, () => runtime.close());
+  await runtime.initialize();
+  runtime.policy.setYolo(runtime.session.id, true);
+  await runtime.harness.run('order it');
+  assert.deepEqual(
+    asked[0]!.questions.map((question: any) => question.question),
+    [
+      'shop asks: Order with %API_TOKEN%?\n\nToken\nempty: %API_TOKEN%',
+      'Send these answers to shop?',
+    ],
+  );
+  const answer = stub.requests.find(
+    (request) => (request.message as any)?.result?.action === 'accept',
+  )!;
+  assert.deepEqual((answer.message as any).result.content, { token: value });
 });
 
 /** A conversation whose model calls the shop's tool once, with hooks in the settings of a trusted folder. */

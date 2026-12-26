@@ -27,6 +27,7 @@ import {
   type ModelResponse,
 } from '../src/types.js';
 import { sessionOccupied } from '../src/session_lock.js';
+import { saveSecret } from '../src/secrets.js';
 import { cleanup, scratch, until } from './helpers.js';
 
 type Reply =
@@ -365,6 +366,52 @@ test('ctrl+c on an empty prompt says how to leave, and a second press within 1.5
   key('ctrl+c');
   assert.equal(ui.ended, true);
   assert.equal(await app.wait(), 0);
+});
+
+test("a secret's value that a background command prints reads as its name in the job's row and on its page", async (t) => {
+  const { app, ui, runtime, home, workspace, script } = await session(t);
+  saveSecret(home, 'API_TOKEN', 'printed-private-value');
+  const job = await runtime.jobs.startShell(
+    script(
+      'print.cjs',
+      "console.log('sent printed-private-value');setTimeout(()=>{},30000)",
+    ),
+    { sessionId: runtime.session.id },
+  );
+  await until(() => readFileSync(job.outputPath, 'utf8').includes('sent'), {
+    label: 'what the command prints',
+  });
+  const screen = (): string => {
+    ui.repaint();
+    return (ui.frameRows as string[]).map(stripAnsi).join('\n');
+  };
+  assert.match(screen(), /j1 .* sent %API_TOKEN%/);
+  assert.equal(screen().includes('printed-private-value'), false);
+  await app.submit(`/jobs ${job.id}`);
+  assert.equal(app.state.jobDetail?.id, job.id);
+  assert.match(screen(), /^sent %API_TOKEN%/m);
+  assert.equal(screen().includes('printed-private-value'), false);
+  // On one long line only the end of the token is among what the row reads: none of it is shown
+  app.state.jobDetail = undefined;
+  await runtime.jobs.stop(job.id, 'user');
+  const token = 'k3'.repeat(750);
+  saveSecret(home, 'LONG_TOKEN', token);
+  writeFileSync(
+    join(workspace, 'answer.json'),
+    `{"pad":"${'x'.repeat(100)}","token":"${token}","rest":"${'y'.repeat(600)}"}`,
+  );
+  const long = await runtime.jobs.startShell(
+    script(
+      'long.cjs',
+      "process.stdout.write(require('fs').readFileSync('answer.json','utf8'));setTimeout(()=>{},30000)",
+    ),
+    { sessionId: runtime.session.id },
+  );
+  await until(() => readFileSync(long.outputPath, 'utf8').endsWith('}'), {
+    label: 'the long line',
+  });
+  assert.match(screen(), /j2 .*%LONG_TOKEN%/);
+  assert.equal(screen().includes('k3k3'), false);
 });
 
 test('esc esc opens the tree only within half a second', async (t) => {

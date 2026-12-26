@@ -470,6 +470,33 @@ test('a match in a very long line is shown as windows around the matches, with o
   );
 });
 
+test('many matches in long lines are looked through for saved secrets only as far as the result reaches', async (t) => {
+  const root = project(t);
+  const line = `${'a'.repeat(MAX_LINE_CHARS)}needle${'b'.repeat(3000)}\n`;
+  writeFileSync(join(root, 'many.txt'), line.repeat(2000));
+  let calls = 0;
+  const text = await buildTools(new Sandbox(root))
+    .find((tool) => tool.name === 'grep')!
+    .run(
+      {
+        pattern: 'needle',
+        path: 'many.txt',
+        output_mode: 'content',
+        max_count: 5000,
+      },
+      {
+        signal: new AbortController().signal,
+        sessionId: 'test',
+        shown: (text) => {
+          calls++;
+          return text;
+        },
+      },
+    );
+  assert.ok(text.length > 75_000 && text.length <= 80_000, String(text.length));
+  assert.ok(calls < 500, String(calls));
+});
+
 test('a window of a very long line does not cut a character in two', () => {
   const line =
     'y'.repeat(2100) +

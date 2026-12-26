@@ -18,6 +18,7 @@ import { waitDesktopReady } from './helpers/desktop-readiness.mjs';
 import { readModelRequests } from './helpers/model-requests.mjs';
 import { closeNativeSettings } from './helpers/native-settings.mjs';
 import { patience } from './helpers/patience.mjs';
+import { loggedOutput, terminalsFolder } from './helpers/terminal-log.mjs';
 import { setViewport } from './helpers/viewport.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -462,7 +463,11 @@ try {
   await oldTab.click();
   await oldTab.and(popout.locator('[aria-selected="true"]')).waitFor();
   // The popout resizes the old shell. Its viewport is not its saved output.
-  assert.ok((await readFile(shell.logPath, 'utf8')).includes(target));
+  assert.ok(
+    (await loggedOutput(terminalsFolder(data, destination), shell.id)).includes(
+      target,
+    ),
+  );
   await terminalInput(popout, shell.id).focus();
   await runTerminalCommand(
     popout,

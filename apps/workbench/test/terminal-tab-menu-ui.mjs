@@ -238,6 +238,48 @@ try {
     { id: 'term-1' },
   ]);
 
+  // Restarted twice since the row was arranged, a tab keeps its place there also once the
+  // records of the shells before are gone, and a drag names it as it was named before
+  await tab('terminal 1').click();
+  await chooseTerminalMenu(page, 'restart terminal');
+  await page.locator('[aria-controls="terminal-term-7"]').waitFor();
+  const arranged = ['terminal 3', 'terminal 1', 'build logs', 'terminal 4'];
+  await until(same(arranged), 'the tab stays where it was');
+  await fixture('cleaned');
+  await page.evaluate(() => {
+    location.hash = '/home';
+  });
+  await page.locator('.term-tab').first().waitFor({ state: 'detached' });
+  await page.evaluate(() => {
+    location.hash = '/session/A';
+  });
+  await until(same(arranged), 'the tab stays without those records too');
+  await drag('terminal 4', 'terminal 3');
+  assert.deepEqual((await calls('arrange')).at(-1), [
+    'local:term-5',
+    'local:term-3',
+    'local:term-1',
+    'local:term-2',
+  ]);
+
+  // Restarted twice at the same moment, as by the person and by the model, a terminal
+  // leaves two tabs: each has a place of its own
+  await page.evaluate(async () => {
+    const terminal = (method, params) =>
+      window.circleDesktop.runtimeCommand({
+        payload: { service: 'terminal', method, params },
+      });
+    await terminal('restart', { id: 'term-5' });
+    const { data } = await terminal('restart', { id: 'term-5' });
+    await terminal('rename', { id: data.id, label: 'its twin' });
+  });
+  await tab('its twin').waitFor();
+  await drag('its twin', 'terminal 3');
+  await until(
+    same(['its twin', ...arranged]),
+    'one of them is dragged away from the other',
+  );
+
   // close others leaves only the tab it was chosen on
   await tab('terminal 1').click({ button: 'right' });
   await page

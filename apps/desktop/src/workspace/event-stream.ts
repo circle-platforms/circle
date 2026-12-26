@@ -1,11 +1,21 @@
 import { randomUUID } from 'node:crypto';
-import { constants } from 'node:fs';
+import {
+  closeSync,
+  constants,
+  openSync,
+  readSync,
+  statSync,
+  truncateSync,
+} from 'node:fs';
 import { open, mkdir, chmod } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
 import type { FileHandle } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { DesktopDataInUseError } from '../runtime-failure.ts';
 import type { WorkspaceServiceEvent } from '../workspace-protocol.ts';
+
+const LEASE_SUFFIX = '.owner.sqlite';
+const MAX_EVENT_BYTES = 1024 * 1024;
 
 export interface StreamCursor {
   offset: number;
@@ -31,6 +41,11 @@ export interface EventStreamOptions {
   maxEventBytes?: number;
   sync?: boolean;
   maxPendingBytes?: number;
+  /**
+   * The run of the application that the journal serves. One that another run began is started
+   * over: only the windows of that run held a cursor into it. Without a run it goes on.
+   */
+  run?: string;
   /** Fault injection only; production defaults to fsync before publication. */
   beforeWrite?: () => Promise<void>;
 }
@@ -58,12 +73,94 @@ export function leaseDatabaseName(
   return `file://${encoded}?vfs=unix-posix`;
 }
 
+/**
+ * The writer lease of a workspace's journal, held until it is closed. It is a SQLite RESERVED
+ * lock of its own: cross-process ownership and kernel crash release without stale PID files.
+ */
+export function takeWriterLease(path: string): DatabaseSync {
+  const lease = new DatabaseSync(leaseDatabaseName(path + LEASE_SUFFIX));
+  try {
+    lease.exec('PRAGMA busy_timeout=0; BEGIN IMMEDIATE');
+    return lease;
+  } catch (cause) {
+    lease.close();
+    const busy = /locked|busy/i.test(
+      cause instanceof Error ? cause.message : String(cause),
+    );
+    if (busy) throw new DesktopDataInUseError({ cause });
+    throw new Error(
+      'workspace event journal writer lease could not be acquired',
+      { cause },
+    );
+  }
+}
+
+/**
+ * Empties a journal that `run` did not begin, as its first record says, and one without a
+ * complete record: nobody holds a cursor into it. The file stays, since another program may
+ * have it open, and it needs only be written to, as opening the journal does. The caller has
+ * the writer lease.
+ */
+export function dropEarlierJournal(path: string, run: string): void {
+  const file = statSync(path, { throwIfNoEntry: false });
+  if (!file?.isFile() || !file.size) return;
+  let begunBy: unknown;
+  const fd = openSync(path, 'r');
+  try {
+    const head = Buffer.alloc(MAX_EVENT_BYTES);
+    const length = readSync(fd, head, 0, head.length, 0);
+    const end = head.subarray(0, length).indexOf(10);
+    if (end >= 0) begunBy = JSON.parse(head.toString('utf8', 0, end))?.epoch;
+  } catch {
+    /* Not a record of ours. */
+  } finally {
+    closeSync(fd);
+  }
+  if (typeof begunBy !== 'string' || !begunBy.startsWith(`${run}:`))
+    truncateSync(path);
+}
+
+/**
+ * The lines of a file from an offset on, each with the offset after it. Only a line feed ends
+ * one: JSON has other line separators as they are. A last line without its end is left out.
+ */
+export async function* linesOf(
+  handle: FileHandle,
+  start: number,
+  end?: number,
+  longest = Infinity,
+): AsyncGenerator<{ text: string; end: number }> {
+  let offset = start;
+  let lineStart = start;
+  let pieces: Buffer[] = [];
+  const limit = end ?? (await handle.stat()).size;
+  while (offset < limit) {
+    const chunk = Buffer.alloc(Math.min(65536, limit - offset));
+    const { bytesRead } = await handle.read(chunk, 0, chunk.length, offset);
+    if (!bytesRead) break;
+    offset += bytesRead;
+    let rest = chunk.subarray(0, bytesRead);
+    let newline: number;
+    while ((newline = rest.indexOf(10)) >= 0) {
+      pieces.push(rest.subarray(0, newline));
+      rest = rest.subarray(newline + 1);
+      lineStart = offset - rest.length;
+      const text = Buffer.concat(pieces).toString('utf8');
+      pieces = [];
+      yield { text, end: lineStart };
+    }
+    pieces.push(rest);
+    if (offset - lineStart > longest)
+      throw Error('workspace event journal record exceeds limit');
+  }
+}
+
 /** Append-only evidence journal. Publication happens only after durable append.
  * A short final line from a killed producer is truncated on open; malformed complete
  * records fail closed. The ring is a cache, never the source of replay truth.
  */
 export class WorkspaceEventStream {
-  readonly epoch = randomUUID();
+  readonly epoch: string;
   private handle!: FileHandle;
   private writerLease?: DatabaseSync;
   private offset = 0;
@@ -82,29 +179,16 @@ export class WorkspaceEventStream {
   private constructor(path: string, options: EventStreamOptions) {
     this.path = path;
     this.options = options;
+    this.epoch = (options.run ? `${options.run}:` : '') + randomUUID();
   }
 
   static async open(path: string, options: EventStreamOptions = {}) {
     const stream = new WorkspaceEventStream(path, options);
     await mkdir(dirname(path), { recursive: true });
     try {
-      // A separate SQLite RESERVED lock provides cross-process ownership and
-      // kernel crash release without stale PID files. The JSONL stays unchanged.
-      const leasePath = path + '.owner.sqlite';
-      stream.writerLease = new DatabaseSync(leaseDatabaseName(leasePath));
-      try {
-        stream.writerLease.exec('PRAGMA busy_timeout=0; BEGIN IMMEDIATE');
-      } catch (cause) {
-        const busy = /locked|busy/i.test(
-          cause instanceof Error ? cause.message : String(cause),
-        );
-        if (busy) throw new DesktopDataInUseError({ cause });
-        throw new Error(
-          'workspace event journal writer lease could not be acquired',
-          { cause },
-        );
-      }
-      await chmod(leasePath, 0o600);
+      stream.writerLease = takeWriterLease(path);
+      await chmod(path + LEASE_SUFFIX, 0o600);
+      if (options.run) dropEarlierJournal(path, options.run);
       // Windows append-only handles cannot truncate a crash tail. The writer
       // lease serializes appends; use read/write access and explicit offsets.
       stream.handle = await open(
@@ -214,7 +298,8 @@ export class WorkspaceEventStream {
           event.cursor.offset = end;
         }
         if (
-          Buffer.byteLength(line) > (this.options.maxEventBytes ?? 1024 * 1024)
+          Buffer.byteLength(line) >
+          (this.options.maxEventBytes ?? MAX_EVENT_BYTES)
         )
           throw Error(
             'workspace event exceeds maximum size; store the original as a file artifact',
@@ -337,30 +422,12 @@ export class WorkspaceEventStream {
     while (this.ringSize > bound && this.ring.length)
       this.ringSize -= Buffer.byteLength(JSON.stringify(this.ring.shift()));
   }
-  private async *lines(start: number, end?: number) {
-    let offset = start;
-    let pending = Buffer.alloc(0);
-    const limit = end ?? (await this.handle.stat()).size;
-    while (offset < limit) {
-      const chunk = Buffer.alloc(Math.min(65536, limit - offset));
-      const { bytesRead } = await this.handle.read(
-        chunk,
-        0,
-        chunk.length,
-        offset,
-      );
-      if (!bytesRead) break;
-      offset += bytesRead;
-      pending = Buffer.concat([pending, chunk.subarray(0, bytesRead)]);
-      let newline: number;
-      while ((newline = pending.indexOf(10)) >= 0) {
-        const text = pending.subarray(0, newline).toString('utf8');
-        const rowEnd = offset - pending.length + newline + 1;
-        pending = pending.subarray(newline + 1);
-        yield { text, end: rowEnd };
-      }
-      if (pending.length > (this.options.maxEventBytes ?? 1024 * 1024))
-        throw Error('workspace event journal record exceeds limit');
-    }
+  private lines(start: number, end?: number) {
+    return linesOf(
+      this.handle,
+      start,
+      end,
+      this.options.maxEventBytes ?? MAX_EVENT_BYTES,
+    );
   }
 }

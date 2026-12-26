@@ -15,7 +15,10 @@ import { isAbsolute, join, relative } from 'node:path';
 import type { Tool, ToolContext } from '../../../../src/types.js';
 import {
   TaskStore,
+  forgetTasks,
+  hasTasksToForget,
   taskArtifactDirectory,
+  type DeletedConversations,
   type CollaborationEvent,
   type Json,
   type OperationRecord,
@@ -551,7 +554,7 @@ export class CollaborationScheduler {
         return;
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
-        if (this.leaseHeld())
+        if (CollaborationScheduler.leaseHeld(this.leasePath, this.leaseToken))
           throw new Error('collaboration scheduler is already open');
         unlinkSync(this.leasePath);
       }
@@ -573,20 +576,20 @@ export class CollaborationScheduler {
    * holder that cannot be proved gone still expires, and a lease that cannot be
    * read is judged by the time on the file itself.
    */
-  private leaseHeld(): boolean {
+  static leaseHeld(path: string, own?: string): boolean {
     let written = 0;
     try {
-      written = statSync(this.leasePath).mtimeMs;
+      written = statSync(path).mtimeMs;
     } catch {
       return false;
     }
     let owner: { pid?: unknown; token?: unknown; at?: unknown } = {};
     try {
-      owner = JSON.parse(readFileSync(this.leasePath, 'utf8'));
+      owner = JSON.parse(readFileSync(path, 'utf8'));
     } catch {
       /* Only its own time can say anything about it. */
     }
-    if (owner.token === this.leaseToken) return false;
+    if (own && owner.token === own) return false;
     // Two proofs that the owner is gone, and neither one alone is enough: an
     // id the system has taken back, or a renewal that stopped. A lease nobody
     // can prove is dead still expires, which is what frees a ledger whose
@@ -773,6 +776,10 @@ export class CollaborationScheduler {
       );
       for (const spec of resolved) {
         if (all.has(spec.id)) throw new Error(`duplicate task ${spec.id}`);
+        if (this.store.wasRemoved(spec.id))
+          throw new Error(
+            `the task id ${spec.id} belonged to a task that was removed with its conversation; use another`,
+          );
         all.set(spec.id, spec);
       }
       const visiting = new Set<string>(),
@@ -1683,6 +1690,16 @@ export class CollaborationScheduler {
       updatedAt: Date.now(),
     };
   }
+  /** `forgetTasks`: one at work stays until it has ended. */
+  forget(deleted: DeletedConversations): Promise<void> {
+    this.assertOpen();
+    return forgetTasks(
+      this.store,
+      this.options.dataDir,
+      deleted,
+      (id) => this.active.has(id) || this.failedCleanups.has(id),
+    );
+  }
   async removeCleanWorktree(id: string): Promise<boolean> {
     this.assertOpen();
     const task = this.store.get(id);
@@ -1750,5 +1767,25 @@ export class CollaborationScheduler {
       this.idleWaiters.clear();
     })();
     return this.closePromise;
+  }
+}
+
+/**
+ * `forgetTasks` for a folder whose tasks are not open: none of them is started, and those that
+ * stay are left as they are. Once the folder is `opened` they are left to its own service.
+ */
+export async function forgetClosedTasks(
+  dataDir: string,
+  deleted: DeletedConversations,
+  opened: () => boolean,
+): Promise<void> {
+  if (!hasTasksToForget(dataDir, deleted.gone)) return;
+  if (CollaborationScheduler.leaseHeld(join(dataDir, 'collaboration.lock')))
+    throw new Error('the tasks of a deleted conversation are open elsewhere');
+  const store = new TaskStore(join(dataDir, 'collaboration.sqlite'));
+  try {
+    await forgetTasks(store, dataDir, deleted, opened);
+  } finally {
+    store.close();
   }
 }

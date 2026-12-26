@@ -192,6 +192,68 @@ export const conversation: Record<string, string> = {
   'waits for your message after {n} turns in a row started by jobs':
     '已连续由任务触发 {n} 轮，等待下一条消息',
   'title failed · {message}': '标题失败 · {message}',
+  // what the core says of OpenCode (src/model/opencode-text.ts)
+  'OpenCode did not accept this key: make one at {page}, under API keys.':
+    'OpenCode 不接受这个密钥。请在 {page} 的 API keys 页创建一个。',
+  'OpenCode refused this: {reason}': 'OpenCode 拒绝了这次请求：{reason}',
+  'OpenCode wants a balance for this: see {page}.':
+    'OpenCode 要求有余额才能用，请到 {page} 查看。',
+  'This key has a character that no key has: copy it whole from {page}, under API keys.':
+    '这个密钥里有密钥不会有的字符。请从 {page} 的 API keys 页完整复制。',
+  'This key has no OpenCode Go plan: subscribe at {page}, or connect with OpenCode pay as you go.':
+    '这个密钥没有 OpenCode Go 套餐。请在 {page} 订阅，或改用“OpenCode · pay as you go”连接。',
+  'OpenCode Go does not take this key: {reason} · subscribe at {page}, or connect with OpenCode pay as you go.':
+    'OpenCode Go 不接受这个密钥：{reason} 请在 {page} 订阅，或改用“OpenCode · pay as you go”连接。',
+  'OpenCode does not let this key use the service: see {page}.':
+    'OpenCode 不允许这个密钥使用该服务，详见 {page}。',
+  'OpenCode does not let this key use the service: {reason}':
+    'OpenCode 不允许这个密钥使用该服务：{reason}',
+  'OpenCode does not let this key use the service.':
+    'OpenCode 不允许这个密钥使用该服务。',
+  'OpenCode does not let this key use {model}: {reason}':
+    'OpenCode 不允许这个密钥使用 {model}：{reason}',
+  'OpenCode does not let this key use {model}.':
+    'OpenCode 不允许这个密钥使用 {model}。',
+  'OpenCode did not answer within {n} seconds.':
+    'OpenCode 在 {n} 秒内没有回应。',
+  'OpenCode could not be asked.': '没有连上 OpenCode。',
+  'OpenCode did not say what this key may use. Check the address, or try again later.':
+    'OpenCode 没有说明这个密钥可以使用什么。请检查地址，或稍后再试。',
+  'OpenCode did not say what is used (http {status}).':
+    'OpenCode 没有给出用量（http {status}）。',
+  'OpenCode did not list its models (http {status}).':
+    'OpenCode 没有列出模型（http {status}）。',
+  'OpenCode listed no model to talk to.': 'OpenCode 没有列出可以对话的模型。',
+  "This address did not answer with OpenCode's model list. Check the address, and whether your network asks you to sign in.":
+    '这个地址返回的不是 OpenCode 的模型列表。请检查地址，以及所在网络是否要求先登录。',
+  "Only OpenCode's own client may use {model} · /models lists the others":
+    '{model} 只能在 OpenCode 自己的客户端中使用 · 其他模型见 /models',
+  "{model} is no longer in {plan}'s model list · /models lists what it offers":
+    '{plan} 的模型列表中已没有 {model} · 可用的模型见 /models',
+  "{model} is not in {plan}'s model list · /models lists what it offers":
+    '{plan} 的模型列表中没有 {model} · 可用的模型见 /models',
+  'Usage limit reached · the 5-hour limit of your {plan} plan · resets {time}':
+    '已达到用量限额 · {plan} 套餐的 5 小时限额 · {time} 重置',
+  'Usage limit reached · the weekly limit of your {plan} plan · resets {time}':
+    '已达到用量限额 · {plan} 套餐的每周限额 · {time} 重置',
+  'Usage limit reached · the monthly limit of your {plan} plan · resets {time}':
+    '已达到用量限额 · {plan} 套餐的每月限额 · {time} 重置',
+  'Usage limit reached · the 5-hour limit of your {plan} plan':
+    '已达到用量限额 · {plan} 套餐的 5 小时限额',
+  'Usage limit reached · the weekly limit of your {plan} plan':
+    '已达到用量限额 · {plan} 套餐的每周限额',
+  'Usage limit reached · the monthly limit of your {plan} plan':
+    '已达到用量限额 · {plan} 套餐的每月限额',
+  '{model} is not used: the model or the connection was changed while OpenCode was asked for it':
+    '没有改用 {model}：查询 OpenCode 期间，模型或连接已更改',
+  'OpenCode now serves {model} over {api} ({was} before) · reasoning of earlier answers is not sent back':
+    'OpenCode 现在通过 {api} 提供 {model}（之前是 {was}）· 之前回答的思考内容不再发回',
+  'the list of {time} · {reason}': '{time} 的列表 · {reason}',
+  'saved connection changed in another Circle runtime; reconnect before continuing':
+    '保存的连接已在另一个 Circle 中更改，请重新连接后再继续',
+  'trains on what it is sent': '会用收到的内容训练',
+  'not in every region': '部分地区不可用',
+  beta: '测试版',
   'folder {path} is gone: it was deleted, renamed or moved':
     '文件夹 {path} 已不存在：被删除、改名或搬走了',
   '{path} is not a folder any more: a file has its name':

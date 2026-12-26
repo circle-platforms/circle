@@ -18,6 +18,7 @@ import {
   contextReminder,
 } from './middleware/context_notice.js';
 import { isRecord } from './settings.js';
+import { firstCharacters, lastCharacters, longerThan } from './characters.js';
 import type { CompactionEvent } from './compaction.js';
 import {
   runningJobReminder,
@@ -235,8 +236,7 @@ export class ContextManager {
         message.role !== 'tool' ||
         ['question', 'skill'].includes(message.name || '') ||
         state.offloaded[message.id] ||
-        Array.from(message.content).length <=
-          (this.options.offloadChars ?? 80000)
+        !longerThan(message.content, this.options.offloadChars ?? 80000)
       )
         continue;
       const name =
@@ -310,11 +310,11 @@ export class ContextManager {
           };
         const path = state.offloaded[message.id];
         if (message.role !== 'tool' || !path) return message;
-        const chars = Array.from(message.content);
-        const start = chars.slice(0, SHOWN_START).join('');
-        const end = chars
-          .slice(Math.max(SHOWN_START, chars.length - SHOWN_END))
-          .join('');
+        const start = firstCharacters(message.content, SHOWN_START);
+        const end = lastCharacters(
+          message.content.slice(start.length),
+          SHOWN_END,
+        );
         return {
           ...message,
           content: `Tool output is too large to include here. Full output saved at ${path}. Use read_file with offset and limit to recover it. Its start and its end:\n\n${start}\n…\n${end}`,

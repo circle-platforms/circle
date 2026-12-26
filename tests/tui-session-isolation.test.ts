@@ -22,7 +22,13 @@ import {
   type ModelRequest,
   type ModelResponse,
 } from '../src/types.js';
-import { cancellationFixture, cleanup, scratch, until } from './helpers.js';
+import {
+  cancellationFixture,
+  cleanup,
+  gate,
+  scratch,
+  until,
+} from './helpers.js';
 
 const answer = (content: string): ModelResponse => ({
   message: { id: crypto.randomUUID(), role: 'assistant', content },
@@ -738,6 +744,123 @@ test('TUI failed pre-delete cleanup retains the selected history and supports a 
   key('enter');
   await until(() => other.store.get(id) === undefined);
   assert.equal(app.runtime, other);
+});
+
+test('TUI quitting while a conversation is being deleted ends without an error', async (t) => {
+  const { app, ui, key } = await appFor(t, [answer('one'), answer('two')]);
+  const runtime = app.runtime!;
+  const id = runtime.session.id;
+  await app.submit('to be deleted');
+  await app.command('new', '');
+  await app.submit('another conversation');
+  const held = gate();
+  runtime.options.beforeDelete = () => held.promise;
+  await app.command('resume', '');
+  const picker = app.state.picker!;
+  picker.focus = picker.matches().findIndex((item) => item.key === id);
+  key('ctrl+k');
+  await until(() => Boolean(app.state.picker?.asking));
+  key('enter');
+  await until(() => ui.sessions.lifecycle(id) === 'deleting');
+  const closing = app.close();
+  held.resolve();
+  await closing;
+  assert.equal(ui.sessions.lifecycle(id), 'deleted');
+  // A rejection that nobody handles fails the test
+  await new Promise((resolve) => setTimeout(resolve, 20));
+});
+
+test('TUI a conversation that is deleted while the one on screen still is does not come next, and neither ends the application', async (t) => {
+  const { app, ui, key } = await appFor(t, [
+    answer('one'),
+    answer('two'),
+    answer('three'),
+  ]);
+  const stays = app.runtime!;
+  await app.submit('it stays');
+  await app.command('new', '');
+  const second = app.runtime!;
+  await app.submit('the second to go');
+  await app.command('new', '');
+  const first = app.runtime!;
+  await app.submit('the first to go');
+  const held = gate();
+  first.options.beforeDelete = () => held.promise;
+  const remove = async ({ session: { id } }: AgentRuntime, state: string) => {
+    await app.command('resume', '');
+    const picker = app.state.picker!;
+    picker.focus = picker.matches().findIndex((item) => item.key === id);
+    key('ctrl+k');
+    await until(() => Boolean(app.state.picker?.asking));
+    key('enter');
+    await until(() => ui.sessions.lifecycle(id) === state);
+  };
+  await remove(first, 'deleting');
+  await remove(second, 'deleted');
+  assert.equal(app.runtime, first);
+  held.resolve();
+  await until(() => app.runtime !== first);
+  assert.equal(app.runtime, stays);
+  assert.equal(ui.sessions.lifecycle(first.session.id), 'deleted');
+});
+
+test('TUI the next conversation is on screen while its servers start after the one shown was deleted, takes what is typed, and another one can be chosen', async (t) => {
+  const { app, ui, key, choose } = await appFor(t, [
+    answer('one'),
+    answer('two'),
+    answer('three'),
+    answer('four'),
+  ]);
+  const third = app.runtime!;
+  await app.submit('a third one');
+  await app.command('new', '');
+  const next = app.runtime!;
+  await app.submit('it comes next');
+  let reopened = 0;
+  const reopen = next.reopened.bind(next);
+  next.reopened = () => {
+    reopened++;
+    reopen();
+  };
+  // As with a server that takes long to start
+  const initialize = next.initialize.bind(next);
+  const removed = async () => {
+    await app.command('new', '');
+    const gone = app.runtime!;
+    await app.submit('it goes');
+    const started = gate();
+    next.initialize = async () => {
+      await started.promise;
+      await initialize();
+    };
+    await app.command('resume', '');
+    key('ctrl+k');
+    await until(() => Boolean(app.state.picker?.asking));
+    key('enter');
+    await until(() => ui.sessions.lifecycle(gone.session.id) === 'deleted');
+    await until(() => app.runtime === next);
+    assert.equal(app.state.connected, false);
+    return started;
+  };
+  const started = await removed();
+  // The list of the one that is gone is gone too: nothing asks its closed store
+  key('ctrl+k');
+  ui.composer.paste('typed meanwhile');
+  key('enter');
+  started.resolve();
+  const said = () => next.store.messages(next.session.id);
+  await until(() => said().at(-1)?.content === 'four');
+  assert.equal(said().at(-2)?.content, 'typed meanwhile');
+  assert.equal(app.state.connected, true);
+  assert.ok(reopened > 0);
+
+  // The person goes elsewhere before it has started, and is not taken back
+  const again = await removed();
+  await app.command('resume', '');
+  await choose(third.session.id);
+  again.resolve();
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.equal(app.runtime, third);
 });
 
 test('TUI interleaved conversation input keeps every persisted history entry and each parked history cursor', async (t) => {

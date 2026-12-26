@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict';
 import { test, type TestContext } from 'node:test';
-import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  writeFileSync,
+} from 'node:fs';
 import { join } from 'node:path';
 import { AgentRuntime } from '../src/runtime.js';
 import { defaultSettings } from '../src/settings.js';
@@ -101,6 +107,35 @@ test('a result over 50,000 characters or the token limit is kept in a file and t
   assert.equal(sent, said);
   const path = /\/large_tool_results\/[0-9a-f]+\.txt/.exec(said)![0];
   assert.equal(readFileSync(runtime.sandbox.resolvePath(path), 'utf8'), big);
+});
+
+test('a result kept in a file is the own of each conversation that was given it, and is removed with it, whichever goes first', async (t) => {
+  const { runtime, replies } = await setup(t, {
+    tools: [{ name: 'big', inputSchema: schema }],
+    call: () => ({ content: [{ type: 'text', text: 'x'.repeat(60_000) }] }),
+  });
+  replies.push(calling('big', 'big'), assistant('done'));
+  await runtime.harness.run('get it');
+  const fileOf = (told: AgentRuntime, id: string) => {
+    const { content } = told.harness.messages.find(
+      (message) => message.tool_call_id === id,
+    )!;
+    const [path] = /\/large_tool_results\/[0-9a-f]+\.txt/.exec(content)!;
+    return told.sandbox.resolvePath(path);
+  };
+  const other = new AgentRuntime({
+    ...runtime.options,
+    model: new ScriptedModel([calling('again', 'big'), assistant('done')]),
+  });
+  cleanup(t, () => other.close());
+  await other.initialize();
+  await other.harness.run('get it too');
+  const files = [fileOf(runtime, 'big'), fileOf(other, 'again')];
+  assert.notEqual(files[0], files[1]);
+  await other.deleteSession();
+  assert.deepEqual(files.map(existsSync), [true, false]);
+  await runtime.deleteSession();
+  assert.deepEqual(files.map(existsSync), [false, false]);
 });
 
 test('the token limit is CIRCLE_MAX_MCP_OUTPUT_TOKENS when it is set', async (t) => {

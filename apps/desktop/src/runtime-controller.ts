@@ -46,7 +46,7 @@ import {
   connectionSummary,
   presetModelIds,
 } from '../../../src/connection_models.js';
-import { providerPreset } from '../../../src/providers.js';
+import { openCodeProvider, providerPreset } from '../../../src/providers.js';
 import { randomUUID, createHash } from 'node:crypto';
 import {
   mkdirSync,
@@ -62,9 +62,11 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { basename, join, relative, isAbsolute, resolve, sep } from 'node:path';
 import { AgentRuntime, type InteractionContext } from '../../../src/runtime.js';
 import {
+  readAgentOrigin,
   workflowPhaseNow,
   workflowPhases,
   workflowProgress,
+  type AgentOrigin,
 } from '../../../src/workflows.js';
 import {
   classifyModelConnectionFailure,
@@ -167,6 +169,7 @@ import {
 } from '../../../src/tls_trust.js';
 import {
   discoverCustomCommands,
+  shownTemplate,
   substituteArguments,
 } from '../../../src/commands.js';
 import { BUILTIN_SKILL_SOURCE, loadSkillBody } from '../../../src/skills.js';
@@ -210,6 +213,10 @@ import {
   movedForPerson,
 } from '../../../src/conversation_move.js';
 import { onboardingTools } from '../../../src/onboarding_tools.js';
+import {
+  CONSOLE_RECORDS_FOLDER,
+  ConsoleRecords,
+} from '../../../src/terminal/console_records.js';
 import { TrustedHostKeys } from '../../../src/terminal/hostkeys.js';
 import {
   isLocalTerminal,
@@ -220,12 +227,20 @@ import type { LocalTerminalRow } from './contracts';
 import {
   expandVariables,
   loadSecrets,
+  MAX_SECRET,
   removeSecret,
   saveSecret,
   secretNames,
 } from '../../../src/secrets.js';
+import { selectedScreen } from '../../../src/terminal/selection.js';
 import { normalizeBaseUrl } from '../../../src/probe.js';
-import { isProtocol } from '../../../src/protocols.js';
+import {
+  isProtocol,
+  OPENCODE_PROTOCOL,
+  pricedPerCall,
+} from '../../../src/protocols.js';
+import { openCodeNote } from '../../../src/opencode.js';
+import { PlanUsageReader } from '../../../src/plan_usage.js';
 import { availableUpdate } from '../../../src/update.js';
 import { BUILTIN_SLASH } from '../../../src/tui/slash_commands.js';
 import { ModelCatalog } from '../../../src/model_catalog.js';
@@ -242,6 +257,7 @@ import { TurnStatus } from '../../../src/tui/turn_status.js';
 import { currentNetworkStatus } from '../../../src/net.js';
 import { SessionMetadata } from './session-metadata';
 import { WorkspaceServices } from './workspace/workspace-services';
+import { CommandLogs } from './workspace/log-cleanup';
 import { isDesktopDataInUse } from './runtime-failure';
 import { OperationLedger } from './workspace/operation-ledger';
 import {
@@ -256,6 +272,10 @@ import {
   taskToolAgentIds,
   taskNeedsReconciliation,
   assertReadonlyTaskRequest,
+  taskUsers,
+  usesTasks,
+  conversationsOfTasks,
+  wroteIn,
 } from './workspace/task-agent-projection';
 import { createTaskVerifier } from './workspace/task-verification';
 import {
@@ -321,6 +341,7 @@ import {
 import {
   elapsed,
   outputTail,
+  shownEnd,
   type Job as BackgroundJob,
 } from '../../../src/jobs.js';
 import {
@@ -331,6 +352,7 @@ import {
 import type { CircleEvent } from '../../../src/events.js';
 import type {
   WorkbenchSnapshot,
+  WorkflowAgentRow,
   WorkflowRunRecord,
   Session,
   Message,
@@ -338,6 +360,7 @@ import type {
   Effort,
   DiffView,
   AgentRecord,
+  AgentWorkflow,
 } from '../../workbench/src/model/types';
 import {
   validateRuntimeCommand,
@@ -452,6 +475,8 @@ function failureCauseOf(
   // Some say in their own words what a headline would hide: the date a limit ends, what a 403 is about, how to sign in
   if (pause === 'quota' && isSpentLimit(message)) return 'spent_limit';
   if (pause === 'auth' && protocol === 'chatgpt') return 'sign_in';
+  // OpenCode's refusals are told by the core, each with its way out: a key, a plan, a model
+  if (pause === 'auth' && protocol === OPENCODE_PROTOCOL) return 'refused';
   if (
     pause === 'auth' &&
     status === 403 &&
@@ -494,6 +519,8 @@ const folderContains = (parent: string, child: string): boolean => {
 };
 // The app has room for longer diffs than the terminal's card.
 const DIFF_ROWS = 400;
+/** Of a job's output, its end is in the window. */
+const JOB_OUTPUT_BYTES = 32_768;
 // The tools that change files; a recorded browser script is one the model wrote
 const FILE_TOOLS = [
   'write_file',
@@ -663,6 +690,11 @@ export interface ControllerOptions {
    */
   emitTerminalTabs?: (conversation: string, rows: LocalTerminalRow[]) => void;
   beforeDelete?: (sessionId: string) => Promise<void>;
+  /**
+   * The run of the application, which its windows live as long as: a runtime started anew in
+   * the same run goes on with the journals they follow. This process's own when not given.
+   */
+  appRun?: string;
   /** Effective Circle version for compatibility checks; defaults to VERSION. */
   clientVersion?: string;
   /** Called when Hub discovery or a pack requires a newer Circle version. */
@@ -696,12 +728,15 @@ interface SessionHistory {
   branchIds: string[];
   compaction?: CompactionSnapshot;
   compacting: boolean;
+  usedTasks: boolean;
 }
 interface HistoryInputs {
   priced: boolean;
   showHookAllow: boolean;
   storeVersion: string;
 }
+
+const PROCESS_RUN = randomUUID();
 
 /** The IPC adapter delegates execution and persistence to the existing Circle core. */
 export class RuntimeController {
@@ -820,6 +855,7 @@ export class RuntimeController {
   private closePromise?: Promise<void>;
   private mutation = Promise.resolve();
   private workspaceServices = new Map<string, WorkspaceServices>();
+  private readonly commandLogs: CommandLogs;
   private taskServices = new Map<string, TaskService>();
   private archivedTaskAttempts = new Map<string, readonly TaskRecord[]>();
   private taskProjectionErrors = new Map<
@@ -869,8 +905,15 @@ export class RuntimeController {
     keyHash: string;
     models: string[];
   };
+  /**
+   * The command that asked for a model last, by conversation. One whose model is still looked up
+   * gives way to a newer one, and to another connection, which empties this.
+   */
+  private readonly modelAsked = new Map<string, string>();
   // Whether a key is saved, read once and again after configure or logout.
   private keySaved?: boolean;
+  /** How much of the connection's plan is used, for the overview's card. */
+  private readonly planUsage: PlanUsageReader;
   /** The model list the last ChatGPT sign-in read from the account. */
   private chatgptModelList: string[] = [];
   /** A Sign in with ChatGPT waiting for the browser, started from the connection form. */
@@ -902,6 +945,7 @@ export class RuntimeController {
   private versionRequirement?: import('../../workbench/src/model/types').VersionRequirementView;
   constructor(readonly options: ControllerOptions) {
     this.home = options.home;
+    this.planUsage = new PlanUsageReader(this.home);
     mkdirSync(this.home, { recursive: true, mode: 0o700 });
     this.taskSettingsPath = join(
       options.dataFolder ?? this.home,
@@ -934,6 +978,21 @@ export class RuntimeController {
     this.taskResources = new CollaborationResources(initialLimits);
     this.metadata = new SessionMetadata(this.home);
     this.store = new CheckpointStore(this.home);
+    this.commandLogs = new CommandLogs({
+      dataDir: this.servicesFolder,
+      run: this.appRun,
+      open: () => this.workspaceServices.values(),
+      conversation: (id) => this.conversationExists(id),
+      projects: join(this.home, 'projects'),
+      ledger: () => this.savedLedger(),
+      tasks: {
+        directory: join(options.dataFolder ?? this.home, 'collaboration'),
+        open: () => this.taskServices.values(),
+        used: async (started) =>
+          new Set((await taskUsers(this.store, started)).keys()),
+      },
+      failed: (error) => console.error('command logs were kept:', error),
+    });
     this.store.repairStaleTitles();
     for (const folder of this.storedFolders())
       try {
@@ -983,6 +1042,7 @@ export class RuntimeController {
           this.error = error instanceof Error ? error.message : String(error);
       } finally {
         this.publish();
+        if (!this.closing) this.commandLogs.start();
         if (!this.closing && !this.error && this.active === runtime)
           if (!this.maybeContinueInterruptedTurn(runtime))
             if (!this.maybeResumePausedTurn(runtime))
@@ -991,6 +1051,12 @@ export class RuntimeController {
     });
     this.mutation = ready;
     return ready;
+  }
+  private get appRun(): string {
+    return this.options.appRun ?? PROCESS_RUN;
+  }
+  private get servicesFolder(): string {
+    return join(this.options.dataFolder ?? this.home, 'workspace-services');
   }
   private scratchPath(): string {
     return join(this.home, 'workspace');
@@ -1343,15 +1409,18 @@ export class RuntimeController {
       });
     }
   }
+  /** Stops the tasks of a conversation and closes what it has open, by default also what their conversations have. */
   private async releaseSessionResources(
     sessionId: string,
     workspace: string,
+    ofTasks = true,
   ): Promise<void> {
     const owned = new Map<string, string>();
     owned.set(sessionId, workspace);
-    for (const service of this.taskServices.values())
-      for (const child of service.ownedRuntimeSessions(sessionId))
-        owned.set(child.sessionId, child.worktree ?? workspace);
+    if (ofTasks)
+      for (const service of this.taskServices.values())
+        for (const child of service.ownedRuntimeSessions(sessionId))
+          owned.set(child.sessionId, child.worktree ?? workspace);
     const results = await Promise.allSettled(
       [...this.taskServices.values()].map((service) =>
         service.cancelSession(sessionId),
@@ -1683,10 +1752,8 @@ export class RuntimeController {
       };
       services = new WorkspaceServices({
         workspaceRoot: root,
-        dataDir: join(
-          this.options.dataFolder ?? this.home,
-          'workspace-services',
-        ),
+        dataDir: this.servicesFolder,
+        eventStreamOptions: { run: this.appRun },
         ...tools,
         githubConnection: this.githubConnection(),
         enforceGitHubConnection: true,
@@ -2257,7 +2324,13 @@ export class RuntimeController {
             epoch: event.epoch,
             seq: event.seq,
             at: new Date(event.createdAt).toISOString(),
-            data: { ...event },
+            // What happened, for a window that lists the tasks again: what a task's commands
+            // print is in the task's own records.
+            data: {
+              type: event.type,
+              taskId: event.taskId,
+              attempt: event.attempt,
+            },
           });
           if (TASK_STATUS_EVENTS.has(event.type)) this.queueTaskProjection();
         },
@@ -2434,6 +2507,17 @@ export class RuntimeController {
         );
     return undefined;
   }
+  /** The record of operations if there is one: reading or clearing it makes none. */
+  private savedLedger(): Promise<OperationLedger> | undefined {
+    const saved = join(
+      this.options.dataFolder ?? this.home,
+      'workspace-operations',
+      'operations.sqlite',
+    );
+    return (
+      this.operationLedger ?? (existsSync(saved) ? this.ledger() : undefined)
+    );
+  }
   private ledger(): Promise<OperationLedger> {
     return (this.operationLedger ??= OperationLedger.open({
       directory: join(
@@ -2446,6 +2530,10 @@ export class RuntimeController {
           return 'file changed on disk; reload and compare your draft before saving';
         return 'operation failed; inspect effects before retrying';
       },
+    }).catch((error) => {
+      // Another program may have it for now: it is opened again when it is next needed
+      this.operationLedger = undefined;
+      throw error;
     }));
   }
   private async workspaceOperation(
@@ -2918,8 +3006,16 @@ export class RuntimeController {
         // A sentence shows as a new session until its summary title arrives.
         holdTitle: true,
         beforeDelete: async () => {
-          await this.releaseSessionResources(runtime.session.id, workspace);
-          await this.options.beforeDelete?.(runtime.session.id);
+          const { id } = runtime.session;
+          // Which of its tasks' conversations go is known when the tasks have stopped
+          await this.releaseSessionResources(id, workspace, false);
+          const others = await this.joinTaskConversations(runtime);
+          await this.options.beforeDelete?.(id);
+          return others;
+        },
+        afterDelete: (ids) => {
+          this.whenGone.get(runtime.session.id)?.(ids);
+          void this.commandLogs.forget(ids);
         },
         userHome: this.options.userHome,
         ...(this.options.workspaceTools?.runtimeExecutable
@@ -3083,6 +3179,7 @@ export class RuntimeController {
           event,
           this.selectedSessionId === runtime.session.id,
         );
+        if (event.kind === 'llm_token') return;
         const eventRoot =
           this.taskWorkspaces.get(realpathSync.native(workspace)) ?? workspace;
         this.workspaceEvent(eventRoot, {
@@ -3097,11 +3194,7 @@ export class RuntimeController {
             kind: 'runtime-event',
             taskId: task.spec.id,
             attempt: task.attempt,
-            event: JSON.parse(
-              JSON.stringify(event, (_key, value) =>
-                typeof value === 'string' ? runtime.redact(value) : value,
-              ),
-            ),
+            event: { kind: event.kind },
           },
         });
       } else {
@@ -3187,7 +3280,10 @@ export class RuntimeController {
               ? ('watch' as const)
               : job.kind,
         title: job.title,
-        ...(job.command ? { command: job.command } : {}),
+        // A job that runs no command, such as a workflow's run, has its title there: it is none to show and copy
+        ...(job.command && (job.kind === 'shell' || job.kind === 'adopted')
+          ? { command: job.command }
+          : {}),
         state:
           job.status === 'running'
             ? this.stoppedJobs.has(`${job.sessionId}:${job.id}`)
@@ -3226,13 +3322,73 @@ export class RuntimeController {
    * stand, and the agents themselves. Only the runs started here: a run kept from an earlier
    * start of the application has no job any more, and no row, so the folder is not read.
    */
-  private projectWorkflows(): { workflows?: WorkflowRunRecord[] } {
-    const workflows = [...this.runtimes.values()].flatMap((owner) =>
+  private projectWorkflows(): WorkflowRunRecord[] {
+    return [...this.runtimes.values()].flatMap((owner) =>
       owner.workflowRunViews(undefined, false).flatMap((run) => {
         const job = run.job ? owner.jobs.get(run.job) : undefined;
         if (!job) return [];
-        const phases = workflowPhases(run);
+        // What a script names may hold a secret's value: it is masked here as it is in the agents' own records. All the
+        // names go in one call, because each call reads the saved secrets anew.
+        const stands = workflowPhases(run);
+        const names = owner
+          .redact(
+            [
+              workflowPhaseNow(run),
+              ...stands.flatMap((phase) => [
+                phase.title,
+                ...phase.agents.map((agent) => agent.label),
+              ]),
+            ]
+              // What separates the names cannot be part of one
+              .map((name) => name.replaceAll('\0', ''))
+              .join('\0'),
+          )
+          .split('\0')
+          .values();
+        const named = () => names.next().value ?? '';
+        const phaseNow = named();
+        const phases = stands.map((phase) => ({
+          ...phase,
+          title: named(),
+          agents: phase.agents.map((agent) => ({ ...agent, label: named() })),
+        }));
         const progress = workflowProgress(run);
+        const agents = phases.flatMap((phase) =>
+          phase.agents.map((agent): WorkflowAgentRow => ({
+            index: agent.index,
+            label: agent.label,
+            phase: phase.title,
+            state: agent.state,
+            attempt: agent.attempt,
+            tokens: agent.tokens,
+            ...(agent.started
+              ? {
+                  elapsed: elapsed({
+                    started: agent.started,
+                    ended:
+                      agent.state === 'running'
+                        ? undefined
+                        : (agent.ended ?? agent.started),
+                  } as BackgroundJob),
+                }
+              : {}),
+            ...(agent.ended ? { endedAt: agent.ended } : {}),
+            ...(agent.error ? { error: agent.error } : {}),
+            ...(agent.result ? { result: agent.result } : {}),
+            ...(agent.session ? { agentId: agent.session } : {}),
+          })),
+        );
+        // A phase that has the same label more than once sent that work again: each says which send it is
+        const sends = new Map<string, WorkflowAgentRow[]>();
+        for (const agent of agents) {
+          const key = `${agent.phase}\n${agent.label}`;
+          const same = sends.get(key);
+          if (same) same.push(agent);
+          else sends.set(key, [agent]);
+        }
+        for (const same of sends.values())
+          if (same.length > 1)
+            for (const [at, agent] of same.entries()) agent.place = at + 1;
         return [
           {
             id: run.id,
@@ -3240,47 +3396,88 @@ export class RuntimeController {
             jobId: `${job.sessionId}:${job.id}`,
             name: run.name,
             status: run.status,
-            phase: workflowPhaseNow(run),
+            phase: phaseNow,
             done: progress.done,
             total: progress.total,
-            phases: phases.map((phase) => ({
-              title: phase.title,
-              total: phase.total,
-              running: phase.running,
-              waiting: phase.waiting,
-              done: phase.done,
-              failed: phase.failed,
-            })),
-            agents: phases.flatMap((phase) =>
-              phase.agents.map((agent) => ({
-                index: agent.index,
-                label: agent.label,
-                phase: agent.phase,
-                state: agent.state,
-                attempt: agent.attempt,
-                tokens: agent.tokens,
-                ...(agent.started
-                  ? {
-                      elapsed: elapsed({
-                        started: agent.started,
-                        ended:
-                          agent.state === 'running'
-                            ? undefined
-                            : (agent.ended ?? agent.started),
-                      } as BackgroundJob),
-                    }
-                  : {}),
-                ...(agent.ended ? { endedAt: agent.ended } : {}),
-                ...(agent.error ? { error: agent.error } : {}),
-                ...(agent.result ? { result: agent.result } : {}),
-                ...(agent.session ? { agentId: agent.session } : {}),
-              })),
-            ),
+            phases: phases.map((phase) => {
+              // The core counts an agent that was stopped with those that failed
+              const stopped = phase.agents.filter(
+                (agent) => agent.state === 'stopped',
+              ).length;
+              return {
+                title: phase.title,
+                total: phase.total,
+                running: phase.running,
+                waiting: phase.waiting,
+                done: phase.done,
+                failed: phase.failed - stopped,
+                stopped,
+              };
+            }),
+            agents,
           },
         ];
       }),
     );
-    return workflows.length ? { workflows } : {};
+  }
+  /** What each workflow agent's session says it is, by the session: it is written once, so it is read once. */
+  private agentOrigins = new Map<string, AgentOrigin>();
+  /**
+   * What each workflow agent is in its run, by the session its record is, so that every list can say which run and
+   * phase it belongs to: a session's title has only the agent's type and its task. While its run has a job it is
+   * called what its row there is, and after that what it was started as.
+   */
+  private workflowAgents(
+    rows: readonly {
+      id: string;
+      parent_id: string | null;
+      agent_origin?: string | null;
+    }[],
+    runs: readonly WorkflowRunRecord[],
+  ): Map<string, AgentWorkflow> {
+    const listed = new Map(
+      runs.flatMap((run) =>
+        run.agents.map((agent) => [
+          [run.sessionId, run.id, agent.index].join('\n'),
+          agent,
+        ]),
+      ),
+    );
+    const known: { id: string; parent: string; of: AgentOrigin }[] = [];
+    // How often a phase sent a label: `#2` says something only when it was sent again
+    const sends = new Map<string, number>();
+    const label = (of: AgentOrigin) => [of.run, of.phase, of.label].join('\n');
+    for (const row of rows) {
+      if (!row.parent_id || !row.agent_origin) continue;
+      const of =
+        this.agentOrigins.get(row.id) ?? readAgentOrigin(row.agent_origin);
+      if (!of) continue;
+      this.agentOrigins.set(row.id, of);
+      known.push({ id: row.id, parent: row.parent_id, of });
+      sends.set(label(of), Math.max(sends.get(label(of)) ?? 1, of.send));
+    }
+    return new Map(
+      known.map(({ id, parent, of }) => {
+        const row = listed.get([parent, of.run, of.index].join('\n'));
+        const place = row
+          ? row.place
+          : sends.get(label(of))! > 1
+            ? of.send
+            : undefined;
+        return [
+          id,
+          {
+            run: of.run,
+            name: of.workflow,
+            phase: row?.phase ?? of.phase,
+            label: row?.label ?? of.label,
+            index: of.index,
+            ...(place ? { place } : {}),
+            attempt: of.attempt,
+          },
+        ];
+      }),
+    );
   }
   /** A job's tail, read again only when its file has grown. An ended job's never changes. */
   private jobOutput(
@@ -3295,10 +3492,15 @@ export class RuntimeController {
     }
     if (!existsSync(job.outputPath)) return '';
     const size = statSync(job.outputPath).size;
-    const text = runtime.jobs.redact(
-      known?.size === size ? known.text : outputTail(job.outputPath),
-      job.sessionId,
-    );
+    const shown = (text: string) => runtime.jobs.redact(text, job.sessionId);
+    const text =
+      known?.size === size
+        ? shown(known.text)
+        : shownEnd(
+            outputTail(job.outputPath, JOB_OUTPUT_BYTES + MAX_SECRET),
+            JOB_OUTPUT_BYTES,
+            shown,
+          );
     outputs.set(job.outputPath, {
       size,
       text,
@@ -3446,6 +3648,9 @@ export class RuntimeController {
       branchIds,
       compaction,
       compacting,
+      usedTasks:
+        attempts.length > 0 ||
+        nodes.some(({ message }) => !!message && usesTasks(message)),
     };
     this.histories.set(id, history);
     return history;
@@ -3898,10 +4103,15 @@ export class RuntimeController {
       await delay(10);
   }
   private listedModels(runtime: AgentRuntime): string[] {
-    const preset = presetModelIds(
-      runtime.options.settings.auth,
-      runtime.catalog,
-    );
+    const { auth } = runtime.options.settings;
+    // OpenCode's list is kept with the data, so the picker is full before the service is asked
+    if (auth.protocol === OPENCODE_PROTOCOL)
+      return (
+        runtime.catalog.openCode
+          .list(auth.base_url)
+          ?.models.map(({ id }) => id) ?? []
+      );
+    const preset = presetModelIds(auth, runtime.catalog);
     return preset.length ? preset : (this.discoveredModels ?? []);
   }
   private selectableModels(
@@ -3951,12 +4161,14 @@ export class RuntimeController {
     const paths = this.listedFolders(rows);
     this.historiesRead.clear();
     const historyInputs: HistoryInputs = {
-      // A ChatGPT plan is not billed per token: its replies show no cost at all.
-      priced: settings.auth.protocol !== 'chatgpt',
+      // A plan is not billed per token: its replies show no cost at all.
+      priced: pricedPerCall(settings.auth.protocol),
       showHookAllow: savedSettings.show_hook_allow,
       storeVersion: this.store.changeVersion(),
     };
     const nativeAgents = this.nativeTaskAgents(historyInputs, listed);
+    const workflows = this.projectWorkflows();
+    const workflowAgents = this.workflowAgents(listed, workflows);
     const sessions: Session[] = rows.map((row) => {
       const owner =
         this.runtimes.get(row.id) ??
@@ -3986,6 +4198,7 @@ export class RuntimeController {
           row.id,
           row.workspace,
         ),
+        ...(history.usedTasks ? { usedTasks: true } : {}),
         title: row.title || 'new session',
         workspaceId: identity(row.origin_workspace ?? row.workspace),
         executionPath: row.workspace,
@@ -4038,10 +4251,19 @@ export class RuntimeController {
       };
     });
     const listedModels = this.listedModels(runtime);
+    const openCode =
+      settings.auth.protocol === OPENCODE_PROTOCOL
+        ? runtime.catalog.openCode.list(settings.auth.base_url)
+        : undefined;
     const models = this.selectableModels(runtime, listedModels).map((id) => {
       const facts = runtime.catalog.facts(id, settings);
+      const named = openCode?.models.find((model) => model.id === id);
+      const note = named && openCodeNote(named);
       return {
         id,
+        ...(named ? { name: named.name } : {}),
+        ...(note ? { note } : {}),
+        ...(named?.training ? { training: true } : {}),
         provider: facts.connectionProvider ?? settings.auth.provider ?? '',
         effortLevels: facts.effortLevels,
         contextWindow: facts.windowKnown ? facts.contextWindow : null,
@@ -4129,6 +4351,9 @@ export class RuntimeController {
                 name: row.title || 'agent',
                 activity: this.activities.get(row.id)?.activity,
                 description: row.title,
+                ...(workflowAgents.has(row.id)
+                  ? { workflow: workflowAgents.get(row.id) }
+                  : {}),
                 status: [...this.pending.values()].some(
                   (pending) => pending.row.origin?.agent === row.id,
                 )
@@ -4149,7 +4374,7 @@ export class RuntimeController {
         ...nativeAgents,
       ],
       jobs: this.projectJobs(),
-      ...this.projectWorkflows(),
+      ...(workflows.length ? { workflows } : {}),
       interactions: [
         ...this.history,
         ...[...this.pending.values()].map((pending) => pending.row),
@@ -4170,6 +4395,7 @@ export class RuntimeController {
       ),
       models,
       modelsListed: listedModels.length > 0,
+      planUsage: this.planUsage.view(settings),
       skills: inspecting
         ? []
         : runtime.skills.map((skill) => {
@@ -4358,6 +4584,7 @@ export class RuntimeController {
         enabledModels: savedSettings.enabled_models,
         doubleEscape: savedSettings.double_escape,
         endpoint: settings.auth.base_url,
+        ...(settings.auth.provider ? { provider: settings.auth.provider } : {}),
         protocol: isProtocol(settings.auth.protocol)
           ? settings.auth.protocol
           : 'openai',
@@ -4414,15 +4641,14 @@ export class RuntimeController {
       cacheRead: stats.usage.cache_read_tokens,
       cache: unreported ? 'N/A' : cacheRateLabel(stats.usage),
       inputUnknown: unreported,
-      // Empty for a ChatGPT plan: nothing is shown, not even `N/A`.
-      cost:
-        runtime.options.settings.auth.protocol === 'chatgpt'
-          ? ''
-          : formatCosts(
-              [stats.costs],
-              facts.rates?.input !== undefined &&
-                facts.rates.output !== undefined,
-            ),
+      // Empty for a plan: nothing is shown, not even `N/A`.
+      cost: pricedPerCall(runtime.options.settings.auth.protocol)
+        ? formatCosts(
+            [stats.costs],
+            facts.rates?.input !== undefined &&
+              facts.rates.output !== undefined,
+          )
+        : '',
       contextInput: context.input ?? null,
       contextWindow: context.window ?? null,
       contextEstimated: context.estimated,
@@ -4516,6 +4742,16 @@ export class RuntimeController {
       return '';
     }
     return keepsSavedKey(saved, url) ? this.savedKey() : '';
+  }
+  // The provider of a connection: OpenCode's where its own address was typed as a custom endpoint,
+  // for asked as one it lists its models and answers none of them.
+  private providerOf(value: unknown, endpoint: string): string | undefined {
+    const provider =
+      value === undefined ? undefined : text(value, 'provider', 100);
+    return provider === undefined || provider === 'custom'
+      ? (openCodeProvider(endpoint, this.active.options.settings.auth) ??
+          provider)
+      : provider;
   }
   // An API URL the connection form may use: http(s), without credentials, query or fragment.
   private endpointOf(value: unknown): string {
@@ -4695,9 +4931,21 @@ export class RuntimeController {
       rows.push({
         id: `title-failed-${randomUUID()}`,
         after: runtime.store.get(id)?.head ?? null,
-        text: `title failed · ${String(notice.message ?? '')
-          .replace(/\s+/g, ' ')
-          .slice(0, 120)}`,
+        text: `title failed · ${String(notice.message ?? '').replace(/\s+/g, ' ')}`,
+        at: event.ts,
+      });
+      this.notices.set(id, rows);
+    }
+    const changedApi = event.payload.model_notice as
+      | { event?: string; model?: string; api?: string; was?: string }
+      | undefined;
+    if (event.kind === 'info' && changedApi?.event === 'model_api_changed') {
+      // Said where it happened, in a subagent's conversation too: its own earlier answers are meant
+      const rows = this.notices.get(id) ?? [];
+      rows.push({
+        id: `model-api-${randomUUID()}`,
+        after: runtime.store.get(id)?.head ?? null,
+        text: `OpenCode now serves ${changedApi.model} over ${changedApi.api} (${changedApi.was} before) · reasoning of earlier answers is not sent back`,
         at: event.ts,
       });
       this.notices.set(id, rows);
@@ -5488,9 +5736,10 @@ export class RuntimeController {
             ok: false,
             error: 'command identity was reused with different input',
           };
-    const operation = async (): Promise<RuntimeReply> => {
+    const operation = async (ready?: () => void): Promise<RuntimeReply> => {
       try {
-        this.error = undefined;
+        // The window asks for the usage by itself: that is no answer to what went wrong
+        if (command.name !== 'plan-usage') this.error = undefined;
         if (this.closing && command.name !== 'close')
           throw Error('runtime is closing');
         // Reject stale actions after a session switch. Answer additionally binds its request origin.
@@ -5515,9 +5764,11 @@ export class RuntimeController {
             'revoke-external-file-grant',
             'remote-bot',
             'remote-bot-native-file',
+            'plan-usage',
           ].includes(command.name)
         )
           throw Error('session changed; retry from the current session');
+        ready?.();
         const data = await this.execute(command);
         let appliedState: RuntimeReply['appliedState'];
         if (
@@ -5613,15 +5864,57 @@ export class RuntimeController {
       'remote-bot-native-file',
       // A sign-in waits on the browser; pasting or cancelling must reach it meanwhile.
       'chatgpt-sign-in',
+      // Read for a card of the overview: nothing waits for it
+      'plan-usage',
     ].includes(command.name);
-    const result = immediate ? operation() : this.mutation.then(operation);
-    if (!immediate) this.mutation = result.then(() => {});
+    const inTurn = (ready?: () => void): Promise<RuntimeReply> => {
+      const turn = this.mutation.then(() => operation(ready));
+      this.mutation = turn.then(() => {});
+      return turn;
+    };
+    const result = immediate
+      ? operation()
+      : (this.lookUpModel(command)?.then(inTurn) ?? inTurn());
     if (!['state', 'export'].includes(command.name)) {
       this.accepted.set(command.id, { signature, reply: result });
       if (this.accepted.size > 100)
         this.accepted.delete(this.accepted.keys().next().value!);
     }
     return result;
+  }
+  /**
+   * A typed model that OpenCode's kept list does not have is looked up before its command takes its
+   * turn, so that nothing sent meanwhile waits for the service. What it resolves to is run in that
+   * turn: it throws where the model was refused, or is no longer the one that is wanted.
+   */
+  private lookUpModel(
+    command: RuntimeCommand,
+  ): Promise<() => void> | undefined {
+    const { modelId } = command.payload;
+    if (command.name !== 'set-model' || typeof modelId !== 'string')
+      return undefined;
+    const session = command.sessionId ?? this.selectedSessionId;
+    this.modelAsked.set(session, command.id);
+    const { catalog, options } = this.active;
+    const { auth } = options.settings;
+    if (
+      auth.protocol !== OPENCODE_PROTOCOL ||
+      catalog.openCode.model(auth.base_url, modelId.trim())
+    )
+      return undefined;
+    const settled = (refused?: unknown) => () => {
+      if (
+        this.selectedSessionId !== session ||
+        this.modelAsked.get(session) !== command.id
+      )
+        throw Error(
+          `${modelId.trim()} is not used: the model or the connection was changed while OpenCode was asked for it`,
+        );
+      if (refused) throw refused;
+    };
+    return this.active
+      .requireListedModel(modelId)
+      .then(() => settled(), settled);
   }
   private async assertArchivable(
     id: string,
@@ -5767,6 +6060,220 @@ export class RuntimeController {
       throw error;
     } finally {
       this.externalBlocked.delete(id);
+    }
+  }
+  /** An open conversation can be without a row, as when its first turn failed. */
+  private conversationExists(id: string): boolean {
+    return (
+      !!this.store.get(id) ||
+      [...this.runtimes.values(), ...this.taskRuntimes.values()].some(
+        (runtime) => runtime.session.id === id,
+      )
+    );
+  }
+  /** By the conversation that is deleted: what happens once it and those that go with it are out of the store. */
+  private readonly whenGone = new Map<
+    string,
+    (ids: readonly string[]) => void
+  >();
+  /** Deletes a conversation with its subagents and those of its tasks. */
+  private async deleteSession(id: string, confirmed: boolean): Promise<void> {
+    if (this.movingCheckouts.has(id))
+      throw Error('wait for the worktree switch to finish');
+    const row = this.store.get(id);
+    if (!row || row.parent_id) throw Error('session not found');
+    const taskRuntime = [...this.taskRuntimes.values()].find(
+      (runtime) => runtime.session.id === id,
+    );
+    if (taskRuntime) {
+      if (!confirmed)
+        throw Error('confirm stopping this task before deleting it');
+      await this.releaseSessionResources(id, row.workspace);
+    }
+    if (!this.runtimes.get(id)) this.workspacePath(row.workspace);
+    const owner =
+      this.runtimes.get(id) ?? this.runtimes.open(row.workspace, id);
+    const owned = this.store.family(id);
+    if (
+      !confirmed &&
+      ((await this.nativeSessionActive(id, row.workspace)) ||
+        owner.busy ||
+        owner.jobs.list().some((job) => job.status === 'running') ||
+        [...this.pending.values()].some((pending) =>
+          owned.has(pending.row.sessionId),
+        ))
+    )
+      throw Error(
+        'confirm stopping this session and its tasks before deleting it',
+      );
+    this.deletionFailures.delete(id);
+    for (const target of owned) this.externalBlocked.add(target);
+    await Promise.all(
+      [...owned].map((target) => this.externalFiles?.revokeSession(target)),
+    );
+    this.whenGone.set(id, (ids) => {
+      for (const target of ids) owned.add(target);
+      this.letGo(owned);
+    });
+    const deletion = this.runtimes.delete(id, { confirmed });
+    this.publish();
+    try {
+      await deletion;
+    } catch (error) {
+      // A cleanup that failed leaves the session in deletion with its history (#195):
+      // the window says why, and deleting it again retries the cleanup.
+      this.deletionFailures.set(
+        id,
+        error instanceof Error ? error.message : String(error),
+      );
+      this.publish();
+      throw error;
+    } finally {
+      this.whenGone.delete(id);
+    }
+    for (const target of owned) await this.externalFiles?.revokeSession(target);
+  }
+  /**
+   * These conversations are out of the store: nothing is kept of them here, and another one is
+   * open before the window is told anything.
+   */
+  private letGo(gone: ReadonlySet<string>): void {
+    for (const target of gone) {
+      this.externalBlocked.add(target);
+      this.externalGrantOwners.delete(target);
+      this.streams.delete(target);
+      this.activeRuns.delete(target);
+      this.failures.delete(target);
+      this.stoppedAt.delete(target);
+      this.notices.delete(target);
+      this.deletionFailures.delete(target);
+      this.planCompletions.delete(target);
+      this.turns.delete(target);
+      this.turnUsage.delete(target);
+      this.sessionEvents.delete(target);
+      this.histories.delete(target);
+      this.activities.delete(target);
+      this.taskSessionIds.delete(target);
+      this.changes.delete(target);
+      for (const key of this.diffs.keys())
+        if (key.startsWith(`${target}:`)) this.diffs.delete(key);
+      for (const key of this.toolStates.keys())
+        if (key.startsWith(`${target}:`)) this.toolStates.delete(key);
+    }
+    if (this.openRequest && gone.has(this.openRequest.sessionId))
+      this.openRequest = undefined;
+    this.history = this.history.filter((item) => !gone.has(item.sessionId));
+    if (gone.has(this.previous ?? '')) this.previous = null;
+    for (const [folder, session] of this.workspaceSessions)
+      if (gone.has(session)) this.workspaceSessions.delete(folder);
+    for (const runtime of this.pendingTrustReloads)
+      if (gone.has(runtime.session.id))
+        this.pendingTrustReloads.delete(runtime);
+    if (!this.closing && gone.has(this.active.session.id)) this.openNext();
+    try {
+      this.metadata.set([...gone], false);
+    } catch {
+      /* A mark as archived says nothing of a conversation that is gone. */
+    }
+  }
+  /** The open conversation is gone: opens the last one of its folder, or a new one. */
+  private openNext(): void {
+    const { workspace } = this.active.options;
+    // None begins in the worktree of a task
+    const folder = this.managedTaskCheckout(workspace)
+      ? (this.taskWorkspaces.get(workspace) ?? this.startFolder())
+      : workspace;
+    const unusable = this.workspaceProblem(folder);
+    const next =
+      unusable === 'elsewhere'
+        ? undefined
+        : this.store
+            .list(folder, false, true)
+            .find(
+              (item) =>
+                !this.metadata.archivedAt(item.id) &&
+                this.runtimes.lifecycle(item.id) === 'open' &&
+                (this.runtimes.get(item.id) ||
+                  !sessionOccupied(this.home, item.id)),
+            );
+    try {
+      // No conversation starts in a folder that is gone
+      this.active = next
+        ? this.runtimes.open(folder, next.id)
+        : unusable
+          ? this.runtime(this.startFolder())
+          : this.runtimes.create(folder);
+    } catch {
+      this.active = this.runtimes.create(this.startFolder());
+    }
+    this.workspaceSessions.set(
+      this.active.options.workspace,
+      this.active.session.id,
+    );
+  }
+  /**
+   * Once the work of a conversation that is deleted has stopped: closes the conversations of its
+   * tasks, which go with it in one step.
+   */
+  private async joinTaskConversations(
+    starter: AgentRuntime,
+  ): Promise<string[]> {
+    const { id: deleted } = starter.session;
+    const conversations = await conversationsOfTasks({
+      store: this.store,
+      directory: join(this.options.dataFolder ?? this.home, 'collaboration'),
+      deleted,
+      // One that is being deleted too is as good as gone
+      exists: (id) =>
+        this.runtimes.lifecycle(id) === 'open' && this.conversationExists(id),
+      atWork: (ledger, task) =>
+        [...this.taskServices.values()].some(
+          (service) => service.directory === ledger && service.atWork(task),
+        ),
+      failed: (error) =>
+        console.error('the conversations of tasks were kept:', error),
+    });
+    const joined: string[] = [];
+    for (const conversation of conversations) {
+      const { id } = conversation;
+      if (await this.ranIn(id)) continue;
+      // From here to where it is closed nothing else has its turn
+      const row = this.store.get(id);
+      const runtime = this.runtimes.get(id);
+      if (
+        !row ||
+        row.parent_id ||
+        !this.managedTaskCheckout(row.workspace) ||
+        this.runtimes.lifecycle(id) !== 'open' ||
+        runtime?.busy ||
+        runtime?.jobs.list().some((job) => job.status === 'running') ||
+        wroteIn(this.store, conversation) ||
+        // Another Circle has it open. One that closes, as the application quits, is let go
+        (runtime
+          ? !runtime.isClosing && !runtime.resumeLease()
+          : sessionOccupied(this.home, id))
+      )
+        continue;
+      if (this.viewedSessionId === id) this.viewedSessionId = undefined;
+      if (this.active === runtime) this.active = starter;
+      await this.runtimes.join(deleted, id);
+      await this.releaseSessionResources(id, row.workspace, false);
+      await this.options.beforeDelete?.(id);
+      joined.push(id);
+    }
+    if (joined.length) this.publish();
+    return joined;
+  }
+  /** Whether a person ran something in a conversation or worked on a device there. While that cannot be told, they did. */
+  private async ranIn(id: string): Promise<boolean> {
+    const consoles = new ConsoleRecords(
+      join(this.home, CONSOLE_RECORDS_FOLDER),
+    );
+    if (consoles.read(id)?.person) return true;
+    try {
+      return (await this.savedLedger())?.ranIn(id) ?? false;
+    } catch {
+      return true;
     }
   }
   /**
@@ -5967,21 +6474,7 @@ export class RuntimeController {
     // Durable operations are real session work even when a tool failed before
     // producing a chat message or allocating a terminal. Include every state:
     // completed/reconciled records still carry this owner's idempotency history.
-    const operationLedger =
-      this.operationLedger ??
-      (existsSync(
-        join(
-          this.options.dataFolder ?? this.home,
-          'workspace-operations',
-          'operations.sqlite',
-        ),
-      )
-        ? this.ledger()
-        : undefined);
-    if (
-      operationLedger &&
-      (await operationLedger).list({ sessionId: id, limit: 1 }).length
-    )
+    if ((await this.savedLedger())?.list({ sessionId: id, limit: 1 }).length)
       return false;
     // Resource reads yield: recheck the session before classifying it as empty.
     const current = this.store.get(id);
@@ -6070,15 +6563,16 @@ export class RuntimeController {
   }
   // The home composer chooses these before a session exists. Apply them to the
   // runtime that will run the first message, so the turn uses that choice.
-  private applyHomeChoices(
+  private async applyHomeChoices(
     runtime: AgentRuntime,
     p: Record<string, unknown>,
-  ): void {
+  ): Promise<void> {
     if (
       typeof p.modelId === 'string' &&
       p.modelId !== runtime.harness.model.model
     ) {
       const id = text(p.modelId, 'model', 500);
+      await runtime.requireListedModel(id);
       this.chooseModel(runtime, id, p.listed);
     }
     if (p.effort !== undefined) {
@@ -6120,7 +6614,26 @@ export class RuntimeController {
       throw Error('trust the workspace before running Circle');
     if (!this.options.model && !isReady(runtime.options.settings))
       throw Error('connect an API URL, key and model first');
-    const prompt = text(p.text, 'prompt');
+    const sent = text(p.text, 'prompt');
+    const filesAt = p.filesOffset ?? p.attachmentOffset ?? sent.length;
+    if (
+      !Number.isSafeInteger(filesAt) ||
+      (filesAt as number) < 0 ||
+      (filesAt as number) > sent.length
+    )
+      throw Error('invalid attachments');
+    // What the person typed and pasted goes as it is. The files and skills after it were read for
+    // them: a saved secret there reads as its name
+    const words = sent.slice(0, filesAt as number);
+    const files = sent.slice(words.length);
+    const prompt =
+      words +
+      runtime.jobs.redact(
+        files,
+        runtime.session.id,
+        [words, ...runtime.harness.queuedRows.map((row) => row.text)],
+        selectedScreen(files),
+      );
     if (!prompt.trim()) throw Error('prompt is empty');
     this.jobWakes.get(runtime)?.personSent();
     const kind = p.kind ?? 'steering';
@@ -6166,6 +6679,7 @@ export class RuntimeController {
         attachments,
         {
           inputId,
+          sent,
           display,
           attachmentOffset: p.attachmentOffset as number | undefined,
         },
@@ -6316,6 +6830,14 @@ export class RuntimeController {
           reason: error instanceof Error ? error.message : String(error),
         };
       }
+    }
+    // The plan is the connection's, whichever conversation is looked at
+    if (command.name === 'plan-usage') {
+      const read = () =>
+        this.planUsage.read(this.active.options.settings, 60_000);
+      const usage = await read();
+      // Another connection was saved meanwhile. The window waits for this answer and asks for no other
+      return this.planUsage.view(this.active.options.settings) ? usage : read();
     }
     // An answer to a card: it addresses the card's own conversation
     if (command.name === 'terminal-tab-run')
@@ -6578,7 +7100,7 @@ export class RuntimeController {
               workspace,
             );
           this.selectRuntime(owner);
-          this.applyHomeChoices(owner, p);
+          await this.applyHomeChoices(owner, p);
           const started =
             p.prepareOnly === true
               ? { sessionId: owner.session.id }
@@ -6741,129 +7263,12 @@ export class RuntimeController {
         }
         return { sessionId: id };
       }
-      case 'delete-session': {
-        const id = text(p.id, 'session', 200);
-        if (this.movingCheckouts.has(id))
-          throw Error('wait for the worktree switch to finish');
-        const row = this.store.get(id);
-        if (!row || row.parent_id) throw Error('session not found');
-        const taskRuntime = [...this.taskRuntimes.values()].find(
-          (runtime) => runtime.session.id === id,
+      case 'delete-session':
+        await this.deleteSession(
+          text(p.id, 'session', 200),
+          p.confirmed === true,
         );
-        if (taskRuntime) {
-          if (p.confirmed !== true)
-            throw Error('confirm stopping this task before deleting it');
-          await this.releaseSessionResources(id, row.workspace);
-        }
-        if (!this.runtimes.get(id)) this.workspacePath(row.workspace);
-        const owner =
-          this.runtimes.get(id) ?? this.runtimes.open(row.workspace, id);
-        const owned = new Set([id]);
-        const descendants = this.store.list(undefined, true);
-        let changed = true;
-        while (changed) {
-          changed = false;
-          for (const child of descendants)
-            if (
-              child.parent_id &&
-              owned.has(child.parent_id) &&
-              !owned.has(child.id)
-            ) {
-              owned.add(child.id);
-              changed = true;
-            }
-        }
-        if (
-          p.confirmed !== true &&
-          ((await this.nativeSessionActive(id, row.workspace)) ||
-            owner.busy ||
-            owner.jobs.list().some((job) => job.status === 'running') ||
-            [...this.pending.values()].some((pending) =>
-              owned.has(pending.row.sessionId),
-            ))
-        )
-          throw Error(
-            'confirm stopping this session and its tasks before deleting it',
-          );
-        this.deletionFailures.delete(id);
-        for (const target of owned) this.externalBlocked.add(target);
-        await Promise.all(
-          [...owned].map((target) => this.externalFiles?.revokeSession(target)),
-        );
-        const deletion = this.runtimes.delete(id, {
-          confirmed: p.confirmed === true,
-        });
-        this.publish();
-        try {
-          await deletion;
-        } catch (error) {
-          // A cleanup that failed leaves the session in deletion with its history (#195):
-          // the window says why, and deleting it again retries the cleanup.
-          this.deletionFailures.set(
-            id,
-            error instanceof Error ? error.message : String(error),
-          );
-          this.publish();
-          throw error;
-        }
-        this.metadata.set([...owned], false);
-        for (const target of owned) {
-          await this.externalFiles?.revokeSession(target);
-          this.externalGrantOwners.delete(target);
-          this.streams.delete(target);
-          this.activeRuns.delete(target);
-          this.failures.delete(target);
-          this.stoppedAt.delete(target);
-          this.notices.delete(target);
-          this.deletionFailures.delete(target);
-          this.planCompletions.delete(target);
-          this.turns.delete(target);
-          this.turnUsage.delete(target);
-          this.sessionEvents.delete(target);
-          this.histories.delete(target);
-          this.activities.delete(target);
-          this.taskSessionIds.delete(target);
-          this.changes.delete(target);
-          for (const key of this.diffs.keys())
-            if (key.startsWith(`${target}:`)) this.diffs.delete(key);
-          for (const key of this.toolStates.keys())
-            if (key.startsWith(`${target}:`)) this.toolStates.delete(key);
-        }
-        if (this.openRequest && owned.has(this.openRequest.sessionId))
-          this.openRequest = undefined;
-        this.history = this.history.filter(
-          (item) => !owned.has(item.sessionId),
-        );
-        if (this.previous === id) this.previous = null;
-        if (this.workspaceSessions.get(row.workspace) === id)
-          this.workspaceSessions.delete(row.workspace);
-        this.pendingTrustReloads.delete(owner);
-        if (!this.closing && this.active === owner) {
-          const unusable = this.workspaceProblem(row.workspace);
-          const fallback =
-            unusable === 'elsewhere'
-              ? undefined
-              : this.store
-                  .list(row.workspace, false, true)
-                  .find(
-                    (item) =>
-                      !this.metadata.archivedAt(item.id) &&
-                      (this.runtimes.get(item.id) ||
-                        !sessionOccupied(this.home, item.id)),
-                  );
-          // No conversation starts in a folder that is gone
-          this.active = fallback
-            ? this.runtimes.open(row.workspace, fallback.id)
-            : unusable
-              ? this.runtime(this.startFolder())
-              : this.runtimes.create(row.workspace);
-          this.workspaceSessions.set(
-            this.active.options.workspace,
-            this.active.session.id,
-          );
-        }
         return { sessionId: this.selectedSessionId };
-      }
       case 'archive-session': {
         const id = text(p.id, 'session', 200);
         const row = this.store.get(id);
@@ -6977,6 +7382,7 @@ export class RuntimeController {
       }
       case 'set-model': {
         const id = text(p.modelId, 'model', 500);
+        await runtime.requireListedModel(id);
         this.chooseModel(runtime, id, p.listed);
         if (p.saveDefault === true) {
           const settings = saveSettingsChange(this.home, (saved) => {
@@ -7020,20 +7426,26 @@ export class RuntimeController {
         )
           throw Error('finish the current turn before changing connection');
         const endpoint = this.endpointOf(p.endpoint);
-        const protocol = text(p.protocol, 'protocol', 20);
+        const provider = this.providerOf(p.provider, endpoint);
+        const protocol =
+          provider === p.provider
+            ? text(p.protocol, 'protocol', 20)
+            : OPENCODE_PROTOCOL;
         // A ChatGPT plan signs in; it is never configured with a key here.
         if (!isProtocol(protocol) || protocol === 'chatgpt')
           throw Error('invalid protocol');
-        const provider =
-          p.provider === undefined
-            ? undefined
-            : text(p.provider, 'provider', 100);
         if (provider) {
           const selected = providerPreset(provider);
           if (selected.source === 'signin') throw Error('invalid provider');
           if (selected.protocol && selected.protocol !== protocol)
             throw Error('provider protocol mismatch');
         }
+        // OpenCode's service is chosen as a provider, never as a kind of API
+        if (
+          protocol === OPENCODE_PROTOCOL &&
+          (!provider || providerPreset(provider).protocol !== protocol)
+        )
+          throw Error('invalid protocol');
         const baseUrl = normalizeBaseUrl(endpoint, protocol);
         const model = text(p.model, 'model', 500);
         if (!model.trim()) throw Error('model required');
@@ -7041,6 +7453,9 @@ export class RuntimeController {
         // change alone; another host needs its own key.
         const secret = this.keyFor(baseUrl, p.apiKey);
         if (!secret) throw Error('enter the API key for this endpoint');
+        // Its list alone says how a model is asked: a model it does not have is refused before anything is saved
+        if (protocol === OPENCODE_PROTOCOL)
+          await runtime.catalog.openCode.find(baseUrl, model, secret);
         const settings = withConnectionLock(this.home, () => {
           saveCredentials({ api_key: secret }, this.home);
           return saveSettingsChange(this.home, (saved) => {
@@ -7060,6 +7475,7 @@ export class RuntimeController {
           });
         });
         this.keySaved = true;
+        this.modelAsked.clear();
         // Keep the form's selected source: an online list or the provider presets.
         const probed = this.probed;
         this.probed = undefined;
@@ -7090,12 +7506,11 @@ export class RuntimeController {
         const endpoint = this.endpointOf(p.endpoint);
         const key = this.keyFor(endpoint, p.apiKey);
         if (!key) throw Error('enter the API key for this endpoint');
+        const provider = this.providerOf(p.provider, endpoint);
         const found = await connectionModels(
           endpoint,
           key,
-          p.provider === undefined
-            ? 'custom'
-            : text(p.provider, 'provider', 100),
+          provider,
           undefined,
           runtime.catalog,
         );
@@ -7103,7 +7518,7 @@ export class RuntimeController {
         this.probed = {
           baseUrl,
           protocol: found.protocol,
-          provider: (p.provider as string | undefined) ?? 'custom',
+          provider: provider ?? 'custom',
           keyHash: createHash('sha256').update(key).digest('hex'),
           models: [...found.models],
         };
@@ -7111,6 +7526,11 @@ export class RuntimeController {
           status: found.status,
           protocol: found.protocol,
           models: found.models,
+          ...(found.named ? { named: found.named } : {}),
+          // Another provider than the form asked with: it goes on as this one
+          ...(provider === p.provider ? {} : { provider }),
+          // The service did not answer: the list from before, and why it is not the newest
+          ...(found.kept ? { kept: found.kept } : {}),
           baseUrl,
           inferred: found.inferred,
           summary: connectionSummary(found),
@@ -7235,6 +7655,7 @@ export class RuntimeController {
             );
           }),
         );
+        this.modelAsked.clear();
         // The models listed are the ones this sign-in read from the account.
         this.probed = undefined;
         this.discoveredModels = [...this.chatgptModelList];
@@ -7271,6 +7692,9 @@ export class RuntimeController {
             saved.auth.base_url = '';
           });
         });
+        // OpenCode's kept model lists go with the key
+        for (const owner of this.runtimes.values())
+          owner.catalog.openCode.forget();
         for (const owner of this.runtimes.values()) {
           owner.refreshConnection({
             ...owner.options.settings,
@@ -7280,6 +7704,7 @@ export class RuntimeController {
         }
         this.discoveredModels = undefined;
         this.probed = undefined;
+        this.modelAsked.clear();
         this.chatgptModelList = [];
         return revoked === undefined ? {} : { revoked };
       }
@@ -7650,6 +8075,18 @@ export class RuntimeController {
             `${command.sessionId}:${jobId}` === id,
         );
         if (!owner) throw Error('job not found in this session');
+        // One agent of a workflow's run, by its number there: the others go on. One that has ended meanwhile is as it was
+        // asked to be.
+        if (p.agent !== undefined) {
+          const run = owner
+            .workflowRunViews(command.sessionId, false)
+            .find((one) => one.job === jobId);
+          const agent = run?.agents.find((one) => one.index === p.agent);
+          if (!run || !agent)
+            throw Error('subagent not found in this workflow');
+          owner.stopWorkflowAgent(run.id, agent.index);
+          return {};
+        }
         this.stoppedJobs.add(id);
         this.publish();
         try {
@@ -7779,7 +8216,7 @@ export class RuntimeController {
               )
               .digest('hex'),
           },
-          () => runtime.userShells.run(shellCommand, quiet, onStarted),
+          () => runtime.userShells.runLine(shellCommand, quiet, onStarted),
         );
         if (!started) return completion;
         // The composer can deliver more input once the foreground shell owns its
@@ -7868,8 +8305,14 @@ export class RuntimeController {
                 this.publish();
               }
             },
+            // An extension's words, but for the arguments the person typed
             sendUserMessage: (prompt) => {
-              this.track(runtime.harness.run(prompt), runtime);
+              this.track(
+                runtime.harness.run(
+                  runtime.jobs.redact(prompt, runtime.session.id, [args]),
+                ),
+                runtime,
+              );
             },
           });
           return {};
@@ -7880,7 +8323,12 @@ export class RuntimeController {
           this.options.userHome,
         ).find((item) => item.name === name);
         if (!custom) throw Error('custom command not found');
-        let prompt = substituteArguments(custom.template, args);
+        let prompt = substituteArguments(
+          shownTemplate(custom.template, (text) =>
+            runtime.jobs.redact(text, runtime.session.id, [args]),
+          ),
+          args,
+        );
         for (const match of [...prompt.matchAll(/!`([^`]+)`/g)].reverse()) {
           const result = await runtime.userShells.run(match[1]!);
           if (result.exit_code !== 0)
@@ -8094,7 +8542,9 @@ export class RuntimeController {
         return {
           status: found.status,
           models: found.models,
-          detail: found.detail,
+          // The service did not answer: the list from before, and why it is not the newest
+          detail: found.kept ?? found.detail,
+          ...(found.kept ? { kept: true } : {}),
         };
       }
       case 'check-update':
@@ -8313,6 +8763,7 @@ export class RuntimeController {
   private async closeAll(): Promise<void> {
     this.persistLocation();
     this.closing = true;
+    this.planUsage.stop();
     for (const runtime of this.runtimes.values()) runtime.beginClose();
     for (const runtime of this.taskRuntimes.values()) runtime.beginClose();
     this.publishPending?.();
@@ -8327,13 +8778,14 @@ export class RuntimeController {
       [...this.taskServices.values()].map((service) => service.close()),
     );
     await this.runtimes.close();
+    await this.commandLogs.close();
     await Promise.allSettled(this.tasks);
     await Promise.allSettled(this.workspaceEventPending);
     await Promise.all(
       [...this.workspaceServices.values()].map((service) => service.dispose()),
     );
     await this.githubProfile?.dispose();
-    if (this.operationLedger) await (await this.operationLedger).close();
+    await (await this.operationLedger?.catch(() => undefined))?.close();
     this.store.close();
   }
 }

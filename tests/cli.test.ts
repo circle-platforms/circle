@@ -36,6 +36,7 @@ import {
   trustFolder,
 } from '../src/settings.js';
 import { CheckpointStore } from '../src/checkpoint_store.js';
+import { saveSecret } from '../src/secrets.js';
 import { TITLE_MAX_TOKENS } from '../src/session_title.js';
 import { AgentRuntime } from '../src/runtime.js';
 import { ScriptedModel } from '../src/testing.js';
@@ -45,7 +46,7 @@ import {
   runLineTrust,
   terminalPrompter,
 } from '../src/line_setup.js';
-import { cleanup, scratch } from './helpers.js';
+import { cleanup, scratch, until } from './helpers.js';
 
 type Reply =
   | { content: string }
@@ -441,6 +442,8 @@ test('@file is read from the current folder, then the workspace, and inlined aft
   const png = Buffer.from('89504e470d0a1a0a30303030', 'hex');
   writeFileSync(join(workspace, 'shot.png'), png);
   writeFileSync(join(here, 'far.png'), png);
+  // Its path is no text of a file: a saved secret in it stays, or it would not be found
+  saveSecret(home, 'PIN', 'sho');
   const image = await circle(home, ['-p', 'look', '@shot.png', workspace], {
     cwd: here,
     observe,
@@ -477,11 +480,95 @@ test('@file is read from the current folder, then the workspace, and inlined aft
   );
 });
 
+test('a saved secret in an @file or in input piped beside a prompt reaches the model by its name; a prompt that is piped alone is the message', async (t) => {
+  const home = scratch(t);
+  const workspace = realpathSync(scratch(t));
+  const value = 'command-line-private-value';
+  const hub = 'hub-bearer-private-value';
+  writeFileSync(
+    join(workspace, 'conf.txt'),
+    `token=${value} user=admin hub=${hub}\n`,
+  );
+  const endpoint = await gateway(t, [{ content: 'ok' }]);
+  setUp(home, endpoint.base, [workspace]);
+  // The token of a server's entry counts too
+  saveSettings(
+    {
+      ...loadSettings(home),
+      mcpServers: {
+        hub: {
+          type: 'http',
+          url: 'http://127.0.0.1:9/mcp',
+          headers: { Authorization: `Bearer ${hub}` },
+          placeholders: { url: 'HUB_URL', token: 'HUB_TOKEN' },
+        },
+      },
+    } as unknown as ReturnType<typeof loadSettings>,
+    home,
+  );
+  saveSecret(home, 'API_TOKEN', value);
+  saveSecret(home, 'LAB_PASSWORD', 'admin');
+  saveSecret(home, 'OLD_PASSWORD', 'operator');
+  const said = () =>
+    endpoint.bodies
+      .filter((body) => body.max_tokens !== TITLE_MAX_TOKENS)
+      .map(userText);
+  const both = await circle(
+    home,
+    ['-p', 'why, as admin?', '@conf.txt', workspace],
+    { cwd: workspace, stdin: `log: ${value}\n` },
+  );
+  assert.equal(both.code, 0, both.stderr);
+  assert.deepEqual(said(), [
+    'log: %API_TOKEN%\n\nwhy, as admin?\n\n<file path="conf.txt">\ntoken=%API_TOKEN% user=admin hub=%HUB_TOKEN%\n</file>',
+  ]);
+  const alone = await circle(home, ['-p', workspace], {
+    stdin: 'sign in as admin on operatorPanel\n',
+  });
+  assert.equal(alone.code, 0, alone.stderr);
+  assert.equal(said()[1], 'sign in as admin on operatorPanel');
+  // What the person typed stays in the file too: in the pipe, and earlier in the conversation
+  const block =
+    '<file path="conf.txt">\ntoken=%API_TOKEN% user=admin hub=%HUB_TOKEN%\n</file>';
+  const later = await circle(
+    home,
+    ['-p', '-c', 'now the file', '@conf.txt', workspace],
+    { cwd: workspace },
+  );
+  assert.equal(later.code, 0, later.stderr);
+  assert.equal(said()[2], `now the file\n\n${block}`);
+  const typed = await circle(home, ['-p', '@conf.txt', workspace], {
+    cwd: workspace,
+    stdin: 'as admin\n',
+  });
+  assert.equal(typed.code, 0, typed.stderr);
+  assert.equal(said()[3], `as admin\n\n${block}`);
+  // And what they name or say after it on the command line
+  writeFileSync(join(workspace, 'guest.txt'), 'guest and operator\n');
+  saveSecret(home, 'GUEST_PASSWORD', 'guest');
+  const two = await circle(
+    home,
+    ['-p', 'look', 'then as operator', '@guest.txt', workspace],
+    { cwd: workspace },
+  );
+  assert.equal(two.code, 0, two.stderr);
+  assert.deepEqual(said().slice(4), [
+    'look\n\n<file path="guest.txt">\nguest and operator\n</file>',
+    'then as operator',
+  ]);
+});
+
 test('the full-screen interface shows @path while the model gets the file text', async (t) => {
   const home = scratch(t);
   const here = scratch(t);
   const workspace = realpathSync(scratch(t));
-  writeFileSync(join(here, 'notes.txt'), 'remember this\n');
+  const value = 'command-line-private-value';
+  writeFileSync(
+    join(here, 'notes.txt'),
+    `remember this: ${value} of operator\n`,
+  );
+  saveSecret(home, 'API_TOKEN', value);
+  saveSecret(home, 'OLD_PASSWORD', 'operator');
   let saved = defaultSettings();
   saved.initialized = true;
   saved.auth.base_url = 'http://127.0.0.1:9/v1';
@@ -495,9 +582,11 @@ test('the full-screen interface shows @path while the model gets the file text',
     if (ui.flashTimer) clearTimeout(ui.flashTimer);
     ui.input.close();
   });
-  const model = new ScriptedModel([
-    { message: { id: 'answer', role: 'assistant', content: 'seen' } },
-  ]);
+  const model = new ScriptedModel(
+    ['seen', 'then'].map((content) => ({
+      message: { id: content, role: 'assistant', content },
+    })),
+  );
   const runtime = new AgentRuntime({
     workspace,
     home,
@@ -507,18 +596,26 @@ test('the full-screen interface shows @path while the model gets the file text',
   });
   cleanup(t, () => runtime.close());
   app.runtime = runtime;
-  const full = 'review\n\n' + fileBlocks(['notes.txt'], workspace, here);
-  await app.submit(full, full, false, 'review @notes.txt');
-  const user = runtime.store
-    .messages(runtime.session.id)
-    .find((message) => message.role === 'user')!;
-  assert.equal(user.display, 'review @notes.txt');
-  assert.equal(
-    user.content,
-    'review\n\n<file path="notes.txt">\nremember this\n</file>',
+  await app.begin(
+    ['review as operator', 'and then'],
+    (shown) => fileBlocks(['notes.txt'], workspace, here, shown),
+    ['review as operator @notes.txt'],
   );
-  assert.equal(model.requests[0]!.messages.at(-1)!.content, user.content);
-  assert.equal(runtime.store.get(runtime.session.id)!.title, 'review');
+  await until(() => model.requests.length === 2 && !runtime.busy);
+  const [user, after] = runtime.store
+    .messages(runtime.session.id)
+    .filter((message) => message.role === 'user');
+  assert.equal(user!.display, 'review as operator @notes.txt');
+  assert.equal(
+    user!.content,
+    'review as operator\n\n<file path="notes.txt">\nremember this: %API_TOKEN% of operator\n</file>',
+  );
+  assert.equal(model.requests[0]!.messages.at(-1)!.content, user!.content);
+  assert.equal(after!.content, 'and then');
+  assert.equal(
+    runtime.store.get(runtime.session.id)!.title,
+    'review as operator',
+  );
 });
 
 test('the folder is the first word without spaces or the last word, and -p takes a folder as a flag', async (t) => {

@@ -1,14 +1,14 @@
 // A device's emulated screen, drawn as Circle's rows. Every colour comes from the
 // palette's ANSI map in src/ink/theme.ts; nothing else may mint one. Rows obey the
-// screen's rules: exactly the given display width, and nothing cached past a repaint.
+// screen's rules: exactly the given display width, and no colour kept past its palette.
 import {
   palette,
+  paletteRev,
   sgrJoin,
   terminalAnsiBg,
-  terminalAnsiFg,
-  terminalBgEatsText,
   terminalColorSlot,
-  terminalFgOverBg,
+  terminalShape,
+  terminalTextOver,
 } from '../ink/theme.js';
 import { stringWidth } from '../ink/string_width.js';
 import type { TerminalSession } from './sessions.js';
@@ -24,6 +24,18 @@ export interface TerminalScreenOptions {
   cursor?: boolean;
 }
 
+/** Added to a slot: drawn in the slot's background colour, whatever it stands on. */
+const SHAPE = 16;
+// A filled arrow of a prompt goes on with the background beside it; a block does where the
+// cell has a background of its own, as in a picture made of half blocks. The odd numbers
+// between the arrows are their outlines, which are lines and have to be seen.
+const ARROW = /^[\ue0b0\ue0b2\ue0b4\ue0b6\ue0b8\ue0ba\ue0bc\ue0be\ue0c0\ue0c2]/;
+const BLOCK = /^[\u2580-\u259f]/;
+
+// The SGR of each colour and attribute set met on this palette. It holds slots, not the
+// colours a device sends, so there are some thirteen thousand of them at most.
+let sgrs = new Map<number, string>();
+let sgrsRev = -1;
 /** The SGR for one cell: colours from the palette map, attributes as the plain codes. */
 function cellSgr(
   fgSlot: number,
@@ -31,18 +43,34 @@ function cellSgr(
   bold: boolean,
   faint: boolean,
   underline: boolean,
-  inverse: string,
+  inverse: '' | '7' | '27',
 ): string {
+  if (sgrsRev !== paletteRev()) {
+    sgrs = new Map();
+    sgrsRev = paletteRev();
+  }
+  const key =
+    ((fgSlot + 1) * 17 + bgSlot + 1) * 24 +
+    (inverse === '' ? 0 : inverse === '7' ? 8 : 16) +
+    (bold ? 4 : 0) +
+    (faint ? 2 : 0) +
+    (underline ? 1 : 0);
+  const known = sgrs.get(key);
+  if (known !== undefined) return known;
   const codes: string[] = [];
   if (bold) codes.push('\x1b[1m');
   if (faint) codes.push('\x1b[2m');
   if (underline) codes.push('\x1b[4m');
   if (inverse) codes.push('\x1b[' + inverse + 'm');
-  if (fgSlot >= 0) codes.push(terminalAnsiFg(fgSlot));
-  else if (bgSlot >= 0 && terminalBgEatsText(bgSlot))
-    codes.push(terminalFgOverBg(bgSlot));
+  const ink =
+    fgSlot >= SHAPE
+      ? terminalShape(fgSlot - SHAPE)
+      : terminalTextOver(fgSlot, bgSlot);
+  if (ink) codes.push(ink);
   if (bgSlot >= 0) codes.push(terminalAnsiBg(bgSlot));
-  return codes.length ? sgrJoin(...codes) : '';
+  const sgr = codes.length ? sgrJoin(...codes) : '';
+  sgrs.set(key, sgr);
+  return sgr;
 }
 
 export function terminalScreenRows(
@@ -52,6 +80,10 @@ export function terminalScreenRows(
   const p = palette();
   const buffer = session.screen.buffer.active;
   const out: string[] = [];
+  // One cell, read over and over: a page has ten thousand of them and more
+  const cell = buffer.getNullCell();
+  const cursorLine =
+    options.cursor === true ? buffer.baseY + buffer.cursorY : -1;
   for (let line = 0; line < options.rows; line++) {
     const at = options.from + line;
     const row = buffer.getLine(at);
@@ -69,27 +101,31 @@ export function terminalScreenRows(
       run = '';
     };
     for (let x = 0; x < session.cols; x++) {
-      const cell = row.getCell(x);
-      if (!cell) break;
+      if (!row.getCell(x, cell)) break;
       const wide = cell.getWidth();
       if (wide === 0) continue; // the tail of a double-width character
       const chars = cell.getChars() || ' ';
       if (used + wide > options.width) break; // narrower screen than device
+      const fgMode = cell.getFgColorMode();
+      const fg = cell.getFgColor();
+      const bgMode = cell.getBgColorMode();
+      const bg = cell.getBgColor();
+      const bold = cell.isBold() !== 0;
+      const cursor = at === cursorLine && x === buffer.cursorX;
+      // Text in the colour of its background is meant to stay unseen, but a terminal may
+      // brighten bold text
+      const unseen = fgMode === bgMode && fg === bg && !bold;
+      const shape = ARROW.test(chars) || (bgMode !== 0 && BLOCK.test(chars));
       const sgr = cellSgr(
-        terminalColorSlot(cell.getFgColorMode(), cell.getFgColor()),
-        terminalColorSlot(cell.getBgColorMode(), cell.getBgColor()),
-        cell.isBold() !== 0,
+        // The cursor is seen on any cell
+        fgMode !== 0 && !cursor && (unseen || shape)
+          ? SHAPE + terminalColorSlot(fgMode, fg, 'background')
+          : terminalColorSlot(fgMode, fg, 'text'),
+        terminalColorSlot(bgMode, bg, 'background'),
+        bold,
         cell.isDim() !== 0,
         cell.isUnderline() !== 0,
-        options.cursor === true &&
-          at === buffer.baseY + buffer.cursorY &&
-          x === buffer.cursorX
-          ? cell.isInverse()
-            ? '27'
-            : '7'
-          : cell.isInverse()
-            ? '7'
-            : '',
+        cursor ? (cell.isInverse() ? '27' : '7') : cell.isInverse() ? '7' : '',
       );
       if (sgr !== currentSgr) {
         flush();

@@ -1,19 +1,30 @@
 import type { PullRequestOverview } from '../../../desktop/src/workspace/pulls-types';
 import { planComplete } from '../../../../src/plan_state';
+import { t } from '../i18n/index.ts';
 import { agentState, isAgentActive } from './activity';
 import { sidebarTasks, type SidebarTask } from './session-management';
 import type { AgentRecord, Interaction, Session, Todo } from './types';
+import { workflowAgentName, workflowPlace } from './workflows';
 
 /**
  * A subagent's title is `<type>: <what Circle sent it to do>`, and its name and
  * description both hold that title; the two read apart. A task keeps its own name.
+ * Most of a workflow's agents have the type `workflow`, which tells none of them apart,
+ * so each goes by the name its script gave it, and `place` says the run and phase it
+ * belongs to.
  */
 export function agentLabel(
-  agent: Pick<AgentRecord, 'name' | 'description' | 'task'>,
-): { name: string; detail: string } {
+  agent: Pick<AgentRecord, 'name' | 'description' | 'task' | 'workflow'>,
+): { name: string; detail: string; place?: string } {
   const tidy = (value: string) => value.replace(/\s+/g, ' ').trim();
   if (agent.task) return { name: agent.name, detail: '' };
   const match = /^([\w.-]+): (.+)$/s.exec(agent.name);
+  if (agent.workflow)
+    return {
+      name: workflowAgentName(agent.workflow),
+      detail: tidy(match?.[2] ?? agent.name),
+      place: workflowPlace(agent.workflow),
+    };
   if (match) return { name: match[1]!, detail: tidy(match[2]!) };
   const detail =
     agent.description && agent.description !== agent.name
@@ -109,6 +120,25 @@ export function pendingFor(
   return interactions.find(
     (item) => item.status === 'pending' && item.origin?.agent === agentId,
   );
+}
+
+/** What a subagent waits for the person to do, as every list of them says it. */
+export function waitingText(asked: Pick<Interaction, 'kind'>): string {
+  return asked.kind === 'approval' || asked.kind === 'hooks'
+    ? t('needs approval')
+    : t('waiting for you');
+}
+
+/** Who sent a request, for its card: a workflow's agent by its run, phase and name, any other subagent as it is called. */
+export function requestOrigin(
+  item: Pick<Interaction, 'origin'>,
+  agents: readonly AgentRecord[],
+): string | undefined {
+  const from = item.origin?.agent;
+  const agent = from ? agents.find((one) => one.id === from) : undefined;
+  if (!agent?.workflow) return item.origin?.name;
+  const label = agentLabel(agent);
+  return [label.place, label.name].filter(Boolean).join(' · ');
 }
 
 export type ChangeLetter = 'M' | 'A' | 'D';

@@ -43,7 +43,6 @@ const snapshot = (sessionId: string) => ({
   status: 'running',
   startedAt: new Date(0).toISOString(),
   lastSequence: 1,
-  logPath: '/synthetic/log',
   kind: 'shell',
 });
 const noop = async () => {};

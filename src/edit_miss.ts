@@ -1,14 +1,8 @@
-/** How many lines of the file a hint quotes at most. */
-const QUOTED_LINES = 20;
+import { shownPart } from './secrets.js';
 
-const quoted = (lines: string[], from: number, count: number): string =>
-  lines
-    .slice(from, from + Math.min(count, QUOTED_LINES))
-    .map((line, index) => {
-      const text = line.replace(/\r$/, '');
-      return `${from + index + 1}\t${JSON.stringify(text.length > 300 ? text.slice(0, 300) + '…' : text)}`;
-    })
-    .join('\n');
+/** How many lines of the file a hint quotes at most, and how many characters of each. */
+const QUOTED_LINES = 20;
+const QUOTED_CHARS = 300;
 
 /**
  * What an edit says when its old text is not in the file, beyond that it is not: where the
@@ -16,7 +10,21 @@ const quoted = (lines: string[], from: number, count: number): string =>
  * shows, or where the old text's first line is, quoting the file's lines so their exact
  * spacing shows. The text before the first `.` stays what it always was.
  */
-export function oldStringMissing(content: string, old: string): string {
+export function oldStringMissing(
+  content: string,
+  old: string,
+  /** A text as the model may read it: asked before a line is cut and quoted. */
+  shown: (text: string) => string = (text) => text,
+): string {
+  const quoted = (lines: string[], from: number, count: number): string =>
+    lines
+      .slice(from, from + Math.min(count, QUOTED_LINES))
+      .map((line, index) => {
+        const text = line.replace(/\r$/, '');
+        const part = shownPart(text, 0, QUOTED_CHARS, shown);
+        return `${from + index + 1}\t${JSON.stringify(text.length > QUOTED_CHARS ? part + '…' : part)}`;
+      })
+      .join('\n');
   const missing = 'oldString not found in content';
   const lines = content.split('\n');
   const wanted = old.split('\n');

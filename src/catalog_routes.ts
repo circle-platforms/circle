@@ -19,6 +19,41 @@ const protocols = {
   responses: 'responses',
 } as const;
 
+/** What a list of models.dev's form says of a model's reasoning; `override` is what one API of it says otherwise. */
+export function reasoningControls(
+  base: unknown,
+  override?: unknown,
+): ReasoningControls {
+  const reasoning = {
+    ...(isRecord(base) ? base : {}),
+    ...(isRecord(override) ? override : {}),
+  };
+  const controls: ReasoningControls = {};
+  if (typeof reasoning.supported !== 'boolean') return controls;
+  const levels = Array.isArray(reasoning.effort) ? reasoning.effort : [];
+  if (reasoning.supported && levels.includes('none'))
+    controls.offEffort = 'none';
+  controls.canDisableThinking =
+    reasoning.supported &&
+    (reasoning.toggle === true || levels.includes('none'));
+  if (!reasoning.supported || levels.length || !isRecord(reasoning.budget))
+    controls.effortLevels = reasoning.supported
+      ? EFFORT_LEVELS.filter((level) => levels.includes(level))
+      : [];
+  return controls;
+}
+/**
+ * Whether a model's list names a switch for reasoning and no levels. Some of them reason only
+ * where a request says so. (`none` among the levels is a level.)
+ */
+export function switchWithoutLevels(controls: ReasoningControls): boolean {
+  return (
+    controls.canDisableThinking === true &&
+    !controls.offEffort &&
+    !controls.effortLevels?.length
+  );
+}
+
 /** Provider model defaults may be overridden on a particular API protocol. */
 export function slimRoutes(raw: unknown): CatalogRoutes {
   const routes: CatalogRoutes = Object.create(null);
@@ -62,30 +97,7 @@ export function slimRoutes(raw: unknown): CatalogRoutes {
         const override = isRecord(wire.capabilities)
           ? wire.capabilities.reasoning
           : undefined;
-        const reasoning = {
-          ...(isRecord(base) ? base : {}),
-          ...(isRecord(override) ? override : {}),
-        };
-        const controls: ReasoningControls = {};
-        if (typeof reasoning.supported === 'boolean') {
-          const levels = Array.isArray(reasoning.effort)
-            ? reasoning.effort
-            : [];
-          if (reasoning.supported && levels.includes('none'))
-            controls.offEffort = 'none';
-          controls.canDisableThinking =
-            reasoning.supported &&
-            (reasoning.toggle === true || levels.includes('none'));
-          if (
-            !reasoning.supported ||
-            levels.length ||
-            !isRecord(reasoning.budget)
-          )
-            controls.effortLevels = reasoning.supported
-              ? EFFORT_LEVELS.filter((level) => levels.includes(level))
-              : [];
-        }
-        route.models[id] = controls;
+        route.models[id] = reasoningControls(base, override);
       }
     }
   }

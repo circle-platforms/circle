@@ -372,7 +372,6 @@ export function FileViewer({
         if (event.seq <= (sequences.get(event.epoch) ?? -1)) return;
         sequences.set(event.epoch, event.seq);
         const snapshot = (event.data.snapshot ?? event.data) as {
-          files?: { path: string }[];
           changes?: { kind: string; file: { path: string } }[];
         };
         const paths = Array.isArray(event.data.paths)
@@ -386,11 +385,10 @@ export function FileViewer({
           if (!editorDocuments.has(uri)) continue;
           const readVersion = (reads.get(target) ?? 0) + 1;
           reads.set(target, readVersion);
-          const removed =
-            snapshot.changes?.some(
-              (change) =>
-                change.kind === 'removed' && change.file.path === target,
-            ) && !snapshot.files?.some((file) => file.path === target);
+          const removed = snapshot.changes?.some(
+            (change) =>
+              change.kind === 'removed' && change.file.path === target,
+          );
           if (removed) {
             if (target !== path) continue;
             setMissing(true);

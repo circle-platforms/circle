@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
 import {
+  mkdirSync,
   readdirSync,
   statSync,
   utimesSync,
@@ -11,7 +12,9 @@ import {
   readFileSync,
   writeFileSync,
 } from 'node:fs';
-import { createHash } from 'node:crypto';
+import { setImmediate as nextTurn } from 'node:timers/promises';
+import { createHash, randomBytes } from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { AgentRuntime } from '../src/runtime.js';
@@ -240,6 +243,7 @@ test('external deletion cleanup runs before history removal and lease release, a
     workspace = scratch(t);
   let fail = true;
   let runtime!: AgentRuntime;
+  const deleted: string[][] = [];
   const manager = new SessionRuntimeManager(
     (workspace, session) =>
       new AgentRuntime({
@@ -255,18 +259,210 @@ test('external deletion cleanup runs before history removal and lease release, a
           assert.equal(runtime.busy, false);
           if (fail) throw new Error('external browser cleanup failed');
         },
+        afterDelete: (ids) => {
+          for (const id of ids) assert.equal(runtime.store.get(id), undefined);
+          deleted.push(ids);
+        },
       }),
   );
   cleanup(t, () => manager.close());
   runtime = manager.create(workspace);
   const id = runtime.session.id;
+  const subagent = runtime.store.create(workspace, 'm', 'one', undefined, id);
+  await runtime.userShells.run('echo printed');
+  const { folder } = runtime.jobs;
+  assert.ok(existsSync(join(folder, 'run-1.log')));
   await assert.rejects(manager.delete(id), /external browser cleanup failed/);
   assert.ok(runtime.store.get(id));
   assert.equal(sessionOccupied(home, id), true);
+  // Nothing kept by its id is let go while the conversation is there
+  assert.deepEqual(deleted, []);
+  assert.ok(existsSync(join(folder, 'run-1.log')));
   fail = false;
   await manager.delete(id);
   assert.equal(manager.lifecycle(id), 'deleted');
   assert.equal(sessionOccupied(home, id), false);
+  assert.deepEqual(deleted, [[id, subagent.id]]);
+  await until(() => !existsSync(folder));
+});
+
+test('conversations that go with a deleted one are closed, cannot be opened, and go in one step or not at all', async (t) => {
+  const [home, workspace] = [scratch(t), scratch(t)];
+  let deleting: AgentRuntime | undefined;
+  let others: string[] = [];
+  const gone: string[][] = [];
+  const manager = new SessionRuntimeManager(
+    (folder, session) =>
+      new AgentRuntime({
+        workspace: folder,
+        home,
+        session,
+        settings: defaultSettings(),
+        model: new ScriptedModel(),
+        headless: true,
+        beforeDelete: async () => {
+          for (const other of others) {
+            await manager.join(deleting!.session.id, other);
+            assert.throws(
+              () => manager.open(workspace, other),
+              /deleting or deleted/,
+            );
+          }
+          return others;
+        },
+        afterDelete: (ids) => gone.push(ids),
+      }),
+  );
+  cleanup(t, () => manager.close());
+  const store = new CheckpointStore(home);
+  cleanup(t, () => store.close());
+  const said = (content: string) => [
+    { id: content, role: 'user' as const, content },
+  ];
+  // One is open here, one is not; one has a subagent. Nobody names the last
+  const open = manager.create(workspace);
+  open.store.append(open.session.id, said('one'));
+  open.yieldLease();
+  const closed = store.create(workspace, 'm', 'two').id;
+  const subagent = store.create(workspace, 'm', 'its', undefined, closed).id;
+  const stays = store.create(workspace, 'm', 'three').id;
+  others = [open.session.id, closed];
+  deleting = manager.create(workspace);
+  deleting.store.append(deleting.session.id, said('two'));
+  const all = [deleting.session.id, open.session.id, closed, subagent];
+  const left = () => all.filter((id) => store.get(id));
+  // Another Circle has one of them
+  const elsewhere = new CheckpointStore(home);
+  cleanup(t, () => elsewhere.close());
+  elsewhere.claimSession(closed);
+  await assert.rejects(manager.delete(deleting.session.id), (error) => {
+    assert.ok(error instanceof SessionOccupiedError);
+    return true;
+  });
+  const allStay = () => {
+    assert.deepEqual(left(), all);
+    assert.deepEqual(gone, []);
+    assert.deepEqual(
+      all.map((id) => manager.lifecycle(id)),
+      ['deleting', 'open', 'open', 'open'],
+    );
+  };
+  allStay();
+  assert.equal(open.isClosing, true);
+  assert.equal(manager.get(open.session.id), undefined);
+  manager.open(workspace, open.session.id).yieldLease();
+  elsewhere.releaseSession(closed);
+  // The database refuses the last of them, when the others are out of it already
+  const db = new DatabaseSync(join(home, 'circle.sqlite'));
+  cleanup(t, () => db.close());
+  db.exec(
+    `CREATE TRIGGER refuse BEFORE DELETE ON sessions WHEN OLD.id = '${subagent}' BEGIN SELECT RAISE(ABORT, 'the disk is full'); END`,
+  );
+  await assert.rejects(manager.delete(deleting.session.id), /disk is full/);
+  allStay();
+  db.exec('DROP TRIGGER refuse');
+  await manager.delete(deleting.session.id);
+  assert.deepEqual(left(), []);
+  assert.deepEqual(gone, [all]);
+  assert.deepEqual(
+    all.map((id) => manager.lifecycle(id)),
+    all.map(() => 'deleted'),
+  );
+  assert.ok(store.get(stays));
+  assert.deepEqual([...manager.values()], []);
+});
+
+test('a deletion is over when the conversation is gone, and quitting waits for its files only for a moment', async (t) => {
+  const home = scratch(t);
+  const workspace = scratch(t);
+  const picture = (runtime: AgentRuntime) => {
+    const folder = join(runtime.sandbox.offloadRoot!, 'pasted_images');
+    const path = join(folder, `${randomBytes(8).toString('hex')}.png`);
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(path, 'a picture');
+    runtime.store.append(runtime.session.id, [
+      { id: path, role: 'user', content: `@${path}` },
+    ]);
+    return path;
+  };
+  for (const [long, during] of [
+    [false, false],
+    [true, false],
+    [true, true],
+  ]) {
+    const manager = new SessionRuntimeManager(
+      (folder, session) =>
+        new AgentRuntime({
+          workspace: folder,
+          home,
+          session,
+          settings: defaultSettings(),
+          model: new ScriptedModel(),
+          headless: true,
+        }),
+    );
+    const runtime = manager.create(workspace);
+    const { id } = runtime.session;
+    const path = picture(runtime);
+    const { store } = runtime;
+    const search = store.namedFiles.bind(store);
+    let searched = 0;
+    // A history that takes long to read, or one that has been read soon after
+    store.namedFiles = async (files) => {
+      for (; long || searched < 3; searched++) {
+        await nextTurn();
+        await search(files);
+      }
+      return search(files);
+    };
+    const deletion = manager.delete(id);
+    if (!during) await deletion;
+    assert.equal(manager.lifecycle(id), during ? 'deleting' : 'deleted');
+    assert.ok(existsSync(path));
+    await manager.close();
+    await deletion;
+    assert.equal(manager.lifecycle(id), 'deleted');
+    assert.equal(existsSync(path), long);
+    assert.ok(searched >= 3);
+  }
+});
+
+test('deleting a conversation removes its output also from the folder it moved away from', async (t) => {
+  const home = scratch(t);
+  const manager = new SessionRuntimeManager(
+    (workspace, session) =>
+      new AgentRuntime({
+        workspace,
+        home,
+        session,
+        settings: defaultSettings(),
+        model: new ScriptedModel([]),
+        headless: true,
+      }),
+  );
+  cleanup(t, () => manager.close());
+  const runtime = manager.create(scratch(t));
+  const { id, workspace } = runtime.session;
+  await runtime.userShells.run('echo printed');
+  const target = scratch(t);
+  const moved = await manager.replace(
+    id,
+    target,
+    () => {
+      const store = new CheckpointStore(home);
+      store.bindExecution(id, workspace, target, target);
+      store.close();
+    },
+    () => assert.fail('it can move'),
+  );
+  await moved.userShells.run('echo printed');
+  const output = [runtime, moved].map(({ jobs }) =>
+    join(jobs.folder, 'run-1.log'),
+  );
+  assert.notEqual(output[0], output[1]);
+  assert.deepEqual(output.map(existsSync), [true, true]);
+  await manager.delete(id);
+  await until(() => !output.some(existsSync));
 });
 
 test('shutdown cannot race a deletion into reporting deleted while history remains', async (t) => {

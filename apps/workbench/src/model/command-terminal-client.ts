@@ -20,7 +20,9 @@ export function commandTerminalUnavailable(
     ? t('this command has no interactive terminal')
     : reason === 'stale' || reason === 'ambiguous'
       ? t('command terminal source changed; open it again')
-      : t('command terminal is no longer available');
+      : reason === 'cleaned'
+        ? t('the record of this terminal was cleaned up')
+        : t('command terminal is no longer available');
 }
 export function sameCommandTerminal(
   left: CommandTerminalTarget,

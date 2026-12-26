@@ -2,12 +2,18 @@ import type { AgentRuntime } from './runtime.js';
 import { normalizeWorkspace } from './paths.js';
 
 export type SessionLifecycle = 'open' | 'deleting' | 'deleted';
+/** How long quitting waits for the files of deleted conversations. In a long history who names them takes longer. */
+const FILES_WAIT_MS = 1000;
 
 /** UI selection belongs to the caller; execution and cleanup belong to the session. */
 export class SessionRuntimeManager {
   private readonly runtimes = new Map<string, AgentRuntime>();
   private readonly states = new Map<string, SessionLifecycle>();
   private readonly deletions = new Map<string, Promise<void>>();
+  /** Deleted conversations whose files are still to go. */
+  private readonly clearing = new Map<AgentRuntime, Promise<unknown>>();
+  /** Those that go with one that is being deleted. */
+  private readonly joined = new Map<string, Set<string>>();
   private closing = false;
   private closePromise?: Promise<void>;
   constructor(
@@ -91,6 +97,7 @@ export class SessionRuntimeManager {
       throw error;
     }
   }
+  /** Resolves when the conversation is gone. Its files go after that, while others can be worked in. */
   delete(id: string, options: { confirmed?: boolean } = {}): Promise<void> {
     if (this.closing)
       return Promise.reject(new Error('session manager is closing'));
@@ -109,15 +116,37 @@ export class SessionRuntimeManager {
         new Error('confirm stopping the session before deleting it'),
       );
     this.states.set(id, 'deleting');
-    const deletion = runtime
-      .deleteSession()
+    const deletion = new Promise<void>((gone, failed) => {
+      const files = runtime.deleteSession(gone);
+      this.clearing.set(
+        runtime,
+        files.then(gone, failed).finally(() => this.clearing.delete(runtime)),
+      );
+    })
       .then(() => {
         this.runtimes.delete(id);
-        this.states.set(id, 'deleted');
+        for (const gone of [id, ...runtime.deletedSessions])
+          this.states.set(gone, 'deleted');
       })
-      .finally(() => this.deletions.delete(id));
+      .finally(() => {
+        this.deletions.delete(id);
+        // It failed: those that were to go with it can be opened again
+        for (const other of this.joined.get(id) ?? [])
+          if (this.lifecycle(other) === 'deleting') this.states.delete(other);
+        this.joined.delete(id);
+      });
     this.deletions.set(id, deletion);
     return deletion;
+  }
+  /**
+   * Closes a conversation that goes with one that is being deleted, whose runtime deletes it with
+   * its own. Nobody can open it meanwhile.
+   */
+  async join(id: string, other: string): Promise<void> {
+    this.joined.set(id, (this.joined.get(id) ?? new Set()).add(other));
+    this.states.set(other, 'deleting');
+    await this.runtimes.get(other)?.close(false);
+    this.runtimes.delete(other);
   }
   close(): Promise<void> {
     if (this.closePromise) return this.closePromise;
@@ -125,8 +154,17 @@ export class SessionRuntimeManager {
     this.closePromise = (async () => {
       const results = await Promise.allSettled([
         ...this.deletions.values(),
-        ...[...this.values()].map((runtime) => runtime.close()),
+        ...[...this.values()]
+          .filter((runtime) => !this.clearing.has(runtime))
+          .map((runtime) => runtime.close()),
       ]);
+      if (this.clearing.size) {
+        const late = setTimeout(() => {
+          for (const runtime of this.clearing.keys()) runtime.keepFiles();
+        }, FILES_WAIT_MS);
+        await Promise.all(this.clearing.values());
+        clearTimeout(late);
+      }
       const failed = results.filter((result) => result.status === 'rejected');
       if (failed.length)
         throw new AggregateError(

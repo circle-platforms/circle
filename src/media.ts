@@ -134,21 +134,26 @@ function holds(path: string, sha256: string): boolean {
   }
 }
 /**
- * A picture written under `dir` once, named by its bytes, so a path can stand for it when
- * the model in use cannot read it. The bytes go to a file of their own and are then renamed
- * into place, so the name never holds part of a picture: a file there that does not match
- * (cut off by a crash) is written again, and a save of the same picture by another Circle
+ * A picture written under `dir` once for its conversation, so a path can stand for it when the
+ * model in use cannot read it. It is named by both, since it is removed with the conversation,
+ * whoever else was sent the same picture. The bytes go to a file of their own and are then
+ * renamed into place, so the name never holds part of a picture: a file there that does not
+ * match (cut off by a crash) is written again, and a save of the same picture by another Circle
  * meanwhile leaves a file as good as this one.
  */
 export function saveMediaAttachment(
   dir: string,
   item: MediaAttachment,
+  sessionId: string,
 ): string {
   const folder = join(dir, 'images');
   mkdirSync(folder, { recursive: true, mode: 0o700 });
   const target = join(
     folder,
-    item.sha256.slice(0, 16) + EXTENSION[item.mime_type],
+    createHash('sha256')
+      .update(`${sessionId}\0${item.sha256}`)
+      .digest('hex')
+      .slice(0, 16) + EXTENSION[item.mime_type],
   );
   if (holds(target, item.sha256)) return target;
   const partial = `${target}.${process.pid}-${randomUUID()}.partial`;

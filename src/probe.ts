@@ -1,7 +1,8 @@
 import { desktopText } from './locale.js';
 import { isNetworkFailure, networkError } from './net.js';
-import { apiFamily, isProtocol } from './protocols.js';
+import { apiFamily, isProtocol, OPENCODE_PROTOCOL } from './protocols.js';
 import { chatgptModels } from './chatgpt_plan.js';
+import { USER_AGENT } from './version.js';
 export interface ProbeResult {
   protocol: string;
   models: string[];
@@ -35,7 +36,17 @@ export function normalizeBaseUrl(baseUrl: string, protocol: string): string {
   url.pathname = url.pathname.replace(/\/+$/, '');
   if (apiFamily(protocol) === 'anthropic')
     url.pathname = url.pathname.replace(/\/v1$/, '');
+  // The root stands above the paths of the single APIs, which the service's list adds.
+  if (protocol === OPENCODE_PROTOCOL)
+    url.pathname = url.pathname.replace(
+      /\/(?:openai|anthropic)(?:\/v1)?$|\/v1$/,
+      '',
+    );
   return url.toString().replace(/\/+$/, '');
+}
+/** An address and nothing else, which may stand on the screen: one with a key pasted behind it may not. */
+export function addressAlone(text: string): boolean {
+  return /^https?:\/\/\S*$/i.test(text.trim()) && !/sk[_-]/i.test(text);
 }
 // What setup says the endpoint answered.
 export function probeSummary(found: ProbeResult): string {
@@ -139,6 +150,7 @@ export async function resolveEndpoint(
           protocol === 'anthropic'
             ? { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' }
             : { Authorization: `Bearer ${apiKey}` };
+        headers['User-Agent'] = USER_AGENT;
         const url = new URL(
           resolved + (protocol === 'anthropic' ? '/v1/models' : '/models'),
         );

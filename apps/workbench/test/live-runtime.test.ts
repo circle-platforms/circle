@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { LiveRuntime } from '../src/model/live.ts';
 import { PreviewRuntime, STORAGE_KEY } from '../src/model/state.ts';
 import { saveSessionScroll } from '../src/model/presentation.ts';
+import type { Attachment } from '../src/model/types.ts';
 import { createFixtures } from '../src/preview/fixtures.ts';
 import { languageChoice, setLanguage } from '../src/i18n/index.ts';
 import type { DesktopBridge } from '../../desktop/src/contracts.ts';
@@ -358,6 +359,31 @@ test('a skill loaded while switching tabs is attached only to its originating co
   );
 });
 
+test('/effort on a model without depths says so and saves none for the others', async () => {
+  const { runtime, host } = live();
+  const { snapshot } = await host.runtimeState();
+  const session = snapshot.sessions.find(
+    ({ id }) => id === snapshot.activeSessionId,
+  )!;
+  const effort = async (effortLevels: 'high'[]) => {
+    const next = structuredClone(snapshot);
+    next.models.find(({ id }) => id === session.model)!.effortLevels =
+      effortLevels;
+    host.update(next);
+    const said = await runtime.command('effort', 'high');
+    return [
+      said,
+      host.commands.splice(0).filter(({ name }) => name === 'set-effort')
+        .length,
+    ];
+  };
+  assert.deepEqual(await effort(['high']), [{}, 1]);
+  assert.deepEqual(await effort([]), [
+    { notice: 'this model has no selectable thinking depth' },
+    0,
+  ]);
+});
+
 test('a delayed command rejection stays with its originating session after a tab switch', async () => {
   const { runtime, host } = live();
   const a = runtime.getSnapshot().activeSessionId;
@@ -584,6 +610,62 @@ test('a home message inlines text files and sends pictures as attachments', asyn
       mime: 'image/png',
     },
   ]);
+});
+
+test('pasted text goes with what is typed, before the files and skills, whose place is sent along', async () => {
+  const { runtime, host } = live();
+  host.runtimeCommand = async (command) => {
+    host.commands.push(command);
+    return {
+      id: command.id,
+      ok: true,
+      data:
+        command.name === 'load-skill'
+          ? { name: 'demo', content: 'Do it so.' }
+          : { sessionId: 'session-home' },
+    };
+  };
+  const attachments: Attachment[] = [
+    { id: 'note', name: 'note.txt', kind: 'file', content: 'hello' },
+    { id: 'own', name: '[Pasted text]', kind: 'paste', content: 'mine' },
+  ];
+  await runtime.beginConversation({
+    workspaceId: 'workspace1',
+    text: 'see this',
+    attachments,
+  });
+  const words =
+    'see this\n\n<attachment name="[Pasted text]">\nmine\n</attachment>';
+  const begun = host.commands[0]!.payload;
+  assert.equal(
+    begun.text,
+    words + '\n\n<attachment name="note.txt">\nhello\n</attachment>',
+  );
+  assert.equal(begun.filesOffset, words.length);
+  // The messages after the first one go another way
+  runtime.change((state) => {
+    const session = state.sessions.find(
+      (item) => item.id === state.activeSessionId,
+    )!;
+    session.draft = 'see this';
+    session.attachments = attachments;
+  });
+  await runtime.send();
+  const sent = host.commands.at(-1)!;
+  assert.equal(sent.name, 'prompt');
+  assert.equal(sent.payload.text, begun.text);
+  assert.equal(sent.payload.filesOffset, words.length);
+  await runtime.runSkill({
+    name: 'demo',
+    text: 'go on',
+    display: '/demo go on',
+  });
+  const skill = host.commands.at(-1)!.payload;
+  assert.equal(
+    skill.text,
+    'go on\n\n<attachment name="demo">\nDo it so.\n</attachment>',
+  );
+  assert.equal(skill.filesOffset, 'go on'.length);
 });
 
 test('a stopped reply shows one interrupt mark under its stats, and the estimate is not a minus', async () => {

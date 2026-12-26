@@ -5,17 +5,20 @@ import { randomUUID } from 'node:crypto';
 import {
   mkdtemp,
   mkdir,
+  open,
   stat,
   appendFile,
   readFile,
   readdir,
   rm,
+  writeFile,
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import {
   WorkspaceEventStream,
   leaseDatabaseName,
+  linesOf,
   type EventInput,
 } from '../src/workspace/event-stream.ts';
 import { WorkspaceStreamStore } from '../../workbench/src/model/workspace-stream-store.ts';
@@ -78,6 +81,43 @@ async function fixture(run: (path: string) => Promise<void>) {
     progress('fixture-cleanup-complete', { dir });
   }
 }
+test('a file is read line by line, however its lines lie in the pieces it is read in', async () => {
+  await fixture(async (path) => {
+    const lines = [0, 9, 65_535, 0, 65_536, 1, 200_000, 131_071].map(
+      (length, i) => String(i).repeat(length),
+    );
+    lines.push('one\u2028two\u2029three\rfour');
+    await writeFile(path, [...lines, 'without its end'].join('\n'));
+    const handle = await open(path);
+    try {
+      const read: string[] = [];
+      const ends = [0];
+      for await (const { text, end } of linesOf(handle, 0)) {
+        read.push(text);
+        ends.push(end);
+      }
+      assert.ok(read.length === lines.length);
+      for (const [i, line] of lines.entries()) {
+        assert.ok(read[i] === line, `line ${i}`);
+        assert.equal(ends[i + 1]! - ends[i]!, Buffer.byteLength(line) + 1);
+      }
+      // From the end of a line on, up to that of another
+      const some: string[] = [];
+      for await (const { text } of linesOf(handle, ends[3]!, ends[6]))
+        some.push(text);
+      assert.deepEqual(
+        some.map(({ length }) => length),
+        lines.slice(3, 6).map(({ length }) => length),
+      );
+      await assert.rejects(async () => {
+        for await (const _ of linesOf(handle, 0, undefined, 100_000));
+      }, /exceeds limit/);
+    } finally {
+      await handle.close();
+    }
+  });
+});
+
 test('persists every producer record, bounded cache and paginated reload replay', () =>
   fixture(async (path) => {
     let stream = await WorkspaceEventStream.open(path, { ringBytes: 500 });
@@ -512,13 +552,62 @@ test('reopening and replay reads never overwrite the committed prefix when appen
     }
   }));
 
+test('a run of the application goes on with its own journal and starts over one that another run left', () =>
+  fixture(async (path) => {
+    const first = await WorkspaceEventStream.open(path, { run: 'run-a' });
+    const { cursor } = await first.append(input('before the runtime died'));
+    await first.close();
+    // The runtime started anew in the same run: a window goes on from its cursor.
+    const again = await WorkspaceEventStream.open(path, { run: 'run-a' });
+    assert.notEqual(again.epoch, first.epoch);
+    await again.append(input('after it'));
+    assert.deepEqual(
+      (await again.replay(cursor)).events.map((event) => event.data.text),
+      ['after it'],
+    );
+    // While it is held, another application neither opens nor empties it.
+    await assert.rejects(
+      WorkspaceEventStream.open(path, { run: 'run-b' }),
+      /active writer/,
+    );
+    assert.equal((await again.replay()).events.length, 2);
+    await again.close();
+    const next = await WorkspaceEventStream.open(path, { run: 'run-b' });
+    assert.equal((await readFile(path)).length, 0);
+    assert.equal((await next.append(input('the next run'))).seq, 1);
+    await next.close();
+  }));
+
+test('a journal of an earlier version, a damaged one and a cut one are started over by the next run', () =>
+  fixture(async (path) => {
+    const old = await WorkspaceEventStream.open(path);
+    await old.append(input('SECRET_OF_AN_EARLIER_VERSION'));
+    await old.close();
+    const record = await readFile(path, 'utf8');
+    for (const left of [
+      record,
+      '{}\n' + record,
+      'not a record\n',
+      record.slice(0, 40),
+      // No end of a line within the longest record there can be
+      'x'.repeat(1024 * 1024 + 10),
+    ]) {
+      await writeFile(path, left);
+      const stream = await WorkspaceEventStream.open(path, { run: 'run-a' });
+      assert.equal((await readFile(path)).length, 0, left.slice(0, 40));
+      assert.deepEqual((await stream.replay()).events, []);
+      await stream.close();
+    }
+  }));
+
 test('a directory journal is rejected intact and its failed open releases the writer lease', () =>
   fixture(async (path) => {
     await mkdir(path);
-    await assert.rejects(
-      WorkspaceEventStream.open(path),
-      /EISDIR|directory|regular file/i,
-    );
+    for (const options of [{}, { run: 'run-a' }])
+      await assert.rejects(
+        WorkspaceEventStream.open(path, options),
+        /EISDIR|directory|regular file/i,
+      );
     assert.equal((await stat(path)).isDirectory(), true);
     await rm(path, { recursive: true });
     const stream = await WorkspaceEventStream.open(path);

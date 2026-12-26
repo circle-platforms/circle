@@ -151,7 +151,7 @@ test('same-head own and independent connection updates invalidate context, expli
 });
 
 test('context cache is bounded, skips open transactions and never hides unknown or corrupted ancestry', (t) => {
-  const store = new CheckpointStore();
+  const store = new CheckpointStore(undefined, { contextLimit: 64 });
   try {
     const sessions = Array.from({ length: 70 }, (_, i) => {
       const session = store.create('/fixture', 'scripted', 'session ' + i);
@@ -202,10 +202,14 @@ test('context cache is bounded, skips open transactions and never hides unknown 
   cleanup(t, () => reader.close());
   cleanup(t, () => writer.close());
   const session = reader.create('/fixture', 'scripted');
-  const head = reader.append(session.id, [
+  reader.append(session.id, [
     { id: 'root', role: 'user', content: 'real root' },
   ]);
   reader.contextState(session.id);
+  // One the reader has not read: a checkpoint is never rewritten, so what it has read stands
+  const head = writer.append(session.id, [
+    { id: 'next', role: 'assistant', content: 'real answer' },
+  ]);
   const db = (writer as unknown as { db: DatabaseSync }).db;
   db.prepare('UPDATE checkpoints SET parent = ? WHERE id = ?').run(head, head);
   assert.throws(
@@ -443,7 +447,7 @@ test('deleting, abandoning or purging a session forgets its context', () => {
     ['purge', (store) => store.purgeEmptySessions()],
   ];
   for (const [name, remove] of cases) {
-    const store = new CheckpointStore();
+    const store = new CheckpointStore(undefined, { contextLimit: 64 });
     try {
       const ids = Array.from({ length: 64 }, (_, i) => {
         const empty = name === 'purge' && i === 10;
@@ -662,4 +666,193 @@ test('writesTo moves only for the session written; another connection moves data
   } finally {
     other.close();
   }
+});
+
+/** What a store that has read nothing answers. */
+const uncached = (store: CheckpointStore, id: string) =>
+  (
+    store as unknown as {
+      readContextState(id: string, head?: string | null): { state: unknown };
+    }
+  ).readContextState(id, store.get(id)?.head).state;
+
+test("another connection's commit walks no history again, only what it added", (t) => {
+  const home = scratch(t, 'circle-context-elsewhere-');
+  const reader = new CheckpointStore(home);
+  const writer = new CheckpointStore(home);
+  cleanup(t, () => reader.close());
+  cleanup(t, () => writer.close());
+  const ids = Array.from({ length: 80 }, (_, n) => {
+    const { id } = writer.create('/fixture', 'scripted', 'session ' + n);
+    writer.append(
+      id,
+      Array.from({ length: 6 }, (_, m) => ({
+        id: `${n}-${m}`,
+        role: m % 2 ? ('assistant' as const) : ('user' as const),
+        content: `message ${m}`,
+      })),
+    );
+    return id;
+  });
+  const message = (id: string) => ({
+    id,
+    role: 'assistant' as const,
+    content: 'more',
+  });
+  for (const id of ids) reader.contextState(id);
+  const probe = visits(reader);
+
+  const other = writer.create('/fixture', 'scripted', 'other');
+  writer.append(other.id, [message('other')]);
+  for (const id of ids)
+    assert.deepEqual(reader.contextState(id), emptyContextState());
+  assert.equal(probe.count, 0, 'a commit elsewhere changes no other state');
+
+  writer.append(ids[3]!, [message('more-1'), message('more-2')]);
+  reader.contextState(ids[3]!);
+  assert.equal(
+    probe.count,
+    2,
+    'a session written elsewhere reads the new part',
+  );
+
+  probe.reset();
+  writer.setContextState(ids[5]!, {
+    ...emptyContextState(),
+    prunedIds: ['elsewhere'],
+  });
+  assert.deepEqual(
+    ids.filter((id) => reader.contextState(id).prunedIds.length),
+    [ids[5]],
+  );
+  assert.equal(probe.count, 1, 'only the session with the new version reads');
+
+  // The newest version goes with its session; the next one has a number of its own
+  writer.delete(ids[5]!);
+  assert.deepEqual(reader.contextState(ids[5]!), emptyContextState());
+  assert.equal(reader.get(ids[5]!), undefined);
+  writer.setContextState(ids[7]!, {
+    ...emptyContextState(),
+    prunedIds: ['after a deletion'],
+  });
+  assert.deepEqual(reader.contextState(ids[7]!).prunedIds, [
+    'after a deletion',
+  ]);
+});
+
+test('a legacy summary changed by another connection is read again', (t) => {
+  const home = scratch(t, 'circle-context-legacy-elsewhere-');
+  const reader = new CheckpointStore(home);
+  const writer = new CheckpointStore(home);
+  cleanup(t, () => reader.close());
+  cleanup(t, () => writer.close());
+  const session = writer.create('/fixture', 'scripted');
+  const head = writer.append(session.id, [
+    { id: 'legacy-user', role: 'user', content: 'legacy question' },
+  ]);
+  const plain = writer.create('/fixture', 'scripted');
+  writer.append(plain.id, [
+    { id: 'plain-user', role: 'user', content: 'question' },
+  ]);
+  const db = (writer as unknown as { db: DatabaseSync }).db;
+  db.prepare(
+    'INSERT INTO context_projections (session_id, at_checkpoint, summary) VALUES (?, ?, ?)',
+  ).run(session.id, head, 'first');
+  assert.equal(reader.contextState(session.id).summary!.text, 'first');
+  assert.equal(reader.contextState(plain.id).summary, undefined);
+  db.prepare('UPDATE context_projections SET summary = ?').run('second');
+  assert.equal(reader.contextState(session.id).summary!.text, 'second');
+  db.prepare('DELETE FROM context_projections').run();
+  assert.equal(reader.contextState(session.id).summary, undefined);
+  const probe = visits(reader);
+  assert.equal(reader.contextState(plain.id).summary, undefined);
+  assert.equal(probe.count, 0, 'the session without a summary is not walked');
+});
+
+test('a legacy summary not reached at an earlier head is found at a later one', () => {
+  const store = new CheckpointStore();
+  try {
+    const session = store.create('/fixture', 'scripted');
+    const heads = Array.from({ length: 5 }, (_, n) =>
+      store.append(session.id, [
+        { id: 'message-' + n, role: 'user', content: 'message ' + n },
+      ]),
+    );
+    (store as unknown as { db: DatabaseSync }).db
+      .prepare(
+        'INSERT INTO context_projections (session_id, at_checkpoint, summary) VALUES (?, ?, ?)',
+      )
+      .run(session.id, heads[2]!, 'up to the third');
+    store.select(session.id, heads[0]!);
+    assert.equal(store.contextState(session.id).summary, undefined);
+    store.select(session.id, heads[4]!);
+    assert.deepEqual(store.contextState(session.id).summary, {
+      cutoffMessageId: 'message-2',
+      text: 'up to the third',
+    });
+  } finally {
+    store.close();
+  }
+});
+
+test('two connections writing in any order leave no state behind the database', (t) => {
+  const home = scratch(t, 'circle-context-random-');
+  const stores = [
+    new CheckpointStore(home, { contextLimit: 5 }),
+    new CheckpointStore(home),
+  ];
+  // Only an earlier Circle still writes context_projections, on a connection of its own
+  const earlier = new CheckpointStore(home);
+  for (const store of [...stores, earlier]) cleanup(t, () => store.close());
+  let seed = 7;
+  const random = (below: number) => {
+    seed = (seed * 48271) % 2147483647;
+    return seed % below;
+  };
+  const ids: string[] = [];
+  let written = 0;
+  const probes = stores.map(visits);
+  let walked = 0;
+  for (let step = 0; step < 400; step++) {
+    const store = stores[random(2)]!;
+    const id = ids.length ? ids[random(ids.length)]! : undefined;
+    const act = random(12);
+    if (!id || (act === 0 && ids.length < 9))
+      ids.push(store.create('/fixture', 'scripted', 's' + step).id);
+    else if (act < 6)
+      store.append(id, [
+        { id: 'm' + step, role: 'user', content: 'message ' + step },
+      ]);
+    else if (act < 8 && store.get(id)?.head) {
+      store.setContextState(id, {
+        ...emptyContextState(),
+        prunedIds: ['p' + step],
+      });
+      written++;
+    } else if (act === 8 && store.get(id)?.head) {
+      const tree = store.tree(id);
+      store.select(id, tree[random(tree.length)]!.id);
+    } else if (act === 9 && random(8) === 0 && store.get(id)?.head)
+      (earlier as unknown as { db: DatabaseSync }).db
+        .prepare(
+          'INSERT INTO context_projections (session_id, at_checkpoint, summary) VALUES (?, ?, ?) ON CONFLICT(session_id) DO UPDATE SET at_checkpoint = excluded.at_checkpoint, summary = excluded.summary',
+        )
+        .run(id, store.get(id)!.head, 'legacy ' + step);
+    else if (act === 10 && random(6) === 0) {
+      store.delete(id);
+      ids.splice(ids.indexOf(id), 1);
+    }
+    stores.forEach((reader, n) => {
+      for (const one of ids) {
+        if (!random(3)) continue;
+        probes[n]!.reset();
+        const state = reader.contextState(one);
+        // The first store keeps too few to say anything
+        if (n) walked += probes[n]!.count;
+        assert.deepEqual(state, uncached(reader, one), `step ${step}`);
+      }
+    });
+  }
+  assert.ok(written > 30);
+  assert.ok(walked < 1000, `${walked} checkpoints read`);
 });

@@ -221,9 +221,9 @@ export async function runRpc(
             throw new Error(discovered.detail);
           response({ models: discovered.models });
         } else if (type === 'set_model') {
-          runtime.setModel(
-            String(command.modelId || command.model || '').trim(),
-          );
+          const model = String(command.modelId || command.model || '').trim();
+          if (model) await runtime.requireListedModel(model);
+          runtime.setModel(model);
           response({ model: runtime.harness.model.model });
           if (runtime.canResumePausedTurn())
             running = runtime

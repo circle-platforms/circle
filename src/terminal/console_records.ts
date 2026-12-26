@@ -35,6 +35,8 @@ export interface ConversationConsoles {
   open: ConsoleRecord[];
   /** Connected when an earlier host stopped: they ended with it. */
   ended: ConsoleRecord[];
+  /** A person has connected one of them or taken one over. */
+  person?: boolean;
 }
 
 const text = (value: unknown): value is string =>
@@ -99,6 +101,7 @@ export class ConsoleRecords {
         ),
         open,
         ended,
+        ...(saved.person === true ? { person: true } : {}),
       };
     } catch {
       return undefined;
@@ -112,6 +115,7 @@ export class ConsoleRecords {
       count: consoles.count,
       open: consoles.open,
       ended: consoles.ended.slice(-MAX_ENDED),
+      ...(consoles.person ? { person: true } : {}),
     });
   }
   /** The conversation is gone, and what its consoles were with it. */

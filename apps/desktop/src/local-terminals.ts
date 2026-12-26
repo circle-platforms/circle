@@ -595,7 +595,11 @@ export class LocalTerminals implements TerminalTabFacts {
       // A wait the person cut short is remembered until they hand the tab back.
       if (/your wait ended there/.test(result.text)) own.paused.add(terminal);
       // A tab has no host:port; the session alone says which terminal it was
-      return { text: result.text, session: tab.session.id };
+      return {
+        text: result.text,
+        session: tab.session.id,
+        ...(result.screen ? { screen: result.screen } : {}),
+      };
     } finally {
       signal.removeEventListener('abort', relay);
       tab.pipe.before = undefined;
@@ -666,7 +670,9 @@ export class LocalTerminals implements TerminalTabFacts {
     for (let at = row; ; at++) {
       const one = buffer.getLine(at);
       if (!one) break;
-      const continues = buffer.getLine(at + 1)?.isWrapped === true;
+      // Past its last row the emulator answers with its first one again
+      const continues =
+        at + 1 < buffer.length && buffer.getLine(at + 1)?.isWrapped === true;
       text += one.translateToString(
         !continues,
         at === start.row && line.start ? start.col : 0,

@@ -44,7 +44,6 @@ const terminal = {
   status: 'running',
   startedAt: new Date(0).toISOString(),
   lastSequence: 0,
-  logPath: '/synthetic/log',
   kind: 'shell',
 };
 const consoles: TerminalState = {

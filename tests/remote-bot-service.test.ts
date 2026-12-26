@@ -539,12 +539,13 @@ test(
       needs_url: boolean;
       source: string;
     }>;
-    // Every preset but the one that signs in (a ChatGPT plan has no key to enter), in the order the presets are written
+    // Every preset but the one that signs in (a ChatGPT plan has no key to enter) and those of OpenCode, whose model list
+    // a bot does not keep, in the order the presets are written
     assert.deepEqual(
       providers.map((one) => one.id),
-      PROVIDER_PRESETS.filter((one) => one.source !== 'signin').map(
-        (one) => one.id,
-      ),
+      PROVIDER_PRESETS.filter(
+        (one) => !['chatgpt', 'opencode-go', 'opencode'].includes(one.id),
+      ).map((one) => one.id),
     );
     assert.equal(
       providers.some((one) => one.id === 'chatgpt'),
@@ -686,6 +687,9 @@ test(
       { provider: 'no-such-service', key: 'synthetic-key', base_url: base },
       // A plan that signs in has no key to try
       { provider: 'chatgpt', key: 'synthetic-key' },
+      // OpenCode's models are asked by its own list, which a bot does not keep
+      { provider: 'opencode-go', key: 'synthetic-key' },
+      { provider: 'opencode', key: 'synthetic-key', base_url: base },
       // A service of the person's own, and one of their account, need the address
       { provider: 'custom', key: 'synthetic-key' },
       { provider: 'azure', key: 'synthetic-key' },

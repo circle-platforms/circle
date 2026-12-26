@@ -7,6 +7,7 @@
 import { randomUUID } from 'node:crypto';
 import xterm from '@xterm/headless';
 import { privateHost } from '../browser/hosts.js';
+import { ENDED_ON, MAX_SECRET, type ScreenRows } from '../secrets.js';
 import type {
   ConnectOutcome,
   Connector,
@@ -270,6 +271,24 @@ export class TerminalSession {
         .trimEnd() ?? ''
     );
   }
+  /**
+   * The last lines and the prompt as a result gives them, and the rows they stand in with the
+   * ones above: the screen's edge can break a saved secret over several.
+   */
+  shows(lines: number): {
+    output: string;
+    prompt: string;
+    screen: ScreenRows;
+  } {
+    // As far up as the longest one reaches, and the whole screen, where the cursor is
+    const above = Math.max(this.rows, Math.ceil(MAX_SECRET / this.cols));
+    const rows = this.tail(lines + above);
+    return {
+      output: rows.slice(-lines).join('\n'),
+      prompt: this.cursorLine(),
+      screen: { cols: this.cols, rows: rows.join('\n') },
+    };
+  }
 }
 
 /**
@@ -371,6 +390,8 @@ interface Conversation {
   recorded: string;
   // The conversation was let go, or the host is closing: its record is written no more
   released?: boolean;
+  // A person has connected a console here or taken one over
+  person?: boolean;
 }
 
 /** The terminals of every conversation, behind the shape of a TerminalPort. */
@@ -496,9 +517,12 @@ export class TerminalSessions {
     if (!session || session.state !== 'ready') return false;
     if (!session.held) {
       session.held = 'attach';
-      this.conversations
-        .get(conversation)!
-        .events.push(`${session.name}: the user took the terminal`);
+      const own = this.conversations.get(conversation)!;
+      own.events.push(`${session.name}: the user took the terminal`);
+      if (!session.local && !own.person) {
+        own.person = true;
+        this.record(conversation, own, true);
+      }
       // A wait on a terminal tab ends now rather than at its next tick
       session.nudge();
       this.options.onChange(conversation);
@@ -723,6 +747,7 @@ export class TerminalSessions {
         pending: new Map(),
         ended,
         recorded: '',
+        person: kept?.person,
       };
       this.conversations.set(id, own);
       if (kept?.open.length) this.record(id, own, true);
@@ -758,6 +783,7 @@ export class TerminalSessions {
           connectedAt: session.startedAt,
         })),
         ended: own.ended,
+        person: own.person,
       });
     } catch {
       /* See above. */
@@ -1164,12 +1190,12 @@ export class TerminalSessions {
       throw error;
     }
     this.record(conversation, own, true);
+    const { output, screen } = session.shows(20);
     return {
-      text: `Connected: ${this.header(session)}\n### Output\n${session
-        .tail(20)
-        .join('\n')}${this.told(own)}`,
+      text: `Connected: ${this.header(session)}\n### Output\n${output}${this.told(own)}`,
       host: explicit.target,
       session: session.id,
+      screen,
     };
   }
   private async send(
@@ -1225,12 +1251,12 @@ export class TerminalSessions {
         session,
         'what you sent was typed before that',
       );
+    const { output, screen } = session.shows(20);
     return {
-      text: `${this.header(session)}\n### Output\n${session
-        .tail(20)
-        .join('\n')}${this.told(own)}`,
+      text: `${this.header(session)}\n### Output\n${output}${this.told(own)}`,
       host: session.target,
       session: session.id,
+      screen,
     };
   }
   private readResult(
@@ -1239,14 +1265,14 @@ export class TerminalSessions {
     args: Record<string, unknown>,
   ): TerminalResult {
     const lines = clamp(args.lines, 1, 2000, 50);
-    const tail = session.tail(lines);
-    const prompt = session.cursorLine();
+    const { output, prompt, screen } = session.shows(lines);
     return {
       text: `${this.header(session)}\n### Output\n${
-        tail.length ? tail.join('\n') : '(nothing on the screen yet)'
+        output || '(nothing on the screen yet)'
       }\n### Prompt\n${prompt || '(no text at the cursor)'}${this.told(own)}`,
       host: session.target,
       session: session.id,
+      screen,
     };
   }
   private async wait(
@@ -1310,19 +1336,22 @@ export class TerminalSessions {
         retries && attempts > 1 ? ` in ${attempts} attempts` : '';
       // The line a pattern hit, so a result carries its own evidence: the newest on the
       // screen for a pattern, the newest the device printed during the wait for absent.
+      const searched = outcome === 'pattern' ? session.tail(400) : [];
       const evidence =
         outcome === 'pattern'
-          ? lineWith(session.tail(400), pattern)
+          ? lineWith(searched, pattern)
           : outcome === 'absent'
             ? lineWith(printed, absent)
             : '';
       const during = changed ? duringWait(printed, record?.overflowed) : '';
+      const { output, screen } = session.shows(20);
+      // The line a pattern hit and what the wait recorded can begin inside a secret as well
+      screen.rows = [screen.rows, ...searched, ...printed].join('\n');
       return {
-        text: `${this.header(session)} · ${why}${attemptNote}${evidence}\n### Output\n${session
-          .tail(20)
-          .join('\n')}${during}${this.told(own)}`,
+        text: `${this.header(session)} · ${why}${attemptNote}${evidence}\n### Output\n${output}${during}${this.told(own)}`,
         host: session.target,
         session: session.id,
+        screen,
       };
     } finally {
       record?.dispose();
@@ -1563,7 +1592,7 @@ function regexArg(value: unknown): RegExp | undefined {
 function lineWith(lines: string[], pattern?: RegExp): string {
   if (!pattern) return '';
   const line = lines.findLast((row) => pattern.test(row));
-  return line === undefined ? '' : ` on the line: ${line.trim()}`;
+  return line === undefined ? '' : `${ENDED_ON}${line.trim()}`;
 }
 /** `changed`: what the device printed while the wait ran, its last lines when long. */
 function duringWait(printed: string[], overflowed = false): string {

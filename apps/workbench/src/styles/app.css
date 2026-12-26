@@ -383,6 +383,10 @@ button.project-chip > span:first-of-type {
   left: 50%;
   transform: translate(-50%, -50%);
 }
+/* A confirmation names what it is about, which may be one long path. */
+.dialog-content .ch-confirm-text {
+  overflow-wrap: anywhere;
+}
 .form-stack {
   display: flex;
   flex-direction: column;
@@ -564,8 +568,8 @@ textarea.short {
   .record-row .ch-switch-text {
     display: none;
   }
-  /* A narrow model row keeps its name and provider. */
-  .model-row .ch-row-meta > span:nth-child(n + 2),
+  /* A narrow model row keeps its name and provider, and what to know of it before choosing it. */
+  .model-row .ch-row-meta > span:nth-child(n + 2):not(.model-note),
   .model-row .ch-badge {
     display: none;
   }
@@ -952,6 +956,16 @@ textarea.short {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+/* Beside a name it is the id that gives way: the name and what to know of the model keep their room. */
+.model-menu .ch-menu-text {
+  flex: 1 0 auto;
+  max-width: 75%;
+}
+.model-menu .ch-menu-meta {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 /* A path that opens its file: the path itself, marked only when pointed at */
 /* A path link keeps to one line and ends in an ellipsis where its room ends, */

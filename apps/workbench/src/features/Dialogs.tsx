@@ -1,4 +1,5 @@
 import { DIALOG_PARTS } from 'circle-design/components/dialog';
+import { linkClass } from 'circle-design/components/link';
 import { REQUEST_PARTS } from 'circle-design/components/permission-request';
 import { WAIT_PARTS, waitClass } from 'circle-design/components/waiting';
 import { spinnerClass } from 'circle-design/components/spinner';
@@ -52,7 +53,10 @@ import { PROTOCOLS, type Protocol } from '../../../../src/protocols';
 import { VERSION } from '../../../../src/version';
 import { useRuntime } from '../app/context';
 import { t, tn } from '../i18n';
+import { requestOrigin } from '../model/overview';
 import { describeModelConnectionFailure } from '../model/runtime-notice';
+import { modelNote, openCodeText } from '../model/opencode-text';
+import { LinkedText } from '../components/FailureRow';
 import { PlanChoices, planAnswerReady, planReply } from './PlanChoices';
 import {
   DESKTOP_SEARCH_CHORD,
@@ -67,10 +71,16 @@ import {
   afterDeleteRoute,
   archiveStopsWork,
   canArchiveSession,
+  deletionUnderWay,
 } from '../model/session-management';
 import { workspaceLabel } from '../model/workspace-label';
 import { openHome } from './home-selection';
-import { branchMessages, currentSession, sessionText } from '../model/state';
+import {
+  branchMessages,
+  currentSession,
+  matchesModel,
+  sessionText,
+} from '../model/state';
 import type { DialogId, Interaction, Session } from '../model/types';
 import {
   Button,
@@ -174,6 +184,12 @@ interface ConnectionProbe {
   status: 'discovered' | 'empty' | 'failed' | 'preset';
   protocol: Protocol;
   models: string[];
+  /** What the service calls a model, and what to know of it before choosing it. */
+  named?: Record<string, { name: string; note: string }>;
+  /** The provider that the address belongs to, where the form asked with another. */
+  provider?: string;
+  /** The list is the one from before: its date, and why there is no newer one. */
+  kept?: string;
   baseUrl: string;
   inferred: boolean;
   summary: string;
@@ -229,9 +245,18 @@ function RuntimeStopped() {
 function ConnectionWizard({ onClose }: { onClose: () => void }) {
   const { snapshot, runtime, notify } = useRuntime();
   const current = currentSession(snapshot);
-  const [providerId, setProviderId] = useState('custom');
+  // A provider that asks for nothing but a key is shown again as it was connected: its address, typed as
+  // an endpoint of any kind, answers nothing
+  const [providerId, setProviderId] = useState(
+    () =>
+      PROVIDER_PRESETS.find(
+        (item) => item.keyPage && item.id === snapshot.settings.provider,
+      )?.id ?? 'custom',
+  );
   const provider = providerPreset(providerId);
-  const [endpoint, setEndpoint] = useState(snapshot.settings.endpoint);
+  const [endpoint, setEndpoint] = useState(
+    snapshot.settings.endpoint || provider.baseUrl,
+  );
   const [secret, setSecret] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -263,17 +288,14 @@ function ConnectionWizard({ onClose }: { onClose: () => void }) {
   // Nothing listed to choose from: the kind of API when it could not tell, and a typed id
   const manual = !!probe && (probe.status === 'failed' || probe.inferred);
   const listed = !!probe && !manual && probe.models.length > 0;
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   const typed = query.trim();
   const choices = probe
     ? [
         ...probe.models
-          .filter((id) =>
-            words.every((word) => id.toLowerCase().includes(word)),
-          )
-          .map((id) => ({ id, listed: true })),
+          .map((id) => ({ id, listed: true, ...probe.named?.[id] }))
+          .filter(({ id, name }) => matchesModel(query, id, name)),
         ...(typed && !probe.models.includes(typed)
-          ? [{ id: typed, listed: false }]
+          ? [{ id: typed, listed: false, name: undefined, note: undefined }]
           : []),
       ]
     : [];
@@ -351,6 +373,7 @@ function ConnectionWizard({ onClose }: { onClose: () => void }) {
         setQuery('');
         setTypedModel('');
         setFocus(Math.max(0, found.models.indexOf(current.model)));
+        if (found.provider) setProviderId(found.provider);
         setProbe(found);
         return;
       }
@@ -439,7 +462,13 @@ function ConnectionWizard({ onClose }: { onClose: () => void }) {
   const problem = error && (
     <>
       <Notice tone="fail" role="alert">
-        {errorGuidance ? `${errorGuidance.headline} (${error})` : error}
+        {errorGuidance ? (
+          `${errorGuidance.headline} (${error})`
+        ) : provider.keyPage ? (
+          <LinkedText text={error} className={linkClass()} />
+        ) : (
+          error
+        )}
       </Notice>
       {errorGuidance && (
         <p className={`${BASE.meta} panel-note`}>{errorGuidance.note}</p>
@@ -588,10 +617,22 @@ function ConnectionWizard({ onClose }: { onClose: () => void }) {
               ? t(
                   'Choose from provider presets next, or type a model id. The key and model are not checked.',
                 )
-              : t(
-                  'Next asks this endpoint for its online model list. You can also type a model id.',
-                )}
+              : provider.keyPage
+                ? t('Next checks the key and asks for the models it can use.')
+                : t(
+                    'Next asks this endpoint for its online model list. You can also type a model id.',
+                  )}
           </p>
+          {provider.keyPage && (
+            <p className={`${BASE.meta} panel-note`}>
+              <LinkedText
+                className={linkClass()}
+                text={t('Make a key at {page}, under API keys.', {
+                  page: provider.keyPage,
+                })}
+              />
+            </p>
+          )}
           {provider.id === 'bedrock-anthropic' && (
             <p className={`${BASE.meta} panel-note`}>
               {t(
@@ -704,6 +745,11 @@ function ConnectionWizard({ onClose }: { onClose: () => void }) {
               </p>
             ) : null;
           })()}
+        {probe.kept && (
+          <p className={`${BASE.meta} panel-note`} role="status">
+            {t('Not refreshed: {detail}', { detail: openCodeText(probe.kept) })}
+          </p>
+        )}
         {probe.status === 'preset' && (
           <p className={`${BASE.meta} panel-note`}>
             {t(
@@ -758,10 +804,12 @@ function ConnectionWizard({ onClose }: { onClose: () => void }) {
                   <span className={ROW_PARTS.body}>
                     <span className={ROW_PARTS.title}>
                       {choice.listed
-                        ? choice.id
+                        ? (choice.name ?? choice.id)
                         : t('use “{model}”', { model: choice.id })}
                     </span>
                     <span className={ROW_PARTS.meta}>
+                      {choice.name && <span>{choice.id}</span>}
+                      {choice.note && <span>{modelNote(choice.note)}</span>}
                       {choice.listed && probe.status === 'preset' && (
                         <span>{t('preset')}</span>
                       )}
@@ -852,6 +900,11 @@ export function DialogHost({
   const current = currentSession(snapshot);
   const target =
     snapshot.sessions.find((session) => session.id === selection) ?? current;
+  // What is to be deleted has gone: the question never turns to another conversation
+  const gone = dialog === 'delete-session' && target.id !== selection;
+  useEffect(() => {
+    if (gone) onClose();
+  }, [gone]);
   const workspace = snapshot.workspaces.find(
     (item) =>
       item.id ===
@@ -921,7 +974,7 @@ export function DialogHost({
     });
   return (
     <Modal
-      open={!!dialog}
+      open={!!dialog && !gone}
       onOpenChange={(open) => {
         if (!open) {
           if (dialog === 'secret') {
@@ -980,7 +1033,7 @@ export function DialogHost({
           </div>
         </form>
       )}
-      {dialog === 'delete-session' && (
+      {dialog === 'delete-session' && !gone && (
         <>
           <ConfirmMain icon={<Trash2 size={18} />}>
             <p>
@@ -998,11 +1051,19 @@ export function DialogHost({
                     })
                 : `Delete “${target.title}” from this browser preview?`}
             </p>
+            {target.usedTasks && (
+              <p>
+                {t(
+                  'Its tasks go too, except those you wrote to or ran something in and those another session uses. The files they changed stay.',
+                )}
+              </p>
+            )}
           </ConfirmMain>
           <div className={DIALOG_PARTS.foot}>
             <Button onClick={onClose}>{t('keep session')}</Button>
             <Button
               className="danger"
+              disabled={deletionUnderWay(target)}
               onClick={() =>
                 perform(async () => {
                   const workspaceId = target.workspaceId;
@@ -1795,7 +1856,7 @@ export function InteractionDialog({
   item: Interaction | null;
   onClose: () => void;
 }) {
-  const { runtime, perform, notify } = useRuntime();
+  const { runtime, perform, notify, snapshot } = useRuntime();
   const [selected, setSelected] = useState<string[]>([]);
   const [comment, setComment] = useState('');
   const [cancelConfirm, setCancelConfirm] = useState(false);
@@ -1863,7 +1924,8 @@ export function InteractionDialog({
               )}
               <span>
                 {runtime.mode === 'live'
-                  ? (item.origin?.name ?? t('Circle request'))
+                  ? (requestOrigin(item, snapshot.agents) ??
+                    t('Circle request'))
                   : 'sample request'}
               </span>
             </div>

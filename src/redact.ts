@@ -7,7 +7,7 @@ export function redact(text: string): string {
       '$1$2***',
     )
     .replace(
-      /\b(sk-[A-Za-z0-9_-]{16,}|ghp_[A-Za-z0-9]{20,}|xox[abpr]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16})\b/g,
+      /\b(sk-[A-Za-z0-9_-]{16,}|oc_sk_[A-Za-z0-9_-]{16,}|ghp_[A-Za-z0-9]{20,}|xox[abpr]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16})\b/g,
       '***',
     );
 }

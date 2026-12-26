@@ -12,7 +12,7 @@ A message that looks like a command but is not one, such as `/modles`, is **not 
 
 Most commands wait until the turn ends and answer `Busy · wait for the current turn to finish`. These work at any time:
 
-`/help`, `/hotkeys`, `/exit`, `/goal`, `/loop`, `/queue`, `/yolo`, `/mode`, `/settings`, `/approvals`, `/jobs`, `/terminals`, `/session`, `/name`, `/tree`, `/themes`, `/thinking`, `/details`, `/agents`, `/copy`, `/export`, `/share`, `/unshare`, `/logout`, `/mcp` (listing only), `/bot`, `/skill` and `/extensions` (listing only: `/skill <name>` and `/extensions reload` wait)
+`/help`, `/hotkeys`, `/exit`, `/goal`, `/loop`, `/queue`, `/yolo`, `/mode`, `/settings`, `/approvals`, `/jobs`, `/terminals`, `/session`, `/usage`, `/name`, `/tree`, `/themes`, `/thinking`, `/details`, `/agents`, `/copy`, `/export`, `/share`, `/unshare`, `/logout`, `/mcp` (listing only), `/bot`, `/skill` and `/extensions` (listing only: `/skill <name>` and `/extensions reload` wait)
 
 Going back with `/tree` while a turn runs stops the turn first. A [custom command](custom-commands.md) also works: its text is queued like any message.
 
@@ -29,6 +29,7 @@ Going back with `/tree` while a turn runs stops the turn first. A [custom comman
 | `/cd <path>` | | Move this session to [another folder](sessions.md#move-to-another-folder), its history with it. |
 | `/name [title]` | `/rename` | Set the session title, or show it. |
 | `/session` | | Show the session id and title, the folder, the model, where it is kept, the message and token counts, and the same cache hit rate as the footer. |
+| `/usage` | | Show how much of the connection's plan is used and when each limit resets, where the service says so ([OpenCode Go](models.md#use-your-opencode-go-plan)), then this session's requests, tokens, cache hit rate and, where calls have a price, cost. These are the numbers of the footer, without the requests for titles. |
 | `/tree [words]` | | List every message of the session, all branches, and go back to one. The next message starts a branch from there. `L` labels a message, asking for the label in the list; `esc` there leaves the label as it was. `esc` twice on an empty input box does the same as `/tree`. |
 | `/fork [words]` | | Choose one of your messages; a new session starts with everything before it, and the message comes back to the input box. |
 | `/clone` | | Start a new session with the current branch of this one. |

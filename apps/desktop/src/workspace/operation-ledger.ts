@@ -16,11 +16,17 @@ import {
   open,
   readFile,
   rename,
+  rm,
   writeFile,
 } from 'node:fs/promises';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { setImmediate as nextTick } from 'node:timers/promises';
 import { serialize, deserialize } from 'node:v8';
+import { mayStillRun } from '../../../../src/process_alive.js';
+
+/** Operations changed in one go when results are dropped: the runtime waits for the database. */
+const AT_ONCE = 300;
 
 export interface OperationIdentity {
   id: string;
@@ -154,7 +160,8 @@ async function privateCodec(directory: string): Promise<OperationResultCodec> {
 
 /** Durable mutation deduplication. Read operations should bypass this store. */
 export class OperationLedger {
-  private readonly token = randomUUID();
+  /** When this owner opened the ledger, and an id of its own. */
+  private readonly token = `${Date.now()}:${randomUUID()}`;
   private readonly inFlight = new Map<
     string,
     { fingerprint: string; promise: Promise<unknown> }
@@ -192,17 +199,14 @@ export class OperationLedger {
         const owner = db
           .prepare('SELECT pid,token FROM owner WHERE id=1')
           .get();
-        if (owner) {
-          let alive = true;
-          try {
-            process.kill(Number(owner.pid), 0);
-          } catch (error) {
-            if ((error as NodeJS.ErrnoException).code === 'ESRCH')
-              alive = false;
-            else throw error;
-          }
-          if (alive) throw Error('operation ledger already has a live owner');
-        }
+        // An earlier version did not say since when. An owner that is taken for ended does no
+        // harm: a second application with this data folder is stopped before (main.ts).
+        const since = /^(\d+):/.exec(String(owner?.token))?.[1];
+        if (
+          owner &&
+          mayStillRun(Number(owner.pid), Number(since ?? Date.now()))
+        )
+          throw Error('operation ledger already has a live owner');
         db.prepare(
           'INSERT OR REPLACE INTO owner(id,pid,token) VALUES(1,?,?)',
         ).run(process.pid, ledger.token);
@@ -499,6 +503,15 @@ export class OperationLedger {
       ...(row.error_code ? { errorCode: String(row.error_code) } : {}),
     }));
   }
+  /** Whether a person ran a command in a conversation or opened a terminal there. */
+  ranIn(sessionId: string): boolean {
+    if (this.closed) throw Error('operation ledger is closed');
+    return !!this.db
+      .prepare(
+        "SELECT 1 FROM operations WHERE session_id=? AND (service='shell' OR service='terminal' AND method='create') LIMIT 1",
+      )
+      .get(sessionId);
+  }
   /** Acknowledgement never repeats the original effect or authorizes a new one. */
   acknowledgeUnknown(id: string, input: { note: string }): OperationMetadata {
     if (this.closed || this.closing) throw Error('operation ledger is closed');
@@ -552,6 +565,85 @@ export class OperationLedger {
         ? { errorCode: String(metadata.error_code) }
         : {}),
     };
+  }
+  /** Removes the records of deleted conversations, with what their operations answered. */
+  async forget(sessionIds: Iterable<string>): Promise<void> {
+    await this.dropResults(
+      'DELETE FROM operations',
+      'session_id IN (SELECT value FROM json_each(?))',
+      JSON.stringify([...sessionIds]),
+    );
+    if (this.closing) return;
+    this.db.exec(
+      'DELETE FROM operation_reviews WHERE operation_id NOT IN (SELECT id FROM operations)',
+    );
+  }
+  /**
+   * Removes the output of the commands a person ran before `time`. The record that each ran
+   * stays, so that none runs twice.
+   */
+  async dropCommandOutput(time: number): Promise<void> {
+    await this.dropResults(
+      'UPDATE operations SET result=NULL,artifact_hash=NULL',
+      "service='shell' AND state='completed' AND (result IS NOT NULL OR artifact_hash IS NOT NULL) AND updated_at<?",
+      time,
+    );
+  }
+  /** Whose operations there are. */
+  sessions(): string[] {
+    if (this.closed || this.closing) throw Error('operation ledger is closed');
+    return this.db
+      .prepare('SELECT DISTINCT session_id FROM operations')
+      .all()
+      .map((row) => String(row.session_id));
+  }
+  /**
+   * Makes `change` to the operations of `filter` once their results in files are gone. Nothing
+   * else names those files, so an operation whose file cannot be removed now is left as it is.
+   * It goes on part by part, until the ledger closes.
+   */
+  private async dropResults(
+    change: string,
+    filter: string,
+    value: string | number,
+  ): Promise<void> {
+    if (this.closed || this.closing) throw Error('operation ledger is closed');
+    const next = this.db.prepare(
+      `SELECT rowid,artifact_hash FROM operations WHERE rowid>? AND ${filter} ORDER BY rowid LIMIT ${AT_ONCE}`,
+    );
+    const drop = this.db.prepare(
+      `${change} WHERE rowid IN (SELECT value FROM json_each(?))`,
+    );
+    const failures: unknown[] = [];
+    for (let last = 0; !this.closing; await nextTick()) {
+      const rows = next.all(last, value);
+      if (!rows.length) break;
+      const dropped: number[] = [];
+      for (const { rowid, artifact_hash } of rows) {
+        last = Number(rowid);
+        try {
+          if (artifact_hash)
+            await rm(
+              join(
+                this.options.directory,
+                'results',
+                `${artifact_hash}.sealed`,
+              ),
+              { force: true },
+            );
+          dropped.push(last);
+        } catch (error) {
+          failures.push(error);
+        }
+      }
+      if (this.closing) break;
+      drop.run(JSON.stringify(dropped));
+    }
+    if (failures.length)
+      throw new AggregateError(
+        failures,
+        'some operation results could not be removed',
+      );
   }
   async close(): Promise<void> {
     if (this.closed || this.closing) return;

@@ -10,7 +10,7 @@
 .overview-meter {
   width: 44px;
 }
-.overview-agent .overview-name {
+.overview-agent > .overview-name {
   flex-shrink: 0;
   max-width: 50%;
 }
@@ -19,13 +19,22 @@
   min-width: 0;
   max-width: 55%;
 }
+/* A workflow's agent has its run and phase on a line under its name: both come before what
+   it is doing, which keeps the library's share. The rows keep apart when a larger text size
+   fills their height. */
+.overview-agent:has(> .ch-overview-two) {
+  padding-block: 2px;
+}
+.overview-agent:has(> .ch-overview-two) > .overview-end {
+  max-width: 40%;
+}
 /* Too narrow for the name, a share of the task and the state: the task gives way, then
    the name, and the state stays whole. */
 @media (max-width: 330px) {
   .overview-agent .overview-detail {
     display: none;
   }
-  .overview-agent .overview-name {
+  .overview-agent > .overview-name {
     flex-shrink: 1;
     min-width: 0;
   }

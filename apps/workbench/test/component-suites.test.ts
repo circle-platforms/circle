@@ -146,6 +146,7 @@ test('the component gate preserves prior journeys and includes each native regre
           'native-terminal-fit-ui.mjs',
           'runtime-failure-ui.mjs',
           'session-navigation-ui.mjs',
+          'delete-session-ui.mjs',
           'response-readability-ui.mjs',
           'workspace-layout-ui.mjs',
           'agent-source-return-ui.mjs',
@@ -181,6 +182,7 @@ test('the component gate preserves prior journeys and includes each native regre
           'files-git-marks-ui.mjs',
           'drawer-auto-open-ui.mjs',
           'overview-cards-ui.mjs',
+          'workflow-run-ui.mjs',
           'transcript-layout-ui.mjs',
           'row-actions-ui.mjs',
           'plan-folder-links-ui.mjs',
@@ -195,6 +197,7 @@ test('the component gate preserves prior journeys and includes each native regre
           'skills-page-ui.mjs',
           'remote-bot-chat-ui.mjs',
           'composer-frame-ui.mjs',
+          'plan-usage-ui.mjs',
           'conformance-ui.mjs',
         ].includes(name),
     ),
@@ -224,6 +227,7 @@ test('the component gate preserves prior journeys and includes each native regre
     'runtime-failure-ui.mjs',
     'runtime-wait-ui.mjs',
     'session-navigation-ui.mjs',
+    'delete-session-ui.mjs',
     'response-readability-ui.mjs',
     'workspace-layout-ui.mjs',
     'agent-source-return-ui.mjs',
@@ -259,6 +263,7 @@ test('the component gate preserves prior journeys and includes each native regre
     'files-git-marks-ui.mjs',
     'drawer-auto-open-ui.mjs',
     'overview-cards-ui.mjs',
+    'workflow-run-ui.mjs',
     'transcript-layout-ui.mjs',
     'row-actions-ui.mjs',
     'plan-folder-links-ui.mjs',
@@ -272,10 +277,11 @@ test('the component gate preserves prior journeys and includes each native regre
     'skills-page-ui.mjs',
     'remote-bot-chat-ui.mjs',
     'composer-frame-ui.mjs',
+    'plan-usage-ui.mjs',
     'conformance-ui.mjs',
   ])
     assert.equal(COMPONENT_SUITES.filter((item) => item === name).length, 1);
-  assert.equal(new Set(COMPONENT_SUITES).size, 80);
+  assert.equal(new Set(COMPONENT_SUITES).size, 83);
 });
 
 test('safe file undo remains a required component journey', () => {

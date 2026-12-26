@@ -30,6 +30,7 @@
   overflow-y: auto;
 }
 .ch-agents--detail {
+  position: relative;
   flex-direction: row;
 }
 .ch-agents--detail > .agent-list {
@@ -56,28 +57,62 @@
   min-width: 0;
   min-height: 0;
 }
-.agent-detail > .mode-toolbar {
-  height: auto;
-  min-height: 44px;
-  padding-block: 4px;
-}
-/* The opened one's name over what it was sent to do, in the drawer's header. */
+/* The opened one's name over what it was sent to do, or over the run and phase it belongs to, in the drawer's header:
+   the library's title, in two lines, which the bar has the height for at every text size. */
 .agent-title {
-  display: flex;
   flex: 1;
   flex-direction: column;
-  min-width: 0;
+  gap: 0;
+  align-items: stretch;
 }
 .agent-title > span,
-.agent-title > small {
+.agent-title > small,
+.agent-title > small > button {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+/* The way back to a run's list, for a drawer that has no room for the list beside the agent. Its focus ring is inside
+   the line, which hides what is past it. */
+.agent-title > small > button {
+  display: none;
+  max-width: 100%;
+}
+.agent-title > small > button:focus-visible {
+  outline-offset: -2px;
 }
 .agent-transcript {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+}
+
+/* Background jobs: their list is a column of its own, so that a workflow's agent opens beside it as a subagent does
+   beside theirs. The column keeps to the drawer's end, so its rows stay where they are when the drawer widens. */
+.jobs-side {
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+  padding: 0;
+}
+.ch-agents--detail > .jobs-side {
+  flex: none;
+  width: 340px;
+}
+/* A drawer too narrow for both gives the agent the room. The list keeps its place meanwhile, out of sight and out of
+   reach, and the run and phase under the agent's name lead back to it. */
+@container (max-width: 619px) {
+  .ch-agents--detail > .jobs-side {
+    position: absolute;
+    inset: 0 0 0 auto;
+    visibility: hidden;
+  }
+  .agent-title > small > span {
+    display: none;
+  }
+  .agent-title > small > button {
+    display: block;
+  }
 }
 
 /* Background jobs: the library's job cards, in a list that takes the mode's height and
@@ -86,4 +121,20 @@
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+}
+/* A phase's heading stays on one line however wide the list is, so that the rows under it do not move when an agent opens:
+   the phase's name gives way before the counts do. */
+.jobs-list h3 > .jobs-group-toggle {
+  max-width: 100%;
+  white-space: nowrap;
+}
+.jobs-list h3 > .jobs-group-toggle > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* As wide as they are, up to the heading without its chevron and the two gaps. */
+.jobs-list h3 > .jobs-group-toggle > span + span {
+  flex: none;
+  max-width: calc(100% - 21px);
 }

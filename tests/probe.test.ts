@@ -204,6 +204,8 @@ test('runtime model lists preserve the selected source for every provider', asyn
   });
   for (const provider of PROVIDER_PRESETS) {
     const protocol = provider.protocol ?? 'openai';
+    // Its list also says how a model is asked, and is read by opencode.ts (opencode.test.ts)
+    if (protocol === 'opencode') continue;
     const auth: ModelAuth = {
       provider: provider.id,
       protocol,

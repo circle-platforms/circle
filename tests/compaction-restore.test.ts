@@ -20,6 +20,7 @@ import { tokenLen } from '../src/middleware/tool_result_prune.js';
 import { compactionPoint } from '../src/middleware/context_notice.js';
 import { requestBudget } from '../src/request_budget.js';
 import { AgentRuntime } from '../src/runtime.js';
+import { saveSecret } from '../src/secrets.js';
 import { defaultSettings, trustFolder } from '../src/settings.js';
 import { ScriptedModel } from '../src/testing.js';
 import {
@@ -430,6 +431,25 @@ test('after a summary the conversation is given back the skills it loaded, the f
   assert.match(last.at(-1)!.content, /RELEASE STEPS/);
   for (const earlier of last.slice(0, -1))
     assert.equal(earlier.content, EARLIER_RESTORED);
+});
+
+test('what a summary gives back has the name of a saved secret for its value, and keeps a word of the conversation that is also a password', async (t) => {
+  const { base, workspace, runtime, model } = project(t, [
+    reply(summaryOf('Worked on the files.')),
+    reply('done'),
+  ]);
+  const value = 'restored-private-value';
+  saveSecret(join(base, 'data'), 'API_TOKEN', value);
+  // The messages of the conversation say it: talk 0, talk 1
+  saveSecret(join(base, 'data'), 'LAB_PASSWORD', 'talk');
+  write(join(workspace, 'notes', 'f6.md'), `user talk, token ${value}`, 1);
+  write(runtime.planFile.path, `# The plan\n- talk to it with ${value}`);
+  await runtime.compact();
+  await runtime.harness.run('go on');
+  const [given] = restoredIn(model.requests[1]!.messages);
+  assert.match(given!.content, /user talk, token %API_TOKEN%/);
+  assert.match(given!.content, /- talk to it with %API_TOKEN%/);
+  assert.equal(JSON.stringify(model.requests).includes(value), false);
 });
 
 test('what is given back keeps the request short of the point at which the model is told its context fills: a file goes first', async (t) => {

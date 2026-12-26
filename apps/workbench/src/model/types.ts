@@ -103,7 +103,7 @@ export interface ToolCall {
 /**
  * Why a turn got no answer. Three keep their own words on the line, which say more than a headline would: `sign_in`, a
  * ChatGPT sign-in its plan does not take; `spent_limit`, a limit someone set on spending; `refused`, a 403 that is not
- * about the key. `network` is any way to the endpoint that failed and has no name of its own here.
+ * about the key, or any refusal of OpenCode, which the core puts in words. `network` is any way to the endpoint that failed and has no name of its own here.
  */
 export type FailureCause =
   | import('../../../../src/model_pause').ModelPauseReason
@@ -198,6 +198,8 @@ export interface Session {
   occupied?: boolean;
   /** Owned native processes, terminal tabs or tasks still prevent archiving. */
   nativeResourcesActive?: boolean;
+  /** It has started tasks or is a copy of one that has: conversations of tasks can go with it. */
+  usedTasks?: boolean;
   /** The last renderer action failure, kept with its source session for this window. */
   actionError?: string;
   /** The same failure as a card the person can act on. */
@@ -325,6 +327,8 @@ export interface AgentRecord {
   sessionId: string;
   name: string;
   description: string;
+  /** What it is in a workflow's run, when a run started it. */
+  workflow?: AgentWorkflow;
   activity?: string;
   status: 'running' | 'completed' | 'waiting' | 'unknown';
   model: string;
@@ -388,12 +392,29 @@ export interface Job {
   /** The workflow run the job is, by the run's id: where it stands is in `workflows`. */
   workflow?: string;
 }
+/** A workflow's agent as its run knows it: the run and phase it belongs to, and the name the script gave it. */
+export interface AgentWorkflow {
+  /** The run's id, by which `workflows` has it while the run has a job. */
+  run: string;
+  /** The workflow's name. */
+  name: string;
+  phase: string;
+  label: string;
+  /** Its place in the order the run started its agents. */
+  index: number;
+  /** Which send of its label it is, from 1, when its phase started more than one agent under that label. */
+  place?: number;
+  /** Which of its attempts this record is: from 2 once it started over after a stall. */
+  attempt: number;
+}
 /** An agent of a workflow run, as a row of its phase. */
 export interface WorkflowAgentRow {
   /** Its place in the order the run started its agents. */
   index: number;
   label: string;
   phase: string;
+  /** Which send of its label in its phase it is, from 1, when there was more than one: the flow sent the work again. */
+  place?: number;
   state: 'queued' | 'running' | 'done' | 'failed' | 'cached' | 'stopped';
   /** From 2 once it started over after a stall. */
   attempt: number;
@@ -417,6 +438,8 @@ export interface WorkflowPhaseRow {
   waiting: number;
   done: number;
   failed: number;
+  /** Those that were stopped, by the person or by the run as it ended without them; they are not among the failed. */
+  stopped: number;
 }
 /** A workflow run that has a background job: where it stands, phase by phase. */
 export interface WorkflowRunRecord {
@@ -469,6 +492,12 @@ export interface ApprovalRule {
 }
 export interface Model {
   id: string;
+  /** What the service's own list calls it, where it has a name for it. */
+  name?: string;
+  /** What to know of it before choosing it, as the core words it (`openCodeNote`). */
+  note?: string;
+  /** It trains on what it is sent: only a person's choice brings it into the cycling. */
+  training?: boolean;
   effortLevels?: Exclude<Effort, 'default'>[];
   provider: string;
   contextWindow: number | null;
@@ -569,6 +598,8 @@ export interface Settings {
   enabledModels: string[];
   doubleEscape: 'tree' | 'fork' | 'none';
   endpoint: string;
+  /** The provider the connection was made with; absent for one that was typed. */
+  provider?: string;
   protocol: import('../../../../src/protocols').Protocol;
   credentialFiles: string[];
   /** Values the model may use by name, as `settings.json` keeps them. */
@@ -679,6 +710,8 @@ export interface WorkbenchSnapshot {
   approvalRules: ApprovalRule[];
   models: Model[];
   modelsListed?: boolean;
+  /** How much of the connection's plan is used; absent until it was asked for (`plan-usage`). */
+  planUsage?: import('../../../../src/plan_usage').PlanUsageView;
   skills: Skill[];
   /** Skill packs found only in ~/.agents/skills (CLI), outside desktop runtime-home. */
   legacySkillPacks?: string[];

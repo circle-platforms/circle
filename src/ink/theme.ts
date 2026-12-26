@@ -430,7 +430,8 @@ export function statusLight(state: LampState, now = Date.now()): string {
 // they read on this background in both dark and light. A cell's colour number lands here;
 // nowhere else may a terminal colour be minted.
 //   0..7 base   8..15 bright   16..231 6×6×6 cube   232..255 grey ramp
-// The cube and the ramp, and a truecolour cell, collapse onto the nearest of the sixteen.
+// The cube and the ramp, and a truecolour cell, collapse onto the nearest of the sixteen in
+// their hue; a background is matched with the backgrounds, which are not the text colours.
 const ANSI_BASE: [number, number, number][] = [
   [60, 76, 92], // 0 black: a dark grey that still reads on a light background
   [214, 84, 84], // 1 red
@@ -454,19 +455,84 @@ function ansiSlot(
     Math.round((base[2] + fg[2]) / 2),
   ];
 }
-function nearestOf16(
-  rgb: [number, number, number],
-  fg: [number, number, number],
-): number {
+// A screen asks for these cell by cell: the sixteen are worked out once for each palette.
+interface AnsiSlots {
+  of: Palette;
+  text: RGB[];
+  under: RGB[];
+  fg: string[];
+  bg: string[];
+  /** The slot of each colour met so far, as text and as a background. */
+  met: Record<'text' | 'background', Map<number, number>>;
+}
+let ansiSlots: AnsiSlots | undefined;
+function ansi(): AnsiSlots {
+  const p = palette();
+  if (ansiSlots?.of === p) return ansiSlots;
+  const all = (towards: string): RGB[] =>
+    Array.from({ length: 16 }, (_, slot) => ansiSlot(slot, hexToRgb(towards)));
+  const text = all(p.fg_hex);
+  const under = all(p.bg_hex);
+  return (ansiSlots = {
+    of: p,
+    text,
+    under,
+    fg: text.map((rgb) => fgSgr(rgbToHex(rgb))),
+    bg: under.map((rgb) => bgSgr(rgbToHex(rgb))),
+    met: { text: new Map(), background: new Map() },
+  });
+}
+/** What xterm shows for a number of the cube or of the grey ramp. */
+function numberedColour(number: number): RGB {
+  if (number >= 232) {
+    const grey = 8 + (number - 232) * 10;
+    return [grey, grey, grey];
+  }
+  const level = (step: number) => (step === 0 ? 0 : 55 + step * 40);
+  const at = number - 16;
+  return [
+    level(Math.floor(at / 36)),
+    level(Math.floor(at / 6) % 6),
+    level(at % 6),
+  ];
+}
+/** The slots without a hue: black and white, plain and bright. */
+const GREYS = [0, 7, 8, 15];
+/** Where a colour lies on the wheel: 0 red, 2 green, 4 blue, up to 6. */
+function hueOf([r, g, b]: RGB): number {
+  const max = Math.max(r, g, b);
+  const span = max - Math.min(r, g, b);
+  if (max === r) return ((g - b) / span + 6) % 6;
+  return max === g ? 2 + (b - r) / span : 4 + (r - g) / span;
+}
+const HUES = [1, 2, 3, 4, 5, 6].map((slot) => ({
+  at: hueOf(ANSI_BASE[slot]!),
+  own: [slot, slot + 8],
+  orGrey: [slot, slot + 8, ...GREYS],
+}));
+// Distance alone would give a dark green the dark grey and a dark blue the green: a colour
+// keeps its hue, a grey stays a grey, and only what lies between may become either.
+function nearestSlot(rgb: RGB, slots: RGB[]): number {
+  const [r, g, b] = rgb;
+  const span = Math.max(r, g, b) - Math.min(r, g, b);
+  let among = GREYS;
+  if (span >= 32) {
+    const at = hueOf(rgb);
+    const away = (hue: { at: number }) =>
+      Math.min(Math.abs(hue.at - at), 6 - Math.abs(hue.at - at));
+    let hue = HUES[0]!;
+    for (const other of HUES) if (away(other) < away(hue)) hue = other;
+    among = span >= 64 ? hue.own : hue.orGrey;
+  }
   let best = 7;
-  let distance = -1;
-  for (let slot = 0; slot < 16; slot++) {
-    const c = ansiSlot(slot, fg);
+  let distance = Infinity;
+  for (const slot of among) {
+    const c = slots[slot]!;
     const d =
-      (c[0] - rgb[0]) * (c[0] - rgb[0]) +
-      (c[1] - rgb[1]) * (c[1] - rgb[1]) +
-      (c[2] - rgb[2]) * (c[2] - rgb[2]);
-    if (distance < 0 || d < distance) {
+      (c[0] - r) * (c[0] - r) +
+      (c[1] - g) * (c[1] - g) +
+      (c[2] - b) * (c[2] - b);
+    if (d < distance) {
       distance = d;
       best = slot;
     }
@@ -474,57 +540,70 @@ function nearestOf16(
   return best;
 }
 /**
- * A cell's colour number as one of the sixteen slots, or -1 for the screen's own
- * foreground. `mode` is what a cell reports: 0 default, 0x01000000 a palette index,
- * 0x03000000 direct RGB. Recomputed every repaint: nothing here may be cached past one.
+ * A cell's colour as one of the sixteen slots, or -1 for the screen's own. `mode` is what
+ * a cell reports: 0 default, 0x01000000 one of the sixteen (`31`, `92`), 0x02000000 one
+ * of the 256 (`38;5;n`), 0x03000000 direct RGB. Nothing kept from this may outlive the
+ * palette (`paletteRev()`).
  */
-export function terminalColorSlot(mode: number, value: number): number {
-  const fg = hexToRgb(palette().fg_hex);
-  if (mode === 16777216) {
-    if (value < 16) return value;
-    if (value < 232) {
-      const i = value - 16;
-      const level = (c: number) => (c === 0 ? 40 : 55 + c * 40);
-      return nearestOf16(
-        [level(Math.floor(i / 36)), level(Math.floor(i / 6) % 6), level(i % 6)],
-        fg,
-      );
-    }
-    const grey = 8 + (value - 232) * 10;
-    return nearestOf16([grey, grey, grey], fg);
+export function terminalColorSlot(
+  mode: number,
+  value: number,
+  layer: 'text' | 'background',
+): number {
+  if (mode === 0) return -1;
+  const direct = mode === 0x03000000;
+  if (!direct && value < 16) return value;
+  const { text, under, met } = ansi();
+  const known = met[layer];
+  const key = direct ? value + 256 : value;
+  let slot = known.get(key);
+  if (slot === undefined) {
+    const rgb: RGB = direct
+      ? [(value >> 16) & 255, (value >> 8) & 255, value & 255]
+      : numberedColour(value);
+    slot = nearestSlot(rgb, layer === 'text' ? text : under);
+    // A picture can have a colour for every cell
+    if (known.size >= 20_000) known.clear();
+    known.set(key, slot);
   }
-  if (mode === 50331648)
-    return nearestOf16(
-      [(value >> 16) & 255, (value >> 8) & 255, value & 255],
-      fg,
-    );
-  return -1;
+  return slot;
 }
 export function terminalAnsiFg(slot: number): string {
-  if (slot < 0) return palette().text;
-  return fgSgr(terminalAnsiHex()[slot]!);
+  return slot < 0 ? palette().text : ansi().fg[slot]!;
 }
 /** The sixteen slots as text colours, hex: the xterm.js panel themes itself with these. */
 export function terminalAnsiHex(): string[] {
-  const fg = hexToRgb(palette().fg_hex);
-  return Array.from({ length: 16 }, (_, slot) => rgbToHex(ansiSlot(slot, fg)));
+  return ansi().text.map(rgbToHex);
 }
 export function terminalAnsiBg(slot: number): string {
-  if (slot < 0) return '';
-  return bgSgr(rgbToHex(ansiSlot(slot, hexToRgb(palette().bg_hex))));
+  return slot < 0 ? '' : ansi().bg[slot]!;
 }
-/** Whether a slot's background would swallow the screen's own text colour. */
-export function terminalBgEatsText(slot: number): boolean {
-  if (slot < 0) return false;
-  return (
-    contrastRatio(
-      rgbToHex(ansiSlot(slot, hexToRgb(palette().bg_hex))),
-      palette().fg_hex,
-    ) < 3
-  );
+/**
+ * The colour of a cell's text on its background slot, '' for the screen's own. Colours that
+ * differ on the device can meet once there are only sixteen, and a device takes the page
+ * for dark, so text that is hard to read there changes: plain or grey text to the softest
+ * grey that reads, and a colour, which has a meaning, to the other shade of its hue and
+ * only when it would vanish to a grey.
+ */
+export function terminalTextOver(slot: number, bgSlot: number): string {
+  if (slot < 0 && bgSlot < 0) return '';
+  const { text, under, fg } = ansi();
+  const ground = bgSlot < 0 ? palette().bg_hex : rgbToHex(under[bgSlot]!);
+  const reads = (at: number) =>
+    contrastRatio(at < 0 ? palette().fg_hex : rgbToHex(text[at]!), ground);
+  const own = reads(slot);
+  const plain = slot < 0 || GREYS.includes(slot);
+  let ink = slot;
+  if (own < (plain ? 3 : 2)) {
+    const greys = GREYS.toSorted((a, b) => reads(a) - reads(b));
+    const grey = greys.find((at) => reads(at) >= 3);
+    if (!plain && reads(slot ^ 8) >= 2) ink = slot ^ 8;
+    else if (plain && grey !== undefined) ink = grey;
+    else if (own < (plain ? 2 : 1.6)) ink = grey ?? greys.at(-1)!;
+  }
+  return ink < 0 ? '' : fg[ink]!;
 }
-/** The text colour to put on a background slot when the screen's own would vanish. */
-export function terminalFgOverBg(slot: number): string {
-  const bgHex = rgbToHex(ansiSlot(slot, hexToRgb(palette().bg_hex)));
-  return terminalAnsiFg(relativeLuminance(bgHex) > 0.5 ? 0 : 15);
+/** A background slot's colour for what is drawn in a cell: a shape, or text kept unseen. */
+export function terminalShape(slot: number): string {
+  return fgSgr(rgbToHex(ansi().under[slot]!));
 }

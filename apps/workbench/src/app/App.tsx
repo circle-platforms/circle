@@ -81,6 +81,7 @@ import {
   visibleSessions,
 } from '../model/session-management';
 import { workspaceLabel } from '../model/workspace-label';
+import { besideRun, runJobOf, type RunAgent } from '../model/workflows';
 import type {
   Attachment,
   DialogId,
@@ -436,6 +437,8 @@ export function App() {
   // A narrow window has no room beside the conversation: the overview lies over it, as a
   // drawer does, and only one of the two at a time.
   const [overviewOverlay, setOverviewOverlay] = useState(false);
+  // The card a command asked for, until the overview has brought it into view
+  const [overviewCard, setOverviewCard] = useState<'usage'>();
   // The drawer opens, by whatever way, in the overview's place when that lies over the
   // conversation. Elsewhere the overview is a column of its own and stays.
   const showDrawer = () => {
@@ -458,6 +461,15 @@ export function App() {
   // Where each kind of drawer was last left by the person, in pixels.
   const drawerWidths = useRef(new Map<string, number>());
   const [drawerNow, setDrawerNow] = useState(openingWidth('changes'));
+  // The widths the modes had before they gave way to the overview. They have them back when the overview goes, put away by
+  // the person or for want of room.
+  const gaveWay = useRef(new Map<string, number | undefined>());
+  const giveWidthsBack = () => {
+    for (const [key, width] of gaveWay.current)
+      if (width === undefined) drawerWidths.current.delete(key);
+      else drawerWidths.current.set(key, width);
+    gaveWay.current.clear();
+  };
   // A panel the person wants to see whole, for as long as they want it there.
   const [fullView, setFullView] = useState(false);
   // What the drawer was last asked to show, with the mode it was asked of: each mode reads
@@ -475,6 +487,18 @@ export function App() {
   const [sourceColumn, setSourceColumn] = useState<number | undefined>();
   const [quickOpen, setQuickOpen] = useState(false);
   const [agent, setAgent] = useState<string | null>(null);
+  // A workflow's agent opens beside its run, in the background jobs mode: each mode keeps the one it has open.
+  const [runAgent, setRunAgent] = useState<RunAgent | null>(null);
+  const runAgentShown = !!besideRun(runAgent, session.id, snapshot);
+  // Once its run is gone it is closed: the jobs are numbered anew after the runtime was started again, and a later run
+  // with the same number is not its own.
+  useEffect(() => {
+    if (runAgent && !runAgentShown) setRunAgent(null);
+  }, [runAgent, runAgentShown]);
+  const closeAgents = () => {
+    setAgent(null);
+    setRunAgent(null);
+  };
   const [commandTerminal, setCommandTerminal] = useState<CommandTerminalView>();
   const commandRequest = useRef(0);
   const commandReturnFocus = useRef<
@@ -484,13 +508,14 @@ export function App() {
   commandOrigin.current = JSON.stringify([
     session.id,
     agent,
+    runAgent?.agent,
     location.pathname,
     file,
   ]);
   useEffect(() => {
     commandRequest.current++;
     setCommandTerminal(undefined);
-  }, [session.id, agent]);
+  }, [session.id, agent, runAgent?.agent]);
   const openOriginalCommandTerminal = async (
     source: CommandTerminalResolveRequest,
     trigger?: HTMLElement,
@@ -543,6 +568,14 @@ export function App() {
     trigger?: HTMLElement,
   ) => openOriginalCommandTerminal({ sourceSessionId, userShellId }, trigger);
 
+  const openRunAgent = (opened: RunAgent | null) => {
+    commandRequest.current++;
+    setRunAgent(opened);
+    if (opened) {
+      setPanel('jobs');
+      showDrawer();
+    }
+  };
   // A subagent opens beside the conversation, in the drawer's subagent mode. A task is a
   // conversation of its own: its link opens that conversation, as its row in the sidebar does.
   const selectAgent = (id: string | null) => {
@@ -557,6 +590,16 @@ export function App() {
       current.sessions.some((item) => item.id === conversation)
     ) {
       perform(() => selectSessionAndNavigate(conversation));
+      return;
+    }
+    // A workflow's agent opens beside its run, while that is among the background jobs.
+    const flow = id
+      ? current.agents.find((item) => item.id === id && item.workflow)
+      : undefined;
+    const job = flow && runJobOf(flow, current.jobs, current.workflows);
+    if (job) {
+      setSelection({ panel: 'jobs', value: job.id });
+      openRunAgent({ job: job.id, agent: flow.id });
       return;
     }
     setAgent(id);
@@ -599,6 +642,7 @@ export function App() {
     !narrow &&
     ((panel === 'files' && !!file) ||
       (panel === 'agents' && !!agent) ||
+      (panel === 'jobs' && runAgentShown) ||
       panel === 'changes' ||
       panel === 'terminal' ||
       registry
@@ -608,7 +652,9 @@ export function App() {
   const whole = inspectorVisible && canBeWhole && fullView;
   // Overview and modes share the right pane. A file or subagent document can widen its mode.
   const drawerOpened =
-    (panel === 'files' && !!file) || (panel === 'agents' && !!agent);
+    (panel === 'files' && !!file) ||
+    (panel === 'agents' && !!agent) ||
+    (panel === 'jobs' && runAgentShown);
   const modeKey = drawerKey(panel, drawerOpened);
   const clusterActive = !page && !home && !whole;
   const drawerSplit = inspectorVisible && !whole;
@@ -634,13 +680,17 @@ export function App() {
       ? overviewOverlay
       : overviewWanted && (groupWidth > 0 ? overviewByRoom : !overviewAside));
   useEffect(() => {
+    // In a narrow window it lies over the conversation, and no mode gives way to it
+    if (narrow) giveWidthsBack();
     if (narrow || !overviewWanted || !clusterActive || groupWidth === 0) return;
     const fits = overviewFits({
       group: groupWidth,
       drawer: wantedDrawer,
       showing: !overviewAside,
     });
-    if (fits === overviewAside) setOverviewAside(!fits);
+    if (fits !== overviewAside) return;
+    setOverviewAside(!fits);
+    if (!fits) giveWidthsBack();
   }, [
     narrow,
     overviewWanted,
@@ -728,11 +778,12 @@ export function App() {
     });
   const toggleOverview = () => {
     if (narrow) {
-      setOverviewOverlay((on) => !on);
+      setOverviewOverlay(!overviewShown);
       setInspectorOpen(false);
       return;
     }
     if (overviewShown) {
+      giveWidthsBack();
       setOverviewWanted(false);
       writeStored(OVERVIEW_STORAGE, '0');
       return;
@@ -748,6 +799,8 @@ export function App() {
       });
       if (room.drawer === null) setInspectorOpen(false);
       else {
+        if (!gaveWay.current.has(modeKey))
+          gaveWay.current.set(modeKey, drawerWidths.current.get(modeKey));
         drawerWidths.current.set(modeKey, room.drawer);
         setDrawerNow(room.drawer);
       }
@@ -757,6 +810,7 @@ export function App() {
   const resizeDrawer = (width: number) => {
     // Widening the drawer past what the conversation can spare takes the overview's
     // room too: it steps aside as the width passes, and the column follows at once.
+    gaveWay.current.delete(modeKey);
     drawerWidths.current.set(modeKey, width);
     setDrawerNow(width);
   };
@@ -868,7 +922,7 @@ export function App() {
         sourceOpener.current.cancel();
         setFile(null);
         setFileOwner(undefined);
-        setAgent(null);
+        closeAgents();
         navigate(`/session/${id}`);
       });
     sessionSelection.current.pending = pending;
@@ -879,7 +933,7 @@ export function App() {
     sourceOpener.current.cancel();
     setFile(null);
     setFileOwner(undefined);
-    setAgent(null);
+    closeAgents();
     navigate(
       `/session/${runtime.getSnapshot().activeSessionId}`,
       focusComposer
@@ -933,7 +987,10 @@ export function App() {
   const onPanel = (kind: PanelId, choice = '') => {
     // The overview is a column of its own, not one of the drawer's modes.
     if (kind === 'overview') {
+      // It belongs to the conversation, which the home page or another page may cover
+      if (page || home) onSessionRoute();
       if (!overviewShown) toggleOverview();
+      if (choice === 'usage') setOverviewCard(choice);
       return;
     }
     if (
@@ -947,10 +1004,12 @@ export function App() {
       popOut(kind, target);
       return;
     }
+    if (kind === 'agents' && choice) return selectAgent(choice);
     setPanel(kind);
     setSelection({ panel: kind, value: choice, sessionId: session.id });
-    // The button alone keeps the subagent that is open, as the files button keeps its file.
-    if (kind === 'agents' && choice) setAgent(choice);
+    // The button alone keeps the agent that is open beside its run, as the files button keeps its file. A job that is
+    // chosen is what shows.
+    if (kind === 'jobs' && choice) setRunAgent(null);
     showDrawer();
   };
   const openCheckoutTerminal = () =>
@@ -1168,8 +1227,9 @@ export function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [session.plan?.updatedAt, planCard]);
   const onAgentFile = (path: string, line?: number, column?: number) => {
+    const from = panel === 'jobs' ? runAgent?.agent : agent;
     const origin = snapshot.agents.find(
-      (item) => item.id === agent && item.sessionId === session.id,
+      (item) => item.id === from && item.sessionId === session.id,
     );
     const owner = origin && agentSourceOwner(origin);
     if (!owner) {
@@ -1212,7 +1272,7 @@ export function App() {
       sourceOpener.current.cancel();
       setFile(null);
       setFileOwner(undefined);
-      setAgent(null);
+      closeAgents();
       return;
     }
     const id = location.pathname.startsWith('/session/')
@@ -1228,7 +1288,7 @@ export function App() {
     sourceOpener.current.cancel();
     setFile(null);
     setFileOwner(undefined);
-    setAgent(null);
+    closeAgents();
     const id = location.pathname.startsWith('/session/')
       ? location.pathname.slice(9)
       : undefined;
@@ -1718,6 +1778,8 @@ export function App() {
         onAgentFile={onAgentFile}
         agent={agent}
         onAgent={selectAgent}
+        runAgent={runAgent}
+        onRunAgent={openRunAgent}
         onDialog={onDialog}
         onInteraction={(item) => {
           if (item.kind === 'secret') {
@@ -2054,6 +2116,8 @@ export function App() {
                       onMemory={(scope) =>
                         navigate('/page/memory?scope=' + scope)
                       }
+                      show={overviewCard}
+                      onShown={() => setOverviewCard(undefined)}
                     />
                   </div>
                 )}

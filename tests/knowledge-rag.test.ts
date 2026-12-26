@@ -441,6 +441,30 @@ test('knowledgeTools hybrid mode queries committed KnowledgeService entries with
   assert.ok(entryHit);
   assert.equal(entryHit.references[0].pointer, `src:${srcDigest}#l/2`);
 
+  // An entry read in parts, as `next` says, has no part of a value on either side of the cut
+  const readTool = tools.find((entry) => entry.name === 'knowledge_read')!;
+  const value = 'weighted round robin';
+  const object = computeObjectDigest(entryObj);
+  const readPart = async (
+    offset: number,
+    limit: number,
+    shown = (text: string) => text.replaceAll(value, '%WORDS%'),
+  ) =>
+    JSON.parse(
+      await readTool.run(
+        { snapshot: head, object, offset, limit },
+        { signal: new AbortController().signal, sessionId: 'rag-test', shown },
+      ),
+    ) as { text: string; next: number | null };
+  const whole = await readPart(0, 8000, (text) => text);
+  const inside = whole.text.indexOf(value) + 8;
+  const first = await readPart(0, inside);
+  const second = await readPart(first.next!, 8000);
+  assert.equal(first.next, inside);
+  assert.match(first.text, /drains before %WORDS%$/);
+  assert.equal(second.next, null);
+  assert.doesNotMatch(first.text + second.text, /weighted|robin/);
+
   locked = true;
   await assert.rejects(
     searchTool.run(

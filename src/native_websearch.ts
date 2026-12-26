@@ -1,5 +1,6 @@
 import { searchProvider, type NativeSearchAdapter } from './providers.js';
 import type { Usage } from './types.js';
+import { USER_AGENT } from './version.js';
 
 export interface NativeSearchConnection {
   baseUrl: string;
@@ -71,11 +72,13 @@ function headers(connection: NativeSearchConnection): Record<string, string> {
   return connection.protocol === 'anthropic'
     ? {
         'content-type': 'application/json',
+        'user-agent': USER_AGENT,
         'x-api-key': connection.apiKey,
         'anthropic-version': '2023-06-01',
       }
     : {
         'content-type': 'application/json',
+        'user-agent': USER_AGENT,
         authorization: `Bearer ${connection.apiKey}`,
       };
 }

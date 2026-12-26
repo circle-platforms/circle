@@ -1,3 +1,5 @@
+import type { ScreenRows } from './secrets.js';
+
 export interface ToolCall {
   id: string;
   name: string;
@@ -259,7 +261,7 @@ export interface Tool {
    */
   refuse?: (
     args: Record<string, unknown>,
-    context: Pick<ToolContext, 'sessionId'>,
+    context: Pick<ToolContext, 'sessionId' | 'shown'>,
   ) => string | undefined;
   /** Snapshot authorized inputs before waiting for approval; never perform writes here. */
   prepare?: (
@@ -273,6 +275,10 @@ export interface CommandResult {
   output: string;
 }
 export interface ToolContext {
+  /** A text as the model reads it, for a tool that gives a part of one: a saved secret is looked for before the cut. */
+  shown?: (text: string) => string;
+  /** Called by a tool whose result shows a screen: its edge can break a saved secret in two. */
+  screen?: (screen: ScreenRows) => void;
   onCommandResult?: (result: CommandResult) => void;
   signal: AbortSignal;
   readOnlyCommand?: string;
@@ -288,6 +294,12 @@ export interface ToolContext {
   secretNames?: string[];
   /** The arguments as the model wrote them, with %NAME% where a variable went. */
   rawArgs?: Record<string, unknown>;
+  /**
+   * Where secrets went into the call: its arguments with `%NAME%` for each, and what puts the
+   * values into a text of them. For a tool that takes an argument apart at its signs: a sign in
+   * a value is none, and a part of a value would not be known for one.
+   */
+  named?: { args: Record<string, unknown>; fill: (text: string) => string };
   emitAttachments?: (attachments: MediaAttachment[]) => void;
   /** Whether the model in use reads images: false when it is known not to. */
   imageInput?: boolean;
@@ -343,6 +355,11 @@ export interface ModelRequest {
    * what its plan route goes by.
    */
   cacheKey?: string;
+  /**
+   * The conversation a request belongs to that is no step of it, such as its title: for an
+   * endpoint that asks for the conversation of every request. `cacheKey` stands for it elsewhere.
+   */
+  conversation?: string;
   /**
    * Names the turn the request is a step of. An endpoint that hands out a sticky-routing
    * token with an answer (`x-codex-turn-state`) gets it back with the later requests of the
@@ -413,6 +430,11 @@ export interface ChatModel {
    * the reply the turn is waiting for. Scripted models leave this unset.
    */
   sideRequests?: boolean;
+  /**
+   * Awaited before a step is measured: what the model holds, and how it is asked, can have to be
+   * read from the service first.
+   */
+  ready?: (signal: AbortSignal) => Promise<void>;
   /** Emits physical attempt and usage observations, including transport retries. */
   reportsAttempts?: boolean;
   complete(request: ModelRequest): Promise<ModelResponse>;

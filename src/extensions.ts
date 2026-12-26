@@ -739,6 +739,9 @@ function isEnotdir(error: unknown): boolean {
   );
 }
 
+// Raised for every set of renderers that a host comes to have, so no two share a number.
+let rendererSets = 0;
+
 export class ExtensionHost {
   extensions: Extension[] = [];
   // Fired by close(); every extension's api.signal.
@@ -1090,6 +1093,9 @@ export class ExtensionHost {
       // A session title is a second complete() beside the turn. Dropping this made every
       // terminal session keep the fallback: the wrapper was what the harness called.
       sideRequests: base.sideRequests,
+      get ready() {
+        return base.ready?.bind(base);
+      },
       get contextWindow() {
         return base.contextWindow;
       },
@@ -1172,6 +1178,21 @@ export class ExtensionHost {
     return this.loaded()
       .map((ext) => ext.renderers.get('tool_result:' + name))
       .find((renderer) => renderer !== undefined);
+  }
+  private renderers: { all: unknown[]; rev: number } = { all: [], rev: 0 };
+  /**
+   * What `renderer()` gives stays the same while this number does; 0 until there is a renderer.
+   * Read from the extensions themselves: one can load, fail or be turned off at any time.
+   */
+  rendererRev(): number {
+    const all = this.loaded().flatMap((ext) => [...ext.renderers].flat());
+    const before = this.renderers.all;
+    if (
+      all.length !== before.length ||
+      all.some((part, index) => part !== before[index])
+    )
+      this.renderers = { all, rev: ++rendererSets };
+    return this.renderers.rev;
   }
   emit(event: ExtensionEvent, payload: Record<string, unknown>): void {
     if (this.closing) return;

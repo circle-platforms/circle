@@ -10,6 +10,7 @@ import {
   TerminalManager,
   type TerminalEvent,
 } from '../src/workspace/terminal.ts';
+import { loggedOutput } from './helpers/terminal-log.mjs';
 
 test('dispose drains queued final PTY events before releasing its consumer', async () => {
   const root = await mkdtemp(join(tmpdir(), 'circle-terminal-drain-'));
@@ -59,7 +60,9 @@ test('dispose drains queued final PTY events before releasing its consumer', asy
       ),
     );
     assert.ok(
-      (await readFile(terminal.logPath, 'utf8')).includes('FINAL_TAIL'),
+      (await loggedOutput(join(root, 'logs'), terminal.id)).includes(
+        'FINAL_TAIL',
+      ),
     );
     const count = seen.length;
     await delay(20);
@@ -113,13 +116,13 @@ test('workspace disposal commits PTY tail and exit queued behind the durable wri
     await delay(20);
     release();
     await closing;
-    const journalPath = join(
+    const folder = join(
       root,
       'data',
       'workspaces',
       createHash('sha256').update(root).digest('hex'),
-      'events.jsonl',
     );
+    const journalPath = join(folder, 'events.jsonl');
     const journal = await readFile(journalPath, 'utf8');
     const events = journal
       .trim()
@@ -129,12 +132,14 @@ test('workspace disposal commits PTY tail and exit queued behind the durable wri
         (event) =>
           event.service === 'terminal' && event.resourceId === terminal.id,
       );
-    assert.equal(events.at(-1)?.data.kind, 'exit');
+    // The notice of the end is one of the output before it too
+    assert.deepEqual(
+      events.map((event) => event.data.kind),
+      ['created', 'exit'],
+    );
     assert.ok(
-      events.some(
-        (event) =>
-          event.data.kind === 'data' &&
-          event.data.data.includes('DURABLE_TAIL'),
+      (await loggedOutput(join(folder, 'terminals'), terminal.id)).includes(
+        'DURABLE_TAIL',
       ),
     );
     await delay(20);

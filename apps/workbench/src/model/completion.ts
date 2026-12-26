@@ -2,6 +2,7 @@ import type { ModelCompletionFailureCode } from '../../../../src/model_completio
 import type { Message } from './types';
 import { locale, t, tn } from '../i18n/index.ts';
 import { compactionOutcomeText } from './compaction';
+import { openCodeText } from './opencode-text';
 
 /**
  * English is the sentence the terminal stores. Chinese uses the shared word
@@ -120,8 +121,11 @@ export function completionNoticeText(
       message:
         reason === 'could not reach the endpoint'
           ? t('could not reach the endpoint')
-          : reason,
+          : openCodeText(reason),
     });
   }
-  return message.text;
+  // What the core says of OpenCode is on the first line; the service's own words stay under it
+  const mark = message.text.startsWith('✖ ') ? '✖ ' : '';
+  const [line = '', ...said] = message.text.slice(mark.length).split('\n');
+  return [mark + openCodeText(line), ...said].join('\n');
 }

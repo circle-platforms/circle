@@ -1,5 +1,5 @@
 import { palette, sgrJoin } from '../theme.js';
-import { pad, stringWidth, truncate } from '../string_width.js';
+import { pad, stringWidth, truncate, wrap } from '../string_width.js';
 import { printable } from './dialog_card.js';
 export interface PickerItem {
   key: string;
@@ -21,6 +21,8 @@ export interface PickerOptions {
   /** false: typing does not search. The keys the list does not use go on to the input box,
    * and ctrl+c closes the list before the session takes it (`/approvals`). */
   search?: boolean;
+  /** It only says what is waited for: nothing can be typed or pasted into it, or past it. */
+  idle?: boolean;
   /** enter on a search nothing matches: what was typed (a model id the endpoint does not list). */
   freeText?: (text: string) => void | Promise<void>;
 }
@@ -36,6 +38,17 @@ interface Asked {
 }
 function dropLast(text: string): string {
   return Array.from(text).slice(0, -1).join('');
+}
+// A list measures every row it has, on every key, and an answer in /tree is a row: a label is
+// read as far as a row can show it. Colour codes and marks without a width take characters and
+// no room, so a label whose start is not surely wider than the row is read whole.
+function shownStart(label: string, width: number): string {
+  const room = Math.max(8, width);
+  if (label.length <= room * 4) return label;
+  const start = label.slice(0, room * 4).replace(/[\ud800-\udbff]$/, '');
+  return /[\x1b\x9b]/.test(start) || stringWidth(start) < room * 2
+    ? label
+    : start;
 }
 /** A short quote around the first word of `query` found in `text`. */
 export function matchSnippet(text: string, query: string): string {
@@ -60,6 +73,8 @@ export function matchSnippet(text: string, query: string): string {
 export class Picker {
   query = '';
   focus = 0;
+  /** Under the title and read whole, over as many rows as it takes: why an answer was refused, a plan's usage. */
+  note = '';
   // The rows the last paint showed: pageup and pagedown move by that many.
   private window = 10;
   private asked?: Asked;
@@ -186,6 +201,10 @@ export class Picker {
       }
       return true;
     }
+    if (this.options.idle) {
+      if (key === 'escape' || key === 'ctrl+c') this.close();
+      return key !== 'ctrl+d';
+    }
     // Computed per branch: a key that only edits the query never scans the list.
     if (this.options.keys?.[key]) {
       this.options.keys[key](this.matches()[this.focus]);
@@ -239,7 +258,7 @@ export class Picker {
   /** A paste goes where typing goes: the line it asks for, or the search. One line only. */
   paste(text: string): void {
     const line = printable('', text.replace(/[\r\n]/g, ''));
-    if (this.confirming || !line) return;
+    if (this.confirming || !line || (this.options.idle && !this.asked)) return;
     if (this.asked) {
       this.asked.text = this.asked.replace ? line : this.asked.text + line;
       this.asked.replace = false;
@@ -260,6 +279,9 @@ export class Picker {
     const info = (text: string, tone: string): string =>
       sgrJoin(p.panel_bg, tone) + pad(truncate(text, width), width) + p.reset;
     const rows = [info(`   ${this.title}`, p.faint)];
+    if (this.note)
+      for (const line of wrap(this.note, Math.max(8, width - 6)))
+        rows.push(info(`   ${line}`, p.dim));
     if (this.asked) {
       const typed = this.asked.mask
         ? '•'.repeat(Array.from(this.asked.text).length)
@@ -277,7 +299,7 @@ export class Picker {
     else {
       if (this.options.hint)
         rows.push(info(`   ${this.options.hint}`, p.faint));
-      if (this.options.search !== false)
+      if (this.options.search !== false && !this.options.idle)
         rows.push(
           info(
             `   ${this.query ? 'search: ' + this.query : 'type to search'}`,
@@ -288,15 +310,16 @@ export class Picker {
       if (top > 0) rows.push(info(`   ↑ ${top} more above`, p.faint));
     }
     const headOf = (item: PickerItem): string =>
-      `${item.current ? '● ' : ''}${item.label}${item.current ? ' · current' : ''}`;
+      `${item.current ? '● ' : ''}${shownStart(item.label, width)}${item.current ? ' · current' : ''}`;
     // The time (or any meta) starts in one column. CJK titles are wider than
     // their character count, so the pad uses display width.
     const metas = shown.some((item) => item.meta);
-    const widest = Math.max(
-      0,
-      ...shown.map((item) => stringWidth(headOf(item))),
-    );
-    const column = metas ? Math.min(widest, Math.max(8, width - 3 - 8)) : 0;
+    const most = metas ? Math.max(8, width - 3 - 8) : 0;
+    let column = 0;
+    for (const item of shown) {
+      if (column >= most) break;
+      column = Math.min(most, Math.max(column, stringWidth(headOf(item))));
+    }
     shown.slice(top, top + maximum).forEach((item, index) => {
       const marked = index + top === this.focus;
       const head = headOf(item);

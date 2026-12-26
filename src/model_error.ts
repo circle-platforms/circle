@@ -207,6 +207,9 @@ export function classifyModelConnectionFailure(
   return undefined;
 }
 
+const OWN_WORDS =
+  /^(?:OpenCode did not accept this key|OpenCode refused this|OpenCode wants a balance|OpenCode does not let this key use|OpenCode Go does not take this key|This key has no OpenCode Go plan)\b/;
+
 /**
  * A model failure as the terminal should say it. Endpoints often answer with a JSON body;
  * quota, network, auth and bad model names explain both the cause and how to recover.
@@ -219,6 +222,8 @@ export function friendlyModelError(
   const code =
     typeof status === 'number' && Number.isFinite(status) ? status : undefined;
   const { text, detail } = parseErrorPayload(message);
+  // These say themselves what is wrong and what to do (opencode.ts)
+  if (OWN_WORDS.test(text)) return text;
   const diagnosis = classifyModelConnectionFailure(message, code, extraCodes);
   const suffix = diagnosis?.detail ? ` · ${diagnosis.detail}` : '';
   if (diagnosis?.kind === 'quota')

@@ -4,14 +4,16 @@
 // ends one column short of the edge.
 import { lampSgr, palette, sgrJoin, type LampState } from '../ink/theme.js';
 import { fallbackTitle } from '../session_title.js';
-import { stringWidth } from '../ink/string_width.js';
+import { stringWidth, truncate } from '../ink/string_width.js';
 import {
   elapsed,
   outcomeWords,
   outputTail,
   plainJobOutput,
+  shownEnd,
   type Job,
 } from '../jobs.js';
+import { MAX_SECRET } from '../secrets.js';
 import { formatElapsed, formatTokens } from './status_rows.js';
 import type { SubagentView } from './subagents.js';
 import type { TerminalBandView, TerminalView } from '../terminal/sessions.js';
@@ -27,12 +29,9 @@ const AGENT_NAME_W = 24;
 const JOB_NAME_W = 32;
 
 function fit(text: string, width: number): string {
-  let shown = String(text).replace(/\n/g, ' ');
   if (width <= 0) return '';
-  if (stringWidth(shown) <= width) return shown;
-  while (shown && stringWidth(shown) > width - 1)
-    shown = Array.from(shown).slice(0, -1).join('');
-  return shown + '…';
+  const shown = String(text).replace(/\n/g, ' ');
+  return stringWidth(shown) <= width ? shown : truncate(shown, width);
 }
 // Cut from the middle, so the id tail that tells parallel agents apart survives.
 function fitMiddle(text: string, width: number): string {
@@ -199,10 +198,15 @@ export function agentRows(
   return rows;
 }
 
+// Of a last line longer than this, its end is read.
+const ROW_BYTES = 2_048;
 // What a job is doing: waiting on you, an agent's step, a command's last line. A
 // subagent with a message it has not read says so in this same column, which is
 // the one that gives way first when the row runs out of room.
-export function jobActivity(job: Job): string {
+export function jobActivity(
+  job: Job,
+  shown: (text: string, sessionId: string) => string = (text) => text,
+): string {
   const waiting = job.pending
     ? ` · ${job.pending} message${job.pending === 1 ? '' : 's'} waiting`
     : '';
@@ -211,7 +215,12 @@ export function jobActivity(job: Job): string {
   if (job.kind === 'agent' || job.kind === 'watch' || job.kind === 'call')
     return `${job.detail || '—'}${job.kind === 'agent' ? waiting : ''}`;
   try {
-    return plainJobOutput(outputTail(job.outputPath, 2048, 1)).trim() || '—';
+    const line = plainJobOutput(
+      outputTail(job.outputPath, ROW_BYTES + MAX_SECRET, 1),
+    ).trim();
+    return (
+      shownEnd(line, ROW_BYTES, (text) => shown(text, job.sessionId)) || '—'
+    );
   } catch {
     return '—';
   }
@@ -259,6 +268,8 @@ export function jobRows(
     runs?: Map<string, WorkflowRunView>;
     // The job whose row the mouse is on.
     hover?: string;
+    // What a job printed, as it is shown.
+    jobText?: (text: string, sessionId: string) => string;
   },
 ): string[] {
   if (!jobs.length) return [];
@@ -274,7 +285,7 @@ export function jobRows(
   );
   const doings = shown.map((job) => {
     const run = options.runs?.get(job.id);
-    return run ? workflowActivity(run) : jobActivity(job);
+    return run ? workflowActivity(run) : jobActivity(job, options.jobText);
   });
   const metas = shown.map((job) => {
     const tokens = options.tokens?.get(job.id);

@@ -3,14 +3,21 @@ import { isAbsolute, join, posix, relative, sep } from 'node:path';
 import { AUTO_MEMORY_FOLDER } from './paths.js';
 import { glob } from 'glob';
 import type { Sandbox } from './sandbox.js';
+import type { ToolContext } from './types.js';
 import { MAX_LINE_CHARS } from './file_read.js';
+import { MAX_SECRET, shownPart, wholeUpTo } from './secrets.js';
 
 export const GREP_DEFAULT_MAX_COUNT = 1000;
 const GREP_WINDOW_CHARS = 240;
 const GREP_WINDOWS = 5;
 const lowSurrogate = (text: string, at: number): boolean =>
   /[\uDC00-\uDFFF]/.test(text[at] ?? '');
-export function matchedLine(line: string, pattern: string): string {
+export function matchedLine(
+  line: string,
+  pattern: string,
+  /** A text as the model may read it, for a line of which it gets a part. */
+  shown: (text: string) => string = (text) => text,
+): string {
   if (line.length <= MAX_LINE_CHARS) return line;
   const length = Array.from(line).length;
   if (length <= MAX_LINE_CHARS) return line;
@@ -29,7 +36,7 @@ export function matchedLine(line: string, pattern: string): string {
     if (lowSurrogate(line, end)) end++;
     const offset = Array.from(line.slice(0, start)).length;
     windows.push(
-      `    char_offset ${offset}: ${start > 0 ? '…' : ''}${line.slice(start, end)}${end < line.length ? '…' : ''}`,
+      `    char_offset ${offset}: ${start > 0 ? '…' : ''}${shownPart(line, start, end, shown)}${end < line.length ? '…' : ''}`,
     );
   }
   return `[line of ${length} characters with ${hits} match${hits === 1 ? '' : 'es'}${hits > windows.length ? `, the first ${windows.length} shown` : ''}; read_file with char_offset and char_limit reads more of it]\n${windows.join('\n')}`;
@@ -173,12 +180,21 @@ function looksLikeRegex(pattern: string): boolean {
   return /\||\.\*|\.\+|\\[.wWdDsSbB(){}[\]|+*?^$]/.test(pattern);
 }
 
-function truncate(text: string, limit: number): string {
-  return text.length > limit
-    ? text.slice(0, Math.max(0, limit - TRUNCATION_GUIDANCE.length - 1)) +
-        '\n' +
-        TRUNCATION_GUIDANCE
-    : text;
+function truncate(
+  text: string,
+  limit: number,
+  shown: (text: string) => string = (text) => text,
+): string {
+  // As the model reads it: a name can be longer than its value
+  if (Math.max(text.length, shown(text).length) <= limit) return text;
+  const room = Math.max(0, limit - TRUNCATION_GUIDANCE.length - 1);
+  let kept = room;
+  for (;;) {
+    const { length } = shown(text.slice(0, kept));
+    if (length <= room) break;
+    kept = Math.min(kept - 1, Math.floor((kept * room) / length));
+  }
+  return `${text.slice(0, wholeUpTo(text, kept, shown))}\n${TRUNCATION_GUIDANCE}`;
 }
 
 function inside(root: string, path: string): string | undefined {
@@ -263,10 +279,14 @@ export async function grepSearch(
   sandbox: Sandbox,
   args: Record<string, unknown>,
   signal: AbortSignal,
+  shownText?: (text: string) => string,
+  named?: ToolContext['named'],
 ): Promise<string> {
   if (typeof args.pattern !== 'string')
     throw new Error('missing string parameter: pattern');
   const pattern = args.pattern;
+  /** The pattern as it is read for `|` and `.*`: one in a secret's value is text. */
+  const written = named ? String(named.args.pattern) : pattern;
   const mode = (args.output_mode ?? 'files_with_matches') as OutputMode;
   if (!OUTPUT_MODES.includes(mode))
     throw new Error(
@@ -374,7 +394,11 @@ export async function grepSearch(
     }
   };
   search([[pattern]]);
-  const alternatives = results.size ? undefined : plainAlternatives(pattern);
+  const alternatives = results.size
+    ? undefined
+    : plainAlternatives(written)?.map((parts) =>
+        named ? parts.map(named.fill) : parts,
+      );
   if (alternatives) search(alternatives);
   if (!directory && !results.size) {
     const reason = SKIP_REASONS.find((reason) => counts[reason] > 0);
@@ -397,21 +421,30 @@ export async function grepSearch(
     body = paths
       .map((path) => `${path}: ${results.get(path)!.length}`)
       .join('\n');
-  else
-    body = paths
-      .flatMap((path) => [
-        `${path}:`,
-        ...results
-          .get(path)!
-          .map(([line, text, held]) => `  ${line}: ${matchedLine(text, held)}`),
-      ])
-      .join('\n');
+  else {
+    const rows: string[] = [];
+    // No further than the cut below looks
+    let room = RESULT_LIMIT + 2 * MAX_SECRET;
+    const add = (row: string) => {
+      rows.push(row);
+      room -= row.length + 1;
+    };
+    for (const path of paths) {
+      if (room < 0) break;
+      add(`${path}:`);
+      for (const [line, text, held] of results.get(path)!) {
+        if (room < 0) break;
+        add(`  ${line}: ${matchedLine(text, held, shownText)}`);
+      }
+    }
+    body = rows.join('\n');
+  }
   const notes: string[] = [];
   const missed = notSearchedNote(counts);
   if (missed) notes.push(missed);
   if (truncated) notes.push(GREP_TRUNCATION_NOTE);
   if (alternatives) notes.push(alternativesNote(alternatives));
-  else if (!paths.length && looksLikeRegex(pattern)) notes.push(REGEX_HINT);
+  else if (!paths.length && looksLikeRegex(written)) notes.push(REGEX_HINT);
   const after = notes.length ? `\n\n${notes.join('\n\n')}` : '';
-  return truncate(body, RESULT_LIMIT - after.length) + after;
+  return truncate(body, RESULT_LIMIT - after.length, shownText) + after;
 }

@@ -142,6 +142,11 @@ test('an empty key keeps the saved one only after setup and only on the saved ho
   assert.equal(keepsSavedKey(saved, 'http://localhost:4000/v1'), false);
   saved.auth.base_url = '';
   assert.equal(keepsSavedKey(saved, 'http://127.0.0.1:4000/v1'), false);
+  // The key in the file is that of the connection before the ChatGPT sign-in
+  saved.auth.base_url = 'https://api.openai.com/v1';
+  assert.equal(keepsSavedKey(saved, 'https://api.openai.com/v1'), true);
+  saved.auth.protocol = 'chatgpt';
+  assert.equal(keepsSavedKey(saved, 'https://api.openai.com/v1'), false);
 });
 test('event subscribers are isolated and async bus identity stays scoped', async () => {
   const one = new EventBus('one');

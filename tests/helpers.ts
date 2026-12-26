@@ -9,8 +9,9 @@ import { rm } from 'node:fs/promises';
 import { createServer, type Socket } from 'node:net';
 import type { Server as HttpServer } from 'node:http';
 import type { Server as HttpsServer } from 'node:https';
+import { syncBuiltinESMExports } from 'node:module';
 import { join } from 'node:path';
-import { tmpdir } from 'node:os';
+import os, { tmpdir } from 'node:os';
 import { loopbackEvidence } from './browser-port.mjs';
 import { ScriptedModel } from '../src/testing.js';
 import type { ModelRequest, ModelResponse } from '../src/types.js';
@@ -82,6 +83,17 @@ export function cleanup(
   action: () => void | Promise<void>,
 ): void {
   owned(t).cleanup.push(action);
+}
+
+/** For the rest of the test the computer was started `days` ago. */
+export function startedDaysAgo(t: TestContext, days: number): void {
+  const { uptime } = os;
+  const set = (value: typeof uptime) => {
+    os.uptime = value;
+    syncBuiltinESMExports();
+  };
+  set(() => days * 86_400);
+  cleanup(t, () => set(uptime));
 }
 
 /**

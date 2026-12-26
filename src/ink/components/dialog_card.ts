@@ -11,6 +11,8 @@ export interface CardLine {
   /** A status row of parts in their own tones (`for ` dim, a URL as text): one row, cut
    * with "…" when it does not fit, never wrapped. `text` is then not drawn. */
   segments?: [string, CardTone][];
+  /** A sign before the text in a tone of its own; the text wraps beside it. */
+  mark?: [string, CardTone];
 }
 /** The type tint of a card's title and body: the colour of the tool that asks. */
 export type CardTint = 'read_bg' | 'write_bg' | 'think_bg' | 'agent_bg';
@@ -109,6 +111,24 @@ export function wrapWords(text: string, width: number): string[] {
   const kept = lines.filter((line) => line.trim());
   return kept.length ? kept : [''];
 }
+// A card is drawn on every beat until it is answered, and one long line of a file wraps to
+// hundreds of rows. The lines of the card on screen are kept as wrapped, by their text: a card
+// makes new line objects for every key. The colours are added at each paint.
+let wrapped = { width: 0, lines: new Map<string, string[]>() };
+/** The card is gone: what it showed is not kept. */
+export function forgetCard(): void {
+  if (wrapped.lines.size) wrapped = { width: 0, lines: new Map() };
+}
+/** The body lines wrapped to `width`, those of the last frame as they were. */
+function wrapBody(lines: CardLine[], width: number): Map<string, string[]> {
+  const before = wrapped.width === width ? wrapped.lines : undefined;
+  const now = new Map<string, string[]>();
+  for (const { text, segments, mark } of lines)
+    if (!segments && !mark && !now.has(text))
+      now.set(text, before?.get(text) ?? wrapWords(terminalText(text), width));
+  wrapped = { width, lines: now };
+  return now;
+}
 function tone(p: Palette, name: CardTone | undefined): string {
   return name === 'em'
     ? p.em
@@ -179,44 +199,36 @@ export function cardRows(
   const lines: CardLine[] =
     dialog.lines ??
     dialog.body.split('\n').map((text) => ({ text, tone: 'text' as const }));
-  let body: string[] = [];
-  const anchoredRow: boolean[] = [];
-  const pushBody = (row: string, anchored: boolean) => {
-    body.push(row);
-    anchoredRow.push(anchored);
-  };
+  // Rows as text and colour; they are composed once it is known which of them show
+  let body: { anchored: boolean; cells: [string, string][] }[] = [];
   const anchorCount = Math.max(0, dialog.anchor ?? 0);
+  const parts = wrapBody(lines, width - 4);
   lines.forEach((line, source) => {
     const anchored = source < anchorCount;
-    if (line.segments) {
-      pushBody(
-        compose(
-          width,
-          [
-            ['   ', ''],
-            ...line.segments.map(([text, name]): [string, string] => [
-              terminalText(text).replace(/\n/g, ' '),
-              tone(p, name),
-            ]),
-          ],
-          tint,
-        ),
+    if (line.segments)
+      body.push({
         anchored,
+        cells: line.segments.map(([text, name]) => [
+          terminalText(text).replace(/\n/g, ' '),
+          tone(p, name),
+        ]),
+      });
+    else if (line.mark) {
+      const [sign, name] = line.mark;
+      const beside = stringWidth(sign);
+      wrapWords(terminalText(line.text), width - 4 - beside).forEach(
+        (part, row) =>
+          body.push({
+            anchored,
+            cells: [
+              [row ? ' '.repeat(beside) : sign, tone(p, name)],
+              [part, tone(p, line.tone)],
+            ],
+          }),
       );
-      return;
-    }
-    for (const part of wrapWords(terminalText(line.text), width - 4))
-      pushBody(
-        compose(
-          width,
-          [
-            ['   ', ''],
-            [part, tone(p, line.tone)],
-          ],
-          tint,
-        ),
-        anchored,
-      );
+    } else
+      for (const part of parts.get(line.text)!)
+        body.push({ anchored, cells: [[part, tone(p, line.tone)]] });
   });
   const menu: string[] = [];
   if (dialog.options.length) menu.push(compose(width, []));
@@ -315,17 +327,12 @@ export function cardRows(
     const room = maxRows - 1 - menu.length - notes.length - input.length; // what is left for the body
     if (body.length > Math.max(1, room)) {
       const slots = Math.max(1, room - 1);
-      const fold = (hidden: number) =>
-        compose(
-          width,
-          [
-            ['   ', ''],
-            [`… +${hidden} lines`, p.dim],
-          ],
-          tint,
-        );
-      const kept = body.filter((_, index) => anchoredRow[index]);
-      const preview = body.filter((_, index) => !anchoredRow[index]);
+      const fold = (hidden: number): (typeof body)[number] => ({
+        anchored: false,
+        cells: [[`… +${hidden} lines`, p.dim]],
+      });
+      const kept = body.filter((row) => row.anchored);
+      const preview = body.filter((row) => !row.anchored);
       // No command to protect: keep the start, as before.
       if (!anchorCount || !kept.length) {
         body = [...body.slice(0, slots), fold(body.length - slots)];
@@ -349,7 +356,13 @@ export function cardRows(
       }
     }
   }
-  return [...head, ...body, ...menu, ...notes, ...input];
+  return [
+    ...head,
+    ...body.map((row) => compose(width, [['   ', ''], ...row.cells], tint)),
+    ...menu,
+    ...notes,
+    ...input,
+  ];
 }
 /**
  * The options as a list inside the card (setup's models): the label at the text column, the
@@ -360,8 +373,10 @@ function keylessRows(dialog: DialogState, width: number): string[] {
   const notes = dialog.options.map((_, index) =>
     terminalText(dialog.optionNotes?.[index] ?? '').replace(/\n/g, ' '),
   );
+  // A long note leaves the labels half of the row, and is cut itself
   const room = Math.max(
     8,
+    Math.floor((width - 6) / 2),
     width - 6 - Math.max(0, ...notes.map((note) => stringWidth(note))),
   );
   const labels = dialog.options.map((option) => {

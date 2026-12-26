@@ -47,8 +47,8 @@ export interface WelcomeInput {
  * A tool's result, an internal note and a reply that only called a tool are not shown.
  */
 export function lastVisibleReply(messages: readonly Message[]): string {
-  let last = '';
-  for (const message of messages) {
+  for (let index = messages.length - 1; index >= 0; index--) {
+    const message = messages[index]!;
     if (
       message.internal ||
       (message.role !== 'assistant' && message.role !== 'user') ||
@@ -60,9 +60,9 @@ export function lastVisibleReply(messages: readonly Message[]): string {
         ? message.display || message.content
         : message.content,
     );
-    if (text) last = text;
+    if (text) return text;
   }
-  return last;
+  return '';
 }
 
 /**
@@ -78,7 +78,10 @@ function unread(read: readonly LoadedInstruction[]): (path: string) => boolean {
 }
 
 export class WelcomeState {
+  /** The store was written since the folder and its sessions were looked up. */
+  behind = false;
   private key?: string;
+  private written?: number;
   private items: FolderItem[] = [];
   private recent: WelcomeRecent[] = [];
   private more = 0;
@@ -95,17 +98,21 @@ export class WelcomeState {
   }
 
   // Looked up again once the folder is trusted, once the session loads, when a
-  // session is saved, and for a new session.
-  private refresh(input: WelcomeInput, now: number): void {
+  // session is saved, and for a new session. While the block is out of view a saved
+  // message waits: every step of a turn saves one, and it is not read there.
+  private refresh(input: WelcomeInput, now: number, inView: boolean): void {
     const runtime = input.runtime;
     const version = runtime?.store.version ?? -1;
     // The instruction files the session has read; before it has loaded, those the settings let it read
     const read = input.connected ? runtime?.loadedInstructionFiles : undefined;
     const excludes = input.settings.instructionExcludes;
     const files = (read?.map((file) => file.path) ?? excludes).join('\n');
-    const key = `${runtime?.session.id ?? ''}|${input.connected}|${input.trusted}|${version}|${files}`;
-    if (key === this.key) return;
+    const key = `${runtime?.session.id ?? ''}|${input.connected}|${input.trusted}|${files}`;
+    const same = key === this.key;
+    this.behind = same && !inView && version !== this.written;
+    if (same && (this.behind || version === this.written)) return;
     this.key = key;
+    this.written = version;
     try {
       this.items = folderInventory(
         this.workspace,
@@ -135,9 +142,10 @@ export class WelcomeState {
     this.more = Math.max(0, saved.length - 3);
   }
 
-  info(input: WelcomeInput, now = Date.now()): WelcomeInfo {
+  /** `inView`: the block can be seen or soon will be, or it is searched. */
+  info(input: WelcomeInput, now = Date.now(), inView = true): WelcomeInfo {
     const { settings, runtime } = input;
-    this.refresh(input, now);
+    this.refresh(input, now, inView);
     const state: LampState =
       !input.trusted || input.settingUp
         ? 'none'

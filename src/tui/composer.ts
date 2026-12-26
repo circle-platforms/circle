@@ -2,7 +2,7 @@ import { stringWidth } from '../ink/string_width.js';
 import { popupRows } from '../ink/components/popup.js';
 import type { InputHistory } from './input_history.js';
 import { mediaType } from '../media.js';
-import { mention } from '../mentions.js';
+import { FileWalk, mention } from '../mentions.js';
 
 /** A paste longer than this, or with more line breaks than PASTE_MAX_LINES, is folded. */
 const PASTE_THRESHOLD = 800;
@@ -15,6 +15,12 @@ const WORD_LEFT = new Set(['alt+left', 'ctrl+left', 'alt+b']);
 const WORD_RIGHT = new Set(['alt+right', 'ctrl+right', 'alt+f']);
 const DELETE_WORD_BACK = new Set(['ctrl+w', 'alt+backspace']);
 const DELETE_WORD_FORWARD = new Set(['alt+d', 'alt+delete']);
+// Every other key that only changes the draft or moves in it
+const DRAFT_KEYS = new Set(
+  'left right home end ctrl+a ctrl+e backspace delete ctrl+d ctrl+u ctrl+k shift+enter ctrl+j'.split(
+    ' ',
+  ),
+);
 const WORD_GAP = new Set([' ', '\t', '\n']);
 const COMPLETION_ROWS = 6;
 const CURSOR = '▏';
@@ -29,6 +35,8 @@ export interface DraftState {
   draftCursor: number;
   /** The first row of the draft in view, kept so the view follows the cursor. */
   draftTop?: number;
+  /** How many rows of it are in view. */
+  draftRows?: number;
   completion?: Completion;
 }
 export interface CompletionItem {
@@ -61,7 +69,8 @@ export interface ComposerHost {
   flash(text: string): void;
   /** Everything that can follow `/`, with a description. */
   commands(): Map<string, string>;
-  files(partial: string, limit: number): string[];
+  /** `walk` keeps the project's files while one `@` word is typed. */
+  files(partial: string, limit: number, walk: FileWalk): string[];
   /** The folders a path after `/cd` can become. */
   folders?(partial: string, limit: number): string[];
 }
@@ -166,23 +175,36 @@ export function cursorRow(rows: [number, number][], cursor: number): number {
   }
   return rows.length - 1;
 }
+/** Scroll the input box so that the cursor's row is in view, and say what it then shows. */
+export function followCursor(
+  state: DraftState,
+  columns: number,
+  height: number,
+) {
+  const chars = Array.from(state.draft);
+  const cursor = Math.max(0, Math.min(state.draftCursor, chars.length));
+  const rows = visualLines(chars, draftWidth(columns));
+  const row = cursorRow(rows, cursor);
+  const shown = Math.max(1, Math.min(rows.length, maxDraftRows(height)));
+  let top = state.draftTop ?? 0;
+  if (row < top) top = row;
+  else if (row >= top + shown) top = row - shown + 1;
+  top = Math.max(0, Math.min(top, rows.length - shown));
+  state.draftTop = top;
+  state.draftRows = shown;
+  return { chars, cursor, rows, row, shown, top };
+}
 /** The input box's rows for a screen `columns` wide and `height` tall, cursor drawn in. */
 export function draftLines(
   state: DraftState,
   columns: number,
   height: number,
 ): string[] {
-  const chars = Array.from(state.draft);
-  const cursor = Math.max(0, Math.min(state.draftCursor, chars.length));
-  const rows = visualLines(chars, draftWidth(columns));
-  const row = cursorRow(rows, cursor);
-  const shown = Math.max(1, Math.min(rows.length, maxDraftRows(height)));
-  // Keep the cursor's row in view
-  let top = state.draftTop ?? 0;
-  if (row < top) top = row;
-  else if (row >= top + shown) top = row - shown + 1;
-  top = Math.max(0, Math.min(top, rows.length - shown));
-  state.draftTop = top;
+  const { chars, cursor, rows, row, shown, top } = followCursor(
+    state,
+    columns,
+    height,
+  );
   const lines: string[] = [];
   for (let index = top; index < top + shown; index++) {
     const [start, end] = rows[index]!;
@@ -260,6 +282,8 @@ export class Composer {
   private nextPaste = 1;
   private killed = '';
   private dismissed?: string;
+  // The @ word that was looked up last, and the walk that is kept for it
+  private lookup?: { start: number; word: string; walk: FileWalk };
   constructor(
     private readonly state: DraftState,
     private readonly host: ComposerHost,
@@ -281,6 +305,7 @@ export class Composer {
     this.set('');
     this.pastes.clear();
     this.state.completion = undefined;
+    this.lookup = undefined;
   }
   /** Clear the draft and keep it for ctrl+y. */
   stashClear(): void {
@@ -419,6 +444,24 @@ export class Composer {
     this.state.draftCursor = at;
     return true;
   }
+  /**
+   * Whether a key does nothing but change the draft or move in it. With an empty box some of
+   * these keys scroll the conversation, open the shortcuts or leave.
+   */
+  onlyEdits(key: string, char: string): boolean {
+    if (key === char && !/^[\x00-\x1f\x7f]$/.test(char))
+      return Boolean(this.state.draft) || char !== '?';
+    return (
+      Boolean(this.state.draft) &&
+      [
+        DRAFT_KEYS,
+        WORD_LEFT,
+        WORD_RIGHT,
+        DELETE_WORD_BACK,
+        DELETE_WORD_FORWARD,
+      ].some((keys) => keys.has(key))
+    );
+  }
   /** Keys that edit the draft or move in it. */
   edit(key: string, char: string): boolean {
     const length = this.chars.length;
@@ -435,8 +478,9 @@ export class Composer {
     else if (key === 'shift+enter' || key === 'ctrl+j') this.insert('\n');
     else if (key === 'ctrl+u') {
       // readline: delete back to the start of this line, not the whole draft.
+      const chars = this.chars;
       let start = cursor;
-      while (start > 0 && this.chars[start - 1] !== '\n') start--;
+      while (start > 0 && chars[start - 1] !== '\n') start--;
       this.cut(start, cursor);
       if (!this.state.draft) this.state.completion = undefined;
     } else if (WORD_LEFT.has(key))
@@ -518,11 +562,23 @@ export class Composer {
     this.update();
     return true;
   }
+  /** The files an `@` word that starts at `start` can mean. Typed on or cut shorter, it is the same word. */
+  private files(word: string, start: number, limit: number): string[] {
+    const last = this.lookup;
+    const same =
+      last?.start === start &&
+      (word.startsWith(last.word) || last.word.startsWith(word));
+    const walk = same ? last.walk : new FileWalk();
+    this.lookup = { start, word, walk };
+    return this.host.files(word.slice(1), limit, walk);
+  }
   /** After an edit: what `/part` can still become, or the files `@part` can mean. */
   update(): void {
     const value = this.state.draft;
     const chars = this.chars;
     const cursor = this.cursor;
+    const word = lastWord(chars.slice(0, cursor).join(''));
+    if (!word.startsWith('@')) this.lookup = undefined;
     let next: Completion | undefined;
     const folder = /^\/cd\s+(.*)$/s.exec(value);
     if (value === this.dismissed) next = undefined;
@@ -561,24 +617,22 @@ export class Composer {
           value,
           cursor,
         };
-    } else {
-      const word = lastWord(chars.slice(0, cursor).join(''));
-      if (word.startsWith('@')) {
-        const paths = this.host.files(word.slice(1), 50);
-        if (paths.length && !(paths.length === 1 && paths[0] === word.slice(1)))
-          next = {
-            kind: 'file',
-            start: cursor - Array.from(word).length,
-            items: paths.map((path) => ({
-              value: '@' + path,
-              label: path,
-              meta: '',
-            })),
-            focus: 0,
-            value,
-            cursor,
-          };
-      }
+    } else if (word.startsWith('@')) {
+      const start = cursor - Array.from(word).length;
+      const paths = this.files(word, start, 50);
+      if (paths.length && !(paths.length === 1 && paths[0] === word.slice(1)))
+        next = {
+          kind: 'file',
+          start,
+          items: paths.map((path) => ({
+            value: '@' + path,
+            label: path,
+            meta: '',
+          })),
+          focus: 0,
+          value,
+          cursor,
+        };
     }
     const kept = this.state.completion?.items[this.state.completion.focus];
     if (next && kept)
@@ -671,7 +725,8 @@ export class Composer {
     const after = chars.slice(this.cursor).join('');
     const word = lastWord(before);
     if (!word.startsWith('@')) return false;
-    const matches = this.host.files(word.slice(1), 20);
+    const start = this.cursor - Array.from(word).length;
+    const matches = this.files(word, start, 20);
     if (!matches.length) {
       this.host.flash(`No file matches ${word}`);
       return true;

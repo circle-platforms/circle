@@ -151,6 +151,17 @@ test('a prompt attaches an image mentioned anywhere but a text file only from th
     'empty.png (attachment must contain 1 byte to 20 MiB)',
     '16.png (only 16 images or PDFs go with one message)',
   ]);
+  // One that went with the conversation it was pasted in is named once; any other name can be just a word
+  const missing = mention(join(elsewhere, 'pasted_images', 'gone.png'));
+  const without = await attachPrompt(
+    `${missing} like ${missing}, not @2x.png, @/assets/logo.png or @someone`,
+    workspace,
+    signal,
+    () => true,
+    false,
+  );
+  assert.deepEqual(without.problems, ['gone.png (no such file)']);
+  assert.equal(without.leftOut, 0);
 });
 
 test(
@@ -312,6 +323,8 @@ test('ctrl+v puts the clipboard picture in the box, kept with the project data, 
   const user = s.lastUser();
   assert.ok(Buffer.from(user.attachments![0]!.data, 'base64').equals(image));
   assert.equal(user.content, mention(join(folder, saved[0]!)));
+  await s.runtime.deleteSession();
+  assert.deepEqual(readdirSync(folder), []);
 });
 
 test('the clipboard is read with osascript on macOS, PowerShell on Windows, and wl-paste or xclip on Linux, copied files before a picture', async (t) => {

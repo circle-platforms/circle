@@ -165,6 +165,40 @@ function during(text: string): string[] {
   return section.split('\n### ')[0]!.split('\n');
 }
 
+test('a result carries the rows above the ones it shows, so a secret that began in one left out can be recognised', async (t) => {
+  const h = harness();
+  t.after(() => h.sessions.close());
+  await h.open();
+  const session = h.sessions.session('c1', 't1')!;
+  const wait = (args: Record<string, unknown>) =>
+    h.sessions.request('c1', 'wait', { session: 't1', ...args }, signal);
+  // As a shell breaks its line itself: no mark of a wrap
+  const drawn = `login ${'u'.repeat(74)}\r\n-end of it`;
+  const edge = `${'u'.repeat(74)}\n-end of it`;
+  h.device().emit(`short\r\n${drawn}`);
+  await wait({});
+  assert.deepEqual(session.shows(1), {
+    output: '-end of it',
+    prompt: '-end of it',
+    screen: { cols: 80, rows: `short\nlogin ${edge}` },
+  });
+  // The line a pattern hit can be far above the last ones
+  h.device().emit(`\r\n${'more\r\n'.repeat(100)}`);
+  await wait({});
+  const hit = await wait({ pattern: 'end of it' });
+  assert.match(hit.text, /on the line: -end of it\n/);
+  assert.ok(hit.screen!.rows.includes(edge));
+  // So can what a wait recorded. A screen that has rested would end it at once
+  h.device().emit('now\r\n');
+  const waiting = wait({ changed: true, idle_ms: 1000 });
+  await waitBegun(h, 'c1');
+  h.device().emit(`${drawn}\r\n${'less\r\n'.repeat(199)}`);
+  const { text, screen } = await waiting;
+  // After the note of how many lines were left out
+  assert.equal(during(text)[1], '-end of it');
+  assert.ok(screen!.rows.includes(`${edge}\nless`));
+});
+
 test('wait: changed is exactly what the device printed during the wait', async (t) => {
   // Each screen is one where counting the session's buffer lines went wrong.
   const old = (count: number) =>

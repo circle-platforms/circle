@@ -26,7 +26,7 @@
     "@xterm/addon-fit": "0.11.0",
     "@xterm/addon-search": "0.16.0",
     "@xterm/xterm": "6.0.0",
-    "circle-design": "https://github.com/circle-platforms/circle-design/releases/download/v0.23.0/circle-design-0.23.0.tgz",
+    "circle-design": "https://github.com/circle-platforms/circle-design/releases/download/v0.23.4/circle-design-0.23.4.tgz",
     "dompurify": "3.5.0",
     "lucide-react": "1.55.0",
     "monaco-editor": "0.57.0",

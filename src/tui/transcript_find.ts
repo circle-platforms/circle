@@ -15,13 +15,22 @@ export class TranscriptFind {
   // Rows replayed from the transcript's block cache are the same string objects, so an
   // unchanged transcript is recognised by reference without normalizing it again.
   private adopt(rows: string[]): void {
-    if (
-      rows.length === this.rows.length &&
-      rows.every((row, index) => row === this.rows[index])
-    )
-      return;
+    const before = this.rows;
+    const most = Math.min(rows.length, before.length);
+    let start = 0;
+    while (start < most && rows[start] === before[start]) start++;
+    if (start === rows.length && start === before.length) return;
+    // A reply being written changes the last rows, a running call its own: the rest stays.
+    let end = 0;
+    while (end < most - start && rows.at(-1 - end) === before.at(-1 - end))
+      end++;
     this.rows = rows;
-    this.haystacks = rows.map((row) => normalized(stripAnsi(row)));
+    this.haystacks = this.haystacks.slice(0, start).concat(
+      rows
+        .slice(start, rows.length - end)
+        .map((row) => normalized(stripAnsi(row))),
+      this.haystacks.slice(before.length - end),
+    );
     this.normalizations++;
     this.memo = undefined;
   }

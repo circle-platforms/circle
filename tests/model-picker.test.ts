@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
-import { stripAnsi } from '../src/ink/string_width.js';
+import { stringWidth, stripAnsi } from '../src/ink/string_width.js';
 import { matchesModel, modelScope } from '../src/model_scope.js';
 import { Picker } from '../src/ink/components/picker.js';
 import { AgentRuntime } from '../src/runtime.js';
@@ -121,6 +121,69 @@ test('picker search filters every word from the cached haystack and replays a re
   assert.deepEqual(
     picker.matches().map((item) => item.key),
     ['z'],
+  );
+});
+
+test('a list of long labels lays out only what its rows can show, and a search still finds the end of a label', (t) => {
+  const answer = (id: number): string =>
+    `${id} 结论 ` + '先改接口 then the callers 😀 '.repeat(300) + `tail-${id}`;
+  let read = 0;
+  const items = Array.from({ length: 60 }, (_, id) => ({
+    key: String(id),
+    get label() {
+      read++;
+      return answer(id);
+    },
+    meta: `${id}m ago`,
+    ...(id === 3 ? { current: true } : {}),
+  }));
+  const picker = new Picker(
+    'answers',
+    items,
+    () => {},
+    () => {},
+  );
+  let laidOut = 0;
+  const segment = Intl.Segmenter.prototype.segment;
+  t.mock.method(
+    Intl.Segmenter.prototype,
+    'segment',
+    function (this: Intl.Segmenter, text: string) {
+      laidOut += text.length;
+      return segment.call(this, text);
+    },
+  );
+  for (const width of [12, 81, 200]) {
+    picker.rows(width, 10);
+    laidOut = read = 0;
+    picker.handle('down', '');
+    const rows = picker.rows(width, 10).map(stripAnsi);
+    assert.ok(
+      laidOut < items[0]!.label.length * 2,
+      `${laidOut} characters laid out at ${width} columns`,
+    );
+    // Once the column is as wide as it can get, no other label is read for it
+    assert.ok(read < 20, `${read} labels read at ${width} columns`);
+    for (const row of rows) {
+      assert.equal(stringWidth(row), width);
+      assert.doesNotMatch(row, /\p{Surrogate}/u);
+    }
+    if (width > 12) assert.match(rows[2]!, /^   0 结论 先改接口 .*… +0m ago$/);
+  }
+  // Marks that take no room do not make a label look finished
+  picker.setItems([
+    {
+      key: 'marks',
+      label: '\u200b'.repeat(2000) + 'after the marks',
+      meta: 'x',
+    },
+  ]);
+  assert.match(stripAnsi(picker.rows(80, 10)[2]!), /after the marks  x/);
+  picker.setItems(items);
+  for (const char of 'tail-41') picker.handle(char, char);
+  assert.deepEqual(
+    picker.matches().map((item) => item.key),
+    ['41'],
   );
 });
 
@@ -275,6 +338,76 @@ for (const protocol of ['openai', 'anthropic'] as const)
     assert.equal(runtime.harness.model.model, 'account-qwen');
     assert.deepEqual(requests, []);
   });
+
+test('/effort names the tokens that a model with a thinking budget is sent', async (t) => {
+  const root = scratch(t);
+  const bodies: { thinking?: { budget_tokens?: number } }[] = [];
+  const server = createServer(async (request, response) => {
+    let raw = '';
+    for await (const chunk of request) raw += String(chunk);
+    bodies.push(JSON.parse(raw));
+    // What was asked is all that counts here
+    response.writeHead(400, { 'Content-Type': 'application/json' });
+    response.end(JSON.stringify({ error: { message: 'no' } }));
+  });
+  await new Promise<void>((ready) => server.listen(0, '127.0.0.1', ready));
+  cleanup(t, async () => {
+    server.closeAllConnections();
+    await new Promise<void>((done) => server.close(() => done()));
+  });
+  const { port } = server.address() as { port: number };
+  saveCredentials({ api_key: 'fixture' }, root);
+  const open = async (name: string) => {
+    const settings = defaultSettings();
+    settings.auth = {
+      ...settings.auth,
+      protocol: 'anthropic',
+      base_url: `http://127.0.0.1:${port}`,
+      model: name,
+    };
+    const model = new GatewayModel(settings, root);
+    const runtime = new AgentRuntime({
+      workspace: root,
+      home: root,
+      settings,
+      model,
+      headless: true,
+    });
+    cleanup(t, () => runtime.close());
+    const app = new SessionApp(root, root, settings);
+    app.runtime = runtime;
+    const ui = app as any;
+    ui.screen.render = () => {};
+    cleanup(t, () => {
+      if (ui.flashTimer) clearTimeout(ui.flashTimer);
+      ui.input.close();
+    });
+    await app.command('effort', '');
+    return { model, items: app.state.picker!.items };
+  };
+  const { model, items } = await open('claude-sonnet-4-5');
+  assert.equal(items.length, 6);
+  for (const { key, meta } of items) {
+    model.effort = key;
+    await assert.rejects(
+      model.complete({
+        system: '',
+        messages: [{ id: 'u', role: 'user', content: 'ping' }],
+        tools: [],
+        signal: new AbortController().signal,
+        token: () => {},
+      }),
+    );
+    const sent = bodies.at(-1)!.thinking!.budget_tokens!;
+    assert.equal(meta!.replace(' tokens', ''), `~${Math.round(sent / 1000)}k`);
+  }
+  // A model that is told the depth as a word gets no number to name
+  const words = await open('claude-opus-5');
+  assert.equal(
+    words.items.find(({ key }) => key === 'max')!.meta,
+    'as much as the model allows',
+  );
+});
 
 test('terminal custom discovery failure keeps known models and accepts a typed id', async (t) => {
   const root = scratch(t);

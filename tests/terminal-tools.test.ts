@@ -9,6 +9,8 @@ import { saveSecret } from '../src/secrets.js';
 import { ruleTool } from '../src/approvals.js';
 import { terminalTools, type TerminalPort } from '../src/terminal/tools.js';
 import type { TerminalProfile } from '../src/terminal/profiles.js';
+import { TerminalSessions } from '../src/terminal/sessions.js';
+import type { TerminalTransport } from '../src/terminal/transport.js';
 import { cleanup, scratch } from './helpers.js';
 
 const profiles: TerminalProfile[] = [
@@ -449,6 +451,88 @@ test('a device password is a secret name going in and its value coming back reda
   const transcript = JSON.stringify(model.requests[2]!.messages);
   assert.equal(transcript.includes('hunter-super-secret'), false);
   assert.match(transcript, /%DEV_PASS%/);
+});
+
+test('a secret the edge of the screen breaks reads as its name, in a line the terminal wraps and in one a shell draws itself, in the output, at the prompt and in the line a wait ended on', async (t) => {
+  const value = 'q7Zx-token-0123456789abcdef';
+  const cols = 80;
+  // What zsh sends at the edge: a blank that wraps, back to the first column, the row erased. No mark of a wrap is left
+  const drawn = (line: string) => line.match(/.{1,80}/g)!.join(' \r\x1b[K');
+  for (const echo of [(line: string) => line, drawn]) {
+    const root = scratch(t);
+    saveSecret(root, 'DEV_TOKEN', value);
+    let show: (bytes: Buffer) => void = () => {};
+    const sent: string[] = [];
+    const console: TerminalTransport = {
+      onData: (handler) => (show = handler),
+      onEnd: () => {},
+      resize: () => {},
+      close: () => {},
+      write: (bytes) => {
+        sent.push(String(bytes));
+        show(Buffer.from(echo(`lab % ${String(bytes)}`)));
+      },
+    };
+    const sessions = new TerminalSessions({
+      connectors: {
+        ssh: async () => ({ transport: console }),
+        telnet: async () => ({ transport: console }),
+      },
+      profiles: () => [],
+      secret: () => '',
+      keyFile: (path) => path,
+      onChange: () => {},
+    });
+    cleanup(t, () => sessions.close());
+    const line = (secret: string) => `echo ${'x'.repeat(60)} ${secret} end`;
+    const model = new ScriptedModel([
+      step('a', 'terminal_connect', { host: 'a.lan', transport: 'telnet' }),
+      step('b', 'terminal_send', { session: 't1', text: line('%DEV_TOKEN%') }),
+      step('c', 'terminal_read', { session: 't1' }),
+      step('d', 'terminal_wait', { session: 't1', pattern: ' end' }),
+      // The last row alone begins inside the value where the shell drew the line
+      step('e', 'terminal_read', { session: 't1', lines: 1 }),
+      { message: { id: 'done', role: 'assistant', content: 'done' } },
+    ]);
+    const runtime = new AgentRuntime({
+      workspace: root,
+      home: root,
+      settings: trustFolder(defaultSettings(), root),
+      model,
+      extraTools: terminalTools(sessions, { profiles: () => [] }),
+      approve: async () => 'always',
+    });
+    cleanup(t, () => runtime.close());
+    await runtime.harness.run('type it');
+    assert.deepEqual(sent, [line(value)]);
+    const results = model.requests
+      .at(-1)!
+      .messages.filter((message) => message.role === 'tool')
+      .slice(1)
+      .map((message) => message.content);
+    const seen = `lab % ${line('%DEV_TOKEN%')}`;
+    assert.match(results[0]!, new RegExp(`### Output\\n${seen}`));
+    assert.match(
+      results[1]!,
+      new RegExp(`### Output\\n${seen}\\n### Prompt\\n.*%DEV_TOKEN% end`),
+    );
+    assert.match(
+      results[2]!,
+      /matched .* end on the line: .*%DEV_TOKEN% end\n/,
+    );
+    assert.match(
+      results[3]!,
+      /### Output\n(lab % .* )?%DEV_TOKEN% end\n### Prompt\n.*%DEV_TOKEN% end$/,
+    );
+    // Neither half of it, wherever a row stands alone
+    const at = cols - `lab % ${line('')}`.indexOf('  end') - 1;
+    for (const piece of [value.slice(0, at), value.slice(at)])
+      assert.equal(
+        JSON.stringify(model.requests).includes(piece),
+        false,
+        piece,
+      );
+  }
 });
 
 test('the tool surface: reads are free, actors are not, nothing of it enters subagents', () => {

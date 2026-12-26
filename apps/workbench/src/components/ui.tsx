@@ -46,6 +46,8 @@ import { Dialog, Tooltip } from 'radix-ui';
 import {
   Fragment,
   useEffect,
+  useId,
+  useMemo,
   useRef,
   useState,
   type ButtonHTMLAttributes,
@@ -203,6 +205,12 @@ export function IconButton({
             actedOnPress.current = true;
             props.onClick?.(event as unknown as MouseEvent<HTMLButtonElement>);
           }}
+          onFocus={(event) => {
+            props.onFocus?.(event);
+            // The tip shows on focus for who comes by keyboard. A press, or code after one, would leave it open.
+            if (!event.currentTarget.matches(':focus-visible'))
+              event.preventDefault();
+          }}
           onPointerCancel={(event) => {
             actedOnPress.current = false;
             props.onPointerCancel?.(event);
@@ -230,7 +238,8 @@ export function IconButton({
     </Tooltip.Root>
   );
 }
-const DialogTitleContext = createContext('');
+/** What a dialog gives its confirmation: the title, and the id that says what happens, which describes the dialog. */
+const ConfirmContext = createContext({ title: '', consequences: '' });
 /** A confirmation's main row: its icon, then the dialog's title and what happens. */
 export function ConfirmMain({
   icon,
@@ -239,7 +248,7 @@ export function ConfirmMain({
   icon: ReactNode;
   children: ReactNode;
 }) {
-  const title = useContext(DialogTitleContext);
+  const { title, consequences } = useContext(ConfirmContext);
   return (
     <div className={CONFIRM_PARTS.main}>
       <span className={CONFIRM_PARTS.icon} aria-hidden="true">
@@ -247,7 +256,9 @@ export function ConfirmMain({
       </span>
       <div className={CONFIRM_PARTS.text}>
         <Dialog.Title className={DIALOG_PARTS.title}>{title}</Dialog.Title>
-        {children}
+        <div className={CONFIRM_PARTS.desc} id={consequences}>
+          {children}
+        </div>
       </div>
     </div>
   );
@@ -297,6 +308,11 @@ export function Modal({
   onEscapeKeyDown?: (event: KeyboardEvent) => void;
 }) {
   const content = useRef<HTMLDivElement>(null);
+  const consequences = useId();
+  const confirmation = useMemo(
+    () => ({ title, consequences }),
+    [title, consequences],
+  );
   const interactedField = useRef<HTMLElement | null>(null);
   const rememberField = (target: EventTarget | null) => {
     if (
@@ -414,7 +430,13 @@ export function Modal({
             target.focus({ preventScroll: true });
           }}
           onEscapeKeyDown={onEscapeKeyDown}
-          aria-describedby={description ? 'dialog-description' : undefined}
+          aria-describedby={
+            confirm
+              ? consequences
+              : description
+                ? 'dialog-description'
+                : undefined
+          }
           onOpenAutoFocus={(event) => {
             const active = document.activeElement;
             if (
@@ -461,13 +483,13 @@ export function Modal({
               </Dialog.Close>
             </div>
           )}
-          <DialogTitleContext.Provider value={title}>
+          <ConfirmContext.Provider value={confirmation}>
             {parts || confirm ? (
               children
             ) : (
               <div className={DIALOG_PARTS.body}>{children}</div>
             )}
-          </DialogTitleContext.Provider>
+          </ConfirmContext.Provider>
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>

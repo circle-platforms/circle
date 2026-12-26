@@ -138,6 +138,10 @@ export const BUILTIN_SLASH: SlashCommand[] = [
     description: 'Show the session: id, title, messages, tokens',
   },
   {
+    name: 'usage',
+    description: 'Show how much of the plan is used',
+  },
+  {
     name: 'models',
     description: 'Choose a model: /models [name]',
     aliases: ['model'],

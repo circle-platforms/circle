@@ -63,6 +63,7 @@ export const model: Record<string, string> = {
   'choose manual, accept-edits, plan or auto':
     '请选择 manual、accept-edits、plan 或 auto',
   'unknown thinking depth': '未知的思考深度',
+  'this model has no selectable thinking depth': '这个模型没有可选的思考深度',
   'skill added to the next message': '技能已添加到下一条消息',
   'last turn hidden; saved history and files remain':
     '已隐藏上一轮；已保存的会话记录和文件仍然保留',
@@ -196,6 +197,7 @@ export const model: Record<string, string> = {
   'Show the session: id, title, messages, tokens':
     '显示会话：ID、标题、消息、token',
   'Choose a model: /models [name]': '选择模型：/models [名称]',
+  'Show how much of the plan is used': '查看套餐用量',
   'Summarize context to free the window': '总结上下文，腾出窗口空间',
   'Toggle read-only (plan) mode: /plan [on|off]':
     '切换只读（计划）模式：/plan [on|off]',

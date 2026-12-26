@@ -445,7 +445,7 @@ try{
  progress('native-exit-known-before-close',{pid:terminal.pid,status:before.status});
  const result=await manager.close('flush-owner',terminal.id);
  assert.equal(result.status,'exited');assert.equal(result.exitCode,0);
- const raw=fs.readFileSync(terminal.logPath,'utf8'),rendered=await renderTerminalOutput(raw);
+ const raw=fs.readFileSync(path.join(ROOT,'logs',terminal.id,'events.jsonl'),'utf8').trimEnd().split('\n').map(line=>JSON.parse(line)).map(event=>event.kind==='data'?event.data:'').join(''),rendered=await renderTerminalOutput(raw);
  const continuous=rendered.lines.map(line=>line.text).join(''),start=continuous.indexOf('CONPTY_TAIL_'),end=continuous.indexOf('_END',start+12),payload=continuous.slice(start+12,end);
  assert(start>=0&&end>start,'full tail framing after confirmed public onExit');assert.equal(payload,'x'.repeat(32768));
  const rawFile=PROGRESS+'.raw.log',normalizedFile=PROGRESS+'.normalized.json';fs.writeFileSync(rawFile,raw);fs.writeFileSync(normalizedFile,JSON.stringify(rendered));

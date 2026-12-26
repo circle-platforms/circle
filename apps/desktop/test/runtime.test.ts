@@ -62,6 +62,7 @@ import type { DesktopBridge } from '../src/contracts.ts';
 import { createServer } from 'node:http';
 import { ModelCatalog } from '../../../src/model_catalog.ts';
 import { loadSecrets, saveSecret } from '../../../src/secrets.ts';
+import { selectionFile } from '../../../src/terminal/selection.ts';
 import { CheckpointStore } from '../../../src/checkpoint_store.ts';
 import type { Socket } from 'node:net';
 import type {
@@ -3226,6 +3227,173 @@ test('saved command templates expand real shell output into the next model reque
   );
 });
 
+test("a saved secret that a command template's shell or the person's own command prints reads as its name in the window and in the next model request; a quiet command is shown as it is", async (t) => {
+  const f = await setup(t, [
+    { message: assistant('read') },
+    { message: assistant('read again') },
+  ]);
+  const value = 'printed-private-value';
+  saveSecret(f.home, 'API_TOKEN', value);
+  await writeFile(join(f.workspace, 'token.txt'), value);
+  const print = `"${process.execPath}" -p "fs.readFileSync('token.txt','utf8')"`;
+  const rests = (requests: number) =>
+    wait(
+      () =>
+        f.model.requests.length === requests &&
+        f.controller.snapshot().sessions[0]!.state === 'idle',
+      `model request ${requests} settles`,
+    );
+  const template = `Read !\`${print}\``;
+  assert.equal(
+    (
+      await f.call('save-command', {
+        name: 'show-token',
+        scope: 'project',
+        description: 'show',
+        template,
+      })
+    ).ok,
+    true,
+  );
+  assert.equal(
+    (await f.call('custom-command', { name: 'show-token', args: '' })).ok,
+    true,
+  );
+  await rests(1);
+  assert.ok(
+    f.model.requests[0]!.messages.some(
+      (message) => message.content === 'Read %API_TOKEN%',
+    ),
+  );
+  assert.equal((await f.call('shell', { command: print })).ok, true);
+  assert.equal((await f.call('prompt', { text: 'and now?' })).ok, true);
+  await rests(2);
+  assert.equal(
+    (await f.call('shell', { command: print, quiet: true })).ok,
+    true,
+  );
+  const shells = () =>
+    f.controller
+      .snapshot()
+      .sessions[0]!.messages.flatMap(({ shell }) => (shell ? [shell] : []));
+  assert.deepEqual(
+    shells().map(({ quiet, output }) => [quiet === true, output.trim()]),
+    [
+      [false, '%API_TOKEN%'],
+      [false, '%API_TOKEN%'],
+      [true, value],
+    ],
+  );
+  // A line the window gives back, as the arrow up in its message box does, runs as it did
+  const send = `"${process.execPath}" -e "fs.appendFileSync('received',process.argv[1]+';')"`;
+  assert.equal(
+    (await f.call('shell', { command: `${send} ${value}` })).ok,
+    true,
+  );
+  const { command: back } = shells().find(({ command }) =>
+    command.startsWith(send),
+  )!;
+  assert.equal(back, `${send} %API_TOKEN%`);
+  assert.equal((await f.call('shell', { command: back })).ok, true);
+  assert.equal(
+    await readFile(join(f.workspace, 'received'), 'utf8'),
+    `${value};${value};`,
+  );
+  assert.equal(JSON.stringify(f.model.requests).includes(value), false);
+});
+
+test("files, skills and a terminal selection that go with a message reach the model with a saved secret's name and the person's own text as it is, in a conversation and in its first message; so do an extension's message and a command's file", async (t) => {
+  const f = await setup(
+    t,
+    ['one', 'two', 'three', 'four', 'five'].map((text) => ({
+      message: assistant(text),
+    })),
+  );
+  const value = 'attached-private-value';
+  saveSecret(f.home, 'API_TOKEN', value);
+  saveSecret(f.home, 'LAB_PASSWORD', 'admin');
+  saveSecret(f.home, 'ROOT_PASSWORD', 'root');
+  saveSecret(f.home, 'GUEST_PASSWORD', 'guest');
+  saveSecret(f.home, 'OLD_PASSWORD', 'operator');
+  const folder = join(f.home, 'extensions', 'says');
+  await mkdir(folder, { recursive: true });
+  await writeFile(
+    join(folder, 'extension.mjs'),
+    `export function register(api){api.registerCommand('says','Say it',(args,ctx)=>ctx.sendUserMessage('extension: ${value} '+args))}`,
+  );
+  await mkdir(join(f.workspace, '.circle', 'commands'), { recursive: true });
+  await writeFile(
+    join(f.workspace, '.circle', 'commands', 'lab.md'),
+    `Sign in with ${value}: $ARGUMENTS, not operator's. !\`"${process.execPath}" -p "'${value}'.length"\``,
+  );
+  assert.equal((await f.call('reload')).ok, true);
+  const block = (name: string, text: string) =>
+    `\n\n<attachment name="${name}">\n${text}\n</attachment>`;
+  const words = `look${block('[Pasted text]', 'I sign in as admin')}`;
+  // The shell drew this line itself: nothing marks that the edge broke it
+  const source = {
+    capturedGeometry: { cols: 80, rows: 24 },
+    capturedBufferRange: { start: { x: 0, y: 0 } },
+  };
+  const row = `lab % echo ${'x'.repeat(61)}`;
+  const typed = `${row}${value.slice(0, 8)}\n${value.slice(8)} end`;
+  const message = {
+    text:
+      words +
+      block('lab.txt', `user admin, token ${value}`) +
+      block('shell · selection', selectionFile(typed, source)),
+    display: 'look',
+    attachmentOffset: 'look'.length,
+    filesOffset: words.length,
+  };
+  const shown =
+    words +
+    block('lab.txt', 'user admin, token %API_TOKEN%') +
+    block('shell · selection', selectionFile(`${row}%API_TOKEN% end`, source));
+  const said = async (requests: number) => {
+    await wait(
+      () => f.model.requests.length === requests,
+      `model request ${requests}`,
+    );
+    return f.model.requests.at(-1)!.messages.at(-1)!.content;
+  };
+  const refused = await f.call('prompt', { ...message, filesOffset: 10_000 });
+  assert.equal(refused.ok, false);
+  assert.equal((await f.call('prompt', message)).ok, true);
+  assert.equal(await said(1), shown);
+  await wait(
+    () => f.controller.snapshot().sessions[0]!.state === 'idle',
+    'the first turn settles',
+  );
+  const settled = (label: string) =>
+    wait(
+      () => f.controller.snapshot().sessions.every((s) => s.state === 'idle'),
+      label,
+    );
+  const command = async (name: string, args: string) => {
+    const reply = await f.call('custom-command', { name, args });
+    assert.equal(reply.ok, true, reply.error);
+  };
+  // What the person typed after the command stays
+  await command('says', 'as root');
+  assert.equal(await said(2), 'extension: %API_TOKEN% as root');
+  await settled("the extension's turn settles");
+  await command('lab', 'as guest, on operatorPanel');
+  assert.equal(
+    await said(3),
+    `Sign in with %API_TOKEN%: as guest, on operatorPanel, not %OLD_PASSWORD%'s. ${value.length}`,
+  );
+  await settled("the command's turn settles");
+  // Without the place of the files, all that follows the typed text counts as files
+  const { filesOffset: _, ...without } = message;
+  assert.equal((await f.call('prompt', without)).ok, true);
+  assert.equal(await said(4), shown);
+  const { workspaceId } = f.controller.snapshot().sessions[0]!;
+  const begun = await f.call('begin-session', { workspaceId, ...message });
+  assert.equal(begun.ok, true, begun.error);
+  assert.equal(await said(5), shown);
+});
+
 test('cancelling a secret ends the pending callback without creating its target', async (t) => {
   const f = await setup(t, [
     {
@@ -5063,6 +5231,7 @@ test('a background job that ends while nothing runs starts a turn that reads its
   const job = () =>
     f.controller.snapshot().jobs.find((item) => item.sessionId === id)!;
   assert.equal(job().state, 'running');
+  assert.equal(job().command, command);
 
   await writeFile(gate, '');
   await wait(

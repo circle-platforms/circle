@@ -178,6 +178,7 @@ test('actual scripted desktop worker runs nested npm with strict system PATH thr
           BASH_ENV: '',
           CIRCLE_HOME: home,
           CIRCLE_DESKTOP_RUNTIME_HOME: home,
+          CIRCLE_DESKTOP_APP_RUN: 'fixture-run',
           CIRCLE_DESKTOP_RUNTIME_FIXTURE: fixture,
           CIRCLE_WORKBENCH_TEST_PROFILE: '1',
           CIRCLE_NO_MODELS_REFRESH: '1',
@@ -217,6 +218,23 @@ test('actual scripted desktop worker runs nested npm with strict system PATH thr
     });
     assert.equal(result.code, 0, result.stderr);
     assert.match(result.stdout, /WORKER_NPM_DONE/);
+    // Its journal says which run of the application wrote it.
+    const [workspaceData] = await readdir(
+      join(root, 'workspace-services', 'workspaces'),
+    );
+    assert.match(
+      await readFile(
+        join(
+          root,
+          'workspace-services',
+          'workspaces',
+          workspaceData!,
+          'events.jsonl',
+        ),
+        'utf8',
+      ),
+      /"epoch":"fixture-run:/,
+    );
     // Asked again, the worker sends every history whole, the turn's rows among them.
     assert.match(result.stdout, /WORKER_SENT_WHOLE/);
     const actualRequests = (await readFile(requests, 'utf8'))

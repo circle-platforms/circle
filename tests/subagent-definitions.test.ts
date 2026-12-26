@@ -9,6 +9,7 @@ import {
 } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { AgentRuntime, subagentApproval } from '../src/runtime.js';
+import { saveSecret } from '../src/secrets.js';
 import {
   defaultSettings,
   trustFolder,
@@ -403,6 +404,33 @@ test('named role subagents isolate to their own prompt and variables by default,
   assert.equal(
     narrow.slice(narrow.lastIndexOf('</variables>') + '</variables>'.length),
     wide.slice(wide.indexOf(conversation) + conversation.length),
+  );
+});
+
+test("a preloaded skill has a saved secret's name for its value, and a word of the task stays, as when the subagent loads it itself", async (t) => {
+  const paths = folders(t);
+  saveSecret(paths.home, 'API_TOKEN', 'skill-private-value');
+  saveSecret(paths.home, 'LAB_PASSWORD', 'admin');
+  const skill = join(paths.home, 'skills', 'lab');
+  mkdirSync(skill, { recursive: true });
+  writeFileSync(
+    join(skill, 'SKILL.md'),
+    '---\nname: lab\ndescription: The lab\n---\nSign in as admin with skill-private-value.\n',
+  );
+  agent(join(paths.home, 'agents'), 'tester', 'skills:\n  - lab\n');
+  const model = modelByAsker({
+    go: [reply('', [task('t', 'sign in as admin', 'tester')]), reply('done')],
+    'sign in as admin': [reply('signed in')],
+  });
+  const runtime = runtimeFor(t, paths, model);
+  await runtime.harness.run('go');
+  const first = model.requests.find((request) =>
+    askedBy(request, 'sign in as admin'),
+  )!;
+  assert.ok(
+    first.messages.some((message) =>
+      message.content.includes('Sign in as admin with %API_TOKEN%.'),
+    ),
   );
 });
 

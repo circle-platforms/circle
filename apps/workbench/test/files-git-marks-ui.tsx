@@ -88,6 +88,7 @@ function Drawer() {
       onFile={none}
       onAgentFile={none}
       onAgent={none}
+      onRunAgent={none}
       onInteraction={none}
       onDialog={none}
     />

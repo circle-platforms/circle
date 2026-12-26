@@ -2,8 +2,8 @@
 // sends with his calls, held while a request of his is queued or running and forgotten after, used where a tool names a secret and
 // never read by the model, written to a disk or given to another member's bot.
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
-import { readFileSync, readdirSync } from 'node:fs';
+import { createHash, randomUUID } from 'node:crypto';
+import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 import {
@@ -92,7 +92,12 @@ function bot(
       approvals: { id: string; status: string; toolName: string }[];
     };
   /** A message of his from his own Circle: the call brings the copies the Hub keeps, and the key. */
-  const send = (owner: string, text: string, context?: BotCallContext) => {
+  const send = (
+    owner: string,
+    text: string,
+    context?: BotCallContext,
+    files?: { name: string; size: number; sha256: string }[],
+  ) => {
     host.run(
       owner,
       {
@@ -100,6 +105,7 @@ function bot(
         conversation: conversationOf(owner),
         request: randomUUID(),
         text,
+        ...(files ? { files } : {}),
       },
       config,
       undefined,
@@ -264,6 +270,33 @@ test('the passwords he saved are named to the model like those saved in his own 
     turn.model.requests[0]!.system ?? '',
     /Secrets, which you know only by name: DEVICE_PASS/,
   );
+});
+
+test("a member's file is read to the model with the name of a password they saved, in the message it came with and in the ones after it", async (t) => {
+  const { key, copy } = saved('DEVICE_PASS', PASSWORD);
+  const turn = bot(t, [says('first'), says('second')]);
+  const body = Buffer.from(`user: alice\npassword line ${PASSWORD}\n`);
+  const sha256 = createHash('sha256').update(body).digest('hex');
+  const folder = join(
+    turn.home,
+    'files',
+    createHash('sha256').update('alice').digest('hex'),
+  );
+  mkdirSync(folder, { recursive: true, mode: 0o700 });
+  writeFileSync(join(folder, sha256), body);
+  const context = { memberSecrets: [copy], memberSecretKey: key };
+  turn.send('alice', 'what is in it?', context, [
+    { name: 'lab.txt', size: body.length, sha256 },
+  ]);
+  await turn.answered('alice', 'first');
+  turn.send('alice', 'and now?', context);
+  await turn.answered('alice', 'second');
+  assert.equal(turn.model.requests.length, 2);
+  for (const request of turn.model.requests) {
+    const said = JSON.stringify(request.messages);
+    assert.ok(said.includes('user: alice\\npassword line %DEVICE_PASS%'), said);
+    assert.equal(said.includes(PASSWORD), false);
+  }
 });
 
 test('a request that comes with no key runs without his passwords, and the tool says there is a copy and no key at the moment', async (t) => {

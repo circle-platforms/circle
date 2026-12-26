@@ -22,6 +22,7 @@ import {
   Zap,
 } from 'lucide-react';
 import type { Effort, Model, Session, SessionMode } from '../model/types';
+import { modelNote } from '../model/opencode-text';
 import { EFFORTS, MODES, sessionMode } from '../model/state';
 import { t } from '../i18n';
 import './composer.css';
@@ -271,7 +272,24 @@ export function ModelMenu({
               key={model.id}
               onSelect={() => onModel(model.id)}
             >
-              <span title={model.id}>{model.id}</span>
+              {model.name ? (
+                // Its service has a name for it: the name, the id beside it and what to know of it
+                <>
+                  <span className={MENU_PARTS.text}>
+                    <span className={MENU_PARTS.label}>{model.name}</span>
+                    {model.note && (
+                      <span className={MENU_PARTS.desc}>
+                        {modelNote(model.note)}
+                      </span>
+                    )}
+                  </span>
+                  <span className={MENU_PARTS.meta} title={model.id}>
+                    {model.id}
+                  </span>
+                </>
+              ) : (
+                <span title={model.id}>{model.id}</span>
+              )}
               {model.id === session.model && <Check size={13} />}
             </DropdownMenu.Item>
           ))}

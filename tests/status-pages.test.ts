@@ -553,6 +553,57 @@ test("an extension's result lines fold like a built-in result, and a renderer th
   }
 });
 
+test('a result that is on screen is drawn again when its extension is turned on, changed or turned off', async (t) => {
+  const home = scratch(t);
+  const root = scratch(t);
+  writeFileSync(join(root, 'notes.txt'), 'alpha\n');
+  const folder = join(home, 'extensions', 'draw');
+  mkdirSync(folder, { recursive: true });
+  const extension = (kind: string, words: string): void =>
+    writeFileSync(
+      join(folder, 'extension.mjs'),
+      `export function register(api) {
+        api.registerRenderer('tool_result:${kind}', () => ['   ${words}']);
+      }`,
+    );
+  extension('ls', 'drawn one way');
+  const model = new ScriptedModel([
+    reply('p1', '', [{ id: 'l', name: 'ls', args: { path: '.' } }]),
+    reply('p2', 'Listed.'),
+  ]);
+  const { app, ui, frame } = await attached(t, model, {
+    root,
+    home,
+    headless: false,
+  });
+  setPalette(PALETTES[0]![1]);
+  await ui.command('extensions', 'disable draw');
+  await app.submit('look around');
+  const under = (): string => {
+    const plain = frame().map(stripAnsi);
+    const call = plain.findIndex((row) => row.startsWith(' ● Ls('));
+    return plain[call + 1]!.trim();
+  };
+  const own = under();
+  assert.match(own, /^⎿ .*notes\.txt/);
+  await ui.command('extensions', 'enable draw');
+  assert.equal(under(), 'drawn one way');
+  const { rendererRev } = app.state;
+  assert.equal(under(), 'drawn one way');
+  assert.equal(app.state.rendererRev, rendererRev, 'nothing has changed');
+  extension('ls', 'drawn another way');
+  await ui.command('extensions', 'reload');
+  assert.equal(under(), 'drawn another way');
+  extension('glob', 'not of this tool');
+  await ui.command('extensions', 'reload');
+  assert.equal(under(), own);
+  extension('ls', 'drawn once more');
+  await ui.command('extensions', 'reload');
+  assert.equal(under(), 'drawn once more');
+  await ui.command('extensions', 'disable draw');
+  assert.equal(under(), own);
+});
+
 test('a card waiting for you has a yellow frame with the mode word, and a card that only says what Circle is doing has a faint one', () => {
   for (const [, p] of PALETTES) {
     setPalette(p);

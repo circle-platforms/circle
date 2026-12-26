@@ -140,10 +140,11 @@ function open(
   return runtime;
 }
 
-/** The sessions each store read is asked about, and the checkpoints it decodes. */
+/** The sessions each store read is asked about, the checkpoints it decodes and the histories it walks. */
 function reads(store: CheckpointStore) {
   const sessions: string[] = [];
   const checkpoints: string[] = [];
+  const histories: string[] = [];
   const watch = (target: object, name: string, seen: (id: unknown) => void) => {
     const methods = target as Record<string, (...args: unknown[]) => unknown>;
     const original = methods[name]!.bind(target);
@@ -157,6 +158,7 @@ function reads(store: CheckpointStore) {
     watch(store, name, session);
   watch(store.compactions, 'operations', session);
   watch(store, 'checkpoint', (id) => checkpoints.push(String(id)));
+  watch(store, 'ancestorIds', (id) => histories.push(String(id)));
   return {
     get sessions() {
       return new Set(sessions);
@@ -167,7 +169,11 @@ function reads(store: CheckpointStore) {
     get checkpoints() {
       return new Set(checkpoints);
     },
+    get histories() {
+      return new Set(histories);
+    },
     reset() {
+      histories.length = 0;
       sessions.length = 0;
       checkpoints.length = 0;
     },
@@ -201,8 +207,15 @@ test('footer totals over seventy subagents read nothing again until one writes',
   assert.equal(second.usage.input_tokens, first.usage.input_tokens + 1000);
   assert.equal(second.costs.calls, first.costs.calls + 1);
 
-  f.store.append(f.children[7]!, [answer('child-7-more', 2000, 0.125)]);
+  // Another connection's commit can have changed any session, so each is asked about again.
+  // Of their histories only what is new is decoded, and only one that was summarized is walked.
+  const added = f.store.append(f.children[7]!, [
+    answer('child-7-more', 2000, 0.125),
+  ]);
+  probe.reset();
   const third = runtime.stats();
+  assert.deepEqual(probe.checkpoints, new Set([added]));
+  assert.deepEqual(probe.histories, new Set([f.children[1]]));
   assert.equal(third.usage.input_tokens, second.usage.input_tokens + 2000);
   assert.equal(third.costs.calls, second.costs.calls + 1);
 
@@ -257,7 +270,8 @@ test('a failed read is not remembered', (t) => {
   const runtime = open(t, f.home, f.root);
   const first = runtime.stats();
   const db = (f.store as unknown as { db: DatabaseSync }).db;
-  const head = f.store.get(f.children[3]!)!.head!;
+  // One the runtime has not read, and which adds nothing to the totals
+  const head = f.store.append(f.children[3]!, [ask('child-3-more')])!;
   const parent = f.store.checkpoint(head)!.parent;
   db.prepare('UPDATE checkpoints SET parent = ? WHERE id = ?').run(head, head);
   assert.throws(() => runtime.stats(), /checkpoint ancestry cycle/);
