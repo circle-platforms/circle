@@ -35,7 +35,8 @@ export function atContextNoticeThreshold(budget: {
  * is, so it can keep what it still needs first. `context` names the current context (the
  * summary's cutoff, or none yet) and goes into the notice's id, which the model never sees: a
  * notice the summary kept among the newest messages belongs to the context before, so the
- * next context hears it again. A subagent has no compact_conversation.
+ * next context hears it again. A subagent has no compact_conversation, and its work ends with
+ * the first message that calls no tool.
  */
 export function contextReminder(
   projected: Message[],
@@ -61,7 +62,7 @@ export function contextReminder(
     return undefined;
   const keep = canCompact
     ? 'keep what you still need (open steps, decisions, file paths) in the todo list or a file, or call compact_conversation at a good stopping point with a hint of what to keep'
-    : 'state what you still need (open steps, decisions, file paths) in your next message, so the summary keeps it';
+    : 'state what you still need (open steps, decisions, file paths) in the text beside your next tool call, so the summary keeps it; a message without a call would end your work';
   return {
     id: prefix + randomUUID(),
     role: 'user',

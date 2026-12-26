@@ -275,7 +275,7 @@ test('in code page 936 the model reads command output, job notices, tails and jo
     '\r\nMicrosoft Windows [版本 10.0.26200.9711]\r\n中文测试\r\n\nExit code: 0',
   );
   const last = model.requests[2]!.messages;
-  assert.equal(toolResult(last, 'log'), '1: 中文测试');
+  assert.equal(toolResult(last, 'log'), '1\t中文测试');
   const notice = last.find((message) => message.internal === 'job_notice');
   // The tail starts inside the long line, which it leaves out.
   assert.match(notice!.content as string, /Last output:\n中文测试\n/);

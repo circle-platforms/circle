@@ -504,6 +504,7 @@ rmdirSync(${JSON.stringify(stands)});
 for (const argv of [
   ['--version'],
   ['--print-home'],
+  ['--print-build'],
   ['-p', 'hello'],
   ['-p', 'hello', ${JSON.stringify(dirs.workspace)}],
 ]) console.log('exit', await main(argv));`,
@@ -519,7 +520,7 @@ for (const argv of [
     // The last names its folder in full: what stops it is that nothing is set up here
     assert.deepEqual(
       ran.stdout.match(/exit \d/g),
-      ['exit 0', 'exit 0', 'exit 1', 'exit 2'],
+      ['exit 0', 'exit 0', 'exit 0', 'exit 1', 'exit 2'],
       ran.stderr,
     );
     assert.match(ran.stdout, /^\d+\.\d+\.\d+\nexit 0\n/);

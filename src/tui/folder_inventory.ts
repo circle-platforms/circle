@@ -43,7 +43,11 @@ function real(path: string): string {
   }
 }
 
-export function folderInventory(workspace: string): FolderItem[] {
+/** `leftOut` says which of the instruction files found are not to be listed. */
+export function folderInventory(
+  workspace: string,
+  leftOut: (path: string) => boolean = () => false,
+): FolderItem[] {
   const folder = real(workspace);
   const inside = (path: string): boolean => {
     const rel = relative(folder, real(path));
@@ -77,7 +81,7 @@ export function folderInventory(workspace: string): FolderItem[] {
       .slice(0, -1)
       .reverse()
       .flatMap((parent) => folderInstructionPaths(parent, found, folder)),
-  ];
+  ].filter((path) => !leftOut(path));
   if (instructions.length)
     items.push({
       kind: 'instructions',

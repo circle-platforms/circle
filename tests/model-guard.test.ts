@@ -14,6 +14,7 @@ import {
   backoffMs,
   rateLimitBudget,
   modelRetryLimit,
+  workflowPatienceMs,
   RetriesExhausted,
 } from '../src/model_guard.js';
 import { GatewayModel } from '../src/model.js';
@@ -432,6 +433,33 @@ test('each timeout doubles how long the next request waits for the answer to sta
   assert.equal(result.message.content, 'whole');
   assert.equal(attempts, 2);
 });
+test('an answer that breaks off with an error in its stream is asked for again, however long it had run', async () => {
+  let now = 0,
+    attempts = 0;
+  const guard = new ModelGuard(() => false, {
+    wait: async (ms) => {
+      now += ms;
+    },
+    now: () => now,
+  });
+  const result = await guard.execute(request(), async (current) => {
+    if (++attempts > 2) return answer('whole');
+    current.token('half an ans');
+    // Longer than the time a kind of failure is retried for: it counts from the failure.
+    now += 20 * 60_000;
+    throw new OpenAI.APIError(
+      undefined,
+      {
+        code: 'INTERNAL',
+        message: 'h2 protocol error: error reading a body from connection',
+      },
+      undefined,
+      undefined,
+    );
+  });
+  assert.equal(result.message.content, 'whole');
+  assert.equal(attempts, 3);
+});
 test('a request that times out waits longer the next time, so a slow endpoint answers in the end', async (t) => {
   const before = process.env.CIRCLE_LLM_TIMEOUT;
   process.env.CIRCLE_LLM_TIMEOUT = '5';
@@ -799,6 +827,155 @@ test('a rate limit that lifts after the last try fails at once with what the end
   );
 });
 
+/** One request to a service that fails until `upAt`. The clock moves only while the guard waits. */
+async function outage(
+  failure: () => Error,
+  upAt: number,
+  options: {
+    unattended?: boolean;
+    patienceMs?: number;
+    recovery?: ModelRequest['recovery'];
+    /** The service answers another request that is sent after each failure. */
+    answersOthers?: boolean;
+    /** The answer begins before it fails. */
+    begins?: boolean;
+  } = {},
+) {
+  let clock = 0;
+  const sends: number[] = [];
+  const service = crypto.randomUUID();
+  const settings = {
+    service,
+    now: () => clock,
+    random: () => 0.5,
+    patienceMs: options.patienceMs,
+    wait: async (milliseconds: number) => {
+      clock += milliseconds;
+    },
+  };
+  const other = new ModelGuard(() => false, settings);
+  const outcome = await new ModelGuard(() => false, settings)
+    .execute(
+      {
+        ...request(),
+        unattended: options.unattended ?? true,
+        recovery: options.recovery,
+      },
+      async (sent) => {
+        sends.push(clock);
+        if (clock >= upAt) return answer('answered');
+        if (options.answersOthers) {
+          clock++;
+          await other.execute(request(), async () => answer('another'));
+        }
+        if (options.begins) sent.token('The answer be');
+        throw failure();
+      },
+    )
+    .then(
+      (response) => String(response.message.content),
+      (failed: unknown) =>
+        failed instanceof RetriesExhausted
+          ? 'gave up'
+          : failed instanceof Error
+            ? failed.message
+            : 'error',
+    );
+  return { outcome, sends: sends.length, last: sends.at(-1)! };
+}
+const minutes = (count: number) => count * 60_000;
+const lostNetwork = () =>
+  new OpenAI.APIConnectionError({
+    cause: Object.assign(new Error('reset'), { code: 'ECONNRESET' }),
+  });
+
+test("a workflow's agent waits out a rate limit, an overload, a failing service and a lost network, where any other request gives up", async () => {
+  for (const failure of [
+    () => error(429, 'too many requests'),
+    () => error(503, 'the service is overloaded'),
+    () => error(529, 'overloaded'),
+    () => error(500, 'internal error'),
+    lostNetwork,
+  ]) {
+    const label = failure().message;
+    const waited = await outage(failure, minutes(90));
+    assert.equal(waited.outcome, 'answered', label);
+    assert.ok(waited.last < minutes(90) + 130_000, label);
+    // It asks no more often than at the longest pause between two tries
+    assert.ok(waited.sends < 220, `${label}: ${waited.sends} requests`);
+    const usual = await outage(failure, minutes(90), { unattended: false });
+    assert.equal(usual.outcome, 'gave up', label);
+    assert.ok(usual.last <= minutes(10), label);
+  }
+});
+
+test('the wait of an unattended request ends with its patience, and does not begin for a used-up quota or a refused key', async () => {
+  const over = await outage(lostNetwork, minutes(180));
+  assert.equal(over.outcome, 'gave up');
+  assert.ok(over.last > minutes(115) && over.last <= minutes(125));
+  const short = await outage(lostNetwork, minutes(180), {
+    patienceMs: minutes(20),
+  });
+  assert.ok(short.last > minutes(15) && short.last <= minutes(25));
+  assert.deepEqual(
+    await outage(lostNetwork, minutes(180), { patienceMs: 0 }),
+    await outage(lostNetwork, minutes(180), { unattended: false }),
+  );
+  for (const failure of [
+    () => error(402, 'payment required'),
+    () => error(429, 'You exceeded your current quota'),
+    () => error(401, 'incorrect API key'),
+  ])
+    assert.equal((await outage(failure, minutes(180))).sends, 1);
+
+  assert.equal(workflowPatienceMs({}), minutes(120));
+  assert.equal(workflowPatienceMs({ CIRCLE_WORKFLOW_PATIENCE_MS: '0' }), 0);
+  assert.equal(
+    workflowPatienceMs({ CIRCLE_WORKFLOW_PATIENCE_MS: '600000' }),
+    minutes(10),
+  );
+  assert.equal(
+    workflowPatienceMs({ CIRCLE_WORKFLOW_PATIENCE_MS: 'soon' }),
+    minutes(120),
+  );
+});
+
+test('a failure of one request alone keeps the usual limits, and an overload or a lost network does not', async () => {
+  const alone = await outage(() => error(500, 'internal error'), minutes(90), {
+    answersOthers: true,
+  });
+  assert.equal(alone.outcome, 'gave up');
+  assert.ok(alone.last <= minutes(10));
+  for (const failure of [
+    () => error(503, 'the service is overloaded'),
+    () => error(429, 'too many requests'),
+    lostNetwork,
+  ])
+    assert.equal(
+      (await outage(failure, minutes(90), { answersOthers: true })).outcome,
+      'answered',
+      failure().message,
+    );
+  // The endpoint was reached each time: no outage
+  const brokenOff = await outage(lostNetwork, minutes(90), { begins: true });
+  assert.deepEqual([brokenOff.outcome, brokenOff.sends], ['gave up', 11]);
+});
+
+test('an outage that is waited out takes nothing from what a summary may repeat', async () => {
+  const { RecoveryBudget } = await import('../src/request_budget.js');
+  const recovery = new RecoveryBudget(2);
+  assert.equal(
+    (await outage(lostNetwork, minutes(60), { recovery })).outcome,
+    'answered',
+  );
+  assert.equal(recovery.used, 0);
+  assert.equal(
+    (await outage(lostNetwork, minutes(60), { recovery, unattended: false }))
+      .outcome,
+    'compaction recovery budget exhausted',
+  );
+});
+
 test('the selected endpoint determines the effort sent by normal and title calls', async (t) => {
   const calls: unknown[] = [];
   const base = await gateway(t, (_req, res, body) => {
@@ -1052,29 +1229,27 @@ async function moonshot(
 /** A Chat Completions endpoint that thinks, answers, and keeps every request it was sent. */
 async function thinker(
   t: Parameters<typeof scratch>[0],
-  refuse = false,
+  refusal?: string,
+  field = 'reasoning_content',
 ): Promise<{ base: string; bodies: Record<string, any>[] }> {
   const bodies: Record<string, any>[] = [];
   const base = await gateway(t, (_request, response, body) => {
     bodies.push(body);
     const sentBack = (body.messages as Record<string, unknown>[]).some(
-      (message) => 'reasoning_content' in message,
+      (message) => 'reasoning_content' in message || 'reasoning' in message,
     );
-    if (refuse && sentBack) {
+    if (refusal && sentBack) {
       response.writeHead(400, { 'Content-Type': 'application/json' });
       response.end(
         JSON.stringify({
-          error: {
-            type: 'invalid_request_error',
-            message: 'messages[1]: unknown field reasoning_content',
-          },
+          error: { type: 'invalid_request_error', message: refusal },
         }),
       );
       return;
     }
     response.writeHead(200, { 'Content-Type': 'text/event-stream' });
-    chunk(response, { reasoning_content: 'weigh the options, ' });
-    chunk(response, { reasoning_content: 'then pick one' });
+    chunk(response, { [field]: 'weigh the options, ' });
+    chunk(response, { [field]: 'then pick one' });
     chunk(response, { content: `answer ${bodies.length}` }, 'stop');
     response.end('data: [DONE]\n\n');
   });
@@ -1088,12 +1263,15 @@ const followUp = (first: ModelResponse): ModelRequest => ({
     { id: 'next', role: 'user', content: 'and then?' },
   ],
 });
-const sentReasoning = (body: Record<string, any>): unknown[] =>
+const sentReasoning = (
+  body: Record<string, any>,
+  field = 'reasoning_content',
+): unknown[] =>
   (body.messages as Record<string, unknown>[])
     .filter((message) => message.role === 'assistant')
-    .map((message) => message.reasoning_content);
+    .map((message) => message[field]);
 
-test('a Moonshot route is sent the reasoning it wrote back with the response, and a gateway that is not one is not', async (t) => {
+test('an endpoint is sent the reasoning its model wrote back with the response, in the field it came in, whether the catalog knows it or not', async (t) => {
   const { base, bodies } = await thinker(t);
   const kimi = await moonshot(t, base);
   const first = await kimi.complete(request());
@@ -1105,14 +1283,68 @@ test('a Moonshot route is sent the reasoning it wrote back with the response, an
   ]);
   assert.equal(bodies[1]!.messages[2].content, 'answer 1');
 
-  // A gateway the catalog does not know keeps the reasoning and sends none of it
   const plain = model(t, base);
   const plainFirst = await plain.complete(request());
   assert.equal(plainFirst.message.thinking, 'weigh the options, then pick one');
+  assert.equal(plainFirst.message.thinking_field, undefined);
   await plain.complete(followUp(plainFirst));
-  assert.deepEqual(sentReasoning(bodies[3]!), [undefined]);
+  assert.deepEqual(sentReasoning(bodies[3]!), [
+    'weigh the options, then pick one',
+  ]);
+
+  // Some call it `reasoning`, and may refuse the other name
+  const short = await thinker(t, undefined, 'reasoning');
+  const named = model(t, short.base);
+  const shortFirst = await named.complete(request());
+  assert.equal(shortFirst.message.thinking_field, 'reasoning');
+  await named.complete(followUp(shortFirst));
+  assert.deepEqual(sentReasoning(short.bodies[1]!, 'reasoning'), [
+    'weigh the options, then pick one',
+  ]);
+  assert.deepEqual(sentReasoning(short.bodies[1]!), [undefined]);
 });
-test("the reasoning sent back is the connection's own, and a model's setting turns it on or off", async (t) => {
+test('an answer stored without the name of its field costs the others nothing where the endpoint takes one name only', async (t) => {
+  const bodies: Record<string, any>[] = [];
+  const base = await gateway(t, (_request, response, body) => {
+    bodies.push(body);
+    if (JSON.stringify(body.messages).includes('reasoning_content')) {
+      response.writeHead(400, { 'Content-Type': 'application/json' });
+      response.end(
+        JSON.stringify({
+          error: { message: "property 'reasoning_content' is unsupported" },
+        }),
+      );
+      return;
+    }
+    response.writeHead(200, { 'Content-Type': 'text/event-stream' });
+    // Some name both fields and leave one empty
+    chunk(response, { reasoning_content: '', reasoning: 'a thought' });
+    chunk(response, { content: 'answer' }, 'stop');
+    response.end('data: [DONE]\n\n');
+  });
+  const named = model(t, base);
+  const { message } = await named.complete(request());
+  assert.equal(message.thinking, 'a thought');
+  assert.equal(message.thinking_field, 'reasoning');
+  const old = { ...message, id: 'old', thinking_field: undefined };
+  await named.complete({
+    ...request(),
+    messages: [
+      { id: 'user', role: 'user', content: 'hello' },
+      old,
+      { id: 'more', role: 'user', content: 'and?' },
+      message,
+      { id: 'next', role: 'user', content: 'and then?' },
+    ],
+  });
+  assert.equal(bodies.length, 3);
+  assert.deepEqual(sentReasoning(bodies[2]!), [undefined, undefined]);
+  assert.deepEqual(sentReasoning(bodies[2]!, 'reasoning'), [
+    undefined,
+    'a thought',
+  ]);
+});
+test("the reasoning sent back is the connection's own, and a model's setting turns it off", async (t) => {
   const { base, bodies } = await thinker(t);
   const kimi = await moonshot(t, base);
   const first = await kimi.complete(request());
@@ -1130,28 +1362,30 @@ test("the reasoning sent back is the connection's own, and a model's setting tur
   );
   assert.deepEqual(sentReasoning(bodies.at(-1)!), [undefined]);
 
-  // `replay_reasoning: false` leaves it out on a Moonshot route
   const off = await moonshot(t, base, 'kimi-k3.1-pro', {
     replay_reasoning: false,
   });
   await off.complete(followUp(await off.complete(request())));
   assert.deepEqual(sentReasoning(bodies.at(-1)!), [undefined]);
-
-  // `replay_reasoning: true` sends it on a gateway the catalog does not know
-  const home = scratch(t);
-  const settings = defaultSettings();
-  settings.auth.base_url = base;
-  settings.auth.model = 'test-model';
-  settings.models['test-model'] = { replay_reasoning: true };
-  saveCredentials({ api_key: 'fake-key' }, home);
-  const on = new GatewayModel(settings, home);
-  await on.complete(followUp(await on.complete(request())));
-  assert.deepEqual(sentReasoning(bodies.at(-1)!), [
-    'weigh the options, then pick one',
-  ]);
 });
-test('an endpoint that refuses reasoning_content is sent the request again without it, and none after that', async (t) => {
-  const { base, bodies } = await thinker(t, true);
+test('an endpoint that refuses the reasoning is sent the request again without it, and none after that', async (t) => {
+  // The same with the other name for it
+  const other = await thinker(
+    t,
+    "'messages.2' : property 'reasoning' is unsupported",
+    'reasoning',
+  );
+  const named = model(t, other.base);
+  const again = await named.complete(followUp(await named.complete(request())));
+  assert.equal(again.message.content, 'answer 3');
+  assert.deepEqual(sentReasoning(other.bodies[2]!, 'reasoning'), [undefined]);
+  await named.complete(followUp(again));
+  assert.equal(other.bodies.length, 4);
+
+  const { base, bodies } = await thinker(
+    t,
+    'messages[1]: unknown field reasoning_content',
+  );
   const kimi = await moonshot(t, base);
   const first = await kimi.complete(request());
   const second = await kimi.complete(followUp(first));
@@ -1170,9 +1404,20 @@ test('an endpoint that refuses reasoning_content is sent the request again witho
   const refusal = error(400, 'messages[1]: unknown field reasoning_content');
   assert.equal(isReasoningContentError(refusal), true);
   assert.deepEqual(rejectedParameters(refusal), []);
-  assert.equal(
-    isReasoningContentError(error(500, 'reasoning_content failed')),
-    false,
+  for (const [status, text] of [
+    [500, 'reasoning_content failed'],
+    // About the depth, not about a message
+    [400, 'reasoning_effort: this model does not support reasoning'],
+    [400, 'messages with images are not supported when reasoning is on'],
+    // The opposite: it wants the field
+    [400, 'messages[3].reasoning_content is missing'],
+  ] as const)
+    assert.equal(isReasoningContentError(error(status, text)), false, text);
+  assert.ok(
+    rejectedParameters(
+      error(400, 'reasoning_effort is not supported: no reasoning here'),
+    ).includes('reasoning_effort'),
+    'the depth is still left out where it is refused',
   );
 });
 

@@ -24,7 +24,9 @@ import { ScriptedModel } from '../src/testing.js';
 import { defaultSettings } from '../src/settings.js';
 import type { Message, ModelResponse, Tool } from '../src/types.js';
 import { emptyUsage } from '../src/types.js';
+import { palette } from '../src/ink/theme.js';
 import { InteractionQueue } from '../src/tui/interaction_queue.js';
+import { noticeRows } from '../src/tui/tool_rows.js';
 import { installExitGuard } from '../src/exit_guard.js';
 import {
   scratch,
@@ -450,6 +452,70 @@ test('the notice of a finished subagent carries its report once, not the tail of
     /Last output:\n[\s\S]*the endpoint rejected the request \(429\)$/,
   );
   assert.ok(why.length < 4096 + 400, `${why.length} characters`);
+});
+test("the notice of a workflow's run says how many of its agents ended without a result, beside those that handed one back, and stays as it was when all did", async (t) => {
+  const root = scratch(t);
+  const jobs = new JobRegistry(new Sandbox(root, join(root, 'data')));
+  cleanup(t, () => jobs.close().then(() => {}));
+  const result = join(root, 'result.txt');
+  writeFileSync(result, '{\n  "written": 37\n}');
+  const none = { returned: 40, without: 0 };
+  const some = { returned: 37, without: 3 };
+  const said =
+    "Subagents: 37 handed back a result, 3 ended without one. /workflow_runs/w0000000a/run.json has each one's state and error.\n";
+  const p = palette();
+  for (const [how, agents, line, rest, colour] of [
+    ['done', none, '', 'Result:\n{\n  "written": 37\n}', p.green],
+    ['done', some, said, 'Result:\n{\n  "written": 37\n}', p.green],
+    ['failed', none, '', 'Last output:\nno plan', p.red],
+    ['failed', some, said, 'Last output:\nno plan', p.red],
+    ['stopped', some, said, 'Last output:\n(empty)', p.dim],
+  ] as const) {
+    const { id } = jobs.startAgent(
+      'workflow audit',
+      { sessionId: 'lead' },
+      async (signal, _log, job) => {
+        job.workflow!.agents = agents;
+        if (how === 'failed') throw new Error('no plan');
+        if (how === 'stopped') await delay(10_000, undefined, { signal });
+        return 'written';
+      },
+      undefined,
+      {
+        workflow: { run: 'w0000000a', name: 'audit', result },
+        failure: 'script error',
+      },
+    );
+    if (how === 'stopped') {
+      await delay(0);
+      await jobs.stop(id, 'user');
+    }
+    await jobs.wait([id], 5, new AbortController().signal);
+    const job = jobs.get(id)!;
+    assert.equal(job.status, how);
+    const notice = jobNotice(job);
+    const [first] = notice.split('\n');
+    assert.match(
+      first!,
+      new RegExp(
+        `^${id} · agent · ${how}\\b.* · workflow audit · output \\S+$`,
+      ),
+    );
+    assert.equal(notice.slice(first!.length + 1), line + rest);
+    // The person's line keeps its form, which the terminal takes the colour from, and ends with the same number
+    const [told] = jobs.takeNotices('lead');
+    assert.match(
+      told!.display!,
+      new RegExp(
+        `^◆ ${id} ${how}${how === 'failed' ? ' · script error' : ''} · workflow audit · \\d+s${line ? ' · 3 of 40 agents without a result' : ''}$`,
+      ),
+    );
+    assert.ok(
+      noticeRows(told!.display!, 120)[0]!.startsWith(
+        ` ${colour}◆${p.reset} ${p.dim}${id} ${how}`,
+      ),
+    );
+  }
 });
 test('subagent reports are logged and stopping awaits the asynchronous cancellation cleanup', async (t) => {
   const root = scratch(t);

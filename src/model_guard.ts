@@ -78,6 +78,21 @@ export function rateLimitBudget(
     deadlineMs: patience,
   };
 }
+const WORKFLOW_PATIENCE_MS = 2 * 60 * 60_000;
+/**
+ * How long a request of a workflow's agent waits out an outage. Nobody sits before a workflow that runs for
+ * hours, and an agent that ends takes its work with it. `0` keeps the limits of any other request.
+ */
+export function workflowPatienceMs(
+  env: Record<string, string | undefined> = process.env,
+): number {
+  const raw = env.CIRCLE_WORKFLOW_PATIENCE_MS?.trim();
+  return raw && /^\d{1,10}$/.test(raw) ? Number(raw) : WORKFLOW_PATIENCE_MS;
+}
+/** An endpoint that says it is overloaded; 529 is Anthropic's. */
+const OVERLOADED = [503, 529];
+// When the newest request was sent that a service has answered in full.
+const answeredSend = new Map<string, number>();
 export function envFlag(name: string): boolean {
   return !['0', 'false', 'off', 'no'].includes(
     (process.env[name] || '1').trim().toLowerCase(),
@@ -406,17 +421,62 @@ export function isExtraContentError(error: unknown): boolean {
   if (![400, 422].includes(statusOf(error) ?? 0)) return false;
   return /\bextra_content\b/i.test(String(record(error).message || error));
 }
-/** An endpoint that will not take a response's `reasoning_content` back. */
-export function isReasoningContentError(error: unknown): boolean {
+/** Words with which an endpoint refuses a field that it was sent, and never asks for one. */
+const REFUSES_FIELD =
+  /\b(?:extra_forbidden|unknown|unsupported|unexpected|unrecognized)\b|\bnot (?:permitted|allowed|accepted|supported)\b|\badditional ?propert/i;
+/**
+ * An endpoint that wants the reasoning of its model's earlier answers back and found one
+ * without it, as after a change of model. DeepSeek names `reasoning_content`,
+ * `content[].thinking` or `reasoning_text`, by protocol, and says that it "must be passed back
+ * to the API". A refusal of the field can hold such words too, of another field or quoted.
+ */
+export function isMissingReasoningError(error: unknown): boolean {
   if (![400, 422].includes(statusOf(error) ?? 0)) return false;
-  return /\breasoning_content\b/i.test(String(record(error).message || error));
+  const text = String(record(error).message || error);
+  return (
+    !REFUSES_FIELD.test(text) &&
+    /\breasoning_(?:content|text)\b|\bcontent\[\d*\]\.thinking\b/i.test(text) &&
+    /\bmust be (?:passed|provided|included)\b|\bmissing\b|\brequired\b/i.test(
+      text,
+    )
+  );
 }
+/**
+ * An endpoint that will not take a response's reasoning back, in `reasoning_content` or in the
+ * `reasoning` of a message. That name alone may be about the depth: it counts where the text
+ * points into a message, or where a message was `sent` with it.
+ */
+export function isReasoningContentError(
+  error: unknown,
+  sent?: ReadonlySet<string>,
+): boolean {
+  if (![400, 422].includes(statusOf(error) ?? 0)) return false;
+  const text = String(record(error).message || error);
+  if (isMissingReasoningError(error)) return false;
+  if (/\breasoning_content\b/i.test(text)) return true;
+  const named = /\breasoning\b(?![._ ]?(?:effort|summary)\b)/i.test(text);
+  return (
+    named &&
+    (sent?.has('reasoning')
+      ? REFUSES_FIELD.test(text)
+      : /\bmessages?(?:\.|\[)\d[^]*['"`.]reasoning\b/i.test(text))
+  );
+}
+/** A refusal as malformed that names nothing Circle can mend: no missing field, no parameter, no length. */
+export const isUnexplainedRefusal = (error: unknown): boolean =>
+  [400, 422].includes(statusOf(error) ?? 0) &&
+  !isContextLimitError(error) &&
+  !isMissingReasoningError(error) &&
+  !isMissingThoughtSignatureError(error) &&
+  !isExtraContentError(error) &&
+  !rejectedParameters(error).length;
 export function rejectedParameters(error: unknown): string[] {
   if (
     isThinkingSignatureError(error) ||
     isEncryptedReasoningError(error) ||
     isMissingThoughtSignatureError(error) ||
     isExtraContentError(error) ||
+    isMissingReasoningError(error) ||
     isReasoningContentError(error)
   )
     return [];
@@ -468,6 +528,7 @@ export function rejectedParameters(error: unknown): string[] {
     // Before `thinking`: a breakpoint's place may name the block it sits on.
     'cache_control',
     'prompt_cache_key',
+    'preserve_thinking',
     'betas',
     'anthropic-beta',
     'reasoning_effort',
@@ -487,6 +548,10 @@ export interface GuardOptions {
   now?: () => number;
   random?: () => number;
   stallMs?: number;
+  /** For an `unattended` request, instead of `CIRCLE_WORKFLOW_PATIENCE_MS`. */
+  patienceMs?: number;
+  /** Names the service, whose answers to other requests show that it is up. */
+  service?: string;
 }
 const REPEAT_REMINDERS = [
   'You have been repeating the same text without progress. Stop and take a different approach: produce a small useful piece, call the intended tool now, or state the blocker. Do not repeat the text.',
@@ -511,19 +576,30 @@ export class ModelGuard {
         ? Math.min(MAX_RETRIES, configured)
         : DEFAULT_RETRIES;
     let retries = 0;
+    // Of them, those since the limits began to count: an outage that is waited out starts them again.
+    let tries = 0;
     let timeouts = 0;
     const exhausted = (error: unknown) =>
       retries ? new RetriesExhausted(error, retries) : error;
+    const patience =
+      request.unattended && limit > 0
+        ? (this.options.patienceMs ?? workflowPatienceMs())
+        : 0;
+    const service = this.options.service ?? '';
     // A provider can resend the request with compatibility fields removed. Count
     // that physical send here too, without counting it again in the outer loop.
     const retrySend = (error: unknown) => {
       request.signal.throwIfAborted();
-      if (retries >= limit) throw exhausted(error);
-      request.recovery?.take();
+      if (tries >= limit) throw exhausted(error);
+      // What a summary may repeat is no measure for an outage that is waited out
+      if (!patience) request.recovery?.take();
       retries++;
+      tries++;
     };
     const now = this.options.now ?? Date.now;
-    const started = now();
+    let since = now();
+    let failedAt: number | undefined;
+    let othersAnswered = false;
     const budgets = this.options.budgets ?? {
       ...BUDGETS,
       rate_limit: rateLimitBudget(),
@@ -540,7 +616,7 @@ export class ModelGuard {
     };
     while (true) {
       request.signal.throwIfAborted();
-
+      const sentAt = now();
       const controller = new AbortController();
       const signal = AbortSignal.any([request.signal, controller.signal]);
       let yielded = false;
@@ -593,7 +669,12 @@ export class ModelGuard {
         },
       };
       try {
-        return await handler(guarded, retrySend);
+        const response = await handler(guarded, retrySend);
+        answeredSend.set(
+          service,
+          Math.max(sentAt, answeredSend.get(service) ?? sentAt),
+        );
+        return response;
       } catch (original) {
         request.signal.throwIfAborted();
         if (original instanceof RetriesExhausted) throw original;
@@ -634,8 +715,26 @@ export class ModelGuard {
         const kind = errorKind(error);
         // A timeout or a dropped connection is sent again even after part of the answer
         // came (a proxy's own timeout drops it): nothing of that part is kept
-        if (yielded && kind !== 'timeout' && kind !== 'network') throw error;
-        if (!yielded && drops < 4 && retries < limit) {
+        if (
+          yielded &&
+          kind !== 'timeout' &&
+          kind !== 'network' &&
+          kind !== 'inband'
+        )
+          throw error;
+        // An answer that had begun ran as long as it ran: the time to give up in counts from its failure.
+        if (yielded) since = now();
+        failedAt ??= now();
+        if (
+          patience &&
+          !othersAnswered &&
+          (answeredSend.get(service) ?? failedAt) > failedAt
+        ) {
+          othersAnswered = true;
+          since = now();
+          tries = 0;
+        }
+        if (!yielded && drops < 4 && tries < limit) {
           let dropped = false;
           for (const parameter of rejectedParameters(error))
             if (this.dropParameter(parameter)) {
@@ -661,11 +760,6 @@ export class ModelGuard {
           this.options.budgets || kind === 'inband'
             ? Math.min(limit, budget.maxRetries)
             : limit;
-        if (
-          retries >= max ||
-          (budget.deadlineMs > 0 && now() - started >= budget.deadlineMs)
-        )
-          throw exhausted(error);
         // The endpoint said when to come back, and that is after this request's last try: asking again before then
         // only delays its answer. A monthly quota that reset sixteen days later kept each agent silent for ten minutes.
         const comeBackMs =
@@ -673,14 +767,25 @@ export class ModelGuard {
         const waitMs =
           comeBackMs ??
           backoffMs(kind, retries, error, this.options.random, budgets);
+        const spent =
+          tries >= max ||
+          (budget.deadlineMs > 0 &&
+            (now() - since >= budget.deadlineMs ||
+              now() - since + waitMs > budget.deadlineMs));
+        // A limit lifts, and a network comes back. Another failure may be of this request alone: it is taken
+        // for an outage while the service answers no request sent after it. An answer had begun: no outage.
+        const waitsOut =
+          !yielded &&
+          now() - failedAt + waitMs <= patience &&
+          (kind === 'rate_limit' ||
+            kind === 'network' ||
+            OVERLOADED.includes(httpStatus(error) ?? 0) ||
+            !othersAnswered);
         // A long Retry-After is a single wait. A timer larger than Node accepts
         // would wake immediately and retry before the endpoint allows it.
-        if (
-          waitMs > 2_147_483_647 ||
-          (budget.deadlineMs > 0 &&
-            now() - started + waitMs > budget.deadlineMs)
-        )
+        if (waitMs > 2_147_483_647 || (spent && !waitsOut))
           throw exhausted(error);
+        if (spent) tries = 0;
         // Each timeout doubles how long the next request waits for the answer to start
         if (kind === 'timeout')
           current = {
@@ -690,7 +795,7 @@ export class ModelGuard {
         notice({
           event: 'retry',
           kind,
-          attempt: retries + 1,
+          attempt: tries + 1,
           max,
           wait_ms: waitMs,
         });
@@ -704,7 +809,8 @@ export class ModelGuard {
             })
           )(waitMs, request.signal);
           request.signal.throwIfAborted();
-          if (budget.deadlineMs > 0 && now() - started > budget.deadlineMs)
+          if (spent) since = now();
+          if (budget.deadlineMs > 0 && now() - since > budget.deadlineMs)
             throw exhausted(error);
           retrySend(error);
           request.retryWait?.(false);

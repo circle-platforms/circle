@@ -29,6 +29,7 @@ import {
 } from './jobs.js';
 import { envFlag } from './model_guard.js';
 import {
+  DEFAULT_LINES,
   MAX_LINE_CHARS,
   readTextWindow,
   readTextContentWindow,
@@ -132,6 +133,15 @@ export interface ToolHooks {
     question: string,
     context: ToolContext,
   ) => Promise<{ model: string; text: string }>;
+}
+/** How many paths one `glob` answer lists. */
+const GLOB_LIMIT = 5000;
+/** What `glob` answers. That paths were left out stands before them: of a long answer the model is given the start. */
+export function pathList(paths: string[], limit = GLOB_LIMIT): string {
+  const shown = paths.slice(0, limit).join('\n');
+  return paths.length > limit
+    ? `Note: the first ${limit} of ${paths.length} paths. Narrow the pattern or the path to see the rest.\n\n${shown}`
+    : shown;
 }
 const string = (args: Record<string, unknown>, ...keys: string[]): string => {
   for (const key of keys)
@@ -311,7 +321,7 @@ export function buildTools(sandbox: Sandbox, hooks: ToolHooks = {}): Tool[] {
         },
         limit: {
           type: 'integer',
-          default: 2000,
+          default: DEFAULT_LINES,
           description: 'Maximum lines; non-positive values request no lines',
         },
         char_offset: {
@@ -367,7 +377,10 @@ export function buildTools(sandbox: Sandbox, hooks: ToolHooks = {}): Tool[] {
         return `Read ${attachment.filename} (${attachment.mime_type}${size ? ', ' + size : ''}) as an attachment.`;
       }
       const offset = Math.max(0, Math.trunc(Number(args.offset ?? 0)));
-      const limit = Math.max(0, Math.trunc(Number(args.limit ?? 2000)));
+      const limit =
+        args.limit === undefined || args.limit === null
+          ? undefined
+          : Math.max(0, Math.trunc(Number(args.limit)));
       const charOffset = Math.max(0, Math.trunc(Number(args.char_offset ?? 0)));
       const charLimit = Math.max(
         1,
@@ -465,10 +478,12 @@ export function buildTools(sandbox: Sandbox, hooks: ToolHooks = {}): Tool[] {
         throw new Error(
           'Found multiple matches for oldString. Provide more surrounding lines or use replaceAll.',
         );
+      // By a function: in a text, `$'`, `$&` and `$$` would stand for parts of the file
+      const put = (): string => replacement;
       const replaced =
         args.replace_all || args.replaceAll
-          ? content.replaceAll(old, replacement)
-          : content.replace(old, replacement);
+          ? content.replaceAll(old, put)
+          : content.replace(old, put);
       const memory = sandbox.isMemoryFileFor(context.sessionId, path);
       const edited = memory ? memoryFileText(replaced) : replaced;
       if (worthRecording(path, context))
@@ -572,11 +587,7 @@ export function buildTools(sandbox: Sandbox, hooks: ToolHooks = {}): Tool[] {
         ignore: ['**/.git/**', '**/node_modules/**'],
         follow: false,
       });
-      return matches
-        .sort()
-        .slice(0, 5000)
-        .map((path) => join(cwd, path))
-        .join('\n');
+      return pathList(matches.sort().map((path) => join(cwd, path)));
     },
   );
   add('grep', 'read', GREP_SCHEMA, async (args, context) => {
@@ -666,6 +677,7 @@ export function buildTools(sandbox: Sandbox, hooks: ToolHooks = {}): Tool[] {
         context.signal,
         Math.max(1, Number(args.timeout) || 120) * 1000,
         context.identity,
+        Boolean(context.secretNames?.length),
       );
       return answerCommand(
         context,

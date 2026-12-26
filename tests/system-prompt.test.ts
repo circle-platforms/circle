@@ -1,7 +1,15 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { after, before, test } from 'node:test';
 import { createServer, type ServerResponse } from 'node:http';
-import { existsSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { AgentRuntime } from '../src/runtime.js';
 import { ModelCatalog } from '../src/model_catalog.js';
@@ -18,6 +26,27 @@ import {
 } from '../src/settings.js';
 import type { Message } from '../src/types.js';
 import { cleanup, scratch } from './helpers.js';
+
+// What the home folder of whoever runs these tests holds is not theirs to read: every runtime here is given a home of
+// its own. The one the process sees meanwhile has instructions that would change what the tests look for.
+const HOME = process.platform === 'win32' ? 'USERPROFILE' : 'HOME';
+const realHome = process.env[HOME];
+let developer = '';
+before(() => {
+  developer = mkdtempSync(join(tmpdir(), 'circle-developer-home-'));
+  mkdirSync(join(developer, '.claude'));
+  writeFileSync(
+    join(developer, '.claude', 'CLAUDE.md'),
+    "THE DEVELOPER'S OWN RULES for Circle",
+  );
+  process.env[HOME] = developer;
+  assert.equal(homedir(), developer);
+});
+after(() => {
+  if (realHome === undefined) delete process.env[HOME];
+  else process.env[HOME] = realHome;
+  rmSync(developer, { recursive: true, force: true });
+});
 
 const reply = (text: string) => ({
   message: {
@@ -48,7 +77,13 @@ test('SYSTEM.md and APPEND_SYSTEM.md in the data folder reach the model; the pro
   const settings = trustFolder(defaultSettings(), workspace);
   saveSettings(settings, home);
   const model = new ScriptedModel([reply('one'), reply('two'), reply('three')]);
-  const runtime = new AgentRuntime({ home, workspace, settings, model });
+  const runtime = new AgentRuntime({
+    home,
+    userHome: join(root, 'user'),
+    workspace,
+    settings,
+    model,
+  });
   cleanup(t, () => runtime.close());
   await runtime.harness.run('hi');
   let system = model.requests[0]!.system;
@@ -59,6 +94,7 @@ test('SYSTEM.md and APPEND_SYSTEM.md in the data folder reach the model; the pro
     !system.split('PROJECT RULES')[0]!.includes('Circle'),
     "Circle's own instructions are replaced",
   );
+  assert.ok(!system.includes("THE DEVELOPER'S OWN RULES"));
   // The project's files come first; the data folder's APPEND_SYSTEM.md still applies.
   writeFileSync(join(workspace, '.circle', 'SYSTEM.md'), 'FROM PROJECT SYSTEM');
   await runtime.reloadIntegrations();
@@ -83,6 +119,7 @@ test('SYSTEM.md and APPEND_SYSTEM.md in the data folder reach the model; the pro
   const flagged = new ScriptedModel([reply('flag')]);
   const second = new AgentRuntime({
     home,
+    userHome: join(root, 'user'),
     workspace,
     settings,
     model: flagged,
@@ -156,6 +193,7 @@ test('skills are read again on every rebuild, and the list and the skill tool su
   skill(skills, 'early-skill', 'early skill marker');
   const runtime = new AgentRuntime({
     home,
+    userHome: join(root, 'user'),
     workspace,
     settings: loadSettings(home),
     catalog: new ModelCatalog(home, {
@@ -239,7 +277,13 @@ test('/mcp reload and /extensions reload rebuild the extension tool list instead
   const model = new ScriptedModel(
     Array.from({ length: 4 }, (_, index) => reply(String(index))),
   );
-  const runtime = new AgentRuntime({ home, workspace, settings, model });
+  const runtime = new AgentRuntime({
+    home,
+    userHome: join(root, 'user'),
+    workspace,
+    settings,
+    model,
+  });
   cleanup(t, () => runtime.close());
   await runtime.harness.run('one');
   await runtime.reloadIntegrations();
@@ -330,6 +374,7 @@ test('a runtime that can connect GitHub tells the model where the user sets it u
   const desktopModel = new ScriptedModel([reply('one')]);
   const desktop = new AgentRuntime({
     home,
+    userHome: join(root, 'user'),
     workspace,
     settings,
     model: desktopModel,
@@ -344,6 +389,7 @@ test('a runtime that can connect GitHub tells the model where the user sets it u
   const terminalModel = new ScriptedModel([reply('one')]);
   const terminal = new AgentRuntime({
     home,
+    userHome: join(root, 'user'),
     workspace,
     settings,
     model: terminalModel,
@@ -375,6 +421,7 @@ test('a runtime whose file reads stop at the workspace names a folder for comman
   const desktopModel = new ScriptedModel([reply('one')]);
   const desktop = new AgentRuntime({
     home,
+    userHome: join(root, 'user'),
     workspace,
     settings,
     model: desktopModel,
@@ -399,6 +446,7 @@ test('a runtime whose file reads stop at the workspace names a folder for comman
   const terminalModel = new ScriptedModel([reply('one')]);
   const terminal = new AgentRuntime({
     home,
+    userHome: join(root, 'user'),
     workspace,
     settings,
     model: terminalModel,

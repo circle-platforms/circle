@@ -153,6 +153,13 @@ test("a finished job's notice that waits for the next message keeps the job's li
     completionNoticeText({ text: stopped }),
     line + ' · 等待下一条消息',
   );
+  // The line of a workflow's run also says how many of its agents ended without a result
+  const partly =
+    'j3 done · workflow audit · 2h 4m · 3 of 40 agents without a result';
+  assert.equal(
+    completionNoticeText({ text: waitingSentence(partly, { why: 'stopped' }) }),
+    partly + ' · 等待下一条消息',
+  );
   // A text that only ends in the same words, with no job's line before it, is left as it is
   const title = 'echo waits for your message';
   assert.equal(completionNoticeText({ text: title }), title);

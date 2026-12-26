@@ -33,7 +33,7 @@ test('read-only call aliases, field spellings and one-element string lists are r
     signal: new AbortController().signal,
     sessionId: 'test',
   });
-  assert.match(result, /1: hello/);
+  assert.match(result, /1\thello/);
   for (const name of ['Write_File', 'Execute', 'write file'])
     assert.throws(
       () => prepareToolCall({ id: name, name, args: {} }, tools),

@@ -83,6 +83,8 @@ A server's `command`, `args`, `env`, `url` and `headers` can name a value as `${
 - `${secret:NAME}` is the secret saved as `NAME` alone, never a variable of the environment, as Circle has always read it. A secret you name so is sent whatever its name, also one of the names below that a remote server never gets from the environment.
 - A name that is neither, without a default, stays as written, and `/mcp` warns which field names it, as `warning: headers.Authorization names ${DOCS_TOKEN}, which is not set`.
 
+A value named in `args` stands among the arguments of the server's program, which every process of the computer can read while it runs. Where the server takes a token from a variable, name it in `env`.
+
 A remote server's `url` and `headers` never get the credentials of Circle's own model connection or a common provider's from the environment, whatever an entry names: `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `AWS_BEARER_TOKEN_BEDROCK`, `AZURE_OPENAI_API_KEY`, `GOOGLE_APPLICATION_CREDENTIALS`, `HTTP_PROXY`, `HTTPS_PROXY` and `NPM_TOKEN` read as empty there, and a default is not used. To give a server such a value, save it as a secret under a name of your own.
 
 Circle puts the values in each time it connects: a secret saved or changed later is used from the next `/mcp reconnect`. A header name that is not a valid token, or a value with a line break, stops that server before any request, and `/mcp` names the header, never a value. `/mcp` shows a server's command line or address as written, with its references, not their values.

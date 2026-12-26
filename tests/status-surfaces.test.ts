@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { mkdirSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { mkdirSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
+import { join, sep } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import {
   buildPalette,
@@ -17,7 +17,7 @@ import {
 } from '../src/ink/theme.js';
 import { ThemeWatch } from '../src/ink/theme_watch.js';
 import { stringWidth, stripAnsi } from '../src/ink/string_width.js';
-import { loopFrame } from '../src/ink/components/loop_frame.js';
+import { frameElapsed, loopFrame } from '../src/ink/components/loop_frame.js';
 import {
   LOGO_MIN_WIDTH,
   logoCellsFor,
@@ -34,6 +34,7 @@ import { thinkingRows } from '../src/tui/tool_rows.js';
 import {
   BUSY_VERBS,
   busyLabel,
+  displayPath,
   footerRow,
   headerRows,
   pickBusyVerb,
@@ -43,7 +44,9 @@ import { agentRows, jobRows, stripHeader } from '../src/tui/strip_rows.js';
 import { TurnStatus } from '../src/tui/turn_status.js';
 import { lastVisibleReply, WelcomeState } from '../src/tui/welcome_state.js';
 import { SessionApp } from '../src/tui/session_app.js';
-import { AgentRuntime } from '../src/runtime.js';
+import { AgentRuntime, type RuntimeOptions } from '../src/runtime.js';
+import { defaultRunOptions } from '../src/run_options.js';
+import { recordExternalImports } from '../src/project_choices.js';
 import { defaultSettings, trustFolder } from '../src/settings.js';
 import { ScriptedModel } from '../src/testing.js';
 import { emptyUsage, type Message } from '../src/types.js';
@@ -241,6 +244,9 @@ test('the busy word is a verb from the list with the turn time and written token
     );
     const later = loopFrame(30, { elapsed: 4, label: 'Busy' });
     assert.notEqual(later.top, frame.top);
+    // The rainbow moves on its beat: a draw between two beats, for a piece of the stream, gives the same frame.
+    assert.equal(frameElapsed(2.0801), frameElapsed(2.2399));
+    assert.notEqual(frameElapsed(2.2399), frameElapsed(2.2401));
     // Stops are used as they are on a dark background and darkened just enough on a light one.
     p.rainbow_stops.forEach(([, rgb], index) => {
       const own = GRADIENT_STOPS[index]![1];
@@ -742,6 +748,125 @@ test('the welcome lists what the folder brings, unlit until trusted, blinking wh
   assert.deepEqual(empty.items, []);
 });
 
+/** A folder of a test's own, with a home beside it, and the welcome's row of instruction files. */
+function instructionFolder(t: Parameters<typeof scratch>[0]) {
+  const root = realpathSync(scratch(t));
+  const home = join(root, 'home');
+  const folder = join(root, 'project');
+  const write = (path: string, text: string): void => {
+    mkdirSync(join(path, '..'), { recursive: true });
+    writeFileSync(path, text);
+  };
+  mkdirSync(home);
+  mkdirSync(folder);
+  const settings = trustFolder(defaultSettings(), folder);
+  const welcome = new WelcomeState(folder);
+  const row = (runtime?: AgentRuntime): string[] =>
+    welcome
+      .info({
+        version: '1',
+        settings: runtime?.options.settings ?? settings,
+        ...(runtime ? { runtime } : {}),
+        connected: runtime !== undefined,
+        trusted: true,
+      })
+      .items.find((item) => item.kind === 'instructions')
+      ?.text.split(', ') ?? [];
+  const load = (options: Partial<RuntimeOptions> = {}): AgentRuntime => {
+    const runtime = new AgentRuntime({
+      workspace: folder,
+      home,
+      userHome: home,
+      settings: structuredClone(settings),
+      model: new ScriptedModel([
+        { message: { id: 'a', role: 'assistant', content: 'ok' } },
+      ]),
+      headless: true,
+      ...options,
+    });
+    cleanup(t, () => runtime.close());
+    return runtime;
+  };
+  return { root, home, folder, settings, write, row, load };
+}
+test('the welcome leaves out the instruction files that the settings leave out, and lists those a session has read once it has loaded', async (t) => {
+  const { home, folder, settings, write, row, load } = instructionFolder(t);
+  const rule = (name: string): string => join('.claude', 'rules', name);
+  write(join(folder, 'AGENTS.md'), 'shared');
+  write(join(folder, 'CLAUDE.md'), 'for another program');
+  write(join(folder, 'MEMORY.md'), '# Memory\n\n- a note\n');
+  write(join(folder, rule('api.md')), '---\npaths: "src/api/**"\n---\napi');
+  write(join(folder, rule('style.md')), 'style');
+  assert.deepEqual(row(), [
+    'AGENTS.md',
+    'CLAUDE.md',
+    rule('api.md'),
+    rule('style.md'),
+    'MEMORY.md',
+  ]);
+  settings.instructionExcludes = ['**/CLAUDE.md', '**/rules/a*.md'];
+  assert.deepEqual(row(), ['AGENTS.md', rule('style.md'), 'MEMORY.md']);
+  settings.instructionExcludes = ['**/CLAUDE.md'];
+  const runtime = load();
+  // A rule with `paths` waits for a file it names: the session has not read it
+  assert.deepEqual(row(runtime), ['AGENTS.md', rule('style.md'), 'MEMORY.md']);
+  // Nor has a conversation read a file that came after its first message, until it reads its files again
+  await runtime.harness.run('hello');
+  write(join(folder, 'CLAUDE.local.md'), 'on this machine');
+  runtime.refreshPrompt();
+  assert.deepEqual(row(runtime), ['AGENTS.md', rule('style.md'), 'MEMORY.md']);
+  runtime.reloadInstructions();
+  assert.deepEqual(row(runtime), [
+    'AGENTS.md',
+    rule('style.md'),
+    'CLAUDE.local.md',
+    'MEMORY.md',
+  ]);
+  // --no-context-files leaves the memory
+  const without = load({
+    run: { ...defaultRunOptions(), no_context_files: true },
+  });
+  assert.deepEqual(row(without), ['MEMORY.md']);
+  // As the terminal draws it
+  const app = new SessionApp(folder, home, settings);
+  const ui = app as any;
+  ui.screen.render = () => {};
+  cleanup(t, () => ui.input.close());
+  for (const [open, names] of [
+    [runtime, `AGENTS.md, ${rule('style.md')}`],
+    [without, 'MEMORY.md'],
+  ] as const) {
+    app.runtime = open;
+    ui.repaint();
+    const drawn = app.state.welcome
+      .map(stripAnsi)
+      .filter((line) => line.includes(' instructions '));
+    assert.equal(drawn.length, 1);
+    assert.ok(drawn[0]!.includes(` ${names}`), drawn[0]);
+    assert.ok(!drawn[0]!.includes('CLAUDE.md'), drawn[0]);
+  }
+});
+test('the welcome lists a linked instruction file, or folder of rules, once the session has read what it leads to', (t) => {
+  const { root, folder, settings, write, row, load } = instructionFolder(t);
+  write(join(root, 'AGENTS.md'), 'of the folder above');
+  write(join(root, 'standards', 'review.md'), 'review');
+  mkdirSync(join(folder, '.claude', 'rules'), { recursive: true });
+  const shared = join('.claude', 'rules', 'shared');
+  try {
+    symlinkSync(join(root, 'AGENTS.md'), join(folder, 'AGENTS.md'));
+    symlinkSync(join(root, 'standards'), join(folder, shared));
+  } catch {
+    return t.skip('this account cannot make links');
+  }
+  const file = displayPath(join(folder, 'AGENTS.md'));
+  const rules = displayPath(join(folder, shared) + sep);
+  assert.deepEqual(row(), [file, rules]);
+  // The file was read under its name in the folder above, and the rules wait for the person's yes
+  assert.deepEqual(row(load()), [file]);
+  recordExternalImports(settings, folder, true);
+  assert.deepEqual(row(load({ settings })), [file, rules]);
+});
+
 test('the welcome lists a short title and an untitled session, including the newest', async (t) => {
   const root = scratch(t);
   const store = new CheckpointStore(root);
@@ -1134,7 +1259,7 @@ test('a real turn renders short tool rows, a folded read, a folded thought with 
     // ctrl+o shows the read in full.
     state.showTools = true;
     plain = renderScreen(state, 80, 40).map(stripAnsi);
-    assert.ok(plain.some((row) => row.includes('⎿ 1: one')));
+    assert.ok(plain.some((row) => row.includes('⎿ 1    one')));
   }
 });
 

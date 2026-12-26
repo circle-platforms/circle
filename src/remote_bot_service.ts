@@ -19,6 +19,7 @@ import {
   type ChatOperation,
   type RemoteModel,
 } from './remote_bot.js';
+import { buildVersion } from './build_info.js';
 import { validVersion, VERSION } from './version.js';
 
 const RECEIPT_STATES = new Set([
@@ -434,7 +435,10 @@ export async function serveRemoteBot(directory: string) {
               () => {},
               true,
             );
-            return answer(response, 200, { tested: true, version: VERSION });
+            return answer(response, 200, {
+              tested: true,
+              version: buildVersion(),
+            });
           }
           // The Hub asks which members have a request queued or running, and renews the credential of each: no call of a
           // member, so nothing of his is changed, and nothing is kept but the token. `since` dates the earliest request of

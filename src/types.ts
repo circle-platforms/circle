@@ -98,8 +98,15 @@ export interface Message {
   /** A deterministic hook's transcript line. The model reads `content`, not this. */
   hook?: import('./hooks.js').HookNotice;
   attachments?: MediaAttachment[];
+  /** Where `content` holds the text of the files that the prompt names with `@`, and their paths. */
+  inlined?: { start: number; end: number; paths: string[] };
   shell?: { id?: string; command: string; output: string; exit_code: number };
   thinking?: string;
+  /**
+   * The field of a Chat Completions stream that `thinking` came in, when it is not
+   * `reasoning_content`. It goes back in the same one: an endpoint knows its own name for it.
+   */
+  thinking_field?: 'reasoning';
   tool_calls?: ToolCall[];
   tool_call_id?: string;
   name?: string;
@@ -248,6 +255,7 @@ export interface Tool {
   /**
    * Why this call is not run, for the model, when the tool itself refuses it: asked before
    * the hooks and the approval, so nothing is approved and then refused. Nothing otherwise.
+   * `args` has the plain variables' values and the secrets' names, not their values.
    */
   refuse?: (
     args: Record<string, unknown>,
@@ -319,6 +327,8 @@ export interface ModelRequest {
   notice?: (event: ModelNotice) => void;
   /** Wait this many times the configured request timeout for the answer to start. */
   timeoutScale?: number;
+  /** A workflow's agent sends it: an outage is waited out (`workflowPatienceMs`). */
+  unattended?: boolean;
   /**
    * Thinking depth for this request only. A side request (a session title) uses it so the
    * turn's depth stays put. `''` asks for no thinking on this request.
@@ -378,9 +388,15 @@ export interface ChatModel {
   /**
    * An endpoint reported `input` tokens for a request Circle estimated at `estimate`. Not
    * `whole` when it did not say what it read from its cache: the count may then be of the rest
-   * alone, and can raise what the estimate is multiplied by but not lower it.
+   * alone, and can raise what the estimate is multiplied by but not lower it. `finished` is
+   * the reasoning of finished turns in the request, which the endpoint may leave out.
    */
-  noteInputReceipt?: (estimate: number, input: number, whole?: boolean) => void;
+  noteInputReceipt?: (
+    estimate: number,
+    input: number,
+    whole?: boolean,
+    finished?: import('./request_budget.js').FinishedReasoning,
+  ) => void;
   /**
    * The endpoint refused a request of this many input tokens, as Circle measures them, as
    * too long for its context. The model holds no larger a context from then on.

@@ -1,10 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { posix } from 'node:path';
 import type { Message } from '../types.js';
 import { lastBeforeInstructions } from '../tool_history.js';
 import { envFlag } from '../model_guard.js';
-import { patchPaths } from '../apply_patch.js';
-import { argumentOf } from '../tool_call_compat.js';
 function ordered(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(ordered);
   if (value && typeof value === 'object')
@@ -33,6 +30,8 @@ const empty = (content: string): boolean => {
         '(empty)',
         'no files found',
         'no results',
+        // What grep answers of the one file or folder it was given and did not look in
+        'not searched: ',
       ].some((marker) => low.includes(marker)))
   );
 };
@@ -58,6 +57,7 @@ const READ_PAGE_KEYS = new Set([
   'char_limit',
 ]);
 
+/** The agent's own tools that change files. What a shell command, a server's tool or a subagent changes is not known here. */
 const MUTATING_FILE_TOOLS = new Set([
   'write_file',
   'edit_file',
@@ -79,29 +79,6 @@ function finiteNumber(value: unknown): number {
   return Number.isFinite(numeric) ? numeric : 0;
 }
 
-function normalizePath(value: unknown): string {
-  if (typeof value !== 'string') return '';
-  const trimmed = value.trim();
-  if (!trimmed) return '';
-  return posix.normalize(trimmed.replace(/\\/gu, '/'));
-}
-
-const targetPath = (args: Record<string, unknown>): string =>
-  normalizePath(argumentOf(args, 'file_path'));
-
-function mutatedPaths(name: string, args: Record<string, unknown>): string[] {
-  if (!MUTATING_FILE_TOOLS.has(name)) return [];
-  if (name !== 'apply_patch') return [targetPath(args)].filter(Boolean);
-  const patch = argumentOf(args, 'patchText');
-  try {
-    return typeof patch === 'string'
-      ? patchPaths(patch).map(normalizePath).filter(Boolean)
-      : [];
-  } catch {
-    return [];
-  }
-}
-
 export function analyze(messages: Message[], window = 8): LoopStats {
   const lastUser = Math.max(0, lastRealUserIndex(messages));
   const slice = messages.slice(lastUser);
@@ -114,45 +91,35 @@ export function analyze(messages: Message[], window = 8): LoopStats {
     )
       failedCallIds.add(message.tool_call_id);
   const calls: string[] = [];
-  const loose: {
-    key: string;
-    path: string;
-    offset: number;
-    charOffset: number;
-  }[] = [];
-  const fileRevisions = new Map<string, number>();
+  const loose: { key: string; offset: number; charOffset: number }[] = [];
+  // The changes of files so far. After one, the same call can say something new: two calls are
+  // the same only with no change between them
+  let changes = 0;
   const rounds: boolean[][] = [];
   for (const message of slice) {
     if (message.tool_calls?.length) rounds.push([]);
     for (const call of message.tool_calls ?? []) {
-      const lower = call.name.toLowerCase();
-      const path = targetPath(call.args);
-      const revision =
-        lower.includes('read') && path ? (fileRevisions.get(path) ?? 0) : 0;
+      const mutates = MUTATING_FILE_TOOLS.has(call.name);
+      // The same change made again is itself the repetition
       calls.push(
-        revision
-          ? fingerprint(call.name, { ...call.args, __rev: revision })
-          : fingerprint(call.name, call.args),
+        fingerprint(
+          call.name,
+          mutates ? call.args : { ...call.args, __rev: changes },
+        ),
       );
-      if (lower.includes('read')) {
+      if (call.name.toLowerCase().includes('read')) {
         const args = Object.fromEntries(
           Object.entries(call.args).filter(([key]) => !READ_PAGE_KEYS.has(key)),
         );
         loose.push({
-          key: fingerprint('loose::' + call.name, args),
-          path,
+          key: fingerprint('loose::' + call.name, { ...args, __rev: changes }),
           offset: finiteNumber(
             call.args.offset || call.args.page || call.args.start_line || 0,
           ),
           charOffset: finiteNumber(call.args.char_offset || 0),
         });
-      } else loose.push({ key: '', path: '', offset: 0, charOffset: 0 });
-      if (!failedCallIds.has(call.id)) {
-        const modified = new Set(mutatedPaths(call.name, call.args));
-        for (const changed of modified)
-          fileRevisions.set(changed, (fileRevisions.get(changed) ?? 0) + 1);
-        for (const entry of loose) if (modified.has(entry.path)) entry.key = '';
-      }
+      } else loose.push({ key: '', offset: 0, charOffset: 0 });
+      if (mutates && !failedCallIds.has(call.id)) changes++;
     }
     if (message.role === 'tool' && rounds.length)
       rounds.at(-1)!.push(empty(message.content));
@@ -167,20 +134,20 @@ export function analyze(messages: Message[], window = 8): LoopStats {
         ...(groups.get(call.key) ?? []),
         { offset: call.offset, charOffset: call.charOffset },
       ]);
+  // Reading on is no repetition, in however many parts. What counts is each read that starts
+  // where the one before it started, or above that, and the first of them with these
   let looseCount = 0;
-  for (const positions of groups.values())
-    if (
-      positions.length > 1 &&
-      !positions
-        .slice(1)
-        .every(
-          (pos, index) =>
-            pos.offset > positions[index]!.offset ||
-            (pos.offset === positions[index]!.offset &&
-              pos.charOffset > positions[index]!.charOffset),
-        )
-    )
-      looseCount = Math.max(looseCount, positions.length);
+  for (const positions of groups.values()) {
+    const back = positions
+      .slice(1)
+      .filter(
+        (pos, index) =>
+          pos.offset < positions[index]!.offset ||
+          (pos.offset === positions[index]!.offset &&
+            pos.charOffset <= positions[index]!.charOffset),
+      ).length;
+    if (back) looseCount = Math.max(looseCount, back + 1);
+  }
   let emptyRounds = 0;
   for (const round of rounds.reverse()) {
     if (!round.length) continue;
@@ -194,7 +161,10 @@ export function analyze(messages: Message[], window = 8): LoopStats {
     loose: looseCount,
   };
 }
-export function loopReminder(messages: Message[]): Message | undefined {
+export function loopReminder(
+  messages: Message[],
+  subagent = false,
+): Message | undefined {
   if (
     !envFlag('CIRCLE_LOOP_GUARD') ||
     lastBeforeInstructions(messages)?.role !== 'tool'
@@ -227,7 +197,7 @@ export function loopReminder(messages: Message[]): Message | undefined {
   )
     return undefined;
   const content = repeated
-    ? `You appear to be going in circles: ${stats.duplicate} duplicate calls, ${stats.emptyRounds} empty rounds, ${stats.loose} unordered reads. Retrying the same thing will not change the outcome. Answer from what you have, search differently or ask the user for the missing information.`
+    ? `You appear to be going in circles: ${stats.duplicate} duplicate calls, ${stats.emptyRounds} empty rounds, ${stats.loose} unordered reads. Retrying the same thing will not change the outcome. Answer from what you have, search differently or ${subagent ? 'say in your answer what information is missing' : 'ask the user for the missing information'}.`
     : `This turn has made ${stats.toolCalls} tool calls without repeated or empty calls. This is not a request to stop. Carry on while each call brings new information.`;
   return {
     id: randomUUID(),

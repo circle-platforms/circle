@@ -21,8 +21,10 @@ import {
 } from '../src/types.js';
 import {
   readJournal,
+  readRunRecord,
   schemaContradiction,
   workflowSummary,
+  type WorkflowRunView,
 } from '../src/workflows.js';
 import { saveSecret } from '../src/secrets.js';
 import { approvalRequest } from '../src/tui/approval_preview.js';
@@ -234,6 +236,8 @@ return { first, second }
           notice,
           /Result:\n\{\n {2}"first": "first read",\n {2}"second": "second read"\n\}/,
         );
+        // Both handed back a result, so nothing is said of agents that did not
+        assert.doesNotMatch(notice, /without/);
         return reply('Both files were read.');
       },
     ],
@@ -321,6 +325,75 @@ return { first, second }
   assert.equal(await runtime.runJobNotices(), 'Both files were read.');
 });
 
+test('the end of a run tells the model and the person how many of its agents ended without a result', async (t) => {
+  const paths = folders(t);
+  commandFiles(paths.workspace);
+  // One hands back a result, one has a model that fails, one is not waited for; the command is no agent
+  const script =
+    META('partly') +
+    `const [good, bad] = await parallel([() => agent('good'), () => agent('bad')])
+await execute('node emit.mjs nothing 3')
+agent('not waited for')
+return { good, bad }
+`;
+  let notice = '';
+  const model = modelByAsker({
+    go: [
+      workflowCall('w1', { script }),
+      reply('started'),
+      (request) => {
+        notice = request.messages.at(-1)!.content;
+        // It opens the file the notice names
+        const path = /\S+\/run\.json/.exec(notice)?.[0];
+        return reply('', [
+          { id: 'why', name: 'read_file', args: { file_path: path } },
+        ]);
+      },
+      reply('One is missing.'),
+    ],
+    good: [reply('found it')],
+    bad: [
+      () => {
+        throw Object.assign(new Error('the endpoint failed'), { status: 400 });
+      },
+    ],
+  });
+  const runtime = runtimeFor(t, paths, model);
+  await runtime.initialize();
+  await runtime.harness.run('go');
+  const { run, job } = started(runtime, 'w1');
+  assert.equal((await finished(runtime, job)).status, 'done');
+  assert.equal(await runtime.runJobNotices(), 'One is missing.');
+  assert.ok(
+    notice.includes(
+      `\nSubagents: 1 handed back a result, 2 ended without one. /workflow_runs/${run}/run.json has each one's state and error.\nResult:\n{`,
+    ),
+    notice,
+  );
+  assert.deepEqual(noticeResult(notice), { good: 'found it', bad: null });
+  assert.match(
+    resultOf(runtime, 'why'),
+    /"state": "failed"[\s\S]*"error": ".*the endpoint failed.*"[\s\S]*"state": "stopped"/,
+  );
+  const record = readRunRecord(join(runtime.workflowRunsFolder, run))!;
+  assert.deepEqual(
+    record.agents
+      .filter((agent) => !agent.command)
+      .map((agent) => [agent.label, agent.state]),
+    [
+      ['good', 'done'],
+      ['bad', 'failed'],
+      ['not waited for', 'stopped'],
+    ],
+  );
+  assert.match(
+    runtime.store
+      .messages(runtime.session.id)
+      .find((message) => message.internal === 'job_notice')!.display!,
+    /^◆ j1 done · workflow partly · \d+s · 2 of 3 agents without a result$/,
+  );
+});
+
 test('a schema is met through structured_output within five tries, a contradictory one fails before any agent starts, and five misses fail the call', async (t) => {
   const paths = folders(t);
   const schema = {
@@ -387,6 +460,122 @@ return { counted, contradiction, missed }
     0,
   );
   assert.equal(view!.agents.length, 2);
+});
+
+test('an agent that spends its model requests before it hands back a value fails its call with their number, not as a value that does not fit', async (t) => {
+  const paths = folders(t);
+  mkdirSync(join(paths.home, 'agents'), { recursive: true });
+  writeFileSync(
+    join(paths.home, 'agents', 'brief.md'),
+    '---\nname: brief\ndescription: Works within three requests.\nmaxTurns: 3\n---\nCount files.\n',
+  );
+  const options = JSON.stringify({
+    agentType: 'brief',
+    schema: {
+      type: 'object',
+      required: ['count'],
+      properties: { count: { type: 'integer' } },
+    },
+  });
+  const script =
+    META('spent') +
+    `const missed = []
+for (const prompt of ['look around', 'miss once', 'only talk'])
+  try { await agent(prompt, ${options}) } catch (error) { missed.push(error.message) }
+return missed
+`;
+  const look = (id: string) =>
+    reply('', [{ id, name: 'ls', args: { path: '.' } }]);
+  const model = modelByAsker({
+    go: [workflowCall('w1', { script }), reply('started')],
+    'look around': [look('a1'), look('a2'), look('a3')],
+    'miss once': [look('b1'), structured('b2', { count: 'many' }), look('b3')],
+    // Its last request is an answer: told to call the tool, it has none left for that
+    'only talk': [look('c1'), look('c2'), reply('There are two.')],
+  });
+  const runtime = runtimeFor(t, paths, model);
+  await runtime.initialize();
+  await runtime.harness.run('go');
+  const { job } = started(runtime, 'w1');
+  const ended = await finished(runtime, job);
+  assert.equal(ended.status, 'done');
+  const [view] = runtime.workflowRunViews();
+  const spent =
+    'the agent used all 3 model requests (maxTurns) and handed back no result';
+  const missed = JSON.parse(
+    readFileSync(
+      join(runtime.workflowRunsFolder, view!.id, 'result.txt'),
+      'utf8',
+    ),
+  );
+  assert.equal(missed[0], spent);
+  // What it tried before is told after that, with the count of tries
+  assert.match(
+    missed[1],
+    /^the agent used all 3 model requests \(maxTurns\) and handed back no result after 1 try: structured_output was called with invalid arguments: \/count: must be integer/,
+  );
+  assert.equal(
+    missed[2],
+    `${spent} after 1 try: it ended without calling structured_output`,
+  );
+  for (const prompt of ['look around', 'miss once', 'only talk'])
+    assert.equal(requestsOf(model, prompt).length, 3, prompt);
+  // The same words in what the run's page and the workbench show, in the run's log and in its journal
+  assert.equal(view!.agents[0]!.state, 'failed');
+  assert.equal(view!.agents[0]!.error, spent);
+  assert.ok(
+    readFileSync(ended.outputPath, 'utf8').includes(`look around: ${spent}\n`),
+  );
+  assert.deepEqual(
+    readJournal(
+      join(runtime.workflowRunsFolder, view!.id, 'journal.jsonl'),
+    ).flatMap((event) => (event.t === 'end' ? [event.error] : [])),
+    missed,
+  );
+});
+
+test('an agent whose result is a call is told, when few requests are left, to keep one for that call', async (t) => {
+  const paths = folders(t);
+  mkdirSync(join(paths.home, 'agents'), { recursive: true });
+  writeFileSync(
+    join(paths.home, 'agents', 'brief.md'),
+    '---\nname: brief\ndescription: Works within ten requests.\nmaxTurns: 10\n---\nCount files.\n',
+  );
+  const schema = {
+    type: 'object',
+    required: ['count'],
+    properties: { count: { type: 'integer' } },
+  };
+  const looks = (id: string, count: number) =>
+    Array.from({ length: count }, (_, n) =>
+      reply('', [{ id: `${id}${n}`, name: 'ls', args: { path: '.' } }]),
+    );
+  const model = modelByAsker({
+    go: [
+      workflowCall('w1', {
+        script:
+          META('told') +
+          `await agent('count them', ${JSON.stringify({ agentType: 'brief', schema })})\nreturn await agent('look at them', { agentType: 'brief' })`,
+      }),
+      reply('started'),
+    ],
+    'count them': [...looks('a', 8), structured('a9', { count: 2 })],
+    'look at them': [...looks('b', 8), reply('There are two.')],
+  });
+  const runtime = runtimeFor(t, paths, model);
+  await runtime.initialize();
+  await runtime.harness.run('go');
+  const { job } = started(runtime, 'w1');
+  assert.equal((await finished(runtime, job)).status, 'done');
+  const told = (key: string) =>
+    requestsOf(model, key)
+      .at(-1)!
+      .messages.filter((message) => message.internal === 'turn_limit')
+      .map((message) => String(message.content));
+  assert.equal(told('count them').length, 1);
+  assert.match(told('count them')[0]!, /call of structured_output/);
+  assert.equal(told('look at them').length, 1);
+  assert.doesNotMatch(told('look at them')[0]!, /structured_output/);
 });
 
 test('an agent whose model goes silent starts over from its prompt, five times at most, and then fails its call', async (t) => {
@@ -1094,6 +1283,83 @@ return [a, b]
   assert.equal(requestsOf(model, 'stuck').length, 2);
 });
 
+test('a run that was cut off with its Circle is listed as stopped once the conversation is open again, and a relaunch hands back what had ended', async (t) => {
+  const paths = folders(t);
+  const script =
+    META('cut-off') +
+    `return await parallel([() => agent('quick'), () => agent('stuck')])`;
+  const runtime = runtimeFor(
+    t,
+    paths,
+    modelByAsker({
+      go: [workflowCall('c1', { script }), reply('started')],
+      quick: [reply('Q')],
+      stuck: [hang],
+    }),
+  );
+  await runtime.initialize();
+  await runtime.harness.run('go');
+  const { run } = started(runtime, 'c1');
+  const session = runtime.session.id;
+  const folder = join(runtime.workflowRunsFolder, run);
+  await until(() => readRunRecord(folder)?.agents[0]?.state === 'done');
+  // What a Circle killed now leaves in the run's folder: put back once this one has closed in good order
+  const left = ['run.json', 'journal.jsonl'].map((name) => {
+    const path = join(folder, name);
+    return { path, bytes: readFileSync(path) };
+  });
+  await runtime.close();
+  assert.equal(readRunRecord(folder)!.status, 'stopped');
+  for (const { path, bytes } of left) writeFileSync(path, bytes);
+  const states = (view: WorkflowRunView) => [
+    view.status,
+    ...view.agents.map((agent) => agent.state),
+  ];
+  assert.deepEqual(states(readRunRecord(folder)!), [
+    'running',
+    'done',
+    'running',
+  ]);
+
+  const again = runtimeFor(
+    t,
+    paths,
+    modelByAsker({
+      relaunch: [
+        workflowCall('c2', { resume_from_run_id: run }),
+        reply('relaunched'),
+      ],
+      stuck: [reply('S')],
+    }),
+    { session },
+  );
+  await again.initialize();
+  // Only this Circle can run the conversation's workflows, and it does not run this one
+  const [cut] = again.workflowRunViews();
+  assert.deepEqual(states(cut!), ['stopped', 'done', 'stopped']);
+  assert.ok(cut!.ended! >= cut!.agents[0]!.ended!);
+  await again.harness.run('relaunch');
+  const second = started(again, 'c2');
+  await finished(again, second.job);
+  assert.equal(
+    readFileSync(
+      join(again.workflowRunsFolder, second.run, 'result.txt'),
+      'utf8',
+    ),
+    '[\n  "Q",\n  "S"\n]',
+  );
+  // One that only watches a conversation another Circle holds leaves it as recorded: there the run may go on
+  const watching = runtimeFor(t, paths, modelByAsker({}), {
+    session,
+    inspect: true,
+    yolo: false,
+  });
+  assert.deepEqual(
+    states(watching.workflowRunViews().find((view) => view.id === run)!),
+    ['running', 'done', 'running'],
+  );
+});
+
 test('saved workflows come from the project, the data folder and installed packs, by name, and the tool lists them', async (t) => {
   const paths = folders(t);
   const write = (path: string, text: string) => {
@@ -1257,6 +1523,41 @@ test('an agent whose reply the model layer gave up on starts over as one that st
   const [agent] = runtime.workflowRunViews()[0]!.agents;
   assert.equal(agent!.attempt, 2);
   assert.deepEqual(agent!.endings, ['lost its reply']);
+});
+
+test("the requests of a workflow's agent wait an outage out, and those of the conversation do not", async (t) => {
+  const paths = folders(t);
+  const marks: Record<string, unknown[]> = { conversation: [], agent: [] };
+  const seen =
+    (who: string, response: ModelResponse): AskerReply =>
+    async (request) => {
+      marks[who]!.push(request.unattended);
+      return response;
+    };
+  const model = modelByAsker({
+    go: [
+      seen(
+        'conversation',
+        workflowCall('w1', {
+          script: META('patient') + `return await agent('look twice')`,
+        }),
+      ),
+      seen('conversation', reply('started')),
+    ],
+    'look twice': [
+      seen('agent', reply('', [{ id: 'l1', name: 'ls', args: {} }])),
+      seen('agent', reply('seen')),
+    ],
+  });
+  const runtime = runtimeFor(t, paths, model);
+  await runtime.initialize();
+  await runtime.harness.run('go');
+  const { job } = started(runtime, 'w1');
+  assert.equal((await finished(runtime, job)).status, 'done');
+  assert.deepEqual(marks, {
+    conversation: [undefined, undefined],
+    agent: [true, true],
+  });
 });
 
 test('an agent of a workflow takes the skills its definition names, not those the conversation has loaded', async (t) => {
@@ -2447,7 +2748,7 @@ test('a running workflow command shows its script and complete masked output onl
     assert.equal(call.commandTimeout, 60);
     assert.equal(
       call.commandPreview,
-      'work.mjs --source … --batch 7 --api-key …',
+      "work.mjs --source 'project folder' --batch 7 --api-key …",
     );
     assert.equal(call.label, 'collect');
     const data = sample()!;

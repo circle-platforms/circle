@@ -2,12 +2,14 @@ import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import stripAnsi from 'strip-ansi';
 import { AgentRuntime } from '../src/runtime.js';
 import { Sandbox } from '../src/sandbox.js';
 import { defaultSettings } from '../src/settings.js';
 import { ScriptedModel } from '../src/testing.js';
 import { prepareToolCall } from '../src/tool_call_compat.js';
 import { buildTools } from '../src/tools.js';
+import { resultRows } from '../src/tui/tool_rows.js';
 import { cleanup, scratch } from './helpers.js';
 
 test('file pagination skips zero-based source lines and accepts CRLF, CR and EOF without a phantom row', async (t) => {
@@ -31,10 +33,10 @@ test('file pagination skips zero-based source lines and accepts CRLF, CR and EOF
         );
         return call.tool.run(call.call.args, context);
       };
-      assert.equal(await read(0, 1), '1: one');
-      assert.equal(await read(1, 2), '2: two\n3: ');
-      assert.equal(await read(-2, 1), '1: one');
-      assert.equal(await read(3, 20), '4: four');
+      assert.equal(await read(0, 1), '1\tone');
+      assert.equal(await read(1, 2), '2\ttwo\n3\t');
+      assert.equal(await read(-2, 1), '1\tone');
+      assert.equal(await read(3, 20), '4\tfour');
       assert.match(await read(0, 0), /no lines were read/);
       assert.match(await read(0, -3), /no lines were read/);
       assert.match(await read(4, 1), /offset 4.*4 lines.*0\.\.3/);
@@ -57,11 +59,11 @@ test('reads retain requested large windows, bound long rows and distinguish blan
     await tool.run({ file_path: 'large.txt', limit: 3000 }, context)
   ).split('\n');
   assert.equal(rows.length, 3000);
-  assert.equal(rows.at(-1), '3000: line 3000');
+  assert.equal(rows.at(-1), '3000\tline 3000');
   writeFileSync(join(root, 'long.txt'), 'x'.repeat(3000));
   assert.equal(
     await tool.run({ file_path: 'long.txt' }, context),
-    `1: ${'x'.repeat(2000)}…\nSystem reminder: long line window (line 1 chars 0..2000 of 3000; pass char_offset=2000 (with char_limit=2000) to continue).`,
+    `1\t${'x'.repeat(2000)}…\nSystem reminder: long line window (line 1 chars 0..2000 of 3000; pass char_offset=2000 (with char_limit=2000) to continue).`,
   );
   for (const contents of ['', ' \r\n\t']) {
     writeFileSync(join(root, 'blank.txt'), contents);
@@ -114,7 +116,7 @@ test('paged file results reach the next model request and remain identical after
   const result = model.requests[1]!.messages.find(
     (message) => message.role === 'tool',
   )!;
-  assert.equal(result.content, '3: gamma\n4: delta');
+  assert.equal(result.content, '3\tgamma\n4\tdelta');
   const sessionId = runtime.session.id;
   await runtime.close();
   const reopened = new AgentRuntime(options);
@@ -141,14 +143,14 @@ test('read_file pages long lines by Unicode code points with char_offset and cha
   assert.ok(!head.includes('\uFFFD'));
   assert.equal(
     head,
-    `1: ${'a'.repeat(1999)}😀…\nSystem reminder: long line window (line 1 chars 0..2000 of 4998; pass char_offset=2000 (with char_limit=2000) to continue).`,
+    `1\t${'a'.repeat(1999)}😀…\nSystem reminder: long line window (line 1 chars 0..2000 of 4998; pass char_offset=2000 (with char_limit=2000) to continue).`,
   );
 
   const mid = await tool.run(
     { file_path: 'huge.txt', char_offset: 2000, char_limit: 500 },
     context,
   );
-  assert.match(mid, /^1: …middle-marker-b+/);
+  assert.match(mid, /^1\t…middle-marker-b+/);
   assert.match(mid, /char_offset=2500 \(with char_limit=500\)/);
 
   const tail = await tool.run(
@@ -157,7 +159,7 @@ test('read_file pages long lines by Unicode code points with char_offset and cha
   );
   assert.equal(
     tail,
-    '1: …bbbbend!\nSystem reminder: long line window (line 1 chars 4990..4998 of 4998).',
+    '1\t…bbbbend!\nSystem reminder: long line window (line 1 chars 4990..4998 of 4998).',
   );
 
   const past = await tool.run(
@@ -168,6 +170,93 @@ test('read_file pages long lines by Unicode code points with char_offset and cha
     past,
     /no characters were read.*longest line is 4998 characters/,
   );
+});
+
+test('a read that a limit of the tool ends says so and how to go on, and never comes to more than the model is given', async (t) => {
+  const root = scratch(t);
+  const tool = buildTools(new Sandbox(root)).find(
+    (entry) => entry.name === 'read_file',
+  )!;
+  const context = { signal: new AbortController().signal, sessionId: 'test' };
+  const read = (args: Record<string, unknown>) =>
+    tool.run({ file_path: 'file.txt', ...args }, context);
+  // More lines than a call gives without a limit of its own
+  writeFileSync(
+    join(root, 'file.txt'),
+    Array.from({ length: 2600 }, (_, i) => `row ${i + 1}`).join('\n'),
+  );
+  let rows = (await read({})).split('\n');
+  assert.equal(rows.length, 2001);
+  assert.equal(rows[1999], '2000\trow 2000');
+  assert.equal(
+    rows[2000],
+    'System reminder: lines 1-2000 of 2600. Pass offset=2000 to read on.',
+  );
+  rows = (await read({ offset: 2000 })).split('\n');
+  assert.deepEqual(
+    [rows[0], rows.at(-1)],
+    ['2001\trow 2001', '2600\trow 2600'],
+  );
+  // A window the call asked for ends where it said, without a word
+  rows = (await read({ offset: 10, limit: 20 })).split('\n');
+  assert.deepEqual([rows.length, rows.at(-1)], [20, '30\trow 30']);
+
+  // Fewer lines than that, and more characters than an answer holds: the parts are the whole
+  // file, and none of them is so long that the model would get its start alone
+  const lines = Array.from(
+    { length: 1400 },
+    (_, i) => `${i + 1} ` + 'word '.repeat(20),
+  );
+  writeFileSync(join(root, 'file.txt'), lines.join('\n'));
+  const seen: string[] = [];
+  let parts = 0;
+  for (let offset: number | undefined = 0; offset !== undefined;) {
+    const answer: string = await read({ offset });
+    parts++;
+    assert.ok(answer.length <= 80000, String(answer.length));
+    const next: RegExpExecArray | null =
+      /\nSystem reminder: lines (\d+)-(\d+) of 1400, as many as one answer holds\. Pass offset=(\d+) to read on\.$/.exec(
+        answer,
+      );
+    const body = next ? answer.slice(0, next.index) : answer;
+    for (const row of body.split('\n')) {
+      const [number, ...text] = row.split('\t');
+      assert.equal(Number(number), seen.length + 1);
+      seen.push(text.join('\t'));
+    }
+    if (next) {
+      assert.equal(Number(next[1]), offset + 1);
+      assert.equal(Number(next[2]), seen.length);
+      assert.equal(Number(next[3]), seen.length);
+    }
+    offset = next ? seen.length : undefined;
+  }
+  assert.deepEqual(seen, lines);
+  assert.ok(parts >= 2 && parts <= 3, String(parts));
+
+  // One line alone is cut the same way, whatever the call asks for
+  writeFileSync(join(root, 'file.txt'), 'x'.repeat(200000));
+  const long = await read({ char_limit: 200000 });
+  assert.ok(long.length <= 80000, String(long.length));
+  assert.match(
+    long,
+    /line 1 chars 0\.\.75000 of 200000; pass char_offset=75000/,
+  );
+});
+
+test('a folded read counts the lines of the file, not what the tool says after them, also in a session of an earlier version', () => {
+  const shown = (content: string) =>
+    resultRows(
+      { id: 'read', name: 'read_file', args: { file_path: 'a.txt' } },
+      { id: 'result', role: 'tool', content, tool_call_id: 'read' },
+      { width: 60, expanded: false },
+    ).map((row) => stripAnsi(row).trimEnd());
+  for (const content of [
+    '1\tone\n2\t\tindented\n3\t',
+    '1\tone\n2\ttwo\n3\tthree\nSystem reminder: lines 1-3 of 9. Pass offset=3 to read on.',
+    '1: one\n2:  two\n3: three',
+  ])
+    assert.deepEqual(shown(content), ['   ⎿ Read 3 lines · ctrl+o'], content);
 });
 
 test('write_file and apply_patch maintain per-session read state for subsequent edits', async (t) => {

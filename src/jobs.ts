@@ -1,4 +1,8 @@
-import { spawn, type ChildProcess } from 'node:child_process';
+import {
+  spawn,
+  type ChildProcess,
+  type StdioOptions,
+} from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import {
   existsSync,
@@ -24,6 +28,7 @@ import {
   type Sandbox,
 } from './sandbox.js';
 import { shellProgram } from './confinement.js';
+import { givePrivately, privateCommand } from './private_arguments.js';
 import { redact } from './redact.js';
 import {
   workflowCommandPreview,
@@ -93,7 +98,13 @@ export interface Job extends JobOwner {
   execution?: CommandExecution;
   agent?: string;
   pending?: number;
-  workflow?: { run: string; name: string; result?: string };
+  workflow?: {
+    run: string;
+    name: string;
+    result?: string;
+    /** Once the run has ended: how many of its agents handed back a result, and how many ended without one. */
+    agents?: { returned: number; without: number };
+  };
 }
 export function jobReachable(owner: JobOwner, job: Job): boolean {
   if (owner.parent)
@@ -250,7 +261,11 @@ export function noticeLine(job: Job): string {
     .filter(Boolean)
     .join(' ');
   const chars = Array.from(title);
-  return `◆ ${job.id} ${outcomeWords(job)} · ${chars.length > 60 ? chars.slice(0, 59).join('') + '…' : title} · ${elapsed(job)}`;
+  const line = `◆ ${job.id} ${outcomeWords(job)} · ${chars.length > 60 ? chars.slice(0, 59).join('') + '…' : title} · ${elapsed(job)}`;
+  const { returned = 0, without = 0 } = job.workflow?.agents ?? {};
+  return without
+    ? `${line} · ${without} of ${returned + without} agents without a result`
+    : line;
 }
 function mayWake(job: Job): boolean {
   return job.status !== 'stopped' && job.startedBy !== 'user' && !job.parent;
@@ -269,12 +284,19 @@ const RESULT_NOTICE_BYTES = 32_768;
 export const REPORT_NOTICE_CHARS = 8_192;
 const REPORT_KEPT_CHARS = 65_536;
 const AGENT_TAIL_BYTES = 4_096;
+/** What the model's notice starts with: the job's line and, when agents of a workflow's run gave no result, how many. */
+function noticeHead(job: Job): string {
+  const { returned, without } = job.workflow?.agents ?? {};
+  return without
+    ? `${jobLine(job)}\nSubagents: ${returned} handed back a result, ${without} ended without one. /workflow_runs/${job.workflow!.run}/run.json has each one's state and error.`
+    : jobLine(job);
+}
 export function jobNotice(job: Job): string {
   if (job.workflow?.result && job.status === 'done')
     try {
       const size = statSync(job.workflow.result).size;
       const result = readHead(job.workflow.result, RESULT_NOTICE_BYTES);
-      return `${jobLine(job)}\nResult:\n${redact(result) || '(empty)'}${
+      return `${noticeHead(job)}\nResult:\n${redact(result) || '(empty)'}${
         size > RESULT_NOTICE_BYTES
           ? `\n… the whole result is in /workflow_runs/${job.workflow.run}/result.txt`
           : ''
@@ -310,7 +332,7 @@ export function jobNotice(job: Job): string {
   } catch {
     /* Preserve the notice even if an external process removed its output. */
   }
-  return `${jobLine(job)}\n${job.kind === 'call' ? 'Result' : 'Last output'}:\n${output}`;
+  return `${noticeHead(job)}\n${job.kind === 'call' ? 'Result' : 'Last output'}:\n${output}`;
 }
 export const SCRATCH_FOLDER = 'scratch';
 function alive(pid: number): boolean {
@@ -469,28 +491,23 @@ export class JobRegistry {
   ): Job {
     if (entry.job) return entry.job;
     const id = `j${this.next++}`;
+    const origin = entry.owner.origin;
+    // The interface, the hooks and the model are told of a command that a secret's value went
+    // into by the command that names the secret: of a value cut short no redaction finds the rest
+    const told =
+      entry.ready || origin?.secretNames?.length
+        ? origin?.displayCommand
+        : entry.command;
     // Do not rename an open output file: Windows and child-inherited file handles
     // must keep writing to the exact same inode after foreground promotion.
     const job: Job = {
       ...entry.owner,
       id,
       kind,
-      title: (
-        entry.owner.origin?.description?.trim() ||
-        (entry.ready
-          ? (entry.owner.origin?.displayCommand ?? 'command')
-          : entry.command)
-      )
+      title: (origin?.description?.trim() || (told ?? 'command'))
         .replace(/\s+/g, ' ')
         .slice(0, 160),
-      ...((entry.ready ? entry.owner.origin?.displayCommand : entry.command)
-        ? {
-            command: (entry.ready
-              ? entry.owner.origin!.displayCommand!
-              : entry.command
-            ).slice(0, 4000),
-          }
-        : {}),
+      ...(told ? { command: told.slice(0, 4000) } : {}),
       status: 'running',
       reason: '',
       started: entry.started,
@@ -853,6 +870,11 @@ export class JobRegistry {
     }
     // Said before anything is started or kept: the system would only say that the shell is missing
     requireFolder(this.sandbox.workspace, COMMAND_NOT_RUN);
+    // A command a secret's value went into is handed to the shell where no other process can read it
+    const hidden =
+      owner.origin?.secretNames?.length && process.platform !== 'win32'
+        ? privateCommand(command)
+        : undefined;
     const env = given ?? shellEnvironment();
     const entry = this.entry(command, owner);
     owner = entry.owner;
@@ -970,6 +992,7 @@ export class JobRegistry {
     try {
       confined = confinement?.wrap({
         ...shellProgram(command),
+        ...(hidden ? { args: hidden.args } : {}),
         env: { ...given, ...identityEnvironment(owner.origin?.identity) },
         cwd: this.sandbox.workspace,
         streams: [entry.path],
@@ -981,23 +1004,29 @@ export class JobRegistry {
     }
     const fd = openSync(entry.path, 'a', 0o600);
     try {
+      const stdio: StdioOptions = [
+        'ignore',
+        fd,
+        fd,
+        ...(hidden ? (['pipe'] as const) : []),
+      ];
+      const own = {
+        cwd: this.sandbox.workspace,
+        env: { ...env, ...identityEnvironment(owner.origin?.identity) },
+        detached: process.platform !== 'win32',
+        stdio,
+      };
       const child = confined
         ? spawn(confined.file, confined.args, {
             cwd: confined.cwd,
             env: confined.env,
             detached: true,
-            stdio: ['ignore', fd, fd],
+            stdio,
           })
-        : spawn(command, {
-            cwd: this.sandbox.workspace,
-            env: {
-              ...env,
-              ...identityEnvironment(owner.origin?.identity),
-            },
-            shell: true,
-            detached: process.platform !== 'win32',
-            stdio: ['ignore', fd, fd],
-          });
+        : hidden
+          ? spawn(shellProgram(command).file, hidden.args, own)
+          : spawn(command, { ...own, shell: true });
+      givePrivately(child, hidden?.input);
       entry.child = child;
       entry.pid = child.pid;
       if (child.pid)

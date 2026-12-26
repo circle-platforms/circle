@@ -1,1 +1,1 @@
-Search file contents for a literal string, not a regular expression. "log.*Error" matches those exact characters. For a regex, run `rg -n 'pattern' path` with execute. `glob` limits files (`*.ts`). Prefer this over shell rg unless you need flags it does not have.
+Search file contents for literal text. When no line holds the pattern literally, `|` separates alternatives and `.*` stands for any text in a line, as in `timeout|deadline` or `log.*Error`; no other regex syntax is read. Case-sensitive. `glob` limits files (`*.ts`). Prefer this over shell grep or rg.

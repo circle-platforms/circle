@@ -7,10 +7,11 @@ import { Sandbox } from '../src/sandbox.js';
 import { defaultSettings } from '../src/settings.js';
 import { ScriptedModel } from '../src/testing.js';
 import { prepareToolCall } from '../src/tool_call_compat.js';
-import { buildTools } from '../src/tools.js';
+import { buildTools, pathList } from '../src/tools.js';
 import {
   GREP_TRUNCATION_NOTE,
   matchedLine,
+  plainAlternatives,
   readSearchableFile,
 } from '../src/grep_tool.js';
 import { MAX_LINE_CHARS } from '../src/file_read.js';
@@ -68,7 +69,11 @@ test("grep has deepagents' schema: a literal pattern, output_mode and max_count"
     parameters.properties.output_mode!.default,
     'files_with_matches',
   );
-  assert.match(tool.description, /literal string, not a regular expression/);
+  // The text says what the tool does, and sends no one to a shell: a role may have none
+  assert.match(tool.description, /^Search file contents for literal text\./);
+  assert.match(tool.description, /`\|` separates alternatives/);
+  assert.match(tool.description, /no other regex syntax is read/);
+  assert.doesNotMatch(tool.description, /execute|rg -n/);
 });
 
 test('grep lists matching files by default, and shows content or counts on request', async (t) => {
@@ -90,15 +95,84 @@ test('grep lists matching files by default, and shows content or counts on reque
   // The pattern is literal text.
   assert.equal(await run({ pattern: 'log.*Error' }), '/regex.txt');
   assert.equal(await run({ pattern: 'a|b' }), '/regex.txt');
+  // Text no line holds literally is read as alternatives where `|` and `.*` are all it uses.
+  const note = (read: string): string =>
+    `Note: no line holds the pattern as literal text, so it was searched as ${read}. Only \`|\` and \`.*\` are read this way; other regex syntax is not.`;
   assert.equal(
-    await run({ pattern: 'needle|nothing' }),
-    'No matches found\n\nNote: grep matches literal text, not regex, so characters like `|`, `.*`, and `\\.` are searched verbatim. Search for the literal text you need instead; for `|` alternation, run a separate search per alternative.',
+    await run({
+      pattern: 'const.*= 2|nothing',
+      output_mode: 'content',
+    }),
+    `/src/app/view.ts:\n  1: const needle = 2;\n/top.py:\n  2: nothing\n\n${note('`const.*= 2` or `nothing`')}`,
+  );
+  assert.equal(
+    await run({ pattern: 'absent|gone' }),
+    `No matches found\n\n${note('`absent` or `gone`')}`,
+  );
+  assert.equal(
+    await run({ pattern: '(needle|\\d+)' }),
+    'No matches found\n\nNote: grep matches literal text; of regex syntax it reads only `|` and `.*`, so this pattern was searched verbatim. Search for the literal text you need instead.',
   );
   assert.equal(await run({ pattern: 'absent' }), 'No matches found');
-  assert.equal(
-    await run({ pattern: 'needle', path: 'missing' }),
-    'No matches found',
+});
+
+test('what the description of grep says of a pattern is what a search does', async (t) => {
+  const root = realpathSync(scratch(t));
+  writeFileSync(
+    join(root, 'app.log'),
+    'timeout reached\ndeadline passed\nlog: an Error\nTIMEOUT\nlog.*Error\na[bc]d\n',
   );
+  const run = grep(root);
+  const lines = async (pattern: string) =>
+    [
+      ...(
+        await run({ pattern, output_mode: 'content', path: 'app.log' })
+      ).matchAll(/^ {2}(\d+): /gm),
+    ].map((match) => Number(match[1]));
+  assert.deepEqual(await lines('timeout|deadline'), [1, 2]);
+  // A line that holds the pattern as it stands is what is meant, and is all that is shown
+  assert.deepEqual(await lines('log.*Error'), [5]);
+  assert.deepEqual(await lines('log.*an.*Error'), [3]);
+  assert.deepEqual(await lines('a[bc]d'), [6]);
+  assert.deepEqual(await lines('t[a-z]+t'), []);
+});
+
+test('a search of one file that was not looked in says so, and why, instead of that nothing matched', async (t) => {
+  const root = realpathSync(scratch(t));
+  const run = grep(root);
+  const file = (name: string, data: Buffer | string) =>
+    writeFileSync(join(root, name), data);
+  file('big.log', Buffer.alloc(10 * 1024 * 1024 + 1, 0x78));
+  file('gbk.txt', Buffer.from([0x6e, 0x65, 0x65, 0x64, 0xb4, 0xed, 0x0a]));
+  file('image.bin', Buffer.from('need\0binary'));
+  file('.env', 'need=secret\n');
+  file('plain.txt', 'nothing\n');
+  for (const [path, answer] of [
+    [
+      'big.log',
+      'Not searched: /big.log is over the 10 MB limit. Read the part you need with read_file (offset and limit).',
+    ],
+    ['gbk.txt', 'Not searched: /gbk.txt is not UTF-8 text.'],
+    ['image.bin', 'Not searched: /image.bin is a binary file.'],
+    ['.env', 'Not searched: /.env is a credential file.'],
+    ['no/such.txt', 'Not searched: no/such.txt does not exist.'],
+    ['plain.txt', 'No matches found'],
+  ] as const)
+    assert.equal(await run({ pattern: 'need', path }), answer);
+  // A pattern read as alternatives is looked for a second time, with the same answer
+  assert.match(
+    await run({ pattern: 'need|seek', path: 'big.log' }),
+    /^Not searched: \/big\.log is over the 10 MB limit\./,
+  );
+});
+
+test('a list of paths that is cut says so before them, and how many there are', () => {
+  assert.equal(pathList(['a', 'b'], 2), 'a\nb');
+  assert.equal(
+    pathList(['a', 'b', 'c'], 2),
+    'Note: the first 2 of 3 paths. Narrow the pattern or the path to see the rest.\n\na\nb',
+  );
+  assert.equal(pathList([]), '');
 });
 
 test('grep globs match the name at any depth, or the path when they contain a slash', async (t) => {
@@ -158,6 +232,26 @@ test('grep stops at max_count, 1000 by default, and says the result is incomplet
     run({ pattern: 'hit', output_mode: 'lines' }),
     /invalid arguments/,
   );
+});
+
+test('an answer of grep with its notes is never so long that the model is sent only a part of it', async (t) => {
+  const root = realpathSync(scratch(t));
+  writeFileSync(
+    join(root, 'wide.txt'),
+    Array.from({ length: 1200 }, (_, i) => `needle ${i} ${'y'.repeat(90)}`)
+      .join('\n')
+      .concat('\n'),
+  );
+  const search = grep(root);
+  for (const [pattern, note] of [
+    ['needle', GREP_TRUNCATION_NOTE],
+    ['needle.*y|absent', '`needle.*y` or `absent`'],
+  ] as const) {
+    const answer = await search({ pattern, output_mode: 'content' });
+    assert.match(answer, /\[results truncated, try being more specific/);
+    assert.ok(answer.includes(note), pattern);
+    assert.ok(answer.length > 79_000 && answer.length <= 80_000, pattern);
+  }
 });
 
 test('grep shows paths outside the folder as they are and does not follow links out of the search root', async (t) => {
@@ -388,4 +482,11 @@ test('a window of a very long line does not cut a character in two', () => {
   const shown = matchedLine(line, 'needle');
   assert.equal(Buffer.from(shown).toString(), shown);
   assert.match(shown, /\n {4}char_offset 2100: …😀z{239}needlez{239}😀…$/);
+});
+
+test('a pattern is split into plain alternatives only where | and .* are all the regex it uses', () => {
+  assert.deepEqual(plainAlternatives('a b|c\\.d.*e'), [['a b'], ['c.d', 'e']]);
+  assert.deepEqual(plainAlternatives('one\\|two'), [['one'], ['two']]);
+  for (const pattern of ['plain', 'a|', '|', '.*', 'a[bc]|d', 'a\\d', '^a|b'])
+    assert.equal(plainAlternatives(pattern), undefined, pattern);
 });

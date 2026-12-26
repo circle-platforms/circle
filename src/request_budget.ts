@@ -28,6 +28,12 @@ export interface RequestBudgetSnapshot extends BudgetLimits {
    * still in the frame, and Circle's estimate of the frame that answer was given to.
    */
   anchor?: { input: number; estimate: number };
+  /** The reasoning of finished turns that the request sends back, and whether `estimate` holds it. */
+  finished?: FinishedReasoning;
+}
+export interface FinishedReasoning {
+  tokens: number;
+  counted: boolean;
 }
 /** What Circle's estimate is multiplied by until the connection has reported a request's input. */
 export const UNMEASURED_ESTIMATE_FACTOR = 1.5;
@@ -61,6 +67,27 @@ export const wholeInput = (usage: Usage, beside: boolean): number =>
       usage.cache_read_tokens +
       (usage.cache_write_tokens ?? 0)
     : usage.input_tokens;
+/**
+ * The model's own reasoning that a Chat Completions request sends back for turns that are over:
+ * before the last message of the user. Many endpoints give the model none of it and count none.
+ */
+export function finishedReasoning(messages: unknown): number {
+  if (!Array.isArray(messages)) return 0;
+  const rows = messages as Record<string, unknown>[];
+  return rows
+    .slice(
+      0,
+      Math.max(
+        0,
+        rows.findLastIndex((row) => row.role === 'user'),
+      ),
+    )
+    .flatMap((row) => [row.reasoning_content, row.reasoning])
+    .reduce<number>(
+      (sum, text) => sum + (typeof text === 'string' ? tokenLen(text) : 0),
+      0,
+    );
+}
 /**
  * Keep a believable receipt, newest last. A receipt of an endpoint that did not say what it
  * read from its cache is not `whole`: it may have counted only what it did not read there.
@@ -115,13 +142,14 @@ export function recallInputReceipts(
     const receipt = storedReceipt(messages[i]!, model.model, identity, beside);
     if (receipt) found.push(receipt);
   }
-  for (const { estimate, input, whole } of found.reverse())
-    model.noteInputReceipt(estimate, input, whole);
+  for (const { estimate, input, whole, finished } of found.reverse())
+    model.noteInputReceipt(estimate, input, whole, finished);
 }
 interface StoredReceipt {
   input: number;
   estimate: number;
   whole: boolean;
+  finished?: FinishedReasoning;
 }
 /** Whether a stored answer is one this connection gave to a request Circle estimated. */
 const fromConnection = (
@@ -207,8 +235,11 @@ function storedReceipt(
   )
     return undefined;
   const input = wholeInput(message.usage, beside);
-  return input >= estimate * LEAST_BELIEVED_RECEIPT
-    ? { input, estimate, whole: message.cache_reported !== false }
+  const finished = message.request_budget?.finished;
+  // The endpoint may have left out what the estimate holds of finished turns
+  const least = estimate - (finished?.counted ? finished.tokens : 0);
+  return input >= least * LEAST_BELIEVED_RECEIPT
+    ? { input, estimate, whole: message.cache_reported !== false, finished }
     : undefined;
 }
 /**

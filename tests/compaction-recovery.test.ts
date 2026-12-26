@@ -426,7 +426,7 @@ test('replanning a cached summary for a smaller window still keeps fitting tool 
     f.model,
     new AbortController().signal,
     '',
-    { minimalTail: true },
+    { tail: 'nothing' },
   );
   assert.equal(f.requests.length, 1);
   f.store.setContextState(f.session.id, emptyContextState());

@@ -15,6 +15,7 @@ import {
 import { decodeOutput } from './output_encoding.js';
 import { PLAN_FOLDER } from './plan_file.js';
 import { shellProgram, type ProcessConfinement } from './confinement.js';
+import { givePrivately, privateCommand } from './private_arguments.js';
 import { taskkillTree } from './process_group.js';
 import {
   COMMAND_NOT_RUN,
@@ -445,32 +446,48 @@ export class Sandbox {
     signal: AbortSignal,
     timeout = 120000,
     identity?: CallIdentity,
+    /** A secret's value went into the command: no other process gets to read it. */
+    secret = false,
   ): Promise<{ output: string; exit_code: number; timed_out: boolean }> {
     const found = classifyCommand(command, this.credentialFiles);
     if (found.verdict === 'DENY')
       throw new Error(found.message || found.reason);
     signal.throwIfAborted();
     requireFolder(this.workspace, COMMAND_NOT_RUN);
+    const hidden =
+      secret && process.platform !== 'win32'
+        ? privateCommand(command)
+        : undefined;
     const confined = this.confinement?.wrap({
       ...shellProgram(command),
+      ...(hidden ? { args: hidden.args } : {}),
       env: identityEnvironment(identity),
       cwd: this.workspace,
     });
     return new Promise((resolveResult, reject) => {
+      const stdio: ('ignore' | 'pipe')[] = [
+        'ignore',
+        'pipe',
+        'pipe',
+        ...(hidden ? (['pipe'] as const) : []),
+      ];
+      const own = {
+        cwd: this.workspace,
+        env: { ...shellEnvironment(), ...identityEnvironment(identity) },
+        detached: process.platform !== 'win32',
+        stdio,
+      };
       const child = confined
         ? spawn(confined.file, confined.args, {
             cwd: confined.cwd,
             env: confined.env,
             detached: true,
-            stdio: ['ignore', 'pipe', 'pipe'],
+            stdio,
           })
-        : spawn(command, {
-            cwd: this.workspace,
-            env: { ...shellEnvironment(), ...identityEnvironment(identity) },
-            shell: true,
-            detached: process.platform !== 'win32',
-            stdio: ['ignore', 'pipe', 'pipe'],
-          });
+        : hidden
+          ? spawn(shellProgram(command).file, hidden.args, own)
+          : spawn(command, { ...own, shell: true });
+      givePrivately(child, hidden?.input);
       // Bytes, decoded once at the end, so no character is split between two reads.
       let chunks: Buffer[] = [];
       let size = 0;
@@ -489,8 +506,8 @@ export class Sandbox {
           cut = true;
         }
       };
-      child.stdout.on('data', collect);
-      child.stderr.on('data', collect);
+      child.stdout!.on('data', collect);
+      child.stderr!.on('data', collect);
       const kill = (force: boolean): void => {
         if (!child.pid) return;
         // Nothing once the command has ended: its PID may be another program's by then

@@ -255,6 +255,22 @@ export function providerPreset(id: string): ProviderPreset {
   return provider;
 }
 
+/**
+ * The hosts of Alibaba Cloud Model Studio's own endpoints, as its page of base addresses lists
+ * them: a region's shared ones, a workspace's, the trial ones and those of its plans.
+ * https://help.aliyun.com/en/model-studio/base-url
+ */
+const MODEL_STUDIO_HOST =
+  /^(?:(?:[a-z0-9-]+\.)?dashscope(?:-[a-z]+)?|[a-z0-9-]+\.[a-z0-9-]+\.maas)\.aliyuncs\.com$/;
+/** Whether an address is Model Studio's own. A relay in front of it is not: what it passes on is unknown. */
+export function isModelStudio(baseUrl: string): boolean {
+  try {
+    return MODEL_STUDIO_HOST.test(new URL(baseUrl).hostname);
+  } catch {
+    return false;
+  }
+}
+
 /** Match the saved endpoint and protocol, never a model's apparent vendor. */
 export function searchProvider(
   baseUrl: string,

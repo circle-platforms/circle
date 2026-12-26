@@ -4,6 +4,69 @@ All notable changes to Circle are listed here, newest first. Circle generally fo
 
 ## Unreleased
 
+## 1.26.8 - 2026-12-24
+
+### Changed
+- **Every model is sent its own reasoning back.** A model that works through tool calls goes on from what it has worked out, instead of working it out again before each call. On Chat Completions only Kimi's endpoints were sent it, and another model with `"replay_reasoning": true`. It goes only to the address, the key and the model that wrote it, and an endpoint that refuses it gets the request again without it. `"replay_reasoning": false` for a model turns it off. See [Connect an endpoint](docs/models.md#connect-an-endpoint).
+
+### Fixed
+- **A conversation that Circle summarizes keeps what you asked for, word for word.** Your messages stand before the summary, up to a tenth of the window; a subagent and a workflow's agent used to go on from the summary's account of their task alone. The work goes on from the last tool result, which stays as it is, and is no longer started over. See [Compaction](docs/sessions.md#compaction).
+- **A subagent whose context fills goes on with its work.** The reminder asked for a note in its next message, and a message without a tool call ends a subagent.
+- **A conversation can change to DeepSeek in the middle of its work.** DeepSeek refused every request after the change, because the steps of the other model came without reasoning.
+
+## 1.26.7 - 2026-12-24
+
+### Changed
+- **A command of a workflow is shown with its values.** The page of a run printed the names of the options and, for nearly every value, `…`: `open-merge.ts --hub … --open … --plans … --batch 22`. It now prints the files, the folders, the model and the numbers. What may be a secret stays hidden: the value of an option that names one, a text that calls itself one, a long run of letters and digits, and the login and query of an address. The value of a saved secret was and is `%NAME%`.
+
+## 1.26.6 - 2026-12-24
+
+### Added
+- **The record of a workflow run says how far it is.** `run.json` in the run's folder is written anew whenever a subagent has ended, with the state, the times and the error of each; it was written only at the start and at the end. Every line of `journal.jsonl` now has its time. A run that was going when Circle was killed is listed as stopped once its conversation is open again, with the agents that had ended. See [A run's files](docs/workflows.md#a-runs-files).
+- **The end of a workflow run says how many of its agents gave no result.** The model reads it before the result, and the run's line in the conversation ends with it, as in `3 of 40 agents without a result`. When all of them handed one back, neither says anything of it.
+
+### Changed
+- **A workflow's agents wait an outage out.** A rate limit of ten minutes, or some four minutes without a network, ended every agent that had a request out, and its work was lost with nobody there to start it again. Such a request now waits for up to two hours after its first failure, for a rate limit, an overloaded service and a lost network, and goes on where it was. `CIRCLE_WORKFLOW_PATIENCE_MS` sets the time; `0` keeps the limits of any other request. A used-up quota and a refused key still end it at once, and so does a failure of that one request alone after its usual retries. See [When a request fails](docs/models.md#when-a-request-fails).
+- **A failed tool call says so in its first line** where the interface has no field for it, on Chat Completions and the Responses API: `Failed (exit code 1)`. The model had to find the exit code in the last line. The stored conversation and the screen do not have the line.
+
+### Fixed
+- **The loop reminder leaves alone what is no loop.** The same command counted as repeated although the agent had changed a file since it last ran, as a check after each edit does, and reading on in a long file counted as reading without a plan. A subagent, which has nobody to ask, is no longer told to ask the user.
+- **An agent that has spent its model requests is said to have done so.** A workflow's agent with `maxTurns` that handed nothing back was reported as `did not fit its schema after 1 try`. The report is now `used all 100 model requests (maxTurns) and handed back no result`.
+- **An agent near its last request is told how its result gets back.** The reminder said that what it had said by then is kept, which does not hold for an agent whose result is a call of `structured_output`. It now tells such an agent to keep a request for that call.
+- **The welcome screen lists only the instruction files that the session has read,** without those that `instructionExcludes` or `--no-context-files` leaves out.
+
+## 1.26.5 - 2026-12-23
+
+### Added
+- **A build says which commit it was made from.** The welcome screen, the top row, the desktop application's about page and the version that MCP servers and a Hub are told carry it, as in `1.26.5+0c47b795`. `circle --print-build` prints the full commit, and whether the sources held uncommitted changes, without opening a session or touching the data folder. `circle --version` still prints the version alone. See [Which build this is](docs/cli.md#which-build-this-is).
+
+### Changed
+- **`replay_reasoning` knows Alibaba Cloud Model Studio.** With this setting a model is sent its earlier reasoning back, and does not start each tool call without what it had worked out before. `qwen3.8-flash`, `qwen4-max` and the other models that keep it by default need no more than that; for another one, such as `qwen3.7-plus`, the request now also asks Model Studio to keep it. It stays off unless you set it: in two rounds of four real tasks the work took 41% and 25% less time with it, and readers who did not know which was which preferred the work done without it in five of eight pairs. See [Connect an endpoint](docs/models.md#connect-an-endpoint).
+- **`read_file` says when the file goes on.** An answer that ends at 2,000 lines, or at the 75,000 characters it now holds at most, says which lines it has and where to read on. A longer one used to be put aside in a file, and the model got its first 1,600 characters. A tab now stands between a line's number and its text, so that the blank is not taken for indentation.
+
+### Fixed
+- **`edit_file` puts the new text in as it is written.** A new text with `$'`, `$&` or `$$` in it, as at the end of `grep -c 'READY$'`, brought parts of the file with it, and the answer said that the file was edited.
+- **A secret in a background command no longer reaches the model.** A background job without a description was titled with the command as it ran, the secret's value in it. Reminders about running jobs sent that title to the model, and the job list showed it. The title, and the refusal of a command that starts with a long `sleep`, now name the secret instead, as the approval card does.
+- **A secret in a command no longer shows in the process list.** A command that a saved secret's value went into was an argument of the shell, which every process of the computer can read. The shell now reads it from a pipe of its own, for the model's commands, a workflow's and a bot's, and a script run with `skill_run` gets such arguments the same way. On Windows the command line of `cmd.exe` still shows it. See [Secrets by name](docs/security.md#secrets-by-name).
+- **A search of one file says when it did not look into it.** For a file over 10 MB, a binary or credential file and a path that does not exist, `grep` answered `No matches found`. Its description now says that it reads `|` and `.*`, and no longer sends the model to `rg` in a shell.
+- **Answers keep their reasoning when older tool output is shortened.** Reasoning that goes back to the model as text was taken out of every answer after the first shortened output.
+- **What was cut is said where it was cut.** Of an answer over 80,000 characters the model now gets the last 800 beside the first 1,600, where a command says its exit code, and `grep` stops short of that with its notes. `glob` says how many paths there are when it lists the first 5,000 of them, and a tool call lost at the output limit is told how many tokens one response holds.
+
+## 1.26.4 - 2026-12-23
+
+### Fixed
+- **An answer that breaks off is asked for again.** When the endpoint reports an error in the middle of an answer, Circle sends the request again instead of ending the agent. The time it keeps trying counts from the failure, not from the start of a long answer.
+- **Two Circles that start at once both get their skills.** When another Circle with the same data folder has just put a skill of the hub in place, this one takes it as installed. A skill folder left without a readable `pack.json` is moved to the backup folder and installed again.
+
+## 1.26.3 - 2026-12-23
+
+### Added
+- **A workflow's running commands say what they run.** The row of a running command shows the program or script, the tool it was asked for and its options next to the label, as in `tasks.ts next --label … --part 2`. Values stay hidden. Open the row for the process ID, time limit, output size and the latest lines of output.
+
+### Fixed
+- **A search pattern with `|` or `.*` finds its alternatives.** When no line holds such a pattern literally, the search reads it as alternatives and wildcards and says so.
+- **The terminal is drawn less.** While the model works and while you scroll, Circle writes only the rows that changed and moves the others with the terminal, so a slow or remote terminal no longer flickers or lags.
+
 ## 1.26.2 - 2026-12-21
 
 ### Changed

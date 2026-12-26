@@ -494,7 +494,7 @@ try {
   );
   assert.match(eofResults[0].content, /offset 2.*2 lines/);
   assert.match(eofResults[1].content, /offset 120.*2 lines/);
-  assert.equal(eofResults[2].content, '1: alpha\n2: beta');
+  assert.equal(eofResults[2].content, '1\talpha\n2\tbeta');
   checks.push(
     'native EOF offsets 2 and 120 succeed, a valid reread recovers, and all results reach the next model request',
   );
@@ -567,7 +567,13 @@ try {
     );
     for (const source of network.sources)
       await panel
-        .getByRole('cell', { name: `${source.certificates} certificates` })
+        .getByRole('cell', {
+          name:
+            source.certificates === 1
+              ? '1 certificate'
+              : `${source.certificates} certificates`,
+          exact: true,
+        })
         .first()
         .waitFor();
     await page.screenshot({ path: join(output, `network-trust-${theme}.png`) });

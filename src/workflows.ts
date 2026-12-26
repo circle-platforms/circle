@@ -7,7 +7,9 @@ import {
   readdirSync,
   writeFileSync,
 } from 'node:fs';
+import { rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { Ajv } from 'ajv';
 import { EFFORT_LEVELS } from './effort.js';
 import { parseToolInput } from './tool_call_compat.js';
@@ -114,7 +116,7 @@ export type CommandRunner = (
 export const COMMAND_SECONDS = 120;
 const MAX_COMMAND_SECONDS = 600;
 const MAX_RUN_COMMANDS = 10_000;
-/** The call itself failed, and the script gets the error: its schema never fit, or it stalled every time. */
+/** The call itself failed, and the script gets the error: its schema never fit, its model requests ran out first, or it stalled every time. */
 export class AgentCallError extends Error {
   constructor(message: string) {
     super(message);
@@ -265,15 +267,19 @@ export interface WorkflowRunView {
   resumedFrom?: string;
   error?: string;
 }
-/** One line of a run's journal: an agent started, or its call ended. */
+/**
+ * One line of a run's journal: an agent started, or its call ended. `ts` is when the line was written (ISO, UTC);
+ * a journal of an earlier version has none, and a relaunch does not look at it.
+ */
 export type JournalEvent =
-  | { t: 'start'; i: number; key: string; label: string }
+  | { t: 'start'; i: number; key: string; label: string; ts?: string }
   | {
       t: 'end';
       i: number;
       status: 'done' | 'failed';
       result?: unknown;
       error?: string;
+      ts?: string;
     };
 /** The journal a run kept, line by line; a line cut short at the end is left out. */
 export function readJournal(path: string): JournalEvent[] {
@@ -299,7 +305,10 @@ export function readJournal(path: string): JournalEvent[] {
   }
   return events;
 }
-/** A run as its folder keeps it: written when it starts and when it ends. */
+/**
+ * A run as its folder keeps it: written when it starts, whenever an agent has ended and when it ends. One that
+ * says `running` and has no `ended` had not ended when it was written.
+ */
 export interface RunRecord extends WorkflowRunView {
   args?: unknown;
   scriptFile: string;
@@ -316,6 +325,23 @@ export function readRunRecord(folder: string): RunRecord | undefined {
     return undefined;
   }
 }
+/**
+ * Puts a new text in a file's place whole, so that a reader finds the old one or the new one. Windows refuses
+ * that while another program has the file open.
+ */
+async function replaceFile(path: string, text: string): Promise<void> {
+  const temporary = `${path}.tmp`;
+  await writeFile(temporary, text);
+  for (let attempt = 1; ; attempt++)
+    try {
+      return await rename(temporary, path);
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code ?? '';
+      if (!['EPERM', 'EACCES', 'EBUSY'].includes(code) || attempt >= 10)
+        throw error;
+      await delay(10 * attempt);
+    }
+}
 /** The runs one conversation kept in a project's runs folder, newest first. */
 export function savedRuns(root: string, sessionId: string): RunRecord[] {
   let names: string[];
@@ -330,6 +356,27 @@ export function savedRuns(root: string, sessionId: string): RunRecord[] {
       return record?.sessionId === sessionId ? [record] : [];
     })
     .sort((a, b) => b.started - a.started);
+}
+
+/**
+ * A kept run once nobody runs it: one whose record says `running` was cut off, and what its agents were at with it.
+ * Its end is the last thing the record knows of.
+ */
+export function cutOff(run: WorkflowRunView): WorkflowRunView {
+  if (run.status !== 'running') return run;
+  return {
+    ...run,
+    status: 'stopped',
+    ended: Math.max(
+      run.started,
+      ...run.agents.map((agent) => agent.ended ?? agent.started ?? 0),
+    ),
+    agents: run.agents.map((agent) =>
+      agent.state === 'running' || agent.state === 'queued'
+        ? { ...agent, state: 'stopped' }
+        : agent,
+    ),
+  };
 }
 
 const firstLine = (text: string, width = 80): string => {
@@ -465,6 +512,9 @@ export class WorkflowRun {
     waiting: Map<number, Call>;
   };
   private journalBroken = false;
+  /** The last write of the record that was asked for, and the same one until it begins. */
+  private lastSave: Promise<void> = Promise.resolve();
+  private nextSave?: Promise<void>;
   constructor(private readonly options: WorkflowRunOptions) {
     this.traceId = options.traceId ?? newTraceId();
     const { meta } = options.prepared;
@@ -510,7 +560,7 @@ export class WorkflowRun {
   run(signal: AbortSignal): Promise<string> {
     mkdirSync(this.options.folder, { recursive: true });
     writeFileSync(this.journal, '');
-    this.save();
+    void this.save();
     return new Promise<string>((resolve, reject) => {
       this.finish = (value) =>
         typeof value === 'string' ? resolve(value) : reject(value);
@@ -586,8 +636,10 @@ export class WorkflowRun {
     this.changed();
   }
   private record(event: JournalEvent): void {
+    // The time stands first: what an agent returned can be long
+    const line = { ts: new Date().toISOString(), ...event };
     try {
-      appendFileSync(this.journal, JSON.stringify(event) + '\n');
+      appendFileSync(this.journal, JSON.stringify(line) + '\n');
     } catch (error) {
       if (!this.journalBroken)
         this.log(
@@ -596,8 +648,19 @@ export class WorkflowRun {
       this.journalBroken = true;
     }
   }
+  /**
+   * Writes the run's record anew. One write runs at a time and takes the run as it stands when it begins, so all
+   * who ask while another is under way share the one after it: agents that end together do not queue for the disk.
+   */
+  private save(): Promise<void> {
+    this.nextSave ??= this.lastSave = this.lastSave.then(() => {
+      this.nextSave = undefined;
+      return this.writeRecord();
+    });
+    return this.nextSave;
+  }
   /** What the run keeps in its folder, for /workflows after Circle restarts and for a relaunch. */
-  private save(): void {
+  private async writeRecord(): Promise<void> {
     const record: RunRecord = {
       ...this.view,
       agents: this.view.agents.map(
@@ -608,12 +671,12 @@ export class WorkflowRun {
       ...(this.options.args !== undefined ? { args: this.options.args } : {}),
     };
     try {
-      writeFileSync(
+      await replaceFile(
         join(this.options.folder, 'run.json'),
         JSON.stringify(record, null, 2) + '\n',
       );
     } catch {
-      /* The run goes on; only its record is missing. */
+      /* The run goes on; only its record is not up to date. */
     }
   }
   private checkStringOptions(
@@ -936,10 +999,15 @@ export class WorkflowRun {
     }
     return false;
   }
+  /** A call has ended. An agent's end goes into the record at once; a command's with the next agent's. */
+  private settled(call: Call): void {
+    call.settled = true;
+    if (!call.view.command) void this.save();
+  }
   /** A saved result goes back to the script as the earlier run's agent returned it. */
   private handBack(call: Call): void {
     const result = call.cached?.result;
-    call.settled = true;
+    this.settled(call);
     call.view.state = 'cached';
     call.view.result = preview(result ?? null);
     this.record({ t: 'end', i: call.index, status: 'done', result });
@@ -1006,7 +1074,7 @@ export class WorkflowRun {
     call: Call,
     outcome: { value: unknown } | { nothing: string } | { error: string },
   ): void {
-    call.settled = true;
+    this.settled(call);
     call.view.ended = Date.now();
     if ('value' in outcome) {
       call.view.state = 'done';
@@ -1172,7 +1240,7 @@ export class WorkflowRun {
           /* The notice carries the result itself. */
         }
       }
-      this.save();
+      await this.save();
       this.changed();
       this.finish?.(result);
     })();
@@ -1190,16 +1258,25 @@ export function workflowPhaseNow(view: WorkflowRunView): string {
     ''
   );
 }
+/** How many of a run's agents are in one of these states. Its commands are not counted. */
+const countAgents = (
+  view: WorkflowRunView,
+  ...states: WorkflowAgentView['state'][]
+): number =>
+  view.agents.filter((agent) => !agent.command && states.includes(agent.state))
+    .length;
+/** How many of a run's agents handed back a result, and how many ended `without` one: they failed or were stopped. */
+export const workflowReturns = (
+  view: WorkflowRunView,
+): { returned: number; without: number } => ({
+  returned: countAgents(view, 'done', 'cached'),
+  without: countAgents(view, 'failed', 'stopped'),
+});
 /** One line for the run list and a job's activity: the phase it is in and how its agents stand. */
 export function workflowSummary(view: WorkflowRunView): string {
-  const count = (...states: WorkflowAgentView['state'][]): number =>
-    view.agents.filter(
-      (agent) => !agent.command && states.includes(agent.state),
-    ).length;
-  const running = count('running');
-  const waiting = count('queued');
-  const done = count('done', 'cached');
-  const failed = count('failed', 'stopped');
+  const running = countAgents(view, 'running');
+  const waiting = countAgents(view, 'queued');
+  const { returned: done, without: failed } = workflowReturns(view);
   const phase = workflowPhaseNow(view);
   return (
     [

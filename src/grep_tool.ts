@@ -35,6 +35,7 @@ export function matchedLine(line: string, pattern: string): string {
   return `[line of ${length} characters with ${hits} match${hits === 1 ? '' : 'es'}${hits > windows.length ? `, the first ${windows.length} shown` : ''}; read_file with char_offset and char_limit reads more of it]\n${windows.join('\n')}`;
 }
 const MAX_FILE_BYTES = 10 * 1024 * 1024;
+/** What an answer may come to with its notes. A longer one is put aside, and the model is sent its two ends alone. */
 const RESULT_LIMIT = 20000 * 4;
 const TRUNCATION_GUIDANCE =
   '... [results truncated, try being more specific with your parameters]';
@@ -61,11 +62,66 @@ function notSearchedNote(counts: Record<SkipReason, number>): string {
     'or open the file with read_file.'
   );
 }
+/** The answer about the one file a search names, when it was not looked in: nothing is known of what it holds. */
+const notSearched = (file: string, why: string): string =>
+  `Not searched: ${file} ${why}.`;
 const REGEX_HINT =
-  'Note: grep matches literal text, not regex, so characters like ' +
-  '`|`, `.*`, and `\\.` are searched verbatim. Search for the literal ' +
-  'text you need instead; for `|` alternation, run a separate search ' +
-  'per alternative.';
+  'Note: grep matches literal text; of regex syntax it reads only `|` and ' +
+  '`.*`, so this pattern was searched verbatim. Search for the literal ' +
+  'text you need instead.';
+/**
+ * What a pattern written as a regex asks for, where `|` and `.*` are all it uses: the alternatives, each as the pieces a line holds in this
+ * order. Undefined for any other regex, which stays refused by a note. Plain text search does this without a regex engine, so no line can stall it.
+ */
+export function plainAlternatives(pattern: string): string[][] | undefined {
+  const alternatives: string[][] = [['']];
+  const last = (): string[] => alternatives.at(-1)!;
+  for (let at = 0; at < pattern.length; at++) {
+    const char = pattern[at]!;
+    const next = pattern[at + 1];
+    if (char === '|' || (char === '\\' && next === '|')) {
+      if (char === '\\') at++;
+      alternatives.push(['']);
+    } else if (char === '.' && (next === '*' || next === '+')) {
+      at++;
+      last().push('');
+    } else if (char === '\\') {
+      if (next === undefined || /[A-Za-z0-9]/.test(next)) return undefined;
+      at++;
+      last()[last().length - 1] += next;
+    } else if (/[()[\]{}^$*+?]/.test(char)) return undefined;
+    else last()[last().length - 1] += char;
+  }
+  const pieces = alternatives.map((parts) => parts.filter(Boolean));
+  if (pieces.some((parts) => parts.length === 0)) return undefined;
+  return pieces.length === 1 &&
+    pieces[0]!.length === 1 &&
+    pieces[0]![0] === pattern
+    ? undefined
+    : pieces;
+}
+function alternativesNote(alternatives: string[][]): string {
+  return (
+    'Note: no line holds the pattern as literal text, so it was searched as ' +
+    alternatives.map((parts) => `\`${parts.join('.*')}\``).join(' or ') +
+    '. Only `|` and `.*` are read this way; other regex syntax is not.'
+  );
+}
+/** The first piece of the first alternative a line holds, or undefined. */
+function heldPiece(line: string, alternatives: string[][]): string | undefined {
+  for (const parts of alternatives) {
+    let from = 0;
+    if (
+      parts.every((part) => {
+        const at = line.indexOf(part, from);
+        from = at + part.length;
+        return at >= 0;
+      })
+    )
+      return parts[0];
+  }
+  return undefined;
+}
 const OUTPUT_MODES = ['files_with_matches', 'content', 'count'] as const;
 type OutputMode = (typeof OUTPUT_MODES)[number];
 
@@ -74,12 +130,13 @@ export const GREP_SCHEMA: Record<string, unknown> = {
   properties: {
     pattern: {
       type: 'string',
-      description: 'Text pattern to search for (literal string, not regex).',
+      description:
+        'Literal text to search for; `|` and `.*` also work, no other regex.',
     },
     path: {
       type: 'string',
       description:
-        'Directory to search in. Defaults to current working directory.',
+        'File or directory to search in. Defaults to the current working directory.',
     },
     glob: {
       type: 'string',
@@ -96,8 +153,7 @@ export const GREP_SCHEMA: Record<string, unknown> = {
     max_count: {
       type: 'integer',
       minimum: 1,
-      description:
-        'Cap on matches across all files. Unset uses the default. A hit cap truncates and says so.',
+      description: `Cap on matches across all files, ${GREP_DEFAULT_MAX_COUNT} unless set. A hit cap truncates and says so.`,
     },
   },
   required: ['pattern'],
@@ -117,9 +173,9 @@ function looksLikeRegex(pattern: string): boolean {
   return /\||\.\*|\.\+|\\[.wWdDsSbB(){}[\]|+*?^$]/.test(pattern);
 }
 
-function truncate(text: string): string {
-  return text.length > RESULT_LIMIT
-    ? text.slice(0, RESULT_LIMIT - TRUNCATION_GUIDANCE.length - 1) +
+function truncate(text: string, limit: number): string {
+  return text.length > limit
+    ? text.slice(0, Math.max(0, limit - TRUNCATION_GUIDANCE.length - 1)) +
         '\n' +
         TRUNCATION_GUIDANCE
     : text;
@@ -162,7 +218,11 @@ function pathShower(sandbox: Sandbox): (path: string) => string {
   };
 }
 
-type Read = { data: Buffer } | { skip: SkipReason } | { excluded: true };
+type Read =
+  | { data: Buffer }
+  | { skip: SkipReason }
+  /** Left out by rule. `as` says what it is, where that and not its absence is why. */
+  | { excluded: true; as?: 'a credential file' | 'a binary file' };
 
 // Resolve symlinks only for symlink entries: on Windows per-file realpathSync dominates tree scan time.
 export function readSearchableFile(
@@ -173,13 +233,15 @@ export function readSearchableFile(
 ): Read {
   try {
     const info = lstatSync(file);
-    if (sandbox.isCredentialPath(file)) return { excluded: true };
+    if (sandbox.isCredentialPath(file))
+      return { excluded: true, as: 'a credential file' };
     let data: Buffer;
     if (info.isSymbolicLink()) {
       const real = realpathSync(file);
       if (directory && inside(root, real) === undefined)
         return { excluded: true };
-      if (sandbox.isCredentialPath(real)) return { excluded: true };
+      if (sandbox.isCredentialPath(real))
+        return { excluded: true, as: 'a credential file' };
       const target = statSync(real);
       if (target.isDirectory()) return { excluded: true };
       if (target.size > MAX_FILE_BYTES) return { skip: 'too_big' };
@@ -188,7 +250,7 @@ export function readSearchableFile(
       if (info.size > MAX_FILE_BYTES) return { skip: 'too_big' };
       data = readFileSync(file);
     }
-    if (data.includes(0)) return { excluded: true };
+    if (data.includes(0)) return { excluded: true, as: 'a binary file' };
     return { data };
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT')
@@ -243,52 +305,89 @@ export async function grepSearch(
       if (matcher) files = files.filter((rel) => matcher(rel));
       files = files.map((rel) => join(root, rel));
     } else files = [base];
-  } catch {
-    files = []; // a path that does not exist has no matches
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code ?? '';
+    return notSearched(
+      String(args.path || '.'),
+      ['ENOENT', 'ENOTDIR'].includes(code)
+        ? 'does not exist'
+        : 'is not readable',
+    );
   }
   const show = pathShower(sandbox);
-  const results = new Map<string, [number, string][]>();
+  const results = new Map<string, [number, string, string][]>();
   const counts: Record<SkipReason, number> = {
     too_big: 0,
     not_utf8: 0,
     unreadable: 0,
   };
-  // Raw byte pre-filter only works for ASCII patterns because non-ASCII encodings (e.g. GBK) differ from UTF-8 bytes.
-  const needle = Buffer.from(pattern, 'utf8');
-  const bytesFirst = needle.every((byte) => byte < 0x80);
   let total = 0;
   let truncated = false;
-  search: for (const file of files) {
-    signal.throwIfAborted();
-    const read = readSearchableFile(sandbox, file, root, directory);
-    if ('excluded' in read) continue;
-    if ('skip' in read) {
-      counts[read.skip]++;
-      continue;
-    }
-    if (bytesFirst && !read.data.includes(needle)) continue;
-    let text: string;
-    try {
-      text = new TextDecoder('utf-8', { fatal: true }).decode(read.data);
-    } catch {
-      counts.not_utf8++;
-      continue;
-    }
-    if (!bytesFirst && !text.includes(pattern)) continue;
-    const lines = text.split('\n');
-    if (lines.at(-1) === '') lines.pop();
-    const shown = show(file);
-    for (let index = 0; index < lines.length; index++) {
-      const line = lines[index]!.replace(/\r$/, '');
-      if (!line.includes(pattern)) continue;
-      if (total >= cap) {
-        truncated = true;
-        break search;
+  let excluded: string | undefined;
+  const search = (alternatives: string[][]): void => {
+    // Raw byte pre-filter only works for ASCII patterns because non-ASCII encodings (e.g. GBK) differ from UTF-8 bytes.
+    const needles = alternatives.map((parts) => Buffer.from(parts[0]!, 'utf8'));
+    const bytesFirst = needles.every((needle) =>
+      needle.every((byte) => byte < 0x80),
+    );
+    for (const reason of SKIP_REASONS) counts[reason] = 0;
+    for (const file of files) {
+      signal.throwIfAborted();
+      const read = readSearchableFile(sandbox, file, root, directory);
+      if ('excluded' in read) {
+        excluded = read.as;
+        continue;
       }
-      if (!results.has(shown)) results.set(shown, []);
-      results.get(shown)!.push([index + 1, line]);
-      total++;
+      if ('skip' in read) {
+        counts[read.skip]++;
+        continue;
+      }
+      if (bytesFirst && !needles.some((needle) => read.data.includes(needle)))
+        continue;
+      let text: string;
+      try {
+        text = new TextDecoder('utf-8', { fatal: true }).decode(read.data);
+      } catch {
+        counts.not_utf8++;
+        continue;
+      }
+      if (
+        !bytesFirst &&
+        !alternatives.some((parts) => text.includes(parts[0]!))
+      )
+        continue;
+      const lines = text.split('\n');
+      if (lines.at(-1) === '') lines.pop();
+      const shown = show(file);
+      for (let index = 0; index < lines.length; index++) {
+        const line = lines[index]!.replace(/\r$/, '');
+        const held = heldPiece(line, alternatives);
+        if (held === undefined) continue;
+        if (total >= cap) {
+          truncated = true;
+          return;
+        }
+        if (!results.has(shown)) results.set(shown, []);
+        results.get(shown)!.push([index + 1, line, held]);
+        total++;
+      }
     }
+  };
+  search([[pattern]]);
+  const alternatives = results.size ? undefined : plainAlternatives(pattern);
+  if (alternatives) search(alternatives);
+  if (!directory && !results.size) {
+    const reason = SKIP_REASONS.find((reason) => counts[reason] > 0);
+    if (reason || excluded)
+      return (
+        notSearched(
+          show(base),
+          `is ${reason ? SKIP_LABELS[reason] : excluded}`,
+        ) +
+        (reason === 'too_big'
+          ? ' Read the part you need with read_file (offset and limit).'
+          : '')
+      );
   }
   let body: string;
   const paths = [...results.keys()].sort();
@@ -304,14 +403,15 @@ export async function grepSearch(
         `${path}:`,
         ...results
           .get(path)!
-          .map(([line, text]) => `  ${line}: ${matchedLine(text, pattern)}`),
+          .map(([line, text, held]) => `  ${line}: ${matchedLine(text, held)}`),
       ])
       .join('\n');
-  body = truncate(body);
   const notes: string[] = [];
   const missed = notSearchedNote(counts);
   if (missed) notes.push(missed);
   if (truncated) notes.push(GREP_TRUNCATION_NOTE);
-  if (!paths.length && looksLikeRegex(pattern)) notes.push(REGEX_HINT);
-  return notes.length ? `${body}\n\n${notes.join('\n\n')}` : body;
+  if (alternatives) notes.push(alternativesNote(alternatives));
+  else if (!paths.length && looksLikeRegex(pattern)) notes.push(REGEX_HINT);
+  const after = notes.length ? `\n\n${notes.join('\n\n')}` : '';
+  return truncate(body, RESULT_LIMIT - after.length) + after;
 }

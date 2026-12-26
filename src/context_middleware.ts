@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ChatModel, Message, ModelNotice, Tool, Usage } from './types.js';
@@ -34,7 +34,11 @@ import {
   PROMPT_CACHE_LIFETIME_MS,
 } from './request_budget.js';
 import { CompactionEngine, type CompactionFrame } from './compaction_engine.js';
-import { laterRestoredOnly } from './compaction_restore.js';
+import {
+  endsGivenBack,
+  laterRestoredOnly,
+  restoredLeftOut,
+} from './compaction_restore.js';
 import { leaveOutRepetition } from './text_repetition.js';
 // When a request would carry more images and PDFs than MEDIA_LIMIT, the older ones are left
 // out down to the newest that fit MEDIA_KEEP, all in one go, so the requests after stay the
@@ -77,6 +81,12 @@ export function nextMediaState(
   if (dropped.size === before) return state;
   return { ...state, droppedMedia: [...dropped] };
 }
+/**
+ * What a request carries of a tool's answer too large for it: its start, and its end, which for a command says how it
+ * ended and where its output goes on. In characters.
+ */
+const SHOWN_START = 1600;
+const SHOWN_END = 800;
 export interface ContextOptions {
   readOnly?: () => boolean;
   runningJobs?: (sessionId: string) => Job[];
@@ -300,9 +310,14 @@ export class ContextManager {
           };
         const path = state.offloaded[message.id];
         if (message.role !== 'tool' || !path) return message;
+        const chars = Array.from(message.content);
+        const start = chars.slice(0, SHOWN_START).join('');
+        const end = chars
+          .slice(Math.max(SHOWN_START, chars.length - SHOWN_END))
+          .join('');
         return {
           ...message,
-          content: `Tool output is too large to include here. Full output saved at ${path}. Use read_file with offset and limit to recover it.\n\n${Array.from(message.content).slice(0, 1600).join('')}\n…`,
+          content: `Tool output is too large to include here. Full output saved at ${path}. Use read_file with offset and limit to recover it. Its start and its end:\n\n${start}\n…\n${end}`,
         };
       }),
       state,
@@ -316,6 +331,7 @@ export class ContextManager {
     signal: AbortSignal,
     subagent = false,
     effort?: string,
+    newTurn = false,
   ): Promise<Message[]> {
     signal.throwIfAborted();
     const raw = this.store.messages(sessionId);
@@ -323,7 +339,7 @@ export class ContextManager {
     const visible = this.store.projectedMessages(sessionId);
     const reminders = [
       planReminder(raw, visible, restoredTodos(raw), subagent),
-      loopReminder(raw),
+      loopReminder(raw, subagent),
       ...(!subagent
         ? [pollingJobReminder(this.options.runningJobs?.(sessionId) ?? [], raw)]
         : []),
@@ -355,6 +371,17 @@ export class ContextManager {
       { system, tools, messages: projected },
       this.options.contextWindow,
     );
+    if (!budget.fits && endsGivenBack(projected)) {
+      // The endpoint takes less than was believed when a summary gave files and skills back:
+      // these go before anything that the user said
+      this.store.append(sessionId, [restoredLeftOut(randomUUID())]);
+      projected = this.project(sessionId);
+      budget = requestBudget(
+        model,
+        { system, tools, messages: projected },
+        this.options.contextWindow,
+      );
+    }
     const estimate = budget.input;
     const autoCompact = this.options.autoCompact ?? true;
     if (
@@ -365,6 +392,7 @@ export class ContextManager {
         system,
         tools,
         ...(effort ? { effort } : {}),
+        ...(newTurn ? { newTurn } : {}),
         trigger:
           estimate >= budget.window * AUTO_COMPACT_SHARE ? 'auto' : 'overflow',
       });
@@ -436,13 +464,15 @@ export class ContextManager {
   /**
    * Whether a conversation's next request, with these messages after what it has now, stays
    * short of the point at which the model is told that its context fills: what a summary gives
-   * back may not have a summary asked for again at once.
+   * back may not have a summary asked for again at once. With `nearer`, short of nine tenths of
+   * the point at which it is summarized: hooks and the next step need room too.
    */
   fitsBeforeNotice(
     sessionId: string,
     model: ChatModel,
     frame: { system: string; tools: Tool[] },
     extra: Message[],
+    nearer = false,
   ): boolean {
     const budget = requestBudget(
       model,
@@ -454,7 +484,12 @@ export class ContextManager {
       },
       this.options.contextWindow,
     );
-    return budget.fits && !atContextNoticeThreshold(budget);
+    return (
+      budget.fits &&
+      (nearer
+        ? budget.input < compactionPoint(budget) * 0.9
+        : !atContextNoticeThreshold(budget))
+    );
   }
   async compact(
     sessionId: string,

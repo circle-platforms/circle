@@ -139,7 +139,12 @@ export function pruneMessages(
     if (message.role === 'assistant' && stripped.has(message.id))
       return {
         ...message,
-        thinking: undefined,
+        // A signature or a ciphertext belongs to the history it was made in, and goes with the
+        // text it stands for. Reasoning that is text alone belongs to its answer: an endpoint
+        // that is sent it back asks for the whole answer, whatever became of older tool output.
+        ...(message.provider_content || message.reasoning_items
+          ? { thinking: undefined }
+          : {}),
         reasoning_items: undefined,
         provider_content: message.provider_content?.filter(
           (block) =>

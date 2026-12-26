@@ -229,7 +229,7 @@ import { isProtocol } from '../../../src/protocols.js';
 import { availableUpdate } from '../../../src/update.js';
 import { BUILTIN_SLASH } from '../../../src/tui/slash_commands.js';
 import { ModelCatalog } from '../../../src/model_catalog.js';
-import { VERSION } from '../../../src/version.js';
+import { buildVersion } from '../../../src/build_info.js';
 import {
   dismissWhatsNew,
   pendingWhatsNew,
@@ -4059,7 +4059,7 @@ export class RuntimeController {
       runtime: {
         connected: !this.closing,
         processId: process.pid,
-        coreVersion: VERSION,
+        coreVersion: buildVersion(),
         network: currentNetworkStatus(),
         observedAt: new Date().toISOString(),
         configured: !!this.options.model || isReady(settings),

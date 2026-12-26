@@ -153,6 +153,8 @@ export interface HarnessOptions {
    * `stoppedAtTurnLimit` says so.
    */
   maxTurns?: number;
+  /** The tool that hands the result back: what this agent says does not reach its caller. */
+  resultTool?: string;
   /** Trusted host lookup, never model-supplied execution metadata or authority. */
   commandExecution?: {
     epoch: string;
@@ -229,7 +231,11 @@ export interface HarnessOptions {
     context: ToolContext,
     run: () => Promise<string>,
   ) => Promise<string>;
-  prepareMessages?: (signal: AbortSignal) => Promise<Message[]>;
+  /** `newTurn` while nothing of the turn's prompt is answered yet. */
+  prepareMessages?: (
+    signal: AbortSignal,
+    newTurn: boolean,
+  ) => Promise<Message[]>;
   approvalSessionId?: string;
   parentPlanMode?: () => boolean;
   /**
@@ -891,7 +897,7 @@ export class Harness {
     workspace: string,
     signal: AbortSignal,
     given?: MediaAttachment[],
-  ): Promise<Pick<Message, 'content' | 'attachments'>> {
+  ): Promise<Pick<Message, 'content' | 'attachments' | 'inlined'>> {
     const { message, leftOut, saved, problems } = await attachPrompt(
       prompt,
       workspace,
@@ -939,7 +945,7 @@ export class Harness {
   }
   private consumeInput(
     input: StoredInput,
-    message: Pick<Message, 'content' | 'attachments'>,
+    message: Pick<Message, 'content' | 'attachments' | 'inlined'>,
   ): void {
     this.options.store.appendInput(this.sessionId, input.id, this.inputEpoch, {
       id: input.id,
@@ -1402,6 +1408,8 @@ export class Harness {
     try {
       // Every step of this turn names it, for an endpoint that routes a turn's requests together.
       const turn = randomUUID();
+      // A turn that goes on after a stop has no prompt of its own
+      let answered = prompt === undefined;
       for (let step = 0; step < (this.options.maxSteps ?? 9999); step++) {
         signal.throwIfAborted();
         // A subagent whose turns are spent ends here with what it has written: the run is cut short, not failed
@@ -1434,7 +1442,10 @@ export class Harness {
               internal: 'turn_limit',
               content:
                 '<system-reminder data-source="turn-limit">\n' +
-                `This session can make ${left} more model ${left === 1 ? 'request' : 'requests'} of its ${this.options.maxTurns}. When they are spent it ends with what it has written to files and said by then, and anything learned and not written down is lost. Write the result the task asks for now; use the requests that remain to check and correct it.\n` +
+                `This session can make ${left} more model ${left === 1 ? 'request' : 'requests'} of its ${this.options.maxTurns}. ` +
+                (this.options.resultTool
+                  ? `When they are spent it ends with what it has written to files by then, and without a call of ${this.options.resultTool} its caller gets no result. Write the result the task asks for now; use the requests that remain to check and correct it, and keep one of them for that call.\n`
+                  : 'When they are spent it ends with what it has written to files and said by then, and anything learned and not written down is lost. Write the result the task asks for now; use the requests that remain to check and correct it.\n') +
                 '</system-reminder>',
             });
           }
@@ -1482,7 +1493,7 @@ export class Harness {
           this.options.store.noteTurn(this.sessionId);
           const messages = orderModeToolResults(
             this.options.prepareMessages
-              ? await this.options.prepareMessages(signal)
+              ? await this.options.prepareMessages(signal, !answered)
               : this.options.store
                   .projectedMessages(this.sessionId)
                   .map(leaveOutRepetition),
@@ -1587,6 +1598,15 @@ export class Harness {
             // still hold the original calls.
             response.message.provider_content = undefined;
             response.message.reasoning_items = undefined;
+            // The thought may quote the credential, and would go back with the step
+            if (
+              response.message.tool_calls.some((call) =>
+                /\bcredential\b/.test(call.argument_error ?? ''),
+              )
+            ) {
+              response.message.thinking = '';
+              response.message.thinking_field = undefined;
+            }
             response.message.tool_calls = response.message.tool_calls.map(
               (call, index) => unsignedCall(call, originalCalls![index]!),
             );
@@ -1604,6 +1624,7 @@ export class Harness {
               ),
           };
           this.save(message);
+          answered = true;
           this.streamed = '';
           this.streamedThinking = '';
           addUsage(usage, response.usage);
@@ -1617,6 +1638,10 @@ export class Harness {
           if (incomplete || stopped) {
             // No tool in an incomplete response is safe to execute, including
             // earlier calls whose arguments happened to parse before the cutoff.
+            const cap =
+              incomplete?.code === 'output_limit'
+                ? message.completion?.output_limit
+                : undefined;
             for (const call of calls)
               this.finishCall(
                 {
@@ -1625,8 +1650,9 @@ export class Harness {
                   tool_call_id: call.id,
                   name: call.name,
                   status: 'error',
+                  // How much a response can hold is said nowhere else to the model
                   content: incomplete
-                    ? `not run: ${incomplete.message}`
+                    ? `not run: ${incomplete.message}${cap ? `. One response holds at most ${cap} tokens` : ''}`
                     : 'not run: goal token budget reached',
                 },
                 true,
@@ -2430,9 +2456,10 @@ export class Harness {
         if (review.verdict === 'DENY')
           throw new Error(review.message || review.reason);
         // The tool's own refusal: the model can write the call another way, and is told how
+        // It quotes the call, cut short: it gets each secret by its name, as the person does
         const refusal = quiet
           ? undefined
-          : tool.refuse?.(resolved, { sessionId: this.sessionId });
+          : tool.refuse?.(call.args, { sessionId: this.sessionId });
         if (refusal)
           throw new RecoverableToolError(
             this.redact(refusal, secrets, () => written(this.messages)),

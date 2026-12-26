@@ -88,7 +88,7 @@ import {
   pollDeviceToken,
   startDeviceAuthorization,
 } from './mcp_device.js';
-import { VERSION } from './version.js';
+import { buildVersion } from './build_info.js';
 import { formatJcs } from './knowledge/canonical.js';
 import { replaceLongest } from './secrets.js';
 import { visibleLine } from './visible_text.js';
@@ -2560,7 +2560,7 @@ export class McpManager {
     const client = new CircleClient(
       {
         name: 'circle',
-        version: VERSION,
+        version: buildVersion(),
         platform: process.platform,
       } as Implementation,
       // A server may ask the person for input in the middle of a call, with a form or by a page to open (#556). Circle

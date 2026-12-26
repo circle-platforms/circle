@@ -188,13 +188,15 @@ export class FileMutationTools {
       throw Error(
         'Found multiple matches for oldString. Provide more surrounding lines or use replaceAll.',
       );
+    // By a function: in a text, `$'`, `$&` and `$$` would stand for parts of the file
+    const put = (): string => replacement;
     const changes = [
       {
         path,
         content:
           args.replace_all || args.replaceAll
-            ? content.replaceAll(old, replacement)
-            : content.replace(old, replacement),
+            ? content.replaceAll(old, put)
+            : content.replace(old, put),
         expectedRevision: original.revision,
       },
     ];

@@ -117,6 +117,7 @@ import {
 } from './terminal_status.js';
 import { loadRemap } from '../keybindings.js';
 import { emptyUsage, type ToolCall } from '../types.js';
+import { FRAME_BEAT_MS } from '../ink/components/loop_frame.js';
 import { ScreenRenderer } from '../ink/screen.js';
 import { Clipboard } from '../ink/clipboard.js';
 import { hasSelection } from '../ink/selection.js';
@@ -152,6 +153,7 @@ import {
 } from '../conversation_move.js';
 import { folderProblem } from '../workspace_folder.js';
 import { folderInventory, folderItemText } from './folder_inventory.js';
+import { buildVersion } from '../build_info.js';
 import { VERSION } from '../version.js';
 import {
   availableUpdate,
@@ -604,7 +606,7 @@ export class SessionApp {
       draftCursor: 0,
       model: settings.auth.model || '',
       workspace: folder,
-      version: VERSION,
+      version: buildVersion(),
       busy: false,
       waiting: false,
       planMode: false,
@@ -732,7 +734,7 @@ export class SessionApp {
           this.jobWake.check();
           this.refreshTerminalsList();
         });
-    }, 160);
+    }, FRAME_BEAT_MS);
     this.repaint();
   }
   private repaint(): void {
@@ -1090,7 +1092,7 @@ export class SessionApp {
     this.state.welcome = welcomeRows(
       process.stdout.columns || 80,
       this.welcomeState.info({
-        version: VERSION,
+        version: buildVersion(),
         settings: this.settings,
         runtime: this.runtime,
         connected: this.state.connected,
@@ -3155,6 +3157,7 @@ export class SessionApp {
         // Move one agent at a time, including multiple reports in a single read.
         this.scrollStrip(event.button === 0 ? -1 : 1);
       } else if (event.action === 'wheel') {
+        const { scroll, planStart } = this.state;
         const top = this.frameRows.findIndex((row) =>
           /^┌.*Plan \d+\//.test(stripAnsi(row)),
         );
@@ -3173,6 +3176,9 @@ export class SessionApp {
           this.plan.scroll(event.button === 0 ? -1 : 1);
           this.state.planStart = this.plan.start;
         } else this.scrollBy(event.button === 0 ? 3 : -3);
+        // Turned on at the end of what it moves, the wheel changes nothing to draw.
+        if (scroll === this.state.scroll && planStart === this.state.planStart)
+          return;
       }
       // Selections collect rows as they leave the screen, one frame at a time.
       if (
@@ -5379,9 +5385,11 @@ export class SessionApp {
   // the start), never past either end: rows past the top would have to be scrolled back
   // before anything moved.
   private scrollBy(rows: number): void {
-    this.state.promptAnchor = undefined;
     const top = this.state.view?.maxScroll ?? Number.MAX_SAFE_INTEGER;
-    this.state.scroll = Math.max(0, Math.min(top, this.state.scroll + rows));
+    const scroll = Math.max(0, Math.min(top, this.state.scroll + rows));
+    if (scroll === this.state.scroll) return;
+    this.state.promptAnchor = undefined;
+    this.state.scroll = scroll;
   }
   // The subagents the strip shows, one row along; the window then stays where the wheel
   // left it until a key moves the selection.

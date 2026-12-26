@@ -3,11 +3,17 @@
 // two seconds). The lamps follow the session: unlit until the folder is trusted, blinking
 // while it loads, green once loaded, red for an extension that failed. Recent sessions
 // include a short title and an untitled one that has a message.
+import { sep } from 'node:path';
 import type { AgentRuntime } from '../runtime.js';
 import type { Message } from '../types.js';
 import type { CircleSettings } from '../settings.js';
 import { isReady } from '../settings.js';
 import { currentBranch } from '../git_info.js';
+import {
+  instructionExcluder,
+  type LoadedInstruction,
+} from '../instruction_files.js';
+import { fileIdentity } from '../memory_sources.js';
 import { EFFORT_LEVELS } from '../model.js';
 import type { LampState } from '../ink/theme.js';
 import {
@@ -59,6 +65,18 @@ export function lastVisibleReply(messages: readonly Message[]): string {
   return last;
 }
 
+/**
+ * Which instruction files of a folder a session has not read. A file is known by which file it is,
+ * since a link gives it another name, and a folder of rules by the files read from it.
+ */
+function unread(read: readonly LoadedInstruction[]): (path: string) => boolean {
+  const files = new Set(read.map((file) => fileIdentity(file.path)));
+  return (path) =>
+    path.endsWith(sep)
+      ? !read.some((file) => file.path.startsWith(path))
+      : !files.has(fileIdentity(path));
+}
+
 export class WelcomeState {
   private key?: string;
   private items: FolderItem[] = [];
@@ -81,11 +99,18 @@ export class WelcomeState {
   private refresh(input: WelcomeInput, now: number): void {
     const runtime = input.runtime;
     const version = runtime?.store.version ?? -1;
-    const key = `${runtime?.session.id ?? ''}|${input.connected}|${input.trusted}|${version}`;
+    // The instruction files the session has read; before it has loaded, those the settings let it read
+    const read = input.connected ? runtime?.loadedInstructionFiles : undefined;
+    const excludes = input.settings.instructionExcludes;
+    const files = (read?.map((file) => file.path) ?? excludes).join('\n');
+    const key = `${runtime?.session.id ?? ''}|${input.connected}|${input.trusted}|${version}|${files}`;
     if (key === this.key) return;
     this.key = key;
     try {
-      this.items = folderInventory(this.workspace);
+      this.items = folderInventory(
+        this.workspace,
+        read ? unread(read) : instructionExcluder(excludes),
+      );
     } catch {
       this.items = [];
     }

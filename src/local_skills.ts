@@ -14,6 +14,7 @@ import {
 import { homedir, tmpdir } from 'node:os';
 import { StringDecoder } from 'node:string_decoder';
 import {
+  basename,
   delimiter,
   dirname,
   join,
@@ -34,6 +35,7 @@ import {
 import { discoverServer, serverBaseUrl } from './server_resolution.js';
 import { redact } from './redact.js';
 import { tlsAwareFetch } from './tls_trust.js';
+import { givePrivately, privateScript } from './private_arguments.js';
 import { expandVariables, redactSecrets } from './secrets.js';
 import { assertNoCaseCollisions, isSafePackPath } from './pack_files.js';
 import { visibleLine } from './visible_text.js';
@@ -384,6 +386,59 @@ async function readInstalled(
   }
 }
 
+const otherVersion = (existing: {
+  pack: string;
+  version: string;
+  digest: string;
+}): LocalSkillsError =>
+  new LocalSkillsError(
+    `已经装有 ${existing.pack}@${existing.version}（包号 ${existing.digest}），与这次的不同`,
+    '确认要替换旧版本时用 replace:true；旧版本会备份到技能根之外的 .local-skills-backup',
+  );
+
+const moved = (error: unknown): boolean =>
+  ['ENOTEMPTY', 'EEXIST', 'ENOENT'].includes(
+    (error as NodeJS.ErrnoException | null)?.code ?? '',
+  );
+
+/**
+ * Moves a complete staged pack to its place, and what stood there out of the
+ * skills root. Another Circle that syncs the same root can put the pack there
+ * between the look and the rename: the same pack counts as placed, and
+ * anything else is looked at again. A directory without a readable pack.json
+ * is moved aside as well, so that a damaged install does not stay.
+ */
+async function placePack(
+  staging: string,
+  target: string,
+  digest: string,
+  root: string,
+  replace: boolean,
+): Promise<boolean> {
+  for (let attempt = 1; ; attempt++) {
+    const there = await readInstalled(target);
+    if (there?.digest === digest) return false;
+    if (there !== null && !replace) throw otherVersion(there);
+    try {
+      if ((await lstat(target).catch(() => null)) !== null) {
+        const backup = join(
+          backupRootFor(root),
+          there === null
+            ? `${basename(target)}@unreadable`
+            : `${there.pack}@${there.version}`,
+        );
+        await mkdir(dirname(backup), { recursive: true });
+        await rm(backup, { recursive: true, force: true });
+        await rename(target, backup);
+      }
+      await rename(staging, target);
+      return true;
+    } catch (error) {
+      if (attempt >= 3 || !moved(error)) throw error;
+    }
+  }
+}
+
 export interface SyncServerLocalToolsResult {
   installed: InstalledPack[];
   skipped: string[];
@@ -472,14 +527,10 @@ export async function installPack(options: {
       installed: false,
     };
   }
-  if (existing !== null && !replace) {
-    throw new LocalSkillsError(
-      `已经装有 ${existing.pack}@${existing.version}（包号 ${existing.digest}），与这次的不同`,
-      '确认要替换旧版本时用 replace:true；旧版本会备份到技能根之外的 .local-skills-backup',
-    );
-  }
+  if (existing !== null && !replace) throw otherVersion(existing);
 
   const staging = await mkdtempIn(root);
+  let placed: boolean;
   try {
     for (const file of manifest.files) {
       const bytes = await fetchBytes(
@@ -507,17 +558,9 @@ export async function installPack(options: {
       await writeFile(destination, bytes);
     }
     await writeFile(join(staging, 'pack.json'), manifestBytes);
-    if (existing !== null) {
-      const backup = join(
-        backupRootFor(root),
-        `${existing.pack}@${existing.version}`,
-      );
-      await mkdir(dirname(backup), { recursive: true });
-      await rm(backup, { recursive: true, force: true });
-      await rename(target, backup);
-    }
     await mkdir(root, { recursive: true });
-    await rename(staging, target);
+    placed = await placePack(staging, target, computed, root, replace);
+    if (!placed) await rm(staging, { recursive: true, force: true });
   } catch (error) {
     await rm(staging, { recursive: true, force: true });
     throw error;
@@ -528,7 +571,7 @@ export async function installPack(options: {
     digest: computed,
     directory: target,
     files: manifest.files,
-    installed: true,
+    installed: placed,
   };
 }
 
@@ -970,6 +1013,8 @@ export interface PreparedRun {
   packDir: string;
   target: string;
   args: string[];
+  /** A secret's value went into `args`: the script gets them where no other process can read them. */
+  secretArgs?: boolean;
   stdin: string;
   env: NodeJS.ProcessEnv;
 }
@@ -1030,6 +1075,8 @@ export async function prepareRun(
   const nodeExecutable = await resolveNodeExecutable(givenNode);
   const resolvedPackDir = await realpath(packDir);
   const values = { ...variables, ...secrets };
+  const named = new Set<string>();
+  const filledArgs = expand ? expandVariables(args, values, named) : args;
   const data = dataRoot === undefined ? undefined : join(dataRoot, pack);
   if (data !== undefined) await mkdir(data, { recursive: true, mode: 0o700 });
   const resolvedEnv = Object.fromEntries(
@@ -1046,7 +1093,10 @@ export async function prepareRun(
     nodeExecutable,
     packDir: resolvedPackDir,
     target,
-    args: expand ? expandVariables(args, values) : args,
+    args: filledArgs,
+    ...([...named].some((name) => Object.hasOwn(secrets, name))
+      ? { secretArgs: true }
+      : {}),
     stdin: expand ? expandVariables(stdin, values) : stdin,
     env: {
       ...scriptEnvironment(nodeExecutable),
@@ -1058,6 +1108,14 @@ export async function prepareRun(
   };
 }
 
+/** How Node starts the script: with its arguments, or without them and given them privately. */
+const scriptStart = (
+  prepared: Pick<PreparedRun, 'target' | 'args' | 'secretArgs'>,
+): { args: string[]; input?: string } =>
+  prepared.secretArgs
+    ? privateScript(prepared.target, prepared.args)
+    : { args: [prepared.target, ...prepared.args] };
+
 const RUNNER = `import { readFileSync, rmSync, unlinkSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { dirname } from 'node:path';
@@ -1065,9 +1123,14 @@ const specPath = process.argv[2];
 const spec = JSON.parse(readFileSync(specPath, 'utf8'));
 try { unlinkSync(specPath); } catch {}
 try { rmSync(dirname(specPath), { recursive: true, force: true }); } catch {}
-const child = spawn(process.execPath, [spec.target, ...spec.args], { stdio: ['pipe', 'inherit', 'inherit'] });
+const given = spec.input === undefined ? [] : ['pipe'];
+const child = spawn(process.execPath, spec.args, { stdio: ['pipe', 'inherit', 'inherit', ...given] });
 child.stdin.on('error', () => {});
 child.stdin.end(spec.stdin);
+if (given.length) {
+  child.stdio[3].on('error', () => {});
+  child.stdio[3].end(spec.input);
+}
 for (const name of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(name, () => child.kill(name));
 child.on('error', (error) => { process.stderr.write(\`skill_run spawn failed (\${process.execPath}): \${error.message}\\n\`); process.exit(127); });
 child.on('exit', (code, signal) => process.exit(code ?? (signal ? 1 : 0)));
@@ -1106,11 +1169,7 @@ export async function prepareScriptCommand(
     await writeFile(runPath, RUNNER, { mode: 0o600 });
     await writeFile(
       specPath,
-      JSON.stringify({
-        target: prepared.target,
-        args: prepared.args,
-        stdin: prepared.stdin,
-      }),
+      JSON.stringify({ ...scriptStart(prepared), stdin: prepared.stdin }),
       { mode: 0o600 },
     );
   } catch (error) {
@@ -1154,24 +1213,31 @@ export async function runTool(
   } = options;
   signal?.throwIfAborted();
   const prepared = await prepareRun(options);
+  const start = scriptStart(prepared);
   const confined = confinement?.wrap({
     file: prepared.nodeExecutable,
-    args: [prepared.target, ...prepared.args],
+    args: start.args,
     env: prepared.env,
     cwd,
   });
   return await new Promise((resolvePromise, reject) => {
     const child = spawn(
       confined?.file ?? prepared.nodeExecutable,
-      confined?.args ?? [prepared.target, ...prepared.args],
+      confined?.args ?? start.args,
       {
         cwd: confined?.cwd ?? cwd,
         env: confined?.env ?? prepared.env,
-        stdio: ['pipe', 'pipe', 'pipe'],
+        stdio: [
+          'pipe',
+          'pipe',
+          'pipe',
+          ...(start.input === undefined ? [] : (['pipe'] as const)),
+        ],
         // Own process group on POSIX so abort/timeout terminates descendants too.
         detached: process.platform !== 'win32',
       },
     );
+    givePrivately(child, start.input);
     let truncated = false;
     let timedOut = false;
     const collect = () => {
@@ -1205,9 +1271,9 @@ export async function runTool(
       cancelKill ??= stopProcessTree(child);
     };
     signal?.addEventListener('abort', abort, { once: true });
-    child.stdout.on('data', (chunk: Buffer) => stdout.add(chunk));
-    child.stderr.on('data', (chunk: Buffer) => stderr.add(chunk));
-    child.stdin.on('error', () => {});
+    child.stdout!.on('data', (chunk: Buffer) => stdout.add(chunk));
+    child.stderr!.on('data', (chunk: Buffer) => stderr.add(chunk));
+    child.stdin!.on('error', () => {});
     child.on('error', (error) => {
       clearTimeout(timer);
       signal?.removeEventListener('abort', abort);
@@ -1234,6 +1300,6 @@ export async function runTool(
         timed_out: timedOut,
       });
     });
-    child.stdin.end(prepared.stdin);
+    child.stdin!.end(prepared.stdin);
   });
 }

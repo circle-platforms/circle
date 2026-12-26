@@ -55,6 +55,115 @@ test('only changed rows are painted, and a row that went away is erased', () => 
   assert.equal(writes[1], '\x1b[2;1H\x1b[K\x1b[?25l');
 });
 
+// What a terminal shows after the writes of a renderer: rows written whole, erased, and moved inside a scroll region.
+class Shown {
+  rows: string[];
+  bytes = 0;
+  constructor(height: number) {
+    this.rows = Array.from({ length: height }, () => '');
+  }
+  write(text: string): void {
+    this.bytes += Buffer.byteLength(text);
+    let row = 0;
+    let region = [0, this.rows.length - 1];
+    for (const part of text.split(/(\x1b\[[?\d;]*[A-Za-z])/)) {
+      const code = /^\x1b\[([?\d;]*)([A-Za-z])$/.exec(part);
+      if (!code || code[2] === 'm') {
+        this.rows[row] += part;
+        continue;
+      }
+      const numbers = code[1]!.split(';').map(Number);
+      if (code[2] === 'H') row = numbers[0]! - 1;
+      else if (code[2] === 'K') this.rows[row] = '';
+      else if (code[2] === 'r') {
+        region = code[1]
+          ? [numbers[0]! - 1, numbers[1]! - 1]
+          : [0, this.rows.length - 1];
+        row = 0;
+      } else if (code[2] === 'S' || code[2] === 'T') {
+        const [top, bottom] = region as [number, number];
+        const moved = this.rows.slice(top, bottom + 1);
+        const blank = Array.from({ length: numbers[0]! }, () => '');
+        if (code[2] === 'S')
+          (moved.splice(0, numbers[0]!), moved.push(...blank));
+        else (moved.splice(-numbers[0]!), moved.unshift(...blank));
+        this.rows.splice(top, bottom - top + 1, ...moved);
+      } else assert.ok(['h', 'l'].includes(code[2]!), part);
+    }
+  }
+}
+const colourless = (rows: string[]) =>
+  rows.map((row) => row.replace(/\x1b\[[\d;]*m/g, ''));
+
+test('rows that moved are moved by the terminal, and what it shows is the frame after every one of them', () => {
+  // A seeded sequence: the conversation turned both ways by any number of rows, with empty and
+  // repeated rows in it, a head and a foot that stay or change, and a window that changes its height.
+  let seed = 20261223;
+  const random = (below: number) => {
+    seed = (seed * 1103515245 + 12345) % 2147483648;
+    return seed % below;
+  };
+  const story = Array.from({ length: 400 }, (_, index) =>
+    index % 5 === 0
+      ? ''
+      : index % 7 === 0
+        ? '  same row'
+        : `\x1b[38;2;1;2;3m line ${index}\x1b[0m ${'·'.repeat(index % 40)}`,
+  );
+  for (const height of [6, 24, 60]) {
+    const shown = new Shown(height);
+    const screen = new ScreenRenderer((text) => shown.write(text));
+    let at = 200;
+    let tick = 0;
+    for (let step = 0; step < 400; step++) {
+      at = Math.max(0, Math.min(400 - height, at + random(13) - 6));
+      if (random(3) === 0) tick++;
+      const rows = [
+        'head',
+        ...story.slice(at, at + height - 3),
+        `busy ${tick}`,
+        '╰ foot ╯',
+      ];
+      // Something in the middle of the conversation changes while it moves.
+      if (random(4) === 0) rows[1 + random(height - 3)] = `changed ${step}`;
+      screen.render(rows, { row: height, col: 3 });
+      assert.deepEqual(
+        colourless(shown.rows),
+        colourless(rows),
+        `step ${step}`,
+      );
+    }
+  }
+});
+
+test('one turn of the wheel writes the rows that came in, not the screen', () => {
+  const height = 120;
+  const story = Array.from({ length: 300 }, (_, index) =>
+    ` ${index} `.padEnd(200, '─'),
+  );
+  const shown = new Shown(height);
+  const screen = new ScreenRenderer((text) => shown.write(text));
+  const frame = (at: number) => [...story.slice(at, at + height - 1), 'foot'];
+  screen.render(frame(100));
+  const whole = shown.bytes;
+  for (const at of [97, 100]) {
+    shown.bytes = 0;
+    screen.render(frame(at));
+    assert.deepEqual(colourless(shown.rows), frame(at));
+    assert.ok(shown.bytes < whole / 20, `${shown.bytes} of ${whole} bytes`);
+  }
+});
+
+test('a frame of several rows is marked as one, so that no terminal shows a row erased and not yet written', () => {
+  const writes: string[] = [];
+  const screen = new ScreenRenderer((text) => writes.push(text));
+  screen.render(['one', 'two', 'three']);
+  assert.ok(writes[0]!.startsWith('\x1b[?2026h'));
+  assert.ok(writes[0]!.endsWith('\x1b[?2026l'));
+  screen.render(['one', 'two', 'four']);
+  assert.ok(!writes[1]!.includes('2026'));
+});
+
 test('the real cursor parks on the given cell and hides when no cell is given, re-parked after every paint', () => {
   const writes: string[] = [];
   const screen = new ScreenRenderer((text) => writes.push(text));

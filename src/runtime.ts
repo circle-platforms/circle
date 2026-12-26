@@ -43,6 +43,7 @@ import type {
   ToolCall,
 } from './types.js';
 import { GatewayModel, EFFORT_LEVELS, defaultEffort } from './model.js';
+import { wrapModelCompletion } from './model_wrapper.js';
 import { WebSearchService } from './websearch_service.js';
 import type { NativeSearchConnection } from './native_websearch.js';
 import {
@@ -100,6 +101,7 @@ import {
   FILE_TOKENS as RESTORE_FILE_TOKENS,
   FILES as RESTORE_FILES,
   loadedSkills,
+  namedFiles,
   restoredMessage,
   skillsWithin,
   withLess,
@@ -250,6 +252,7 @@ import {
   RUN_ID,
   WorkflowRun,
   agentStallMs,
+  cutOff,
   maxWorkflowAgents,
   readJournal,
   readRunRecord,
@@ -257,6 +260,7 @@ import {
   savedRuns,
   silenceWatch,
   workflowArgs,
+  workflowReturns,
   workflowSummary,
   type AgentRequest,
   type AttemptHooks,
@@ -786,6 +790,16 @@ export class AgentRuntime {
         : this.searchConnections.get(base);
     if (connection) this.searchConnections.set(wrapped, connection);
     return wrapped;
+  }
+  /** The model of a workflow's agent: all its requests, steps and summaries, wait an outage out. */
+  private unattended(model: ChatModel): ChatModel {
+    const patient = wrapModelCompletion(model, (request, send) =>
+      send({ ...request, unattended: true }),
+    );
+    const connection = this.searchConnections.get(model);
+    if (connection) this.searchConnections.set(patient, connection);
+    if (this.wrappedModels.has(model)) this.wrappedModels.add(patient);
+    return patient;
   }
   private async searchFromModel(
     model: ChatModel,
@@ -1327,7 +1341,8 @@ export class AgentRuntime {
       },
       // A summary starts a context of its own: it reads the instruction and memory files as they are now
       compacted: (sessionId) => {
-        if (sessionId !== this.session.id) return;
+        if (sessionId !== this.session.id)
+          return this.restoreAfterSummary(sessionId);
         this.instructions = undefined;
         this.instructionReason = 'compact';
         try {
@@ -1851,7 +1866,7 @@ export class AgentRuntime {
         saveMediaAttachment(this.offloadImages(), item),
       webSearch: (model, query, count, context) =>
         this.searchFromModel(model, query, count, context),
-      prepareMessages: (signal) => {
+      prepareMessages: (signal, newTurn) => {
         const frame = this.harness.requestFrame();
         return this.context.prepare(
           this.session.id,
@@ -1861,6 +1876,7 @@ export class AgentRuntime {
           signal,
           false,
           frame.effort,
+          newTurn,
         );
       },
       settled: () => {
@@ -1952,9 +1968,10 @@ export class AgentRuntime {
     // A subagent without a model of its own runs on the model of the one that started it; a workflow's script
     // can name one for the call, which comes first
     const ownModel = launch?.model ?? custom?.spec.model;
-    const childModel = ownModel
+    const model = ownModel
       ? this.modelWithSearch(this.gatewayModel(this.options.settings, ownModel))
       : this.wrapModel(caller.model);
+    const childModel = launch ? this.unattended(model) : model;
     // A resolved secret can be needed to run the call. The child label and title
     // request use the description from before argument expansion.
     const displayedTask = this.redact(
@@ -2031,10 +2048,15 @@ export class AgentRuntime {
             },
           );
       let structuredError = '';
-      const structuredFailure = (why: string): AgentCallError => {
+      const structuredFailure = (
+        why: string,
+        what = "the agent's output did not fit its schema",
+      ): AgentCallError => {
         const structuredTries = launch!.structured.used;
         return new AgentCallError(
-          `the agent's output did not fit its schema after ${structuredTries} ${structuredTries === 1 ? 'try' : 'tries'}: ${why}`,
+          why
+            ? `${what} after ${structuredTries} ${structuredTries === 1 ? 'try' : 'tries'}: ${why}`
+            : what,
         );
       };
       const interact = async <T>(
@@ -2244,6 +2266,7 @@ export class AgentRuntime {
           ? undefined
           : (this.instructions?.files ?? this.sessionInstructions());
       const child: Harness = new Harness({
+        ...(launch?.schema ? { resultTool: STRUCTURED_OUTPUT } : {}),
         modelActivity:
           launch?.activity ??
           ((kind) => {
@@ -2377,7 +2400,7 @@ export class AgentRuntime {
           saveMediaAttachment(this.offloadImages(), item),
         webSearch: (model, query, count, context) =>
           this.searchFromModel(model, query, count, context),
-        prepareMessages: (signal): Promise<Message[]> => {
+        prepareMessages: (signal, newTurn): Promise<Message[]> => {
           const frame = child.requestFrame();
           return this.context
             .prepare(
@@ -2388,6 +2411,7 @@ export class AgentRuntime {
               signal,
               true,
               frame.effort,
+              newTurn,
             )
             .then((messages) => {
               // Read means this: the message is in the request that goes to the
@@ -2478,11 +2502,14 @@ export class AgentRuntime {
           while (launch?.schema && launch.value === undefined) {
             if (launch.failure) throw launch.failure;
             signal.throwIfAborted();
+            // Its requests ran out: no try of its own, and nothing that did not fit
+            if (child.stoppedAtTurnLimit)
+              throw structuredFailure(
+                structuredError,
+                `the agent used all ${file?.maxTurns} model ${file?.maxTurns === 1 ? 'request' : 'requests'} (maxTurns) and handed back no result`,
+              );
             launch.structured.used++;
-            if (
-              child.stoppedAtTurnLimit ||
-              launch.structured.used >= launch.structured.limit
-            )
+            if (launch.structured.used >= launch.structured.limit)
               throw structuredFailure(
                 structuredError || 'it ended without calling structured_output',
               );
@@ -2742,9 +2769,10 @@ export class AgentRuntime {
         at: Date.now(),
         runs: savedRuns(this.workflowRunsFolder, sessionId),
       };
-    const saved = this.keptRuns.runs.filter(
-      (record) => !live.some((view) => view.id === record.id),
-    );
+    const saved = this.keptRuns.runs
+      .filter((record) => !live.some((view) => view.id === record.id))
+      // Only the Circle that holds a conversation runs its workflows: here, a run that is not live was cut off
+      .map((record) => (this.viewOnly ? record : cutOff(record)));
     return [...live, ...saved].sort((a, b) => b.started - a.started);
   }
   /** Stops a run and every agent it started; its notice says it was stopped. */
@@ -2967,7 +2995,7 @@ export class AgentRuntime {
     const job = this.jobs.startAgent(
       `workflow ${prepared.meta.name}`,
       { sessionId: options.sessionId, startedBy: 'model' },
-      async (signal, log) => {
+      async (signal, log, job) => {
         // A line for its log; the strip keeps showing where the run is
         write = (line) => {
           log(line);
@@ -2976,6 +3004,7 @@ export class AgentRuntime {
         try {
           return await run.run(signal);
         } finally {
+          job.workflow!.agents = workflowReturns(run.view);
           this.workflowApprovals.delete(id);
         }
       },
@@ -3755,30 +3784,48 @@ export class AgentRuntime {
    * After a summary took the place of the conversation's earlier messages: the skills it
    * loaded, the files it worked on last and its plan, as they are now, in a message of Circle's
    * own after the summary (compaction_restore.ts). The request keeps short of the point at which
-   * the model is told its context fills: what does not fit is left out, a file first. The files
-   * given back count as read. Nothing given back is no reason for the summary to fail.
+   * the model is told its context fills: what does not fit is left out, a file first. Skills and
+   * the plan, which the work goes by, may come nearer to the next summary. The files given back
+   * count as read. A subagent gets the skills it loaded and the names of its files. Nothing given
+   * back is no reason for the summary to fail.
    */
   private async restoreAfterSummary(sessionId: string): Promise<void> {
     try {
       const record = this.store.messages(sessionId);
-      const plan = this.plan();
+      const child = sessionId !== this.session.id;
+      const harness = child
+        ? this.childHarnesses.get(sessionId)?.harness
+        : this.harness;
+      if (!harness) return;
+      const frame = harness.requestFrame();
+      const plan = child ? undefined : this.plan();
+      const worked = workedFiles(record);
       let restored: Restored | undefined = {
         skills: skillsWithin(loadedSkills(record)),
-        files: await this.filesToRestore(workedFiles(record), sessionId),
+        ...(frame.tools.some((tool) => tool.name === 'skill')
+          ? {}
+          : { cannotLoad: true }),
+        files: child
+          ? namedFiles(this.differentFiles(worked))
+          : await this.filesToRestore(worked, sessionId),
+        ...(child ? { byName: true } : {}),
         ...(plan?.text.trim()
           ? {
               plan: { path: plan.file, text: this.redact(plan.text, {}) },
             }
           : {}),
       };
-      const frame = this.harness.requestFrame();
       while (restored) {
         const message = restoredMessage(randomUUID(), restored);
         if (!message) return;
         if (
-          this.context.fitsBeforeNotice(sessionId, this.harness.model, frame, [
-            message,
-          ])
+          this.context.fitsBeforeNotice(
+            sessionId,
+            harness.model,
+            frame,
+            [message],
+            !restored.files.length,
+          )
         ) {
           this.store.append(sessionId, [message]);
           let read = this.readFiles.get(sessionId);
@@ -3792,6 +3839,20 @@ export class AgentRuntime {
     } catch {
       /* The summary stands without them. */
     }
+  }
+  /** The paths a model used, each file by the name it used last, without Circle's own output. */
+  private differentFiles(paths: readonly string[]): string[] {
+    const files = new Map<string, string>();
+    for (const path of paths)
+      try {
+        const full = this.sandbox.resolvePath(path);
+        if (this.sandbox.isOffloadOutput(full)) continue;
+        files.delete(full);
+        files.set(full, path);
+      } catch {
+        /* Not a file this conversation may use. */
+      }
+    return [...files.values()];
   }
   /**
    * The files to give back after a summary, of those the conversation read or changed: those of

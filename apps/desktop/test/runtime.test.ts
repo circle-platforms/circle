@@ -4829,7 +4829,7 @@ test('desktop file pagination past EOF is successful and survives restarting the
   );
   assert.match(results[0]!.content, /offset 2.*2 lines/);
   assert.match(results[1]!.content, /offset 120.*2 lines/);
-  assert.equal(results[2]!.content, '1: alpha\n2: beta');
+  assert.equal(results[2]!.content, '1\talpha\n2\tbeta');
   await f.controller.close();
   const restarted = new RuntimeController({
     home: f.home,

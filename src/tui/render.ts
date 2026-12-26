@@ -23,7 +23,7 @@ import {
   draftLines,
   type Completion,
 } from './composer.js';
-import { loopFrame } from '../ink/components/loop_frame.js';
+import { frameElapsed, loopFrame } from '../ink/components/loop_frame.js';
 import {
   busyLabel,
   compactionRow,
@@ -868,7 +868,7 @@ export function renderScreen(
     if (state.completion && !state.picker)
       bottom.push(...completionRows(state.completion, width));
     const frame = loopFrame(width, {
-      elapsed: waiting || !state.busy ? undefined : seconds,
+      elapsed: waiting || !state.busy ? undefined : frameElapsed(seconds),
       label,
       mode,
       modeSgr,

@@ -42,7 +42,7 @@ import {
 } from './remote_bot_runtime.js';
 import { defaultSettings, isRecord } from './settings.js';
 import type { ChatModel, Message, Tool, ToolCall } from './types.js';
-import { VERSION } from './version.js';
+import { buildVersion } from './build_info.js';
 
 export interface RemoteModel {
   name: string;
@@ -3396,7 +3396,7 @@ export class RemoteBot {
     // what waited for it goes on
     if (!promoted && context) this.noteContext(owner, context);
     const bot = this.ensureBot(owner);
-    if (op.action === 'discover') return { ...bot, version: VERSION };
+    if (op.action === 'discover') return { ...bot, version: buildVersion() };
     if (op.action === 'list') {
       return {
         current: bot.current,

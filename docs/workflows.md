@@ -113,14 +113,14 @@ Each `agent()` call starts a subagent on the path `task` takes. It is a session 
 
 - **Order.** Agents start in the order the script calls `agent()`. At most 6 run at once; the others wait their turn. `CIRCLE_WORKFLOW_MAX_CONCURRENT_AGENTS` sets the number, from 1 to 256. A run's agents do not count toward the 20 subagents `task` may run at once.
 - **Size.** A run starts at most 1,000 agents; the next `agent()` call fails with why. One `parallel()` or `pipeline()` call takes at most 4,096 items, and a longer list fails the call.
-- **Failure.** An agent whose model failed after its retries, or that you stopped, gives `null`. A call that cannot be made fails: an option it cannot take (an unknown `agentType` or `effort`, `isolation`), a schema that contradicts itself, a schema still not met, an agent that stalled every time. Inside `parallel()` or `pipeline()` that is a `null` too; a call the script awaits directly ends the run with the error, unless the script catches it.
+- **Failure.** An agent whose model failed after its retries, or that you stopped, gives `null`. A call that cannot be made fails: an option it cannot take (an unknown `agentType` or `effort`, `isolation`), a schema that contradicts itself, a schema still not met, an agent that spent its model requests before it met one, an agent that stalled every time. Inside `parallel()` or `pipeline()` that is a `null` too; a call the script awaits directly ends the run with the error, unless the script catches it.
 - **No questions.** A run asks you nothing in the middle: the script has no way to, and its agents have no `question` tool. Only their approval cards wait for you.
 - **No workflows within.** A subagent, a workflow's agents included, cannot start a workflow: it is not offered `workflow`, and `workflow()` in a script fails with a note.
 - **Agents the script did not wait for** stop when it returns.
 
 ### Results with a schema
 
-With `schema`, the agent gets a `structured_output` tool whose arguments are the schema, and is told to call it once with its result. A call that does not fit is refused before it runs, with the reason, and the agent tries again; ending without calling it counts as a try too. After 5 tries (`CIRCLE_MAX_STRUCTURED_OUTPUT_RETRIES`) the `agent()` call fails with the last reason. A restart after silence keeps the same count. The call that fits ends the agent's turn.
+With `schema`, the agent gets a `structured_output` tool whose arguments are the schema, and is told to call it once with its result. A call that does not fit is refused before it runs, with the reason, and the agent tries again; ending without calling it counts as a try too. After 5 tries (`CIRCLE_MAX_STRUCTURED_OUTPUT_RETRIES`) the `agent()` call fails with the last reason. A restart after silence keeps the same count. An agent whose definition limits its model requests ([`maxTurns`](agents.md)) and that spends them first fails the call as well, with their number: `the agent used all 100 model requests (maxTurns) and handed back no result`, followed by the count of its tries and the last reason where it made any. The call that fits ends the agent's turn.
 
 A schema that cannot be met as written fails the call before any agent starts: one whose root is not `type: 'object'`, one that is not valid JSON Schema, a `required` key that `additionalProperties: false` rules out, a minimum above its maximum, or an empty `enum`.
 
@@ -128,11 +128,15 @@ A schema that cannot be met as written fails the call before any agent starts: o
 
 An agent whose model sends nothing for 10 minutes while a request is out (`CIRCLE_ASYNC_AGENT_STALL_TIMEOUT_MS`, or `stallMs` on the call) starts over from its prompt, in a new session without the stalled attempt's conversation. Tool calls, approval waits and waits between provider requests do not count. The silence window is a whole number of milliseconds from 1 through 2147483647. A stream the model layer itself gave up on (`CIRCLE_LLM_STALL_TIMEOUT`, after its retries) also starts the agent over. Files the stalled attempt changed stay changed. `/workflows` shows `(retry 1)` after its label.
 
+An outage is no stall. While the model service limits the rate, is overloaded or cannot be reached, an agent waits for up to two hours and then goes on where it was. See [When a request fails](models.md#when-a-request-fails).
+
 An agent starts over five times at most. When its sixth attempt ends the same way, its call fails with `agent stalled on all 6 attempts`, `agent lost its reply on all 6 attempts`, or, when the attempts ended in different ways, `agent abandoned after 6 attempts:` and the list.
 
 ### The result
 
 When the script returns, the model's notice carries the result, up to 32 KB; a longer one is in `/workflow_runs/<run>/result.txt`, which the notice names. A run that failed ends with `failed · script error` and the reason; one you stopped ends `stopped`.
+
+When some of the run's agents ended without a result, because they failed or were stopped, the notice says so before the result, however the run ended: how many handed back a result, how many ended without one, and that `/workflow_runs/<run>/run.json` has the state and error of each. The conversation's line for the run says it at its end: `◆ j3 done · workflow audit-routes · 2h 4m · 3 of 40 agents without a result`. When every agent handed back a result, neither says anything of it. Commands are not counted.
 
 ## Watch a run
 
@@ -158,7 +162,7 @@ When the script returns, the model's notice carries the result, up to 32 KB; a l
 
 Results come back in the order they came in the earlier run, so agents started side by side that ended in another order than they started are all handed back when nothing changed. A call counts as the same when its prompt, `schema`, `model`, `effort`, `agentType` and, where it gives one, `maxDurationMs` are; a new `label` or `phase` does not make it differ.
 
-A relaunch is refused while the run is still running or its agents are still stopping, and fails with `nothing to resume` for a run this conversation does not have or one that saved no results. A run's files stay in the project's data folder, so a conversation you reopen later can relaunch its runs.
+A relaunch is refused while the run is still running or its agents are still stopping, and fails with `nothing to resume` for a run this conversation does not have or one that saved no results. A run's files stay in the project's data folder, so a conversation you reopen later can relaunch its runs. A run that was going when Circle was killed is listed as `stopped` then, with every agent that had ended as it ended, and is relaunched as a stopped one is.
 
 ## Saved workflows
 
@@ -179,8 +183,8 @@ Each run has a folder in the project's data folder, `projects/<folder>-<id>/work
 | File | What it holds |
 |---|---|
 | `script.js` | the script as the run started it |
-| `journal.jsonl` | each agent's start and end, with what it returned: what a relaunch replays |
-| `run.json` | the run as `/workflows` shows it after Circle restarts |
+| `journal.jsonl` | a line when the script calls an agent and one when it has ended, with what it returned: what a relaunch replays. `ts` is when the line was written, in UTC. An agent that waited for a place began after its first line; `run.json` says when |
+| `run.json` | the run as `/workflows` shows it after Circle restarts: its state, its times in milliseconds since 1970, and the same of each agent, with what it returned (the start) or the error that ended it. It is written when the run starts, whenever an agent has ended (a command's end goes in with the next agent's) and when the run ends. As long as `status` is `running` and there is no `ended`, the run had not ended when the file was written: it goes on, or Circle was killed before its end |
 | `result.txt` | the result, once the run has returned one |
 
 These folders are not removed; delete old ones by hand.

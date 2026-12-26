@@ -493,6 +493,76 @@ test('a different installed version needs replace, and replace backs the old tre
   }
 });
 
+test('two installs of one pack into the same root at the same time both end with the whole pack in place', async () => {
+  const root = await tempRoot();
+  const value = pack('demo-tools', '1.0.0');
+  const server = await stubServer(
+    new Map([[value.ref, { manifest: value.manifest, files: value.files }]]),
+  );
+  const install = (fetcher?: typeof fetch) =>
+    installPack({
+      url: server.url,
+      token: TOKEN,
+      ref: value.ref,
+      root,
+      replace: true,
+      ...(fetcher ? { fetcher } : {}),
+    });
+  try {
+    let other: ReturnType<typeof install> | undefined;
+    // The other install runs to its end while this one still fetches a file.
+    const held: typeof fetch = async (input, init) => {
+      const response = await fetch(input, init);
+      if (String(input).endsWith('/SKILL.md')) await (other ??= install());
+      return response;
+    };
+    assert.equal((await install(held)).installed, false);
+    assert.equal((await other!).installed, true);
+    assert.equal(
+      (await verifyInstalled(join(root, 'demo-tools'), value.digest)).version,
+      '1.0.0',
+    );
+    assert.deepEqual(await readdir(root), ['demo-tools']);
+  } finally {
+    await server.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('a directory without a readable manifest is moved aside and does not keep the pack from being installed', async () => {
+  const root = await tempRoot();
+  const value = pack('demo-tools', '1.0.0');
+  const server = await stubServer(
+    new Map([[value.ref, { manifest: value.manifest, files: value.files }]]),
+  );
+  const backup = join(root, '..', '.local-skills-backup');
+  try {
+    await mkdir(join(root, 'demo-tools', 'tools'), { recursive: true });
+    await writeFile(join(root, 'demo-tools', 'tools', 'left.ts'), 'left');
+    assert.equal(
+      (
+        await installPack({
+          url: server.url,
+          token: TOKEN,
+          ref: value.ref,
+          root,
+        })
+      ).installed,
+      true,
+    );
+    await verifyInstalled(join(root, 'demo-tools'), value.digest);
+    assert.equal(
+      (await stat(join(backup, 'demo-tools@unreadable', 'tools', 'left.ts')))
+        .size,
+      4,
+    );
+  } finally {
+    await server.close();
+    await rm(root, { recursive: true, force: true });
+    await rm(backup, { recursive: true, force: true });
+  }
+});
+
 /** A server that answers every request as `reply` does; the answers it still holds open end when it closes. */
 async function answeringServer(
   reply: (request: IncomingMessage, response: ServerResponse) => void,

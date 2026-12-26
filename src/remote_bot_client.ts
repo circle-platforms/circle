@@ -9,7 +9,7 @@ import { loadSecrets } from './secrets.js';
 import { HUB_SERVER } from './hub_connection.js';
 import { MEMBER_SECRET_KEY_HEADER } from './member_secret_seal.js';
 import { prepareMemberSecrets, type HubRequest } from './remote_bot_secrets.js';
-import { VERSION } from './version.js';
+import { buildVersion } from './build_info.js';
 
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
 
@@ -299,7 +299,7 @@ async function post(
       headers: {
         authorization: 'Bearer ' + token,
         'content-type': 'application/json',
-        'bot-client-version': VERSION,
+        'bot-client-version': buildVersion(),
         ...(key !== undefined ? { [MEMBER_SECRET_KEY_HEADER]: key } : {}),
       },
       body: JSON.stringify(wire),
