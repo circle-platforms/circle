@@ -25,6 +25,7 @@ import {
   currentSession,
   visibleMessages,
   EFFORTS,
+  modelEfforts,
   parseMode,
   promptAttachments,
   sessionMode,
@@ -44,6 +45,7 @@ import { desktopAutomationText, runtimeStoppedNotice } from './runtime-notice';
 import { armComposerFocus, cancelComposerFocus } from './composer-focus';
 import { sessionHasContent } from './session-management';
 import { folderErrorText, folderProblemText } from './folder-problem';
+import { openCodeText } from './opencode-text';
 
 const LOCAL_SESSION = [
   'draft',
@@ -750,7 +752,7 @@ export class LiveRuntime implements RuntimePort {
               (reply.error
                 ? localError
                   ? t(reply.error)
-                  : reply.error
+                  : openCodeText(reply.error)
                 : t('runtime action failed')),
           ),
           {
@@ -1099,6 +1101,9 @@ export class LiveRuntime implements RuntimePort {
       display: commandInput ? text : folded.display,
       ...(commandInput ? { prepareOnly: true } : {}),
       ...(folded.attachments.length ? { attachments: folded.attachments } : {}),
+      ...(commandInput || folded.filesOffset === undefined
+        ? {}
+        : { filesOffset: folded.filesOffset }),
       ...(input.model ? { modelId: input.model, listed: true } : {}),
       ...(input.effort ? { effort: input.effort } : {}),
       ...(input.mode ? { mode: input.mode } : {}),
@@ -1168,7 +1173,8 @@ export class LiveRuntime implements RuntimePort {
       await this.changes;
       if (
         kind === 'list-external-file-grants' ||
-        kind === 'revoke-external-file-grant'
+        kind === 'revoke-external-file-grant' ||
+        kind === 'plan-usage'
       )
         return this.native(kind, payload, sessionId, false);
       if (kind === 'extension.enabled') {
@@ -1296,6 +1302,7 @@ export class LiveRuntime implements RuntimePort {
         'move-session',
         'list-external-file-grants',
         'revoke-external-file-grant',
+        'plan-usage',
         'run-in-terminal',
         'remote-bot',
         'hub-connect',
@@ -1426,6 +1433,7 @@ export class LiveRuntime implements RuntimePort {
         text: folded.text,
         display: input.display,
         attachmentOffset: folded.attachmentOffset,
+        filesOffset: folded.filesOffset,
         kind: 'steering',
         attachments: folded.attachments,
       },
@@ -1522,6 +1530,8 @@ export class LiveRuntime implements RuntimePort {
     if (['effort', 'thinking'].includes(name) && args) {
       if (args !== 'default' && !(EFFORTS as string[]).includes(args))
         throw Error(t('unknown thinking depth'));
+      if (!modelEfforts(this.snapshot.models, session.model).length)
+        return { notice: t('this model has no selectable thinking depth') };
       await native('set-effort', { effort: args });
       return {};
     }
@@ -1611,6 +1621,7 @@ export class LiveRuntime implements RuntimePort {
     // A workflow run is a background job: its progress is its job's
     if (name === 'workflows') return { panel: 'jobs' };
     if (name === 'terminals') return { panel: 'terminal', selection: args };
+    if (name === 'usage') return { panel: 'overview', selection: 'usage' };
     // The bridge is Circle's own listener in the terminal: the window has no
     // editor of that kind to open or close.
     if (name === 'bridge')

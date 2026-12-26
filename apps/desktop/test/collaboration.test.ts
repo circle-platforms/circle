@@ -2,8 +2,16 @@ import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { access, readFile, utimes, writeFile } from 'node:fs/promises';
+import {
+  access,
+  readFile,
+  readdir,
+  stat,
+  utimes,
+  writeFile,
+} from 'node:fs/promises';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
@@ -11,6 +19,7 @@ import {
   CollaborationScheduler,
   DEFAULT_COLLABORATION_LIMITS,
   OperationNeedsReviewError,
+  forgetClosedTasks,
   type CollaborationEvent,
   type Json,
   type TaskArtifact,
@@ -18,6 +27,11 @@ import {
   type TaskSpec,
   type TaskExecutor,
 } from '../src/workspace/collaboration.js';
+import {
+  savedAttempts,
+  savedTasks,
+  type DeletedConversations,
+} from '../src/workspace/task-store.js';
 import { cleanup, scratch } from '../../../tests/helpers.js';
 const exec = promisify(execFile);
 async function git(path: string, ...args: string[]): Promise<string> {
@@ -927,4 +941,305 @@ test('the collaboration lease is held by its heartbeat, not by a process id', as
   // The new owner renews, so nobody takes the ledger from under it.
   assert.throws(open, /already open/, 'the renewal holds it');
   await third.close();
+});
+
+/** A task that changes a file and leaves a record of every kind. `failing` names those that fail. */
+const recording =
+  (failing: ReadonlySet<string> = new Set()): TaskExecutor =>
+  async (task, context) => {
+    const said = `said by ${task.spec.prompt}`;
+    await writeFile(join(context.worktree, 'same.txt'), task.spec.prompt);
+    const transcript = join(context.artifactDirectory, 'transcript.json');
+    await writeFile(transcript, said);
+    await context.artifact(transcript, 'transcript');
+    await context.runOperation('step', {}, async () => said);
+    context.emit('task.runtime', { said });
+    return { passed: !failing.has(task.spec.id), result: { said } };
+  };
+/** The records of a folder, table by table, read beside the scheduler that has it open. */
+function ledger(data: string): Record<string, string[]> {
+  const db = new DatabaseSync(join(data, 'collaboration.sqlite'));
+  try {
+    return Object.fromEntries(
+      ['tasks', 'attempts', 'operations', 'artifacts', 'events'].map(
+        (table) => [
+          table,
+          db
+            .prepare(`SELECT record FROM ${table}`)
+            .all()
+            .map((row) => String(row.record)),
+        ],
+      ),
+    );
+  } finally {
+    db.close();
+  }
+}
+/** How many rows and files are left of a task that `conversation` started. */
+async function recorded(
+  data: string,
+  conversation: string,
+  id: string,
+): Promise<number> {
+  const said = `${conversation} ${id}`;
+  const rows = Object.values(ledger(data)).flat();
+  const files = await readdir(join(data, 'artifacts'), {
+    recursive: true,
+    withFileTypes: true,
+  });
+  const texts = files
+    .filter((file) => file.isFile())
+    .map((file) => readFile(join(file.parentPath, file.name), 'utf8'));
+  return (
+    rows.filter((row) => row.includes(said) || row.includes(`"${id}"`)).length +
+    (await Promise.all(texts)).filter((text) => text.includes(said)).length
+  );
+}
+/** The conversation 'deleted' is no more, and one that is left has used the tasks `used`. */
+const deletion = (
+  used: string[] = [],
+  options: Partial<DeletedConversations> = {},
+): DeletedConversations => ({
+  gone: (conversation) => conversation === 'deleted',
+  used: async (started) => {
+    for (const conversation of started.values())
+      assert.equal(conversation, 'deleted');
+    return new Set(used.filter((id) => started.has(id)));
+  },
+  stopped: () => false,
+  ...options,
+});
+const closed = (data: string, deleted = deletion()) =>
+  forgetClosedTasks(data, deleted, () => false);
+
+for (const opened of [true, false])
+  test(`the tasks of a deleted conversation go with all that is recorded of them, from ${opened ? 'an open' : 'a closed'} folder, and what they did to files stays`, async (t) => {
+    const [repo, data] = [scratch(t), scratch(t)];
+    await repository(repo);
+    const failing = new Set(['waits']);
+    const open = () => {
+      const scheduler = new CollaborationScheduler({
+        dataDir: data,
+        executor: recording(failing),
+      });
+      cleanup(t, () => scheduler.close());
+      return scheduler;
+    };
+    let scheduler = open();
+    const task = (id: string, sessionId: string, fields = {}) =>
+      spec(id, repo, { sessionId, prompt: `${sessionId} ${id}`, ...fields });
+    await scheduler.enqueue(
+      [
+        task('gone', 'deleted'),
+        task('first', 'deleted'),
+        task('needed', 'deleted', { dependencies: ['first'] }),
+        task('parent', 'deleted'),
+        task('copied', 'deleted'),
+      ],
+      { operationId: 'deleted' },
+    );
+    await scheduler.enqueue(
+      [
+        task('own', 'kept', { parentId: 'parent' }),
+        task('waits', 'kept', { dependencies: ['needed'] }),
+        spec('nobody', repo),
+      ],
+      { operationId: 'kept' },
+    );
+    scheduler.start();
+    await scheduler.waitForIdle();
+    const ids = () => scheduler.list().map((task) => task.spec.id);
+    const all = [
+      ['gone', 'first', 'needed', 'parent', 'copied'],
+      ['own', 'waits', 'nobody'],
+    ].flat();
+    assert.deepEqual(ids(), all);
+    // Its state, its steps and what it said, in each table and in a file
+    assert.equal(await recorded(data, 'deleted', 'gone'), 13);
+    const kept = await recorded(data, 'kept', 'own');
+    const { worktree, branch } = scheduler.get('gone')!;
+    if (!opened) await scheduler.close();
+    const deleted = deletion(['copied', 'own']);
+    await (opened ? scheduler.forget(deleted) : closed(data, deleted));
+    if (!opened) scheduler = open();
+    // The others came from it, still need it or belong to a copy of the conversation
+    assert.deepEqual(ids(), all.slice(1));
+    assert.equal(await recorded(data, 'deleted', 'gone'), 0);
+    assert.equal(scheduler.attempts('gone').length, 0);
+    assert.equal((await readdir(join(data, 'artifacts'))).length, 7);
+    assert.equal(await recorded(data, 'kept', 'own'), kept);
+    const changed = () => readFile(join(worktree!, 'same.txt'), 'utf8');
+    assert.equal(await changed(), 'deleted gone');
+    assert.equal(await git(repo, 'branch', '--list', branch!), `+ ${branch}`);
+
+    // The graph goes on. The worktree and the branch are known by the id: it is not given again
+    failing.clear();
+    scheduler.retry('waits', { operationId: 'again' });
+    await assert.rejects(
+      scheduler.enqueue([task('gone', 'kept')], { operationId: 'new' }),
+      /the task id gone belonged to a task that was removed/,
+    );
+    scheduler.start();
+    await scheduler.waitForIdle();
+    assert.equal(scheduler.get('waits')!.state, 'succeeded');
+    // With the last conversation that needed them, and with their own
+    await scheduler.forget(deletion());
+    assert.deepEqual(
+      ids(),
+      all.slice(1).filter((id) => id !== 'copied'),
+    );
+    await scheduler.forget(
+      deletion([], { gone: () => true, used: async () => new Set() }),
+    );
+    assert.deepEqual(ids(), ['nobody']);
+    assert.equal(await changed(), 'deleted gone');
+    for (const [table, rows] of Object.entries(ledger(data)))
+      for (const row of rows) assert.match(row, /"nobody"/, table);
+    assert.equal((await readdir(join(data, 'artifacts'))).length, 1);
+  });
+
+test('what a folder has saved of tasks and of each attempt is read beside its own service, and where there is nothing none is made', async (t) => {
+  const [repo, data] = [scratch(t), scratch(t)];
+  await repository(repo);
+  const nothing = join(data, 'nothing');
+  assert.deepEqual(
+    savedTasks(nothing, () => true),
+    [],
+  );
+  assert.deepEqual(savedAttempts(nothing, ['one']), []);
+  await assert.rejects(access(nothing));
+  const failing = new Set(['two']);
+  const scheduler = new CollaborationScheduler({
+    dataDir: data,
+    executor: recording(failing),
+  });
+  cleanup(t, () => scheduler.close());
+  const tasks = ['one', 'two'].map((id) => ({
+    ...spec(id, repo),
+    sessionId: 'starter',
+  }));
+  await scheduler.enqueue(tasks, { operationId: 'batch' });
+  scheduler.start();
+  await scheduler.waitForIdle();
+  failing.clear();
+  scheduler.retry('two', { operationId: 'again' });
+  await scheduler.waitForIdle();
+  assert.deepEqual(
+    savedTasks(data, (id) => id === 'starter'),
+    scheduler.list(),
+  );
+  // None of its tasks was started by one that is gone: they are not read
+  assert.deepEqual(
+    savedTasks(data, (id) => id !== 'starter'),
+    [],
+  );
+  assert.deepEqual(savedAttempts(data, ['two']), scheduler.attempts('two'));
+  assert.equal(savedAttempts(data, ['one', 'two']).length, 3);
+});
+
+test('a task of a deleted conversation that is at work, or whose cleanup failed, stays until it has ended, and one that waits is not started', async (t) => {
+  const [repo, data] = [scratch(t), scratch(t)];
+  await repository(repo);
+  const [begun, release] = [gate(), gate()];
+  let stuck = true;
+  const started: string[] = [];
+  const scheduler = new CollaborationScheduler({
+    dataDir: data,
+    limits: { agents: 1 },
+    executor: async (task, context) => {
+      started.push(task.spec.id);
+      begun.resolve();
+      context.onCleanup(() => {
+        if (stuck) throw new Error('still open');
+      });
+      await release.promise;
+      return recording()(task, context);
+    },
+  });
+  cleanup(t, async () => {
+    stuck = false;
+    await scheduler.close();
+  });
+  const tasks = ['works', 'waits'].map((id) =>
+    spec(id, repo, { sessionId: 'deleted' }),
+  );
+  await scheduler.enqueue(tasks, { operationId: 'batch' });
+  scheduler.start();
+  await begun.promise;
+  const ids = () => scheduler.list().map((task) => task.spec.id);
+  await scheduler.forget(deletion());
+  assert.deepEqual(ids(), ['works']);
+  release.resolve();
+  await scheduler.waitForIdle();
+  assert.equal(scheduler.get('works')!.state, 'interrupted');
+  await scheduler.forget(deletion());
+  assert.deepEqual(ids(), ['works']);
+  stuck = false;
+  await scheduler.cancel('works');
+  await scheduler.forget(deletion());
+  assert.deepEqual(ids(), []);
+  assert.deepEqual(started, ['works']);
+});
+
+test('a clean-up of tasks that was cut short is finished by the next one, also of a closed folder', async (t) => {
+  const [repo, data] = [scratch(t), scratch(t)];
+  await repository(repo);
+  const scheduler = new CollaborationScheduler({
+    dataDir: data,
+    executor: recording(),
+  });
+  cleanup(t, () => scheduler.close());
+  await scheduler.enqueue(
+    ['one', 'two'].map((id) => spec(id, repo, { sessionId: 'deleted' })),
+    { operationId: 'one' },
+  );
+  scheduler.start();
+  await scheduler.waitForIdle();
+  await scheduler.close();
+  const folders = async () => (await readdir(join(data, 'artifacts'))).length;
+  // The application quits while the steps go, then between two folders
+  await closed(data, deletion([], { stopped: () => true }));
+  assert.equal(ledger(data).tasks!.length, 2);
+  assert.equal(await folders(), 2);
+  let asked = 0;
+  await closed(data, deletion([], { stopped: () => ++asked > 3 }));
+  assert.equal(ledger(data).tasks!.length, 0);
+  assert.equal(await folders(), 1);
+  await closed(data);
+  assert.equal(await folders(), 0);
+  // Nothing of what was said is left in the file, and it takes no more room than a new one
+  const path = join(data, 'collaboration.sqlite');
+  const text = await readFile(path, 'latin1');
+  for (const said of ['said by', 'Execute one'])
+    assert.equal(text.includes(said), false, said);
+  assert.ok((await stat(path)).size < 100_000);
+});
+
+test('a closed folder of tasks is left alone where nothing goes, and where it opens meanwhile or another application has it open', async (t) => {
+  const [repo, data] = [scratch(t), scratch(t)];
+  await repository(repo);
+  const nothing = join(data, 'nothing');
+  await closed(nothing);
+  await assert.rejects(access(nothing));
+  const scheduler = new CollaborationScheduler({
+    dataDir: data,
+    executor: recording(),
+  });
+  cleanup(t, () => scheduler.close());
+  await scheduler.enqueue([spec('one', repo, { sessionId: 'deleted' })], {
+    operationId: 'one',
+  });
+  await closed(data, deletion([], { gone: () => false }));
+  await assert.rejects(closed(data), /open elsewhere/);
+  await scheduler.close();
+  await forgetClosedTasks(data, deletion(), () => true);
+  assert.equal(ledger(data).tasks!.length, 1);
+  // The lease of one that died: its process is gone, or it does not write it any more
+  const lease = join(data, 'collaboration.lock');
+  await writeFile(
+    lease,
+    JSON.stringify({ pid: 2_147_483_646, at: Date.now() }),
+  );
+  await closed(data);
+  assert.equal(ledger(data).tasks!.length, 0);
 });

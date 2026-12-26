@@ -27,6 +27,7 @@ import { ModeButtons, ModeChromeProvider, useModeChrome } from './mode-chrome';
 import { desktopHost } from '../host';
 import { isAgentActive } from '../model/activity';
 import { isListedJob } from '../model/jobs';
+import { runJobOf, type RunAgent } from '../model/workflows';
 import { FileIcon } from '../components/FileIcon';
 import { BROWSER_MODE, NativeBrowser } from './NativeBrowser';
 import { usePlugins } from '../plugins/context';
@@ -88,6 +89,9 @@ interface Props {
   agent?: string | null;
   /** Select a subagent, or none. */
   onAgent: (id: string | null) => void;
+  /** The workflow's agent open beside its run in the background jobs mode, if one is. */
+  runAgent?: RunAgent | null;
+  onRunAgent: (opened: RunAgent | null) => void;
   onInteraction: (item: Interaction) => void;
   onDialog: (dialog: DialogId, selection?: string) => void;
 }
@@ -131,7 +135,11 @@ export function PanelButtons({
   const session = currentSession(snapshot);
   const subagents = snapshot.agents.filter(
     (agent) =>
-      agent.sessionId === session.id && !agent.task && isAgentActive(agent),
+      agent.sessionId === session.id &&
+      !agent.task &&
+      isAgentActive(agent) &&
+      // A workflow's agents are counted with their run, which is a job
+      !runJobOf(agent, snapshot.jobs, snapshot.workflows),
   ).length;
   const commands = snapshot.jobs.filter(
     (job) =>
@@ -279,6 +287,9 @@ function InspectorResources(
           id === 'agents' ? (
             <AgentsMode
               selection={props.agent ?? ''}
+              chosen={
+                props.selection.panel === 'agents' ? props.selection : undefined
+              }
               onSelect={props.onAgent}
               onFile={props.onAgentFile}
               onDialog={props.onDialog}
@@ -294,9 +305,14 @@ function InspectorResources(
             </PluginBoundary>
           ) : id === 'jobs' ? (
             <JobsMode
-              selection={own}
+              chosen={
+                props.selection.panel === 'jobs' ? props.selection : undefined
+              }
+              opened={props.runAgent}
               onDialog={props.onDialog}
+              onOpen={props.onRunAgent}
               onAgent={props.onAgent}
+              onFile={props.onAgentFile}
             />
           ) : id === 'terminal' ? null : (
             <p className={`${BASE.meta} panel-note`}>{t('plugin disabled')}</p>

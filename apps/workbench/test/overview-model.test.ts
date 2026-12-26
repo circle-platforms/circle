@@ -15,6 +15,7 @@ import {
   pendingFor,
   pullRequestAction,
   relativeTo,
+  requestOrigin,
 } from '../src/model/overview.ts';
 import type {
   AgentRecord,
@@ -88,6 +89,37 @@ test('a subagent title reads as a name and what it was sent to do', () => {
     name: 'task x',
     detail: '',
   });
+});
+
+test("a workflow's agent goes by the name its script gave it, with the run and phase it belongs to", () => {
+  const one = agent({
+    name: 'workflow: Check src/routes/users.ts\n for missing checks',
+    description: 'workflow: Check src/routes/users.ts\n for missing checks',
+    workflow: {
+      run: 'w0000000a',
+      name: 'audit-routes',
+      phase: 'Audit',
+      label: 'users.ts',
+      index: 4,
+      place: 2,
+      attempt: 1,
+    },
+  });
+  assert.deepEqual(agentLabel(one), {
+    name: 'users.ts #2',
+    detail: 'Check src/routes/users.ts for missing checks',
+    place: 'audit-routes › Audit',
+  });
+  // Its request says the same; another subagent's keeps the name the core gave it
+  const origin = { agent: 'a1', name: 'workflow' };
+  assert.equal(
+    requestOrigin({ origin }, [one]),
+    'audit-routes › Audit · users.ts #2',
+  );
+  assert.equal(requestOrigin({ origin }, [agent()]), 'workflow');
+  assert.equal(requestOrigin({ origin }, []), 'workflow');
+  assert.equal(requestOrigin({ origin: { name: 'hook' } }, [one]), 'hook');
+  assert.equal(requestOrigin({}, [one]), undefined);
 });
 
 test('in progress lists the plan step, running subagents and tasks that are not finished', () => {

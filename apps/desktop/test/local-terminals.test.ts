@@ -68,7 +68,6 @@ class FakeTerminals implements LocalTerminalHost {
       status: 'running',
       startedAt: new Date((this.clock += 1000)).toISOString(),
       lastSequence: 0,
-      logPath: '/dev/null',
       kind: 'shell',
       ...extra,
     };
@@ -982,6 +981,17 @@ test('a line the person typed before Circle read the tab may carry its prompt: i
     true,
   );
   assert.equal(policy.review('terminal_press', args).pattern, '');
+});
+
+test('the line at the prompt ends at the cursor, also in a tab that has scrolled all it keeps', async (t) => {
+  // Lines of three rows: the oldest row kept is mostly the rest of one
+  const old = `${'o'.repeat(200)}\r\n`.repeat(900);
+  for (const more of ['', 'x\r\n', 'x\r\nx\r\n']) {
+    const f = await promptTab(t, `${old}${more}$ `);
+    f.local.typed(f.id, f.shell.id, 'npm test');
+    f.host.print(f.shell.id, 'npm test');
+    await until(() => f.enter().command === 'npm test', 'the line reads alone');
+  }
 });
 
 test('a write’s facts are read from the values it types: the rules judge what runs, the card is shown names', async (t) => {

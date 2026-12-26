@@ -37,31 +37,35 @@ const segmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 export class Grid {
   readonly width: number;
   readonly height: number;
-  private cells: string[][];
-  constructor(rows: string[]) {
-    this.cells = rows.map((row) => {
-      const cells: string[] = [];
-      for (const { segment } of segmenter.segment(stripAnsi(row))) {
-        const width = stringWidth(segment);
-        if (!width) {
-          if (cells.length) cells[cells.length - 1] += segment;
-          continue;
-        }
-        cells.push(segment);
-        for (let index = 1; index < width; index++) cells.push('');
-      }
-      return cells;
-    });
-    this.width = Math.max(0, ...this.cells.map((cells) => cells.length));
+  // A row is cut into cells when one of them is asked for: a drag asks for the size alone.
+  private cells: (string[] | undefined)[] = [];
+  constructor(private rows: string[]) {
+    this.width = Math.max(0, ...rows.map((row) => stringWidth(row)));
     this.height = rows.length;
-    for (const cells of this.cells)
-      while (cells.length < this.width) cells.push(' ');
+  }
+  private line(row: number): string[] | undefined {
+    const text = this.rows[row];
+    if (text === undefined) return undefined;
+    const known = this.cells[row];
+    if (known) return known;
+    const cells: string[] = [];
+    for (const { segment } of segmenter.segment(stripAnsi(text))) {
+      const width = stringWidth(segment);
+      if (!width) {
+        if (cells.length) cells[cells.length - 1] += segment;
+        continue;
+      }
+      cells.push(segment);
+      for (let index = 1; index < width; index++) cells.push('');
+    }
+    while (cells.length < this.width) cells.push(' ');
+    return (this.cells[row] = cells);
   }
   char(col: number, row: number): string {
-    return this.cells[row]?.[col] ?? ' ';
+    return this.line(row)?.[col] ?? ' ';
   }
   isSpacer(col: number, row: number): boolean {
-    return this.cells[row]?.[col] === '';
+    return this.line(row)?.[col] === '';
   }
 }
 

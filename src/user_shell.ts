@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import type { JobRegistry, Job, ExecuteResult } from './jobs.js';
-import { outputTail } from './jobs.js';
+import { outputTail, shownEnd } from './jobs.js';
 import type { Message } from './types.js';
 import type { CheckpointStore } from './checkpoint_store.js';
 import { redact } from './redact.js';
+import { MAX_SECRET, restoreSecrets } from './secrets.js';
 import {
   commandExecutionReceipt,
   type CommandExecution,
@@ -48,11 +49,14 @@ export class UserShells {
   private active?: Promise<ExecuteResult>;
   private controller?: AbortController;
   private jobs = new Map<string, UserShellView>();
+  /** What the person typed, for as long as the view lives; never shown or stored. */
+  private typed = new WeakMap<UserShellView, string>();
   private pending: { sessionId: string; message: Message }[] = [];
   constructor(
     private registry: JobRegistry,
     private store: CheckpointStore,
     private hooks: {
+      secrets(): Record<string, string>;
       sessionId(): string;
       busy(): boolean;
       modelBusy(): boolean;
@@ -79,6 +83,16 @@ export class UserShells {
     view.execution = structuredClone(execution);
     this.hooks.changed();
   }
+  /**
+   * A command and what it printed as the conversation has them, on screen and for the model:
+   * the values of saved secrets read as their names. `!!` is for the person alone and stays.
+   */
+  private shown(
+    view: Pick<UserShellView, 'quiet' | 'sessionId'>,
+    text: string,
+  ): string {
+    return view.quiet ? text : this.registry.redact(text, view.sessionId);
+  }
   private share(view: UserShellView): void {
     if (
       view.quiet ||
@@ -86,6 +100,8 @@ export class UserShells {
       !this.store.get(view.sessionId)
     )
       return;
+    // A secret saved since the command started reads as its name too
+    view.command = this.shown(view, this.typed.get(view)!);
     const receipt = commandExecutionReceipt(view.execution);
     const message: Message = {
       id: 'user-shell-' + view.id,
@@ -112,16 +128,44 @@ export class UserShells {
           this.store.rename(item.sessionId, item.message.display!.slice(0, 60));
       }
   }
+  /**
+   * A line the person typed after `!`: `%NAME%` takes the secret's value. A line taken back
+   * from the conversation runs as it did, with what was typed where it shows a name: that can be
+   * the value without the blanks at its ends, or with a quote in it escaped. Once Circle was
+   * closed that is not known any more. A snippet of a custom command takes no value: a
+   * repository can bring it, and it runs without a card.
+   */
+  runLine(
+    line: string,
+    quiet = false,
+    onStarted?: () => void,
+  ): Promise<ExecuteResult> {
+    const shown = line.trim();
+    const before = this.views.findLast(
+      (view) => view.command === shown && this.typed.get(view) !== shown,
+    );
+    return this.run(
+      line,
+      quiet,
+      onStarted,
+      this.hooks.secrets(),
+      before && this.typed.get(before),
+    );
+  }
   async run(
     command: string,
     quiet = false,
     onStarted?: () => void,
+    secrets: Record<string, string> = {},
+    /** What was typed, where the command is a line taken back that shows a name in it. */
+    before?: string,
   ): Promise<ExecuteResult> {
     if (this.hooks.busy() || this.busy)
       throw new UserShellPreflightError('USER_SHELL_BUSY');
     if (this.hooks.planMode())
       throw new UserShellPreflightError('USER_SHELL_PLAN_MODE');
-    if (!command.trim()) throw new UserShellPreflightError('USER_SHELL_EMPTY');
+    const typed = command.trim();
+    if (!typed) throw new UserShellPreflightError('USER_SHELL_EMPTY');
     const sessionId = this.hooks.sessionId();
     const view: UserShellView = {
       id: randomUUID(),
@@ -132,25 +176,30 @@ export class UserShells {
           (message) => !message.internal || message.internal === 'job_notice',
         )
         .at(-1)?.id,
-      command: command.trim(),
+      command: this.shown({ quiet, sessionId }, typed),
       quiet,
       output: '',
       status: 'running',
       startedAt: Date.now(),
     };
     this.views.push(view);
+    this.typed.set(view, typed);
     const controller = (this.controller = new AbortController());
+    const secretNames = Object.keys(secrets).filter((name) =>
+      typed.includes(`%${name}%`),
+    );
     // Defer launch until active ownership is visible to cancellation and model guards.
     const active = (this.active = Promise.resolve().then(() =>
       this.registry.execute(
-        view.command,
+        restoreSecrets(before ?? typed, secrets),
         {
           sessionId,
           startedBy: 'user',
           origin: {
             executionSessionId: sessionId,
             userShellId: view.id,
-            displayCommand: this.registry.redact(view.command, sessionId),
+            displayCommand: this.registry.redact(typed, sessionId),
+            ...(secretNames.length ? { secretNames } : {}),
           },
         },
         controller.signal,
@@ -159,7 +208,11 @@ export class UserShells {
     this.hooks.changed();
     try {
       onStarted?.();
-      const result = await active;
+      const printed = await active;
+      const result = {
+        ...printed,
+        output: this.shown(view, printed.output),
+      };
       if (result.execution) view.execution = result.execution;
       view.output = redact(result.output);
       view.exitCode = result.exit_code;
@@ -180,10 +233,12 @@ export class UserShells {
       }
       return result;
     } catch (error) {
+      const said = error instanceof Error ? error.message : String(error);
       view.status = controller.signal.aborted ? 'stopped' : 'error';
-      view.output = redact(
-        error instanceof Error ? error.message : String(error),
-      );
+      view.output = redact(this.shown(view, said));
+      // The interface says it once more beside the conversation, where /share takes it along
+      if (error instanceof Error)
+        error.message = this.registry.redact(said, sessionId);
       throw error;
     } finally {
       this.active = undefined;
@@ -206,7 +261,13 @@ export class UserShells {
           : 'error';
     view.exitCode = job.exitCode;
     try {
-      view.output = redact(outputTail(job.outputPath, 80000, 2000));
+      view.output = redact(
+        shownEnd(
+          outputTail(job.outputPath, 80_000 + MAX_SECRET, 2000),
+          80_000,
+          (text) => this.shown(view, text),
+        ),
+      );
       view.output += '\nFull output: ' + job.virtualPath;
     } catch {
       view.output = 'Output is unavailable.';

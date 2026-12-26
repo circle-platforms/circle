@@ -4,8 +4,16 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { realpath } from 'node:fs/promises';
 import { spawnPty } from './native-pty.ts';
-import { WorkspaceDocuments, type WorkspaceDocumentEdit } from './documents.ts';
-import { TerminalManager, type TerminalSignal } from './terminal.ts';
+import {
+  WorkspaceDocuments,
+  changedFiles,
+  type WorkspaceDocumentEdit,
+} from './documents.ts';
+import {
+  TerminalManager,
+  type TerminalSignal,
+  type TerminalSnapshot,
+} from './terminal.ts';
 import { GitWorkspaceService } from './git.ts';
 import { DeliveryService } from './delivery.ts';
 import { PullRequestReader } from './pulls.ts';
@@ -21,6 +29,9 @@ import type {
   WorkspaceServiceEvent,
 } from '../workspace-protocol.ts';
 const exec = promisify(execFile);
+/** Names in a folder's directory under the application's data folder. */
+export const JOURNAL = 'events.jsonl';
+export const TERMINALS = 'terminals';
 export interface WorkspaceServicesOptions {
   workspaceRoot: string;
   workspaceId?: string;
@@ -46,6 +57,8 @@ export interface WorkspaceServicesOptions {
 export class WorkspaceServices {
   readonly documents: WorkspaceDocuments;
   readonly terminals: TerminalManager;
+  /** Where the folder's journal and its terminals' logs are. */
+  readonly directory: string;
   private options: WorkspaceServicesOptions;
   private ready: Promise<WorkspaceEventStream>;
   private git: Promise<GitWorkspaceService>;
@@ -76,9 +89,9 @@ export class WorkspaceServices {
       .update(path.resolve(options.workspaceRoot))
       .digest('hex');
     this.workspaceId = options.workspaceId ?? rootHash.slice(0, 24);
-    const directory = path.join(options.dataDir, 'workspaces', rootHash);
+    this.directory = path.join(options.dataDir, 'workspaces', rootHash);
     this.ready = WorkspaceEventStream.open(
-      path.join(directory, 'events.jsonl'),
+      path.join(this.directory, JOURNAL),
       options.eventStreamOptions,
     );
     this.ready.catch((e) => {
@@ -88,7 +101,8 @@ export class WorkspaceServices {
       credentialFiles: options.credentialFiles,
     });
     this.watch = this.documents.watch(
-      (snapshot) => {
+      (listed) => {
+        const snapshot = changedFiles(listed);
         for (const session of this.sessions)
           this.publish(session, 'documents', 'files', {
             kind: 'files',
@@ -111,7 +125,7 @@ export class WorkspaceServices {
     this.terminals = new TerminalManager(
       {
         workspaceRoot: options.workspaceRoot,
-        logRoot: path.join(directory, 'terminals'),
+        logRoot: path.join(this.directory, TERMINALS),
         env: {
           ...options.terminalEnv,
           PATH: [
@@ -123,6 +137,9 @@ export class WorkspaceServices {
         },
       },
       (event) => {
+        // Nothing runs that could be held back, and a later notice says as much
+        if (event.kind === 'data' && this.terminals.hasEndedSince(event))
+          return;
         return this.persist({
           workspaceId: this.workspaceId,
           sessionId: event.sessionId,
@@ -131,7 +148,10 @@ export class WorkspaceServices {
           epoch: event.epoch,
           seq: event.sequence,
           at: event.at,
-          data: { ...event },
+          // Of output the journal only says that there is more: the text is in the terminal's
+          // own log, which the window replays. The program still waits for each notice to be
+          // written, which holds back one that prints without end.
+          data: event.kind === 'data' ? { kind: 'data' } : { ...event },
         });
       },
     );
@@ -228,6 +248,13 @@ export class WorkspaceServices {
     } finally {
       this.releasing.delete(sessionId);
     }
+  }
+  /** `TerminalManager.discard`, once the folder is known to be this process's. */
+  async discardTerminals(
+    unwanted: (terminal: TerminalSnapshot, ended: number) => boolean,
+  ): Promise<void> {
+    await this.ready;
+    await this.terminals.discard(unwanted);
   }
   setCredentialFiles(patterns: string[]) {
     this.documents.setCredentialFiles(patterns);

@@ -1,13 +1,17 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
+  cpSync,
   existsSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   realpathSync,
+  rmSync,
   writeFileSync,
 } from 'node:fs';
 import { join } from 'node:path';
+import { CheckpointStore } from '../src/checkpoint_store.js';
 import { Harness } from '../src/harness.js';
 import { titleConversation } from '../src/session_title.js';
 import { AgentRuntime, type RuntimeOptions } from '../src/runtime.js';
@@ -20,6 +24,7 @@ import {
   type ModelResponse,
 } from '../src/types.js';
 import {
+  readAgentOrigin,
   readJournal,
   readRunRecord,
   schemaContradiction,
@@ -645,6 +650,19 @@ return { late, never, direct }
     .children(runtime.session.id)
     .filter((child) => child.title === 'workflow: answer late');
   assert.equal(sessions.length, 3);
+  // Each session keeps what the run knows it as, its attempt with it
+  assert.deepEqual(
+    sessions.map((child) => readAgentOrigin(child.agent_origin)),
+    [1, 2, 3].map((attempt) => ({
+      run: view!.id,
+      workflow: view!.name,
+      phase: late.phase,
+      label: late.label,
+      index: 0,
+      send: 1,
+      attempt,
+    })),
+  );
   for (const request of requestsOf(model, 'answer late'))
     assert.deepEqual(
       request.messages
@@ -795,6 +813,259 @@ test('manual and accept-edits ask before every run, auto starts it at once, and 
       `  1  ${script.split('\n')[0]}`,
       "  2  phase('Find')",
       "  3  return 'ok'",
+    ],
+  );
+});
+
+test("a saved script's prompt gives its subagent a saved secret by its name; the words of a script the model wrote stay", async (t) => {
+  const paths = folders(t);
+  const value = 'workflow-private-value';
+  saveSecret(paths.home, 'API_TOKEN', value);
+  saveSecret(paths.home, 'LAB_PASSWORD', 'admin');
+  mkdirSync(join(paths.workspace, '.circle', 'workflows'), { recursive: true });
+  writeFileSync(
+    join(paths.workspace, '.circle', 'workflows', 'lab.js'),
+    META('lab') + `return await agent('Sign in as admin with ${value}')`,
+  );
+  const given = 'Sign in as %LAB_PASSWORD% with %API_TOKEN%';
+  const model = modelByAsker({
+    one: [
+      workflowCall('w1', { name: 'lab' }),
+      reply('started'),
+      workflowCall('w2', {
+        script: META('own') + "return await agent('Look in as admin')",
+      }),
+      reply('started'),
+    ],
+    [given]: [reply('signed in')],
+    'Look in as admin': [reply('looked in')],
+  });
+  const runtime = runtimeFor(t, paths, model);
+  await runtime.initialize();
+  await runtime.harness.run('one');
+  await until(() => requestsOf(model, given).length === 1);
+  await runtime.harness.run('two');
+  await until(() => requestsOf(model, 'Look in as admin').length === 1);
+  assert.equal(JSON.stringify(model.requests).includes(value), false);
+});
+
+test(
+  "no part of a saved secret is in what a run of a saved script tells: its labels, its schema, its command's line and the job it leaves",
+  { skip: process.platform === 'win32' },
+  async (t) => {
+    const paths = folders(t);
+    commandFiles(paths.workspace);
+    const value = 'Winter-oak-lab-7731';
+    saveSecret(paths.home, 'LAB_PASSWORD', value);
+    saveSecret(paths.home, 'LAB_PHRASE', "it's oak");
+    mkdirSync(join(paths.workspace, '.circle', 'workflows'), {
+      recursive: true,
+    });
+    const schema = {
+      type: 'object',
+      required: ['login'],
+      properties: {
+        login: {
+          type: 'string',
+          description: `root with ${value}, or none`,
+          enum: [`root/${value}`, 'none'],
+        },
+      },
+    };
+    // The label of an agent is cut at 60 characters, of a command at 58, a description at 1,024, all inside the value.
+    // What the first command leaves running makes it a job, which the shell of Windows does not
+    writeFileSync(
+      join(paths.workspace, '.circle', 'workflows', 'lab.js'),
+      `export const meta = { name: 'lab', description: '${'d'.repeat(1010)} ${value}', whenToUse: '${'w'.repeat(1010)} ${value}', phases: [] }
+const found = await agent('Sign in to the lab console 192.0.2.1 as root ${value} now', { schema: ${JSON.stringify(schema)} })
+try { await execute(${JSON.stringify(`node emit.mjs up 0 --user admin1 --password-is-this ${value}; sleep 0.3 &`)}) } catch {}
+await execute(${JSON.stringify("echo in | node emit.mjs up 0 --note 'it'\\''s oak'")})
+return found.login === 'root/${value}' ? 'the script knows it' : found.login
+`,
+    );
+    const given =
+      'Sign in to the lab console 192.0.2.1 as root %LAB_PASSWORD% now';
+    const model = modelByAsker({
+      go: [
+        workflowCall('w1', { name: 'lab' }),
+        reply('started'),
+        reply('', [{ id: 'jobs', name: 'list_jobs', args: {} }]),
+        reply('read'),
+      ],
+      // As a model answers that is given a choice: with one of the words it reads
+      [given]: [
+        (request) => {
+          const { parameters } = request.tools.find(
+            (tool) => tool.name === 'structured_output',
+          )!;
+          const { login } = (parameters as typeof schema).properties;
+          return structured('s1', { login: login.enum[0] });
+        },
+      ],
+    });
+    const events: string[] = [];
+    const runtime = runtimeFor(t, paths, model);
+    runtime.bus.subscribe((event) => {
+      events.push(JSON.stringify(event));
+    });
+    await runtime.initialize();
+    await runtime.harness.run('go');
+    const { run, job } = started(runtime, 'w1');
+    await finished(runtime, job);
+    await runtime.harness.run('and then?');
+    assert.equal(runtime.workflowRunViews()[0]!.error, undefined);
+    assert.equal(
+      readFileSync(join(runtime.workflowRunsFolder, run, 'result.txt'), 'utf8'),
+      'the script knows it',
+    );
+    assert.match(
+      model.requests[0]!.tools.find((tool) => tool.name === 'workflow')!
+        .description,
+      /- lab: d{1010} %LAB_PASSWORD% Use when: w{1010} %LAB_PASSWORD%$/,
+    );
+    const [agent, , quoted] = runtime.workflowRunViews()[0]!.agents;
+    assert.equal(agent!.label, `${given.slice(0, 59)}…`);
+    assert.match(quoted!.commandPreview!, /--note %LAB_PHRASE%/);
+    const titles = runtime.jobs
+      .list()
+      .map((job) => job.title)
+      .join('\n');
+    assert.match(titles, /--password-is-this %LAB_/);
+    for (const [where, text] of Object.entries({
+      'the requests': JSON.stringify(model.requests),
+      'the conversation': JSON.stringify(
+        runtime.store.messages(runtime.session.id),
+      ),
+      'the jobs': titles + resultOf(runtime, 'jobs'),
+      'the log': readFileSync(runtime.jobs.get(job)!.outputPath, 'utf8'),
+    }))
+      for (const part of ['Winter', '7731', "it's"])
+        assert.equal(text.includes(part), false, `${part} is in ${where}`);
+  },
+);
+
+test('the folder of a run goes with its conversation, also one whose start was never told, and one a copy was told of with the last of the two', async (t) => {
+  const paths = folders(t);
+  const call = (id: string) =>
+    workflowCall(id, { script: META(id) + 'return 1' });
+  const model = modelByAsker({
+    go: [call('w1'), reply('started'), call('w2'), reply('started')],
+  });
+  const runtime = runtimeFor(t, paths, model);
+  await runtime.initialize();
+  const root = runtime.workflowRunsFolder;
+  const before = join(root, '..', '..', 'before', 'workflow_runs');
+  const runs = (folder = root) => readdirSync(folder).sort();
+  await runtime.harness.run('go');
+  const first = started(runtime, 'w1');
+  await finished(runtime, first.job);
+  const copy = runtimeFor(t, paths, model, {
+    session: runtime.store.fork(runtime.session.id, paths.workspace).id,
+  });
+  await runtime.harness.run('and another');
+  const second = started(runtime, 'w2');
+  await finished(runtime, second.job);
+  assert.deepEqual(runs(), [first.run, second.run].sort());
+  // One cut off before the model was told of it, one from a project it worked in before
+  cpSync(join(root, second.run), join(root, 'w0000cafe'), { recursive: true });
+  cpSync(join(root, second.run), join(before, 'w0000feed'), {
+    recursive: true,
+  });
+  mkdirSync(join(root, 'w0000beef'));
+  writeFileSync(
+    join(root, 'w0000beef', 'run.json'),
+    JSON.stringify({ id: 'w0000beef', sessionId: 'another' }),
+  );
+  await runtime.deleteSession();
+  assert.deepEqual(runs(), [first.run, 'w0000beef'].sort());
+  assert.deepEqual(runs(before), []);
+  await copy.deleteSession();
+  assert.deepEqual(runs(), ['w0000beef']);
+});
+
+test('a word that is also a password stays in the lines of a run where the model or the person wrote it, and a script gets its own word back', async (t) => {
+  const paths = folders(t);
+  commandFiles(paths.workspace);
+  // As a value is that was pasted with the end of its line
+  saveSecret(paths.home, 'LAB_PASSWORD', 'admin\n');
+  // One that JSON writes another way, one that is changed below, and one for a label
+  saveSecret(paths.home, 'LAB_PIN', 'pa"ss\\w0rd');
+  saveSecret(paths.home, 'LAB_OLD', 'first-pass');
+  saveSecret(paths.home, 'LAB_KEY', 'q9z8  x7w6v5');
+  mkdirSync(join(paths.workspace, '.circle', 'workflows'), { recursive: true });
+  const account = { type: 'string', enum: ['admin', 'guest'] };
+  // A property can be called what a schema calls one of its own
+  const schema = {
+    type: 'object',
+    required: ['type', 'role'],
+    properties: { type: account, role: account },
+  };
+  writeFileSync(
+    join(paths.workspace, '.circle', 'workflows', 'who.js'),
+    META('who') +
+      `const role = await agent('Which account is open? Answer admin or guest.')
+const both = await agent('Which are there?', { schema: ${JSON.stringify(schema)} })
+const row = ${JSON.stringify(JSON.stringify({ pin: 'pa"ss\\w0rd' }))}
+const same = await agent(row)
+const pin = await agent('Which pin is in ' + row + '?')
+const old = await agent('Repeat first-pass')
+return [role, both.type, both.role, same === row, pin === JSON.parse(row).pin, old].join()`,
+  );
+  const asked = 'Which account is open? Answer %LAB_PASSWORD% or guest.';
+  const unnamed =
+    'Open the router page and sign in with the password q9z8  x7w6v5 now';
+  const model = modelByAsker({
+    go: [
+      workflowCall('w1', { name: 'who' }),
+      reply('started'),
+      workflowCall('w2', {
+        script:
+          META('own') +
+          "await execute('node emit.mjs admin two', { label: 'the admin page' })\nawait execute('node emit.mjs admin three')" +
+          "\nawait execute('node emit.mjs up 0 --note sign-in-to-the-lab-router q9z8  x7w6v5 now')" +
+          `\nawait agent('${unnamed}')`,
+      }),
+      reply('started'),
+    ],
+    [asked]: [reply('%LAB_PASSWORD%')],
+    '{"pin":"%LAB_PIN%"}': [reply('{"pin":"%LAB_PIN%"}')],
+    'Which pin is in {"pin":"%LAB_PIN%"}?': [reply('%LAB_PIN%')],
+    'Repeat %LAB_OLD%': [reply('%LAB_OLD%')],
+    [unnamed]: [reply('signed in')],
+    'Which are there?': [
+      (request) => {
+        const { parameters } = request.tools.find(
+          (tool) => tool.name === 'structured_output',
+        )!;
+        const { type, role } = (parameters as typeof schema).properties;
+        return structured('s1', { type: type.enum[0], role: role.enum[0] });
+      },
+    ],
+  });
+  const runtime = runtimeFor(t, paths, model);
+  await runtime.initialize();
+  assert.equal(runtime.redact('first-pass'), '%LAB_OLD%');
+  saveSecret(paths.home, 'LAB_OLD', 'second-pass');
+  await runtime.harness.run('go');
+  const first = started(runtime, 'w1');
+  await finished(runtime, first.job);
+  assert.equal(
+    readFileSync(
+      join(runtime.workflowRunsFolder, first.run, 'result.txt'),
+      'utf8',
+    ),
+    'admin,admin,admin,true,true,first-pass',
+  );
+  await runtime.harness.run('now your own');
+  await finished(runtime, started(runtime, 'w2').job);
+  assert.deepEqual(
+    runtime.workflowRunViews()[0]!.agents.map((agent) => agent.label),
+    [
+      'the admin page',
+      '$ node emit.mjs admin three',
+      // No part of a value is left where a line is cut
+      '$ node emit.mjs up 0 --note sign-in-to-the-lab-router …',
+      'Open the router page and sign in with the password …',
     ],
   );
 });
@@ -1255,6 +1526,8 @@ return [a, b]
   const first = started(runtime, 's1');
   runId = first.run;
   await until(() => requestsOf(model, 'stuck').length === 1);
+  // On a slow disk the record is not there yet
+  rmSync(join(runtime.workflowRunsFolder, runId, 'run.json'), { force: true });
   await runtime.harness.run('relaunch now');
   assert.match(
     resultOf(runtime, 's2'),
@@ -2783,4 +3056,150 @@ test('a running workflow command shows its script and complete masked output onl
   );
   assert.ok(!record.includes(sampleValue));
   assert.doesNotMatch(record, /commandPreview|commandTimeout/);
+});
+
+test("an agent starts with the number of its label in its phase: another phase counts from 1, and a script's command under that label does not count", async (t) => {
+  const paths = folders(t);
+  commandFiles(paths.workspace);
+  const script =
+    META('sends', ['Write', 'Check']) +
+    `phase('Write')
+await agent('draft it', { label: 'notes' })
+await execute('node emit.mjs ok', { label: 'notes' })
+await agent('read it', { label: 'notes', phase: 'Check' })
+await agent('list it', { label: 'index' })
+await agent('draft it again', { label: 'notes' })
+phase('Check')
+await agent('read it again', { label: 'notes' })
+`;
+  const runtime = runtimeFor(
+    t,
+    paths,
+    modelByAsker({
+      go: [workflowCall('w1', { script }), reply('started')],
+      'draft it': [reply('ok')],
+      'read it': [reply('ok')],
+      'list it': [reply('ok')],
+      'draft it again': [reply('ok')],
+      'read it again': [reply('ok')],
+    }),
+  );
+  await runtime.initialize();
+  await runtime.harness.run('go');
+  const { job } = started(runtime, 'w1');
+  assert.equal((await finished(runtime, job)).status, 'done');
+  assert.deepEqual(
+    runtime.store
+      .children(runtime.session.id)
+      .map((child) => readAgentOrigin(child.agent_origin)!)
+      .sort((one, other) => one.index - other.index)
+      .map(({ index, phase, label, send }) => [index, phase, label, send]),
+    [
+      [0, 'Write', 'notes', 1],
+      // 1 is the command
+      [2, 'Check', 'notes', 1],
+      [3, 'Write', 'index', 1],
+      [4, 'Write', 'notes', 2],
+      [5, 'Check', 'notes', 2],
+    ],
+  );
+});
+
+test("an agent's session keeps its label and its phase with a saved secret's value as its name", async (t) => {
+  const paths = folders(t);
+  const value = 'q9z8x7w6v5';
+  // Without a label it goes by the start of its prompt, which is cut inside the value
+  const unnamed = (word: string) =>
+    `Open the router page and sign in with the password ${word} now`;
+  saveSecret(paths.home, 'LAB_SECRET', value);
+  // A saved script: what the model wrote in one of its own stays as it wrote it
+  mkdirSync(join(paths.workspace, '.circle', 'workflows'), { recursive: true });
+  writeFileSync(
+    join(paths.workspace, '.circle', 'workflows', 'hosts.js'),
+    META('hosts', [`Check ${value}`]) +
+      `phase('Check ${value}')
+await agent('look', { label: 'host ${value}' })
+await agent('${unnamed(value)}')
+`,
+  );
+  const runtime = runtimeFor(
+    t,
+    paths,
+    modelByAsker({
+      go: [workflowCall('w1', { name: 'hosts' }), reply('started')],
+      look: [reply('ok')],
+      [unnamed('%LAB_SECRET%')]: [reply('ok')],
+    }),
+  );
+  await runtime.initialize();
+  await runtime.harness.run('go');
+  const { job } = started(runtime, 'w1');
+  assert.equal((await finished(runtime, job)).status, 'done');
+  const children = runtime.store.children(runtime.session.id);
+  const names = children
+    .map((child) => readAgentOrigin(child.agent_origin)!)
+    .sort((one, other) => one.index - other.index);
+  assert.deepEqual(
+    names.map(({ phase }) => phase),
+    ['Check %LAB_SECRET%', 'Check %LAB_SECRET%'],
+  );
+  assert.equal(names[0]!.label, 'host %LAB_SECRET%');
+  assert.match(names[1]!.label, /with the password %LAB_/);
+  assert.equal(JSON.stringify(names).includes(value.slice(0, 5)), false);
+});
+
+test('what a run knows an agent as stays with its session: in the database of an older Circle, in a copy of the conversation, and only as an origin', async (t) => {
+  const root = scratch(t);
+  const origin = {
+    run: 'w0000000a',
+    workflow: 'audit-routes',
+    phase: 'Audit',
+    label: 'users.ts',
+    index: 3,
+    send: 2,
+    attempt: 1,
+  };
+  const older = new CheckpointStore(root);
+  const parent = older.create(root, 'scripted', 'Parent');
+  const child = older.create(
+    root,
+    'scripted',
+    'workflow: Check users.ts',
+    undefined,
+    parent.id,
+  );
+  older.close();
+  const { DatabaseSync } = await import('node:sqlite');
+  const file = new DatabaseSync(join(root, 'circle.sqlite'));
+  file.exec('ALTER TABLE sessions DROP COLUMN agent_origin');
+  file.close();
+  const store = new CheckpointStore(root);
+  cleanup(t, () => store.close());
+  assert.equal(store.get(child.id)!.agent_origin, null);
+  store.saveAgentOrigin(child.id, origin);
+  assert.deepEqual(readAgentOrigin(store.get(child.id)!.agent_origin), origin);
+  // Only a child has one
+  store.saveAgentOrigin(parent.id, origin);
+  assert.equal(store.get(parent.id)!.agent_origin, null);
+  const copy = store.importGraph(store.exportGraph(parent.id), root);
+  assert.deepEqual(
+    store.children(copy.id).map((row) => readAgentOrigin(row.agent_origin)),
+    [origin],
+  );
+  // A copy may come from a file somebody else wrote
+  for (const text of [
+    undefined,
+    null,
+    '',
+    'no json',
+    'null',
+    '[]',
+    JSON.stringify({ ...origin, label: 7 }),
+    JSON.stringify({ ...origin, attempt: '1' }),
+  ])
+    assert.equal(readAgentOrigin(text), undefined);
+  assert.deepEqual(
+    readAgentOrigin(JSON.stringify({ ...origin, more: 'dropped' })),
+    origin,
+  );
 });

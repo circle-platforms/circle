@@ -1358,3 +1358,82 @@ test("a background command is named by the model's description, or else by its c
   assert.equal(plain.title, plainCommand);
   assert.equal(plain.command, plain.title);
 });
+
+test("a background command is listed as the model wrote it, with and without a transport: no secret's value is shown, stored, sent or read by the model, nor which word of the conversation is a password", async (t) => {
+  const value = 'private-job-value';
+  for (const transport of [undefined, pipeLauncher()]) {
+    const root = scratch(t);
+    saveSecret(root, 'JOB_TOKEN', value);
+    saveSecret(root, 'LAB_PASSWORD', 'admin');
+    const waits = `"${process.execPath}" -e "setTimeout(()=>{},5000)"`;
+    const written: Record<string, { command: string; description?: string }> = {
+      plain: { command: `${waits} %JOB_TOKEN%` },
+      named: {
+        command: `${waits} "%JOB_TOKEN%"`,
+        description: 'Ask with %JOB_TOKEN%',
+      },
+      login: { command: `${waits} admin %LAB_PASSWORD%` },
+    };
+    const poll = (id: string) => ({
+      message: {
+        id,
+        role: 'assistant' as const,
+        content: '',
+        tool_calls: [{ id, name: 'list_jobs', args: {} }],
+      },
+    });
+    const model = new ScriptedModel([
+      {
+        message: {
+          id: 'start',
+          role: 'assistant',
+          content: '',
+          tool_calls: Object.entries(written).map(([id, args]) => ({
+            id,
+            name: 'execute',
+            args: { ...args, background: true },
+          })),
+        },
+      },
+      // Asked for twice while they run: Circle reminds the model of them by their titles
+      poll('once'),
+      poll('twice'),
+      { message: { id: 'done', role: 'assistant', content: 'started' } },
+    ]);
+    const runtime = new AgentRuntime({
+      workspace: root,
+      home: root,
+      settings: defaultSettings(),
+      model,
+      headless: true,
+      ...(transport ? { commandLauncher: transport.launcher } : {}),
+    });
+    cleanup(t, () => runtime.close());
+    const events: unknown[] = [];
+    runtime.bus.subscribe((event) => events.push(event));
+    runtime.policy.setYolo(runtime.session.id, true);
+    await runtime.harness.run('sign in as admin and ask');
+    const jobs = runtime.jobs.list(runtime.session.id);
+    for (const [id, args] of Object.entries(written)) {
+      const job = jobs.find((item) => item.origin?.toolCallId === id);
+      assert.equal(job?.command, args.command, id);
+      assert.equal(
+        job?.title,
+        (args.description ?? args.command).slice(0, 160),
+        id,
+      );
+    }
+    const reminder = model.requests
+      .at(-1)!
+      .messages.find((message) => message.internal === 'job_poll_reminder');
+    assert.match(String(reminder?.content), /%JOB_TOKEN%.*%LAB_PASSWORD%/s);
+    const everything = JSON.stringify([
+      jobs,
+      events,
+      model.requests,
+      runtime.store.messages(runtime.session.id),
+    ]);
+    assert.equal(everything.includes(value), false);
+    assert.equal(everything.includes('admin admin'), false);
+  }
+});

@@ -2,6 +2,7 @@ import { createReadStream } from 'node:fs';
 import { createInterface } from 'node:readline';
 import { Readable } from 'node:stream';
 import { decodeOutput } from './output_encoding.js';
+import { shownPart } from './secrets.js';
 
 async function* outputText(input: Readable): AsyncGenerator<string> {
   let pending = Buffer.alloc(0);
@@ -63,6 +64,8 @@ class LineWindow {
     private readonly asked: number | undefined,
     private readonly charOffset: number,
     charLimit: number,
+    /** A text as the model may read it, for a line of which it gets a part. */
+    private readonly shown: (text: string) => string = (text) => text,
   ) {
     this.limit = asked ?? DEFAULT_LINES;
     this.charLimit = Math.min(charLimit, MAX_WINDOW_CHARS);
@@ -97,7 +100,13 @@ class LineWindow {
       return { text: `${lineNumber}\t${line}`, length: total };
     const start = Math.min(charOffset, total);
     const end = Math.min(total, start + charLimit);
-    const slice = chars.slice(start, end).join('');
+    const at = chars.slice(0, start).join('').length;
+    const slice = shownPart(
+      line,
+      at,
+      at + chars.slice(start, end).join('').length,
+      this.shown,
+    );
     const prefix = start > 0 && start < total ? '…' : '';
     const suffix = end < total ? '…' : '';
     if (start > 0 || end < total)
@@ -107,11 +116,30 @@ class LineWindow {
       length: total,
     };
   }
+  /** Leaves out the last lines of an answer that is too long as the model reads it: a name can be longer than its value. */
+  private fit(): void {
+    const fits = (count: number): boolean =>
+      this.shown(this.lines.slice(0, count).join('\n')).length <=
+      MAX_WINDOW_CHARS;
+    if (fits(this.lines.length)) return;
+    let [fitting, over] = [1, this.lines.length];
+    while (over - fitting > 1) {
+      const count = Math.floor((fitting + over) / 2);
+      if (fits(count)) fitting = count;
+      else over = count;
+    }
+    this.full ||= fitting < this.lines.length;
+    this.lines.length = fitting;
+  }
   /** The answer, once the file's lines are counted. */
   finish(total: number, blank: boolean): string {
     const boundary = windowBoundaryError(this.offset, this.limit, total, blank);
     if (boundary) return boundary;
-    const { charOffset, charLimit, truncated } = this;
+    this.fit();
+    const { charOffset, charLimit } = this;
+    const truncated = this.truncated.filter(
+      ({ lineNumber }) => lineNumber <= this.offset + this.lines.length,
+    );
     if (charOffset > 0 && this.maxLineChars <= charOffset)
       return `System reminder: no characters were read because char_offset ${charOffset} is at or past the end of the selected lines (longest line is ${this.maxLineChars} characters). Valid zero-based char_offset values are 0..${Math.max(0, this.maxLineChars - 1)}; retry from a smaller char_offset.`;
     const answer = [...this.lines];
@@ -147,10 +175,11 @@ export function readTextContentWindow(
   limit?: number,
   charOffset = 0,
   charLimit = MAX_LINE_CHARS,
+  shown?: (text: string) => string,
 ): string {
   const lines = content.split(/\r\n|\n|\r/);
   if (!content || /[\r\n]$/.test(content)) lines.pop();
-  const window = new LineWindow(offset, limit, charOffset, charLimit);
+  const window = new LineWindow(offset, limit, charOffset, charLimit, shown);
   lines.forEach((line, index) => window.add(index, line));
   return window.finish(lines.length, !lines.some((line) => line.trim()));
 }
@@ -163,6 +192,7 @@ export async function readTextWindow(
   output = false,
   charOffset = 0,
   charLimit = MAX_LINE_CHARS,
+  shown?: (text: string) => string,
 ): Promise<string> {
   signal.throwIfAborted();
   const input = output
@@ -172,7 +202,7 @@ export async function readTextWindow(
     input: output ? Readable.from(outputText(input)) : input,
     crlfDelay: Infinity,
   });
-  const window = new LineWindow(offset, limit, charOffset, charLimit);
+  const window = new LineWindow(offset, limit, charOffset, charLimit, shown);
   let total = 0;
   let blank = true;
   try {

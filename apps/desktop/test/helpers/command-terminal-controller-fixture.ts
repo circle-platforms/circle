@@ -81,6 +81,8 @@ export async function createCommandTerminalControllerFixture(
     native?: boolean;
     childAssistantContent?: string;
     commandRoot?: 'exec' | 'shell-child';
+    /** The run of the application, the same after a restart: only the runtime ended then. */
+    appRun?: string;
   } = {},
 ) {
   const root = await realpath(
@@ -185,6 +187,10 @@ setInterval(() => {}, 1000);
       )
     )
       return hold(request);
+    const content = prompt?.includes(childPrompt)
+      ? (options.childAssistantContent ?? '')
+      : '';
+    if (content) request.token(content);
     return {
       message: {
         ...assistant([
@@ -194,9 +200,7 @@ setInterval(() => {}, 1000);
             args: { command, timeout: 600, background: false },
           },
         ]),
-        content: prompt?.includes(childPrompt)
-          ? (options.childAssistantContent ?? '')
-          : '',
+        content,
       },
       usage: emptyUsage(),
     };
@@ -209,6 +213,7 @@ setInterval(() => {}, 1000);
     userHome: home,
     workspace,
     dataFolder: data,
+    ...(options.appRun ? { appRun: options.appRun } : {}),
     model,
     workspaceTools: {
       runtimeExecutable: process.execPath,

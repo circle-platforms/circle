@@ -49,7 +49,7 @@ circle -p "review this" @src/app.ts "now list the risks"
 | `--thinking LEVEL` | The thinking depth for this run: `minimal`, `low`, `medium`, `high`, `xhigh` or `max`. It is not saved. See [Models](models.md#thinking-depth). |
 | `--models PATTERNS` | The models `ctrl+p` switches between in this run, comma-separated, such as `step-3.7-flash,step-5-*`. In place of `enabled_models` in [settings](settings.md). |
 | `--export ID [FILE]` | Write a saved conversation as HTML, or as a JSONL bundle when `FILE` ends in `.jsonl`, and exit. `FILE` defaults to `<id>.html` in the current folder. See [Sessions](sessions.md#export-and-import). |
-| `--list-models [SEARCH]` | Print available models and exit. Preset providers print Circle's released ids without contacting the endpoint; online and custom connections use endpoint discovery. With words, only models that contain all of them are printed. The current model is marked `(current)`. |
+| `--list-models [SEARCH]` | Print available models and exit. Preset providers print Circle's released ids without contacting the endpoint; online and custom connections use endpoint discovery. OpenCode's models are printed by id with the service's name after it, and what to know before choosing one, such as `trains on what it is sent`. With words, only models that contain all of them, in the id or the name, are printed. The current model is marked `(current)`. |
 | `--system-prompt TEXT\|FILE` | Replace Circle's own instructions with this text, or with the file's text when it names a file. The instruction files, the environment and anything appended still follow. See [Configuration](configuration.md#system-prompt). |
 | `--append-system-prompt TEXT\|FILE` | Add this text, or the file's text, to the end of the system prompt. Can be given more than once. Replaces `APPEND_SYSTEM.md` for this run. |
 | `-nc`, `--no-context-files` | Do not read `AGENTS.md` or `CLAUDE.md`, in the project or elsewhere. |
@@ -60,7 +60,7 @@ circle -p "review this" @src/app.ts "now list the risks"
 | `--trust` | Trust the folder for this run and remember it in `trusted_folders`, including when nothing is at a terminal. A folder already trusted, or sitting inside one, does not need it. See [Print mode](#print-mode). |
 | `--approve-hooks` | No longer needed: a trusted folder runs its hooks. It is still taken, so a script that passes it keeps working, and standard error says once that it does nothing. See [Hooks](hooks.md#moving-from-the-format-before). |
 | `--extensions` | With `-p`, `--line` or `--mode`: load MCP servers and enabled extensions, which print, line and rpc modes otherwise leave out. See [Print mode](#print-mode). |
-| `--verbose` | With `-p` or `--line`: show each tool call, calls not run, failed results, retries and the tokens used on standard error. |
+| `--verbose` | With `-p` or `--line`: show each tool call, calls not run, failed results, retries and the tokens used on standard error. A notice that OpenCode serves a model over another API now is printed without it too. |
 | `-v`, `--version` | Print the version and exit. |
 | `--task [NAME]` | Work in a folder of Circle's own under the task folder, named `NAME` or today's date and a short id: for work that belongs to no project. The folder is made and trusted. Without the flag, Circle still works in the folder you started it in. See [Tasks with no project](desktop.md#tasks-with-no-project). |
 | `--print-home` | Print the data folder (see [Configuration](configuration.md#where-circle-keeps-things)) and exit. Nothing is created. |
@@ -247,7 +247,7 @@ Print mode has its own codes, listed [above](#print-mode).
 
 ## Setting up again
 
-`circle --init` runs the same setup as the first start. An empty `enter` keeps the saved URL, so you can fix the key without typing the URL again. It keeps the saved key only while the URL stays on the saved endpoint's host and port; a URL on another host needs its own key.
+`circle --init` runs the same setup as the first start. An empty `enter` keeps the saved URL, so you can fix the key without typing the URL again. It keeps the saved key only while the URL stays on the saved endpoint's host and port; a URL on another host needs its own key. On an OpenCode connection setup opens on that provider, and an empty `enter` keeps its address, key and model.
 
 It replaces only the connection, `auth` in `settings.json`: endpoint, protocol and model. Everything else stays, including `trusted_folders`, `mcpServers`, `projects`, `extensions`, `credential_files`, `theme` and keys Circle does not know. When the endpoint changes, `enabled_models` is cleared, since it named the old endpoint's models. `credentials.json` is merged, so earlier keys stay.
 

@@ -19,17 +19,21 @@ export function plainPreview(text: string, limit = 18): string {
   return plain.length <= limit ? plain : `${plain.slice(0, limit).trimEnd()}…`;
 }
 
-function replySnippet(
-  store: {
-    messages(id: string): {
-      role: string;
-      content?: string;
-      display?: string;
-      internal?: string;
-    }[];
-  },
-  id: string,
-): string {
+interface Titled {
+  id: string;
+  title: string;
+}
+interface Replies {
+  messages(id: string): {
+    role: string;
+    content?: string;
+    display?: string;
+    internal?: string;
+  }[];
+}
+const titleOf = (session: Titled): string => session.title || '(untitled)';
+
+function replySnippet(store: Replies, id: string): string {
   try {
     const reply = store
       .messages(id)
@@ -45,31 +49,52 @@ function replySnippet(
   }
 }
 
-export function sessionRowLabel(
-  session: { id: string; title: string },
-  sessions: { id: string; title: string }[],
-  store: {
-    messages(id: string): {
-      role: string;
-      content?: string;
-      display?: string;
-      internal?: string;
-    }[];
-  },
-): string {
-  const title = session.title || '(untitled)';
-  const duplicates = sessions.filter(
-    (item) => (item.title || '(untitled)') === title,
-  );
-  if (duplicates.length < 2) return title;
-  const hint = (item: { id: string }): string => {
-    const snippet = replySnippet(store, item.id);
-    return snippet
-      ? `${title} · ${snippet}`
-      : `${title} · ${shortSessionId(item.id)}`;
+/** The line of each session in `rows` by its id, told apart from all of `sessions`. */
+export function sessionRowLabels(
+  sessions: Titled[],
+  store: Replies,
+  rows: Titled[] = sessions,
+): Map<string, string> {
+  const hints = new Map<string, string>();
+  const hint = (item: Titled): string => {
+    let line = hints.get(item.id);
+    if (line === undefined) {
+      line = `${titleOf(item)} · ${replySnippet(store, item.id) || shortSessionId(item.id)}`;
+      hints.set(item.id, line);
+    }
+    return line;
   };
-  const mine = hint(session);
-  const shared = duplicates.filter((item) => hint(item) === mine).length;
-  if (shared < 2) return mine;
-  return `${title} · ${shortSessionId(session.id)}`;
+  const groups = new Map(rows.map((row) => [titleOf(row), [] as Titled[]]));
+  for (const item of sessions) groups.get(titleOf(item))?.push(item);
+  // For a title that several sessions have, how many of them have each hint
+  const shared = new Map<string, Map<string, number>>();
+  for (const [title, group] of groups) {
+    if (group.length < 2) continue;
+    const times = new Map<string, number>();
+    for (const item of group)
+      times.set(hint(item), (times.get(hint(item)) ?? 0) + 1);
+    shared.set(title, times);
+  }
+  return new Map(
+    rows.map((row) => {
+      const title = titleOf(row);
+      const times = shared.get(title);
+      if (!times) return [row.id, title];
+      const mine = hint(row);
+      return [
+        row.id,
+        (times.get(mine) ?? 0) < 2
+          ? mine
+          : `${title} · ${shortSessionId(row.id)}`,
+      ];
+    }),
+  );
+}
+
+export function sessionRowLabel(
+  session: Titled,
+  sessions: Titled[],
+  store: Replies,
+): string {
+  return sessionRowLabels(sessions, store, [session]).get(session.id)!;
 }

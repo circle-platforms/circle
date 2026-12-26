@@ -4,12 +4,7 @@ import { hasNativePtyProcessExited, spawnPty } from './native-pty.ts';
 import { shellInForeground } from './foreground.ts';
 import { ptyEnvironment, withTextLocale } from './pty-environment.ts';
 import { randomUUID } from 'node:crypto';
-import {
-  createReadStream,
-  createWriteStream,
-  constants,
-  type WriteStream,
-} from 'node:fs';
+import { createWriteStream, constants, type WriteStream } from 'node:fs';
 import {
   mkdir,
   access,
@@ -18,6 +13,7 @@ import {
   readdir,
   realpath,
   rename,
+  rm,
   stat,
   writeFile,
 } from 'node:fs/promises';
@@ -32,7 +28,6 @@ import {
   sep,
 } from 'node:path';
 import { createConnection } from 'node:net';
-import { createInterface } from 'node:readline';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -40,6 +35,7 @@ import {
   commandExecutionReceipt,
   type CommandPtyCompletion,
 } from '../../../../src/command_process.js';
+import { linesOf } from './event-stream.ts';
 
 const exec = promisify(execFile);
 const INPUT_LIMIT = 256 * 1024;
@@ -89,14 +85,18 @@ export interface TerminalSnapshot {
   /** The person named this shell's tab: `label` is that name, and the tab shows it. */
   named?: boolean;
   lastSequence: number;
-  logPath: string;
   error?: string;
   /** Per-launch environment is kept in memory, never written to terminal history. */
   transientEnvironment?: boolean;
   /** The terminal this one replaced in its tab when it was restarted. */
   restartOf?: string;
+  /**
+   * The first terminal of that tab. The order of the row goes by it, and its record does not
+   * stay for ever.
+   */
+  first?: { id: string; startedAt: string };
   kind: 'shell' | 'service';
-  /** Closed out of the tab row. It stays in the log and no longer takes a number. */
+  /** Closed out of the tab row. Its log stays for a while; it no longer takes a number. */
   hidden?: boolean;
   /** The tab's number, kept while the tab stays open. */
   tabNumber?: number;
@@ -234,7 +234,6 @@ interface Entry {
   environment?: Record<string, string | null>;
   pty?: IPty;
   events?: WriteStream;
-  output?: WriteStream;
   ring: TerminalEvent[];
   ringBytes: number;
   diskPaused: Set<WriteStream>;
@@ -470,6 +469,7 @@ export class TerminalManager {
       tabNumber?: number;
       /** The terminal this one replaces in its tab, which keeps its name. */
       replaces?: string;
+      first?: TerminalSnapshot['first'];
       named?: boolean;
     },
     managedLaunch?: { managed: ManagedCommand; launch: TerminalCommand },
@@ -561,13 +561,14 @@ export class TerminalManager {
         status: 'running',
         startedAt: new Date().toISOString(),
         lastSequence: 0,
-        logPath: join(folder, 'output.log'),
         kind: command ? 'service' : 'shell',
         ...(managedLaunch
           ? { managedCommand: clone(managedLaunch.managed.source) }
           : {}),
         ...(environment ? { transientEnvironment: true } : {}),
-        ...(restart?.replaces ? { restartOf: restart.replaces } : {}),
+        ...(restart?.replaces
+          ? { restartOf: restart.replaces, first: restart.first }
+          : {}),
         ...(restart?.named ? { named: true } : {}),
         ...(command && !managedLaunch
           ? ({
@@ -593,17 +594,13 @@ export class TerminalManager {
         flags: 'wx',
         mode: 0o600,
       });
-      entry.output = createWriteStream(snapshot.logPath, {
-        flags: 'wx',
-        mode: 0o600,
-      });
       if (entry.managed)
         entry.mirror = createWriteStream(entry.managed.outputPath, {
           flags: 'a',
           mode: 0o600,
         });
       this.#entries.set(id, entry);
-      for (const stream of [entry.events, entry.output, entry.mirror].filter(
+      for (const stream of [entry.events, entry.mirror].filter(
         (stream): stream is WriteStream => !!stream,
       )) {
         stream.on('drain', () => {
@@ -615,9 +612,7 @@ export class TerminalManager {
       let exitHooked = false;
       try {
         if (entry.managed)
-          await Promise.all(
-            [entry.events, entry.output, entry.mirror].map(opened),
-          );
+          await Promise.all([entry.events, entry.mirror].map(opened));
         entry.managed?.signal.throwIfAborted();
         entry.pty = spawnPty(
           shell,
@@ -636,7 +631,6 @@ export class TerminalManager {
         this.#append(entry, 'created', undefined, true);
         entry.pty.onData((data) => {
           for (const part of chunks(data)) {
-            this.#write(entry, entry.output, part);
             this.#write(entry, entry.mirror, part);
             this.#append(entry, 'data', part);
             if (
@@ -844,7 +838,7 @@ export class TerminalManager {
     return entry.closing;
   }
 
-  /** Takes a terminal out of the tab row. Its log stays; its number is free. */
+  /** Takes a terminal out of the tab row. Its log stays for a while; its number is free. */
   async hide(owner: string, id: string): Promise<TerminalSnapshot> {
     await this.#ready;
     const entry = this.#get(owner, id);
@@ -914,6 +908,7 @@ export class TerminalManager {
         serviceId: old.serviceId,
         tabNumber: kept,
         replaces: id,
+        first: old.first ?? { id: old.id, startedAt: old.startedAt },
         named: old.named,
       },
     );
@@ -947,6 +942,12 @@ export class TerminalManager {
     await this.#persist(entry);
     this.#append(entry, 'changed', undefined, true);
     return clone(entry.snapshot);
+  }
+
+  /** Whether a terminal has ended since this event, with another event to tell of that. */
+  hasEndedSince({ terminalId, sequence }: TerminalEvent): boolean {
+    const entry = this.#entries.get(terminalId);
+    return !!entry && !entry.pty && sequence < entry.snapshot.lastSequence;
   }
 
   /** Terminals that are running, stopping or still hold a live pty after a failed start. */
@@ -1010,18 +1011,17 @@ export class TerminalManager {
       for (const [sequence, offset] of entry.offsets)
         if (sequence <= afterSequence + 1 && offset > start) start = offset;
       let offset = start;
-      const input = createReadStream(
+      const log = await open(
         join(this.#options.logRoot, id, 'events.jsonl'),
-        { encoding: 'utf8', start },
+        'r',
       );
-      const lines = createInterface({ input, crlfDelay: Infinity });
       try {
-        for await (const line of lines) {
+        for await (const { text, end } of linesOf(log, start)) {
           const lineOffset = offset;
-          offset += Buffer.byteLength(line) + 1;
+          offset = end;
           let event: TerminalEvent;
           try {
-            event = JSON.parse(line) as TerminalEvent;
+            event = JSON.parse(text) as TerminalEvent;
           } catch {
             continue;
           }
@@ -1036,8 +1036,7 @@ export class TerminalManager {
           bytes += size(event);
         }
       } finally {
-        lines.close();
-        input.destroy();
+        await log.close();
       }
     }
     return {
@@ -1046,6 +1045,49 @@ export class TerminalManager {
       hasMore,
       snapshot: clone(entry.snapshot),
     };
+  }
+
+  /**
+   * Removes the ended terminals that `unwanted` names, with their logs. It is never asked about
+   * one that may still run. Trusted host only, and only once the folder is this process's.
+   */
+  async discard(
+    unwanted: (terminal: TerminalSnapshot, ended: number) => boolean,
+  ): Promise<void> {
+    await this.#ready;
+    const failures: unknown[] = [];
+    for (const [id, entry] of [...this.#entries]) {
+      const { snapshot } = entry;
+      if (entry.pty || ['running', 'stopping'].includes(snapshot.status))
+        continue;
+      try {
+        if (!snapshot.exitedAt) {
+          // The application died while it ran. It may have been quiet for long before that, so
+          // its end is taken to be now, when it is found dead.
+          snapshot.exitedAt = new Date().toISOString();
+          await this.#persist(entry);
+        }
+        if (!unwanted(snapshot, Date.parse(snapshot.exitedAt))) continue;
+        // The tab that goes on in the row keeps its place: see #initialize
+        if (snapshot.hidden)
+          for (const next of this.#entries.values())
+            if (next.snapshot.restartOf === id) await this.#persist(next);
+        this.#entries.delete(id);
+        // What it still had to write is written before its folder goes.
+        await entry.done;
+        await entry.persist.catch(() => undefined);
+        await removeTerminal(join(this.#options.logRoot, id));
+      } catch (error) {
+        // It is still known, and asked about again the next time.
+        this.#entries.set(id, entry);
+        failures.push(error);
+      }
+    }
+    if (failures.length)
+      throw new AggregateError(
+        failures,
+        'some terminal logs could not be removed',
+      );
   }
 
   /** Views unsubscribe without disposing. Only the application/service owner calls this. */
@@ -1091,32 +1133,13 @@ export class TerminalManager {
           continue;
         snapshot.kind ??= 'shell';
         const entry = makeEntry(snapshot);
-        const eventFile = await open(
+        const log = await endOfLog(
           join(this.#options.logRoot, folder.name, 'events.jsonl'),
-          'r',
         );
-        try {
-          const length = (await eventFile.stat()).size;
-          entry.eventBytes = length;
-          const tail = Buffer.alloc(Math.min(length, 128 * 1024));
-          await eventFile.read(tail, 0, tail.length, length - tail.length);
-          for (const final of tail
-            .toString('utf8')
-            .split('\n')
-            .filter(Boolean)
-            .reverse()) {
-            try {
-              const event = JSON.parse(final) as TerminalEvent;
-              if (Number.isSafeInteger(event.sequence))
-                snapshot.lastSequence = event.sequence;
-              break;
-            } catch {
-              /* A crash can leave a partial last line. */
-            }
-          }
-        } finally {
-          await eventFile.close();
-        }
+        entry.eventBytes = log?.length ?? 0;
+        snapshot.lastSequence = log?.last ?? snapshot.lastSequence;
+        // Its removal was cut short: it is no tab, and `discard` is asked about it again
+        if (!log) snapshot.hidden = true;
         entry.resolveDone();
         // Previous-process PTYs cannot be safely reattached. Keep their complete
         // logs, mark their state unknown/interrupted and never replay side effects.
@@ -1133,6 +1156,17 @@ export class TerminalManager {
       } catch {
         /* An incomplete creation has no restorable terminal. */
       }
+    }
+    // One that an earlier version restarted does not say which was the first in its tab
+    for (const { snapshot } of this.#entries.values()) {
+      let first = snapshot;
+      for (let step = 0; step < 32 && first.restartOf && !first.first; step++)
+        first = this.#entries.get(first.restartOf)?.snapshot ?? first;
+      if (first !== snapshot)
+        snapshot.first = first.first ?? {
+          id: first.id,
+          startedAt: first.startedAt,
+        };
     }
   }
 
@@ -1344,11 +1378,7 @@ export class TerminalManager {
   async #finish(entry: Entry): Promise<void> {
     clearTimeout(entry.readinessTimer);
     try {
-      await Promise.all([
-        end(entry.events),
-        end(entry.output),
-        end(entry.mirror),
-      ]);
+      await Promise.all([end(entry.events), end(entry.mirror)]);
       await this.#persist(entry);
     } catch (error) {
       entry.snapshot.error = entry.managed
@@ -1362,6 +1392,47 @@ export class TerminalManager {
       entry.resolveDone();
     }
   }
+}
+
+/** How long a terminal's log is and the sequence of its last event. Nothing if there is no log. */
+async function endOfLog(
+  path: string,
+): Promise<{ length: number; last?: number } | undefined> {
+  const log = await open(path, 'r').catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== 'ENOENT') throw error;
+  });
+  if (!log) return;
+  try {
+    const { size: length } = await log.stat();
+    const tail = Buffer.alloc(Math.min(length, 128 * 1024));
+    await log.read(tail, 0, tail.length, length - tail.length);
+    // Replaying it leaves out a last line without its end too
+    for (const line of tail
+      .toString('utf8')
+      .split('\n')
+      .slice(0, -1)
+      .filter(Boolean)
+      .reverse())
+      try {
+        const { sequence } = JSON.parse(line) as TerminalEvent;
+        return {
+          length,
+          last: Number.isSafeInteger(sequence) ? sequence : undefined,
+        };
+      } catch {
+        /* A crash can leave a partial last line. */
+      }
+    return { length };
+  } finally {
+    await log.close();
+  }
+}
+
+/** The record goes last: a log that cannot be removed now is found by it later. */
+async function removeTerminal(folder: string): Promise<void> {
+  const options = { recursive: true, force: true, maxRetries: 3 };
+  await rm(join(folder, 'events.jsonl'), options);
+  await rm(folder, options);
 }
 
 /** A stopped PTY can still have durable consumer events queued behind disk I/O. */

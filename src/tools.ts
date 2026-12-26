@@ -48,6 +48,7 @@ import {
   SKILLS_ROOT,
 } from './local_skills.js';
 import { runScript } from './script_runs.js';
+import { redact } from './redact.js';
 import { secretsNamedIn } from './secrets.js';
 import { discoverServer } from './server_resolution.js';
 import { tlsAwareFetch } from './tls_trust.js';
@@ -285,6 +286,9 @@ export function buildTools(sandbox: Sandbox, hooks: ToolHooks = {}): Tool[] {
     'plan_exit',
     'skill',
     'compact_conversation',
+    'send_to_job',
+    'vision',
+    'websearch',
   ]);
   const add = (
     name: string,
@@ -393,6 +397,7 @@ export function buildTools(sandbox: Sandbox, hooks: ToolHooks = {}): Tool[] {
             limit,
             charOffset,
             charLimit,
+            context.shown,
           )
         : await readTextWindow(
             path,
@@ -402,6 +407,7 @@ export function buildTools(sandbox: Sandbox, hooks: ToolHooks = {}): Tool[] {
             sandbox.isJobOutput(path),
             charOffset,
             charLimit,
+            context.shown,
           );
       sessionRead(context).add(path);
       return content;
@@ -473,7 +479,8 @@ export function buildTools(sandbox: Sandbox, hooks: ToolHooks = {}): Tool[] {
       const replacement = string(args, 'new_string', 'newString');
       if (!old) throw new Error('old_string cannot be empty');
       const count = content.split(old).length - 1;
-      if (!count) throw new Error(oldStringMissing(content, old));
+      if (!count)
+        throw new Error(oldStringMissing(content, old, context.shown));
       if (count > 1 && !args.replace_all && !args.replaceAll)
         throw new Error(
           'Found multiple matches for oldString. Provide more surrounding lines or use replaceAll.',
@@ -596,7 +603,13 @@ export function buildTools(sandbox: Sandbox, hooks: ToolHooks = {}): Tool[] {
     );
     sandbox.checkFolder(base);
     await authorizeSearch(sandbox, mutations, base, context);
-    return grepSearch(sandbox, args, context.signal);
+    return grepSearch(
+      sandbox,
+      args,
+      context.signal,
+      context.shown,
+      context.named,
+    );
   });
   const execute = add(
     'execute',
@@ -701,7 +714,9 @@ export function buildTools(sandbox: Sandbox, hooks: ToolHooks = {}): Tool[] {
       const subagent = hooks.jobOwner?.(context)?.parent !== undefined;
       const sleep = leadingSleep(args.command);
       if (!sleep || sleep.seconds < LONG_SLEEP_SECONDS) return undefined;
-      const rest = Array.from(sleep.rest.replace(/\s+/g, ' '));
+      const rest = Array.from(
+        (context.shown?.(sleep.rest) ?? sleep.rest).replace(/\s+/g, ' '),
+      );
       const what = rest.length
         ? `\`${sleep.sleep}\` followed by \`${rest.slice(0, 200).join('')}${rest.length > 200 ? '…' : ''}\``
         : `standalone \`${sleep.sleep}\``;
@@ -979,7 +994,13 @@ export function buildTools(sandbox: Sandbox, hooks: ToolHooks = {}): Tool[] {
           ended.map((job) => job.id),
         );
         return ended.length
-          ? ended.map(jobNotice).join('\n\n') +
+          ? ended
+              .map((job) =>
+                jobNotice(job, (text) =>
+                  redact(hooks.jobs!.redact(text, job.sessionId)),
+                ),
+              )
+              .join('\n\n') +
               (jobs.some((job) => job.status === 'running')
                 ? '\nStill running: ' +
                   jobs

@@ -23,6 +23,8 @@ export interface PreparedScript {
 }
 export const WORKFLOW_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 export const MAX_FAN_OUT = 4096;
+/** How much of a description is shown. What shows it cuts it: a saved secret is looked for in the whole. */
+export const MAX_DESCRIPTION = 1024;
 
 const lineOf = (text: string, at: number): number =>
   text.slice(0, at).split('\n').length;
@@ -257,9 +259,9 @@ function readMeta(value: unknown, text: string, at: number): WorkflowMeta {
   const tools = stringList('tools');
   return {
     name,
-    description: description.slice(0, 1024),
+    description,
     ...(typeof raw.whenToUse === 'string' && raw.whenToUse.trim()
-      ? { whenToUse: raw.whenToUse.trim().slice(0, 1024) }
+      ? { whenToUse: raw.whenToUse.trim() }
       : {}),
     phases,
     ...(commands ? { commands } : {}),

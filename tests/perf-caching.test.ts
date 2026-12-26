@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { test, type TestContext } from 'node:test';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -23,7 +23,9 @@ import {
   DEFAULT_LIGHT,
   setPalette,
 } from '../src/ink/theme.js';
-import { stripAnsi } from '../src/ink/string_width.js';
+import { Kept } from '../src/ink/kept.js';
+import { markdownRows } from '../src/ink/components/markdown_renderer.js';
+import { stringWidth, stripAnsi } from '../src/ink/string_width.js';
 import { emptyUsage, type Message } from '../src/types.js';
 import { cleanup, scratch, until } from './helpers.js';
 
@@ -192,9 +194,14 @@ test('frozen message rows replay from the cache, and every input that changes th
     first,
   );
   assert.notDeepEqual(transcriptRows(screen(messages), 100), first);
+  const fresh = (width: number): string[] =>
+    transcriptRows(screen(structuredClone(messages)), width);
+  assert.deepEqual(transcriptRows(screen(messages), 40), fresh(40));
+  transcriptRows(screen(messages), 80);
   setPalette(light);
   const flipped = transcriptRows(screen(messages), 80);
   assert.notDeepEqual(flipped, first);
+  assert.deepEqual(flipped, fresh(80));
   // The words are the same; only the colours moved.
   assert.deepEqual(flipped.map(stripAnsi), first.map(stripAnsi));
   setPalette(dark);
@@ -210,6 +217,568 @@ test('frozen message rows replay from the cache, and every input that changes th
   const done = transcriptRows(screen(messages), 80);
   assert.deepEqual(transcriptRows(screen(messages), 80), done);
   assert.ok(done.some((row) => stripAnsi(row).includes('+2 lines')));
+});
+
+test("a frame lays out again only what changed of the notices, a command's output and the reply being written", (t) => {
+  let cut = 0;
+  const segment = Intl.Segmenter.prototype.segment;
+  t.mock.method(
+    Intl.Segmenter.prototype,
+    'segment',
+    function (this: Intl.Segmenter, text: string) {
+      cut++;
+      return segment.call(this, text);
+    },
+  );
+  const work = (state: ScreenState, width = 80): [string[], number] => {
+    cut = 0;
+    const rows = transcriptRows(state, width);
+    return [rows, cut];
+  };
+  const lines = (name: string): string =>
+    Array.from(
+      { length: 300 },
+      (_, i) => `${name} ${i} 中文${' words'.repeat(8)}`,
+    ).join('\n');
+  setPalette(buildPalette(...DEFAULT_DARK));
+  const answer = reply('a1', lines('- answer'));
+  const shell = {
+    id: 's1',
+    sessionId: 'one',
+    anchor: 'a1',
+    command: 'cat build.log',
+    quiet: false,
+    output: lines('output'),
+    status: 'done' as const,
+    exitCode: 0,
+  };
+  const typed = { ...shell, id: 's2', anchor: 'u1', output: '' };
+  const state = {
+    ...screen([user('u1', lines('question')), answer]),
+    showTools: true,
+    thinkingExpanded: true,
+    thinking: lines('- thought'),
+    notices: [lines('notice'), '✖ ' + lines('failure')],
+    userShells: [shell, typed],
+    streaming: lines('- written'),
+  };
+  const [first, whole] = work(state);
+  assert.ok(whole > 1200, `${whole}`);
+  const [again, repeated] = work({ ...state });
+  assert.deepEqual(again, first);
+  assert.ok(repeated < whole / 50, `${repeated} of ${whole}`);
+  // What changed is laid out, and it shows.
+  shell.output += '\nthe last line';
+  const [longer, one] = work(state);
+  assert.ok(longer.some((row) => stripAnsi(row).includes('the last line')));
+  assert.ok(one > 300 && one < whole / 2, `${one} of ${whole}`);
+  shell.exitCode = 3;
+  assert.ok(
+    work(state)[0].some((row) => stripAnsi(row).includes('· exit 3')),
+    'the state of a command is not kept',
+  );
+  // The fold, the width and the theme give rows of their own, and the first ones come back.
+  shell.output = lines('output');
+  shell.exitCode = 0;
+  const folded = work({ ...state, showTools: false })[0];
+  assert.ok(folded.some((row) => stripAnsi(row).includes('+297 lines')));
+  // Narrower than the frame before it, which had the same texts unfolded.
+  work(state);
+  assert.ok(work(state, 60)[0].every((row) => stringWidth(row) <= 60));
+  setPalette(buildPalette(...DEFAULT_LIGHT));
+  const light = work(state)[0];
+  assert.notDeepEqual(light, first);
+  assert.deepEqual(light.map(stripAnsi), first.map(stripAnsi));
+  setPalette(buildPalette(...DEFAULT_DARK));
+  assert.deepEqual(work(state)[0], first);
+  // A notice that has left the screen is not held.
+  const notices = { ...screen([]), notices: state.notices };
+  assert.equal(work(notices)[1], 0);
+  work(screen([]));
+  work(screen([]));
+  assert.ok(work(notices)[1] >= 600);
+});
+
+/** How often text was cut into glyphs while `run` ran: what laying it out takes, without a clock. */
+function counted(t: TestContext): (run: () => void) => number {
+  let cut = 0;
+  const segment = Intl.Segmenter.prototype.segment;
+  t.mock.method(
+    Intl.Segmenter.prototype,
+    'segment',
+    function (this: Intl.Segmenter, text: string) {
+      cut++;
+      return segment.call(this, text);
+    },
+  );
+  return (run) => {
+    cut = 0;
+    run();
+    return cut;
+  };
+}
+const many = (name: string, count = 300): string =>
+  Array.from(
+    { length: count },
+    (_, i) => `${name} ${i} 中文${' words'.repeat(8)}`,
+  ).join('\n');
+
+test('folding tool output or thinking lays out only the messages that have some', (t) => {
+  const work = counted(t);
+  setPalette(buildPalette(...DEFAULT_DARK));
+  const call = { id: 'c1', name: 'execute', args: { command: 'npm test' } };
+  const messages: Message[] = [
+    user('u1', many('question')),
+    { ...reply('a1', 'I look'), thinking: many('- thought', 20) },
+    { ...reply('a2', ''), tool_calls: [call] },
+    {
+      id: 't1',
+      role: 'tool',
+      tool_call_id: 'c1',
+      name: 'execute',
+      content: many('result', 20),
+    },
+    {
+      ...user('u2', 'I ran this'),
+      shell: {
+        id: 's1',
+        command: 'ls',
+        output: many('file'),
+        exit_code: 0,
+      },
+    },
+    // Its call was cut from the conversation.
+    {
+      id: 't0',
+      role: 'tool',
+      tool_call_id: 'c0',
+      name: 'execute',
+      content: many('lone result', 20),
+    },
+    reply('a3', many('- answer')),
+  ];
+  const state = screen(messages);
+  const whole = work(() => transcriptRows(state, 81));
+  assert.ok(whole > 600, `${whole}`);
+  // Every state of the folds, each from the one before it, is what fresh messages give.
+  for (const flags of [
+    { showTools: true },
+    { showTools: true, thinkingExpanded: true },
+    { thinkingExpanded: true },
+    { showThinking: false },
+    { showThinking: false, showTools: true },
+    {},
+  ]) {
+    let rows: string[] = [];
+    const again = work(() => {
+      rows = transcriptRows({ ...state, ...flags }, 81);
+    });
+    assert.ok(again < whole / 4, `${JSON.stringify(flags)}: ${again}`);
+    assert.deepEqual(
+      rows,
+      transcriptRows(
+        { ...state, ...flags, messages: structuredClone(messages) },
+        81,
+      ),
+      JSON.stringify(flags),
+    );
+    transcriptRows({ ...state, ...flags }, 81);
+  }
+});
+
+test('a result drawn by itself is not drawn again once its call is in view', () => {
+  setPalette(buildPalette(...DEFAULT_DARK));
+  const step = (name: string): Message[] => [
+    {
+      ...reply(`a-${name}`, ''),
+      tool_calls: [{ id: name, name: 'execute', args: { command: name } }],
+    },
+    {
+      id: `t-${name}`,
+      role: 'tool',
+      tool_call_id: name,
+      name: 'execute',
+      content: `from ${name}`,
+    },
+  ];
+  const [call, result] = step('c2') as [Message, Message];
+  transcriptRows(screen([...step('c1'), result]), 80);
+  const rows = transcriptRows(screen([user('u1', 'go'), call, result]), 80);
+  assert.equal(
+    rows.filter((row) => stripAnsi(row).includes('from c2')).length,
+    1,
+  );
+});
+
+test('the rows kept of a paragraph or a line of code are those of its style, base, language and theme', () => {
+  const dark = buildPalette(...DEFAULT_DARK);
+  const light = buildPalette(...DEFAULT_LIGHT);
+  setPalette(dark);
+  const last = (text: string, base?: string): string =>
+    markdownRows(text, 40, { base }).findLast((row) => row)!;
+  last('Same title');
+  assert.ok(last('# Same title').includes('\x1b[1m'));
+  last('one base or the other', dark.text);
+  assert.ok(last('one base or the other', dark.dim).includes(dark.dim));
+  const code = (lang: string): string =>
+    last(`\`\`\`${lang}\nconst lang = 1;\n\`\`\``);
+  assert.notEqual(code(''), code('ts'));
+  setPalette(light);
+  const flipped = code('ts');
+  setPalette(dark);
+  assert.ok(flipped.includes(light.panel_bg));
+});
+
+test('a piece of a reply lays out the paragraph it falls in, not the reply again', (t) => {
+  const work = counted(t);
+  setPalette(buildPalette(...DEFAULT_DARK));
+  const code = many('const a =', 100);
+  const state = {
+    ...screen([]),
+    streaming: `${many('- point')}\n\n\`\`\`ts\n${code}\n\`\`\`\n\nThe end`,
+  };
+  const whole = work(() => transcriptRows(state, 82));
+  assert.ok(whole > 400, `${whole}`);
+  state.streaming += ' of it';
+  let rows: string[] = [];
+  const piece = work(() => {
+    rows = transcriptRows(state, 82);
+  });
+  assert.ok(piece < whole / 20, `${piece} of ${whole}`);
+  assert.ok(stripAnsi(rows.at(-2)!).includes('The end of it'));
+  // Another theme and another width are laid out as their own.
+  setPalette(buildPalette(...DEFAULT_LIGHT));
+  const light = transcriptRows(state, 82);
+  assert.notDeepEqual(light, rows);
+  assert.deepEqual(light.map(stripAnsi), rows.map(stripAnsi));
+  setPalette(buildPalette(...DEFAULT_DARK));
+  assert.ok(transcriptRows(state, 50).every((row) => stringWidth(row) <= 50));
+  assert.deepEqual(transcriptRows(state, 82), rows);
+});
+
+test('the results that are in are laid out once while another call of the message runs', () => {
+  setPalette(buildPalette(...DEFAULT_DARK));
+  const calls = ['c1', 'c2', 'c3'].map((id) => ({
+    id,
+    name: 'execute',
+    args: { command: `npm run ${id}` },
+  }));
+  const result = (id: string): Message => ({
+    id: `t-${id}`,
+    role: 'tool',
+    tool_call_id: id,
+    name: 'execute',
+    content: many(id),
+  });
+  const messages = [
+    user('u1', 'run them'),
+    { ...reply('a1', ''), tool_calls: calls },
+    result('c1'),
+    result('c2'),
+  ];
+  let read = 0;
+  for (const message of messages.slice(2)) {
+    const { content } = message;
+    Object.defineProperty(message, 'content', { get: () => (read++, content) });
+  }
+  const state = { ...screen(messages), busy: true, showTools: true };
+  transcriptRows(state, 83);
+  assert.ok(read >= 2);
+  read = 0;
+  const progress = { ...state, toolProgress: { c3: 'half way' } };
+  const rows = transcriptRows(progress, 83);
+  assert.equal(read, 0);
+  assert.ok(rows.some((row) => stripAnsi(row).includes('half way')));
+  assert.ok(rows.some((row) => stripAnsi(row).includes('c2 299')));
+  const folded = transcriptRows({ ...progress, showTools: false }, 83);
+  assert.ok(folded.length < 40, `${folded.length}`);
+  assert.deepEqual(transcriptRows(progress, 83), rows);
+  // An extension that starts to draw this tool's results draws those that are in too.
+  const renderers = new Map<string, () => string[]>();
+  const asked = {
+    ...progress,
+    renderToolResult: (message: Message) => renderers.get(message.name!)?.(),
+  };
+  assert.deepEqual(transcriptRows(asked, 83), rows);
+  renderers.set('execute', () => ['drawn by an extension']);
+  assert.equal(
+    transcriptRows(asked, 83).filter((row) =>
+      stripAnsi(row).includes('drawn by an extension'),
+    ).length,
+    2,
+  );
+});
+
+test('what is asked for is kept, whatever else comes', () => {
+  const kept = new Kept<number>(1000);
+  kept.set('a', 1);
+  for (let index = 0; index < 200; index++) {
+    kept.set(`x${index}`, index);
+    assert.equal(kept.get('a'), 1, `${index}`);
+  }
+  assert.equal(kept.get('x0'), undefined);
+});
+
+test('a kept value is worked out when it is missing, and only then', () => {
+  const kept = new Kept<number>(1000);
+  let made = 0;
+  const value = (): number => kept.of('a', () => made++);
+  assert.deepEqual([value(), value()], [0, 0]);
+  for (let index = 0; index < 200; index++) kept.set(`x${index}`, index);
+  assert.deepEqual([value(), value()], [1, 1]);
+});
+
+test('more rows than one screen holds are measured once', (t) => {
+  const work = counted(t);
+  const rows = many('measured', 9000).split('\n');
+  const measure = (): void => rows.forEach((row) => void stringWidth(row));
+  assert.ok(work(measure) >= 9000);
+  assert.equal(work(measure), 0);
+  // What nobody asks for goes in the end: the cache does not grow with the conversation.
+  many('others', 60_000)
+    .split('\n')
+    .forEach((row) => void stringWidth(row));
+  assert.ok(work(measure) >= 9000);
+});
+
+test('find follows a changing transcript by the rows that changed', (t) => {
+  let folded = 0;
+  const lower = String.prototype.toLocaleLowerCase;
+  t.mock.method(String.prototype, 'toLocaleLowerCase', function (this: string) {
+    folded++;
+    return lower.call(this);
+  });
+  const find = new TranscriptFind();
+  find.query = 'needle';
+  let rows = Array.from({ length: 500 }, (_, i) =>
+    i % 7 ? `row ${i}` : `\x1b[1mNeedle\x1b[0m ${i}`,
+  );
+  find.updateRows(rows);
+  const steps: ((rows: string[]) => string[])[] = [
+    (now) => [...now, 'a needle more'],
+    (now) => [...now.slice(0, -1), 'a needle more, and on'],
+    (now) => now.with(250, 'the lamp of a call'),
+    (now) => now.toSpliced(100, 3),
+    (now) => now.toSpliced(40, 0, 'needle', 'needle', 'needle'),
+    (now) => now.toSpliced(40, 1),
+    (now) => now.slice(0, 200),
+    (now) => ['needle first', ...now],
+    () => [],
+    () => ['needle', 'hay'],
+  ];
+  for (const [index, step] of steps.entries()) {
+    rows = step(rows);
+    folded = 0;
+    find.updateRows(rows);
+    assert.ok(folded <= 6, `step ${index}: ${folded} rows`);
+    const fresh = new TranscriptFind();
+    fresh.query = 'needle';
+    fresh.updateRows(rows);
+    assert.deepEqual(find.matches, fresh.matches, `step ${index}`);
+  }
+});
+
+/** A session in a window that can be dragged. Time passes only with `tick` and as text is laid out. */
+function draggable(t: TestContext) {
+  const root = scratch(t);
+  const ui = new SessionApp(root, root, defaultSettings()) as any;
+  let clock = 0;
+  const segment = Intl.Segmenter.prototype.segment;
+  t.mock.method(
+    Intl.Segmenter.prototype,
+    'segment',
+    function (this: Intl.Segmenter, text: string) {
+      clock += 0.1;
+      return segment.call(this, text);
+    },
+  );
+  t.mock.method(performance, 'now', () => clock);
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { stdout } = process;
+  const size = ['columns', 'rows'] as const;
+  const before = size.map((name) =>
+    Object.getOwnPropertyDescriptor(stdout, name),
+  );
+  const set = (name: string, value: number): void => {
+    Object.defineProperty(stdout, name, {
+      value,
+      configurable: true,
+      writable: true,
+    });
+  };
+  cleanup(t, () => {
+    t.mock.timers.reset();
+    size.forEach((name, index) => {
+      if (before[index]) Object.defineProperty(stdout, name, before[index]);
+      else delete (stdout as { columns?: number; rows?: number })[name];
+    });
+    ui.input.close();
+  });
+  setPalette(buildPalette(...DEFAULT_DARK));
+  set('columns', 91);
+  set('rows', 24);
+  const shown = { rows: [] as string[] };
+  ui.screen.render = (rows: string[]): void => {
+    shown.rows = rows;
+  };
+  ui.repaint();
+  return {
+    ui,
+    shown,
+    drag: (columns: number): void => {
+      set('columns', columns);
+      ui.resizeListener();
+    },
+    tick: (ms: number): void => t.mock.timers.tick(ms),
+    laidAt: (): number => ui.state.layoutWidth,
+    clock: (): number => clock,
+  };
+}
+
+test('dragging the edge of the window lays a long conversation out once, when it stands still', (t) => {
+  const { ui, shown, drag, tick, laidAt, clock } = draggable(t);
+  // A few rows follow every width, whatever else slowed a frame.
+  ui.state.messages = [user('u0', 'short')];
+  ui.repaint();
+  ui.relayoutMs = 100;
+  drag(90);
+  assert.equal(laidAt(), 90);
+  // What counts is how long the last new width took, until a frame takes longer.
+  assert.ok(ui.relayoutMs < 16, `${ui.relayoutMs}`);
+  ui.state.messages = [
+    user('u1', many('question')),
+    reply('a1', many('- answer') + '\n\nThe end'),
+  ];
+  ui.repaint();
+  ui.repaint();
+  const begun = clock();
+  for (let columns = 89; columns >= 60; columns--) {
+    drag(columns);
+    tick(50);
+    // The rows keep their width, cut to the window. The input box has the new one.
+    assert.equal(laidAt(), 90);
+    assert.ok(shown.rows.every((row) => stringWidth(row) === columns));
+  }
+  // What is drawn meanwhile does not lay it out either.
+  ui.repaint();
+  // One layout is over 60 ms by this clock.
+  assert.ok(clock() - begun < 120, `${clock() - begun}`);
+  const plain = shown.rows.map((row) => stripAnsi(row).trimEnd());
+  assert.ok(plain.some((row) => /^╭.*╮$/.test(row)));
+  // Only a row that loses words says so.
+  assert.ok(plain.includes(' ● The end') || plain.includes('   The end'));
+  assert.ok(plain.some((row) => /words.*…$/.test(row)));
+  tick(500);
+  assert.equal(laidAt(), 60);
+  assert.deepEqual(
+    shown.rows,
+    renderScreen({ ...ui.state, layoutWidth: undefined }, 60, 24),
+  );
+  // Back in a short conversation every width is followed at once.
+  ui.state.messages = [user('u2', 'short')];
+  ui.repaint();
+  drag(70);
+  assert.equal(laidAt(), 70);
+});
+
+test('a new width is waited for as long as its layout takes, from 80 to 400 ms', (t) => {
+  const { ui, drag, tick, laidAt } = draggable(t);
+  ui.state.messages = [user('u1', many('question', 600))];
+  ui.repaint();
+  let width = 91;
+  for (const [took, wait] of [
+    [20, 80],
+    [200, 200],
+    [5000, 400],
+  ] as const) {
+    ui.relayoutMs = took;
+    drag(width - 1);
+    tick(wait - 1);
+    assert.equal(laidAt(), width, `${took}`);
+    tick(1);
+    assert.equal(laidAt(), --width, `${took}`);
+  }
+});
+
+test('a card that comes while the new width is waited for leaves the place in the conversation', (t) => {
+  const { ui, shown, drag, tick } = draggable(t);
+  ui.state.messages = Array.from({ length: 200 }, (_, i) => [
+    user(`u${i}`, `question ${i}`),
+    reply(`a${i}`, many(`- answer ${i}`, 6)),
+  ]).flat();
+  // The rows over the card once the edge stands still, and all rows once it is answered
+  const place = (
+    [from, to]: readonly [number, number],
+    scroll: number,
+    lines: number,
+    waits: boolean,
+  ): string[][] => {
+    drag(from);
+    tick(500);
+    ui.state.promptAnchor = undefined;
+    ui.state.scroll = scroll;
+    ui.repaint();
+    ui.relayoutMs = waits ? 100 : 0;
+    drag(to);
+    assert.equal(ui.state.layoutWidth, waits ? from : to);
+    ui.state.dialog = {
+      title: 'Allow?',
+      body: Array.from({ length: lines }, (_, i) => `line ${i}`).join('\n'),
+      options: ['Yes'],
+      focus: 0,
+    };
+    ui.repaint();
+    tick(500);
+    assert.equal(ui.state.layoutWidth, to);
+    const rows = [shown.rows.map(stripAnsi)];
+    assert.ok(rows[0]!.some((row) => row.includes('Allow?')));
+    ui.state.dialog = undefined;
+    ui.repaint();
+    return [...rows, shown.rows.map(stripAnsi)];
+  };
+  for (const [widths, scroll] of [
+    [[91, 50], 900],
+    // Laid out wider the conversation has fewer rows: the view reaches past its end
+    [[50, 91], 3],
+  ] as const)
+    for (const lines of [0, 8]) {
+      const direct = place(widths, scroll, lines, false);
+      for (const rows of direct)
+        assert.ok(rows.some((row) => /answer \d+/.test(row)));
+      assert.deepEqual(
+        place(widths, scroll, lines, true),
+        direct,
+        `${widths} ${lines}`,
+      );
+    }
+});
+
+test("a subagent's page keeps its rows too, and no window is laid out under 12 columns", () => {
+  setPalette(buildPalette(...DEFAULT_DARK));
+  const agent = {
+    id: 'g1',
+    name: 'explore',
+    description: 'word '.repeat(60),
+    state: 'running' as const,
+    messages: [],
+    started: Date.now(),
+    tokens: 0,
+  };
+  const state = screen([user('u1', 'some words of a question')]);
+  assert.deepEqual(
+    renderScreen({ ...state, layoutWidth: 5 }, 5, 24),
+    renderScreen(state, 5, 24),
+  );
+  const rows = (layoutWidth: number): string[] =>
+    renderScreen(
+      { ...screen([]), agentDetail: agent, subagents: [agent], layoutWidth },
+      60,
+      24,
+    )
+      .map((row) => stripAnsi(row).trimEnd())
+      .filter((row) => /^ (Task · )?word word/.test(row));
+  assert.ok(rows(60).every((row) => !row.endsWith('…')));
+  assert.ok(rows(91).some((row) => row.endsWith('…')));
 });
 
 test('typing in find over a long transcript rematches cached rows and never renormalizes them', (t) => {

@@ -1,4 +1,5 @@
 import { BASE } from 'circle-design/base';
+import { SELECTION_SOURCE } from '../../../../src/terminal/selection';
 import type { Attachment } from '../model/types';
 import { t } from '../i18n';
 import { CopyableText, TechDetails } from './common';
@@ -15,11 +16,12 @@ export function terminalSelectionDisplay(
   )
     return;
   const captureId = file.id.slice(prefix.length);
-  const marker = '\n\n--- terminal capture source ---\n';
-  const offset = file.content.lastIndexOf(marker);
+  const offset = file.content.lastIndexOf(SELECTION_SOURCE);
   if (!captureId || offset < 0) return;
   try {
-    const metadata = JSON.parse(file.content.slice(offset + marker.length));
+    const metadata = JSON.parse(
+      file.content.slice(offset + SELECTION_SOURCE.length),
+    );
     if (
       metadata?.kind !== 'circle.terminal-selection' ||
       metadata.version !== 1 ||

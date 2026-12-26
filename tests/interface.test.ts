@@ -394,6 +394,19 @@ test('custom argument substitution is one pass and retains quoted values', () =>
     ),
     'hello world / $1 / fallback / $1',
   );
+  // A path that is mentioned keeps the quotes without which it would end at the space
+  assert.equal(
+    substituteArguments(
+      '$2 / $1 / $ARGUMENTS',
+      '"like this" @"/a b/c.png" x@"y z"',
+    ),
+    '@"/a b/c.png" / like this / like this @"/a b/c.png" x@y z',
+  );
+  // Only its own: what stands around it, or right after it, loses its quotes as any other word
+  assert.equal(
+    substituteArguments('$1 / $2', `'@"my file.png" is wrong' @"a b"'c d'`),
+    '@"my file.png" is wrong / @"a b"c d',
+  );
 });
 test('session export round-trips exact raw tool output, validates references, and escapes HTML', () => {
   const meta = {

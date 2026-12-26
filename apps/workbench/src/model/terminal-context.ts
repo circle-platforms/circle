@@ -1,4 +1,5 @@
 import type { TerminalReplay } from '../../../desktop/src/workspace/terminal';
+import { selectionFile } from '../../../../src/terminal/selection';
 import type { Attachment, RuntimePort } from './types';
 import { t } from '../i18n';
 import { addDraftAttachment, type AddToDraft } from './draft-attachments';
@@ -129,7 +130,7 @@ export async function appendTerminalSelection(
       rangeMeaning: 'captured buffer cells, not stable source-file lines',
       originalLog: { service: 'terminal', method: 'replay', id: snapshot.id },
     };
-    const content = `${capture.text}\n\n--- terminal capture source ---\n${JSON.stringify(metadata, null, 2)}`;
+    const content = selectionFile(capture.text, metadata);
     const size = new TextEncoder().encode(content).byteLength;
     if (size > MAX_TERMINAL_SELECTION_BYTES)
       throw Error(t('terminal selection is over 4 MB'));

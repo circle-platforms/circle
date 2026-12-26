@@ -33,6 +33,7 @@ import {
 } from './task-executor.js';
 import { TaskIntegrator } from './task-merge.js';
 import {
+  type DeletedConversations,
   taskArtifactDirectory,
   proposedTasks,
   TASK_RESOURCES,
@@ -341,6 +342,24 @@ export class TaskService {
         errors,
         'session tasks have not completed cleanup',
       );
+  }
+  get directory(): string {
+    return this.options.dataDir;
+  }
+  /** See `forgetTasks`. */
+  async forget(deleted: DeletedConversations): Promise<void> {
+    if (this.closing) return;
+    await this.scheduler.forget({
+      ...deleted,
+      stopped: () => this.closing || deleted.stopped(),
+    });
+    if (this.closing) return;
+    for (const [key, { spec }] of this.records)
+      if (!this.scheduler.get(spec.id)) this.records.delete(key);
+  }
+  /** Whether a task runs or waits to, or its cleanup has failed. */
+  atWork(id: string): boolean {
+    return !this.closed && this.scheduler.hasActiveTask(id);
   }
   getTask(id: string): TaskRecord | undefined {
     if (this.closed) return undefined;

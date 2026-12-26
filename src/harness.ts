@@ -39,6 +39,7 @@ import {
   secretsNamedOutside,
   written,
   type Redactor,
+  type ScreenRows,
 } from './secrets.js';
 import {
   errorCodes,
@@ -81,7 +82,7 @@ import {
   hookNoticeText,
   hookPermissionMode,
   hookToolPaths,
-  redactHookValue,
+  redactHookInput,
   stopHookCap,
   HOOK_ASKED_LINE,
   HOOK_CHANGED_LINE,
@@ -365,10 +366,11 @@ function hookChangedLine(
   by: string,
   changed: string[],
   after: Record<string, unknown>,
+  shown: (text: string) => string,
 ): string {
   const lines = changed.map((key) => {
     if (!Object.hasOwn(after, key)) return `${key} removed`;
-    const value = JSON.stringify(after[key]) ?? '';
+    const value = shown(JSON.stringify(after[key]) ?? '');
     return `${key} = ${value.length > 1000 ? `${value.slice(0, 1000)}…` : value}`;
   });
   return `${HOOK_CHANGED_LINE} (${by}):\n${lines.join('\n')}`;
@@ -606,6 +608,8 @@ export class Harness {
     attachments?: MediaAttachment[],
     options: {
       inputId?: string;
+      /** The text as it was sent, where saved secrets in it were hidden since. */
+      sent?: string;
       attachmentOffset?: number;
       display?: string;
       pastes?: Record<string, string>;
@@ -636,6 +640,7 @@ export class Harness {
           : {}),
       },
       options.inputId,
+      options.sent,
     );
     if (
       input.state !== 'queued' ||
@@ -906,6 +911,9 @@ export class Harness {
       this.model.imageInput !== false,
       given,
       this.options.saveImageAttachment,
+      // Read for the person, not written by them: a saved secret in a file reads as its name
+      (body) =>
+        this.redact(body, {}, () => [...written(this.messages), prompt]),
     );
     if (leftOut)
       this.bus.emit('info', {
@@ -1167,6 +1175,7 @@ export class Harness {
         // `''` asks the Anthropic body for `thinking: {type: 'disabled'}`.
         // `minimal` is sent as output_config.effort and glm rejects it.
         effort: '',
+        conversation: sessionId,
         maxTokens: Harness.titleOutputTokens,
         token: () => {},
       });
@@ -1491,6 +1500,8 @@ export class Harness {
           this.bus.emit('llm_start');
           // After the user message is stored, and not for a title or side request.
           this.options.store.noteTurn(this.sessionId);
+          // Before anything is measured against a window that is not known yet
+          await this.model.ready?.(stepSignal);
           const messages = orderModeToolResults(
             this.options.prepareMessages
               ? await this.options.prepareMessages(signal, !answered)
@@ -2335,8 +2346,9 @@ export class Harness {
     let secrets: Record<string, string> = {};
     // A command or a page may show a secret back: the model and a workflow script read its name instead, for the
     // values the call used and the ones saved now, unless the person or the model wrote it
+    let screen: ScreenRows | undefined;
     const shown = (text: string): string =>
-      this.redact(text, secrets, () => written(this.messages));
+      this.redact(text, secrets, () => written(this.messages), screen);
     let content = '';
     // Set when a before_tool hook rewrote the call: the tool result starts with it, whatever happens next
     let changedLine = '';
@@ -2455,15 +2467,17 @@ export class Harness {
         const review = this.options.policy.review(call.name, resolved);
         if (review.verdict === 'DENY')
           throw new Error(review.message || review.reason);
+        const hide = (text: string) =>
+          this.redact(text, secrets, () => written(this.messages));
         // The tool's own refusal: the model can write the call another way, and is told how
         // It quotes the call, cut short: it gets each secret by its name, as the person does
         const refusal = quiet
           ? undefined
-          : tool.refuse?.(call.args, { sessionId: this.sessionId });
-        if (refusal)
-          throw new RecoverableToolError(
-            this.redact(refusal, secrets, () => written(this.messages)),
-          );
+          : tool.refuse?.(call.args, {
+              sessionId: this.sessionId,
+              shown: hide,
+            });
+        if (refusal) throw new RecoverableToolError(hide(refusal));
         return {
           call,
           tool,
@@ -2512,7 +2526,7 @@ export class Harness {
         const by = before.changedBy.join(', ');
         const saved = this.hookSecrets();
         // What the hooks were given: each secret's value as its name
-        const shown = redactHookValue(original.resolved, saved);
+        const given = redactHookInput(original.resolved, saved);
         try {
           checked = check(
             {
@@ -2520,7 +2534,7 @@ export class Harness {
               name: original.call.name,
               args: keepUnchanged(
                 before.updatedInput,
-                shown,
+                given,
                 original.raw,
               ) as Record<string, unknown>,
             },
@@ -2546,17 +2560,18 @@ export class Harness {
                 text.includes(`\${secret:${name}}`),
             );
           };
-          const carried = new Set(named(shown));
+          const carried = new Set(named(given));
           secretAdded = named(before.updatedInput).some(
             (name) => !carried.has(name),
           );
-          changedLine = hookChangedLine(by, changed, checked.plain);
+          changedLine = hookChangedLine(by, changed, checked.plain, shown);
         }
       }
       const {
         tool,
         used,
         raw,
+        plain,
         resolved,
         usedSecrets,
         secretsAsk,
@@ -2606,6 +2621,7 @@ export class Harness {
             sessionId: this.sessionId,
             callId: call.id,
             imageInput: this.model.imageInput,
+            shown,
           })
         : undefined;
       signal.throwIfAborted();
@@ -2678,7 +2694,9 @@ export class Harness {
           this.bus.emit('tool_waiting', {
             payload: {
               ...call,
-              reason: call.hook_message || call.hook_reason || found.reason,
+              reason: shown(
+                call.hook_message || call.hook_reason || found.reason,
+              ),
             },
           });
           if (!this.options.approve)
@@ -2731,6 +2749,10 @@ export class Harness {
           ? this.options.policy.readOnlyCommand(call.name, resolved)?.command
           : undefined;
       const context: ToolContext = {
+        shown,
+        screen: (rows) => {
+          screen = rows;
+        },
         ...(onCommandResult
           ? {
               onCommandResult: (result) =>
@@ -2747,10 +2769,31 @@ export class Harness {
         callId: call.id,
         progress: (text) => {
           if (!quiet)
-            this.bus.emit('tool_progress', { payload: { id: call.id, text } });
+            this.bus.emit('tool_progress', {
+              payload: { id: call.id, text: shown(text) },
+            });
         },
         ...(used.size ? { rawArgs: structuredClone(raw) } : {}),
-        ...(usedSecrets.length ? { secretNames: usedSecrets } : {}),
+        ...(usedSecrets.length
+          ? {
+              secretNames: usedSecrets,
+              named: {
+                args: expandVariables(
+                  plain,
+                  Object.fromEntries(
+                    usedSecrets.map((name) => [name, `%${name}%`]),
+                  ),
+                ),
+                fill: (text: string) =>
+                  expandVariables(
+                    text,
+                    Object.fromEntries(
+                      usedSecrets.map((name) => [name, secrets[name]!]),
+                    ),
+                  ),
+              },
+            }
+          : {}),
         imageInput: callModel.imageInput,
         ...(this.options.webSearch
           ? {
@@ -2838,7 +2881,9 @@ export class Harness {
       content =
         error instanceof CommandFailure
           ? error.message
-          : redact(error instanceof Error ? error.message : String(error));
+          : redact(
+              shown(error instanceof Error ? error.message : String(error)),
+            );
       // The tool itself failed, not a check before it, and nobody stopped it: PostToolUseFailure hooks hear of it
       if (
         ranAt !== undefined &&

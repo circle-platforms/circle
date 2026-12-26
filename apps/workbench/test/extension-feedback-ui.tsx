@@ -67,7 +67,8 @@ const host = {
   runtimeCommand: async (command: RuntimeCommand) => {
     // The conversation behind the settings dialog asks for its folder's state. This
     // fixture counts the settings it is asked to save, not those questions.
-    if (command.name !== 'workspace-service') commands.push(command);
+    if (!['workspace-service', 'plan-usage'].includes(command.name))
+      commands.push(command);
     if (command.name === 'save-settings')
       return await new Promise((resolve) =>
         pending.set(commands.length - 1, resolve),

@@ -166,7 +166,7 @@ Not applied:
 
 `/agents <name>` shows one of them: the folder it came from, its model and depth, the tools it names, and each key above that it sets. Nothing is passed over in silence, because a file that did not load is otherwise impossible to find.
 
-The desktop application's `/agents` opens the subagents panel, which lists the agents of this conversation; the definitions above are the terminal's list.
+The desktop application's `/agents` opens the subagents panel, which lists the subagents this conversation started itself; a workflow's agents are [with their run](workflows.md#watch-a-run) while that is a background job. The definitions above are the terminal's list.
 
 ## What it starts with
 

@@ -43,6 +43,8 @@ import type {
   ToolCall,
 } from './types.js';
 import { GatewayModel, EFFORT_LEVELS, defaultEffort } from './model.js';
+import { connectionKey } from './chatgpt_plan.js';
+import { OPENCODE_PROTOCOL } from './protocols.js';
 import { wrapModelCompletion } from './model_wrapper.js';
 import { WebSearchService } from './websearch_service.js';
 import type { NativeSearchConnection } from './native_websearch.js';
@@ -74,8 +76,12 @@ import { mcpPlaceholders } from './mcp_placeholders.js';
 import {
   loadSecrets,
   MAX_SECRET,
+  type Redacted,
+  restoreRedacted,
   secretRedactor,
   secretsPath,
+  shownPart,
+  wholeUpTo,
   written,
   type Redactor,
 } from './secrets.js';
@@ -227,6 +233,8 @@ import {
   loadSettings,
   loadCredentials,
   migrateMcpSettings,
+  CONNECTION_CHANGED,
+  isSavedConnection,
   withConnectionLock,
   projectTurnsMemoryOff,
   saveSettingsChange,
@@ -243,6 +251,7 @@ import { FileSystemFileMutations } from './file_mutations_fs.js';
 import { readFileBytes } from './file_access.js';
 import { discoverWorkflows, type WorkflowSources } from './workflow_files.js';
 import {
+  MAX_DESCRIPTION,
   prepareWorkflowScript,
   type PreparedScript,
 } from './workflow_script.js';
@@ -258,10 +267,12 @@ import {
   readRunRecord,
   realStallTimer,
   savedRuns,
+  type ReadRun,
   silenceWatch,
   workflowArgs,
   workflowReturns,
   workflowSummary,
+  type AgentOrigin,
   type AgentRequest,
   type AttemptHooks,
   type StallTimer,
@@ -282,6 +293,8 @@ import {
   outcomeWords,
   type Job,
 } from './jobs.js';
+import { discardOutputOf } from './job_output.js';
+import { removeFiles, runsOf } from './conversation_files.js';
 import { ModelCatalog } from './model_catalog.js';
 import {
   priceCall,
@@ -321,6 +334,7 @@ import {
   hookToolPaths,
   loadHooks,
   type ConfiguredHook,
+  HOOK_NAME_CHARS,
   type HookDefinition,
   stopHookCap,
   type HookLoadError,
@@ -494,8 +508,13 @@ export interface RuntimeOptions {
     requirement: CircleVersionRequirement,
     mode: SessionMode,
   ) => void | Promise<void>;
-  /** External session resources must be gone before history and ownership are removed. */
-  beforeDelete?: () => Promise<void>;
+  /**
+   * External session resources must be gone before history and ownership are removed. The
+   * conversations it names go with this one, all of them or none.
+   */
+  beforeDelete?: () => Promise<readonly string[] | void>;
+  /** The conversation and its subagents, and what went with it, are out of the store: what is kept elsewhere by these ids can go. */
+  afterDelete?: (ids: string[]) => void;
   /** How `screenshot` takes the screen: tests give their own runner; false leaves it out.
    * By default it is offered where there is a desktop on this machine. */
   screenshot?: Omit<ScreenshotOptions, 'app' | 'target'> | false;
@@ -624,6 +643,8 @@ interface WorkflowLaunch {
   run: string;
   traceId?: string;
   label: string;
+  /** What the run knows this attempt as, for the agent's own session. */
+  origin: AgentOrigin;
   model?: string;
   effort?: string;
   schema?: Record<string, unknown>;
@@ -832,12 +853,15 @@ export class AgentRuntime {
   }
   /** The side vision model this run describes pictures with, when one is configured. */
   private visionForRun(): VisionConnection | undefined {
+    const { settings, home } = this.options;
+    // The key is read from its file as it is now, so the address it is for is too
+    const { vision } = loadSettings(home);
     return visionConnection(
-      this.options.settings,
-      loadCredentials(this.options.home),
+      vision?.base_url ? { ...settings, vision } : settings,
+      loadCredentials(home),
     );
   }
-  /** Where a picture the model cannot read is written, once, named by its bytes. */
+  /** Where a picture the model cannot read is written, once for each conversation. */
   private offloadImages(): string {
     return (
       this.sandbox.offloadRoot ??
@@ -1197,9 +1221,20 @@ export class AgentRuntime {
       () => this.runSecrets(),
       () => this.runVariables(),
     );
-    this.jobs.redact = (text, sessionId) =>
-      this.redact(text, {}, () => written(this.store.messages(sessionId)));
+    this.jobs.redact = (text, sessionId, own = [], screen, redacted) =>
+      this.redact(
+        text,
+        {},
+        () => [
+          // A job or a hook that closing ended can still say something once the store is closed
+          ...(this.store.open ? written(this.store.messages(sessionId)) : []),
+          ...own,
+        ],
+        screen,
+        redacted,
+      );
     this.userShells = new UserShells(this.jobs, this.store, {
+      secrets: () => this.runSecrets(),
       sessionId: () => this.session.id,
       busy: () =>
         Boolean(this.ownershipError) ||
@@ -1245,8 +1280,8 @@ export class AgentRuntime {
       // A call of the conversation that runs on past its turn goes on as a background job
       background: (title, owner, run) => this.jobs.startCall(title, owner, run),
       // A result too large for the model is kept where read_file reads Circle's own output
-      saveResult: (text, tool) => {
-        const name = `${createHash('sha256').update(`${tool}\0${text}`).digest('hex').slice(0, 24)}.txt`;
+      saveResult: (text, tool, sessionId) => {
+        const name = `${createHash('sha256').update(`${sessionId}\0${tool}\0${text}`).digest('hex').slice(0, 24)}.txt`;
         const folder = join(this.sandbox.offloadRoot!, 'large_tool_results');
         mkdirSync(folder, { recursive: true });
         writeFileSync(join(folder, name), text, { mode: 0o600 });
@@ -1254,7 +1289,20 @@ export class AgentRuntime {
       },
       // A server's question in the middle of a call is asked in the question panel (#556)
       ask: this.options.question
-        ? (args, signal) => this.options.question!(args, signal)
+        ? (args, signal) =>
+            this.options.question!(
+              {
+                ...args,
+                // A server's words. An option keeps its label, by which the answer is matched
+                questions: (args.questions as { question: string }[]).map(
+                  (item) => ({
+                    ...item,
+                    question: this.jobs.redact(item.question, this.session.id),
+                  }),
+                ),
+              },
+              signal,
+            )
         : undefined,
       // A server that went away leaves the system prompt between turns, as tools do
       onChange: () => {
@@ -1417,10 +1465,13 @@ export class AgentRuntime {
     }
     this.refreshFallbackTitle();
     this.bus.setRunId(this.session.id);
-    if (!options.model)
+    if (!options.model) {
       void this.catalog.refreshIfStale(() =>
         this.bus.emit('info', { payload: { model_catalog_refreshed: true } }),
       );
+      if (this.baseModel instanceof GatewayModel)
+        this.baseModel.refreshModelList();
+    }
     this.bus.subscribe((event) => {
       if (this.automation && !event.tags.subagent) {
         if (event.kind === 'run_start') {
@@ -1589,9 +1640,7 @@ export class AgentRuntime {
           }
         : {}),
       displayCommand: (raw, context) =>
-        this.redact(raw, {}, () =>
-          written(this.store.messages(context.sessionId)),
-        ),
+        this.jobs.redact(raw, context.sessionId),
       localSkills: {
         onPackSync: (item) => this.syncPackHooks(item),
         home: this.options.home,
@@ -1863,7 +1912,7 @@ export class AgentRuntime {
           }
         : {}),
       saveImageAttachment: (item) =>
-        saveMediaAttachment(this.offloadImages(), item),
+        saveMediaAttachment(this.offloadImages(), item, this.harness.sessionId),
       webSearch: (model, query, count, context) =>
         this.searchFromModel(model, query, count, context),
       prepareMessages: (signal, newTurn) => {
@@ -1974,9 +2023,9 @@ export class AgentRuntime {
     const childModel = launch ? this.unattended(model) : model;
     // A resolved secret can be needed to run the call. The child label and title
     // request use the description from before argument expansion.
-    const displayedTask = this.redact(
+    const displayedTask = this.jobs.redact(
       String(context.rawArgs?.description ?? description),
-      {},
+      context.sessionId,
     );
     const session = this.store.create(
       this.options.workspace,
@@ -1985,6 +2034,7 @@ export class AgentRuntime {
       undefined,
       context.sessionId,
     );
+    if (launch) this.store.saveAgentOrigin(session.id, launch.origin);
     // Its place counts until it ends, here or as a job
     if (!launch) this.runningSubagents.set(session.id, root);
     launch?.session(session.id);
@@ -2007,7 +2057,7 @@ export class AgentRuntime {
       let jobActivity: AgentActivityState | undefined;
       let lastJobDetail: string | undefined;
       const redactDetail = (text: string): string =>
-        this.redact(text, {}, () => written(this.store.messages(session.id)));
+        this.jobs.redact(text, session.id);
       const updateJobDetail = (detail: string): void => {
         if (!backgroundJob) return;
         const clean = redactDetail(detail);
@@ -2196,9 +2246,7 @@ export class AgentRuntime {
             }
           : {}),
         displayCommand: (raw, context) =>
-          this.redact(raw, {}, () =>
-            written(this.store.messages(context.sessionId)),
-          ),
+          this.jobs.redact(raw, context.sessionId),
         jobOwner: () => ({
           sessionId: root,
           parent: backgroundJob?.id ?? session.id,
@@ -2255,7 +2303,7 @@ export class AgentRuntime {
       // Its own hooks, for its calls and its stop: a project's definition waits for its folder to be trusted
       const agentHooks =
         file?.hooks?.length && !this.agentHooksHeld(file)
-          ? file.hooks
+          ? this.namedHooks(file.hooks)
           : undefined;
       // The instruction files the conversation goes by, as it read them: a subagent starts with
       // them, but for the read-only ones that ship with Circle and a definition that leaves
@@ -2397,7 +2445,7 @@ export class AgentRuntime {
             }
           : {}),
         saveImageAttachment: (item) =>
-          saveMediaAttachment(this.offloadImages(), item),
+          saveMediaAttachment(this.offloadImages(), item, session.id),
         webSearch: (model, query, count, context) =>
           this.searchFromModel(model, query, count, context),
         prepareMessages: (signal, newTurn): Promise<Message[]> => {
@@ -2469,6 +2517,7 @@ export class AgentRuntime {
                 : []),
             ]),
             session.id,
+            description,
             signal,
           );
           if (this.options.agentTitles)
@@ -2668,9 +2717,7 @@ export class AgentRuntime {
     }
     if (!lines.length) return '';
     const block = `<subagent_context>\n${lines.join('\n')}\n</subagent_context>`;
-    return (
-      '\n\n' + this.redact(block, {}, () => written(this.store.messages(root)))
-    );
+    return '\n\n' + this.jobs.redact(block, root);
   }
   /**
    * The skills a definition preloads, in its conversation before its task: each loaded as the `skill` tool loads it,
@@ -2679,6 +2726,7 @@ export class AgentRuntime {
   private async preloadSkills(
     names: string[],
     sessionId: string,
+    task: string,
     signal: AbortSignal,
   ): Promise<void> {
     for (const name of names) {
@@ -2695,6 +2743,7 @@ export class AgentRuntime {
       }
       const tools = await this.activateSkillHooks(name, signal, sessionId);
       signal.throwIfAborted();
+      body = this.redact(body, {}, () => [task]);
       this.store.append(sessionId, [
         {
           id: randomUUID(),
@@ -2747,6 +2796,7 @@ export class AgentRuntime {
   }
   /** The runs the folder keeps for a conversation, read again when two seconds old: a list open reads often. */
   private keptRuns?: { sessionId: string; at: number; runs: WorkflowRunView[] };
+  private readonly readRuns = new Map<string, ReadRun>();
   /**
    * This conversation's workflow runs, newest first: those started here and those its folder keeps.
    * `kept` false leaves the folder unread: only the runs started here, running or ended, which is all
@@ -2767,7 +2817,7 @@ export class AgentRuntime {
       this.keptRuns = {
         sessionId,
         at: Date.now(),
-        runs: savedRuns(this.workflowRunsFolder, sessionId),
+        runs: savedRuns(this.workflowRunsFolder, sessionId, this.readRuns),
       };
     const saved = this.keptRuns.runs
       .filter((record) => !live.some((view) => view.id === record.id))
@@ -2829,14 +2879,16 @@ export class AgentRuntime {
         }
       | undefined;
     if (resume) {
+      const live = this.workflowRuns.get(resume)?.run.view;
+      // The record of a run that has just begun may not be written yet
       const record = RUN_ID.test(resume)
-        ? readRunRecord(join(this.workflowRunsFolder, resume))
+        ? (readRunRecord(join(this.workflowRunsFolder, resume)) ?? live)
         : undefined;
       if (!record || record.sessionId !== context.sessionId)
         throw new Error(
           `nothing to resume: this conversation has no workflow run ${resume}`,
         );
-      if (this.workflowRuns.get(resume)?.run.view.status === 'running')
+      if (live?.status === 'running')
         throw new Error(
           `run ${resume} is still running, or its agents have not exited yet: stop it, wait for its notice, then relaunch it`,
         );
@@ -2904,7 +2956,7 @@ export class AgentRuntime {
       shown: {
         meta: {
           name: prepared.meta.name,
-          description: prepared.meta.description,
+          description: prepared.meta.description.slice(0, MAX_DESCRIPTION),
           phases: prepared.meta.phases.map((phase) => phase.title),
           ...(prepared.meta.commands?.length
             ? { commands: prepared.meta.commands }
@@ -2956,13 +3008,15 @@ export class AgentRuntime {
         this.runWorkflowAgent(request, hooks, {
           job: () => entry.job ?? '',
           run: id,
+          name: prepared.meta.name,
           traceId,
           sessionId: options.sessionId,
           phaseModel: prepared.meta.phases.find(
             (phase) => phase.title === request.phase,
           )?.model,
         }),
-      maskCommand: (text) => this.redact(text),
+      maskCommand: (text) => this.jobs.redact(text, options.sessionId),
+      cut: (text, at) => wholeUpTo(text, at, (text) => this.redact(text)),
       commandRunner: (request, signal) =>
         this.runWorkflowCommand(request, signal, {
           run: id,
@@ -3069,20 +3123,69 @@ export class AgentRuntime {
     run: {
       job: () => string;
       run: string;
+      name: string;
       traceId?: string;
       sessionId: string;
       phaseModel?: string;
     },
   ): Promise<unknown> {
     const model = request.model ?? run.phaseModel;
+    // What the script itself wrote that reads as a secret's name now, to be put back in the answer
+    const put = new Map<string, Redacted>();
+    const named = (text: string): string =>
+      this.jobs.redact(text, run.sessionId, [], undefined, (one) => {
+        if (!put.has(one.name) && !text.includes(`%${one.name}%`))
+          put.set(one.name, one);
+      });
+    // A property's name stays: an endpoint takes only letters, digits, `_`, `.` and `-` in one
+    const through = (
+      node: unknown,
+      change: (text: string) => string,
+      /** The properties whose words stay. */
+      kept: string[] = [],
+      key = '',
+    ): unknown =>
+      typeof node === 'string'
+        ? kept.includes(key)
+          ? node
+          : change(node)
+        : Array.isArray(node)
+          ? node.map((item) => through(item, change, kept, key))
+          : node && typeof node === 'object'
+            ? Object.fromEntries(
+                Object.entries(node).map(([key, item]) => [
+                  key,
+                  through(item, change, kept, key),
+                ]),
+              )
+            : node;
+    const description = named(request.prompt);
+    const schema = request.schema
+      ? (through(request.schema, named, [
+          'required',
+          'type',
+          'format',
+          '$ref',
+          '$id',
+        ]) as Record<string, unknown>)
+      : undefined;
     const launch: WorkflowLaunch = {
       jobId: run.job(),
       run: run.run,
       ...(run.traceId ? { traceId: run.traceId } : {}),
       label: request.label,
+      origin: {
+        run: run.run,
+        workflow: run.name,
+        phase: this.redact(request.phase),
+        label: this.redact(request.label),
+        index: request.index,
+        send: request.send,
+        attempt: hooks.attempt,
+      },
       ...(model ? { model } : {}),
       ...(request.effort ? { effort: request.effort } : {}),
-      ...(request.schema ? { schema: request.schema } : {}),
+      ...(schema ? { schema } : {}),
       structured: hooks.structured,
       activity: hooks.activity,
       observe: (event) => {
@@ -3098,14 +3201,17 @@ export class AgentRuntime {
     try {
       const answer = await this.runTask(
         {
-          description: request.prompt,
+          // A saved script's own text, not the model's: what the model wrote in the call stays
+          description,
           subagent_type: request.agentType ?? WORKFLOW_AGENT,
         },
         { signal: hooks.signal, sessionId: run.sessionId },
         this.visionForRun(),
         launch,
       );
-      return request.schema ? launch.value : answer;
+      return through(schema ? launch.value : answer, (text) =>
+        restoreRedacted(text, put),
+      );
     } catch (error) {
       if (launch.failure) throw launch.failure;
       throw error;
@@ -3811,7 +3917,10 @@ export class AgentRuntime {
         ...(child ? { byName: true } : {}),
         ...(plan?.text.trim()
           ? {
-              plan: { path: plan.file, text: this.redact(plan.text, {}) },
+              plan: {
+                path: plan.file,
+                text: this.jobs.redact(plan.text, sessionId),
+              },
             }
           : {}),
       };
@@ -3921,7 +4030,7 @@ export class AgentRuntime {
       files.push(
         tokenLen(text) > RESTORE_FILE_TOKENS
           ? { path: file.path }
-          : { path: file.path, text: this.redact(text, {}) },
+          : { path: file.path, text: this.jobs.redact(text, sessionId) },
       );
     }
     return files;
@@ -4440,6 +4549,8 @@ export class AgentRuntime {
     const tool = tools.find((item) => item.name === 'workflow');
     if (!tool) return;
     const saved = this.savedWorkflows().workflows;
+    const said = (text: string) =>
+      shownPart(text, 0, MAX_DESCRIPTION, (text) => this.redact(text));
     tool.description =
       readFileSync(
         join(import.meta.dirname, 'prompts/tools/workflow.md'),
@@ -4450,9 +4561,9 @@ export class AgentRuntime {
           saved
             .map(
               (workflow) =>
-                `- ${workflow.name}: ${workflow.meta.description}` +
+                `- ${workflow.name}: ${said(workflow.meta.description)}` +
                 (workflow.meta.whenToUse
-                  ? ` Use when: ${workflow.meta.whenToUse}`
+                  ? ` Use when: ${said(workflow.meta.whenToUse)}`
                   : ''),
             )
             .join('\n')
@@ -5284,7 +5395,7 @@ export class AgentRuntime {
   private readHooks(
     trusted = isFolderTrusted(this.options.settings, this.options.workspace),
   ) {
-    return loadHooks({
+    const loaded = loadHooks({
       workspace: this.options.workspace,
       home: this.options.home,
       trusted,
@@ -5293,6 +5404,14 @@ export class AgentRuntime {
         ? { packsRoot: this.options.localSkillsRoot }
         : {}),
     });
+    return { ...loaded, hooks: this.namedHooks(loaded.hooks) };
+  }
+  /** A hook without a name goes by its command, where a saved secret can stand: hidden before the name is cut. */
+  private namedHooks(hooks: HookDefinition[]): HookDefinition[] {
+    return hooks.map((hook) => ({
+      ...hook,
+      name: this.redact(hook.name).slice(0, HOOK_NAME_CHARS),
+    }));
   }
   private async syncPackHooks(
     item: PackSync,
@@ -5327,6 +5446,9 @@ export class AgentRuntime {
         workspace: this.options.workspace,
         home: this.options.home,
         origin: () => this.session.origin_workspace ?? undefined,
+        // A hook's words are a program's output: a saved secret in them reads as its name
+        shown: (text, sessionId, asked) =>
+          this.jobs.redact(text, sessionId, asked === undefined ? [] : [asked]),
         ...(this.sandbox.confinement
           ? { confinement: this.sandbox.confinement }
           : {}),
@@ -6239,15 +6361,33 @@ export class AgentRuntime {
     // Kept until the turn starts, as a paused one is; a stop before that clears it
     return await this.harness.run();
   }
+  /**
+   * Refuse a model that the connection's service does not list, where its list alone says how a
+   * model is asked (OpenCode). The list is read again before that. Another connection takes any id.
+   */
+  async requireListedModel(model: string): Promise<void> {
+    const { settings } = this.options;
+    if (settings.auth.protocol !== OPENCODE_PROTOCOL) return;
+    await this.catalog.openCode.find(
+      settings.auth.base_url,
+      model.trim(),
+      await connectionKey(settings, this.options.home),
+    );
+  }
   setModel(model: string): void {
     if (this.busy) throw new Error('a turn is running');
     if (!model.trim()) throw new Error('model ID is required');
+    const before = this.baseModel;
     const effort =
-      this.baseModel instanceof GatewayModel
-        ? this.baseModel.effort
-        : this.thinkingLevel;
+      before instanceof GatewayModel ? before.effort : this.thinkingLevel;
     const nextModel = this.gatewayModel(this.options.settings, model);
-    nextModel.effort = effort;
+    // A depth that nobody chose is the one the model before started at: this one has its own.
+    if (
+      !(before instanceof GatewayModel) ||
+      this.options.settings.default_thinking ||
+      effort !== before.startEffort()
+    )
+      nextModel.effort = effort;
     this.baseModel = nextModel;
     this.harness.model = this.modelWithSearch(this.baseModel);
     // Another model has another prompt, so nothing of the old one is in a cache: the files are read again with it
@@ -6273,7 +6413,9 @@ export class AgentRuntime {
       nextModel instanceof GatewayModel &&
       (this.options.settings.default_thinking ||
         (this.baseModel instanceof GatewayModel &&
-          this.baseModel.settings.auth.protocol === nextSettings.auth.protocol))
+          this.baseModel.settings.auth.protocol ===
+            nextSettings.auth.protocol &&
+          this.baseModel.effort !== this.baseModel.startEffort()))
     )
       nextModel.effort =
         this.baseModel instanceof GatewayModel
@@ -6309,9 +6451,7 @@ export class AgentRuntime {
     // Scripted/injected models have no saved credentials or network client to invalidate.
     if (!(this.baseModel instanceof GatewayModel)) return;
     if (this.authFingerprint !== this.savedConnectionFingerprint())
-      throw new Error(
-        'saved connection changed in another Circle runtime; reconnect before continuing',
-      );
+      throw new Error(CONNECTION_CHANGED);
   }
   private requireTurnConnection(): void {
     // The harness reports the failure once. Emitting here as well printed it twice.
@@ -6324,18 +6464,8 @@ export class AgentRuntime {
   ): GatewayModel {
     return withConnectionLock(this.options.home, () => {
       if (!explicit) this.requireCurrentConnection();
-      const saved = loadSettings(this.options.home);
-      if (saved.initialized && isReady(settings)) {
-        const endpoint = (value: string) => value.trim().replace(/\/+$/, '');
-        if (
-          saved.auth.protocol !== settings.auth.protocol ||
-          endpoint(saved.auth.base_url) !== endpoint(settings.auth.base_url) ||
-          saved.auth.api_key_ref !== settings.auth.api_key_ref
-        )
-          throw new Error(
-            'saved connection changed in another Circle runtime; reconnect before continuing',
-          );
-      }
+      if (isReady(settings) && !isSavedConnection(settings, this.options.home))
+        throw new Error(CONNECTION_CHANGED);
       const fingerprint = this.savedConnectionFingerprint();
       const gateway = new GatewayModel(
         settings,
@@ -6345,9 +6475,7 @@ export class AgentRuntime {
         this.catalog,
       );
       if (fingerprint !== this.savedConnectionFingerprint())
-        throw new Error(
-          'saved connection changed in another Circle runtime; reconnect before continuing',
-        );
+        throw new Error(CONNECTION_CHANGED);
       this.authFingerprint = fingerprint;
       return gateway;
     });
@@ -6380,9 +6508,7 @@ export class AgentRuntime {
     if (!clearing && !(EFFORT_LEVELS as readonly string[]).includes(level))
       throw new Error('unknown thinking depth');
     if (this.baseModel instanceof GatewayModel)
-      this.baseModel.effort = clearing
-        ? defaultEffort(this.baseModel.settings.auth.protocol, '')
-        : level;
+      this.baseModel.effort = clearing ? this.baseModel.startEffort() : level;
     this.options.settings.default_thinking = clearing ? '' : level;
     if (!this.busy) this.refreshSystemPrompt();
   }
@@ -6402,12 +6528,16 @@ export class AgentRuntime {
       return structuredClone(this.statsMemo.value);
     const database = this.store.databaseVersion();
     const fresh = new Map<string, SessionStats>();
-    const receipts = (id: string) =>
-      this.store.compactions
+    const receipts = (id: string) => {
+      const { compactions } = this.store;
+      // Most sessions were never compacted: their history is not walked to find that out
+      if (!compactions.operations(id).length) return [];
+      return compactions
         .operations(id, this.store.ancestorIds(id))
         .flatMap((operation) =>
-          this.store.compactions.attempts(operation.snapshot.operationId),
+          compactions.attempts(operation.snapshot.operationId),
         );
+    };
     const summaryCalls = (state: ContextState) =>
       state.compactionCalls ??
       (state.summary?.usage
@@ -7008,9 +7138,7 @@ export class AgentRuntime {
     if (!one) return 'nothing was sent: the message is empty';
     if (one.length > SEND_MAX_CHARS)
       return `refused: ${one.length} characters, and a message to a subagent is at most ${SEND_MAX_CHARS}`;
-    const text = this.redact(one, {}, () =>
-      written(this.store.messages(context.sessionId)),
-    );
+    const text = this.jobs.redact(one, context.sessionId);
     const job = this.jobs.get(jobId);
     // The same words as no job at all, so an id is not a way to learn what
     // another conversation is running.
@@ -7090,15 +7218,21 @@ It is input, not a decision: it answers no approval card, changes no mode and ad
           },
         });
   }
-  /** Delete only after all writers and owned processes have finished, while still leased. */
-  async deleteSession(): Promise<void> {
+  /** What its deletion removed: the conversation, its subagents, and those that went with it. */
+  deletedSessions: readonly string[] = [];
+  /**
+   * Delete only after all writers and owned processes have finished, while still leased. `gone`
+   * is told when the conversation is out of the store. The files it leaves go after that, and
+   * take longer: the whole history is read for who else names them.
+   */
+  async deleteSession(gone?: () => void): Promise<void> {
     if (this.closing && !this.deleting)
       throw new Error('session is already closing');
     if (this.closingPromise) return this.closingPromise;
     this.deleting = true;
     this.closing = true;
     this.pausedTurns.delete(this.session.id);
-    this.closingPromise = this.closeResources(false, true);
+    this.closingPromise = this.closeResources(false, true, gone);
     try {
       await this.closingPromise;
     } catch (error) {
@@ -7107,9 +7241,16 @@ It is input, not a decision: it answers no approval card, changes no mode and ad
       throw error;
     }
   }
+  /** The store that is looked through for who names the files of a deleted conversation. */
+  private searched?: CheckpointStore;
+  /** Ends that search before it is done, as to quit: the files stay. */
+  keepFiles(): void {
+    this.searched?.close();
+  }
   private async closeResources(
     saveJobNotes: boolean,
     deleteSession = false,
+    gone?: () => void,
   ): Promise<void> {
     let goalSaveError: unknown;
     try {
@@ -7155,9 +7296,16 @@ It is input, not a decision: it answers no approval card, changes no mode and ad
     await this.knowledge.close();
     await this.mcp.close();
     await this.lsp.close();
-    if (deleteSession) await this.options.beforeDelete?.();
-    if (deleteSession)
-      this.store.delete(this.session.id, (ids) => {
+    if (deleteSession) {
+      const others = (await this.options.beforeDelete?.()) ?? [];
+      const going = [this.session.id, ...others];
+      // While its messages still tell of them. Without that they stay, as harmless as before
+      const files = await this.store
+        .filesOf(going)
+        .catch(() => new Set<string>());
+      let deleted: string[] = [];
+      this.store.delete(going, (ids) => {
+        deleted = ids;
         for (const id of ids) {
           this.policy.store.remove(id);
           // A plan left behind is harmless; it never keeps a session from going
@@ -7168,8 +7316,35 @@ It is input, not a decision: it answers no approval card, changes no mode and ad
           }
         }
       });
+      for (const id of deleted) this.store.releaseSession(id);
+      this.deletedSessions = deleted;
+      this.options.afterDelete?.(deleted);
+      gone?.();
+      const projects = dirname(this.sandbox.offloadRoot!);
+      await discardOutputOf(deleted, projects);
+      for (const run of await runsOf(new Set(deleted), projects))
+        files.add(run);
+      const named = await this.namedFiles(files).catch(() => files);
+      for (const file of named) files.delete(file);
+      for (const id of deleted) files.add(planFile(id));
+      await removeFiles(files, projects);
+    }
     this.store.close();
     if (goalSaveError) throw goalSaveError;
+  }
+  /** Those of these files that another conversation names. */
+  private async namedFiles(files: ReadonlySet<string>): Promise<Set<string>> {
+    if (!files.size) return new Set();
+    // One that is in memory only has its files beside those of the saved ones
+    const saved = this.runOptions.no_session
+      ? new CheckpointStore(this.options.home)
+      : this.store;
+    this.searched = saved;
+    try {
+      return await saved.namedFiles(files);
+    } finally {
+      saved.close();
+    }
   }
   async runJobNotices(owed = false): Promise<string | undefined> {
     if (

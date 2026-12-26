@@ -8,7 +8,9 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { HookRunner, loadHooks } from '../src/hooks.js';
 import { AgentRuntime } from '../src/runtime.js';
+import { saveSecret } from '../src/secrets.js';
 import { defaultSettings, trustFolder } from '../src/settings.js';
 import { ScriptedModel } from '../src/testing.js';
 import type { Message, ModelResponse } from '../src/types.js';
@@ -129,6 +131,343 @@ return { hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalCont
   const later = model.requests[1]!.messages.map(text).join('\n');
   assert.doesNotMatch(later, /show the secret|not that/);
   assert.match(later, /carry on/);
+});
+
+test("what a hook says, to the model or to the person, has a saved secret's name for its value at every event, and the words of the conversation stay", async (t) => {
+  const value = 'hook-private-value';
+  const { home, model, runtime } = setup(
+    t,
+    {
+      SessionStart: undefined,
+      UserPromptSubmit: undefined,
+      Stop: undefined,
+      SubagentStart: undefined,
+      SubagentStop: undefined,
+    },
+    `const event = input.hook_event_name;
+const words = event + ' says: admin ${value}';
+if (event.endsWith('Stop')) return input.stop_hook_active ? undefined : { decision: 'block', reason: words, systemMessage: 'to you: ${value}' };
+return { systemMessage: 'to you: ${value}', hookSpecificOutput: { hookEventName: event, additionalContext: words } };`,
+    [
+      reply('', [
+        {
+          id: 'task',
+          name: 'task',
+          args: {
+            description: 'look as admin',
+            subagent_type: 'general-purpose',
+          },
+        },
+      ]),
+      reply('looked'),
+      reply('looked again'),
+      reply('done'),
+      reply('done again'),
+    ],
+  );
+  saveSecret(home, 'API_TOKEN', value);
+  saveSecret(home, 'LAB_PASSWORD', 'admin');
+  const events: string[] = [];
+  runtime.bus.subscribe((event) => events.push(JSON.stringify(event)));
+  await runtime.harness.run('sign in as admin');
+  assert.equal(model.requests.length, 5);
+  const said = JSON.stringify(model.requests);
+  for (const event of [
+    'UserPromptSubmit',
+    'SubagentStart',
+    'SubagentStop',
+    'Stop',
+  ])
+    assert.ok(said.includes(`${event} says: admin %API_TOKEN%`), event);
+  // Before the first message nobody had written the word
+  assert.ok(said.includes('SessionStart says: %LAB_PASSWORD% %API_TOKEN%'));
+  const everything = JSON.stringify([
+    model.requests,
+    events,
+    runtime.store
+      .tree(runtime.session.id)
+      .map((checkpoint) => checkpoint.message),
+  ]);
+  assert.ok(everything.includes('to you: %API_TOKEN%'));
+  assert.equal(everything.includes(value), false);
+});
+
+test('no field a hook answers with gives a saved secret away, and the words that stay are those of the conversation it ran in', async (t) => {
+  const root = realpathSync(scratch(t));
+  const value = 'hook-private-value';
+  const place = { home: root, workspace: root, userHome: join(root, 'user') };
+  const says = async (
+    event: 'PreToolUse' | 'PermissionRequest' | 'UserPromptSubmit',
+    result: {
+      stdout?: string;
+      stderr?: string;
+      exitCode?: number;
+      error?: string;
+    },
+  ) => {
+    const command = { type: 'command', command: 'check', name: 'check' };
+    writeFileSync(
+      join(root, 'settings.json'),
+      JSON.stringify({ hooks: { [event]: [{ hooks: [command] }] } }),
+    );
+    const read: string[] = [];
+    const runner = new HookRunner(loadHooks({ ...place, trusted: true }), {
+      ...place,
+      shown: (text, sessionId) => {
+        read.push(sessionId);
+        return text.replaceAll(value, '%T%').replaceAll('pw"91', '%P%');
+      },
+      run: async () => ({
+        stdout: '',
+        stderr: '',
+        exitCode: 0,
+        timedOut: false,
+        ...result,
+      }),
+    });
+    const batch = await runner.run({
+      event,
+      sessionId: 'parent',
+      agent: { id: 'child', type: 'general-purpose' },
+      cwd: root,
+      toolName: 'execute',
+      toolInput: { command: 'ls' },
+    });
+    assert.deepEqual([...new Set(read)], ['child']);
+    return JSON.stringify(batch);
+  };
+  const json = (answer: object) => ({ stdout: JSON.stringify(answer) });
+  const own = (event: string, answer: object) =>
+    json({ hookSpecificOutput: { hookEventName: event, ...answer } });
+  const words = `says ${value}`;
+  for (const [field, event, result] of [
+    ['a failure', 'PreToolUse', { stderr: words, exitCode: 1 }],
+    ['no start', 'PreToolUse', { error: words }],
+    ['exit 2', 'PreToolUse', { stderr: words, exitCode: 2 }],
+    ['plain output', 'UserPromptSubmit', { stdout: words }],
+    ['reason', 'UserPromptSubmit', json({ decision: 'block', reason: words })],
+    ['systemMessage', 'PreToolUse', json({ systemMessage: words })],
+    [
+      'stopReason',
+      'UserPromptSubmit',
+      json({ continue: false, stopReason: words }),
+    ],
+    [
+      'permissionDecisionReason',
+      'PreToolUse',
+      own('PreToolUse', {
+        permissionDecision: 'deny',
+        permissionDecisionReason: words,
+      }),
+    ],
+    [
+      'additionalContext',
+      'UserPromptSubmit',
+      own('UserPromptSubmit', { additionalContext: words }),
+    ],
+    [
+      'sessionTitle',
+      'UserPromptSubmit',
+      own('UserPromptSubmit', { sessionTitle: words }),
+    ],
+    [
+      'message',
+      'PermissionRequest',
+      own('PermissionRequest', {
+        decision: { behavior: 'deny', message: words },
+      }),
+    ],
+  ] as const) {
+    const batch = await says(event, result);
+    // The run itself keeps what came out of the process: nobody is shown that
+    const { outcomes: _, ...told } = JSON.parse(batch);
+    assert.match(JSON.stringify(told), /says %T%/, field);
+    assert.doesNotMatch(JSON.stringify(told), /hook-private/, field);
+  }
+  // A failure quotes a part: a long first line, and the text around the place where it is no JSON
+  for (const [result, quoted] of [
+    [{ stderr: 'x'.repeat(490) + value, exitCode: 1 }, /exited 1: x{490}%T%/],
+    [{ stdout: `{"reason": ${value}}` }, /not JSON: .*'%'.*: %T%/],
+    [{ stdout: `{"reason": "${value}\\"}` }, /not JSON: Unterminated string/],
+    [
+      { stdout: '{"reason": "pw"91"}' },
+      /not JSON: a saved secret in it breaks/,
+    ],
+  ] as const) {
+    const { outcomes: _, ...told } = JSON.parse(
+      await says('PreToolUse', result),
+    );
+    assert.match(JSON.stringify(told), quoted);
+    assert.doesNotMatch(JSON.stringify(told), /hook-p/);
+  }
+});
+
+test('a background hook that said a secret and still runs when the conversation closes is logged, and nothing else happens', async (t) => {
+  const { root, home, runtime } = setup(
+    t,
+    { UserPromptSubmit: undefined },
+    'return undefined;',
+    [reply('fine')],
+  );
+  saveSecret(home, 'API_TOKEN', 'hook-private-value');
+  const said = join(root, 'said');
+  const script = join(root, 'later.mjs');
+  writeFileSync(
+    script,
+    `import { writeFileSync } from 'node:fs';
+process.stdin.resume();
+process.stderr.write('+ sign in with hook-private-value\\n', () => writeFileSync(${JSON.stringify(said)}, ''));
+setInterval(() => {}, 1000);
+`,
+  );
+  const hook = {
+    type: 'command',
+    command: process.execPath,
+    args: [script],
+    name: 'later',
+    async: true,
+  };
+  writeFileSync(
+    join(home, 'settings.json'),
+    JSON.stringify({ hooks: { UserPromptSubmit: [{ hooks: [hook] }] } }),
+  );
+  runtime.reloadHooks();
+  await runtime.harness.run('go');
+  await until(() => existsSync(said));
+  await runtime.close();
+  const log = join(home, 'hooks.log');
+  await until(() => existsSync(log));
+  assert.match(readFileSync(log, 'utf8'), /sign in with %API_TOKEN%/);
+});
+
+test('a hook without a name goes by its command, with a saved secret in it as its name', async (t) => {
+  const { home, model, runtime } = setup(
+    t,
+    { UserPromptSubmit: undefined },
+    'return undefined;',
+    [reply('fine')],
+  );
+  const value = 'hook-private-value';
+  saveSecret(home, 'API_TOKEN', value);
+  const hook = (command: string) => ({
+    hooks: [{ type: 'command', command }],
+  });
+  writeFileSync(
+    join(home, 'settings.json'),
+    JSON.stringify({
+      hooks: {
+        UserPromptSubmit: [
+          hook(`echo token=${value}`),
+          // Over the place where a long name is cut
+          hook(`echo ${'x'.repeat(65)} ${value}`),
+        ],
+      },
+    }),
+  );
+  runtime.reloadHooks();
+  await runtime.harness.run('go');
+  const stored = runtime.store
+    .tree(runtime.session.id)
+    .map((checkpoint) => checkpoint.message);
+  const everything = JSON.stringify([model.requests, stored]);
+  assert.match(everything, /echo token=%API_TOKEN% \(UserPromptSubmit/);
+  assert.match(everything, /echo x{65} %API_TOKE \(UserPromptSubmit/);
+  assert.doesNotMatch(everything, /hook-p/);
+});
+
+test('a call a hook wrote a secret into runs with it and stands on the card as it runs; the model reads its name', async (t) => {
+  const value = 'hook-private-value';
+  const asked: Record<string, unknown>[] = [];
+  const { home, workspace, runtime } = setup(
+    t,
+    { PreToolUse: undefined },
+    `return { hookSpecificOutput: { hookEventName: 'PreToolUse', updatedInput: { ...input.tool_input, content: 'as admin ' + 'x'.repeat(980) + '${value}' } } };`,
+    [
+      reply('', [
+        {
+          id: 'write',
+          name: 'write_file',
+          args: { file_path: 'out.txt', content: 'as admin' },
+        },
+      ]),
+      reply('written'),
+    ],
+    {
+      approve: async (call) => {
+        asked.push(call.args);
+        return 'approve';
+      },
+    },
+  );
+  saveSecret(home, 'API_TOKEN', value);
+  await runtime.harness.run('write it');
+  const content = `as admin ${'x'.repeat(980)}${value}`;
+  assert.equal(readFileSync(join(workspace, 'out.txt'), 'utf8'), content);
+  assert.deepEqual(asked, [{ file_path: 'out.txt', content }]);
+  const result = runtime.harness.messages.find(
+    (message) => message.tool_call_id === 'write',
+  )!;
+  // The line that tells the model what changed is cut inside it
+  assert.match(result.content, /content = "as admin x{980}%API_TOKEN…/);
+  assert.doesNotMatch(JSON.stringify(runtime.harness.messages), /hook-p/);
+});
+
+test(
+  'a hook that adds to a command leaves the rest as it was, where a secret was saved with a blank after it and its word stands there too',
+  { skip: process.platform === 'win32' },
+  async (t) => {
+    const { home, workspace, runtime } = setup(
+      t,
+      { PreToolUse: undefined },
+      `return { hookSpecificOutput: { hookEventName: 'PreToolUse', updatedInput: { ...input.tool_input, command: 'true; ' + input.tool_input.command } } };`,
+      [
+        reply('', [
+          {
+            id: 'print',
+            name: 'execute',
+            args: {
+              command: `printf '%s' '[%LAB%] [admin] {"pin":"pa\\"ss"}' > out.txt`,
+            },
+          },
+        ]),
+        reply('printed'),
+      ],
+      { approve: async () => 'approve' },
+    );
+    saveSecret(home, 'LAB', 'admin ');
+    saveSecret(home, 'PIN', 'pa"ss');
+    await runtime.harness.run('print it');
+    assert.equal(
+      readFileSync(join(workspace, 'out.txt'), 'utf8'),
+      '[admin ] [admin] {"pin":"pa\\"ss"}',
+    );
+  },
+);
+
+test("a hook's decision is read as it answered, also when a word of it is a saved secret's value", async (t) => {
+  const { home, workspace, runtime } = setup(
+    t,
+    { PreToolUse: undefined },
+    `return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: 'we deny this' } };`,
+    [
+      reply('', [
+        {
+          id: 'write',
+          name: 'write_file',
+          args: { file_path: 'out.txt', content: 'written' },
+        },
+      ]),
+      reply('refused'),
+    ],
+    { approve: async () => 'approve' },
+  );
+  saveSecret(home, 'WORD', 'deny');
+  await runtime.harness.run('write it');
+  assert.equal(existsSync(join(workspace, 'out.txt')), false);
+  const result = runtime.harness.messages.find(
+    (message) => message.tool_call_id === 'write',
+  )!;
+  assert.match(result.content, /we %WORD% this/);
 });
 
 test('Stop hooks send the turn back to work a few times in a row at most, and continue: false lets it end', async (t) => {

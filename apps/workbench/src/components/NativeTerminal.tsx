@@ -1171,32 +1171,29 @@ export function NativeTerminal({
   };
   // The row in the person's order: the main process keeps it for every window, so a
   // reload, a visit home and a window of its own show it too. A tab it does not name
-  // goes after the ones it names, in the order they came to be, and a restarted
-  // terminal stands where the one it replaced stood.
+  // goes after the ones it names, in the order they came to be. It names a tab by its
+  // first terminal, so a restarted one stands where the one it replaced stood.
   const chosen = devices.order ?? localOrder[sessionId] ?? [];
-  const rank = (key: string) => {
-    let at = chosen.indexOf(key);
-    let id = key.startsWith('local:') ? key.slice('local:'.length) : '';
-    for (let step = 0; at === -1 && id && step < 32; step++) {
-      id = terminals.find((item) => item.id === id)?.restartOf ?? '';
-      if (id) at = chosen.indexOf(`local:${id}`);
-    }
-    return at;
+  const shellOf = (key: string) =>
+    terminals.find((item) => `local:${item.id}` === key);
+  const placeOf = (key: string) => {
+    const first = shellOf(key)?.first?.id;
+    // Restarted twice at the same moment, a terminal leaves two tabs that go back to it
+    const shared = visible.some(
+      (item) =>
+        `local:${item.id}` !== key && (item.first?.id ?? item.id) === first,
+    );
+    return first && !shared ? `local:${first}` : key;
   };
+  const rank = (key: string) => chosen.indexOf(placeOf(key));
   // When each tab came to be: a shell started after a device console stands after
   // it, rather than in front of it because it is of another kind.
   const openedAt = new Map<string, number>();
-  for (const item of visible) {
-    let stamp = Date.parse(item.startedAt) || 0;
-    let before = item.restartOf;
-    for (let step = 0; before && step < 32; step++) {
-      const last = terminals.find((row) => row.id === before);
-      if (!last) break;
-      stamp = Date.parse(last.startedAt) || stamp;
-      before = last.restartOf;
-    }
-    openedAt.set(`local:${item.id}`, stamp);
-  }
+  for (const item of visible)
+    openedAt.set(
+      `local:${item.id}`,
+      Date.parse((item.first ?? item).startedAt) || 0,
+    );
   for (const row of deviceRows)
     openedAt.set(`dev:${row.id}`, row.startedAt ?? 0);
   // A tab keeps a stored number; a closed tab does not. The model's tools use the same rule.
@@ -1311,8 +1308,6 @@ export function NativeTerminal({
     if (right < 0) return -1;
     return left - right;
   });
-  const shellOf = (key: string) =>
-    terminals.find((item) => `local:${item.id}` === key);
   const closeExcept = (keep: string) => {
     for (const tab of orderedTabs)
       if (tab.key !== keep) (closeNow.get(tab.key) ?? tab.onClose)?.();
@@ -1326,8 +1321,9 @@ export function NativeTerminal({
     if (at === -1 || target === -1 || at === target) return;
     keys.splice(at, 1);
     keys.splice(target, 0, from);
-    if (!devices.arrange(keys))
-      setLocalOrder((previous) => ({ ...previous, [sessionId]: keys }));
+    const order = keys.map(placeOf);
+    if (!devices.arrange(order))
+      setLocalOrder((previous) => ({ ...previous, [sessionId]: order }));
   };
   const clearError = () =>
     setOperations((previous) => ({
@@ -2390,9 +2386,20 @@ function TerminalSurface({
               afterSequence,
             );
             if (cancelled) return;
+            // The page is written in one go, and only its end is waited for: a wait after
+            // each piece would leave the screen behind a program that prints fast.
+            let read = cursor;
+            let parsed: Promise<void> | undefined;
+            let gap: unknown;
             for (const event of page.events) {
-              const next = acceptTerminalEvent(snapshot.id, cursor, event);
-              if (next === cursor) continue;
+              let next: number;
+              try {
+                next = acceptTerminalEvent(snapshot.id, read, event);
+              } catch (reason) {
+                gap = reason;
+                break;
+              }
+              if (next === read) continue;
               if (event.kind === 'data' && event.data) {
                 recordTerminalTiming(
                   snapshot.id,
@@ -2400,7 +2407,7 @@ function TerminalSurface({
                   timingVisibility.current,
                   event.sequence,
                 );
-                await new Promise<void>((resolve) =>
+                parsed = new Promise<void>((resolve) =>
                   terminal.write(event.data!, () => {
                     if (
                       !cancelled &&
@@ -2436,9 +2443,13 @@ function TerminalSurface({
                   }),
                 );
               }
-              cursor = next;
-              notifySearches();
+              read = next;
             }
+            await parsed;
+            cursor = read;
+            notifySearches();
+            // Only now: what came before it is on the screen and must not be written again
+            if (gap) throw gap;
             adopt(page.snapshot);
             more = page.hasMore;
           } while (more && !cancelled && activeRef.current);

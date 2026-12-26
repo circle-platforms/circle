@@ -7,6 +7,7 @@ import {
   readFile,
   rm,
   symlink,
+  truncate,
   writeFile,
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -17,6 +18,7 @@ import { createHash } from 'node:crypto';
 import { createRequire, syncBuiltinESMExports } from 'node:module';
 import { terminalInputChunks } from '../../workbench/src/model/terminal-stream.ts';
 import { terminalTabNumbers } from '../src/terminal-tabs.ts';
+import { loggedOutput } from './helpers/terminal-log.mjs';
 import {
   TerminalManager,
   type TerminalEvent,
@@ -285,7 +287,9 @@ test(
   'complete logs replay beyond the bounded ring and survive application restart',
   { skip: !unix },
   async (t) => {
-    const { manager, events, options } = await setup(t, { ringBytes: 32768 });
+    const { manager, logRoot, events, options } = await setup(t, {
+      ringBytes: 32768,
+    });
     const terminal = await shell(manager, events);
     const expected = Array.from(
       { length: 2000 },
@@ -304,7 +308,9 @@ test(
       'large output',
     );
     await manager.close(owner, terminal.id);
-    const raw = await readFile(terminal.logPath, 'utf8');
+    // A terminal under load can end a line with two carriage returns
+    const lines = (text: string) => text.replace(/\r+\n/g, '\r\n');
+    const raw = lines(await loggedOutput(logRoot, terminal.id));
     let evidence: string | undefined;
     if (
       !raw.includes(expected) &&
@@ -374,7 +380,7 @@ test(
       cursor = replay.nextSequence;
       if (!replay.hasMore) break;
     }
-    assert.ok(text.includes(expected));
+    assert.ok(lines(text).includes(expected));
     assert.equal(new Set(sequences).size, sequences.length);
     assert.ok(sequences.every((value, index) => value === index + 1));
     await manager.dispose();
@@ -391,11 +397,62 @@ test(
 );
 
 test(
+  'output with the line separators of Unicode in it is read back from the log whole',
+  { skip: !unix },
+  async (t) => {
+    const { manager, logRoot, events, options } = await setup(t);
+    const terminal = await shell(manager, events);
+    const text = 'one\u2028two\u2029three\u0085four';
+    await writeFile(join(options.workspaceRoot, 'text'), text);
+    for (const part of ['BEFORE', 'AFTER'])
+      await manager.write(owner, terminal.id, `cat text; echo; echo ${part}\r`);
+    await wait(
+      async () => (await loggedOutput(logRoot, terminal.id)).includes('AFTER'),
+      'the output',
+    );
+    await manager.dispose();
+    // The next run of the application has only the log
+    const next = new TerminalManager(options, () => undefined);
+    t.after(() => next.dispose());
+    const page = await next.replay(owner, terminal.id);
+    assert.deepEqual(
+      page.events.map(({ sequence }) => sequence),
+      page.events.map((_, index) => index + 1),
+    );
+    assert.equal(page.nextSequence, page.snapshot.lastSequence);
+    const printed = terminalOutput(page.events, terminal.id);
+    assert.equal(printed.split(text).length, 3);
+    assert.match(printed.slice(printed.lastIndexOf(text)), /AFTER/);
+  },
+);
+
+test(
+  'a log that was cut off within its last line ends where it can be read to',
+  { skip: !unix },
+  async (t) => {
+    const { manager, logRoot, options } = await setup(t);
+    const { id } = await manager.create({ owner, sessionId: 'session-a' });
+    await manager.dispose();
+    const log = join(logRoot, id, 'events.jsonl');
+    const { length } = await readFile(log);
+    // Its last line feed, and more of the line
+    for (const cut of [1, 20]) {
+      await truncate(log, length - cut);
+      const next = new TerminalManager(options, () => undefined);
+      const { nextSequence, snapshot } = await next.replay(owner, id);
+      assert.ok(nextSequence > 0);
+      assert.equal(snapshot.lastSequence, nextSequence);
+      await next.dispose();
+    }
+  },
+);
+
+test(
   'slow or failed views preserve full output and do not kill the shell',
   { skip: !unix },
   async (t) => {
     let delayed = 0;
-    const { manager, events } = await setup(
+    const { manager, logRoot, events } = await setup(
       t,
       { eventHighWaterBytes: 32768, ringBytes: 32768 },
       async (event) => {
@@ -413,11 +470,11 @@ test(
       node("process.stdout.write('START'+('😃'.repeat(100000))+'END\\n')"),
     );
     await wait(
-      async () => (await readFile(terminal.logPath, 'utf8')).includes('END'),
+      async () => (await loggedOutput(logRoot, terminal.id)).includes('END'),
       'output under backpressure',
     );
     await manager.close(owner, terminal.id);
-    const text = await readFile(terminal.logPath, 'utf8');
+    const text = await loggedOutput(logRoot, terminal.id);
     assert.ok(text.includes('START' + '😃'.repeat(100000) + 'END'));
     assert.equal(text.includes('\uFFFD'), false);
     assert.ok(delayed > 2);
@@ -964,7 +1021,7 @@ test(
     });
     await wait(
       async () =>
-        (await readFile(terminal.logPath, 'utf8')).includes('"boot":true'),
+        (await loggedOutput(logRoot, terminal.id)).includes('"boot":true'),
       'debug bootloader output',
     );
     await manager.write(owner, terminal.id, 'typed through PTY\r');
@@ -974,7 +1031,7 @@ test(
           ?.status === 'exited',
       'debug stdin exit',
     );
-    const output = await readFile(terminal.logPath, 'utf8');
+    const output = await loggedOutput(logRoot, terminal.id);
     assert.ok(
       output.includes(
         JSON.stringify({
@@ -1001,7 +1058,7 @@ test(
     const restarted = await manager.restart(owner, terminal.id);
     await wait(
       async () =>
-        (await readFile(restarted.logPath, 'utf8')).includes('"boot":true'),
+        (await loggedOutput(logRoot, restarted.id)).includes('"boot":true'),
       'debug restart environment preserved',
     );
     await manager.write(owner, restarted.id, 'new stdin\r');
@@ -1200,6 +1257,23 @@ test(
     );
     assert.equal(listed?.label, 'build logs');
     assert.equal(listed?.named, true);
+  },
+);
+
+test(
+  'a tab knows the first shell in it, however often that is restarted',
+  { skip: !unix },
+  async (t) => {
+    const { manager } = await setup(t);
+    const { id, startedAt, first } = await manager.create({
+      owner,
+      sessionId: 'session-a',
+    });
+    assert.equal(first, undefined);
+    const second = await manager.restart(owner, id);
+    const third = await manager.restart(owner, second.id);
+    assert.deepEqual(second.first, { id, startedAt });
+    assert.deepEqual(third.first, { id, startedAt });
   },
 );
 

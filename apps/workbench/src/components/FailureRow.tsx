@@ -6,12 +6,25 @@ import { textParts } from '../model/text-links';
 import { CopyButton, IconButton } from './common';
 
 /** Text as it is, its `https` addresses opened in the system's browser. */
-function LinkedText({ text }: { text: string }) {
+export function LinkedText({
+  text,
+  className,
+}: {
+  text: string;
+  /** The look of the addresses, where the text around them gives none. */
+  className?: string;
+}) {
   return (
     <>
       {textParts(text).map((part, index) =>
         part.href ? (
-          <a key={index} href={part.href} target="_blank" rel="noreferrer">
+          <a
+            key={index}
+            className={className}
+            href={part.href}
+            target="_blank"
+            rel="noreferrer"
+          >
             {part.text}
           </a>
         ) : (

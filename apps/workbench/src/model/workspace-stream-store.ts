@@ -18,7 +18,8 @@ export interface WorkspaceStreamCheckpoint {
   resources: { key: string; events: WorkspaceStreamEvent[] }[];
 }
 
-/** Small resource-scoped external store. Full evidence stays in the main journal;
+/** Small resource-scoped external store. Full evidence stays in the main journal,
+ * and what a terminal printed in the terminal's own log;
  * React consumers only subscribe to the resource they display. A gap is never
  * concealed: the caller must fetch replay(after cursor), then resume live events.
  */

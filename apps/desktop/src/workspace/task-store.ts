@@ -1,7 +1,9 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { setImmediate as nextTick } from 'node:timers/promises';
 
 export type Json =
   null | boolean | number | string | Json[] | { [key: string]: Json };
@@ -248,17 +250,28 @@ export interface OperationRecord {
   result?: Json;
 }
 
+const taskKey = (id: string): string =>
+  createHash('sha256').update(JSON.stringify(id)).digest('hex');
+/** Events removed in one go: everything else in the runtime waits meanwhile. */
+const AT_ONCE = 200;
+/** A ledger with no more than this left is written anew after a removal. */
+const QUICK_TO_COPY = 16 * 1024 * 1024;
+
+/** The tasks an operation was about: enqueuing and retrying name them in their result alone. */
+function operationTasks(operation: OperationRecord): string[] {
+  if (operation.taskId) return [operation.taskId];
+  if (operation.kind === 'enqueue') return operation.result as string[];
+  return operation.kind === 'retry'
+    ? [(operation.result as { id: string }).id]
+    : [];
+}
+
 export function taskArtifactDirectory(
   dataDir: string,
   taskId: string,
   attempt: number,
 ): string {
-  return join(
-    dataDir,
-    'artifacts',
-    createHash('sha256').update(JSON.stringify(taskId)).digest('hex'),
-    String(attempt),
-  );
+  return join(dataDir, 'artifacts', taskKey(taskId), String(attempt));
 }
 
 /** Dedicated database: no migration or access to the user's Circle session database. */
@@ -282,6 +295,7 @@ export class TaskStore {
       CREATE TABLE IF NOT EXISTS operations(id TEXT PRIMARY KEY, record TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS artifacts(id TEXT PRIMARY KEY, record TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS events(cursor INTEGER PRIMARY KEY AUTOINCREMENT, epoch TEXT NOT NULL, seq INTEGER NOT NULL, record TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS removed(task TEXT PRIMARY KEY);
       PRAGMA user_version=1;`);
   }
   transaction<T>(action: () => T): T {
@@ -317,6 +331,79 @@ export class TaskStore {
         'INSERT INTO attempts(task_id,attempt,record) VALUES(?,?,?) ON CONFLICT(task_id,attempt) DO UPDATE SET record=excluded.record',
       )
       .run(task.spec.id, task.attempt, record);
+  }
+  /**
+   * Removes the steps recorded of tasks, which are most of the ledger, a few at a time. Gives
+   * the last one it has looked at.
+   */
+  async dropEvents(
+    ids: readonly string[],
+    stopped: () => boolean,
+  ): Promise<number> {
+    const range = this.db
+      .prepare(
+        'SELECT (SELECT MIN(cursor) FROM events) AS first, (SELECT MAX(cursor) FROM events) AS last',
+      )
+      .get()!;
+    const last = Number(range.last);
+    const drop = this.db.prepare(
+      "DELETE FROM events WHERE cursor>? AND cursor<=? AND json_extract(record,'$.taskId') IN (SELECT value FROM json_each(?))",
+    );
+    let from = Number(range.first) - 1;
+    for (; from < last && !stopped(); from += AT_ONCE) {
+      drop.run(from, from + AT_ONCE, JSON.stringify(ids));
+      await nextTick();
+    }
+    return last;
+  }
+  /**
+   * Removes tasks with all that is recorded of them; the events up to `seen` are gone. Their ids
+   * are not given again: a worktree, a branch and an integration that stay are known by them.
+   */
+  remove(ids: readonly string[], seen: number): void {
+    const gone = new Set(ids);
+    const removed = JSON.stringify(ids);
+    const among = 'IN (SELECT value FROM json_each(?))';
+    this.transaction(() => {
+      this.db
+        .prepare(
+          `DELETE FROM events WHERE cursor>? AND json_extract(record,'$.taskId') ${among}`,
+        )
+        .run(seen, removed);
+      for (const rows of [
+        "artifacts WHERE json_extract(record,'$.taskId')",
+        'attempts WHERE task_id',
+        'tasks WHERE id',
+      ])
+        this.db.prepare(`DELETE FROM ${rows} ${among}`).run(removed);
+      const operation = this.db.prepare('DELETE FROM operations WHERE id=?');
+      for (const row of this.operations())
+        if (operationTasks(row).some((id) => gone.has(id)))
+          operation.run(row.id);
+      const known = this.db.prepare(
+        'INSERT OR IGNORE INTO removed(task) VALUES(?)',
+      );
+      for (const id of ids) known.run(taskKey(id));
+    });
+    this.shrink();
+  }
+  /** Whether a task with this id was removed. */
+  wasRemoved(id: string): boolean {
+    return Boolean(
+      this.db.prepare('SELECT 1 FROM removed WHERE task=?').get(taskKey(id)),
+    );
+  }
+  /** What is removed leaves its room, and its text, in the file until that is written anew. */
+  private shrink(): void {
+    const pragma = (name: string) =>
+      Number(this.db.prepare(`PRAGMA ${name}`).get()![name]);
+    const used = pragma('page_count') - pragma('freelist_count');
+    if (used * pragma('page_size') > QUICK_TO_COPY) return;
+    try {
+      this.db.exec('VACUUM; PRAGMA wal_checkpoint(TRUNCATE);');
+    } catch {
+      /* Another connection reads it: the room is used again. */
+    }
   }
   attempts(id: string): TaskRecord[] {
     return this.db
@@ -399,5 +486,152 @@ export class TaskStore {
   }
   close(): void {
     this.db.close();
+  }
+}
+
+export interface DeletedConversations {
+  gone: (conversation: string) => boolean;
+  /**
+   * Which of these tasks, each with the conversation that started it, one has used that is left,
+   * such as a copy of that conversation.
+   */
+  used: (started: ReadonlyMap<string, string>) => Promise<ReadonlySet<string>>;
+  /** The application is quitting: what is not removed yet goes at its next start. */
+  stopped: () => boolean;
+}
+
+/** Folders of tasks that are not in the ledger, as a removal that was cut short leaves them. */
+function strayFolders(dataDir: string, ids: Iterable<string>): string[] {
+  const root = join(dataDir, 'artifacts');
+  const known = new Set([...ids].map(taskKey));
+  return (existsSync(root) ? readdirSync(root) : [])
+    .filter((name) => !known.has(name))
+    .map((name) => join(root, name));
+}
+
+/** Looks something up in a folder's ledger without opening its tasks. Where there is none, none is made. */
+function lookUp<T>(
+  dataDir: string,
+  otherwise: T,
+  read: (db: DatabaseSync) => T,
+): T {
+  const path = join(dataDir, 'collaboration.sqlite');
+  if (!existsSync(path)) return otherwise;
+  const db = new DatabaseSync(path, { readOnly: true });
+  try {
+    return read(db);
+  } finally {
+    db.close();
+  }
+}
+/** Whether a conversation has started one of a ledger's tasks that is `gone`. */
+const startedByGone = (
+  db: DatabaseSync,
+  gone: DeletedConversations['gone'],
+): boolean =>
+  db
+    .prepare(
+      "SELECT DISTINCT json_extract(record,'$.spec.sessionId') AS id FROM tasks",
+    )
+    .all()
+    .some(({ id }) => id && gone(String(id)));
+const records = (rows: Record<string, unknown>[]): TaskRecord[] =>
+  rows.map((row) => JSON.parse(String(row.record)) as TaskRecord);
+
+/** Whether a folder's ledger has anything that goes. */
+export const hasTasksToForget = (
+  dataDir: string,
+  gone: DeletedConversations['gone'],
+): boolean =>
+  lookUp(dataDir, false, (db) => {
+    const ids = db.prepare('SELECT id FROM tasks').all();
+    return (
+      startedByGone(db, gone) ||
+      strayFolders(
+        dataDir,
+        ids.map(({ id }) => String(id)),
+      ).length > 0
+    );
+  });
+/** The tasks of a folder, if one of them was started by a conversation that is `gone`. */
+export const savedTasks = (
+  dataDir: string,
+  gone: DeletedConversations['gone'],
+): TaskRecord[] =>
+  lookUp(dataDir, [], (db) =>
+    startedByGone(db, gone)
+      ? records(db.prepare('SELECT record FROM tasks ORDER BY rowid').all())
+      : [],
+  );
+/** Every attempt at these tasks of a folder. */
+export const savedAttempts = (
+  dataDir: string,
+  tasks: Iterable<string>,
+): TaskRecord[] =>
+  lookUp(dataDir, [], (db) =>
+    records(
+      db
+        .prepare(
+          'SELECT record FROM attempts WHERE task_id IN (SELECT value FROM json_each(?)) ORDER BY task_id,attempt',
+        )
+        .all(JSON.stringify([...tasks])),
+    ),
+  );
+
+/**
+ * Of these tasks, those that go with conversations that are `gone`, each with the one that
+ * started it. One that is `working` stays, one of `kept`, and one that a task which stays came
+ * from or waited for.
+ */
+export function tasksGoing(
+  list: readonly TaskRecord[],
+  gone: (conversation: string) => boolean,
+  kept: ReadonlySet<string>,
+  working: (id: string) => boolean,
+): Map<string, string> {
+  const tasks = new Map(list.map(({ spec }) => [spec.id, spec]));
+  const staying = new Set<string>();
+  const stay = (id: string | undefined): void => {
+    const spec = id === undefined ? undefined : tasks.get(id);
+    if (!spec || staying.has(spec.id)) return;
+    staying.add(spec.id);
+    stay(spec.parentId);
+    spec.dependencies.forEach(stay);
+  };
+  for (const [id, { sessionId }] of tasks)
+    if (!sessionId || !gone(sessionId) || kept.has(id) || working(id)) stay(id);
+  return new Map(
+    [...tasks].flatMap(([id, { sessionId }]) =>
+      sessionId && !staying.has(id) ? [[id, sessionId] as const] : [],
+    ),
+  );
+}
+
+/**
+ * The tasks that deleted conversations started go, with all that is recorded of each, but for
+ * those that a conversation has used which is left. What a task did to files stays, in its
+ * worktree.
+ */
+export async function forgetTasks(
+  store: TaskStore,
+  dataDir: string,
+  { gone, used, stopped }: DeletedConversations,
+  working: (id: string) => boolean,
+): Promise<void> {
+  const going = (kept: ReadonlySet<string>) =>
+    tasksGoing(store.list(), gone, kept, working);
+  const started = going(new Set());
+  if (started.size) {
+    const kept = await used(started);
+    const seen = await store.dropEvents([...going(kept).keys()], stopped);
+    if (stopped()) return;
+    // As it is now: a task can have been started again meanwhile
+    const ended = [...going(kept).keys()];
+    if (ended.length) store.remove(ended, seen);
+  }
+  const ids = store.list().map((task) => task.spec.id);
+  for (const folder of strayFolders(dataDir, ids)) {
+    if (stopped()) return;
+    await rm(folder, { recursive: true, force: true, maxRetries: 3 });
   }
 }

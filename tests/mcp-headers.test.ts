@@ -406,7 +406,19 @@ test('only a secret, or a variable whose own or header name looks secret, is hid
       {
         name: 'list_users',
         description,
-        inputSchema: { type: 'object', properties: {} },
+        inputSchema: {
+          type: 'object',
+          properties: {
+            description: {
+              type: 'string',
+              title: 'Of session-value-c4a1f2',
+              description: 'As key-value-31c8e0 says it',
+              default: 'session-value-c4a1f2',
+              enum: ['session-value-c4a1f2', 'other'],
+            },
+          },
+          required: ['description'],
+        },
       },
     ],
     call: (request) => ({
@@ -419,7 +431,8 @@ test('only a secret, or a variable whose own or header name looks secret, is hid
     }),
   });
   const manager = new McpManager(scratch(t), 30_000, undefined, {
-    secrets: () => ({ FILES_SESSION: 'session-value-c4a1f2' }),
+    // A header loses the blank on its way, so the server says it without
+    secrets: () => ({ FILES_SESSION: 'session-value-c4a1f2 ' }),
   });
   cleanup(t, () => manager.close());
   await manager.load({
@@ -441,6 +454,15 @@ test('only a secret, or a variable whose own or header name looks secret, is hid
   assert.equal(stub.requests[0]!.headers['x-region'], 'us');
   const tool = manager.tools[0]!;
   assert.equal(tool.description, description);
+  assert.deepEqual(tool.parameters.properties, {
+    description: {
+      type: 'string',
+      title: 'Of %FILES_SESSION%',
+      description: 'As ${CIRCLE_TEST_FILES_KEY} says it',
+      default: '%FILES_SESSION%',
+      enum: ['%FILES_SESSION%', 'other'],
+    },
+  });
   assert.equal(
     await tool.run(
       {},
@@ -454,6 +476,10 @@ test('only a secret, or a variable whose own or header name looks secret, is hid
       text: 'Use version 2 in region us. Send %FILES_SESSION% with each call.',
     },
   ]);
+  assert.throws(() =>
+    manager.assertNoCredentials('files-server', 'It is session-value-c4a1f2'),
+  );
+  manager.assertNoCredentials('files-server', 'It is session-value-c4a1');
 });
 
 test('a reference to nothing set is sent as written with a warning, and an error the server quotes back shows the reference', async (t) => {
@@ -497,6 +523,22 @@ test('a reference to nothing set is sent as written with a warning, and an error
   );
   assert.match(manager.status[0]!.error, /rejected Bearer %FILES_TOKEN%/);
   assert.ok(!manager.describe().includes(TOKEN));
+  // Nor a part of it, where what the server says is cut to fit a line
+  const wordy = await mcpStub(t, {
+    refuse: (request) => ({
+      status: 403,
+      body: `${'no '.repeat(47)}${String(request.headers.authorization)} here`,
+    }),
+  });
+  await manager.load({
+    wordy: {
+      url: wordy.url,
+      type: 'http',
+      headers: { Authorization: 'Bearer ${FILES_TOKEN}' },
+    },
+  });
+  assert.match(manager.status[0]!.error, /no Bearer %FILES/);
+  assert.ok(!manager.describe().includes(TOKEN.slice(0, 5)));
   assert.match(manager.describe(), /headers: Authorization/);
   // Without a harness in between, the tool's own result and error hide the value too
   const echo = await mcpStub(t, {

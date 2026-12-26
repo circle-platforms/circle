@@ -40,6 +40,7 @@ import {
   runBotWorkspaceTurn,
   type BotStepControl,
 } from './remote_bot_runtime.js';
+import { secretRedactor, written } from './secrets.js';
 import { defaultSettings, isRecord } from './settings.js';
 import type { ChatModel, Message, Tool, ToolCall } from './types.js';
 import { buildVersion } from './build_info.js';
@@ -480,6 +481,8 @@ export async function attachFiles(
   message: Message,
   budget: { media: number; text?: number } = { media: MAX_MEDIA_BYTES },
   allowMissing = false,
+  /** A file's text as the model may read it. */
+  shown: (body: string) => string = (body) => body,
 ): Promise<void> {
   for (const file of files) {
     if (!/^[a-f0-9]{64}$/.test(file.sha256)) {
@@ -533,7 +536,7 @@ export async function attachFiles(
         (message.attachments ??= []).push(attachment);
         budget.media -= bytes.length;
       } else {
-        message.content += '\n' + bytes.toString('utf8');
+        message.content += '\n' + shown(bytes.toString('utf8'));
         if (budget.text !== undefined) budget.text -= bytes.length;
         else budget.media -= bytes.length;
       }
@@ -2361,6 +2364,12 @@ export class RemoteBot {
       (async () => {
         try {
           const mediaBudget = { media: MAX_MEDIA_BYTES };
+          // A member's file is not the member's words: a password they saved reads as its name in it
+          const redact = secretRedactor(
+            this.memberSecrets.viewFor(owner).values,
+          );
+          const words = written(messages);
+          const shown = (body: string) => redact(body, {}, () => words);
           if (currentFiles !== undefined) {
             await attachFiles(
               this.home,
@@ -2368,6 +2377,8 @@ export class RemoteBot {
               currentFiles,
               messages[messages.length - 1]!,
               mediaBudget,
+              false,
+              shown,
             );
             if (currentFiles.length) {
               await materializeMemberUploads(
@@ -2390,6 +2401,7 @@ export class RemoteBot {
               entry.message,
               historyBudget,
               true,
+              shown,
             );
           }
         } catch (error) {

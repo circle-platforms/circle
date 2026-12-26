@@ -13,6 +13,7 @@ import {
   type TerminalEvent,
 } from '../src/workspace/terminal.ts';
 import { patience } from './helpers/patience.mjs';
+import { loggedOutput } from './helpers/terminal-log.mjs';
 
 // No shell syntax or Unix signals: this exact fixture runs under Windows ConPTY.
 test(
@@ -208,7 +209,7 @@ test(
         ),
       );
       assert.equal(metadata.error, stopped.error);
-      const raw = await readFile(terminal.logPath, 'utf8');
+      const raw = await loggedOutput(join(root, 'logs'), terminal.id);
       assert.ok(raw.includes('FULL_ORIGINAL_PROGRAM_OUTPUT'));
       const evidence = process.env.CIRCLE_NATIVE_TEST_PROGRESS_DIR;
       if (evidence) {

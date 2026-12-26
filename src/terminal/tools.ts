@@ -505,6 +505,7 @@ export function terminalTools(
     async run(args, context) {
       if (action === 'send') await agreeSecretHosts(args, context);
       const result = await perform(action, args, context);
+      if (result.screen) context.screen?.(result.screen);
       return result.text;
     },
   });

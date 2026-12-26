@@ -1,4 +1,6 @@
 import fs, {
+  accessSync,
+  constants,
   existsSync,
   readFileSync,
   renameSync,
@@ -420,6 +422,43 @@ export function withConnectionLock<T>(home: string, operation: () => T): T {
     }
   });
 }
+/** What is said where another Circle has saved another connection than the one held in memory. */
+export const CONNECTION_CHANGED =
+  'saved connection changed in another Circle runtime; reconnect before continuing';
+/**
+ * Whether the connection in the settings file is the one of `settings`. The key lies in a file
+ * beside it, so where it is another one, that key is not for the address of these settings.
+ */
+export function isSavedConnection(
+  settings: { auth: Pick<ModelAuth, 'protocol' | 'base_url' | 'api_key_ref'> },
+  home = circleHome(),
+): boolean {
+  const saved = loadSettings(home);
+  if (!saved.initialized) return true;
+  const endpoint = (value: string): string => value.trim().replace(/\/+$/, '');
+  return (
+    saved.auth.protocol === settings.auth.protocol &&
+    endpoint(saved.auth.base_url) === endpoint(settings.auth.base_url) &&
+    saved.auth.api_key_ref === settings.auth.api_key_ref
+  );
+}
+/** The saved API key of a connection, empty where there is none. Address and key are read as one pair. */
+export function savedConnectionKey(
+  settings: { auth: Pick<ModelAuth, 'protocol' | 'base_url' | 'api_key_ref'> },
+  home = circleHome(),
+): string {
+  const read = (): string => {
+    if (!isSavedConnection(settings, home)) throw new Error(CONNECTION_CHANGED);
+    const credentials = loadCredentials(home);
+    return credentials[settings.auth.api_key_ref] || credentials.api_key || '';
+  };
+  try {
+    accessSync(home, constants.W_OK);
+  } catch {
+    return read(); // no lock can be made in a folder that nobody here writes to
+  }
+  return withConnectionLock(home, read);
+}
 export function loadCredentials(home = circleHome()): Record<string, string> {
   const path = credentialsPath(home);
   if (!existsSync(path)) return {};
@@ -520,9 +559,15 @@ export function withConnection(
 }
 // Whether an empty key may keep the saved one for `url`: only when Circle was set up before
 // and `url` is on the saved endpoint's host and port. A key saved for one provider is never
-// sent to another; a new host needs its key typed.
+// sent to another; a new host needs its key typed. A ChatGPT sign-in keeps no key: the one in
+// the file is that of the connection before it.
 export function keepsSavedKey(saved: CircleSettings, url: string): boolean {
-  if (!saved.initialized || !saved.auth.base_url) return false;
+  if (
+    !saved.initialized ||
+    !saved.auth.base_url ||
+    saved.auth.protocol === 'chatgpt'
+  )
+    return false;
   try {
     return (
       new URL(url.trim()).host.toLowerCase() ===

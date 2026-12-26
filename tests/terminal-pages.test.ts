@@ -27,6 +27,7 @@ import type {
 import { emptyUsage } from '../src/types.js';
 import { cleanup, scratch } from './helpers.js';
 import { SessionApp } from '../src/tui/session_app.js';
+import { TranscriptFind } from '../src/tui/transcript_find.js';
 import { ScriptedModel } from '../src/testing.js';
 import { defaultSettings, trustFolder } from '../src/settings.js';
 
@@ -266,6 +267,34 @@ test('strip rows: lamp, name, the last line the device showed and its quiet time
     );
   }
   setPalette(PALETTES[0]![1]);
+});
+
+test('a device screen whose lines cannot be read says that it is gone', async (t) => {
+  const h = harness();
+  t.after(() => h.manager.close());
+  await h.open();
+  const state = screen();
+  state.terminalDetail = h.manager.session('c1', 't1')!;
+  h.consoles[0]!.emit('\r\n'.repeat(60));
+  await new Promise<void>((done) =>
+    state.terminalDetail!.screen.write('', done),
+  );
+  const buffer = Object.getPrototypeOf(
+    state.terminalDetail.screen.buffer.active,
+  ) as { getLine(y: number): unknown };
+  t.mock.method(buffer, 'getLine', () => {
+    throw new Error('disposed');
+  });
+  const body = (): string[] =>
+    renderScreen(state, 80, 24)
+      .slice(4)
+      .map((row) => stripAnsi(row).trimEnd());
+  assert.equal(body()[0], 'The device screen is gone.');
+  state.scroll = 5;
+  assert.equal(body()[0], 'The device screen is gone.');
+  state.scroll = 0;
+  state.find = new TranscriptFind();
+  assert.equal(body()[0], 'The device screen is gone.');
 });
 
 test('the page draws the device screen, band included, on both palettes', async (t) => {

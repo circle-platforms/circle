@@ -17,13 +17,14 @@ export const RESTORE_MARGIN = 24;
 const OPENING_WIDTH: Record<string, number> = {
   'files:open': 760,
   'agents:open': 760,
+  'jobs:open': 760,
 };
 /** Every mode opens as wide as the overview, until the person moves it. */
 const OTHER_WIDTH = OVERVIEW_WIDTH;
 
-/** Files and subagents are a list until one is opened, then a document beside the list. */
+/** Files, subagents and a workflow's run are a list until one is opened, then a document beside the list. */
 export function drawerKey(mode: string, opened: boolean): string {
-  return opened && (mode === 'files' || mode === 'agents')
+  return opened && (mode === 'files' || mode === 'agents' || mode === 'jobs')
     ? `${mode}:open`
     : mode;
 }

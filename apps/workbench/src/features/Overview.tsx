@@ -29,11 +29,18 @@ import {
   Activity,
   type LucideIcon,
 } from 'lucide-react';
-import { useState, type CSSProperties, type ReactNode } from 'react';
+import {
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from 'react';
 import { useRuntime } from '../app/context';
 import { FileIcon } from '../components/FileIcon';
 import { ICON_BUTTON } from '../components/ui';
 import { PendingOperations } from './PendingOperations';
+import { PlanUsageRows, PlanUsageSummary } from './PlanUsage';
 import { useSources } from '../components/SourceNavigation';
 import { copyText, desktopHost } from '../host';
 import { locale, t, tn } from '../i18n';
@@ -41,6 +48,7 @@ import { agentActivityText, agentDot } from '../model/activity';
 import { contextUsage } from '../model/context-usage';
 import { elapsedText } from '../model/elapsed';
 import { useOwnerState } from '../model/owner-state';
+import { usePlanUsage } from '../model/plan-usage';
 import {
   agentLabel,
   outputRows,
@@ -48,6 +56,7 @@ import {
   pendingFor,
   pullRequestAction,
   type PullRequestAction,
+  waitingText,
 } from '../model/overview';
 import { endedToolCalls, useGitChanges } from '../model/git-changes';
 import { failedRunLog, usePullRequests } from '../model/pull-requests';
@@ -68,10 +77,17 @@ const ENDED_JOBS_SHOWN = 3;
 const PULL_REQUESTS_SHOWN = 2;
 
 type CardId =
-  'environment' | 'context' | 'progress' | 'jobs' | 'outputs' | 'changes';
+  | 'environment'
+  | 'context'
+  | 'usage'
+  | 'progress'
+  | 'jobs'
+  | 'outputs'
+  | 'changes';
 const OPEN: Record<CardId, boolean> = {
   environment: true,
   context: false,
+  usage: true,
   progress: true,
   jobs: true,
   outputs: true,
@@ -88,12 +104,27 @@ function Card({
 }: {
   id: CardId;
   title: string;
-  open: boolean;
-  onToggle: () => void;
+  open?: boolean;
+  /** None for a card that has nothing to unfold: its title is a title, not a button. */
+  onToggle?: () => void;
   summary?: ReactNode;
   children?: ReactNode;
 }) {
   const heading = `overview-${id}`;
+  if (!onToggle)
+    return (
+      <section
+        className={`${OVERVIEW_PARTS.card} overview-card`}
+        aria-labelledby={heading}
+      >
+        <h3 id={heading} className={OVERVIEW_PARTS.head}>
+          {title}
+          <span className={`${OVERVIEW_PARTS.summary} overview-summary`}>
+            {summary}
+          </span>
+        </h3>
+      </section>
+    );
   return (
     <section
       className={`${OVERVIEW_PARTS.card} overview-card`}
@@ -346,6 +377,8 @@ export function Overview({
   onSession,
   onStartPullRequest,
   onMemory,
+  show,
+  onShown,
 }: {
   onPanel: (panel: PanelId, selection?: string) => void;
   /** Open the memory page on one scope. */
@@ -354,6 +387,9 @@ export function Overview({
   onSession: (id: string) => void;
   /** Load the create-pr skill into the conversation and ask for it. */
   onStartPullRequest: (action: PullRequestAction) => void;
+  /** The card `/usage` asks for: unfolded and brought into view, then `onShown`. */
+  show?: 'usage';
+  onShown?: () => void;
 }) {
   const { snapshot, runtime, notify } = useRuntime();
   const sources = useSources();
@@ -371,6 +407,28 @@ export function Overview({
   const [morePlan, setMorePlan] = useState(false);
   const [moreFiles, setMoreFiles] = useState(false);
   const [morePulls, setMorePulls] = useState(false);
+
+  const planUsage = usePlanUsage(runtime, snapshot, show === 'usage');
+  const planCard =
+    planUsage?.state === 'read' || planUsage?.state === 'unavailable';
+  // A connection without a plan's usage has its tokens and cost in the context card. Which of the two
+  // it is shows with the first answer of the plan's service
+  const asked = show && planUsage ? (planCard ? show : 'context') : undefined;
+  const column = useRef<HTMLElement>(null);
+  const [bring, setBring] = useState<CardId>();
+  useEffect(() => {
+    if (!asked) return;
+    setOpen((old) => ({ ...old, [asked]: true }));
+    setBring(asked);
+    onShown?.();
+  }, [asked]);
+  useEffect(() => {
+    if (!bring) return;
+    column.current
+      ?.querySelector(`[aria-labelledby="overview-${bring}"]`)
+      ?.scrollIntoView({ block: 'nearest' });
+    setBring(undefined);
+  }, [bring]);
 
   const usage = contextUsage(session);
   const progress = overviewProgress(
@@ -484,6 +542,7 @@ export function Overview({
 
   return (
     <aside
+      ref={column}
       className={`${overviewClass()} ${OVERVIEW_PARTS.list} overview`}
       aria-label={t('overview')}
     >
@@ -603,6 +662,23 @@ export function Overview({
         </dl>
       </Card>
 
+      {planUsage?.state === 'read' && (
+        <Card
+          id="usage"
+          title={t('usage')}
+          open={open.usage}
+          onToggle={() => toggle('usage')}
+          summary={
+            open.usage ? planUsage.plan : <PlanUsageSummary usage={planUsage} />
+          }
+        >
+          <PlanUsageRows usage={planUsage} />
+        </Card>
+      )}
+      {planUsage?.state === 'unavailable' && (
+        <Card id="usage" title={t('usage')} summary={t('unavailable')} />
+      )}
+
       {inProgressCount > 0 && (
         <Card
           id="progress"
@@ -673,28 +749,47 @@ export function Overview({
                 key={agent.id}
                 kind="agent"
                 icon={Bot}
-                title={request ?? (label.detail || label.name)}
+                title={
+                  request ??
+                  ([label.place, label.detail].filter(Boolean).join(' · ') ||
+                    label.name)
+                }
                 onClick={() => onPanel('agents', agent.id)}
                 end={
                   <>
                     <Dot state={agentDot(agent, !!asked)} />
                     <EndText title={request}>
-                      {asked
-                        ? asked.kind === 'approval' || asked.kind === 'hooks'
-                          ? t('needs approval')
-                          : t('waiting for you')
-                        : agentActivityText(agent)}
+                      {asked ? waitingText(asked) : agentActivityText(agent)}
                     </EndText>
                   </>
                 }
               >
-                <span className={`${OVERVIEW_PARTS.name} overview-name`}>
-                  {label.name}
-                </span>
-                {label.detail && (
-                  <small className={`${OVERVIEW_PARTS.detail} overview-detail`}>
-                    {label.detail}
-                  </small>
+                {label.place ? (
+                  // Which run and phase it belongs to has a line of its own: beside the name it was cut away
+                  <span className={OVERVIEW_PARTS.two}>
+                    <span
+                      className={`${OVERVIEW_PARTS.name} overview-name`}
+                      title={label.name}
+                    >
+                      {label.name}
+                    </span>
+                    <small className={OVERVIEW_PARTS.sub} title={label.place}>
+                      {label.place}
+                    </small>
+                  </span>
+                ) : (
+                  <>
+                    <span className={`${OVERVIEW_PARTS.name} overview-name`}>
+                      {label.name}
+                    </span>
+                    {label.detail && (
+                      <small
+                        className={`${OVERVIEW_PARTS.detail} overview-detail`}
+                      >
+                        {label.detail}
+                      </small>
+                    )}
+                  </>
                 )}
               </Row>
             );

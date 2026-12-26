@@ -4,6 +4,7 @@ import type { CircleEvent } from './events.js';
 import { setTimeout as delay } from 'node:timers/promises';
 import { rpcJob } from './rpc_codec.js';
 import type { Message } from './types.js';
+import { NotListedError } from './opencode.js';
 import { answerJobsBeforeLeaving, turnsStartedByJobs } from './job_wake.js';
 export function jsonEvent(
   event: CircleEvent,
@@ -295,6 +296,16 @@ export class HeadlessProgress {
     ) {
       // Always: what the run was started for is gone, or back
       this.write(data.folder_notice);
+    } else if (
+      event.kind === 'info' &&
+      (data.model_notice as Record<string, unknown> | undefined)?.event ===
+        'model_api_changed'
+    ) {
+      // Always, a subagent's too: it is told once, and no later run says it again
+      const notice = data.model_notice as Record<string, unknown>;
+      this.write(
+        `  … OpenCode now serves ${String(notice.model)} over ${String(notice.api)} (${String(notice.was)} before) · reasoning of earlier answers is not sent back`,
+      );
     } else if (event.kind === 'info' && !subagent && data.model_notice) {
       const notice = data.model_notice as Record<string, unknown>;
       if (notice.event === 'retry')
@@ -398,7 +409,12 @@ export async function runPrint(
         );
     }
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
+    const message =
+      error instanceof NotListedError
+        ? error.outside
+        : error instanceof Error
+          ? error.message
+          : String(error);
     process.stderr.write(`✖ ${message}\n`);
     return waiting.signal.aborted || message === 'Interrupted' ? 130 : 1;
   } finally {

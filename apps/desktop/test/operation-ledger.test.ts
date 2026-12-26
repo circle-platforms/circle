@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { execFile, spawnSync } from 'node:child_process';
 import {
+  chmod,
   mkdir,
   mkdtemp,
   readFile,
@@ -24,6 +25,7 @@ import {
 } from '../src/workspace/operation-ledger.ts';
 import { WorkspaceDocuments } from '../src/workspace/documents.ts';
 import { UserShellPreflightError } from '../../../src/user_shell.ts';
+import { startedDaysAgo } from '../../../tests/helpers.ts';
 import { patience } from './helpers/patience.mjs';
 const exec = promisify(execFile);
 const paramsHash = (value: string) =>
@@ -357,6 +359,193 @@ test('a forged shell error or typed error after a returned effect never becomes 
   );
   assert.equal(postEffect.status('returned')?.state, 'needs_review');
   assert.equal(await readFile(join(f.root, 'returned-effect'), 'utf8'), 'once');
+});
+
+test('the operations of deleted conversations go with their results, and those of others keep theirs', async (t) => {
+  const f = await fixture(t, 64),
+    ledger = await f.open(),
+    results = join(f.directory, 'results');
+  // One answer that is kept in the record and one in a file of its own
+  const answers = { small: 'small', large: 'large '.repeat(100) };
+  for (const sessionId of ['deleted', 'its-subagent', 'kept'])
+    for (const [size, answer] of Object.entries(answers))
+      await ledger.run(
+        { ...identity(`${sessionId}-${size}`), sessionId },
+        async () => answer,
+      );
+  for (const sessionId of ['deleted', 'kept']) {
+    const operation = { ...identity(`${sessionId}-failed`), sessionId };
+    await assert.rejects(
+      ledger.run(operation, async () => {
+        throw Error('failed');
+      }),
+    );
+    ledger.acknowledgeUnknown(operation.id, { note: 'seen' });
+  }
+  assert.equal((await readdir(results)).length, 3);
+  await ledger.forget(['deleted', 'its-subagent']);
+  assert.deepEqual(
+    ledger
+      .list()
+      .map(({ id }) => id)
+      .sort(),
+    ['kept-failed', 'kept-large', 'kept-small'],
+  );
+  assert.equal((await readdir(results)).length, 1);
+  await ledger.close();
+  const again = await f.open();
+  for (const [size, answer] of Object.entries(answers))
+    assert.equal(
+      await again.run(
+        { ...identity(`kept-${size}`), sessionId: 'kept' },
+        async () => assert.fail('a saved operation must not run again'),
+      ),
+      answer,
+    );
+  const { DatabaseSync } = createRequire(import.meta.url)('node:sqlite');
+  const db = new DatabaseSync(join(f.directory, 'operations.sqlite'));
+  assert.deepEqual(
+    db
+      .prepare('SELECT operation_id FROM operation_reviews')
+      .all()
+      .map((row: { operation_id: string }) => row.operation_id),
+    ['kept-failed'],
+  );
+  db.close();
+});
+
+test(
+  'an operation whose result cannot be removed now stays, and goes with it the next time',
+  { skip: process.platform === 'win32' || process.getuid?.() === 0 },
+  async (t) => {
+    const f = await fixture(t, 64),
+      ledger = await f.open(),
+      results = join(f.directory, 'results');
+    for (const id of ['large', 'small'])
+      await ledger.run(identity(id), async () =>
+        id.repeat(id === 'large' ? 100 : 1),
+      );
+    await chmod(results, 0o500);
+    await assert.rejects(ledger.forget(ledger.sessions()), AggregateError);
+    await chmod(results, 0o700);
+    assert.deepEqual(
+      ledger.list().map(({ id }) => id),
+      ['large'],
+    );
+    assert.equal((await readdir(results)).length, 1);
+    assert.deepEqual(ledger.sessions(), ['session-a']);
+    await ledger.forget(ledger.sessions());
+    assert.deepEqual(ledger.list(), []);
+    assert.deepEqual(await readdir(results), []);
+    assert.deepEqual(ledger.sessions(), []);
+  },
+);
+
+test("the output of a person's own old command goes, and the command does not run again for it", async (t) => {
+  const f = await fixture(t, 64),
+    ledger = await f.open(),
+    results = join(f.directory, 'results');
+  const shell = (id: string) => ({
+    ...identity(id),
+    service: 'shell',
+    method: 'run',
+  });
+  const output = 'printed '.repeat(100);
+  await ledger.run(shell('old'), async () => output);
+  await ledger.run(shell('old-and-short'), async () => 'short');
+  await ledger.run(identity('old-write'), async () => output);
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  const time = Date.now();
+  await ledger.run(shell('recent'), async () => output);
+  await ledger.dropCommandOutput(time);
+  const again = (operation: OperationIdentity) =>
+    ledger.run(operation, async () => assert.fail('it must not run again'));
+  assert.equal(await again(shell('recent')), output);
+  assert.equal(await again(identity('old-write')), output);
+  assert.equal((await readdir(results)).length, 2);
+  assert.equal(ledger.status('old')?.state, 'completed');
+  for (const id of ['old', 'old-and-short'])
+    await assert.rejects(again(shell(id)), OperationNeedsReviewError);
+});
+
+/** The database beside the ledger, with `copies` more records of an operation in it. */
+function database(directory: string) {
+  const { DatabaseSync } = createRequire(import.meta.url)('node:sqlite');
+  const db = new DatabaseSync(join(directory, 'operations.sqlite'));
+  const count = (): number =>
+    db.prepare('SELECT count(*) AS n FROM operations').get().n;
+  const copy = (id: string, copies: number) =>
+    db.exec(
+      `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ${copies})
+       INSERT INTO operations SELECT id || '-' || i,identity_hash,session_id,service,method,params_hash,state,result,artifact_hash,error_code,created_at,updated_at FROM operations,n WHERE id='${id}'`,
+    );
+  return { db, count, copy };
+}
+
+test('many operations go part by part, and closing stops that on the way', async (t) => {
+  const f = await fixture(t),
+    ledger = await f.open();
+  await ledger.run(identity('typed'), async () => 'ok');
+  const { db, count, copy } = database(f.directory);
+  try {
+    copy('typed', 1999);
+    assert.equal(count(), 2000);
+    const forgotten = ledger.forget(['session-a']);
+    while (count() === 2000)
+      await new Promise((resolve) => setImmediate(resolve));
+    assert.ok(count() > 0, 'other work has its turn between the parts');
+    await ledger.close();
+    await forgotten;
+    const left = count();
+    assert.ok(left > 0, 'closing did not wait for the rest');
+    const again = await f.open();
+    await again.forget(['session-a']);
+    assert.equal(count(), 0);
+  } finally {
+    db.close();
+  }
+});
+
+test('what an old command printed goes once: later the same records are left alone', async (t) => {
+  const f = await fixture(t),
+    ledger = await f.open();
+  await ledger.run(
+    { ...identity('old'), service: 'shell', method: 'run' },
+    async () => 'printed',
+  );
+  const { db } = database(f.directory);
+  try {
+    // It changes with each write of another connection
+    const version = () => db.prepare('PRAGMA data_version').get().data_version;
+    const before = version();
+    await ledger.dropCommandOutput(Date.now() + 1);
+    const dropped = version();
+    assert.notEqual(dropped, before);
+    await ledger.dropCommandOutput(Date.now() + 1);
+    assert.equal(version(), dropped);
+  } finally {
+    db.close();
+  }
+});
+
+test('an owner from before the computer was started does not keep the ledger, whichever program has its process id now', async (t) => {
+  const f = await fixture(t);
+  await (await f.open()).close();
+  const { db } = database(f.directory);
+  const DAY = 86_400_000;
+  try {
+    const own = (since: number) =>
+      db
+        .prepare('INSERT OR REPLACE INTO owner(id,pid,token) VALUES(1,?,?)')
+        .run(process.ppid, `${since}:its-token`);
+    startedDaysAgo(t, 1);
+    own(Date.now() - 0.9 * DAY);
+    await assert.rejects(f.open(), /live owner/);
+    own(Date.now() - 1.1 * DAY);
+    await (await f.open()).close();
+  } finally {
+    db.close();
+  }
 });
 
 test('errors persist only safe classification and a live owner cannot be opened twice', async (t) => {

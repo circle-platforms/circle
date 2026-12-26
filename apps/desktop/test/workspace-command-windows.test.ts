@@ -10,6 +10,7 @@ import { createConnection } from 'node:net';
 import { TerminalManager } from '../src/workspace/terminal.ts';
 import { createTerminalCommandLauncher } from '../src/workspace/command-terminal.ts';
 import { renderTerminalOutput } from './helpers/terminal-vt.mjs';
+import { loggedOutput } from './helpers/terminal-log.mjs';
 import { patience } from './helpers/patience.mjs';
 
 const win = { skip: process.platform !== 'win32', timeout: 20000 };
@@ -228,7 +229,10 @@ test(
     assert.equal(Buffer.byteLength(payload), 72000);
     assert.equal(sha(payload), sha(expected));
     assert.equal(payload, expected);
-    assert.deepEqual(rawBytes, await readFile(snapshot.logPath));
+    assert.equal(
+      raw,
+      await loggedOutput(join(f.root, 'terminals'), snapshot.id),
+    );
   },
 );
 

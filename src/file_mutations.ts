@@ -183,7 +183,7 @@ export class FileMutationTools {
     const replacement = argument(args, 'new_string', 'newString');
     if (!old) throw Error('old_string cannot be empty');
     const count = content.split(old).length - 1;
-    if (!count) throw Error(oldStringMissing(content, old));
+    if (!count) throw Error(oldStringMissing(content, old, context.shown));
     if (count > 1 && !args.replace_all && !args.replaceAll)
       throw Error(
         'Found multiple matches for oldString. Provide more surrounding lines or use replaceAll.',

@@ -9,9 +9,7 @@ import {
   rmSync,
   renameSync,
   unlinkSync,
-  readdirSync,
   existsSync,
-  statSync,
   mkdirSync,
   utimesSync,
 } from 'node:fs';
@@ -34,11 +32,10 @@ const documentsModule =
   );
 if (process.env.CIRCLE_EDITOR_DOCUMENT_SERVICE && !existsSync(documentsModule))
   throw Error('requested document service module does not exist');
-const documents = existsSync(documentsModule)
-  ? new (await import(pathToFileURL(documentsModule).href)).WorkspaceDocuments(
-      workspace,
-    )
+const service = existsSync(documentsModule)
+  ? await import(pathToFileURL(documentsModule).href)
   : null;
+const documents = service && new service.WorkspaceDocuments(workspace);
 const streams = new Set();
 const journal = [];
 let pauseEvents = false;
@@ -71,29 +68,16 @@ const event = (data) => {
   for (const stream of pauseEvents ? [] : streams)
     stream.write(`data: ${JSON.stringify(payload)}\n\n`);
 };
-const files = () =>
-  readdirSync(workspace)
-    .filter((name) => name.endsWith('.ts'))
-    .map((path) => ({
-      id: path,
-      path,
-      mtime: statSync(join(workspace, path)).mtimeMs,
-      size: statSync(join(workspace, path)).size,
-    }));
 const changed = async (changes) => {
   if (documents) {
-    const snapshot = await documents.refresh();
+    const snapshot = service.changedFiles(await documents.refresh());
     event({ kind: 'files', snapshot });
   } else
     event({
       kind: 'files',
       snapshot: {
         version: seq + 1,
-        files: files(),
-        changes: changes.map(([kind, path]) => ({
-          kind,
-          file: { id: path, path, mtime: 0, size: 0 },
-        })),
+        changes: changes.map(([kind, path]) => ({ kind, file: { path } })),
         truncated: false,
       },
     });

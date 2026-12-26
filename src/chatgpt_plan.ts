@@ -21,9 +21,10 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import lockfile from 'proper-lockfile';
 import { circleHome, ensureHome } from './paths.js';
+import { USER_AGENT } from './version.js';
 import {
   isRecord,
-  loadCredentials,
+  savedConnectionKey,
   withPrivateJsonLock,
   writePrivateJson,
 } from './settings.js';
@@ -690,7 +691,7 @@ export async function chatgptModels(
   timeout = 15_000,
 ): Promise<string[]> {
   const response = await fetch(`${baseUrl.replace(/\/+$/, '')}/models`, {
-    headers: { Authorization: `Bearer ${token}` },
+    headers: { Authorization: `Bearer ${token}`, 'User-Agent': USER_AGENT },
     signal: AbortSignal.timeout(timeout),
   });
   if (!response.ok) throw new Error(`http ${response.status}`);
@@ -744,10 +745,9 @@ export function planFailureMessage(
 
 /** The bearer credential for the saved connection: its API key, or a ChatGPT access token. */
 export async function connectionKey(
-  settings: { auth: { protocol: string; api_key_ref: string } },
+  settings: Parameters<typeof savedConnectionKey>[0],
   home = circleHome(),
 ): Promise<string> {
   if (settings.auth.protocol === 'chatgpt') return chatgptAccessToken(home);
-  const credentials = loadCredentials(home);
-  return credentials[settings.auth.api_key_ref] || credentials.api_key || '';
+  return savedConnectionKey(settings, home);
 }

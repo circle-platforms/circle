@@ -33,6 +33,7 @@ const SLASH_TEXT: Record<string, () => string> = {
   name: () => t('Set session display name: /name <title>'),
   session: () => t('Show the session: id, title, messages, tokens'),
   models: () => t('Choose a model: /models [name]'),
+  usage: () => t('Show how much of the plan is used'),
   compact: () => t('Summarize context to free the window'),
   plan: () => t('Toggle read-only (plan) mode: /plan [on|off]'),
   skill: () =>

@@ -25,6 +25,7 @@ import {
 } from '../components/common';
 import { DataBlock } from '../components/ui';
 import { DiffBlock } from '../components/DiffBlock';
+import { requestOrigin } from '../model/overview';
 import type { Interaction } from '../model/types';
 import { t } from '../i18n';
 import { relativePath } from '../model/format';
@@ -136,6 +137,7 @@ export function InlineRequest({
         'delete',
       ].includes(item.tool ?? ''));
   const headingId = useId();
+  const from = requestOrigin(item, snapshot.agents);
   const terminals = useTerminalState(item.sessionId);
   const userText =
     [
@@ -212,9 +214,7 @@ export function InlineRequest({
         <header className={PLAN_PARTS.cardHead}>
           <ClipboardList size={14} className={BASE.icon} aria-hidden />
           <strong id={headingId}>{t('the plan is ready, what next?')}</strong>
-          {item.origin?.name && (
-            <small className={PLAN_PARTS.cardFrom}>{item.origin.name}</small>
-          )}
+          {from && <small className={PLAN_PARTS.cardFrom}>{from}</small>}
         </header>
         {onFile && plan && (
           <PathLink
@@ -261,9 +261,7 @@ export function InlineRequest({
           <strong className={ASK_PARTS.q} id={headingId}>
             {item.title}
           </strong>
-          {item.origin?.name && (
-            <small className={ASK_PARTS.from}>{item.origin.name}</small>
-          )}
+          {from && <small className={ASK_PARTS.from}>{from}</small>}
         </header>
         {item.choices?.length ? (
           <div
@@ -341,9 +339,7 @@ export function InlineRequest({
         <ShieldAlert size={14} className={BASE.icon} aria-hidden />
         <strong id={headingId}>{approvalHeading(item)}</strong>
         <span className={REQUEST_PARTS.why}>{requestReason(item.reason)}</span>
-        {item.origin?.name && (
-          <small className={REQUEST_PARTS.from}>{item.origin.name}</small>
-        )}
+        {from && <small className={REQUEST_PARTS.from}>{from}</small>}
       </header>
       {target &&
         (onFile && sourcePath ? (

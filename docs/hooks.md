@@ -72,7 +72,7 @@ Circle's own fields beside those:
 
 | Field | Meaning |
 | --- | --- |
-| `name` | What the transcript, `/hooks` and the desktop settings call the hook. Without it, the command is the name. |
+| `name` | What the transcript, `/hooks` and the desktop settings call the hook. Without it, the command is the name, with a saved secret in it as `%NAME%`. |
 | `screenshot` | `true` on a `PostToolUse` hook gives it a PNG of the page the conversation's browser shows. See [A screenshot for the hook](#a-screenshot-for-the-hook). |
 | `command_windows`, `command_darwin`, `command_linux` | The command on that system, in place of `command`. |
 | `legacy`, `loopLimit` | Set by the move from the format before this one (see [Moving from the format before](#moving-from-the-format-before)): the hook keeps the input fields, shell and meanings it was written for. Remove them when the script is rewritten. |
@@ -182,7 +182,7 @@ The fields of each event:
 
 A hook of a skill or a pack also gets `skill_dir`, and a `PostToolUse` hook with `screenshot` gets `files` (see below).
 
-A saved secret's value is written as `%NAME%` everywhere in what a hook gets: the input, the paths, the result and its environment. The hook runs as you, but it does not receive the secret.
+A saved secret's value is written as `%NAME%` everywhere in what a hook gets: the input, the paths, the result and its environment. The hook runs as you, but it does not receive the secret. What a hook says, to the model or to you (its text, its reasons, its `systemMessage`, a title), reads the same way, also where a command it ran printed the value. What it answers with is taken as it gave it: its decision, a rewritten input or result, the answer to a server's question. A call whose input it rewrote runs as the hook wrote it, and stands so on the card, with a secret's value the hook put in; the model reads `%NAME%` there.
 
 The environment is the [filtered environment](security.md#the-shell-environment) other commands get, with `CIRCLE_PROJECT_DIR`, `CIRCLE_SESSION_ID`, in a subagent `CIRCLE_AGENT_ID`, and for a pack's or a skill's hook `CIRCLE_SKILL_DIR` (and a pack's `CIRCLE_SKILL_DATA`). The commands, scripts and MCP requests of a call carry the same session and agent.
 

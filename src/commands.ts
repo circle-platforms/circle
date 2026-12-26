@@ -70,18 +70,22 @@ export function discoverCustomCommands(
       }
   return [...byName.values()].sort((a, b) => a.name.localeCompare(b.name));
 }
+/** Words as a shell takes them apart. The quotes of `@"a path with spaces"` stay: it is read as a mention later. */
 export function splitArguments(args: string): string[] {
   let quote = '';
+  let kept = false;
   let word = '';
   let started = false;
   const out: string[] = [];
   for (const char of args) {
     if (quote) {
+      if (char !== quote || kept) word += char;
       if (char === quote) quote = '';
-      else word += char;
       started = true;
     } else if (char === '"' || char === "'") {
       quote = char;
+      kept = char === '"' && word === '@';
+      if (kept) word += char;
       started = true;
     } else if (/\s/.test(char)) {
       if (started) {
@@ -131,19 +135,34 @@ export function substituteArguments(template: string, args: string): string {
               : parts[Number(bare) - 1] || '',
   );
 }
+/**
+ * A command's file with its own text as the model may read it. Its shell snippets stay as written, to run; what the
+ * person types goes in after this.
+ */
+export function shownTemplate(
+  template: string,
+  shown: (text: string) => string,
+): string {
+  return template
+    .split(/(!`[^`]+`)/)
+    .map((part, index) => (index % 2 ? part : shown(part)))
+    .join('');
+}
 export async function expandCommandTemplate(
   template: string,
   args: string,
   sandbox: Sandbox,
   signal: AbortSignal,
+  /** The file's text and what a snippet printed, as the model may read them. */
+  shown: (text: string) => string,
 ): Promise<string> {
-  let text = substituteArguments(template, args);
+  let text = substituteArguments(shownTemplate(template, shown), args);
   const matches = [...text.matchAll(/!`([^`]+)`/g)];
   for (const match of matches.reverse()) {
     const result = await sandbox.execute(match[1]!, signal, 30000);
     text =
       text.slice(0, match.index) +
-      result.output.trim() +
+      shown(result.output).trim() +
       text.slice(match.index! + match[0].length);
   }
   return text;

@@ -5,7 +5,6 @@ import {
 } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import {
-  existsSync,
   constants,
   fstatSync,
   mkdirSync,
@@ -15,10 +14,10 @@ import {
   readFileSync,
   readSync,
   writeFileSync,
-  readdirSync,
   rmSync,
+  utimesSync,
 } from 'node:fs';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { EventEmitter } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
 import { classifyCommand } from './approvals.js';
@@ -36,8 +35,23 @@ import {
   type WorkflowCommandActivity,
 } from './workflow_command.js';
 import { decodeOutput } from './output_encoding.js';
+import {
+  OUTPUT_FOLDER,
+  SCRATCH_FOLDER,
+  closeRun,
+  openRun,
+  outputFile,
+  removeEndedRuns,
+} from './job_output.js';
 import type { Message } from './types.js';
-import stripAnsi from 'strip-ansi';
+import { displayed } from './ink/string_width.js';
+import {
+  MAX_SECRET,
+  shownPart,
+  wholeUpTo,
+  type Redacted,
+  type ScreenRows,
+} from './secrets.js';
 import { Watch, pollWatch, stopWatch } from './watch.js';
 import type {
   CommandExecution,
@@ -56,22 +70,26 @@ import {
 } from './windows_stranded.js';
 import { taskkillTree } from './process_group.js';
 import { COMMAND_NOT_RUN, requireFolder } from './workspace_folder.js';
+// What a program can write besides text and line ends. A text without any reads as it is.
+const CONTROL = /[\x00-\x09\x0b-\x1f\x7f-\x9f]/;
 export function plainJobOutput(text: string): string {
+  if (!CONTROL.test(text)) return text;
   return text
     .split('\n')
-    .map((line) =>
-      // A progress bar goes back with `\r`, or with a jump to the first column.
-      stripAnsi(
-        line
-          .replace(/\x1b\[1?G/g, '\r')
-          .replace(/\r+$/, '')
-          .split('\r')
-          .at(-1) ?? '',
-      )
-        .replace(/[\x00-\x08\x0b-\x1f\x7f]/g, '')
-        .replaceAll('\t', '    '),
-    )
+    .map((line) => (CONTROL.test(line) ? plainLine(line) : line))
     .join('\n');
+}
+function plainLine(line: string): string {
+  // A progress bar goes back with `\r`, or with a jump to the first column.
+  return displayed(
+    line
+      .replace(/\x1b\[1?G/g, '\r')
+      .replace(/\r+$/, '')
+      .split('\r')
+      .at(-1) ?? '',
+  )
+    .replace(/[\x00-\x08\x0b-\x1f\x7f]/g, '')
+    .replaceAll('\t', '    ');
 }
 
 export interface JobOwner {
@@ -171,14 +189,30 @@ export interface ExecuteResult {
   execution?: CommandExecution;
 }
 
-function readHead(path: string, limit: number): string {
+/** A command's call answers with this much of its output. */
+const RESULT_BYTES = 80_000;
+/** The first `limit` bytes of a file as text. It ends before a saved secret that `shown` would hide and the limit would cut. */
+function readHead(
+  path: string,
+  limit: number,
+  shown: (text: string) => string,
+): string {
   try {
     const fd = openSync(path, 'r');
     try {
       const size = statSync(path).size;
-      const data = Buffer.alloc(Math.min(size, limit));
+      const data = Buffer.alloc(Math.min(size, limit + MAX_SECRET));
       const read = readSync(fd, data, 0, data.length, 0);
-      return decodeOutput(data.subarray(0, read), { cutEnd: size > read });
+      const cutEnd = size > read;
+      const text = decodeOutput(data.subarray(0, read), { cutEnd });
+      if (read <= limit) return text;
+      const head = decodeOutput(data.subarray(0, limit), { cutEnd: true });
+      // What comes after it can change how a Windows code page is read: then it is decoded by itself
+      const whole = text.startsWith(head)
+        ? text
+        : head +
+          decodeOutput(data.subarray(limit, read), { cutStart: true, cutEnd });
+      return head.slice(0, wholeUpTo(whole, head.length, shown));
     } finally {
       closeSync(fd);
     }
@@ -242,6 +276,26 @@ export function outputTail(
     closeSync(fd);
   }
 }
+/**
+ * The last `keep` bytes of a text, as `shown` gives them. The text is read with a saved
+ * secret's length more before them, so that one that reaches over the place is found whole.
+ */
+export function shownEnd(
+  text: string,
+  keep: number,
+  shown: (text: string) => string,
+): string {
+  const bytes = Buffer.from(text);
+  let start =
+    bytes.length > keep ? bytes.subarray(0, -keep).toString().length : 0;
+  // It begins with a whole line, as `outputTail` does; within one long line, with a whole character
+  if (start && text[start - 1] !== '\n') {
+    const next = text.indexOf('\n', start) + 1;
+    if (next && next < text.length) start = next;
+    else if (/[\uDC00-\uDFFF]/.test(text[start] ?? '')) start--;
+  }
+  return shownPart(text, start, text.length, shown);
+}
 export function jobLine(job: Job): string {
   return `${job.id} · ${job.kind} · ${job.status}${job.exitCode !== undefined ? `, exit ${job.exitCode}` : ''}${job.reason && job.reason !== 'exit' ? ` (${job.reason})` : ''} · ${elapsed(job)} · ${job.title} · output ${job.virtualPath}`;
 }
@@ -291,12 +345,16 @@ function noticeHead(job: Job): string {
     ? `${jobLine(job)}\nSubagents: ${returned} handed back a result, ${without} ended without one. /workflow_runs/${job.workflow!.run}/run.json has each one's state and error.`
     : jobLine(job);
 }
-export function jobNotice(job: Job): string {
+/** `mask`: what the model may read of an output. Saved secrets first: the generic mask can cut one in two. */
+export function jobNotice(
+  job: Job,
+  mask: (text: string) => string = redact,
+): string {
   if (job.workflow?.result && job.status === 'done')
     try {
       const size = statSync(job.workflow.result).size;
-      const result = readHead(job.workflow.result, RESULT_NOTICE_BYTES);
-      return `${noticeHead(job)}\nResult:\n${redact(result) || '(empty)'}${
+      const result = readHead(job.workflow.result, RESULT_NOTICE_BYTES, mask);
+      return `${noticeHead(job)}\nResult:\n${mask(result) || '(empty)'}${
         size > RESULT_NOTICE_BYTES
           ? `\n… the whole result is in /workflow_runs/${job.workflow.run}/result.txt`
           : ''
@@ -316,25 +374,25 @@ export function jobNotice(job: Job): string {
   }
   let output = 'Output is unavailable.';
   try {
+    const tail =
+      job.kind === 'watch'
+        ? 4096
+        : job.kind === 'agent'
+          ? AGENT_TAIL_BYTES
+          : 32768;
     output =
-      redact(
-        job.kind === 'call'
-          ? plainJobOutput(readFileSync(job.outputPath, 'utf8')).trimEnd()
-          : outputTail(
-              job.outputPath,
-              job.kind === 'watch'
-                ? 4096
-                : job.kind === 'agent'
-                  ? AGENT_TAIL_BYTES
-                  : 32768,
-            ),
-      ) || '(empty)';
+      (job.kind === 'call'
+        ? mask(plainJobOutput(readFileSync(job.outputPath, 'utf8')).trimEnd())
+        : shownEnd(
+            outputTail(job.outputPath, tail + MAX_SECRET),
+            tail,
+            mask,
+          )) || '(empty)';
   } catch {
     /* Preserve the notice even if an external process removed its output. */
   }
   return `${noticeHead(job)}\n${job.kind === 'call' ? 'Result' : 'Last output'}:\n${output}`;
 }
-export const SCRATCH_FOLDER = 'scratch';
 function alive(pid: number): boolean {
   try {
     process.kill(pid, 0);
@@ -365,7 +423,14 @@ async function kill(entry: Entry, force: boolean): Promise<void> {
 }
 
 export class JobRegistry {
-  redact: (text: string, sessionId: string) => string = (text) => text;
+  redact: (
+    text: string,
+    sessionId: string,
+    /** Words of the person that go with the text and are not in the conversation yet. */
+    own?: readonly string[],
+    screen?: ScreenRows,
+    redacted?: (one: Redacted) => void,
+  ) => string = (text) => text;
   private entries = new Set<Entry>();
   private jobs = new Map<string, Entry>();
   private executions = new Map<string, Entry>();
@@ -408,21 +473,16 @@ export class JobRegistry {
     }
     if (!sandbox.offloadRoot)
       throw new Error('background jobs need a data folder');
-    const root = join(sandbox.offloadRoot, 'background_jobs');
-    const scratch = join(sandbox.offloadRoot, SCRATCH_FOLDER);
+    const root = join(sandbox.offloadRoot, OUTPUT_FOLDER);
     mkdirSync(root, { recursive: true, mode: 0o700 });
-    for (const parent of [root, scratch])
-      for (const name of existsSync(parent) ? readdirSync(parent) : []) {
-        const match = /^(\d+)-(\d+)-[a-z0-9]+$/.exec(name);
-        if (
-          match &&
-          Date.now() - Number(match[2]) > 86_400_000 &&
-          !alive(Number(match[1]))
-        )
-          rmSync(join(parent, name), { recursive: true, force: true });
-      }
+    removeEndedRuns(sandbox.offloadRoot);
+    openRun(this.runName, () => this.neededOutput());
     this.folder = join(root, this.runName);
-    this.scratchFolder = join(scratch, this.runName);
+    this.scratchFolder = join(
+      sandbox.offloadRoot,
+      SCRATCH_FOLDER,
+      this.runName,
+    );
     mkdirSync(this.folder, { mode: 0o700 });
     this.monitor = setInterval(() => this.tick(), 100);
     this.monitor.unref();
@@ -463,12 +523,21 @@ export class JobRegistry {
     if (count >= this.maxRunning)
       throw new Error(`${this.maxRunning} background jobs are already running`);
   }
+  /** The output of what still runs, whose files are watched, and of what is still to be told. */
+  private neededOutput(): Set<string> {
+    return new Set(
+      [
+        ...[...this.entries, ...this.leftovers].map((entry) => entry.path),
+        ...[...this.notices.values()].flat().map((job) => job.outputPath),
+      ].map((path) => basename(path)),
+    );
+  }
   private entry(command: string, owner: JobOwner): Entry {
     let settle!: () => void;
     const settled = new Promise<void>((resolve) => {
       settle = resolve;
     });
-    const path = join(this.folder, `run-${++this.run}.log`);
+    const path = outputFile(this.folder, ++this.run, owner.sessionId);
     writeFileSync(path, '', { mode: 0o600 });
     const entry: Entry = {
       command,
@@ -491,23 +560,24 @@ export class JobRegistry {
   ): Job {
     if (entry.job) return entry.job;
     const id = `j${this.next++}`;
-    const origin = entry.owner.origin;
-    // The interface, the hooks and the model are told of a command that a secret's value went
-    // into by the command that names the secret: of a value cut short no redaction finds the rest
-    const told =
-      entry.ready || origin?.secretNames?.length
-        ? origin?.displayCommand
-        : entry.command;
     // Do not rename an open output file: Windows and child-inherited file handles
     // must keep writing to the exact same inode after foreground promotion.
+    const origin = entry.owner.origin;
+    // Shown, stored and told to the model: never the expanded command, which holds the
+    // values of the secrets it names.
+    const command =
+      origin?.displayCommand ??
+      (entry.ready
+        ? undefined
+        : this.redact(entry.command, entry.owner.sessionId));
     const job: Job = {
       ...entry.owner,
       id,
       kind,
-      title: (origin?.description?.trim() || (told ?? 'command'))
+      title: (origin?.description?.trim() || command || 'command')
         .replace(/\s+/g, ' ')
         .slice(0, 160),
-      ...(told ? { command: told.slice(0, 4000) } : {}),
+      ...(command ? { command: command.slice(0, 4000) } : {}),
       status: 'running',
       reason: '',
       started: entry.started,
@@ -527,6 +597,25 @@ export class JobRegistry {
     this.jobs.set(id, entry);
     this.emit('job_started', job);
     return job;
+  }
+  /** What a command printed first, as its call answers with it: raw, and no saved secret in it is cut in two. */
+  private head(entry: Entry): string {
+    const { origin, sessionId } = entry.owner;
+    return readHead(entry.path, RESULT_BYTES, (text) =>
+      this.redact(text, origin?.executionSessionId ?? sessionId),
+    );
+  }
+  /** Saved secrets first: the generic mask can cut one in two, and the rest is not recognised. */
+  private masked(text: string, sessionId: string): string {
+    return redact(this.redact(text, sessionId));
+  }
+  /** The last line of what a job says is what its row shows. */
+  private said(job: Job, text: string): void {
+    job.detail = this.masked(text, job.sessionId)
+      .split('\n')
+      .at(-1)
+      ?.slice(0, 200);
+    this.emit('job_updated', job);
   }
   private emit(
     event: 'job_started' | 'job_updated' | 'job_ended',
@@ -611,7 +700,12 @@ export class JobRegistry {
           bytes: size,
           ...(execution.pid !== undefined ? { pid: execution.pid } : {}),
           ...(execution.displayCommand
-            ? { line: workflowCommandPreview(mask(execution.displayCommand)) }
+            ? {
+                line: workflowCommandPreview(
+                  mask(execution.displayCommand),
+                  mask,
+                ),
+              }
             : {}),
         };
         if (size > 0) {
@@ -696,6 +790,13 @@ export class JobRegistry {
     }
     entry.unsubscribeCoverage = undefined;
     this.entries.delete(entry);
+    try {
+      // Its output is kept for a time from now on, also when it was quiet before
+      const now = new Date();
+      utimesSync(entry.path, now, now);
+    } catch {
+      /* The output is gone. */
+    }
     const job = entry.job;
     if (entry.execution) {
       entry.execution.exitCode = entry.exitCode;
@@ -717,7 +818,10 @@ export class JobRegistry {
     if (job) {
       job.ended = Date.now();
       if (entry.report !== undefined)
-        job.report = redact(entry.report).slice(0, REPORT_KEPT_CHARS);
+        job.report = this.masked(entry.report, job.sessionId).slice(
+          0,
+          REPORT_KEPT_CHARS,
+        );
       job.reason = entry.reason ?? 'exit';
       job.exitCode = entry.exitCode;
       job.status = [
@@ -1182,7 +1286,7 @@ export class JobRegistry {
         signal.throwIfAborted();
       }
       if (entry.job) {
-        const head = readHead(entry.path, 80_000).trimEnd();
+        const head = this.head(entry).trimEnd();
         const adopted = entry.job.kind === 'adopted';
         if (adopted)
           why =
@@ -1200,30 +1304,21 @@ export class JobRegistry {
             `\nCommand continues in background: ${jobLine(entry.job)}. A notice will arrive when it ends; do not poll or sleep.`,
         };
       }
-      const fd = openSync(entry.path, 'r');
-      try {
-        const size = statSync(entry.path).size;
-        const data = Buffer.alloc(Math.min(size, 80_000));
-        const read = readSync(fd, data, 0, data.length, 0);
-        return {
-          execution: entry.execution
-            ? structuredClone(entry.execution)
-            : undefined,
-          output:
-            (awakened.length
-              ? `Stopped waiting because background jobs ended: ${awakened.map((job) => `${job.id} ${job.status}`).join(', ')}. Their notices reach the next model request.`
-              : decodeOutput(data.subarray(0, read), {
-                  cutEnd: size > read,
-                })) +
-            (size > data.length
-              ? `\nOutput continues in /background_jobs/${this.runName}/${entry.path.split(/[\\/]/).at(-1)}`
-              : '') +
-            (entry.reason ? `\nCommand ended: ${entry.reason}` : ''),
-          exit_code: awakened.length ? 0 : (entry.exitCode ?? 130),
-        };
-      } finally {
-        closeSync(fd);
-      }
+      const { size } = statSync(entry.path);
+      return {
+        execution: entry.execution
+          ? structuredClone(entry.execution)
+          : undefined,
+        output:
+          (awakened.length
+            ? `Stopped waiting because background jobs ended: ${awakened.map((job) => `${job.id} ${job.status}`).join(', ')}. Their notices reach the next model request.`
+            : this.head(entry)) +
+          (size > RESULT_BYTES
+            ? `\nOutput continues in /background_jobs/${this.runName}/${entry.path.split(/[\\/]/).at(-1)}`
+            : '') +
+          (entry.reason ? `\nCommand ended: ${entry.reason}` : ''),
+        exit_code: awakened.length ? 0 : (entry.exitCode ?? 130),
+      };
     } catch (error) {
       if (entry.failure) {
         try {
@@ -1279,9 +1374,10 @@ export class JobRegistry {
     if (options.workflow) job.workflow = { ...options.workflow };
     const log = (text: string): void => {
       if (!entry.finished) {
-        writeFileSync(entry.path, redact(text) + '\n', { flag: 'a' });
-        job.detail = redact(text).split('\n').at(-1)?.slice(0, 200);
-        this.emit('job_updated', job);
+        writeFileSync(entry.path, this.masked(text, job.sessionId) + '\n', {
+          flag: 'a',
+        });
+        this.said(job, text);
       }
     };
     void Promise.resolve()
@@ -1312,23 +1408,25 @@ export class JobRegistry {
     const entry = this.entry(title, owner);
     const job = this.publish(entry, 'call');
     const log = (text: string): void => {
-      if (entry.finished) return;
-      job.detail = redact(text).split('\n').at(-1)?.slice(0, 200);
-      this.emit('job_updated', job);
+      if (!entry.finished) this.said(job, text);
     };
     void Promise.resolve()
       .then(async () => {
         entry.controller.signal.throwIfAborted();
         const text = await run(entry.controller.signal, log);
-        writeFileSync(entry.path, redact(text) + '\n', { flag: 'a' });
+        writeFileSync(entry.path, this.masked(text, job.sessionId) + '\n', {
+          flag: 'a',
+        });
       })
       .catch((error: unknown) => {
         if (!entry.controller.signal.aborted) {
           entry.reason = 'call error';
           writeFileSync(
             entry.path,
-            redact(error instanceof Error ? error.message : String(error)) +
-              '\n',
+            this.masked(
+              error instanceof Error ? error.message : String(error),
+              job.sessionId,
+            ) + '\n',
             { flag: 'a' },
           );
         }
@@ -1348,7 +1446,9 @@ export class JobRegistry {
         if (!entry.controller.signal.aborted && !entry.finished) {
           const text =
             typeof result === 'string' ? result : JSON.stringify(result);
-          writeFileSync(entry.path, redact(text) + '\n', { flag: 'a' });
+          writeFileSync(entry.path, this.masked(text, job.sessionId) + '\n', {
+            flag: 'a',
+          });
         }
       })
       .catch((error: unknown) => {
@@ -1356,8 +1456,10 @@ export class JobRegistry {
           entry.reason = 'watch error';
           writeFileSync(
             entry.path,
-            redact(error instanceof Error ? error.message : String(error)) +
-              '\n',
+            this.masked(
+              error instanceof Error ? error.message : String(error),
+              job.sessionId,
+            ) + '\n',
             { flag: 'a' },
           );
         }
@@ -1514,6 +1616,7 @@ export class JobRegistry {
       pending.filter((job) => !taken.includes(job)),
     );
     if (!taken.length) return [];
+    const mask = (text: string) => this.masked(text, sessionId);
     const commandExecutions = taken.flatMap((job) => {
       const receipt = commandExecutionReceipt(job.execution);
       return receipt ? [receipt] : [];
@@ -1524,7 +1627,7 @@ export class JobRegistry {
         role: 'user',
         content: this.redact(
           // What a job printed or reported is not Circle's: it cannot end the notice early
-          `<system-reminder data-source="circle-jobs">\n${taken.map((job) => escapeReminder(jobNotice(job))).join('\n\n')}\n\nThis is a background-job notice.\n</system-reminder>`,
+          `<system-reminder data-source="circle-jobs">\n${taken.map((job) => escapeReminder(jobNotice(job, mask))).join('\n\n')}\n\nThis is a background-job notice.\n</system-reminder>`,
           sessionId,
         ),
         display: this.redact(taken.map(noticeLine).join('\n'), sessionId),
@@ -1560,6 +1663,7 @@ export class JobRegistry {
         [...this.leftovers].map((entry) => this.endLeftovers(entry)),
       );
     clearInterval(this.monitor);
+    closeRun(this.runName);
     return running;
   }
 }

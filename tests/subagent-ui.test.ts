@@ -11,6 +11,8 @@ import { detailRows, taskSummaryRows } from '../src/tui/agent_rows.js';
 import { formatTokens } from '../src/tui/status_rows.js';
 import type { SubagentView } from '../src/tui/subagents.js';
 import { AgentRuntime } from '../src/runtime.js';
+import { CheckpointStore } from '../src/checkpoint_store.js';
+import { saveSecret } from '../src/secrets.js';
 import { defaultSettings, trustFolder } from '../src/settings.js';
 import { ScriptedModel } from '../src/testing.js';
 import {
@@ -960,16 +962,111 @@ test('an unchanged step does not rebuild the list', async (t) => {
   s.frame();
   s.emit('tool_start', step);
   assert.equal(s.ui.activityVersion, version + 1);
-  let children = 0;
-  const list = s.runtime.store.children.bind(s.runtime.store);
-  s.runtime.store.children = (parent: string) => {
-    children++;
+  let lists = 0;
+  const list = s.runtime.store.descendants.bind(s.runtime.store);
+  s.runtime.store.descendants = (parent: string) => {
+    lists++;
     return list(parent);
   };
   s.frame();
-  assert.equal(children, 0);
+  assert.equal(lists, 0);
   assert.match(s.stripRow(), /task a/);
   assert.doesNotMatch(s.stripRow(), /Read\(notes\/b\.md\)/);
+});
+
+test('a step of one subagent reads its messages alone, and the titles are hidden in one call', async (t) => {
+  const root = scratch(t);
+  const store = new CheckpointStore(root);
+  const main = store.create(root, 'scripted', 'main');
+  const answer = (content: string, tokens = 0): Message => ({
+    id: crypto.randomUUID(),
+    role: 'assistant',
+    content,
+    usage: { ...emptyUsage(), output_tokens: tokens },
+  });
+  store.append(main.id, [answer('hello')]);
+  let made = 0;
+  const make = (title: string, parent = main.id): string => {
+    // Those of one millisecond are listed by id
+    const name = 'circle-' + String(++made).padStart(8, '0');
+    const { id } = store.create(root, 'scripted', title, name, parent);
+    store.append(id, [answer('step', 10)]);
+    return id;
+  };
+  const first = make('helper: read the first-value');
+  const nested = make('helper: nested', first);
+  const others = Array.from({ length: 20 }, (_, n) => make('helper: ' + n));
+  store.close();
+  const app = new SessionApp(root, root, trustFolder(defaultSettings(), root));
+  const ui = app as any;
+  ui.screen.render = () => {};
+  await app.attach({
+    workspace: root,
+    home: root,
+    session: main.id,
+    settings: trustFolder(defaultSettings(), root),
+    model: new ScriptedModel([]),
+    headless: true,
+  });
+  const runtime = app.runtime!;
+  cleanup(t, async () => {
+    ui.off?.();
+    if (ui.flashTimer) clearTimeout(ui.flashTimer);
+    if (ui.renderTimer) clearTimeout(ui.renderTimer);
+    ui.input.close();
+    await runtime.close();
+  });
+  const shown = () => {
+    ui.repaint();
+    return app.state.subagents!;
+  };
+  // Each is followed by its own subagents, the order the store lists them in
+  assert.deepEqual(
+    shown().map((agent) => agent.id),
+    [first, nested, ...others],
+  );
+  let hidden = 0;
+  const redact = runtime.redact;
+  (runtime as any).redact = (...args: Parameters<typeof redact>) => {
+    hidden++;
+    return redact(...args);
+  };
+  const read: string[] = [];
+  const messages = runtime.store.messages.bind(runtime.store);
+  runtime.store.messages = (id, head) => {
+    read.push(id);
+    return messages(id, head);
+  };
+  runtime.store.append(others[4]!, [answer('one more', 5)]);
+  const after = shown();
+  assert.deepEqual(new Set(read), new Set([main.id, others[4]]));
+  assert.equal(hidden, 1);
+  assert.equal(after.find((agent) => agent.id === others[4])!.tokens, 15);
+  assert.equal(after.find((agent) => agent.id === others[5])!.tokens, 10);
+
+  // A title, a summary and a new subagent show with the next write, whoever it is of
+  runtime.store.rename(others[5]!, 'helper: renamed');
+  runtime.store.saveAgentSummary(others[6]!, 'helper: 6', 'in short');
+  const late = runtime.store.create(root, 'scripted', 'late', undefined, first);
+  const changed = shown();
+  assert.deepEqual(
+    changed.map((agent) => agent.id),
+    [first, nested, late.id, ...others],
+  );
+  assert.equal(changed[8]!.description, 'helper: renamed');
+  assert.equal(changed[9]!.summary, 'in short');
+  assert.equal(changed[2]!.state, 'interrupted');
+
+  // Saved after the rows were made: hidden at the next rebuild, with nothing of the subagent written
+  assert.equal(changed[0]!.description, 'helper: read the first-value');
+  saveSecret(root, 'TOKEN', 'first-value');
+  ui.activityVersion++;
+  assert.equal(shown()[0]!.description, 'helper: read the %TOKEN%');
+  runtime.store.delete(first);
+  assert.deepEqual(
+    shown().map((agent) => agent.id),
+    others,
+  );
 });
 
 test('a background job update draws on the next frame', async (t) => {

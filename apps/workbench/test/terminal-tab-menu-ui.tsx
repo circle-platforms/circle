@@ -55,11 +55,11 @@ const shell = (n: number): Shell => ({
   status: 'running',
   startedAt: new Date(n * 1000).toISOString(),
   lastSequence: 1,
-  logPath: '/synthetic/log',
   kind: 'shell',
   tabNumber: n,
 });
 let items: Shell[] = [shell(1), shell(2), shell(3)];
+let last = 3;
 const copied: string[] = [];
 // The answer to a create or a restart the test holds back, after the shell is announced.
 let holding = false;
@@ -151,7 +151,7 @@ window.circleDesktop = {
       );
       let number = 1;
       while (used.has(number)) number++;
-      const next: Shell = { ...shell(items.length + 1), tabNumber: number };
+      const next: Shell = { ...shell(++last), tabNumber: number };
       items = [...items, next];
       publish(next);
       return answer('create', structuredClone(next));
@@ -196,11 +196,12 @@ window.circleDesktop = {
     }
     if (method === 'restart') {
       const next: Shell = {
-        ...shell(items.length + 1),
+        ...shell(++last),
         label: item.label,
         ...(item.named ? { named: true } : {}),
         tabNumber: item.tabNumber,
         restartOf: item.id,
+        first: item.first ?? { id: item.id, startedAt: item.startedAt },
       };
       Object.assign(item, { status: 'exited', hidden: true });
       delete item.tabNumber;
@@ -232,6 +233,10 @@ Object.assign(window, {
     arrangedElsewhere: (next: string[]) => {
       order = [...next];
       tell();
+    },
+    // The records of closed tabs and of restarted shells have been removed
+    cleaned: () => {
+      items = items.filter((one) => !one.hidden);
     },
     // The next create or restart announces its shell and then waits to answer
     hold: () => {

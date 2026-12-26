@@ -23,7 +23,7 @@ const output =
   process.env.CIRCLE_COMPONENT_UI_EVIDENCE ??
   (await mkdtemp(join(tmpdir(), 'circle-terminal-mode-')));
 await mkdir(output, { recursive: true });
-const open = async (browser, theme, locale) => {
+const open = async (browser, theme, locale, more = '') => {
   const page = await browser.newPage({
     viewport: { width: 1680, height: 900 },
   });
@@ -32,7 +32,7 @@ const open = async (browser, theme, locale) => {
   const errors = [];
   page.on('pageerror', (error) => errors.push(String(error)));
   await page.goto(
-    `${server.resolvedUrls.local[0]}test/terminal-mode-ui.html?theme=${theme}&locale=${locale}`,
+    `${server.resolvedUrls.local[0]}test/terminal-mode-ui.html?theme=${theme}&locale=${locale}${more}`,
   );
   await page
     .getByRole('button', {
@@ -538,6 +538,22 @@ try {
       4,
       'every console left on the row was closed with it',
     );
+    assert.deepEqual(errors, []);
+    await page.close();
+  }
+  {
+    // A restarted shell stands where its tab was opened, also when the record of the
+    // terminal it replaced has been removed.
+    const { page, errors } = await open(browser, 'light', 'en', '&restarted=1');
+    await page.waitForFunction(
+      () => document.querySelectorAll('.term-tab > [role="tab"]').length === 4,
+    );
+    assert.deepEqual(await names(page), [
+      'terminal 1',
+      'terminal 2',
+      'core-switch · SSH',
+      'rack-pdu · Telnet',
+    ]);
     assert.deepEqual(errors, []);
     await page.close();
   }

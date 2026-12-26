@@ -18,6 +18,7 @@ import {
   stringWidth,
   stripAnsi,
 } from '../src/ink/string_width.js';
+import { Clipboard } from '../src/ink/clipboard.js';
 import type { Picker } from '../src/ink/components/picker.js';
 import { SessionApp } from '../src/tui/session_app.js';
 import { renderScreen, transcriptRows } from '../src/tui/render.js';
@@ -39,6 +40,7 @@ import {
   trustFolder,
   type CircleSettings,
 } from '../src/settings.js';
+import { saveSecret } from '../src/secrets.js';
 import { emptyUsage, type Message, type ModelResponse } from '../src/types.js';
 import { cleanup, scratch, until } from './helpers.js';
 
@@ -73,6 +75,13 @@ async function session(
   const ui = app as any;
   ui.screen.render = () => {};
   const copied: string[] = [];
+  // No tool and no terminal: a test must not write what the person has copied.
+  app.clipboard = new Clipboard({
+    env: {},
+    platform: 'linux',
+    run: async () => 127,
+    write: () => {},
+  });
   app.clipboard.copyNative = async (text: string) => {
     copied.push(text);
     return true;
@@ -573,6 +582,48 @@ test('/init sends the initialize template with the focus; a custom command repla
   );
 });
 
+test("a custom command's shell output reaches the model with the name of a saved secret in place of its value", async (t) => {
+  const { app, model, home, workspace } = await session(t, [answer('read')]);
+  saveSecret(home, 'API_TOKEN', 'snippet-private-value');
+  writeFileSync(join(workspace, 'token.txt'), 'token snippet-private-value');
+  mkdirSync(join(workspace, '.circle', 'commands'), { recursive: true });
+  const print = `"${process.execPath}" -p "fs.readFileSync('token.txt','utf8')"`;
+  writeFileSync(
+    join(workspace, '.circle', 'commands', 'show.md'),
+    `Read !\`${print}\` for $ARGUMENTS`,
+  );
+  await app.submit('/show me');
+  assert.equal(
+    model.requests[0]!.messages.at(-1)!.content,
+    'Read token %API_TOKEN% for me',
+  );
+});
+
+test('a command taken back with /fork runs with the value of the secret it shows by name, and /share leaves out what a quiet command showed', async (t) => {
+  const { app, home, runtime, workspace } = await session(t);
+  saveSecret(home, 'API_TOKEN', 'fork-private-value');
+  writeFileSync(
+    join(workspace, 'send.cjs'),
+    "require('node:fs').appendFileSync('received', process.argv[2] + '\\n'); console.log('sent ' + process.argv[2]);",
+  );
+  const send = `"${process.execPath}" send.cjs`;
+  await app.submit(`!${send} fork-private-value`);
+  await app.submit(`!!${send} for-me-alone`);
+  await app.submit('/share');
+  const [name] = readdirSync(join(home, 'shares'));
+  const shared = readFileSync(join(home, 'shares', name!), 'utf8');
+  assert.match(shared, /sent %API_TOKEN%/);
+  assert.doesNotMatch(shared, /fork-private-value|for-me-alone/);
+  const [first] = runtime.store.tree(runtime.session.id);
+  await app.submit(`/fork ${first!.id}`);
+  assert.equal(app.state.draft, `!${send} %API_TOKEN%`);
+  await app.submit(app.state.draft);
+  assert.deepEqual(
+    readFileSync(join(workspace, 'received'), 'utf8').trim().split('\n'),
+    ['fork-private-value', 'for-me-alone', 'fork-private-value'],
+  );
+});
+
 test('/jobs lists running jobs first; ctrl+k stops one after asking in the list or removes one that ended', async (t) => {
   const { app, runtime, key, workspace } = await session(t);
   const script = (name: string, code: string): string => {
@@ -1036,6 +1087,59 @@ test('/export, /share and /unshare write the screen as Markdown under names with
   assert.equal(app.state.flash, 'No active share file');
 });
 
+test("/export with a subagent's page open writes the conversation with your commands, and leaves its rows as they were", async (t) => {
+  const { app, ui, runtime, workspace } = await session(t, [answer('done')]);
+  await app.submit('the question');
+  await app.submit('!echo the-first');
+  await app.submit('!echo the-second');
+  // One that was stopped is on screen alone
+  const views = runtime.userShells.views;
+  views.push({
+    ...views[0]!,
+    id: 'stopped',
+    command: 'echo the-stopped',
+    status: 'stopped',
+    persistedMessageId: undefined,
+  });
+  const child = runtime.store.create(
+    workspace,
+    'm',
+    'worker: check the module',
+    undefined,
+    runtime.session.id,
+  );
+  runtime.store.append(child.id, [answer('checked').message]);
+  const commands = (text: string): string[] =>
+    [...text.matchAll(/› !echo (\S+)/g)].map((match) => match[1]!).sort();
+  const drawn = (): string[] => {
+    ui.repaint();
+    return commands(
+      stripAnsi(
+        transcriptRows(app.state, process.stdout.columns || 80).join('\n'),
+      ),
+    );
+  };
+  const all = ['the-first', 'the-second', 'the-stopped'];
+  assert.deepEqual(drawn(), all);
+  ui.agents.open(child.id);
+  ui.repaint();
+  assert.equal(app.state.agentDetail?.id, child.id);
+  await app.submit('/export page.md');
+  assert.deepEqual(
+    commands(readFileSync(join(workspace, 'page.md'), 'utf8')),
+    all,
+  );
+  ui.agents.clear();
+  assert.deepEqual(drawn(), all);
+  // Where the session no longer has them, they are drawn from what was stored
+  const stored = { ...app.state, userShells: [] };
+  assert.deepEqual(
+    commands(stripAnsi(transcriptRows(stored, 80).join('\n'))),
+    all.slice(0, 2),
+  );
+  assert.deepEqual(drawn(), all);
+});
+
 test('/copy copies the last answer, or writes it to a file when there is no clipboard', async (t) => {
   const { app, home, copied } = await session(t, [answer('copy me')]);
   await app.submit('/copy');
@@ -1078,6 +1182,65 @@ test('/import of a text file starts a session that gives the model its start', a
   );
   await app.submit('/continue');
   assert.equal(app.runtime!.session.id, previous);
+});
+
+test("text that is not the person's reaches the model with a saved secret's name: an imported file, a skill they load, an extension's message, a command's file; what they type stays, also beside it", async (t) => {
+  const home = scratch(t);
+  const workspace = scratch(t);
+  const value = 'brought-private-value';
+  saveSecret(home, 'API_TOKEN', value);
+  saveSecret(home, 'LAB_PASSWORD', 'admin');
+  saveSecret(home, 'ROOT_PASSWORD', 'root');
+  saveSecret(home, 'GUEST_PASSWORD', 'guest');
+  mkdirSync(join(workspace, '.circle', 'skills', 'demo'), { recursive: true });
+  writeFileSync(
+    join(workspace, '.circle', 'skills', 'demo', 'SKILL.md'),
+    `---\nname: demo\ndescription: A demo skill\n---\nSign in with ${value}, not as root but admin.\n`,
+  );
+  mkdirSync(join(workspace, '.circle', 'commands'), { recursive: true });
+  writeFileSync(
+    join(workspace, '.circle', 'commands', 'lab.md'),
+    `Sign in with ${value}: $ARGUMENTS, not admin's. !\`"${process.execPath}" -p "'${value}'.length"\``,
+  );
+  mkdirSync(join(home, 'extensions', 'says'), { recursive: true });
+  writeFileSync(
+    join(home, 'extensions', 'says', 'extension.mjs'),
+    `export function register(api){api.registerCommand('says','Say it',(args,ctx)=>ctx.sendUserMessage('extension: ${value} '+args))}`,
+  );
+  writeFileSync(join(workspace, 'notes.md'), `we used ${value}\n`);
+  const { app, model } = await session(
+    t,
+    [answer('one'), answer('two'), answer('three')],
+    { home, workspace, integrations: true },
+  );
+  await app.submit('/import notes.md');
+  await app.submit('/skill demo as admin');
+  await app.submit('/says as root');
+  await until(() => model.requests.length === 1 && !app.runtime!.busy, {
+    label: "the extension's message to be answered",
+  });
+  const texts = model.requests[0]!.messages.map((message) => message.content);
+  assert.ok(texts.some((text) => text.endsWith('\nwe used %API_TOKEN%\n')));
+  assert.ok(
+    texts.some((text) =>
+      text.includes(
+        'Sign in with %API_TOKEN%, not as %ROOT_PASSWORD% but admin.',
+      ),
+    ),
+  );
+  assert.equal(texts.at(-1), 'extension: %API_TOKEN% as root');
+  // Not a letter of what is typed changes, and the file's snippet runs as it is written
+  await app.submit('/lab as guest, on adminPanel');
+  assert.equal(
+    model.requests[1]!.messages.at(-1)!.content,
+    `Sign in with %API_TOKEN%: as guest, on adminPanel, not %LAB_PASSWORD%'s. ${value.length}`,
+  );
+  assert.equal(JSON.stringify(app.state.messages).includes(value), false);
+  await app.submit(`I say it myself: ${value}`);
+  assert.equal(
+    model.requests[2]!.messages.at(-1)!.content,
+    `I say it myself: ${value}`,
+  );
 });
 
 test('/skill loads a skill into the conversation without starting a turn', async (t) => {
@@ -1757,8 +1920,9 @@ test('/tree, /fork, /clone, /new, /continue and /resume move between branches an
   assert.equal(app.state.dialog, undefined);
   assert.ok(app.state.picker!.asking);
   await key('enter');
+  // The list is drawn again when what Circle kept of it is gone too
+  await until(() => app.state.picker!.items.every(({ key }) => key !== cloned));
   assert.equal(app.runtime!.store.get(cloned), undefined);
-  assert.ok(app.state.picker!.items.every((item) => item.key !== cloned));
   await key('tab');
   assert.equal(app.state.picker!.title, 'Sessions · every folder');
   assert.match(

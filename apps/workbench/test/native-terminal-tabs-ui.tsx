@@ -64,7 +64,6 @@ let items = Array.from({ length: 9 }, (_, index) => ({
   // Shells are numbered in the order they were made, whatever order the list has.
   startedAt: new Date((index + 1) * 1000).toISOString(),
   lastSequence: 0,
-  logPath: '/synthetic/log',
   kind: 'shell',
   // The main process stores each tab's number as it makes the terminal
   tabNumber: (index + 1) as number | undefined,

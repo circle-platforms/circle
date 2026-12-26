@@ -180,6 +180,7 @@ test('goal reviews execution evidence separately, then resumes with the verdict 
   );
   assert.equal(f.model.requests.length, 4);
   assert.deepEqual(f.model.requests[1]!.tools, []);
+  assert.equal(f.model.requests[1]!.effort, undefined);
   const evidence = JSON.parse(f.model.requests[1]!.messages[0]!.content);
   assert(
     evidence.evidence.some(
@@ -198,6 +199,31 @@ test('goal reviews execution evidence separately, then resumes with the verdict 
   assert.equal(g.reviews.length, 2);
   assert.equal(g.turns, 2);
 });
+test('the review of a goal thinks as the conversation does, but where the model alone decides for how long', async (t) => {
+  for (const thinkingSwitch of [false, true]) {
+    const f = fixture(t, [
+      reply('done'),
+      reply('{"status":"complete","reason":"done"}'),
+    ]);
+    Object.assign(f.model, {
+      modelFacts: { model: 'x', thinkingSwitch },
+      outputBudget: 32_000,
+    });
+    const asked: (number | undefined)[] = [];
+    const complete = f.model.complete.bind(f.model);
+    f.model.complete = (request) => {
+      asked.push(request.maxTokens);
+      return complete(request);
+    };
+    f.runtime.sessionAutomation('goal', 'verify the result');
+    await until(
+      () => f.runtime.store.goal(f.runtime.session.id)?.status === 'complete',
+    );
+    assert.equal(f.model.requests[1]!.effort, thinkingSwitch ? '' : undefined);
+    assert.equal(asked[1], 8192, 'room to reason in');
+  }
+});
+
 test('a malformed independent verdict pauses with a Circle diagnostic while valid reviewer wording stays verbatim', async (t) => {
   const f = fixture(t, [
     reply('work evidence'),

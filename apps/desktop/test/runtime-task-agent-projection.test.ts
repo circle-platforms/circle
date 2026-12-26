@@ -28,6 +28,7 @@ import {
   saveSettings,
 } from '../../../src/settings';
 import type { RuntimeCommandName } from '../src/runtime-protocol';
+import type { CommandLogs } from '../src/workspace/log-cleanup';
 import { TaskStore } from '../src/workspace/task-store';
 
 const assistant = (
@@ -45,6 +46,8 @@ async function wait(check: () => boolean, description: string) {
 test('native delegation reuses real agent sessions, retains child approval owner and restores history without replay', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'circle-agent-projection-')),
     home = join(root, 'home'),
+    // Apart from the home, as the application has it
+    dataFolder = join(root, 'data'),
     rawWorkspace = join(root, 'project');
   await mkdir(home);
   await mkdir(rawWorkspace);
@@ -149,6 +152,7 @@ test('native delegation reuses real agent sessions, retains child approval owner
   const model = new ScriptedModel(Array(40).fill(handler));
   const options = {
     home,
+    dataFolder,
     workspace,
     userHome: home,
     model,
@@ -448,7 +452,7 @@ test('native delegation reuses real agent sessions, retains child approval owner
       try {
         db = new DatabaseSync(
           join(
-            home,
+            dataFolder,
             'collaboration',
             createHash('sha256').update(workspace).digest('hex').slice(0, 24),
             'collaboration.sqlite',
@@ -560,14 +564,14 @@ test('native delegation reuses real agent sessions, retains child approval owner
   assert.equal(model.requests.length, count);
   await controller.close();
   const ledgerPath = join(
-    home,
+    dataFolder,
     'collaboration',
     createHash('sha256').update(workspace).digest('hex').slice(0, 24),
     'collaboration.sqlite',
   );
   // Model the persisted boundary left by a process death. History projection
   // must not reconcile it, declare it running, or replay its unknown command.
-  let ledger = new TaskStore(ledgerPath);
+  const ledger = new TaskStore(ledgerPath);
   const unfinished = ledger.get('writer')!;
   ledger.put({ ...unfinished, state: 'running', runtimeState: 'running' });
   ledger.putOperation({
@@ -587,11 +591,112 @@ test('native delegation reuses real agent sessions, retains child approval owner
   assert.equal(unknown.task!.recovery, 'needs_reconciliation');
   assert.equal(unknown.status, 'waiting');
   assert.equal(model.requests.length, count);
-  ledger = new TaskStore(ledgerPath);
-  try {
-    assert.equal(ledger.get('writer')!.state, 'running');
-    assert.equal(ledger.operation('unknown-side-effect')!.state, 'running');
-  } finally {
-    ledger.close();
-  }
+  const recorded = () => {
+    const ledger = new TaskStore(ledgerPath);
+    try {
+      return {
+        tasks: ledger.list().map((task) => [task.spec.id, task.state]),
+        unknown: ledger.operation('unknown-side-effect')?.state,
+        artifacts: new Set(ledger.artifacts().map(({ taskId }) => taskId)),
+      };
+    } finally {
+      ledger.close();
+    }
+  };
+  assert.deepEqual(recorded(), {
+    tasks: [
+      ['writer', 'running'],
+      ['reader', 'needs_review'],
+      ['foreign', 'needs_review'],
+    ],
+    unknown: 'running',
+    artifacts: new Set(['writer', 'reader', 'foreign']),
+  });
+
+  // The conversation that delegated takes its tasks with it, with what is recorded of them and
+  // what they said, once no copy of it is left that knows them, wherever that one works now.
+  // What they did to files stays, and a conversation of theirs in which a person went on.
+  const cleaned = () =>
+    (controller as unknown as { commandLogs: CommandLogs }).commandLogs;
+  /** Those of these conversations that the window lists. */
+  const shown = (ids: string[]) => {
+    const { sessions } = controller.snapshot();
+    return ids.filter((id) => sessions.some((session) => session.id === id));
+  };
+  const remove = async (id: string) => {
+    const deleted = await call('delete-session', { id, confirmed: true });
+    assert.equal(deleted.ok, true, deleted.error);
+    // After the clean-up it asked for
+    await cleaned().forget([]);
+  };
+  assert.equal((await call('select-session', { id: reader.id })).ok, true);
+  const trusted = await call('trust', {
+    workspaceId: reader.workspaceId,
+    enabled: true,
+  });
+  assert.equal(trusted.ok, true, trusted.error);
+  const went = await call('prompt', { text: 'What else is there?' }, reader.id);
+  assert.equal(went.ok, true, went.error);
+  await wait(
+    () =>
+      model.requests.length > count &&
+      controller
+        .snapshot()
+        .sessions.find((session) => session.id === reader.id)!.state === 'idle',
+    'a person goes on in the conversation of a task',
+  );
+  const asked = model.requests.length;
+  const ofTasks = controller
+    .snapshot()
+    .agents.filter((agent) => agent.sessionId === parent)
+    .map((agent) => agent.id);
+  assert.ok(ofTasks.length > 3, 'two attempts, one more task and reviewers');
+  assert.deepEqual(shown(ofTasks), ofTasks);
+  assert.equal((await call('select-session', { id: parent })).ok, true);
+  assert.equal((await call('clone')).ok, true);
+  const copy = controller.snapshot().activeSessionId;
+  assert.notEqual(copy, parent);
+  const elsewhere = join(root, 'elsewhere');
+  await mkdir(elsewhere);
+  const opened = await call('open-workspace', { path: elsewhere });
+  assert.equal(opened.ok, true, opened.error);
+  const { workspaceId } = opened.data as { workspaceId: string };
+  assert.equal((await call('trust', { workspaceId, enabled: true })).ok, true);
+  const moved = await call('move-session', { id: copy, workspaceId });
+  assert.equal(moved.ok, true, moved.error);
+  const known = recorded();
+  await remove(parent);
+  assert.deepEqual(recorded(), known);
+  assert.deepEqual(shown(ofTasks), ofTasks, 'the copy has used them');
+  await remove(copy);
+  await cleaned().sweep();
+  assert.deepEqual(recorded(), {
+    tasks: [['foreign', 'needs_review']],
+    unknown: undefined,
+    artifacts: new Set(['foreign']),
+  });
+  assert.equal(
+    await readFile(join(stored.worktree, 'README.md'), 'utf8'),
+    'child bytes\n',
+  );
+  const left = controller.snapshot();
+  assert.deepEqual(shown(ofTasks), [reader.id]);
+  assert.deepEqual(
+    new Set(left.agents.map((agent) => agent.sessionId)),
+    new Set([foreignParent]),
+  );
+  // Until here the tasks of the folder were closed
+  const listed = await service('tasks', 'list', {}, foreignParent);
+  assert.equal(listed.ok, true, listed.error);
+  // Its task goes with it, and is listed at no time as a conversation of its own
+  const pair = [foreignParent, foreignChild.id];
+  assert.deepEqual(shown(pair), pair);
+  const seen = new Set<string>();
+  const watching = setInterval(() => seen.add(shown(pair).join(' ')));
+  await remove(foreignParent);
+  clearInterval(watching);
+  assert.equal(seen.has(foreignChild.id), false);
+  assert.deepEqual(recorded().tasks, []);
+  assert.deepEqual(shown(pair), []);
+  assert.equal(model.requests.length, asked);
 });

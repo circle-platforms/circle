@@ -48,7 +48,8 @@ const host = {
   },
   copyText: async () => {},
   runtimeCommand: async (command: RuntimeCommand) => {
-    if (command.name !== 'workspace-service') commands.push(command);
+    if (!['workspace-service', 'plan-usage'].includes(command.name))
+      commands.push(command);
     if (command.name !== 'knowledge') return { id: command.id, ok: true };
     const op = (command.payload as { op?: string }).op;
     if (op === 'settings')

@@ -9,6 +9,7 @@ import { validateGraph, itemKey } from './graph.js';
 import { decodeBase64, isObjectId, SYNC_LIMITS } from './protocol.js';
 import { itemKind, type ItemObject, type SyncObject } from './types.js';
 import { requireClean } from './verification.js';
+import { shownPart } from '../secrets.js';
 
 export const SOURCE_CHUNK_BYTES = 262_144;
 
@@ -91,7 +92,14 @@ export class KnowledgeService {
     if (Buffer.byteLength(query) > 4096) throw Error('knowledge query limit');
     return this.withStore((store) => store.search(query, options));
   }
-  read(snapshot: string, object: string, offset = 0, limit = 8000) {
+  read(
+    snapshot: string,
+    object: string,
+    offset = 0,
+    limit = 8000,
+    /** A text as the model may read it: asked before the part is cut out. */
+    shown: (text: string) => string = (text) => text,
+  ) {
     if (
       !isObjectId(snapshot) ||
       !isObjectId(object) ||
@@ -120,7 +128,7 @@ export class KnowledgeService {
         snapshot,
         object,
         kind: value.kind,
-        text: content.slice(offset, offset + limit),
+        text: shownPart(content, offset, offset + limit, shown),
         next: offset + limit < content.length ? offset + limit : null,
         verification:
           store.observations(snapshot).find((row) => row.object === object) ??

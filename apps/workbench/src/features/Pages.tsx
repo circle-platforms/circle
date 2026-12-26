@@ -53,6 +53,7 @@ import {
   Plug,
   MessageSquare,
 } from 'lucide-react';
+import { OPENCODE_PROTOCOL } from '../../../../src/protocols';
 import { BUILTIN_SLASH } from '../../../../src/tui/slash_commands';
 import { slashText } from '../model/slash-text';
 import { useRuntime } from '../app/context';
@@ -60,14 +61,19 @@ import { CertificateTrustPrompt } from '../components/HubSignIn';
 import {
   COMMAND_UI,
   currentSession,
+  cycledModels,
+  matchesModel,
   modelEfforts,
   MODES,
   sessionMode,
   sessionTitle,
 } from '../model/state';
 import { EFFORT_TEXT, MODE_TEXT } from './Composer';
+import { PlanUsageRows } from './PlanUsage';
 import { settingsSectionOf } from '../model/settings-sections';
 import { contextUsage } from '../model/context-usage';
+import { modelNote, openCodeText } from '../model/opencode-text';
+import { usePlanUsage } from '../model/plan-usage';
 import { shownTime } from '../model/time';
 import { armComposerFocus } from '../model/composer-focus';
 import { workspaceLabel } from '../model/workspace-label';
@@ -278,7 +284,13 @@ export function ModelsPage({ onDialog }: { onDialog: Props['onDialog'] }) {
   // Why refresh found no list: an endpoint that does not list its models (an Anthropic-style
   // path without GET /v1/models) still takes a model id typed here.
   const [unlisted, setUnlisted] = useState('');
+  // The list is the one from before: its date, and why there is no newer one
+  const [kept, setKept] = useState('');
   const session = currentSession(snapshot);
+  // OpenCode's list alone says how a model is asked: an id it does not have is looked up there, and has no price
+  const openCode = snapshot.settings.protocol === OPENCODE_PROTOCOL;
+  const planUsage = usePlanUsage(runtime, snapshot);
+  const cycled = cycledModels(snapshot);
   // models.dev prices are in US dollars per million tokens
   const usageModel = snapshot.models.find((item) => item.id === session.model);
   const price = (value: number | null | undefined) =>
@@ -286,7 +298,7 @@ export function ModelsPage({ onDialog }: { onDialog: Props['onDialog'] }) {
       ? 'N/A'
       : t('{amount} per million tokens', { amount: '$' + value });
   const models = snapshot.models.filter((model) =>
-    (model.id + ' ' + model.provider).includes(query),
+    matchesModel(query, model.id, model.name, model.provider),
   );
   const choose = (id: string, listed = true) =>
     perform(async () => {
@@ -323,13 +335,18 @@ export function ModelsPage({ onDialog }: { onDialog: Props['onDialog'] }) {
                   const found = (await runtime.request('discover-models')) as {
                     status?: string;
                     detail?: string;
+                    kept?: boolean;
                   };
+                  setKept(found?.kept ? openCodeText(found.detail ?? '') : '');
                   if (found?.status === 'failed') {
-                    setUnlisted(found.detail || t('model discovery failed'));
+                    setUnlisted(
+                      openCodeText(found.detail ?? '') ||
+                        t('model discovery failed'),
+                    );
                     return;
                   }
                   setUnlisted('');
-                  notify(t('models refreshed'));
+                  if (!found?.kept) notify(t('models refreshed'));
                 })
               }
             >
@@ -356,10 +373,17 @@ export function ModelsPage({ onDialog }: { onDialog: Props['onDialog'] }) {
       </div>
       {unlisted && (
         <p className={`${BASE.meta} panel-note`} role="status">
-          {t(
-            'The endpoint did not list its models ({detail}). Search for the model id below and use it.',
-            { detail: unlisted },
-          )}
+          {openCode
+            ? unlisted
+            : t(
+                'The endpoint did not list its models ({detail}). Search for the model id below and use it.',
+                { detail: unlisted },
+              )}
+        </p>
+      )}
+      {kept && (
+        <p className={`${BASE.meta} panel-note`} role="status">
+          {t('Not refreshed: {detail}', { detail: kept })}
         </p>
       )}
       <section className={`${SECTION} settings-block first`}>
@@ -425,16 +449,19 @@ export function ModelsPage({ onDialog }: { onDialog: Props['onDialog'] }) {
                   className={ROW_PARTS.title}
                   onClick={() => setSelected(model.id)}
                 >
-                  {model.id}
+                  {model.name ?? model.id}
                 </button>
                 <div className={ROW_PARTS.meta}>
-                  <span>{model.provider}</span>
+                  <span>{model.name ? model.id : model.provider}</span>
                   <span>
                     {t('{size} context', {
                       size: model.contextWindow?.toLocaleString() ?? 'N/A',
                     })}
                   </span>
                   <span>{model.vision ? t('text + image') : t('text')}</span>
+                  {model.note && (
+                    <span className="model-note">{modelNote(model.note)}</span>
+                  )}
                 </div>
               </div>
               <div className={ROW_PARTS.side}>
@@ -445,16 +472,11 @@ export function ModelsPage({ onDialog }: { onDialog: Props['onDialog'] }) {
                     label={null}
                     title={t('include in model cycling')}
                     aria-label={t('cycle {model}', { model: model.id })}
-                    checked={
-                      !snapshot.settings.enabledModels.length ||
-                      snapshot.settings.enabledModels.includes(model.id)
-                    }
+                    checked={cycled.includes(model.id)}
                     onChange={(event) =>
                       perform(() =>
                         runtime.change((state) => {
-                          const enabled = state.settings.enabledModels.length
-                            ? state.settings.enabledModels
-                            : state.models.map((item) => item.id);
+                          const enabled = cycledModels(state);
                           state.settings.enabledModels = event.target.checked
                             ? [...new Set([...enabled, model.id])]
                             : enabled.filter((id) => id !== model.id);
@@ -472,13 +494,15 @@ export function ModelsPage({ onDialog }: { onDialog: Props['onDialog'] }) {
               </div>
             </li>
           ))}
-          {!snapshot.modelsListed && !models.length && query.trim() && (
-            <li className={rowClass()}>
-              <Button onClick={() => choose(query.trim(), false)}>
-                {t('use “{model}”', { model: query.trim() })}
-              </Button>
-            </li>
-          )}
+          {(!snapshot.modelsListed || openCode) &&
+            !models.length &&
+            query.trim() && (
+              <li className={rowClass()}>
+                <Button onClick={() => choose(query.trim(), false)}>
+                  {t('use “{model}”', { model: query.trim() })}
+                </Button>
+              </li>
+            )}
         </ul>
       </section>
       <section className={`${SECTION} settings-block`}>
@@ -515,15 +539,24 @@ export function ModelsPage({ onDialog }: { onDialog: Props['onDialog'] }) {
       </section>
       <section className={`${SECTION} settings-block`}>
         <h2 className={SECTION_PARTS.title}>{t('usage')}</h2>
+        {planUsage?.state === 'read' && <PlanUsageRows usage={planUsage} />}
         <Facts
           values={{
-            [t('input price')]: price(usageModel?.inputPrice),
-            [t('output price')]: price(usageModel?.outputPrice),
+            ...(openCode
+              ? {}
+              : {
+                  [t('input price')]: price(usageModel?.inputPrice),
+                  [t('output price')]: price(usageModel?.outputPrice),
+                }),
             [t('cache usage')]: contextUsage(session).cache,
-            [t('source')]:
-              runtime.mode === 'live'
-                ? t('models.dev and your settings')
-                : 'sample catalog; no endpoint queried',
+            ...(openCode
+              ? {}
+              : {
+                  [t('source')]:
+                    runtime.mode === 'live'
+                      ? t('models.dev and your settings')
+                      : 'sample catalog; no endpoint queried',
+                }),
           }}
         />
       </section>

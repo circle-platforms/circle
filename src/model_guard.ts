@@ -247,7 +247,23 @@ export function errorCodes(error: unknown): string[] {
     ),
   ];
 }
+/**
+ * A refusal for a limit of the plan that is used up, as the service's own account of the plan says:
+ * sending the request again before the limit resets changes nothing. `resetsAt` is that time in
+ * milliseconds, where the service names it.
+ */
+export class PlanLimitReached extends Error {
+  constructor(
+    message: string,
+    cause: unknown,
+    readonly resetsAt?: number,
+  ) {
+    super(message, { cause });
+    this.name = 'PlanLimitReached';
+  }
+}
 export function errorKind(error: unknown): RetryKind | undefined {
+  if (error instanceof PlanLimitReached) return undefined;
   if (isContextLimitError(error)) return undefined;
   if (error instanceof StreamStalled) return 'timeout';
   if (error instanceof TextRepetitionLoop || error instanceof MissingFinish)
@@ -712,7 +728,15 @@ export class ModelGuard {
           notice({ event: 'missing_finish', truncated: error.output });
           return error.partial;
         }
-        const kind = errorKind(error);
+        // The end of a plan's limit is waited for where nobody sits before the request, or a person has
+        // set how long: whoever watches is told at once.
+        const lifts =
+          error instanceof PlanLimitReached &&
+          (patience ||
+            budgets.rate_limit.deadlineMs > BUDGETS.rate_limit.deadlineMs)
+            ? error.resetsAt
+            : undefined;
+        const kind = lifts === undefined ? errorKind(error) : 'rate_limit';
         // A timeout or a dropped connection is sent again even after part of the answer
         // came (a proxy's own timeout drops it): nothing of that part is kept
         if (
@@ -763,7 +787,11 @@ export class ModelGuard {
         // The endpoint said when to come back, and that is after this request's last try: asking again before then
         // only delays its answer. A monthly quota that reset sixteen days later kept each agent silent for ten minutes.
         const comeBackMs =
-          kind === 'rate_limit' ? retryAfterMs(error) : undefined;
+          lifts !== undefined
+            ? Math.max(0, lifts - now()) + 1000
+            : kind === 'rate_limit'
+              ? retryAfterMs(error)
+              : undefined;
         const waitMs =
           comeBackMs ??
           backoffMs(kind, retries, error, this.options.random, budgets);

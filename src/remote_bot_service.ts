@@ -11,6 +11,7 @@ import lockfile from 'proper-lockfile';
 import { confinementStatus } from './confinement.js';
 import { connectionModels } from './connection_models.js';
 import { PROVIDER_PRESETS, providerPreset } from './providers.js';
+import { OPENCODE_PROTOCOL } from './protocols.js';
 import {
   BotError,
   RemoteBot,
@@ -159,7 +160,8 @@ export function renewalToken(delegation: unknown): string {
 /**
  * The model services the host has presets for, as the Hub's console lists them for its model form: which protocol each speaks, the
  * address it is reached at, and whether the person has to give the address (a service of their own, or one whose address belongs to
- * their account). A service that signs in (a ChatGPT plan) has no key to enter, and is not offered.
+ * their account). A service that signs in (a ChatGPT plan) has no key to enter, and is not offered; nor is OpenCode, whose own
+ * model list a bot does not keep yet.
  */
 export function providerList(): Array<{
   id: string;
@@ -170,7 +172,7 @@ export function providerList(): Array<{
   source: 'endpoint' | 'preset';
 }> {
   return PROVIDER_PRESETS.flatMap((item) =>
-    item.source === 'signin'
+    item.source === 'signin' || item.protocol === OPENCODE_PROTOCOL
       ? []
       : [
           {
@@ -219,6 +221,8 @@ export async function providerModels(op: {
     const preset = providerPreset(op.provider);
     if (preset.source === 'signin')
       throw new Error('this provider signs in and takes no key');
+    if (preset.protocol === OPENCODE_PROTOCOL)
+      throw new Error('a bot cannot use this provider yet');
     found = await connectionModels(
       op.base_url || preset.baseUrl,
       key,

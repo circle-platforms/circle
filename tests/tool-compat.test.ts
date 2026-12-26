@@ -192,6 +192,10 @@ test('tool exceptions redact known credential shapes before model context and pe
   assert.ok(!result.content.includes('123456789abcdef'));
   assert.equal(model.requests[1]!.messages.at(-1)!.content, result.content);
   assert.match(redact('token=hello'), /token=\*\*\*/);
+  assert.equal(
+    redact('{"value":"oc_sk_synthetic0123456789"}'),
+    '{"value":"***"}',
+  );
 });
 test('a value that does not match its pattern is told the field description and examples, or the pattern cut at 120 characters, in the next request', async (t) => {
   const root = scratch(t);

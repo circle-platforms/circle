@@ -142,7 +142,8 @@ const host = {
   setTheme: async () => {},
   browserState: async () => ({ sessionId: 'none' }),
   runtimeCommand: async (command: RuntimeCommand) => {
-    if (command.name !== 'workspace-service') commands.push(command);
+    if (!['workspace-service', 'plan-usage'].includes(command.name))
+      commands.push(command);
     if (
       command.name === 'confirm-version-upgrade' &&
       snapshot.versionRequirement

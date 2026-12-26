@@ -2,10 +2,21 @@ import { readFileSync, statSync, mkdirSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { join } from 'node:path';
 import { isRecord, writePrivateJson, type CircleSettings } from './settings.js';
-import { apiFamily, isProtocol } from './protocols.js';
-import { EFFORT_LEVELS } from './effort.js';
-import { exactEndpointPreset, type ProviderPreset } from './providers.js';
 import {
+  apiFamily,
+  isProtocol,
+  OPENCODE_PROTOCOL,
+  pricedPerCall,
+} from './protocols.js';
+import { EFFORT_LEVELS } from './effort.js';
+import {
+  exactEndpointPreset,
+  isModelStudio,
+  type ProviderPreset,
+} from './providers.js';
+import { OpenCodeLists, type OpenCodeModel } from './opencode.js';
+import {
+  switchWithoutLevels,
   ROUTES_URL,
   slimRoutes,
   validControls,
@@ -57,6 +68,12 @@ export interface ModelFacts extends ReasoningControls {
   connectionProvider?: string;
   /** Whether models.dev says the model reads images. */
   imageInput?: boolean;
+  /** The model is asked to reason with `thinking: {type: "adaptive"}`, and there is no depth to choose. */
+  thinkingSwitch?: boolean;
+}
+/** A Claude model says itself how it reasons (model_profiles.ts). */
+export function isClaude(model: string): boolean {
+  return Boolean(model.toLowerCase().split('/').at(-1)?.startsWith('claude'));
 }
 const SDK_HOSTS: Record<string, string> = {
   'api.anthropic.com': 'anthropic',
@@ -236,6 +253,17 @@ export function windowOverrides(raw: unknown): Record<string, number> {
     ),
   );
 }
+/**
+ * On Messages, a model that lists a switch and no levels is asked to reason, and for how long is
+ * left to it: a number of tokens would be a limit, under which such a model answers worse.
+ */
+function withThinkingSwitch(facts: ModelFacts, protocol?: string): ModelFacts {
+  return protocol === 'anthropic' &&
+    !isClaude(facts.model) &&
+    switchWithoutLevels(facts)
+    ? { ...facts, effortLevels: [], thinkingSwitch: true }
+    : facts;
+}
 function find(
   models: Record<string, CatalogEntry>,
   name: string,
@@ -313,11 +341,14 @@ export class ModelCatalog {
   private factsCache = new Map<string, ModelFacts>();
   /** Models whose endpoint itself refused pictures, that no catalog lists. */
   private imageRejectors = new Set<string>();
+  /** The model lists of OpenCode connections, kept in the data folder. */
+  readonly openCode: OpenCodeLists;
   constructor(
     readonly home: string,
     readonly options: CatalogOptions = {},
   ) {
     this.cachePath = join(home, 'cache', 'models-dev.json');
+    this.openCode = new OpenCodeLists(home);
     let data: unknown = options.data;
     if (data) this.source = 'injected';
     else {
@@ -348,10 +379,10 @@ export class ModelCatalog {
       : { schema: CATALOG_SCHEMA, providers: {} };
     if (!validCatalog(data)) this.source = 'none';
   }
-  /** Wire controls belong to the exact endpoint and protocol. Price fallback is independent. */
-  private routeProvider(baseUrl: string, protocol: string): string | undefined {
+  /** The catalog's providers at this very address. A plan and its vendor can share one. */
+  private routeProviders(baseUrl: string, protocol: string): string[] {
     const base = baseUrl.replace(/\/+$/, '');
-    if (!base) return undefined;
+    if (!base) return [];
     const matches = Object.entries(this.data.providers).filter(
       ([, provider]) => {
         const api = provider.api.replace(/\/+$/, '');
@@ -363,7 +394,12 @@ export class ModelCatalog {
         );
       },
     );
-    return matches.length === 1 ? matches[0]![0] : undefined;
+    return matches.map(([id]) => id);
+  }
+  /** Wire controls belong to the exact endpoint and protocol. Price fallback is independent. */
+  private routeProvider(baseUrl: string, protocol: string): string | undefined {
+    const matches = this.routeProviders(baseUrl, protocol);
+    return matches.length === 1 ? matches[0] : undefined;
   }
   presetModels(preset: ProviderPreset): string[] {
     const route = this.data.routes?.[preset.id];
@@ -375,12 +411,81 @@ export class ModelCatalog {
       .filter(([, model]) => model.chat === true)
       .map(([name]) => name);
   }
+  /** What OpenCode's list says of a model: `listed`, or the kept list's entry of now. */
+  private openCodeFacts(
+    model: string,
+    settings: Pick<CircleSettings, 'auth' | 'models'>,
+    profileWindow: number | undefined,
+    listed: OpenCodeModel | undefined,
+  ): ModelFacts {
+    const own = settings.models[model] ?? {};
+    const window = this.windowOverride(model, settings);
+    const contextWindow =
+      window ??
+      listed?.context ??
+      (whole(profileWindow) ? profileWindow : FALLBACK_WINDOW);
+    const windowSource: ModelFacts['windowSource'] =
+      window !== undefined
+        ? 'settings'
+        : listed?.context
+          ? 'provider'
+          : whole(profileWindow)
+            ? 'profile'
+            : 'fallback';
+    const image =
+      typeof own.images === 'boolean'
+        ? own.images
+        : (listed?.image ??
+          (this.imageRejectors.has(model) ? false : undefined));
+    return withThinkingSwitch(
+      {
+        model,
+        contextWindow,
+        windowKnown: windowSource !== 'fallback',
+        windowSource,
+        outputLimit: whole(own.output_limit)
+          ? own.output_limit
+          : listed?.output,
+        inputLimit: whole(own.input_limit) ? own.input_limit : listed?.input,
+        provider: OPENCODE_PROTOCOL,
+        priceProvider: '',
+        connectionProvider: OPENCODE_PROTOCOL,
+        effortLevels: listed?.effortLevels,
+        canDisableThinking: listed?.canDisableThinking,
+        offEffort: listed?.offEffort,
+        ...(image === undefined ? {} : { imageInput: image }),
+      },
+      listed?.protocol,
+    );
+  }
+  private windowOverride(
+    model: string,
+    settings: Pick<CircleSettings, 'models'>,
+  ): number | undefined {
+    const rawEnv = (
+      this.options.env ?? process.env
+    ).CIRCLE_MODEL_CTX?.trim().replaceAll('_', '');
+    const every = rawEnv && /^\d+$/.test(rawEnv) ? Number(rawEnv) : undefined;
+    return (
+      windowOverrides(settings.models)[model] ??
+      (whole(every) ? every : undefined)
+    );
+  }
+  /** `listed`: the entry of OpenCode's list that a conversation began with. */
   facts(
     model: string,
     settings: Pick<CircleSettings, 'auth' | 'models'>,
     profileWindow?: number,
+    listed?: OpenCodeModel,
   ): ModelFacts {
     model = model.trim();
+    if (settings.auth.protocol === OPENCODE_PROTOCOL)
+      return this.openCodeFacts(
+        model,
+        settings,
+        profileWindow,
+        listed ?? this.openCode.model(settings.auth.base_url, model),
+      );
     const key = JSON.stringify([
       model,
       settings.auth.base_url,
@@ -444,12 +549,7 @@ export class ModelCatalog {
       )
         priceItem = namedPrice;
     }
-    const overrides = windowOverrides(settings.models);
-    const rawEnv = (
-      this.options.env ?? process.env
-    ).CIRCLE_MODEL_CTX?.trim().replaceAll('_', '');
-    const every = rawEnv && /^\d+$/.test(rawEnv) ? Number(rawEnv) : undefined;
-    const override = overrides[model] ?? (whole(every) ? every : undefined);
+    const override = this.windowOverride(model, settings);
     const contextWindow =
       override ??
       windowItem?.[1].context ??
@@ -475,12 +575,13 @@ export class ModelCatalog {
         : windowItem?.[1].input,
       // A ChatGPT plan is not billed per token: its calls have no price.
       rates:
-        priceItem?.[1].cost && settings.auth.protocol !== 'chatgpt'
+        priceItem?.[1].cost && pricedPerCall(settings.auth.protocol)
           ? structuredClone(priceItem[1].cost)
           : undefined,
       provider: windowItem?.[0] ?? '',
-      priceProvider:
-        settings.auth.protocol === 'chatgpt' ? '' : (priceItem?.[0] ?? ''),
+      priceProvider: pricedPerCall(settings.auth.protocol)
+        ? (priceItem?.[0] ?? '')
+        : '',
     };
     const preset = exactEndpointPreset(
       settings.auth.base_url,
@@ -498,6 +599,17 @@ export class ModelCatalog {
       result.effortLevels = entry?.effortLevels;
       result.canDisableThinking = entry?.canDisableThinking;
       result.offEffort = entry?.offEffort;
+    } else if (settings.auth.protocol === 'anthropic') {
+      // Several providers at one address, as for MiniMax: what they all say of a model holds
+      const entries = this.routeProviders(
+        settings.auth.base_url,
+        settings.auth.protocol,
+      ).flatMap((id) => {
+        const { models } = providers[id]!;
+        return Object.hasOwn(models, model) ? [models[model]!] : [];
+      });
+      if (entries.length && entries.every(switchWithoutLevels))
+        result.canDisableThinking = true;
     }
     // Whether it reads images: `"models": {"name": {"images": true}}` in the settings where
     // models.dev is wrong; else what this endpoint's own entries say; else yes when any
@@ -521,8 +633,12 @@ export class ModelCatalog {
     // The endpoint itself refused pictures for a model no catalog lists
     if (result.imageInput === undefined && this.imageRejectors.has(model))
       result.imageInput = false;
-    this.factsCache.set(key, result);
-    return structuredClone(result);
+    // Model Studio's Messages takes `enabled` and `disabled`, not `adaptive`
+    const facts = isModelStudio(settings.auth.base_url)
+      ? result
+      : withThinkingSwitch(result, settings.auth.protocol);
+    this.factsCache.set(key, facts);
+    return structuredClone(facts);
   }
   /** Remember that the endpoint refused pictures for a model no catalog lists. */
   reportUnknownImage(model: string): void {
@@ -588,6 +704,7 @@ export class ModelCatalog {
   async close(): Promise<void> {
     this.closed = true;
     this.controller?.abort();
+    this.openCode.stop();
     await this.refreshing;
   }
 }

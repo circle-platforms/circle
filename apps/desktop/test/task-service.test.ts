@@ -1248,7 +1248,18 @@ test('deleting an owner cancels only its task runtimes and awaits model cleanup;
   assert.equal(service.getTask('b')!.state, 'cancelled');
   assert.equal(closed.has('b'), true);
   assert.equal(service.hasActiveSession('parent-b'), false);
+  assert.equal(service.taskAttempts('parent-b').length, 1);
+  const deleted = {
+    gone: (id: string) => id === 'parent-b',
+    used: async () => new Set<string>(),
+    stopped: () => false,
+  };
+  await service.forget(deleted);
+  assert.equal(service.getTask('b'), undefined);
+  assert.deepEqual(service.taskAttempts('parent-b'), []);
+  assert.deepEqual(service.ownedRuntimeSessions('parent-b'), []);
   await service.close();
+  await service.forget({ ...deleted, gone: () => true });
   await service.cancelSession('parent-a');
   assert.equal(service.ownedRuntimeSessions('parent-a').length, 3);
 });

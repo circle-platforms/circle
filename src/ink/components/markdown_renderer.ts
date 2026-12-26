@@ -1,7 +1,8 @@
 import { Lexer, type Token, type Tokens } from 'marked';
 import { decodeHTML } from 'entities';
 import { splitAutolink } from '../../autolink.js';
-import { palette, sgrJoin } from '../theme.js';
+import { Kept } from '../kept.js';
+import { palette, paletteRev, sgrJoin } from '../theme.js';
 import { stringWidth, stripAnsi, wrap } from '../string_width.js';
 import { highlightLine } from '../highlight.js';
 export interface MarkdownStyle {
@@ -141,18 +142,44 @@ const NO_LINE_START = new Set(
 );
 const NO_LINE_END = new Set(Array.from('(（[【〔〈《「『“‘«‹{｛'));
 const isDigitGlyph = (text: string): boolean => /^\d$/.test(text);
+// The rows of a paragraph, a table cell or a line of code: a reply being written is laid out
+// again for every piece that arrives, and all of it but the end is what it was before.
+const laid = new Kept<string[]>(1_000_000);
+function keptRows(parts: unknown[], make: () => string[]): string[] {
+  return laid.of([paletteRev(), ...parts].join('\0'), make);
+}
 function rowsFor(
-  spans: Span[],
+  source: Span[],
   width = 80,
   options: MarkdownStyle,
   wordWrap = true,
 ): string[] {
+  const base = (options.background ?? '') + (options.base ?? palette().text);
+  const spans = source.map(({ text, style }) => ({
+    text: terminalText(text),
+    style,
+  }));
+  return keptRows(
+    [
+      width,
+      wordWrap,
+      base,
+      ...spans.flatMap(({ style, text }) => [style, text]),
+    ],
+    () => wrapSpans(spans, width, base, wordWrap),
+  );
+}
+function wrapSpans(
+  spans: Span[],
+  width: number,
+  base: string,
+  wordWrap: boolean,
+): string[] {
   const p = palette();
-  const base = (options.background ?? '') + (options.base ?? p.text);
   const glyphs = spans.flatMap((span) =>
     [
       ...new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(
-        terminalText(span.text),
+        span.text,
       ),
     ].map(({ segment }) => ({
       text: segment,
@@ -328,11 +355,14 @@ function blocks(
             p.faint + lang.slice(0, room) + p.reset + p.panel_bg + p.text,
           ),
         );
-      rows.push(
-        ...wrap(code.text.replace(/\n$/, ''), room).map((line) =>
-          paint(line, lang ? highlightLine(lang, line) : line),
-        ),
-      );
+      for (const source of code.text.replace(/\n$/, '').split('\n'))
+        rows.push(
+          ...keptRows([width, 'code', lang, source], () =>
+            wrap(source, room).map((line) =>
+              paint(line, lang ? highlightLine(lang, line) : line),
+            ),
+          ),
+        );
     } else if (token.type === 'blockquote')
       rows.push(
         ...blocks(token.tokens ?? [], Math.max(1, width - 2), options).map(

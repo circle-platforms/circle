@@ -23,6 +23,7 @@ import type {
   TerminalReplay,
 } from '../src/workspace/terminal.ts';
 import type { WorkspaceServiceEvent } from '../src/workspace-protocol.ts';
+import { patience } from './helpers/patience.mjs';
 const interactiveShell =
   process.platform === 'win32' ? { args: ['/d', '/q'] } : { shell: '/bin/sh' };
 
@@ -479,6 +480,208 @@ test('a workspace that ran automatic delivery in an earlier version opens, repla
   assert.equal(await readFile(ledger, 'utf8'), saved);
   await rm(root, { recursive: true, force: true });
   await rm(data, { recursive: true, force: true });
+});
+test('the journal tells of new terminal output and leaves the text to the log of the terminal', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'circle-output-notice-'));
+  const data = await mkdtemp(path.join(tmpdir(), 'circle-output-data-'));
+  const events: WorkspaceServiceEvent[] = [];
+  let text = '';
+  let cursor = 0;
+  let reading = Promise.resolve();
+  const service: WorkspaceServices = new WorkspaceServices({
+    workspaceRoot: root,
+    dataDir: data,
+    runtimeExecutable: process.execPath,
+    ghPath: 'unused',
+    emit: (event) => {
+      events.push(event);
+      if (event.service !== 'terminal') return;
+      // As the window does: what is new since its cursor, whenever it is told of any
+      reading = reading.then(async () => {
+        let page: TerminalReplay;
+        do {
+          page = await service.terminals.replay('s', event.resourceId, cursor);
+          for (const { kind, data } of page.events)
+            if (kind === 'data') text += data;
+          cursor = page.nextSequence;
+        } while (page.hasMore);
+      });
+    },
+  });
+  try {
+    await service.call('s', 'terminal', 'create', {
+      command: {
+        file: process.execPath,
+        args: [
+          '-e',
+          "for (let i = 0; i < 300; i++) console.log('LINE_' + i); setInterval(() => {}, 1000)",
+        ],
+      },
+    });
+    // It runs on: a notice of output comes, however late
+    const told = () =>
+      text.includes('LINE_299') &&
+      events.some(({ data }) => data.kind === 'data');
+    for (const end = Date.now() + patience(10_000); !told();) {
+      assert.ok(Date.now() < end, 'the window was not told of all output');
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    await reading;
+    for (let i = 0; i < 300; i++) assert.ok(text.includes(`LINE_${i}`), `${i}`);
+    assert.equal(JSON.stringify(events).includes('LINE_7'), false);
+    const journal = path.join(service.directory, 'events.jsonl');
+    assert.equal((await readFile(journal, 'utf8')).includes('LINE_7'), false);
+  } finally {
+    await service.dispose();
+    await rm(root, { recursive: true, force: true });
+    await rm(data, { recursive: true, force: true });
+  }
+});
+test(
+  'a program that prints waits for the journal, and does not run ahead of what a window is told',
+  { skip: process.platform === 'win32' },
+  async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'circle-output-pace-'));
+    const data = await mkdtemp(path.join(tmpdir(), 'circle-output-pace-data-'));
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const service = new WorkspaceServices({
+      workspaceRoot: root,
+      dataDir: data,
+      runtimeExecutable: process.execPath,
+      ghPath: 'unused',
+      // Without a wait for the disk: only what is held here holds the program up
+      eventStreamOptions: { beforeWrite: () => held, sync: false },
+      emit: () => {},
+    });
+    const printed = 1024 * 1024;
+    try {
+      const terminal = await service.terminals.create({
+        owner: 's',
+        sessionId: 's',
+        command: {
+          file: process.execPath,
+          args: ['-e', `process.stdout.write('x'.repeat(${printed}))`],
+        },
+      });
+      const log = path.join(
+        service.directory,
+        'terminals',
+        terminal.id,
+        'events.jsonl',
+      );
+      // Held up, it stops: its log does not grow for a while
+      let size = 0;
+      for (let still = 0; still < 20;) {
+        await new Promise((resolve) => setTimeout(resolve, 25));
+        const now = (await stat(log)).size;
+        still = now && now === size ? still + 1 : 0;
+        size = now;
+      }
+      assert.ok(size < printed / 2, `${size} bytes`);
+      assert.equal(service.terminals.listNow('s')[0]!.status, 'running');
+      release();
+      for (const end = Date.now() + patience(20_000); ;) {
+        if (service.terminals.listNow('s')[0]!.status === 'exited') break;
+        assert.ok(Date.now() < end, 'the command did not go on');
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      assert.ok((await stat(log)).size > printed);
+    } finally {
+      release();
+      await service.dispose();
+      await rm(root, { recursive: true, force: true });
+      await rm(data, { recursive: true, force: true });
+    }
+  },
+);
+test('a command that ended waits for no notice of what it printed, however slow the journal is', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'circle-output-end-'));
+  const data = await mkdtemp(path.join(tmpdir(), 'circle-output-end-data-'));
+  const kinds: unknown[] = [];
+  const service = new WorkspaceServices({
+    workspaceRoot: root,
+    dataDir: data,
+    runtimeExecutable: process.execPath,
+    ghPath: 'unused',
+    eventStreamOptions: {
+      beforeWrite: () => new Promise((resolve) => setTimeout(resolve, 200)),
+    },
+    emit: (event) => kinds.push(event.data.kind),
+  });
+  try {
+    // Many small pieces: a notice for each would take far longer than its end may
+    const { id } = await service.terminals.create({
+      owner: 's',
+      sessionId: 's',
+      command: {
+        file: process.execPath,
+        args: [
+          '-e',
+          "let i = 0; const timer = setInterval(() => { console.log('LINE_' + i); if (++i === 200) clearInterval(timer); }, 5)",
+        ],
+      },
+    });
+    for (const end = Date.now() + patience(20_000); ;) {
+      if (service.terminals.listNow('s')[0]!.status === 'exited') break;
+      assert.ok(Date.now() < end, 'the command did not end');
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    await service.terminals.close('s', id);
+    assert.equal(kinds.at(-1), 'exit');
+    const { events } = await service.terminals.replay('s', id, 0, 2000);
+    const pieces = events.filter(({ kind }) => kind === 'data');
+    assert.match(pieces.map((event) => event.data).join(''), /LINE_199/);
+    const told = kinds.filter((kind) => kind === 'data').length;
+    assert.ok(told && told < pieces.length / 2, `${told}/${pieces.length}`);
+  } finally {
+    await service.dispose();
+    await rm(root, { recursive: true, force: true });
+    await rm(data, { recursive: true, force: true });
+  }
+});
+test('a changed file is told by its path, without the listing of its folder', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'circle-change-notice-'));
+  const data = await mkdtemp(path.join(tmpdir(), 'circle-change-data-'));
+  for (let i = 0; i < 300; i++)
+    await writeFile(path.join(root, `listed-${i}.txt`), String(i));
+  const events: WorkspaceServiceEvent[] = [];
+  const service = new WorkspaceServices({
+    workspaceRoot: root,
+    dataDir: data,
+    runtimeExecutable: process.execPath,
+    ghPath: 'unused',
+    emit: (event) => events.push(event),
+  });
+  try {
+    await service.call('s', 'documents', 'refresh');
+    // The first listing tells of every file
+    await service.replay();
+    events.length = 0;
+    await writeFile(path.join(root, 'listed-7.txt'), 'changed');
+    await writeFile(path.join(root, 'new.txt'), 'new');
+    await rm(path.join(root, 'listed-8.txt'));
+    await service.call('s', 'documents', 'refresh');
+    await service.replay();
+    const changes = events.flatMap(
+      ({ data }) =>
+        (data.snapshot as { changes: { kind: string; file: object }[] })
+          .changes,
+    );
+    assert.deepEqual(
+      changes.sort((a, b) => a.kind.localeCompare(b.kind)),
+      [
+        { kind: 'added', file: { path: 'new.txt' } },
+        { kind: 'changed', file: { path: 'listed-7.txt' } },
+        { kind: 'removed', file: { path: 'listed-8.txt' } },
+      ],
+    );
+    assert.equal(JSON.stringify(events).includes('listed-9.txt'), false);
+  } finally {
+    await service.dispose();
+    await rm(root, { recursive: true, force: true });
+    await rm(data, { recursive: true, force: true });
+  }
 });
 test('concurrent disposal shares completion and late sources are not reported as disk failures', async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'circle-service-close-'));

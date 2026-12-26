@@ -1,6 +1,13 @@
 import { DatabaseSync } from 'node:sqlite';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
+import { setImmediate as nextTick } from 'node:timers/promises';
+import {
+  filesNamedIn,
+  filesToldIn,
+  TOLD,
+  wordsNaming,
+} from './conversation_files.js';
 import { DATABASE_BUSY_MESSAGE, desktopText } from './locale.js';
 import { ensureHome, normalizeWorkspace } from './paths.js';
 import type { Message } from './types.js';
@@ -30,6 +37,7 @@ import {
   repairedTitle,
 } from './session_title.js';
 import type { SessionGoal } from './session_automation.js';
+import type { AgentOrigin } from './workflows.js';
 export interface Session {
   id: string;
   workspace: string;
@@ -49,6 +57,8 @@ export interface Session {
   title_locked?: number;
   /** A display title for a child. The original type and task stay in title for call matching. */
   agent_summary?: string | null;
+  /** What a workflow's run knows a child as, as JSON: `readAgentOrigin` reads it. */
+  agent_origin?: string | null;
 }
 export interface Checkpoint {
   id: string;
@@ -106,11 +116,26 @@ export interface ContextState {
   /** Messages whose images and PDFs requests leave out, to make room for newer ones. */
   droppedMedia?: string[];
 }
+/** The context state of a session at one head, and what decided it: a context version, context_projections or neither. */
+interface KeptContext {
+  head: string | null | undefined;
+  state: ContextState;
+  from: 'version' | 'legacy' | 'nothing';
+}
 export const emptyContextState = (): ContextState => ({
   prunedIds: [],
   stripThinkingIds: [],
   offloaded: {},
 });
+/** Gives everything else in the process its turn when 10 ms have passed since the last. */
+function pauses(): () => Promise<void> {
+  let until = performance.now() + 10;
+  return async () => {
+    if (performance.now() < until) return;
+    await nextTick();
+    until = performance.now() + 10;
+  };
+}
 const STORE_BUSY_MS = 5000;
 const STORE_OPEN_ATTEMPTS = 6;
 
@@ -138,6 +163,11 @@ export function databaseOpenError(error: unknown): Error {
   return friendly;
 }
 
+/**
+ * How many sessions keep their context state: all the subagents of a conversation are asked for
+ * in one pass, in the same order each time, and one workflow run can start a thousand of them.
+ */
+const CONTEXTS_KEPT = 2048;
 /** How many turns of file changes one session keeps for /rewind, as /undo keeps 40 turns. */
 const REWIND_TURNS = 40;
 export const INTERRUPTED_TOOL_RESULT =
@@ -167,6 +197,8 @@ function openDatabase(
       CREATE TABLE IF NOT EXISTS checkpoints (id TEXT PRIMARY KEY, session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE, parent TEXT REFERENCES checkpoints(id), message TEXT NOT NULL, created REAL NOT NULL);
       CREATE INDEX IF NOT EXISTS checkpoints_session ON checkpoints(session_id);
       CREATE INDEX IF NOT EXISTS checkpoints_session_created ON checkpoints(session_id, created);
+      -- What a deleted message was the parent of is looked up for each one, in the whole history without this
+      CREATE INDEX IF NOT EXISTS checkpoints_parent ON checkpoints(parent);
       CREATE TABLE IF NOT EXISTS context_projections (session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE, at_checkpoint TEXT NOT NULL, summary TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS context_versions (version INTEGER PRIMARY KEY AUTOINCREMENT, checkpoint_id TEXT NOT NULL REFERENCES checkpoints(id) ON DELETE CASCADE, state TEXT NOT NULL, created REAL NOT NULL);
       CREATE INDEX IF NOT EXISTS context_versions_checkpoint ON context_versions(checkpoint_id, version);
@@ -186,6 +218,8 @@ function openDatabase(
           db.exec('ALTER TABLE sessions ADD COLUMN parent_id TEXT');
         if (!columns.some((row) => row.name === 'agent_summary'))
           db.exec('ALTER TABLE sessions ADD COLUMN agent_summary TEXT');
+        if (!columns.some((row) => row.name === 'agent_origin'))
+          db.exec('ALTER TABLE sessions ADD COLUMN agent_origin TEXT');
         if (!columns.some((row) => row.name === 'title_locked'))
           db.exec(
             'ALTER TABLE sessions ADD COLUMN title_locked INTEGER NOT NULL DEFAULT 0',
@@ -309,19 +343,19 @@ export class CheckpointStore {
   // count does not add up, it reads them all again. Shared like messageCache: callers must
   // not modify them.
   private checkpointCache = new Map<string, CheckpointRows>();
-  // One recent head per session, bounded independently of conversation length.
-  // SQLite's data_version covers other connections and clears it all; this connection's
-  // writes drop or move only the entry of the session they wrote, so a subagent's write
-  // does not make every other session walk its chain again. `legacy` marks a state the
-  // context_projections fallback decided, which depends on the messages of the branch.
-  private contextCache = new Map<
-    string,
-    { head: string | null | undefined; state: ContextState; legacy: boolean }
-  >();
+  // One recent head per session, bounded independently of conversation length. This
+  // connection's writes drop or move only the entry of the session they wrote; after another
+  // connection's commit, dropChangedContexts drops the entries that commit can have changed.
+  private contextCache = new Map<string, KeptContext>();
+  private readonly contextLimit: number;
   private contextCacheVersion?: number;
+  // The newest context version when another connection's commits were last looked at.
+  private contextNewest = 0;
   // Moved on every write, so callers can tell whether a derived view of the store
   // (the subagent rows) is still current without re-querying.
   private writeVersion = 0;
+  /** For how long the history is looked through before everything else has its turn, in milliseconds. */
+  atOnce = 10;
   // This connection's writes to each session. Never reset, not even when a session is
   // deleted: a session made again under the same id must not repeat an earlier count.
   private sessionWrites = new Map<string, number>();
@@ -361,8 +395,12 @@ export class CheckpointStore {
     for (const id of sessionIds)
       this.sessionWrites.set(id, this.writesTo(id) + 1);
   }
-  constructor(home?: string, hooks?: { onBusy?: () => void }) {
+  constructor(
+    home?: string,
+    hooks?: { onBusy?: () => void; contextLimit?: number },
+  ) {
     this.home = home;
+    this.contextLimit = hooks?.contextLimit ?? CONTEXTS_KEPT;
     this.db = openDatabase(
       home ? join(ensureHome(home), 'circle.sqlite') : ':memory:',
       hooks?.onBusy,
@@ -676,6 +714,29 @@ export class CheckpointStore {
       .prepare('SELECT * FROM sessions WHERE parent_id=? ORDER BY created,id')
       .all(parentId) as unknown as Session[];
   }
+  /** The subagents of a conversation and theirs, each followed by its own, in the order of `children`. */
+  descendants(sessionId: string): Session[] {
+    const rows = this.db
+      .prepare(
+        `WITH RECURSIVE family(id) AS (
+           SELECT id FROM sessions WHERE parent_id = ?
+           UNION SELECT s.id FROM sessions s JOIN family f ON s.parent_id = f.id)
+         SELECT s.* FROM sessions s JOIN family f ON s.id = f.id ORDER BY s.created, s.id`,
+      )
+      .all(sessionId) as unknown as Session[];
+    const started = new Map<string, Session[]>();
+    for (const row of rows) {
+      const siblings = started.get(row.parent_id!);
+      if (siblings) siblings.push(row);
+      else started.set(row.parent_id!, [row]);
+    }
+    const below = (id: string): Session[] => {
+      const own = started.get(id) ?? [];
+      started.delete(id);
+      return own.flatMap((row) => [row, ...below(row.id)]);
+    };
+    return below(sessionId);
+  }
   /**
    * Replace a title saved by an older build (reasoning text, or `150` cut from
    * `1500`) with the short title of the first message. A rename is not
@@ -705,6 +766,16 @@ export class CheckpointStore {
     this.writeVersion++;
     this.wrote([id]);
     return true;
+  }
+  /** Keeps what a workflow's run knows a child as. It is written once, as the child starts. */
+  saveAgentOrigin(id: string, origin: AgentOrigin): void {
+    this.db
+      .prepare(
+        'UPDATE sessions SET agent_origin = ? WHERE id = ? AND parent_id IS NOT NULL',
+      )
+      .run(JSON.stringify(origin), id);
+    this.writeVersion++;
+    this.wrote([id]);
   }
   rename(id: string, title: string, locked = false): void {
     const pending = this.deferred.get(id);
@@ -923,7 +994,7 @@ export class CheckpointStore {
       // A legacy summary counts only when its message is on the branch: read it again.
       const context = this.contextCache.get(sessionId);
       if (context?.head === session.head) {
-        if (context.legacy) this.contextCache.delete(sessionId);
+        if (context.from === 'legacy') this.contextCache.delete(sessionId);
         else context.head = head;
       }
       this.writeVersion++;
@@ -977,13 +1048,31 @@ export class CheckpointStore {
     if (!parent) throw new Error('unknown session');
     return this.importGraph(this.exportGraph(sessionId, head, true), workspace);
   }
-  delete(sessionId: string, beforeDelete?: (ids: string[]) => void): void {
-    this.writing([sessionId], () => this.deleteTree(sessionId, beforeDelete));
-  }
-  private deleteTree(
-    sessionId: string,
+  /** Deletes conversations with their subagents, all of them or none. */
+  delete(
+    sessionIds: string | readonly string[],
     beforeDelete?: (ids: string[]) => void,
   ): void {
+    const roots = [sessionIds].flat();
+    this.writing(roots, () => this.deleteTrees(roots, beforeDelete));
+  }
+  private deleteTrees(
+    roots: readonly string[],
+    beforeDelete?: (ids: string[]) => void,
+  ): void {
+    const ids = [...new Set(roots.flatMap((id) => [...this.family(id)]))];
+    // The roots are already leased, so a second store cannot attach new children
+    // between discovery and delete. Nested acquisition only needs descendants.
+    this.writing(
+      ids.filter((id) => !roots.includes(id)),
+      () => {
+        beforeDelete?.(ids);
+        this.deleteOwned(ids);
+      },
+    );
+  }
+  /** A conversation and its subagents, and theirs. */
+  family(sessionId: string): Set<string> {
     const ids = new Set<string>();
     const collect = (id: string): void => {
       if (ids.has(id)) throw new Error('session parent cycle');
@@ -991,35 +1080,132 @@ export class CheckpointStore {
       for (const child of this.children(id)) collect(child.id);
     };
     collect(sessionId);
-    // The root is already leased, so a second store cannot attach new children
-    // between discovery and delete. Nested acquisition only needs descendants.
-    this.writing(
-      [...ids].filter((id) => id !== sessionId),
-      () => {
-        beforeDelete?.([...ids]);
-        this.deleteOwned(sessionId);
-      },
-    );
+    return ids;
   }
-  private deleteOwned(sessionId: string): void {
-    const visit = (id: string, seen: Set<string>): void => {
-      if (seen.has(id)) throw new Error('session parent cycle');
-      seen.add(id);
-      for (const child of this.children(id)) visit(child.id, seen);
-      this.messageCache.delete(id);
-      this.checkpointCache.delete(id);
-      this.contextCache.delete(id);
-      this.deferred.delete(id);
-      this.db.prepare('DELETE FROM sessions WHERE id = ?').run(id);
-    };
+  private deleteOwned(ids: readonly string[]): void {
+    const remove = this.db.prepare('DELETE FROM sessions WHERE id = ?');
     this.db.exec('BEGIN IMMEDIATE');
     try {
-      visit(sessionId, new Set());
+      for (const id of ids) {
+        this.messageCache.delete(id);
+        this.checkpointCache.delete(id);
+        this.contextCache.delete(id);
+        this.deferred.delete(id);
+        remove.run(id);
+      }
       this.db.exec('COMMIT');
       this.writeVersion++;
     } catch (error) {
       this.db.exec('ROLLBACK');
       throw error;
+    }
+  }
+  /**
+   * The files made for conversations and their subagents, or for one that such a one is a copy
+   * of. A file that is only named in passing is another's, which can be one this database does
+   * not have.
+   */
+  async filesOf(sessionIds: readonly string[]): Promise<Set<string>> {
+    const files = new Set<string>();
+    const made = (file: string | undefined): void => {
+      if (file) files.add(file);
+    };
+    const contexts = this.db.prepare(
+      'SELECT v.version FROM checkpoints c JOIN context_versions v ON v.checkpoint_id = c.id WHERE c.session_id = ?',
+    );
+    const context = this.db.prepare(
+      'SELECT state FROM context_versions WHERE version = ?',
+    );
+    const pause = pauses();
+    for (const id of new Set(
+      sessionIds.flatMap((root) => [...this.family(root)]),
+    )) {
+      await this.eachMessageWith(
+        TOLD,
+        (message) => {
+          filesToldIn(message).forEach(made);
+          return false;
+        },
+        id,
+      );
+      for (const { version } of contexts.all(id)) {
+        const { offloaded, summary } = JSON.parse(
+          String(context.get(version!)!.state),
+        ) as ContextState;
+        Object.values(offloaded).forEach(made);
+        made(summary?.historyPath);
+        await pause();
+      }
+      for (const { snapshot } of this.compactions.operations(id))
+        made(snapshot.historyPath);
+    }
+    return files;
+  }
+  /** Those of these files that a conversation still names. */
+  async namedFiles(files: ReadonlySet<string>): Promise<Set<string>> {
+    const named = new Set<string>();
+    const words = wordsNaming(files);
+    for (const texts of [
+      ['context_versions', 'state'],
+      ['compaction_operations', 'data'],
+      ['checkpoints', 'message'],
+      // What waits to be sent, and a goal before its first turn: right after the messages, as
+      // what waits becomes one of them
+      ['input_outbox', 'payload'],
+      ['session_goals', 'goal'],
+    ] as const)
+      await this.eachWith(texts, words, (text) => {
+        for (const file of filesNamedIn(text))
+          if (files.has(file)) named.add(file);
+        return named.size === files.size;
+      });
+    return named;
+  }
+  /** Shows `found` every message whose record has one of these words, with its conversation, until it says that it has seen enough. */
+  eachMessageWith(
+    words: readonly string[],
+    found: (message: Message, sessionId: string) => boolean,
+    sessionId?: string,
+  ): Promise<void> {
+    const conversation = this.db.prepare(
+      'SELECT session_id FROM checkpoints WHERE rowid = ?',
+    );
+    return this.eachWith(
+      ['checkpoints', 'message'],
+      words,
+      (text, row) =>
+        found(
+          JSON.parse(text) as Message,
+          sessionId ?? String(conversation.get(row)!.session_id),
+        ),
+      sessionId,
+    );
+  }
+  /**
+   * Shows `found` the texts of a column that have one of these words, until it says that it has
+   * seen enough. The history can be long and a message with pictures large, and everything else
+   * in the process waits for a query: it is read `atOnce` milliseconds at a time.
+   */
+  private async eachWith(
+    [table, column]: readonly [table: string, column: string],
+    words: readonly string[],
+    found: (text: string, row: number) => boolean,
+    sessionId?: string,
+  ): Promise<void> {
+    const of = sessionId === undefined ? [] : [sessionId];
+    const rows = this.db.prepare(
+      `SELECT rowid AS row, CASE WHEN ${words.map(() => `instr(${column}, ?)`).join(' OR ')} THEN ${column} END AS text FROM ${table} WHERE rowid > ?${of.map(() => ' AND session_id = ?').join('')} ORDER BY rowid`,
+    );
+    let read = 0;
+    for (let more = true; more;) {
+      more = false;
+      const until = performance.now() + this.atOnce;
+      for (const { row, text } of rows.iterate(...words, read, ...of)) {
+        read = Number(row);
+        if (text !== null && found(String(text), read)) return;
+        if ((more = performance.now() > until)) break;
+      }
+      if (more) await nextTick();
     }
   }
   labels(sessionId: string): Record<string, string> {
@@ -1256,7 +1442,7 @@ export class CheckpointStore {
         const session = node.session;
         this.db
           .prepare(
-            'INSERT INTO sessions (id,workspace,title,model,head,created,updated,parent_id,agent_summary) VALUES (?,?,?,?,?,?,?,?,?)',
+            'INSERT INTO sessions (id,workspace,title,model,head,created,updated,parent_id,agent_summary,agent_origin) VALUES (?,?,?,?,?,?,?,?,?,?)',
           )
           .run(
             sessionIds.get(session.id)!,
@@ -1269,6 +1455,9 @@ export class CheckpointStore {
             session.parent_id ? sessionIds.get(session.parent_id)! : null,
             session.parent_id && typeof session.agent_summary === 'string'
               ? session.agent_summary
+              : null,
+            session.parent_id && typeof session.agent_origin === 'string'
+              ? session.agent_origin
               : null,
           );
       }
@@ -1648,9 +1837,10 @@ export class CheckpointStore {
     // an earlier autocommit read. Never cache that transaction's intermediate state.
     if (!session || this.db.isTransaction)
       return this.readContextState(sessionId, selected).state;
+    // The version comes before the rows, so a commit that lands in between moves it again.
     const database = this.databaseVersion();
     if (this.contextCacheVersion !== database) {
-      this.contextCache.clear();
+      this.dropChangedContexts();
       this.contextCacheVersion = database;
     }
     const cached = this.contextCache.get(sessionId);
@@ -1659,24 +1849,64 @@ export class CheckpointStore {
       this.contextCache.set(sessionId, cached);
       return structuredClone(cached.state);
     }
-    const { state, legacy } = this.readContextState(sessionId, selected);
+    const { state, from } = this.readContextState(sessionId, selected, cached);
     this.contextCache.delete(sessionId);
     this.contextCache.set(sessionId, {
       head: selected,
       state: structuredClone(state),
-      legacy,
+      from,
     });
-    if (this.contextCache.size > 64)
+    if (this.contextCache.size > this.contextLimit)
       this.contextCache.delete(this.contextCache.keys().next().value!);
     return state;
   }
+  /**
+   * After a commit by another connection. A checkpoint is never rewritten, so the state at a
+   * head changes only with a context version added to its session. Versions are only added, and
+   * their numbers never used again. Without one the state is what context_projections says,
+   * which an earlier Circle can still write.
+   */
+  private dropChangedContexts(): void {
+    const newest = Number(
+      this.db
+        .prepare('SELECT max(version) AS newest FROM context_versions')
+        .get()?.newest ?? 0,
+    );
+    if (!this.contextCache.size) {
+      this.contextNewest = newest;
+      return;
+    }
+    if (newest !== this.contextNewest) {
+      for (const { id } of this.db
+        .prepare(
+          'SELECT DISTINCT c.session_id AS id FROM context_versions v JOIN checkpoints c ON c.id = v.checkpoint_id WHERE v.version > ?',
+        )
+        .all(this.contextNewest))
+        this.contextCache.delete(String(id));
+      this.contextNewest = newest;
+    }
+    const legacy = new Set(
+      this.db
+        .prepare('SELECT session_id FROM context_projections')
+        .all()
+        .map((row) => String(row.session_id)),
+    );
+    for (const [id, { from }] of this.contextCache)
+      if (from === 'legacy' || (from === 'nothing' && legacy.has(id)))
+        this.contextCache.delete(id);
+  }
+  /** `known`: what holds at an earlier head. The walk ends there when it comes to it. */
   private readContextState(
     sessionId: string,
     head: string | null | undefined,
-  ): { state: ContextState; legacy: boolean } {
+    known?: KeptContext,
+  ): { state: ContextState; from: KeptContext['from'] } {
     let cursor = head;
     const seen = new Set<string>();
     while (cursor) {
+      // A legacy state depends on the messages of the branch
+      if (known && known.from !== 'legacy' && cursor === known.head)
+        return { state: structuredClone(known.state), from: known.from };
       if (seen.has(cursor)) throw new Error('checkpoint ancestry cycle');
       seen.add(cursor);
       const checkpoint = this.checkpoint(cursor);
@@ -1690,7 +1920,7 @@ export class CheckpointStore {
       if (row)
         return {
           state: storedState(row.state),
-          legacy: false,
+          from: 'version',
         };
       cursor = checkpoint.parent;
     }
@@ -1715,10 +1945,10 @@ export class CheckpointStore {
               text: String(legacy.summary),
             },
           },
-          legacy: true,
+          from: 'legacy',
         };
     }
-    return { state: emptyContextState(), legacy: Boolean(legacy) };
+    return { state: emptyContextState(), from: legacy ? 'legacy' : 'nothing' };
   }
   setContextState(
     sessionId: string,
@@ -1835,6 +2065,9 @@ export class CheckpointStore {
   messageCheckpointId(sessionId: string, message: Message): string | undefined {
     const { messages, ids } = this.branch(sessionId);
     return ids[messages.indexOf(message)];
+  }
+  get open(): boolean {
+    return !this.closed;
   }
   close(): void {
     if (this.closed) return;

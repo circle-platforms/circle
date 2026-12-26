@@ -10,6 +10,7 @@ import { setLanguage } from '../src/i18n';
 // ?empty=1 starts the conversation with no shell or command of its own. ?order=event
 // sends a new shell's creation event before the reply to create, as the main process
 // does; ?order=reply sends it after. ?sr=off is a host whose screen reader is off.
+// ?restarted=1 has a restarted shell, and no record of the one it replaced.
 // Conversation B has no terminals, for a create there while one in A is still on its way.
 const query = new URLSearchParams(location.search),
   data = createFixtures();
@@ -96,7 +97,6 @@ const shell = (n: number, session = 'A') => ({
   status: 'running',
   startedAt: new Date(n * 1000).toISOString(),
   lastSequence: 0,
-  logPath: '/synthetic/log',
   kind: 'shell',
   // The main process stores each shell's tab number as it makes it
   tabNumber: n as number | undefined,
@@ -151,6 +151,16 @@ let items: any[] = [
   },
 ];
 if (empty) items = [];
+// Terminal 1 was restarted in its tab long after the others were opened
+if (query.get('restarted') === '1')
+  Object.assign(items[0], {
+    startedAt: new Date(9000).toISOString(),
+    first: {
+      id: 'terminal-removed-since',
+      startedAt: new Date(1000).toISOString(),
+    },
+    restartOf: 'terminal-removed-since',
+  });
 const publish = (item: any) => {
   const event = {
     workspaceId,
@@ -428,7 +438,15 @@ window.circleDesktop = {
       const item = {
         ...shell(items.length + 1, session),
         tabNumber: before?.tabNumber ?? number,
-        ...(before ? { restartOf: before.id } : {}),
+        ...(before
+          ? {
+              restartOf: before.id,
+              first: before.first ?? {
+                id: before.id,
+                startedAt: before.startedAt,
+              },
+            }
+          : {}),
       };
       items = [...items, item];
       created.push(item.id);

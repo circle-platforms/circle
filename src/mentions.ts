@@ -1,12 +1,19 @@
 import {
-  existsSync,
   readFileSync,
   readdirSync,
   realpathSync,
   statSync,
   type Dirent,
 } from 'node:fs';
-import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import {
+  basename,
+  dirname,
+  isAbsolute,
+  join,
+  relative,
+  resolve,
+  sep,
+} from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { MediaAttachment, Message } from './types.js';
 import {
@@ -42,6 +49,9 @@ export function mention(path: string): string {
     ? `@"${path}"`
     : '@' + path.replace(/ /g, '\\ ');
 }
+/** What stands before the paths, in a message whose pictures were written to files for a model that reads none. */
+export const WRITTEN_PICTURES =
+  '[Images this model does not read, saved as files: ';
 /** The folder itself, links resolved. One that is gone or closed keeps its name: the message still goes, and no name leads to a file there. */
 function realRoot(root: string): string {
   try {
@@ -55,6 +65,8 @@ function mentionedFiles(
   text: string,
   root: string,
   allowed: (path: string) => boolean,
+  /** A file's text as the model may read it. */
+  shown: (body: string) => string = (body) => body,
 ): { path: string; block: string }[] {
   const seen = new Set<string>();
   const files: { path: string; block: string }[] = [];
@@ -80,7 +92,7 @@ function mentionedFiles(
       const name = rel.split(sep).join('/');
       files.push({
         path: name,
-        block: `<file path="${name}">\n${body.trimEnd()}\n</file>`,
+        block: `<file path="${name}">\n${shown(body).trimEnd()}\n</file>`,
       });
     } catch {
       /* Missing, outside, binary, or oversized attachments are omitted. */
@@ -93,7 +105,8 @@ function mentionedFiles(
  * and the images and PDFs it mentions, in the workspace or anywhere else (`@~/Desktop/a.png`),
  * as attachments. With `images` false (a model that does not read them) images are left out
  * and counted in `leftOut`; their `@path` stays in the text. A file that cannot go (too large,
- * empty, one too many) is left out and named in `problems`, so the message itself still goes.
+ * empty, one too many, pasted in a conversation that is deleted) is left out and named in
+ * `problems`, so the message itself still goes.
  * A PNG scaled down to send is named with both sizes, as `read_file` names one. `given` are
  * files sent with the prompt rather than named in it (the desktop's), taken the same way.
  */
@@ -105,6 +118,7 @@ export async function attachPrompt(
   images = true,
   given: MediaAttachment[] = [],
   save?: (item: MediaAttachment) => string,
+  shown?: (body: string) => string,
 ): Promise<{
   message: Pick<Message, 'content' | 'attachments' | 'inlined'>;
   leftOut: number;
@@ -130,7 +144,16 @@ export async function attachPrompt(
         !statSync(full).isFile()
       )
         continue;
-    } catch {
+    } catch (error) {
+      const path = resolve(root, expandUser(raw));
+      // Any other name can be just a word: `@2x.png`
+      if (
+        basename(dirname(path)) === 'pasted_images' &&
+        !seen.has(path) &&
+        (error as NodeJS.ErrnoException).code === 'ENOENT'
+      )
+        problems.push(`${basename(path)} (no such file)`);
+      seen.add(path);
       continue;
     }
     seen.add(full);
@@ -187,14 +210,13 @@ export async function attachPrompt(
     text,
     root,
     (path) => allowed(path) && !mediaType(path),
+    shown,
   );
   const content = [text, ...files.map((file) => file.block)].join('\n\n');
   const notes = [
     ...(scaled.length ? [`[Scaled down to send: ${scaled.join('; ')}]`] : []),
     ...(savedImages.length
-      ? [
-          `[Images this model does not read, saved as files: ${savedImages.join('; ')}]`,
-        ]
+      ? [`${WRITTEN_PICTURES}${savedImages.join('; ')}]`]
       : []),
   ];
   return {
@@ -310,7 +332,56 @@ export function completeFolder(
     return [];
   }
 }
-export function complete(partial: string, root: string, limit = 20): string[] {
+/** How long the list of a walk stands for the project: a file made or removed since is not in it. */
+const WALK_AGE_MS = 2000;
+/**
+ * The files of a project for one `@` word being typed: the first 5,000 a walk meets. Reading
+ * every folder again for each character is what a large project is slow at.
+ */
+export class FileWalk {
+  private last?: { root: string; at: number; files: [string, string][] };
+  constructor(private readonly now = (): number => performance.now()) {}
+  /** Each file's name in lower case and its path from `root`. */
+  files(root: string): [string, string][] {
+    if (this.last?.root !== root || this.now() - this.last.at >= WALK_AGE_MS) {
+      const files = walkFiles(root);
+      this.last = { root, at: this.now(), files };
+    }
+    return this.last.files;
+  }
+}
+function walkFiles(root: string): [string, string][] {
+  const files: [string, string][] = [];
+  const walk = (directory: string, path: string): void => {
+    if (files.length >= 5000) return;
+    let entries: Dirent[];
+    try {
+      entries = readdirSync(directory, { withFileTypes: true });
+    } catch {
+      // Gone since, or not ours to read: the rest of the project is still offered.
+      return;
+    }
+    for (const entry of entries) {
+      if (
+        entry.isDirectory() &&
+        !entry.name.startsWith('.') &&
+        !SKIP.has(entry.name)
+      )
+        walk(join(directory, entry.name), path + entry.name + sep);
+      else if (entry.isFile() && files.length < 5000)
+        files.push([entry.name.toLowerCase(), path + entry.name]);
+    }
+  };
+  walk(root, '');
+  return files;
+}
+/** What `@partial` can become. `walk` holds the project's files from one key of the word to the next. */
+export function complete(
+  partial: string,
+  root: string,
+  limit = 20,
+  walk = new FileWalk(),
+): string[] {
   const slash = partial.lastIndexOf('/');
   const folderPart = partial.slice(0, slash + 1);
   const prefix = partial.slice(slash + 1);
@@ -336,26 +407,11 @@ export function complete(partial: string, root: string, limit = 20): string[] {
   }
   if (found.length || partial.includes('/') || !partial)
     return found.slice(0, limit);
-  let count = 0;
-  const walk = (directory: string): void => {
-    if (!existsSync(directory) || count >= 5000) return;
-    for (const entry of readdirSync(directory, { withFileTypes: true })) {
-      if (
-        entry.isDirectory() &&
-        !entry.name.startsWith('.') &&
-        !SKIP.has(entry.name)
-      )
-        walk(join(directory, entry.name));
-      else if (
-        entry.isFile() &&
-        ++count <= 5000 &&
-        entry.name.toLowerCase().includes(partial.toLowerCase())
-      )
-        found.push(relative(root, join(directory, entry.name)));
-    }
-  };
-  walk(root);
-  return found
+  const typed = partial.toLowerCase();
+  return walk
+    .files(root)
+    .filter(([name]) => name.includes(typed))
+    .map(([, path]) => path)
     .sort((a, b) => a.length - b.length || a.localeCompare(b))
     .slice(0, limit);
 }

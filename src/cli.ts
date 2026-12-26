@@ -33,7 +33,7 @@ import {
   toolNames,
   type RunOptions,
 } from './run_options.js';
-import { availableModels } from './connection_models.js';
+import { availableModels, modelRow } from './connection_models.js';
 import { mediaType } from './media.js';
 import { mention } from './mentions.js';
 import { EFFORT_LEVELS } from './model.js';
@@ -457,6 +457,8 @@ export function fileBlocks(
   names: string[],
   workspace: string,
   cwd?: string,
+  /** A file's text as the model may read it. */
+  shown: (body: string) => string = (body) => body,
 ): string {
   const blocks: string[] = [];
   for (const name of names) {
@@ -495,11 +497,12 @@ export function fileBlocks(
       );
     }
     if (body.trim())
-      blocks.push(`<file path="${name}">\n${body.trimEnd()}\n</file>`);
+      blocks.push(`<file path="${name}">\n${shown(body).trimEnd()}\n</file>`);
   }
   return blocks.join('\n\n');
 }
-// --list-models: the models that contain every word of the search, the current one marked.
+// --list-models: the models with every word of the search in their id or name, one a line by id. Where
+// the service gives them, its name and what to know before choosing it follow. The current one is marked.
 async function listModels(search: string, home: string): Promise<number> {
   const settings = loadSettings(home);
   if (!isReady(settings))
@@ -519,12 +522,23 @@ async function listModels(search: string, home: string): Promise<number> {
           : ''),
     );
   const words = search.toLowerCase().split(/\s+/).filter(Boolean);
-  const shown = models.filter((model) =>
-    words.every((word) => model.toLowerCase().includes(word)),
-  );
+  const name = (model: string): string => {
+    const { label } = modelRow(model, found?.named);
+    return label === model ? '' : label;
+  };
+  const note = (model: string): string => found?.named?.[model]?.note ?? '';
+  const shown = models.filter((model) => {
+    const text = `${model} ${name(model)}`.toLowerCase();
+    return words.every((word) => text.includes(word));
+  });
+  if (found?.kept) process.stderr.write(`circle: ${found.kept}\n`);
   for (const model of shown)
     process.stdout.write(
-      model + (model === settings.auth.model ? '  (current)' : '') + '\n',
+      model +
+        (name(model) ? `  ${name(model)}` : '') +
+        (note(model) ? `  ${note(model)}` : '') +
+        (model === settings.auth.model ? '  (current)' : '') +
+        '\n',
     );
   if (!shown.length) throw new Error(`no model matches '${search}'`);
   return 0;
@@ -698,7 +712,10 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     if (options.thinking)
       process.env.CIRCLE_REASONING_EFFORT = options.thinking;
     if (options.files.length) requireStartFolder(options.workspace);
-    const attached = fileBlocks(options.files, options.workspace);
+    // Read now for what is wrong with them, and again for the conversation that takes them
+    const attached = (shown?: (body: string) => string) =>
+      fileBlocks(options.files, options.workspace, undefined, shown);
+    const files = attached();
     const interactive = Boolean(
       process.stdin.isTTY &&
       process.stdout.isTTY &&
@@ -714,21 +731,15 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         options.mode === 'json' ||
         (!interactive &&
           (options.prompts.length > 0 || options.files.length > 0)));
+    let piped = '';
     if (printing) {
-      // The prompt, then piped input before it and the @files after it.
-      const prompts = [...options.prompts];
-      const piped = await pipedText(prompts.length ? STDIN_WAIT_MS : undefined);
-      let prompt = prompts.shift() ?? '';
-      if (piped.trim())
-        prompt = prompt
-          ? `${piped.trimEnd()}\n\n${prompt}`.trim()
-          : piped.trim();
-      if (attached) prompt = `${prompt}\n\n${attached}`.trim();
-      if (!prompt.trim())
+      piped = await pipedText(
+        options.prompts.length ? STDIN_WAIT_MS : undefined,
+      );
+      if (!`${options.prompts[0] ?? ''}${piped}${files}`.trim())
         throw new UsageError(
           'Nothing to do: give a prompt after -p or pipe one in.',
         );
-      options.prompts = [prompt, ...prompts];
     }
     const runtimeOptions = {
       workspace: options.workspace,
@@ -749,11 +760,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         throw new UsageError(`settings could not be read: ${error}`);
       }
       // The model gets the @files' text with the first message; the screen shows @path.
-      const [first = '', ...rest] = options.prompts;
-      const prompts =
-        first || attached
-          ? [[first, attached].filter(Boolean).join('\n\n'), ...rest]
-          : [];
+      const [first = ''] = options.prompts;
       const shown = [
         [first, ...options.files.map((name) => '@' + name)].join(' ').trim(),
       ];
@@ -764,7 +771,8 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         init: options.init,
         trust: options.trust,
         pickSession: options.resume,
-        prompts,
+        prompts: first || files ? options.prompts : [],
+        ...(files ? { attached } : {}),
         shown,
       });
     }
@@ -806,12 +814,24 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       return await runRpc(runtime);
     }
     const { runPrint, runLine } = await import('./headless.js');
-    if (printing)
-      return await runPrint(runtime, options.prompts, {
+    if (printing) {
+      const [prompt = '', ...rest] = options.prompts;
+      const { jobs, session } = runtime;
+      // Read for the person, not written by them: a saved secret in it reads as its name
+      const own = [prompt || piped, ...rest, ...options.files];
+      const read = (text: string) => jobs.redact(text, session.id, own);
+      // The prompt, then piped input before it and the @files after it.
+      const first = [prompt ? read(piped) : piped, prompt, attached(read)]
+        .map((part) => part.trimEnd())
+        .filter(Boolean)
+        .join('\n\n')
+        .trim();
+      return await runPrint(runtime, [first, ...rest], {
         json: options.mode === 'json',
         verbose: options.verbose,
         yolo: options.yolo,
       });
+    }
     return await runLine(runtime, {
       verbose: options.verbose,
       yolo: options.yolo,

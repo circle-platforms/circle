@@ -188,6 +188,8 @@ export class InputOutbox {
     kind: InputKind,
     value: InputPayload,
     inputId?: string,
+    /** The text as it was sent, where saved secrets in it were hidden since: the same input can come out otherwise later. */
+    sent = value.text,
   ): StoredInput {
     const safe = payload(value);
     if (!['steer', 'followUp'].includes(kind))
@@ -198,7 +200,9 @@ export class InputOutbox {
     )
       throw new Error('invalid input identity');
     const signature = createHash('sha256')
-      .update(JSON.stringify({ sessionId, kind, payload: safe }))
+      .update(
+        JSON.stringify({ sessionId, kind, payload: { ...safe, text: sent } }),
+      )
       .digest('hex');
     return this.transaction(
       sessionId,

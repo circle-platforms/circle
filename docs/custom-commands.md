@@ -25,7 +25,7 @@ Then type:
 /review error handling
 ```
 
-Circle expands the file and sends the result as your message.
+Circle expands the file and sends the result as your message. A saved [secret](security.md#secrets-by-name) in the file's text reaches the model as `%NAME%`; what you type after the command goes as it is.
 
 ## Front matter
 
@@ -53,11 +53,11 @@ The syntax is pi's, so pi prompt templates work unchanged.
 | `${@:2:3}` | Three arguments, from the second on |
 | `` !`command` `` | The output of a shell command, run when the command is used |
 
-Arguments are split like a shell: spaces separate them, and `"` or `'` keep words together (`/review src/app.ts "error handling"`). There is no backslash escaping. Placeholders are replaced once: an argument that itself contains `$1` stays as written. They are replaced before the shell snippets run, so an argument used inside `` !`…` `` becomes part of that command.
+Arguments are split like a shell: spaces separate them, and `"` or `'` keep words together (`/review src/app.ts "error handling"`). A mention keeps its quotes: `@"my shots/a.png"` still names the file. There is no backslash escaping. Placeholders are replaced once: an argument that itself contains `$1` stays as written. They are replaced before the shell snippets run, so an argument used inside `` !`…` `` becomes part of that command.
 
 ## Shell snippets run without asking
 
-`` !`command` `` runs on your machine straight away, in the workspace, with your environment less the variables whose names look secret, a 30 second limit, and **no approval card**. Only the refusals apply: a snippet that uses `sudo` or names a credential file is not run. Nothing else in the approval rules is checked.
+`` !`command` `` runs on your machine straight away, in the workspace, with your environment less the variables whose names look secret, a 30 second limit, and **no approval card**. Only the refusals apply: a snippet that uses `sudo` or names a credential file is not run. Nothing else in the approval rules is checked. A saved [secret](security.md#secrets-by-name) in its output reaches the model as `%NAME%`; a `%NAME%` in the snippet itself stays as written. In the desktop application the snippet also stands in the conversation as a `!` command: a line you send again yourself takes the secret's value, as [your own commands](usage.md#run-a-command-yourself) do.
 
 Only use `!` in commands you wrote yourself. Read the commands in a repository before you run Circle in it.
 

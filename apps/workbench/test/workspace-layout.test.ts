@@ -16,10 +16,12 @@ import {
   sidebarMustFold,
 } from '../src/app/workspace-layout.ts';
 
-test('files and subagents open as a list and widen when one is opened', () => {
+test('files, subagents and background jobs open as a list and widen when one is opened', () => {
   assert.equal(drawerKey('files', false), 'files');
   assert.equal(drawerKey('files', true), 'files:open');
   assert.equal(drawerKey('agents', true), 'agents:open');
+  assert.equal(drawerKey('jobs', false), 'jobs');
+  assert.equal(drawerKey('jobs', true), 'jobs:open');
   // The others have no document of their own to open.
   assert.equal(drawerKey('terminal', true), 'terminal');
   assert.equal(drawerKey('browser', true), 'browser');
@@ -29,12 +31,14 @@ test('files and subagents open as a list and widen when one is opened', () => {
       'files:open',
       'agents',
       'agents:open',
+      'jobs',
+      'jobs:open',
       'changes',
       'terminal',
       'browser',
     ].map(openingWidth),
     // Every list mode opens at one width; an opened file or subagent widens it.
-    [380, 760, 380, 760, 380, 380, 380],
+    [380, 760, 380, 760, 380, 760, 380, 380, 380],
   );
 });
 

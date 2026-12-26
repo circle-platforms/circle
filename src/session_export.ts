@@ -130,6 +130,18 @@ export function fromJsonl(text: string): {
       validateSessionGraph(graph);
       if (graph.root !== initial.id)
         throw new Error('session bundle root does not match header');
+      // Some messages came without their text (exportedMessage), so what a summary replaced is not
+      // the file of the session that was exported, which can be in this data folder
+      const own = (path: string): string =>
+        `/conversation_history/${createHash('sha256').update(`${seal.digest}\0${path}`).digest('hex').slice(0, 24)}.jsonl`;
+      for (const { contexts, compactions } of graph.sessions) {
+        for (const { state } of contexts)
+          if (state.summary?.historyPath)
+            state.summary.historyPath = own(state.summary.historyPath);
+        for (const { snapshot } of compactions?.operations ?? [])
+          if (snapshot.historyPath)
+            snapshot.historyPath = own(snapshot.historyPath);
+      }
       const root = graph.sessions.find(
         (node) => node.session.id === graph.root,
       )!;

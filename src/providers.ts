@@ -11,6 +11,8 @@ export interface ProviderPreset {
   /** `signin`: no URL or key; the person signs in (a ChatGPT plan). */
   source: 'endpoint' | 'preset' | 'signin';
   models: readonly string[];
+  /** Where a key is made, for a provider that asks for nothing but a key. */
+  keyPage?: string;
   /** Internal search contract; never saved as a separate user preference. */
   webSearch?: NativeSearchAdapter;
 }
@@ -78,6 +80,14 @@ const preset = (
   models,
   webSearch: SEARCH_ADAPTERS[id] ?? 'unsupported',
 });
+const openCode = (
+  id: string,
+  name: string,
+  baseUrl: string,
+): ProviderPreset => ({
+  ...online(id, name, baseUrl, 'opencode'),
+  keyPage: 'https://opencode.ai/console',
+});
 // Sources and scope are recorded in docs/development/provider-presets.md.
 export const PROVIDER_PRESETS: readonly ProviderPreset[] = [
   { id: 'custom', name: 'custom', baseUrl: '', source: 'endpoint', models: [] },
@@ -91,6 +101,17 @@ export const PROVIDER_PRESETS: readonly ProviderPreset[] = [
     models: [],
     webSearch: 'unsupported',
   },
+  // One key and one root; the service's list says through which API each model is asked.
+  openCode(
+    'opencode-go',
+    'OpenCode Go plan',
+    'https://opencode.ai/inference/go',
+  ),
+  openCode(
+    'opencode',
+    'OpenCode · pay as you go',
+    'https://opencode.ai/inference',
+  ),
   online('openai', 'OpenAI', 'https://api.openai.com/v1'),
   online(
     'openai-responses',
@@ -247,6 +268,37 @@ export function exactEndpointPreset(
   protocol: string,
 ): ProviderPreset | undefined {
   return exactEndpoints.get(routeKey(baseUrl, protocol));
+}
+
+/**
+ * The provider an address belongs to when it is OpenCode's service, typed as a custom endpoint. Asked
+ * as one, it lists its models and answers none of them: its list alone says how each is asked.
+ * `saved`: the connection in use, whose address may be a relay of the service.
+ */
+export function openCodeProvider(
+  address: string,
+  saved?: { provider?: string; protocol: string; base_url: string },
+): 'opencode-go' | 'opencode' | undefined {
+  let url: URL;
+  try {
+    url = new URL(address.trim());
+  } catch {
+    return undefined;
+  }
+  const at = (url.origin + url.pathname).replace(/\/+$/, '');
+  const root = saved?.base_url.trim().replace(/\/+$/, '');
+  if (
+    saved?.protocol === 'opencode' &&
+    root &&
+    (at + '/').startsWith(root + '/')
+  )
+    return saved.provider === 'opencode' ? 'opencode' : 'opencode-go';
+  if (url.hostname !== 'opencode.ai') return undefined;
+  return /^\/inference\/go(?:\/|$)/.test(url.pathname)
+    ? 'opencode-go'
+    : /^\/inference(?:\/|$)/.test(url.pathname)
+      ? 'opencode'
+      : undefined;
 }
 
 export function providerPreset(id: string): ProviderPreset {

@@ -30,7 +30,7 @@ import { verifyInstalled } from './local_skills.js';
 import { canonicalPath } from './paths.js';
 import { globRegExp, normalizeGlobPath } from './path_glob.js';
 import { killProcessTree } from './process_group.js';
-import { redactSecrets } from './secrets.js';
+import { redactSecrets, redactWhole } from './secrets.js';
 import {
   identityEnvironment,
   isHostAbsolutePath,
@@ -50,6 +50,7 @@ import {
 
 export {
   HOOK_EVENTS,
+  HOOK_NAME_CHARS,
   TOOL_EVENTS,
   compileMatcher,
   loadHooks,
@@ -250,20 +251,26 @@ export function canonicalJson(value: unknown): string {
 export function redactHookValue(
   value: unknown,
   secrets: Record<string, string>,
+  redact: typeof redactWhole = redactSecrets,
 ): unknown {
   if (!Object.keys(secrets).length) return value;
-  if (typeof value === 'string') return redactSecrets(value, secrets);
+  if (typeof value === 'string') return redact(value, secrets);
   if (Array.isArray(value))
-    return value.map((item) => redactHookValue(item, secrets));
+    return value.map((item) => redactHookValue(item, secrets, redact));
   if (isRecord(value))
     return Object.fromEntries(
       Object.entries(value).map(([key, item]) => [
         key,
-        redactHookValue(item, secrets),
+        redactHookValue(item, secrets, redact),
       ]),
     );
   return value;
 }
+/** A call's arguments as its hooks see them: in what one hands back each name is given its value again. */
+export const redactHookInput = (
+  input: unknown,
+  secrets: Record<string, string>,
+): unknown => redactHookValue(input, secrets, redactWhole);
 
 /** The variables a hook finds its project, and a pack's or a skill's hook its folders, by. */
 export const PROJECT_DIR_VARIABLE = 'CIRCLE_PROJECT_DIR';
@@ -691,17 +698,30 @@ export function readHookAnswer(
   return { answer, legacy };
 }
 
-function readOutput(event: HookEvent, stdout: string): Reading {
+/** Why a text is not JSON, as V8 says it. */
+function jsonProblem(text: string): string | undefined {
+  try {
+    JSON.parse(text);
+    return undefined;
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
+}
+function readOutput(
+  event: HookEvent,
+  stdout: string,
+  shown: (text: string) => string,
+): Reading {
   const text = stdout.trim();
   if (!text) return { plain: '', legacy: false };
   if (!text.startsWith('{')) return { plain: text, legacy: false };
   let value: unknown;
   try {
     value = JSON.parse(text);
-  } catch (error) {
-    return {
-      invalid: `output is not JSON: ${error instanceof Error ? error.message : String(error)}`,
-    };
+  } catch {
+    // V8 quotes the text around the place, and cuts that: here the one with saved secrets' names
+    const why = jsonProblem(shown(text)) ?? 'a saved secret in it breaks it';
+    return { invalid: `output is not JSON: ${why}` };
   }
   if (!isRecord(value)) return { invalid: 'output is not a JSON object' };
   const read = readHookAnswer(event, value);
@@ -968,6 +988,8 @@ export function interpretHookRun(
   aborted: boolean,
   /** PowerShell stood in for a missing Git Bash. */
   fallback = false,
+  /** What the hook said, as the model and the person may have it: needed here where a failure quotes a part of it. */
+  shown: (text: string) => string = (text) => text,
 ): Omit<
   HookOutcome,
   'hook' | 'exitCode' | 'timedOut' | 'stdout' | 'stderr' | 'durationMs'
@@ -1022,7 +1044,7 @@ export function interpretHookRun(
       `timed out after ${Math.round((hook.timeout ?? defaultTimeoutMs(event) / 1000) * 10) / 10}s`,
     );
   if (result.error) return failure(result.error);
-  const reading = readOutput(event, result.stdout);
+  const reading = readOutput(event, result.stdout, shown);
   if (result.exitCode === 2)
     return {
       ...none,
@@ -1057,7 +1079,7 @@ export function interpretHookRun(
     !legacy
   )
     return { ...none, answer: reading.answer, legacy: reading.legacy };
-  const why = firstLine(result.stderr);
+  const why = firstLine(shown(result.stderr));
   return failure(
     `exited ${result.exitCode ?? 'unknown'}${why ? `: ${why}` : ''}`,
   );
@@ -1248,7 +1270,7 @@ export function combineOutcomes(
     (event === 'PreToolUse' && decision !== 'deny') ||
     (event === 'PermissionRequest' && decision === 'allow')
   ) {
-    const given = canonicalJson(redactHookValue(input, secrets));
+    const given = canonicalJson(redactHookInput(input, secrets));
     const rewrites = new Map<
       string,
       { value: Record<string, unknown>; names: string[] }
@@ -1378,6 +1400,48 @@ export interface HookRunnerOptions {
   confinement?: ProcessConfinement;
   /** The project a worktree conversation came from: where its hooks run once the worktree is gone. */
   origin?: () => string | undefined;
+  /** What a hook says, as the conversation it speaks in may have it. `asked` is the message or the task it ran for, stored after it. */
+  shown?: (text: string, sessionId: string, asked?: string) => string;
+}
+
+/**
+ * A run with its words as `shown` gives them: all it says to the model and to the person. What it answers with stays as it
+ * gave it: its decision, a rewritten input or result, and the values a server's question gets.
+ */
+function withWords(
+  outcome: HookOutcome,
+  shown: (text: string) => string,
+): HookOutcome {
+  const words = <T extends object>(value: T, keys: (keyof T)[]): T => ({
+    ...value,
+    ...Object.fromEntries(
+      keys.flatMap((key) => {
+        const text = value[key];
+        return typeof text === 'string' ? [[key, shown(text)]] : [];
+      }),
+    ),
+  });
+  const { answer } = outcome;
+  return {
+    ...words(outcome, ['cause', 'blockText', 'plain']),
+    ...(answer
+      ? {
+          answer: {
+            ...words(answer, [
+              'stopReason',
+              'systemMessage',
+              'reason',
+              'permissionDecisionReason',
+              'additionalContext',
+              'sessionTitle',
+            ]),
+            ...(answer.permission
+              ? { permission: words(answer.permission, ['message']) }
+              : {}),
+          },
+        }
+      : {}),
+  };
 }
 
 /** The names the format before this one gave the events. */
@@ -1823,7 +1887,7 @@ export class HookRunner {
         ...(TOOL_EVENTS.has(request.event)
           ? {
               tool_name: request.toolName,
-              tool_input: request.toolInput ?? {},
+              tool_input: {},
               ...(request.toolUseId && request.event !== 'PermissionRequest'
                 ? { tool_use_id: request.toolUseId }
                 : {}),
@@ -1834,6 +1898,11 @@ export class HookRunner {
       },
       secrets,
     ) as Record<string, unknown>;
+    if (TOOL_EVENTS.has(request.event))
+      eventFields.tool_input = redactHookInput(
+        request.toolInput ?? {},
+        secrets,
+      );
     const start = async (
       hook: HookDefinition,
     ): Promise<HookOutcome | undefined> => {
@@ -1911,21 +1980,33 @@ export class HookRunner {
           error: error instanceof Error ? error.message : String(error),
         };
       }
-      const outcome: HookOutcome = {
-        hook,
-        exitCode: result.exitCode,
-        timedOut: result.timedOut,
-        stdout: result.stdout,
-        stderr: result.stderr,
-        durationMs: Date.now() - started,
-        ...interpretHookRun(
+      // The message or the task it ran for is not in the conversation yet
+      const asked = request.fields?.prompt ?? request.fields?.description;
+      const shown = (text: string) =>
+        this.options.shown?.(
+          text,
+          request.agent?.id ?? request.sessionId,
+          typeof asked === 'string' ? asked : undefined,
+        ) ?? text;
+      const outcome = withWords(
+        {
           hook,
-          request.event,
-          result,
-          !hook.async && !!signal?.aborted,
-          launch.fallback === true,
-        ),
-      };
+          exitCode: result.exitCode,
+          timedOut: result.timedOut,
+          stdout: result.stdout,
+          stderr: result.stderr,
+          durationMs: Date.now() - started,
+          ...interpretHookRun(
+            hook,
+            request.event,
+            result,
+            !hook.async && !!signal?.aborted,
+            launch.fallback === true,
+            shown,
+          ),
+        },
+        shown,
+      );
       this.log(request, outcome, secrets, folder);
       // `once`: gone after a run that did not fail, block or time out
       if (

@@ -271,6 +271,8 @@ test('the screenshot tool asks first, takes the front window of the app it names
   );
   const sent = pngSize(Buffer.from(result.attachments![0]!.data, 'base64'))!;
   assert.ok(sent.width <= MAX_EDGE);
+  await runtime.deleteSession();
+  assert.deepEqual(readdirSync(folder), []);
 });
 
 test('screenshot says what to do: an app with no window, a terminal that may not record the screen, Linux without a tool, Windows', async (t) => {

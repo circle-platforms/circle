@@ -83,6 +83,21 @@ export interface WorkspaceFilesSnapshot {
   truncated: boolean;
 }
 
+/**
+ * What a window is told when files changed: which, by path. The listing stays behind, as it is
+ * long in a large folder and would be told whole again with every change.
+ */
+export function changedFiles(snapshot: WorkspaceFilesSnapshot) {
+  return {
+    version: snapshot.version,
+    changes: snapshot.changes.map(({ kind, file }) => ({
+      kind,
+      file: { path: file.path },
+    })),
+    truncated: snapshot.truncated,
+  };
+}
+
 export interface WorkspaceEditFailure {
   path: string;
   kind: 'conflict' | 'cancelled' | 'invalid' | 'io';

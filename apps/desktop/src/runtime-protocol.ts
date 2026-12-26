@@ -69,6 +69,7 @@ export type RuntimeCommandName =
   | 'launch-options'
   | 'check-update'
   | 'discover-models'
+  | 'plan-usage'
   | 'shell'
   | 'edit-queued'
   | 'remove-queued'
@@ -213,6 +214,7 @@ export const runtimeCommands = new Set<RuntimeCommandName>([
   'launch-options',
   'check-update',
   'discover-models',
+  'plan-usage',
   'shell',
   'edit-queued',
   'remove-queued',

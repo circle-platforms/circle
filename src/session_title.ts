@@ -549,5 +549,7 @@ export function friendlyTitleFailure(message: string): string {
     )
   )
     return 'could not reach the endpoint';
-  return text.length > 80 ? `${text.slice(0, 77)}…` : text;
+  // What Circle says of OpenCode ends with what helps: when a limit resets, or where a key is made
+  const most = /\bopencode\b/i.test(text) ? 400 : 80;
+  return text.length > most ? `${text.slice(0, most - 3)}…` : text;
 }

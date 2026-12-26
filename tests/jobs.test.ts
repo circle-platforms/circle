@@ -16,13 +16,20 @@ import {
   jobNotice,
   outputTail,
   plainJobOutput,
+  shownEnd,
 } from '../src/jobs.js';
 import { Sandbox } from '../src/sandbox.js';
+import { Watch } from '../src/watch.js';
 import { buildTools } from '../src/tools.js';
 import { AgentRuntime } from '../src/runtime.js';
 import { ScriptedModel } from '../src/testing.js';
 import { defaultSettings } from '../src/settings.js';
-import type { Message, ModelResponse, Tool } from '../src/types.js';
+import type {
+  Message,
+  ModelResponse,
+  Tool,
+  ToolContext,
+} from '../src/types.js';
 import { emptyUsage } from '../src/types.js';
 import { palette } from '../src/ink/theme.js';
 import { InteractionQueue } from '../src/tui/interaction_queue.js';
@@ -33,6 +40,7 @@ import {
   cleanup,
   cancellationFixture,
   processGone,
+  startedDaysAgo,
   until,
   writtenPids,
 } from './helpers.js';
@@ -241,7 +249,8 @@ test("a run's job output and command scratch folders go a day after the run ende
   const root = scratch(t);
   const data = join(root, 'data');
   const ended = '2147483646-1000-aaaaaaaa'; // a process long gone, a run long ago
-  const running = `${process.pid}-1000-bbbbbbbb`; // long ago, but its process is alive
+  const running = `${process.pid}-${Date.now() - 2 * 86_400_000}-bbbbbbbb`; // long ago, but its process is alive
+  startedDaysAgo(t, 3);
   const recent = `2147483646-${Date.now() - 60_000}-cccccccc`; // ended a minute ago
   for (const parent of ['background_jobs', 'scratch'])
     for (const name of [ended, running, recent, 'kept-by-hand'])
@@ -262,12 +271,47 @@ test("a run's job output and command scratch folders go a day after the run ende
 });
 
 test('job display discards terminal commands and carriage-return progress while raw log bytes remain intact', () => {
+  // As a terminal leaves it, what is written over is gone and what is only stepped back over stays:
+  // a pager's blank at the last column, a spinner of two columns, a percentage, a cursor in a field
+  for (const [printed, left] of [
+    ['one-\x1b[m \b\x1b[32mword and o\bold', 'one-word and old'],
+    ['1 🔄\b\b✅ built', '1 ✅ built'],
+    ['at  10%\b\b\b20%\b\b\b\b100% done', 'at 100% done'],
+    ['\tProceed? [ ]\b\b', '    Proceed? [ ]'],
+  ] as const)
+    assert.equal(plainJobOutput(printed), left);
   assert.equal(
     plainJobOutput(
       '\x1b]52;c;c2VjcmV0\x07\x1b[2Jloading 10%\r\x1b[31mcomplete\x1b[0m\t✓\r\n',
     ),
     'complete    ✓\n',
   );
+});
+test('of a long line only the end is shown, without a piece of a secret that was cut where reading began', () => {
+  const token = 'k3'.repeat(50);
+  const shown = (text: string) => text.replaceAll(token, '%TOKEN%');
+  const piece = token.slice(60);
+  const line = piece + ` and ${token}`.repeat(8);
+  assert.equal(shownEnd(line, 210, shown), ' and %TOKEN% and %TOKEN%');
+  // The place lies inside a secret: its name is shown
+  assert.equal(shownEnd(line, 300, shown), '%TOKEN% and %TOKEN% and %TOKEN%');
+  assert.equal(shownEnd(`got ${token}`, 20, shown), '%TOKEN%');
+  // By bytes, as it was read: these characters have three
+  assert.match(shownEnd(piece + '中'.repeat(100), 200, shown), /^中{66,67}$/);
+  assert.equal(shownEnd('0123456789', 4, shown), '6789');
+  assert.equal(shownEnd(`a ${token}`, 210, shown), 'a %TOKEN%');
+});
+test('the end of an output begins with a whole line, and within one long line with a whole character', () => {
+  const end = (text: string, keep: number) =>
+    shownEnd(text, keep, (text) => text);
+  assert.deepEqual(
+    [5, 9, 12, 13].map((keep) => end('first line\nsecond\nthird', keep)),
+    ['third', 'third', 'second\nthird', 'second\nthird'],
+  );
+  assert.equal(end('0123456789\n', 4), '789\n');
+  // Four bytes and two UTF-16 units each: half of one must not reach a request
+  for (const keep of [5, 6, 7, 8])
+    assert.equal(end('🚀'.repeat(10), keep), '🚀🚀', String(keep));
 });
 test('stop and close end real process trees before late file writes on every supported OS', async (t) => {
   const root = scratch(t);
@@ -388,6 +432,115 @@ test('a subagent job carries the session it runs in when it starts, when it ends
     async () => 'report',
   );
   assert.equal('agent' in unnamed, false);
+});
+test("a call, a subagent and a watch are listed after the conversation's redaction: the title, the command and the last line each says of itself", async (t) => {
+  const root = scratch(t);
+  const jobs = new JobRegistry(new Sandbox(root, join(root, 'data')));
+  const answer = deferred<string>();
+  cleanup(t, async () => {
+    answer.resolve('answered');
+    await jobs.close();
+  });
+  jobs.redact = (text, sessionId) =>
+    text.replaceAll('private-value', `%${sessionId}%`);
+  const owner = { sessionId: 'one' };
+  const run = (_signal: AbortSignal, log: (text: string) => void) => {
+    log('looking\nsent private-value');
+    return answer.promise;
+  };
+  const talking = [
+    jobs.startCall('ask private-value', owner, run),
+    jobs.startAgent('ask private-value', owner, run),
+  ];
+  const watch = jobs.startWatch(
+    new Watch('ask private-value', () => null),
+    owner,
+  );
+  const listed = (id: string) => {
+    const { title, command, detail } = jobs.get(id)!;
+    return { title, command, detail };
+  };
+  await until(() => talking.every(({ id }) => listed(id).detail), {
+    label: 'what the call and the subagent say',
+  });
+  for (const { id } of talking)
+    assert.deepEqual(listed(id), {
+      title: 'ask %one%',
+      command: 'ask %one%',
+      detail: 'sent %one%',
+    });
+  assert.deepEqual(listed(watch.id), {
+    title: 'ask %one%',
+    command: 'ask %one%',
+    detail: undefined,
+  });
+});
+test('a saved secret is looked for before the generic mask, which would leave the rest of it in a notice and in the answer of wait_jobs', async (t) => {
+  const root = scratch(t);
+  const jobs = new JobRegistry(new Sandbox(root, join(root, 'data')));
+  cleanup(t, () => jobs.close().then(() => {}));
+  jobs.redact = (text) => text.replaceAll('Winter,oak;lab', '%LAB%');
+  const said = 'password=Winter,oak;lab';
+  const owner = { sessionId: 'one' };
+  const fail = async () => {
+    throw new Error(said);
+  };
+  const print = script(root, `console.log(${JSON.stringify(said)})`);
+  const start = async () => [
+    await jobs.startShell(print, owner),
+    jobs.startCall('answers', owner, async () => said),
+    jobs.startCall('fails', owner, fail),
+    jobs.startAgent('fails', owner, fail),
+    jobs.startAgent('reports', owner, async () => said),
+    jobs.startWatch(new Watch('answers', () => said), owner),
+  ];
+  const masked = (text: string) => {
+    assert.equal(text.includes('oak'), false, text);
+    assert.equal(text.match(/password=\*\*\*/g)?.length, 6, text);
+  };
+  const ended = async (started: { id: string }[]) => {
+    await until(
+      () => started.every(({ id }) => jobs.get(id)!.status !== 'running'),
+      { label: 'every job to end' },
+    );
+    return started.map(({ id }) => id);
+  };
+  await ended(await start());
+  masked(jobs.takeNotices('one')[0]!.content);
+  const wait = buildTools(new Sandbox(root), { jobs }).find(
+    (tool) => tool.name === 'wait_jobs',
+  )!;
+  masked(
+    await wait.run({ job_ids: await ended(await start()) }, {
+      sessionId: 'one',
+      signal: new AbortController().signal,
+    } as ToolContext),
+  );
+});
+test('a long output is cut before a saved secret that lies on the cut, in the answer of its call, and a notice that begins inside one has its name', async (t) => {
+  const root = scratch(t);
+  const jobs = new JobRegistry(new Sandbox(root, join(root, 'data')));
+  cleanup(t, () => jobs.close().then(() => {}));
+  const token = 'k3'.repeat(50);
+  jobs.redact = (text) => text.replaceAll(token, '%TOKEN%');
+  const owner = { sessionId: 'one' };
+  const print = (before: number, after: number) =>
+    script(
+      root,
+      `process.stdout.write('x'.repeat(${before})+'k3'.repeat(50)+'y'.repeat(${after}))`,
+    );
+  const { output } = await jobs.execute(
+    print(79_950, 500),
+    owner,
+    new AbortController().signal,
+  );
+  assert.match(output, /^x{79950}\nOutput continues in /);
+  const job = await jobs.startShell(print(500, 32_768 - 50), owner);
+  await until(() => jobs.get(job.id)!.status !== 'running', {
+    label: 'the command to end',
+  });
+  const notice = jobs.takeNotices('one')[0]!.content;
+  assert.match(notice, /Last output:\n%TOKEN%y{32718}\n/);
 });
 test('the notice of a finished subagent carries its report once, not the tail of what it did; without a report it shows the end of its output', async (t) => {
   const root = scratch(t);

@@ -21,6 +21,7 @@ class Child extends EventEmitter {
   stdout = new EventEmitter();
   stderr = new EventEmitter();
   sent: Record<string, unknown>[] = [];
+  env?: NodeJS.ProcessEnv;
   postMessage(value: Record<string, unknown>) {
     this.sent.push(structuredClone(value));
     if (value.name === 'close')
@@ -36,7 +37,11 @@ class Child extends EventEmitter {
   }
 }
 const globals = globalThis as typeof globalThis & {
-  __circleUtilityFork?: () => Child;
+  __circleUtilityFork?: (
+    path: string,
+    args: string[],
+    options: { env: NodeJS.ProcessEnv },
+  ) => Child;
 };
 async function fixture(
   run: (
@@ -48,9 +53,10 @@ async function fixture(
   first?: Record<string, unknown>,
 ) {
   const children: Child[] = [];
-  globals.__circleUtilityFork = () => {
+  globals.__circleUtilityFork = (_path, _args, { env }) => {
     // Each start is a new process with its own token epoch.
     const child = new Child();
+    child.env = env;
     const epoch = `epoch-${children.length}`;
     children.push(child);
     queueMicrotask(() =>
@@ -95,7 +101,7 @@ async function fixture(
           }));
           plugin.onLoad({ filter: /.*/, namespace: 'test' }, () => ({
             contents:
-              'export const utilityProcess={fork(){return globalThis.__circleUtilityFork()}}',
+              'export const utilityProcess={fork(...args){return globalThis.__circleUtilityFork(...args)}}',
             loader: 'js',
           }));
         },
@@ -203,6 +209,24 @@ test('workspace events use independent subscribers and survive a failing consume
     assert.equal(events.length, 1);
     assert.equal(supervisor.state().seq, 1);
   }));
+test('a runtime started anew is told that the application still runs, and another run has another name', async () => {
+  const runs: (string | undefined)[][] = [];
+  for (let run = 0; run < 2; run++)
+    await fixture(
+      async (_supervisor, child, children) => {
+        child.emit('exit', 1);
+        while (children.length < 2) await settle();
+        await settle();
+        runs.push(children.map(({ env }) => env!.CIRCLE_DESKTOP_APP_RUN));
+      },
+      { restartDelayMs: 0 },
+    );
+  const [first, second] = runs as [string[], string[]];
+  assert.ok(first[0]);
+  assert.equal(first[1], first[0]);
+  assert.equal(second[1], second[0]);
+  assert.notEqual(second[0], first[0]);
+});
 test('private credential requests execute once and never reach snapshot listeners', () =>
   fixture(async (supervisor, child) => {
     let puts = 0,

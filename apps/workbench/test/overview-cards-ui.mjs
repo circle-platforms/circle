@@ -39,6 +39,7 @@ const WORDS = {
     running: 'running',
     queued: 'waiting',
     oneFailed: '1 failed',
+    retried: 'write 1 (retry 1)',
   },
   'zh-CN': {
     plan: '计划',
@@ -63,12 +64,18 @@ const WORDS = {
     running: '运行中',
     queued: '等待中',
     oneFailed: '1 个失败',
+    retried: 'write 1（重试 1）',
   },
 };
 // How a row of the in progress card fits: anything past the row's or the card's right
 // edge, whether the name, the description and the words at the end are cut short.
 const rowFit = (row) => {
   const box = (node) => node.getBoundingClientRect();
+  const textWidth = (node) => {
+    const text = document.createRange();
+    text.selectNodeContents(node);
+    return box(text).width;
+  };
   const name = row.querySelector('.overview-name');
   const detail = row.querySelector('.overview-detail');
   const end = row.querySelector('[data-end-text]');
@@ -78,7 +85,9 @@ const rowFit = (row) => {
         ...[...row.querySelectorAll('*')].map((node) => box(node).right),
       ) - box(row).right,
     cardOverflow: box(row).right - box(row.closest('.overview-body')).right,
-    nameCut: name.scrollWidth > name.clientWidth,
+    // To a fraction of a pixel, as the browser decides on the ellipsis
+    nameCut: textWidth(name) > box(name).width + 0.01,
+    nameTooltip: name.title,
     detail: detail ? Math.round(box(detail).width) : null,
     endCut: end.scrollWidth > end.clientWidth,
     endWidth: Math.round(box(end).width),
@@ -297,6 +306,7 @@ try {
                 waiting: 0,
                 done: 2,
                 failed: 0,
+                stopped: 0,
               },
               {
                 title: 'Write',
@@ -305,6 +315,7 @@ try {
                 waiting: 1,
                 done: 1,
                 failed: 1,
+                stopped: 0,
               },
             ],
             agents: [
@@ -319,17 +330,59 @@ try {
               agent(2, 'Write', 'write 1', 'done', {
                 endedAt: 300,
                 result: 'written',
+                attempt: 2,
+                agentId: 'wf-writer',
               }),
               agent(3, 'Write', 'write 2', 'failed', {
+                place: 1,
                 endedAt: 400,
                 error: '429 slow down',
               }),
-              agent(4, 'Write', 'write 2', 'running'),
+              agent(4, 'Write', 'write 2', 'running', { place: 2 }),
               agent(5, 'Write', 'write 3', 'queued', {
                 elapsed: undefined,
                 tokens: 0,
               }),
             ],
+          },
+        ];
+        // The agents' own records: the core names each by its type and task alone
+        const record = (id, status, workflow) => ({
+          id,
+          sessionId: 'session1',
+          name: `workflow: do the work of ${id}`,
+          description: `workflow: do the work of ${id}`,
+          status,
+          model: 'sample-code-model',
+          tokens: 0,
+          messages: [],
+          ...(workflow
+            ? {
+                workflow: {
+                  run: 'w0000000a',
+                  name: 'compile',
+                  phase: 'Write',
+                  attempt: 1,
+                  ...workflow,
+                },
+              }
+            : {}),
+        });
+        state.agents = [
+          record('wf-writer', 'completed', {
+            label: 'write 1',
+            index: 2,
+            attempt: 2,
+          }),
+          record('wf-running', 'running', {
+            label: 'write 2',
+            index: 4,
+            place: 2,
+          }),
+          {
+            ...record('explorer', 'running'),
+            name: 'explore: find every reconnect call',
+            description: 'explore: find every reconnect call',
           },
         ];
       }),
@@ -339,6 +392,64 @@ try {
       await jobsCard.locator('.overview-detail').textContent(),
       '3/8 · Write',
     );
+    // In progress: a workflow's agent by its label over its run and phase, another by its type beside its task
+    assert.deepEqual(
+      await progress
+        .locator('.overview-agent')
+        .evaluateAll((rows) =>
+          rows.map((row) => [
+            row.querySelector('.overview-name').textContent,
+            row.querySelector('small').textContent,
+            !!row.querySelector('.ch-overview-two'),
+          ]),
+        ),
+      [
+        ['write 2 #2', 'compile › Write', true],
+        ['explore', 'find every reconnect call', false],
+      ],
+    );
+    // Its name comes before what it is doing, also when that is long
+    const doing = 'Read(…/src/routes/internal/webhooks.ts)';
+    const rename = (label, activity) =>
+      page.evaluate(
+        ([label, activity]) =>
+          window.readabilityFixture.runtime.change((state) => {
+            const agent = state.agents.find((one) => one.id === 'wf-running');
+            agent.workflow.label = label;
+            agent.activity = activity;
+          }),
+        [label, activity],
+      );
+    // A path that is longer than its room is cut, and whole in its tooltip
+    for (const [label, cut] of [
+      ['src/routes/teams.ts', false],
+      ['src/routes/internal/organization-membership.ts', true],
+    ]) {
+      await rename(label, doing);
+      const agentAtWork = progress
+        .locator('.overview-agent')
+        .filter({ hasText: `${label} #2` });
+      await agentAtWork
+        .locator('[data-end-text]')
+        .getByText(doing, { exact: true })
+        .waitFor();
+      const placeFit = await agentAtWork.evaluate(rowFit);
+      assert.deepEqual(
+        [
+          placeFit.nameCut,
+          placeFit.nameTooltip,
+          placeFit.endCut,
+          placeFit.tooltip,
+        ],
+        [cut, `${label} #2`, true, doing],
+      );
+      assert.ok(
+        placeFit.overflow <= 0.5 && placeFit.cardOverflow <= 0,
+        JSON.stringify(placeFit),
+      );
+    }
+    await rename('write 2', undefined);
+    await progress.getByText('write 2 #2', { exact: true }).waitFor();
     await jobsCard.locator('.overview-row').click();
     const runBar = page.locator('.jobs-card [role="progressbar"]');
     await runBar.waitFor();
@@ -384,7 +495,7 @@ try {
       ['write 2 #2', words.running, 'run'],
       ['write 2 #1', '429 slow down', 'fail'],
       ['write 3', words.queued, 'idle'],
-      ['write 1', 'written', 'done'],
+      [words.retried, 'written', 'done'],
     ]);
     await page.screenshot({
       animations: 'disabled',
@@ -392,6 +503,106 @@ try {
     });
     await page.locator('.jobs-card .jobs-group-toggle').first().click();
     assert.equal((await agentRows()).length, 6);
+    // The subagents mode has the same rows, in the same type
+    const type = (locator) =>
+      locator.evaluate((node) => {
+        const { fontSize, lineHeight } = getComputedStyle(node);
+        return [fontSize, lineHeight];
+      });
+    const inRun = await type(
+      page.locator('.jobs-card .agent-row-name').first(),
+    );
+    const inSubagents = page
+      .locator('[data-drawer-mode="subagents"] .agent-row-name')
+      .first();
+    await page.locator('button[data-mode="agents"]').click();
+    await inSubagents.waitFor();
+    assert.deepEqual(await type(inSubagents), inRun);
+    await page.locator('button[data-mode="jobs"]').click();
+    await runBar.waitFor();
+    // One that waits for an approval has the dot and the words it has in the subagents mode, not those of one at work
+    await page.evaluate(() =>
+      window.readabilityFixture.runtime.change((state) => {
+        state.workflows[0].agents[4].agentId = 'wf-running';
+        state.interactions = [
+          {
+            id: 'wf-approval',
+            sessionId: 'session1',
+            kind: 'approval',
+            title: 'execute needs your permission',
+            tool: 'execute',
+            command: 'npm test',
+            status: 'pending',
+            revision: 1,
+            origin: { agent: 'wf-running', name: 'workflow' },
+          },
+        ];
+      }),
+    );
+    const waitingRow = page
+      .locator('.jobs-card .agent-row')
+      .filter({ hasText: 'write 2 #2' });
+    await waitingRow
+      .getByText(words.waitingApproval, { exact: true })
+      .waitFor();
+    assert.deepEqual(
+      [
+        await waitingRow.locator('i').getAttribute('data-state'),
+        await waitingRow.getAttribute('title'),
+      ],
+      ['wait', 'npm test'],
+    );
+    // Its request says whose it is, where it is answered
+    assert.deepEqual(await page.locator('.ch-request-from').allTextContents(), [
+      'compile › Write · write 2 #2',
+    ]);
+    // A run that ended long ago, under many jobs, comes into view from its row of the card, and the keyboard with it
+    // once the overview has stepped aside
+    await page.evaluate(() =>
+      window.readabilityFixture.runtime.change((state) => {
+        state.interactions = [];
+        Object.assign(state.workflows[0], { status: 'done' });
+        Object.assign(state.jobs[0], { state: 'completed', endedAt: 1 });
+        state.jobs.push(
+          ...Array.from({ length: 40 }, (_, at) => ({
+            id: `session1:c${at}`,
+            sessionId: 'session1',
+            kind: 'command',
+            title: `command ${at}`,
+            command: `echo ${at}`,
+            state: 'completed',
+            elapsed: '1s',
+            endedAt: 100 + at,
+            output: '',
+            outputPath: '',
+            stopRequested: false,
+          })),
+        );
+      }),
+    );
+    await page.locator('button[data-mode="jobs"]').click();
+    await jobsCard.locator('.overview-more').click();
+    await jobsCard
+      .locator('.overview-row')
+      .filter({ hasText: 'workflow compile' })
+      .click();
+    await jobsCard.waitFor({ state: 'hidden' });
+    await settle();
+    assert.deepEqual(
+      await page
+        .locator('.jobs-card[data-job="session1:wf"]')
+        .evaluate((card) => {
+          const box = card.closest('.jobs-list').getBoundingClientRect();
+          const own = card.getBoundingClientRect();
+          return [
+            own.top >= box.top && own.top < box.bottom,
+            card
+              .querySelector('.jobs-card-toggle')
+              .isSameNode(document.activeElement),
+          ];
+        }),
+      [true, true],
+    );
     assert.deepEqual(errors, []);
     await page.reload();
     await page.locator('.ch-wb-overview .overview-card').first().waitFor();

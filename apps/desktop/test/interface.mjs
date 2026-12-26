@@ -765,6 +765,9 @@ try {
           .getByRole('status')
           .filter({ hasText: 'compaction requested' })
           .waitFor();
+      else if (command.name === 'usage')
+        // The preview has no plan: the overview unfolds what it has, the context
+        await page.locator('#overview-context-body').waitFor();
       else if (command.name === 'undo')
         assert.ok(snapshot.sessions[0].hiddenIds.length);
       else if (command.name === 'redo')

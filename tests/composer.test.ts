@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import fs, { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+import { join, relative } from 'node:path';
 import { test } from 'node:test';
 import { InputParser } from '../src/ink/parse_keypress.js';
 import { stripAnsi, stringWidth } from '../src/ink/string_width.js';
@@ -13,10 +14,15 @@ import {
 import { AgentRuntime } from '../src/runtime.js';
 import { defaultSettings } from '../src/settings.js';
 import { ScriptedModel } from '../src/testing.js';
-import { cursorRow, visualLines } from '../src/tui/composer.js';
+import {
+  Composer,
+  cursorRow,
+  visualLines,
+  type ComposerHost,
+} from '../src/tui/composer.js';
 import { renderScreen } from '../src/tui/render.js';
 import { SessionApp } from '../src/tui/session_app.js';
-import type { ModelResponse } from '../src/types.js';
+import type { Message, ModelResponse } from '../src/types.js';
 import { cleanup, scratch, until } from './helpers.js';
 
 function session(
@@ -79,6 +85,21 @@ function session(
     picker: () => app.state.picker,
   };
 }
+/** The size of the terminal for the rest of the test. */
+function terminalSize(
+  t: Parameters<typeof cleanup>[0],
+  columns: number,
+  rows: number,
+): void {
+  for (const [name, value] of Object.entries({ columns, rows })) {
+    const own = Object.getOwnPropertyDescriptor(process.stdout, name);
+    Object.defineProperty(process.stdout, name, { value, configurable: true });
+    cleanup(t, () => {
+      if (own) Object.defineProperty(process.stdout, name, own);
+      else delete (process.stdout as any)[name];
+    });
+  }
+}
 function key(ui: any, name: string, char = ''): void {
   ui.handle({ type: 'key', key: name, char });
 }
@@ -122,6 +143,174 @@ test('word keys move and delete by word, ctrl+k and ctrl+u clear, and ctrl+y put
   feed('\x15'); // ctrl+u
   assert.equal(app.state.draft, '');
   assert.equal(app.state.draftCursor, 0);
+});
+
+test('ctrl+u deletes back to the start of its line and reads the draft no more often for a longer line', () => {
+  const erase = (draft: string, cursor: number) => {
+    let text = draft;
+    let reads = 0;
+    const state = {
+      get draft() {
+        reads++;
+        return text;
+      },
+      set draft(value: string) {
+        text = value;
+      },
+      draftCursor: cursor,
+    };
+    new Composer(state, {} as ComposerHost).edit('ctrl+u', '');
+    return { text, cursor: state.draftCursor, reads };
+  };
+  const short = erase('一二 end', 5);
+  assert.deepEqual([short.text, short.cursor], ['d', 0]);
+  const long = erase('first\n' + '字 x'.repeat(1000) + 'end\nlast', 3006);
+  assert.deepEqual([long.text, long.cursor], ['first\nend\nlast', 6]);
+  assert.equal(long.reads, short.reads);
+});
+
+test('text and cursor keys of one read are drawn once, and any other key finds the frame drawn', async (t) => {
+  const { app, ui, root, model, runtime, key, box, list, picker } = session(t, [
+    answer('ok'),
+  ]);
+  // The draft at every frame
+  let frames: string[] = [];
+  const render = ui.screen.render;
+  ui.screen.render = (...args: unknown[]) => {
+    frames.push(app.state.draft);
+    render(...args);
+  };
+  const read = (data: string): string[] => {
+    frames = [];
+    ui.dataListener(data);
+    return frames;
+  };
+  assert.deepEqual(read('检查 the build\x1b[D\x1b[D\x7f\x1bbX'), [
+    '检查 the Xbuld',
+  ]);
+  assert.deepEqual(
+    box().map((row) => row.trimEnd()),
+    [' › 检查 the X▏buld'],
+  );
+  // Outside a read, as for an esc the parser waited for, every key is drawn
+  frames = [];
+  key('a', 'a');
+  key('b', 'b');
+  assert.deepEqual(frames, ['检查 the Xabuld', '检查 the Xabbuld']);
+  // enter, a click and the wheel act on a frame that has the text before them
+  assert.equal(read('\x15\x0bsend this\rnext')[0], 'send this');
+  assert.equal(app.state.draft, 'next');
+  await until(() => model.requests.length === 1 && !runtime.busy);
+  assert.equal(model.requests[0]!.messages.at(-1)!.content, 'send this');
+  assert.equal(read(' one\x1b[<0;5;5M\x1b[<0;5;5m two')[0], 'next one');
+  assert.equal(read(' three\x1b[<64;5;5M')[0], 'next one two three');
+  // So do the keys of a list: it opens while its word is typed, and tab takes its entry
+  writeFileSync(join(root, 'zebra.txt'), 'x');
+  read('\x15see @zeb\t');
+  assert.equal(app.state.draft, 'see @zebra.txt ');
+  assert.equal(list(), undefined);
+  read('\x15/mod');
+  assert.ok(list()!.items.length > 1);
+  // An empty box: ? shows the shortcuts, and what follows goes in the box
+  read('\x15?why');
+  assert.match(app.state.notices.at(-1)!, /^Keyboard shortcuts:/);
+  assert.equal(app.state.draft, 'why');
+  // Typed text goes to a list or a search that an earlier key of the read opened
+  read('\x15\x12send');
+  assert.equal(app.state.historySearch?.query, 'send');
+  assert.equal(app.state.draft, 'send this');
+  read('\x1b[27u\x15');
+  ui.picker('Pick', [{ key: 'a', label: 'alpha' }], () => {});
+  read('alp');
+  assert.equal(picker()!.query, 'alp');
+  assert.equal(app.state.draft, '');
+});
+
+test('the screen after one read is the screen after its keys one by one, with less than half the frames', async (t) => {
+  const { app, ui, feed, screen } = session(t, [answer('text\n\n'.repeat(60))]);
+  await app.submit('question');
+  let frames = 0;
+  const render = ui.screen.render;
+  ui.screen.render = (...args: unknown[]) => {
+    frames++;
+    render(...args);
+  };
+  const words =
+    '请检查这个模块的输出 and explain why the build fails, 然后修改 ';
+  const [left, right, up, newline] = ['\x1b[D', '\x1b[C', '\x1b[A', '\n'];
+  for (const [height, back] of [
+    [24, false],
+    [24, true],
+    [11, true],
+  ] as const) {
+    terminalSize(t, 40, height);
+    for (const keys of [
+      words,
+      words.repeat(12),
+      words.repeat(12) + left.repeat(300) + right.repeat(90),
+      newline.repeat(12) + 'x' + left.repeat(9) + 'y' + right.repeat(4),
+      words.repeat(9) + up.repeat(7) + '\x1b[3~' + newline + right.repeat(80),
+      words.repeat(9) + '\x7f'.repeat(330) + newline.repeat(3) + '\x01',
+    ]) {
+      const drawn = (send: (data: string) => void) => {
+        ui.composer.clear();
+        app.state.draftTop = undefined;
+        app.state.scroll = 0;
+        app.state.promptAnchor = undefined;
+        ui.repaint();
+        if (back) feed('\x1b[<64;2;2M'.repeat(5));
+        frames = 0;
+        send(keys);
+        const { draft, draftCursor, draftTop, scroll, view } = app.state;
+        return { screen: screen(), draft, draftCursor, draftTop, scroll, view };
+      };
+      const one = drawn(feed);
+      const each = frames;
+      assert.equal(one.scroll > 0, back);
+      assert.deepEqual(
+        drawn((data) => ui.dataListener(data)),
+        one,
+      );
+      assert.ok(frames * 2 < each, `${frames} frames for ${each} keys`);
+    }
+  }
+});
+
+test('scrolled back in a short window, one read leaves the conversation where its keys one by one leave it', async (t) => {
+  const { app, ui, feed, screen, runtime } = session(t, [
+    answer('text\n\n'.repeat(60)),
+  ]);
+  await app.submit('question');
+  terminalSize(t, 40, 11);
+  const { messages } = runtime.harness;
+  const said = messages.length;
+  const draft = 'a\nb\nc\nd';
+  const [start, search, right, cut] = ['\x01', '\x12', '\x1b[C', '\x0b'];
+  for (const [what, typed, keys, reply] of [
+    ['a reply came since the last frame', draft, 'x\n', 'more\n\n'.repeat(9)],
+    ['a completion list closes', '', '/ \n', ''],
+    ['a history search ends', draft + start, search + right + cut, ''],
+  ] as const) {
+    const after = (send: (data: string) => void) => {
+      ui.composer.clear();
+      messages.length = said;
+      app.state.draftTop = undefined;
+      app.state.scroll = 0;
+      app.state.promptAnchor = undefined;
+      feed(typed + '\x1b[<64;2;2M'.repeat(5));
+      if (reply) messages.push(answer(reply).message as Message);
+      send(keys);
+      const { draft, scroll, viewport } = app.state;
+      return { screen: screen(), draft, scroll, viewport };
+    };
+    const one = after(feed);
+    assert.ok(one.scroll > 0);
+    assert.deepEqual(
+      after((data) => ui.dataListener(data)),
+      one,
+      what,
+    );
+  }
 });
 
 test('backslash then enter breaks the line and enter then sends the draft with the break', async (t) => {
@@ -461,6 +650,73 @@ test('typing / or @ lists completions above the box: arrows move, tab takes, ent
   key(ui, 'left');
   key(ui, 'tab', '\t');
   assert.equal(app.state.draft, '@src/alpha.ts ');
+});
+
+test('typing on in one @ word reads the folders of the project once, and the next word sees what was made since', (t) => {
+  const { app, ui, root, feed, type, list } = session(t);
+  for (let i = 0; i < 6; i++) {
+    mkdirSync(join(root, `part${i}`, 'src'), { recursive: true });
+    writeFileSync(join(root, `part${i}`, 'src', `widget_${i}.ts`), '');
+  }
+  const folders: string[] = [];
+  const read = fs.readdirSync;
+  const patch = (value: typeof read) => {
+    fs.readdirSync = value;
+    syncBuiltinESMExports();
+  };
+  patch(((path: string, ...rest: []) => {
+    folders.push(relative(root, path));
+    return read(path, ...rest);
+  }) as typeof read);
+  cleanup(t, () => patch(read));
+  const walks = () =>
+    folders.filter((path) => path === join('part3', 'src')).length;
+  const labels = () =>
+    list()?.items.map((item) => item.label.replaceAll('\\', '/')) ?? [];
+  let now = 0;
+  t.mock.method(performance, 'now', () => now);
+  type('see @widget');
+  assert.equal(labels().length, 6);
+  writeFileSync(join(root, 'part0', 'src', 'widget_new.ts'), '');
+  type('_3');
+  assert.deepEqual(labels(), ['part3/src/widget_3.ts']);
+  feed('\x1b[D\x1b[D'); // ← ←
+  assert.equal(labels().length, 6);
+  feed('\x1b[C\x7f'); // →, backspace: `@widget3` with the cursor before the 3
+  type('_');
+  assert.equal(labels().length, 6);
+  assert.equal(walks(), 1);
+  // The top of the folder is read for every key: what is made there is offered at once
+  writeFileSync(join(root, 'widget_top.md'), '');
+  type('t');
+  assert.deepEqual(labels(), ['widget_top.md']);
+  feed('\x7f\x7f\x7f'); // backspace over `_t` and the `t` before it
+  rmSync(join(root, 'widget_top.md'));
+  now = 1999;
+  type('t');
+  assert.equal(walks(), 1);
+  now = 2000;
+  feed('\x7f');
+  assert.equal(labels().length, 7);
+  assert.equal(walks(), 2);
+  // The word ends: the next one walks again
+  feed('\x05');
+  type(' @widget');
+  assert.equal(labels().length, 7);
+  assert.equal(walks(), 3);
+  // So does a word in a box that was sent or cleared, and one in another folder
+  for (const walked of [4, 5]) {
+    ui.composer.clear();
+    type('@widget');
+    assert.equal(walks(), walked);
+  }
+  const other = scratch(t);
+  mkdirSync(join(other, 'lib'));
+  writeFileSync(join(other, 'lib', 'widget_other.ts'), '');
+  ui.view.folder = other;
+  type('_');
+  assert.deepEqual(labels(), ['lib/widget_other.ts']);
+  assert.equal(app.state.draft, '@widget_');
 });
 
 test('the completion list draws on the panel at full width on dark and light palettes', (t) => {

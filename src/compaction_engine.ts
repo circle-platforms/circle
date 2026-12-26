@@ -1076,6 +1076,7 @@ export class CompactionEngine {
                 });
               return model.complete({
                 ...frame,
+                conversation: sessionId,
                 enforceBudget: true,
                 signal,
                 recovery,

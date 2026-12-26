@@ -44,6 +44,29 @@ export function modelEfforts(
 ): Effort[] {
   return models.find((model) => model.id === id)?.effortLevels ?? EFFORTS;
 }
+/**
+ * The models that alt+m goes through: those a person chose or, while nobody has, all but those
+ * that train on what they are sent. A key pressed in passing brings nobody to one of them.
+ */
+export function cycledModels({
+  models,
+  settings: { enabledModels },
+}: Pick<WorkbenchSnapshot, 'models' | 'settings'>): string[] {
+  return enabledModels.length
+    ? enabledModels
+    : models.filter((model) => !model.training).map(({ id }) => id);
+}
+/** Whether a search means a model: each of its words stands somewhere in what the model is called. */
+export function matchesModel(
+  query: string,
+  ...called: (string | undefined)[]
+): boolean {
+  const text = called.filter(Boolean).join(' ').toLowerCase();
+  return query
+    .toLowerCase()
+    .split(/\s+/)
+    .every((word) => text.includes(word));
+}
 export const MODES: SessionMode[] = ['manual', 'accept-edits', 'plan', 'auto'];
 /** The session's approval mode; older snapshots only had the plan and auto flags. */
 export const sessionMode = (session: Session): SessionMode =>
@@ -63,6 +86,8 @@ export function promptAttachments(
   display: string;
   attachments: Attachment[];
   attachmentOffset?: number;
+  /** Where the files and skills begin: pasted text before them is the person's own words. */
+  filesOffset?: number;
 } {
   const copied = attachments.filter(
     (item) => !['image', 'document'].includes(item.kind),
@@ -70,19 +95,22 @@ export function promptAttachments(
   const media = attachments.filter((item) =>
     ['image', 'document'].includes(item.kind),
   );
-  const prompt =
-    text +
-    copied
+  const fold = (items: readonly Attachment[]) =>
+    items
       .map(
         (item) =>
           `\n\n<attachment name=${JSON.stringify(item.name)}>\n${item.content}\n</attachment>`,
       )
       .join('');
+  const words = text + fold(copied.filter((item) => item.kind === 'paste'));
+  const prompt = words + fold(copied.filter((item) => item.kind !== 'paste'));
   return {
     text: prompt || (attachments.length ? 'See the attached files.' : ''),
     display: text,
     attachments: media,
-    ...(copied.length ? { attachmentOffset: text.length } : {}),
+    ...(copied.length
+      ? { attachmentOffset: text.length, filesOffset: words.length }
+      : {}),
   };
 }
 export function parseMode(args: string, current: SessionMode) {
@@ -124,6 +152,7 @@ export const COMMAND_UI: Record<string, string> = {
   name: 'rename',
   session: 'session',
   models: 'models',
+  usage: 'overview',
   compact: 'compact',
   plan: 'mode',
   mode: 'mode',
@@ -513,7 +542,8 @@ export class PreviewRuntime implements RuntimePort {
         );
         if (extension) extension.enabled = payload.enabled;
       }
-      if (kind === 'stop-job') {
+      // Stopping one agent of a workflow's run leaves its job as it is
+      if (kind === 'stop-job' && payload.agent === undefined) {
         const job = state.jobs.find((item) => item.id === payload.id);
         if (job) job.stopRequested = true;
       }
@@ -954,6 +984,7 @@ export class PreviewRuntime implements RuntimePort {
     // A workflow run is a background job: its progress is its job's
     if (name === 'workflows') return { panel: 'jobs' };
     if (name === 'terminals') return { panel: 'terminal', selection: args };
+    if (name === 'usage') return { panel: 'overview', selection: 'usage' };
     if (
       ['reload', 'init'].includes(name) ||
       (['mcp', 'extensions'].includes(name) && args === 'reload')

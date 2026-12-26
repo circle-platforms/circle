@@ -75,6 +75,23 @@ const thoughtRows = new WeakMap<
     rows: string[];
   }
 >();
+// What the subagent on the page is writing, as it was laid out last: a beat, a key and the
+// wheel draw it again before the next piece has come.
+const liveRows = new Map<
+  'thinking' | 'reply',
+  { key: string; rows: string[] }
+>();
+function laidLive(
+  kind: 'thinking' | 'reply',
+  key: unknown[],
+  make: () => string[],
+): string[] {
+  const wanted = [paletteRev(), ...key].join('\0');
+  let laid = liveRows.get(kind);
+  if (laid?.key !== wanted)
+    liveRows.set(kind, (laid = { key: wanted, rows: make() }));
+  return laid.rows;
+}
 
 // The calls it made, in order, and its reasoning before each round's calls. Calls run one
 // after another: the first without a result is the one running (or, once the agent has
@@ -524,21 +541,28 @@ export function detailRows(
         '',
       ).length > 0
     ) {
+      const { liveThinking: text } = agent;
+      const { expanded } = options;
       rows.push(
-        ...thinkingLines(
-          { kind: 'thinking', id: 'live', text: agent.liveThinking },
-          { width, expanded: options.expanded, live: true },
+        ...laidLive('thinking', [width, expanded, text], () =>
+          thinkingLines(
+            { kind: 'thinking', id: 'live', text },
+            { width, expanded, live: true },
+          ),
         ),
       );
       thinking++;
     }
     if (agent.liveStreaming?.trim()) {
       streaming = true;
-      const lines = markdownRows(agent.liveStreaming, Math.max(20, width - 3), {
-        base: p.text,
-      });
-      lines.forEach((line, index) =>
-        rows.push((index === 0 ? ` ${p.text}●${p.reset} ` : '   ') + line),
+      const { liveStreaming: text } = agent;
+      rows.push(
+        ...laidLive('reply', [width, text], () =>
+          markdownRows(text, Math.max(20, width - 3), { base: p.text }).map(
+            (line, index) =>
+              (index === 0 ? ` ${p.text}●${p.reset} ` : '   ') + line,
+          ),
+        ),
       );
     }
   }

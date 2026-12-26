@@ -11,6 +11,7 @@ import {
 } from '../src/output_encoding.js';
 import { JobRegistry, outputTail } from '../src/jobs.js';
 import { Sandbox } from '../src/sandbox.js';
+import { redactSecrets } from '../src/secrets.js';
 import { AgentRuntime } from '../src/runtime.js';
 import { ScriptedModel } from '../src/testing.js';
 import { defaultSettings } from '../src/settings.js';
@@ -220,6 +221,37 @@ test('the 80 000-byte head of a foreground command ends on a whole character', a
     result.output.startsWith('x'.repeat(79_999) + '\nOutput continues in '),
   );
   assert.equal(result.output.includes('\uFFFD'), false);
+});
+
+test('the head of an output ends before a saved secret, also cut inside a character of it, and in code page 936 before GBK', async (t) => {
+  t.after(() => useConsoleCodePage(undefined));
+  const root = scratch(t);
+  const jobs = new JobRegistry(new Sandbox(root, join(root, 'data')));
+  cleanup(t, () => jobs.close().then(() => {}));
+  const lines = Buffer.from('température 20°C ok\n'.repeat(3000));
+  for (const [codePage, value, inside, after] of [
+    [undefined, 'Schlüssel-für-Lab-2024', 5, ''],
+    [936, 'clé-token-0123456789abcdef', 20, ECHO_936],
+  ] as const) {
+    useConsoleCodePage(codePage);
+    jobs.redact = (text) => redactSecrets(text, { TOKEN: value });
+    // The output is cut that many bytes into the value
+    const last = `${'x'.repeat(80_000 - lines.length - 6 - inside)}token=`;
+    const result = await jobs.execute(
+      writes(
+        root,
+        Buffer.concat([
+          lines,
+          Buffer.from(`${last}${value}\n`),
+          Buffer.from(after),
+        ]),
+      ),
+      { sessionId: 'one' },
+      new AbortController().signal,
+    );
+    assert.match(result.output, /^température 20°C ok\n/);
+    assert.match(result.output, /xxtoken=\nOutput continues in /);
+  }
 });
 
 test('in code page 936 the model reads command output, job notices, tails and job logs as Chinese', async (t) => {

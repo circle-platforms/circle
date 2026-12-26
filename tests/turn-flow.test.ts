@@ -1079,6 +1079,8 @@ test('the resume command names the folder only from elsewhere, quoted for the sh
   cleanup(t, () => memory.close());
   await memory.harness.run('hi');
   assert.equal(resumeHint(memory, workspace, home), '');
+  await runtime.deleteSession();
+  assert.equal(resumeHint(runtime, workspace, home), '', 'it was deleted');
 });
 
 test('setup in the full-screen interface saves the URL that answered, and requests then reach it', async (t) => {

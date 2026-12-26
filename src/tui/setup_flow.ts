@@ -1,9 +1,10 @@
-// Setup's questions, the API key way: the base URL, the key, what
-// the endpoint lists, the kind of API when it could not tell, and the model. The first run
-// and `circle --init` ask them on one card in the frame (SetupCard); /login asks them in its
-// list. Nothing is saved here: the caller saves `auth()` once a model is chosen.
+// Setup's questions, the API key way: the base URL (left out for a provider with a known address
+// that needs nothing but a key), the key, what the endpoint lists, the kind of API when it could
+// not tell, and the model. The first run and `circle --init` ask them on one card in the frame
+// (SetupCard); /login asks them in its list. Nothing is saved here: the caller saves `auth()`
+// once a model is chosen.
 import { join } from 'node:path';
-import { normalizeBaseUrl, resolveEndpoint } from '../probe.js';
+import { addressAlone, normalizeBaseUrl, resolveEndpoint } from '../probe.js';
 import {
   defaultAuth,
   keepsSavedKey,
@@ -22,10 +23,18 @@ import {
 import {
   connectionModels,
   connectionSummary,
+  modelRow,
   type ConnectionModels,
 } from '../connection_models.js';
-import { PROVIDER_PRESETS, providerPreset } from '../providers.js';
-import { PROTOCOLS } from '../protocols.js';
+import {
+  openCodeProvider,
+  PROVIDER_PRESETS,
+  providerPreset,
+} from '../providers.js';
+import { ModelCatalog } from '../model_catalog.js';
+import { OPENCODE_PROTOCOL, PROTOCOLS } from '../protocols.js';
+import { OpenCodeLists } from '../opencode.js';
+import { circleHome } from '../paths.js';
 import { chatgptModels, signInWithChatGPT } from '../chatgpt_plan.js';
 import { openInBrowser } from '../open_url.js';
 import { displayPath } from './status_rows.js';
@@ -48,6 +57,7 @@ function sentence(text: string): string {
 function dropLast(text: string): string {
   return Array.from(text).slice(0, -1).join('');
 }
+const webAddress = (text: string): boolean => /^https?:\/\//i.test(text.trim());
 
 export class SetupFlow {
   step: SetupStep = 'provider';
@@ -56,6 +66,10 @@ export class SetupFlow {
   apiKey = '';
   protocol = 'openai';
   models: string[] = [];
+  // What the service calls its models, and what to know of them
+  named?: ConnectionModels['named'];
+  // How much of the plan is used, where the check of the key read it
+  usage = '';
   // The marked row: of the model list, or of the kinds of API
   focus = 0;
   status = '';
@@ -66,6 +80,8 @@ export class SetupFlow {
   // Set up before: an empty enter keeps the saved URL, and the saved key while the URL stays
   // on the same host (keepsSavedKey)
   readonly savedUrl: string = '';
+  /** Where the provider list opens: on the plan in use, whose address asks for nothing but a key. */
+  readonly startsOn?: string;
   private savedKey = '';
   private saved?: CircleSettings;
   constructor(
@@ -84,6 +100,11 @@ export class SetupFlow {
       if (previous.initialized) {
         this.saved = previous;
         this.savedUrl = previous.auth.base_url;
+        this.startsOn = openCodeProvider(this.savedUrl, previous.auth);
+        this.focus = Math.max(
+          0,
+          PROVIDER_PRESETS.findIndex(({ id }) => id === this.startsOn),
+        );
         this.savedKey =
           loadCredentials(home)[previous.auth.api_key_ref || 'api_key'] || '';
       }
@@ -91,17 +112,41 @@ export class SetupFlow {
       /* Nothing saved that can be read: nothing to keep. */
     }
   }
+  private catalog?: ModelCatalog;
+  /** The person has left: nothing that was asked for is wanted any more. */
+  leave(): void {
+    this.cancelSignIn();
+    this.catalog?.openCode.stop();
+  }
   chooseProvider(id: string): void {
     const provider = providerPreset(id);
     this.providerId = id;
-    this.baseUrl = provider.baseUrl || (id === 'custom' ? this.savedUrl : '');
+    // The address in use is offered where it answers: a plan's own answers nothing under custom
+    this.baseUrl =
+      id === (this.startsOn ?? 'custom') ? this.savedUrl : provider.baseUrl;
     this.protocol = provider.protocol ?? 'openai';
     this.apiKey = '';
     this.models = [];
+    this.named = undefined;
     this.focus = 0;
-    this.status = this.error = this.query = '';
+    this.status = this.error = this.query = this.usage = '';
     this.signInUrl = '';
-    this.step = provider.source === 'signin' ? 'signin' : 'url';
+    this.step =
+      provider.source === 'signin'
+        ? 'signin'
+        : provider.keyPage
+          ? 'key'
+          : 'url';
+  }
+  /** Where a key is made, for a provider that is asked for nothing else: its address is known. */
+  get keyPage(): string | undefined {
+    return providerPreset(this.providerId).keyPage;
+  }
+  /** Where the key comes from, unless the refusal over it says that already. */
+  get keySource(): string {
+    return this.keyPage && !this.error.includes(this.keyPage)
+      ? `Make one at ${this.keyPage}, under API keys.`
+      : '';
   }
   /** The sign-in address while Circle waits for the browser to come back. */
   signInUrl = '';
@@ -183,16 +228,22 @@ export class SetupFlow {
   }
   submitUrl(text: string): void {
     this.error = '';
-    const url =
-      text.trim() ||
-      this.baseUrl ||
-      (this.providerId === 'custom' ? this.savedUrl : '');
+    const url = text.trim() || this.baseUrl;
     if (!url) {
       this.error = 'Enter a URL';
       return;
     }
+    // OpenCode's own address, typed as a custom one: its list says how each model is asked
+    const own =
+      this.providerId === 'custom'
+        ? openCodeProvider(url, this.saved?.auth)
+        : undefined;
+    if (own) this.chooseProvider(own);
     try {
-      this.baseUrl = normalizeBaseUrl(url, 'openai');
+      this.baseUrl = normalizeBaseUrl(
+        url,
+        this.keyPage ? this.protocol : 'openai',
+      );
     } catch (error) {
       this.error = error instanceof Error ? error.message : String(error);
       return;
@@ -201,6 +252,12 @@ export class SetupFlow {
   }
   submitKey(text: string): void {
     this.error = '';
+    if (this.keyPage && webAddress(text)) {
+      // Another address for the provider: the key is asked for again, now for that one
+      if (addressAlone(text)) this.submitUrl(text);
+      else this.error = 'Enter the address alone, then the key';
+      return;
+    }
     const key = text.trim() || (this.keepsKey ? this.savedKey : '');
     if (!key) {
       // A key saved for another host is not sent here
@@ -220,24 +277,33 @@ export class SetupFlow {
   async runProbe(): Promise<void> {
     const { baseUrl, apiKey, providerId } = this;
     let found: ConnectionModels | undefined;
+    let refused: string | undefined;
     try {
       found = await connectionModels(
         this.baseUrl,
         this.apiKey,
         this.providerId,
         this.probe,
-        this.home,
+        (this.catalog ??= new ModelCatalog(circleHome(this.home))),
       );
-    } catch {
+    } catch (error) {
       found = undefined; // a probe that breaks is a failed probe
+      // Without this service's word on the key and its list there is no model to go on with
+      if (this.keyPage)
+        refused = error instanceof Error ? error.message : String(error);
     }
     if (
-      this.step === 'probing' &&
-      this.baseUrl === baseUrl &&
-      this.apiKey === apiKey &&
-      this.providerId === providerId
+      this.step !== 'probing' ||
+      this.baseUrl !== baseUrl ||
+      this.apiKey !== apiKey ||
+      this.providerId !== providerId
     )
-      this.applyProbe(found);
+      return;
+    if (refused !== undefined) {
+      this.error = refused;
+      this.apiKey = '';
+      this.step = 'key';
+    } else this.applyProbe(found);
   }
   applyProbe(found?: ConnectionModels): void {
     found ??= {
@@ -252,8 +318,14 @@ export class SetupFlow {
     this.models = [...found.models];
     // The URL that answered (`<url>/v1` when only that lists models)
     this.baseUrl = found.base_url || this.baseUrl;
-    this.status = connectionSummary(found);
-    this.focus = 0;
+    this.named = found.named;
+    this.usage = found.usage ?? '';
+    this.status = found.kept ?? connectionSummary(found);
+    // On a plan the model in use is the marked one, as its key and address are kept
+    this.focus = Math.max(
+      0,
+      this.listedOnly ? this.models.indexOf(this.saved?.auth.model ?? '') : 0,
+    );
     this.query = '';
     if (
       (found.inferred || found.status === 'failed') &&
@@ -274,19 +346,26 @@ export class SetupFlow {
     this.focus = 0;
     this.step = 'model';
   }
-  /** The models with every word of the search in them, in the endpoint's order. */
+  /** The models with every word of the search in them or in their names, in the endpoint's order. */
   matches(): string[] {
     const words = this.query.toLowerCase().split(/\s+/).filter(Boolean);
-    return this.models.filter((model) =>
-      words.every((word) => model.toLowerCase().includes(word)),
-    );
+    return this.models.filter((model) => {
+      const text = `${model} ${this.named?.[model]?.name ?? ''}`.toLowerCase();
+      return words.every((word) => text.includes(word));
+    });
+  }
+  /** Whether only what the service lists can be used: its list alone says how a model is asked. */
+  private get listedOnly(): boolean {
+    return this.protocol === OPENCODE_PROTOCOL;
   }
   /** The model list's rows: the matches, then the typed id when it is not one of them. */
   choices(): string[] {
     const typed = this.query.trim();
     return [
       ...this.matches(),
-      ...(typed && !this.models.includes(typed) ? [`use:${typed}`] : []),
+      ...(typed && !this.listedOnly && !this.models.includes(typed)
+        ? [`use:${typed}`]
+        : []),
     ];
   }
   setQuery(text: string): void {
@@ -303,6 +382,10 @@ export class SetupFlow {
   pickChoice(): void {
     this.error = '';
     const rows = this.choices();
+    if (!rows.length && this.listedOnly) {
+      this.use(this.query.trim());
+      return;
+    }
     if (!rows.length) {
       this.error = this.models.length
         ? 'no model has that name'
@@ -314,6 +397,13 @@ export class SetupFlow {
   /** A model from the list, or an id the endpoint did not list (not checked). */
   use(model: string): void {
     this.error = '';
+    if (this.listedOnly && !this.models.includes(model)) {
+      this.error = new OpenCodeLists(circleHome(this.home)).notListed(
+        this.baseUrl,
+        model,
+      ).refusal;
+      return;
+    }
     if (!this.models.includes(model)) this.models.unshift(model);
     this.model = model;
     this.query = '';
@@ -345,17 +435,18 @@ export class SetupCard implements Card<SetupAnswer> {
   constructor(readonly flow: SetupFlow) {}
   state(): DialogState {
     const flow = this.flow;
-    const problem: CardLine[] = flow.error
-      ? [
+    const problem: CardLine[] = !flow.error
+      ? []
+      : [
           {
-            text: '',
-            segments: [
-              ['✖ ', 'warn'],
-              [sentence(flow.error), 'text'],
-            ],
+            // A refused model id is the first word of its sentence, and stays as it was typed
+            text:
+              flow.keyPage && flow.step === 'model'
+                ? flow.error
+                : sentence(flow.error),
+            mark: ['✖ ', 'warn'],
           },
-        ]
-      : [];
+        ];
     const card = (state: Partial<DialogState>): DialogState => ({
       title: '',
       body: '',
@@ -420,13 +511,24 @@ export class SetupCard implements Card<SetupAnswer> {
               [flow.baseUrl, 'text'],
             ],
           },
+          ...(flow.keySource
+            ? [{ text: flow.keySource, tone: 'dim' as const }]
+            : []),
           {
             text: `Saved in ${displayPath(join(flow.home, 'credentials.json'))}, readable only by you.`,
             tone: 'dim',
           },
+          ...(flow.keyPage
+            ? [
+                {
+                  text: 'To use another address, type it here.',
+                  tone: 'dim' as const,
+                },
+              ]
+            : []),
         ],
         input: this.input,
-        masked: true,
+        masked: !(flow.keyPage && addressAlone(this.input)),
         placeholder: flow.keepsKey ? 'enter keeps the saved key' : '',
       });
     if (flow.step === 'probing')
@@ -497,12 +599,18 @@ export class SetupCard implements Card<SetupAnswer> {
     const window = rows.slice(top, top + MODEL_ROWS);
     return card({
       title: 'Which model?',
-      lines: [...problem, about],
+      lines: [
+        ...problem,
+        about,
+        ...(flow.usage ? [{ text: flow.usage, tone: 'dim' as const }] : []),
+      ],
       options: window.map((row) =>
-        row.startsWith('use:') ? `use "${row.slice(4)}"` : row,
+        row.startsWith('use:')
+          ? `use "${row.slice(4)}"`
+          : modelRow(row, flow.named).label,
       ),
       optionNotes: window.map((row) =>
-        row.startsWith('use:') ? 'not listed' : '',
+        row.startsWith('use:') ? 'not listed' : modelRow(row, flow.named).about,
       ),
       keyless: true,
       focus: focus - top,
@@ -514,7 +622,7 @@ export class SetupCard implements Card<SetupAnswer> {
   }
   handle(key: string, char: string): CardResult<SetupAnswer> {
     if (key === 'escape' || key === 'ctrl+c' || key === 'ctrl+d') {
-      this.flow.cancelSignIn();
+      this.flow.leave();
       return { answer: 'leave' };
     }
     const flow = this.flow;

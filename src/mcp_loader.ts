@@ -90,6 +90,7 @@ import {
 } from './mcp_device.js';
 import { buildVersion } from './build_info.js';
 import { formatJcs } from './knowledge/canonical.js';
+import { KEPT_IN_FULL } from './conversation_files.js';
 import { replaceLongest } from './secrets.js';
 import { visibleLine } from './visible_text.js';
 import { tokenLen } from './middleware/tool_result_prune.js';
@@ -276,7 +277,7 @@ export interface McpServices {
     run: (signal: AbortSignal, log: (text: string) => void) => Promise<string>,
   ) => Job;
   /** Keeps a result too large to give the model in a file, and gives the path the model reads it by. */
-  saveResult?: (text: string, tool: string) => string;
+  saveResult?: (text: string, tool: string, sessionId: string) => string;
   /**
    * The Elicitation hooks, which may answer a server's question in the person's place, and the ElicitationResult
    * hooks, which may change or block the person's answer before the server gets it. Nothing: the hooks leave it.
@@ -375,6 +376,26 @@ export function modelSchema(
     };
   }
   return { ...schema, properties };
+}
+/** What a schema says in words of its own, or by the names of properties. */
+const SCHEMA_WORDS = ['type', 'format', 'required', '$ref', '$id', '$schema'];
+/** A schema with `hide` applied to every other text in it. */
+function hideInSchema(
+  node: unknown,
+  hide: (text: string) => string,
+  key = '',
+): unknown {
+  if (typeof node === 'string')
+    return SCHEMA_WORDS.includes(key) ? node : hide(node);
+  if (Array.isArray(node))
+    return node.map((item) => hideInSchema(item, hide, key));
+  if (!isRecord(node)) return node;
+  return Object.fromEntries(
+    Object.entries(node).map(([key, item]) => [
+      key,
+      hideInSchema(item, hide, key),
+    ]),
+  );
 }
 /** A file read for a file parameter. */
 interface SentFile {
@@ -647,6 +668,7 @@ interface Filled {
    * Each secret value put in, with what is shown in its place: `%NAME%` for a saved secret, as everywhere a secret's
    * value is hidden, and the reference as written for an environment variable whose name, or whose header's, looks
    * secret. Any other value is no secret, and hiding it would only change what the server says wherever it stands.
+   * Without the blanks at a value's ends: a header loses them on its way, and the server says it without.
    */
   filled: Map<string, string>;
   /** References to nothing set, by where they are; never a value. */
@@ -669,11 +691,13 @@ function fillHeaders(
     );
     for (const variable of expanded.missing)
       missing.push(`headers.${name} names \${${variable}}, which is not set`);
-    for (const used of expanded.used)
-      if (!used.value) continue;
-      else if (used.from === 'secret') filled.set(used.value, `%${used.name}%`);
+    for (const used of expanded.used) {
+      const value = used.value.trim();
+      if (!value) continue;
+      if (used.from === 'secret') filled.set(value, `%${used.name}%`);
       else if (secretLookingName(used.name) || credentialHeader(name))
-        filled.set(used.value, `\${${used.name}}`);
+        filled.set(value, `\${${used.name}}`);
+    }
     if (/[\r\n\0]/.test(expanded.text))
       throw new Error(`header ${name} has a line break or NUL in its value`);
     resolved[name] = expanded.text;
@@ -724,8 +748,8 @@ function resolveConnection(
     for (const variable of expanded.missing)
       missing.push(`${where} names \${${variable}}, which is not set`);
     for (const used of expanded.used)
-      if (used.value && used.from === 'secret')
-        filled.set(used.value, `%${used.name}%`);
+      if (used.value.trim() && used.from === 'secret')
+        filled.set(used.value.trim(), `%${used.name}%`);
     return expanded.text;
   };
   if (connection.transport === 'stdio')
@@ -1189,18 +1213,18 @@ function httpStatus(error: unknown): number | undefined {
 }
 /**
  * What a failure to connect says, with what the server answered when the library's words leave that out, as they do
- * when the server refused Circle's question for its revision.
+ * when the server refused Circle's question for its revision. `hide` takes out the values that Circle sent it.
  */
-function failureText(error: unknown): string {
+function failureText(error: unknown, hide: (text: string) => string): string {
   const message = error instanceof Error ? error.message : String(error);
   for (const cause of causes(error))
     if (cause instanceof SdkHttpError && typeof cause.data.text === 'string') {
-      const answered = oneLine(cause.data.text);
-      return answered && !message.includes(answered)
-        ? `${message}: ${answered}`
-        : message;
+      const answered = oneLine(hide(cause.data.text));
+      return answered && !hide(message).includes(answered)
+        ? `${hide(message)}: ${answered}`
+        : hide(message);
     }
-  return message;
+  return hide(message);
 }
 /** A server reached over HTTP that no longer knows the session the request named. */
 function sessionGone(error: unknown, client: Client): boolean {
@@ -2099,7 +2123,8 @@ export class McpManager {
           let ended = false;
           let last: string | undefined;
           const report = (text: string): void => {
-            const line = oneLine(shown(text));
+            const said = shown(text);
+            const line = oneLine(context.shown?.(said) ?? said);
             if (ended || !line || line === last) return;
             last = line;
             context.progress?.(line);
@@ -2402,7 +2427,10 @@ export class McpManager {
     return {
       name,
       description: hide(spec.description || name),
-      parameters: modelSchema(spec.inputSchema, files),
+      parameters: hideInSchema(
+        modelSchema(spec.inputSchema, files),
+        hide,
+      ) as Record<string, unknown>,
       // Trusted servers' non-destructive readOnlyHint tools run as read unless a call sends
       // secrets or local files; untrusted servers' annotations remain unverified per MCP 2025-03-26.
       effect: trustedReadOnly ? 'read' : 'unknown',
@@ -2724,7 +2752,7 @@ export class McpManager {
         // Not its own to ask for: the person signs in to the server it signs in as
         state.error = needsSignInOf(connection.signInOf);
       } else {
-        state.error = hide(failureText(error));
+        state.error = failureText(error, hide);
       }
       await client.close().catch(() => {});
       await transport?.close().catch(() => {});
@@ -3654,6 +3682,8 @@ export class McpManager {
           }
         : {}),
     });
+    const limited = (text: string): string =>
+      this.limited(tool, text, attached, context.sessionId);
     const background = this.services.background;
     let timer: NodeJS.Timeout | undefined;
     try {
@@ -3663,7 +3693,7 @@ export class McpManager {
         context.identity?.agentId ||
         !this.autoBackgroundMs
       )
-        return this.limited(tool, await running, attached);
+        return limited(await running);
       const first = await Promise.race([
         running.then((text) => ({ text })),
         new Promise<undefined>((resolve) => {
@@ -3671,7 +3701,7 @@ export class McpManager {
           timer.unref?.();
         }),
       ]);
-      if (first) return this.limited(tool, first.text, attached);
+      if (first) return limited(first.text);
       // A question the server asks holds the move until it is answered
       while (this.openQuestions.size) {
         const ended = await Promise.race([
@@ -3681,10 +3711,9 @@ export class McpManager {
           ),
           Promise.allSettled([...this.openQuestions]).then(() => false),
         ]);
-        if (ended) return this.limited(tool, await running, attached);
+        if (ended) return limited(await running);
       }
-      if (context.signal.aborted)
-        return this.limited(tool, await running, attached);
+      if (context.signal.aborted) return limited(await running);
       let job: Job;
       try {
         job = background(
@@ -3696,12 +3725,12 @@ export class McpManager {
             if (signal.aborted) stop();
             progress = log;
             // The notice gives the result as the model would have read it here: whole, or kept in a file
-            return running.then((text) => this.limited(tool, text, attached));
+            return running.then(limited);
           },
         );
       } catch {
         // No room for another job: the call goes on here
-        return this.limited(tool, await running, attached);
+        return limited(await running);
       }
       moved = true;
       context.signal.removeEventListener('abort', forward);
@@ -3714,14 +3743,19 @@ export class McpManager {
     }
   }
   /** A result as the model is given it: whole, or, when too large and without pictures, the path of the file it is kept in. */
-  private limited(tool: string, text: string, attached: boolean): string {
+  private limited(
+    tool: string,
+    text: string,
+    attached: boolean,
+    sessionId: string,
+  ): string {
     const save = this.services.saveResult;
     if (!save || attached) return text;
     const most = envMs('CIRCLE_MAX_MCP_OUTPUT_TOKENS', MAX_RESULT_TOKENS);
     const tokens = tokenLen(text);
     if (text.length <= MAX_RESULT_CHARS && tokens <= most) return text;
-    const path = save(text, tool);
-    return `The result of ${tool} is too large to give here (${text.length} characters, about ${tokens} tokens), so it was kept in full in ${path}. Read the parts you need with read_file, with offset and limit, or search it with grep.`;
+    const path = save(text, tool, sessionId);
+    return `The result of ${tool} is too large to give here (${text.length} characters, about ${tokens} tokens), so ${KEPT_IN_FULL}${path}. Read the parts you need with read_file, with offset and limit, or search it with grep.`;
   }
   /** A request made again after each of `waits` while it fails in a way that may pass (`passing`). */
   private async passingRetry<T>(
@@ -3954,8 +3988,9 @@ export class McpManager {
               this.requiredScopes.delete(target.server);
               const untrusted = untrustedCertificateOf(error);
               if (untrusted) state.certificate = untrusted;
-              state.error = hideFilled(target.resolved.filled)(
-                failureText(error),
+              state.error = failureText(
+                error,
+                hideFilled(target.resolved.filled),
               );
               this.services.onChange?.();
               return;
@@ -4150,12 +4185,14 @@ export class McpManager {
         this.services.secrets?.() ?? {},
       ),
       filled = resolved.filled;
-    for (const [name, value] of Object.entries(resolved.headers))
-      if (credentialHeader(name)) {
-        filled.set(value, '[MCP credential omitted]');
-        if (/^Bearer /i.test(value))
-          filled.set(value.slice(7), '[MCP credential omitted]');
-      }
+    const sent = (headers: Record<string, string>): void => {
+      for (const [name, value] of Object.entries(headers))
+        if (credentialHeader(name))
+          for (const part of [value, value.replace(/^Bearer /i, '')])
+            if (part.trim())
+              filled.set(part.trim(), '[MCP credential omitted]');
+    };
+    sent(resolved.headers);
     const renewed = this.services.bearer?.(serverName);
     if (renewed) filled.set(renewed, '[MCP credential omitted]');
     const kept = (address: string): void => {
@@ -4177,16 +4214,14 @@ export class McpManager {
     if (this.services.home && lender) {
       const secrets = this.services.secrets?.() ?? {};
       const lent = fillHeaders(lender.headers, process.env, secrets);
-      for (const [name, value] of Object.entries(lent.headers))
-        if (credentialHeader(name)) {
-          filled.set(value, '[MCP credential omitted]');
-          if (/^Bearer /i.test(value))
-            filled.set(value.slice(7), '[MCP credential omitted]');
-        }
+      sent(lent.headers);
       const address = connectionAddress(lender, secrets);
       if (address) kept(address);
     }
-    if ([...filled.keys()].some((value) => value && text.includes(value)))
+    // The text is the JSON of a result
+    const stands = (value: string): boolean =>
+      text.includes(value) || text.includes(JSON.stringify(value).slice(1, -1));
+    if ([...filled.keys()].some((value) => value && stands(value)))
       throw Error('MCP host result contains a credential');
   }
   /** What each server still connected said of using it, when it said anything. */

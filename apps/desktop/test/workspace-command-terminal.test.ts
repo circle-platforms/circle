@@ -29,6 +29,7 @@ import {
 } from '../src/workspace/command-terminal.ts';
 import type { CommandExecution } from '../../../src/command_process.js';
 import { signalProcessGroup } from '../../../src/process_group.js';
+import { loggedOutput } from './helpers/terminal-log.mjs';
 
 const unix = process.platform !== 'win32';
 const supervisorPath = fileURLToPath(
@@ -237,9 +238,6 @@ test(
       f.terminals.write('parent', native.id, 'wrong\r'),
       /not found/,
     );
-    const originalPath = f.events.find(
-      (event) => event.terminalId === native.id && event.kind === 'created',
-    )!.snapshot!.logPath;
     const first = (await f.jobs.execution(before.executionId))!;
     f.jobs.backgroundForeground();
     const promoted = await running;
@@ -256,9 +254,9 @@ test(
       'original complete 70KB Unicode tail is retained',
     );
     assert.equal(
-      await read(originalPath),
+      await loggedOutput(join(f.root, 'terminal'), native.id),
       raw,
-      'PTY log and original Job log have identical complete bytes',
+      'PTY log and original Job log have identical complete text',
     );
     assert.equal((await stat(promoted.job!.outputPath)).ino, inode);
     assert.equal(f.jobs.get(promoted.job!.id)!.status, 'done');
@@ -441,14 +439,15 @@ test(
     );
     assert.equal(after.managedCommand!.completion.rootExit!.signal, 9);
     assert.equal(after.managedCommand!.commandPid, before.pid);
-    assert.ok((await read(after.logPath)).includes(tail));
+    const logged = await loggedOutput(join(f.root, 'terminal'), after.id);
+    assert.ok(logged.includes(tail));
     const original = f.snapshots.find(
       (state) => state.executionId === before.executionId,
     )!.outputPath;
     const path = join(f.jobs.folder, original.split('/').at(-1)!);
     assert.equal(
       await read(path),
-      await read(after.logPath),
+      logged,
       'both original logs retain the entire forced-stop tail',
     );
     assert.equal(f.stopDelegations(), 1);
@@ -627,7 +626,11 @@ test(
         6000,
       );
       await finalStateStarted;
-      assert.ok((await read(native.logPath)).includes(tail));
+      assert.ok(
+        (await loggedOutput(join(f.root, 'terminal'), native.id)).includes(
+          tail,
+        ),
+      );
       const metadataPath = join(f.root, 'terminal', native.id, 'metadata.json');
       const metadata = JSON.parse(await read(metadataPath));
       assert.equal(metadata.managedCommand.completion.rootExit, undefined);

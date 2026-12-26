@@ -207,7 +207,7 @@ export function knowledgeTools(
       },
       ['object'],
     ),
-    async (args) => {
+    async (args, context) => {
       if (args.object === 'schema') {
         const offset = Number(args.offset ?? 0),
           limit = Number(args.limit ?? 8000);
@@ -234,6 +234,7 @@ export function knowledgeTools(
           String(args.object),
           args.offset as number | undefined,
           args.limit as number | undefined,
+          context.shown,
         ),
       );
     },

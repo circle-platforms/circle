@@ -22,7 +22,14 @@ export interface CommandTerminalCapabilities {
 
 export interface CommandTerminalUnavailable {
   available: false;
-  reason: 'not-native' | 'not-found' | 'ambiguous' | 'stale' | 'unavailable';
+  reason:
+    | 'not-native'
+    | 'not-found'
+    | 'ambiguous'
+    | 'stale'
+    | 'unavailable'
+    /** Its log was removed, a week after the command ended. */
+    | 'cleaned';
 }
 
 export interface CommandTerminalAvailable {

@@ -1081,15 +1081,19 @@ test('workspace journal failure cancels its producers and remains visible after 
     ) => {
       attemptedJournal = path;
       // Opening a directory with a+ is platform dependent on Windows. Corrupt
-      // the actual journal bytes instead, preserving sibling PTY directories.
+      // the actual journal bytes instead, preserving sibling PTY directories. The
+      // record is of this run: one an earlier run left would only be dropped.
       mkdirSync(dirname(path), { recursive: true });
-      writeFileSync(path, '{synthetic invalid journal record}\n');
+      writeFileSync(
+        path,
+        JSON.stringify({ epoch: `${options?.run}:synthetic` }) + '\n',
+      );
       return open(path, options);
     },
   );
   const failed = await f.service('documents', 'read', { path: 'README.md' });
   assert.equal(failed.ok, false);
-  assert.match(failed.error ?? '', /JSON|Unexpected token|invalid/i);
+  assert.match(failed.error ?? '', /corrupt workspace event journal/);
   assert.ok(attemptedJournal?.endsWith('events.jsonl'));
   try {
     await wait(() => aborted);

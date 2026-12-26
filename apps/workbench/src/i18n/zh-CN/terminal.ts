@@ -23,6 +23,7 @@ export const terminal: Record<string, string> = {
   'command terminal source changed; open it again':
     '命令终端来源已改变，请重新打开',
   'command terminal is no longer available': '此命令终端暂不可用',
+  'the record of this terminal was cleaned up': '这份终端记录已清理',
   'managed commands cannot be restarted': '受管理的命令不能从终端重新启动',
 
   'open in terminal': '在终端打开',

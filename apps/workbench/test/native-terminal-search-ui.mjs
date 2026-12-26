@@ -326,6 +326,51 @@ try {
     status: 'passed',
   });
 
+  // What one replay brings is written in one go: a wait after each piece would leave the
+  // screen behind a program that prints fast. And what is on it is not written again, also
+  // when the log misses an event after that.
+  await page.goto(
+    server.resolvedUrls.local[0] +
+      'test/native-terminal-search-ui.html?embedded=true&late=true&gap=true&timing=record',
+  );
+  await page.evaluate(() => window.__terminalFixture.release());
+  await openTerminalMode(page);
+  const missing = page.getByText('terminal output has a sequence gap');
+  await missing.waitFor();
+  const written = () =>
+    page.evaluate(() =>
+      window.__terminalTimings
+        .filter((record) => /^write-(enqueued|parsed)$/.test(record.phase))
+        .map((record) => `${record.phase} ${record.eventSequence}`),
+    );
+  const once = [
+    'write-enqueued 1',
+    'write-enqueued 2',
+    'write-parsed 1',
+    'write-parsed 2',
+  ];
+  assert.deepEqual(await written(), once);
+  for (let i = 0; i < 2; i++) {
+    const before = await page.evaluate(() =>
+      window.__terminalFixture.requests(),
+    );
+    await page
+      .getByRole('button', { name: 'terminal panel', exact: true })
+      .click();
+    await openTerminalMode(page);
+    await page.waitForFunction(
+      (before) => window.__terminalFixture.requests() > before,
+      before,
+    );
+  }
+  await missing.waitFor();
+  assert.deepEqual(await written(), once);
+  checks.push({
+    profile: 'drawer',
+    scenario: 'a page of the log is written in one go and once',
+    status: 'passed',
+  });
+
   // The journey helper must wait for the same terminal's durable output before
   // searching. Split the match across colored, paginated replay events.
   await page.goto(

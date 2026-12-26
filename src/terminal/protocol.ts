@@ -3,6 +3,8 @@
 // `{type:'terminal', request}` and may post `{type:'terminal-cancel', id}`, and the main
 // process answers `{type:'terminal-reply', reply}`. In the terminal the same
 // TerminalSessions object is driven in the same process.
+import type { ScreenRows } from '../secrets.js';
+
 export const terminalActions = [
   'sessions',
   'connect',
@@ -31,6 +33,8 @@ export interface TerminalResult {
   host?: string;
   /** The terminal the result is about, such as `t1`, so the tools can key the host by it. */
   session?: string;
+  /** The screen the text shows, for finding a saved secret that its edge broke. */
+  screen?: ScreenRows;
   /**
    * The action needs the person first: the device's host key is not trusted yet. The
    * runtime asks, then repeats the request with `args.approval`.

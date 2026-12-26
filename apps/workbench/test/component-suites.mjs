@@ -39,6 +39,7 @@ export const COMPONENT_SUITES = Object.freeze([
   'runtime-failure-ui.mjs',
   'runtime-wait-ui.mjs',
   'session-navigation-ui.mjs',
+  'delete-session-ui.mjs',
   'response-readability-ui.mjs',
   'workspace-layout-ui.mjs',
   'agent-source-return-ui.mjs',
@@ -72,6 +73,7 @@ export const COMPONENT_SUITES = Object.freeze([
   'files-git-marks-ui.mjs',
   'drawer-auto-open-ui.mjs',
   'overview-cards-ui.mjs',
+  'workflow-run-ui.mjs',
   'transcript-layout-ui.mjs',
   'row-actions-ui.mjs',
   'plan-folder-links-ui.mjs',
@@ -85,6 +87,7 @@ export const COMPONENT_SUITES = Object.freeze([
   'skills-page-ui.mjs',
   'remote-bot-chat-ui.mjs',
   'composer-frame-ui.mjs',
+  'plan-usage-ui.mjs',
   // The design check at every picture, on pages made for it (#688)
   'conformance-ui.mjs',
 ]);

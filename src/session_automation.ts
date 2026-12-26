@@ -279,7 +279,8 @@ export class SessionAutomation {
         status,
       }));
     const goal = this.goal?.status === 'active' ? this.goal : undefined;
-    const response = await this.host.model().complete({
+    const model = this.host.model();
+    const response = await model.complete({
       system,
       messages: [
         {
@@ -291,7 +292,11 @@ export class SessionAutomation {
       tools: [],
       signal,
       token: () => {},
-      maxTokens: 768,
+      conversation: this.host.sessionId,
+      // The verdict is short, and a model that reasons before it needs room for that too. One that
+      // decides itself for how long could use up any room, and the goal would stop.
+      ...(model.modelFacts?.thinkingSwitch ? { effort: '' } : {}),
+      maxTokens: Math.min(8192, model.outputBudget ?? 8192),
       enforceBudget: true,
     });
     if (!this.closed && goal) this.account(response.usage, goal);

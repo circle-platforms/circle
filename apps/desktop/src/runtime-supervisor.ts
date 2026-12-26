@@ -172,6 +172,8 @@ export class RuntimeSupervisor {
   private automaticRestartAt?: number;
   /** The runtime Circle is ending because its thread pool stopped taking work. */
   private stalledChild?: UtilityProcess;
+  /** Names this run of the application to each runtime it starts (ControllerOptions.appRun). */
+  private readonly appRun = randomUUID();
   private restarting?: Promise<void>;
   private cancelRestartWait?: () => void;
   private pending = new Map<
@@ -258,7 +260,11 @@ export class RuntimeSupervisor {
         {
           serviceName: 'Circle Runtime',
           stdio: 'pipe',
-          env: { ...process.env, CIRCLE_DESKTOP_RUNTIME_HOME: this.home },
+          env: {
+            ...process.env,
+            CIRCLE_DESKTOP_RUNTIME_HOME: this.home,
+            CIRCLE_DESKTOP_APP_RUN: this.appRun,
+          },
         },
       );
       this.child = child;
@@ -971,7 +977,9 @@ export class RuntimeSupervisor {
     for (const [id, entry] of this.pending) {
       if (
         entry.name === 'remote-bot' ||
-        entry.name === 'remote-bot-native-file'
+        entry.name === 'remote-bot-native-file' ||
+        // A card of the overview asks for it; the runtime takes other commands meanwhile
+        entry.name === 'plan-usage'
       )
         continue;
       const waitedMs = now - entry.sentAt;

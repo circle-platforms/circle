@@ -9,6 +9,8 @@ import { discoverSkills, splitFrontmatter } from './skills.js';
 import { isRecord } from './settings.js';
 import { SKILL_DATA_FOLDER } from './local_skills.js';
 
+/** The longest name a notice or a list gives a hook. */
+export const HOOK_NAME_CHARS = 80;
 /** The events Circle runs hooks at. */
 export const HOOK_EVENTS = [
   'PreToolUse',
@@ -100,7 +102,7 @@ export interface HookDefinition {
   once: boolean;
   async: boolean;
   onFailure?: 'continue' | 'block';
-  /** What notices and lists call it: its `name`, else its command. */
+  /** What notices and lists call it: its `name`, else its command. Whole as it is read; a conversation cuts it to `HOOK_NAME_CHARS`. */
   name: string;
   source: HookSource;
   /** `user`, `project`, `local`, `pack:<name>`, `skill:<name>` or `agent:<name>`. */
@@ -404,7 +406,7 @@ function parseHandler(
     ...(entry.onFailure
       ? { onFailure: entry.onFailure as 'continue' | 'block' }
       : {}),
-    name: named.replace(/\s+/g, ' ').slice(0, 80) || 'hook',
+    name: named.replace(/\s+/g, ' ') || 'hook',
     ...(entry.screenshot === true ? { screenshot: true } : {}),
     ...(entry.legacy === true ? { legacy: true } : {}),
     ...(typeof entry.loopLimit === 'number'

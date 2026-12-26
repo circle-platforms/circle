@@ -283,8 +283,8 @@ export interface DesktopBridge {
    */
   terminalStop?: (sessionId: string, session: string) => Promise<TerminalState>;
   /**
-   * The person dragged a tab: the tab row's new order, as tab keys (`local:<id>`,
-   * `dev:<id>`), kept for every window of the conversation.
+   * The person dragged a tab: the tab row's new order, as tab keys (`local:<id>` of a tab's
+   * first terminal, `dev:<id>`), kept for every window of the conversation.
    */
   terminalArrange?: (
     sessionId: string,
@@ -612,8 +612,9 @@ export interface TerminalState {
   /** The conversation's running terminal tabs (shells, no background commands). */
   local?: LocalTerminalRow[];
   /**
-   * The order the person dragged the tab row into, as its tabs' keys (`local:<id>` for a
-   * terminal, `dev:<id>` for a device console). A tab it does not name goes at the end.
+   * The order the person dragged the tab row into, as its tabs' keys (`local:<id>` for the
+   * first terminal of a tab, `dev:<id>` for a device console). A tab it does not name goes at
+   * the end.
    */
   order?: string[];
   /** In the answer to a person's connect only: the console that connect opened. */

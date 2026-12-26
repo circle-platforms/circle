@@ -35,6 +35,9 @@ export interface Viewport {
 export interface FrameView {
   scroll: number;
   viewport?: Viewport;
+  /** The transcript's first rows, and how far above the view they end: Infinity on a page. */
+  welcome?: string[];
+  welcomeAway?: number;
   agentDetail?: { id: string };
   jobDetail?: { id: string };
 }
@@ -43,6 +46,7 @@ export interface MouseSelectionHost {
   scroll(delta: number): void;
   /** Put the selected text on the clipboard and say so. */
   copy(text: string): void;
+  /** The selection changed and nothing else did: draw `painted()`. */
   repaint(): void;
 }
 
@@ -55,7 +59,12 @@ export class MouseSelection {
   now = (): number => performance.now();
   private rows: string[] = [];
   private cached?: Grid;
-  private view?: { scroll: number; viewport?: Viewport; key: string };
+  private view?: {
+    scroll: number;
+    viewport?: Viewport;
+    welcome?: string[];
+    key: string;
+  };
   private dragPoint?: Point;
   private lastClick?: { at: number; col: number; row: number; count: number };
   private autoscroll?: NodeJS.Timeout;
@@ -77,6 +86,7 @@ export class MouseSelection {
     this.view = {
       scroll: view.scroll,
       viewport: view.viewport && { ...view.viewport },
+      welcome: Number.isFinite(view.welcomeAway) ? view.welcome : undefined,
       key,
     };
     // A transcript scrolled back moves when rows arrive, so the selection follows its
@@ -89,7 +99,25 @@ export class MouseSelection {
       before.key === key &&
       (before.scroll !== view.scroll || view.scroll > 0)
     ) {
-      const moved = view.viewport.first - before.viewport.first;
+      let moved = view.viewport.first - before.viewport.first;
+      // A welcome that comes out higher or lower moves only what is below the change in it
+      const { welcome } = this.view;
+      if (
+        welcome &&
+        before.welcome &&
+        welcome.length !== before.welcome.length
+      ) {
+        const { anchor, virtualAnchorRow } = this.state;
+        const selected =
+          before.viewport.first -
+          before.viewport.top +
+          (virtualAnchorRow ?? anchor!.row);
+        const changed = before.welcome.findIndex(
+          (row, index) => row !== welcome[index],
+        );
+        if (selected >= (changed < 0 ? before.welcome.length : changed))
+          moved -= welcome.length - before.welcome.length;
+      }
       if (moved)
         this.followScroll(
           moved,
@@ -97,8 +125,12 @@ export class MouseSelection {
           view.viewport,
         );
     }
-    if (!hasSelection(this.state)) return rows;
-    return paintSelection(rows, this.state, palette().sel_bg);
+    return this.painted();
+  }
+  /** The rows of the last frame with the selection as it is now. */
+  painted(): string[] {
+    if (!hasSelection(this.state)) return this.rows;
+    return paintSelection(this.rows, this.state, palette().sel_bg);
   }
   /** A mouse event; true when it was the selection's. Wheel events are not. */
   mouse(event: MouseEvent): boolean {

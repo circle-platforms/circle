@@ -9,7 +9,19 @@ import { botCommand } from './bot_commands.js';
 import { randomUUID } from 'node:crypto';
 import { autoMemoryPinned } from '../auto_memory.js';
 import { networkSummary } from '../net.js';
-import { cacheRateLabel } from '../pricing.js';
+import { isClaude } from '../model_catalog.js';
+import { modelProfile, THINKING_BUDGET } from '../model_profiles.js';
+import { cacheRateLabel, formatCosts } from '../pricing.js';
+import { openCodeName } from '../opencode.js';
+import {
+  clock,
+  LIMIT_WORDS,
+  usedPercent,
+  type PlanLimit,
+  type PlanUsageReader,
+  type PlanUsageView,
+} from '../plan_usage.js';
+import { OPENCODE_PROTOCOL, pricedPerCall } from '../protocols.js';
 import { hookFileShown } from '../hooks.js';
 import {
   mkdirSync,
@@ -68,7 +80,7 @@ import {
   wrap,
   wrapHang,
 } from '../ink/string_width.js';
-import { plainPreview, sessionRowLabel } from './session_label.js';
+import { plainPreview, sessionRowLabels } from './session_label.js';
 import { DONE_MARK } from './notice_marks.js';
 import {
   isSessionMode,
@@ -83,6 +95,7 @@ import {
   type RuleEffect,
 } from '../approval_rules.js';
 import { transcriptRows, type ScreenState } from './render.js';
+import { workflowBar } from './strip_rows.js';
 import { elapsed, type Job } from '../jobs.js';
 import { workflowSummary, type WorkflowRunView } from '../workflows.js';
 import { emptyUsage } from '../types.js';
@@ -191,6 +204,8 @@ export interface CommandHost {
   openTerminal?(id: string): void;
   connectTerminal?(name: string): Promise<void>;
   cutTerminal?(id: string): Promise<void>;
+  /** How much of the connection's plan is used. */
+  readonly planUsage: PlanUsageReader;
   // The footer's ctx is unknown until the next answer (after /undo and /redo, as in 0.5.0).
   // The footer's ctx is unknown until the next answer (after /undo and /redo).
   clearContextMeter(): void;
@@ -214,6 +229,7 @@ const BUSY_OK = new Set([
   'approvals',
   'settings',
   'session',
+  'usage',
   'themes',
   'agents',
   'mcp',
@@ -278,6 +294,27 @@ const DEPTH_NOTES: Record<string, string> = {
   xhigh: '~32k',
   max: 'as much as the model allows',
 };
+
+/** What stands beside the depths: the tokens that an older Claude model is sent, for any other a rough idea of the word. */
+function depthNotes(runtime: AgentRuntime): Record<string, string> {
+  const { auth } = runtime.options.settings;
+  const { model } = runtime.harness.model;
+  const api =
+    auth.protocol === OPENCODE_PROTOCOL
+      ? runtime.catalog.openCode.model(auth.base_url, model)?.protocol
+      : auth.protocol;
+  const profile =
+    api === 'anthropic' && isClaude(model)
+      ? modelProfile(api, model)
+      : undefined;
+  if (!profile || profile.reasoning_effort_levels?.length) return DEPTH_NOTES;
+  return Object.fromEntries(
+    Object.entries(THINKING_BUDGET).map(([level, tokens], index) => [
+      level,
+      `~${Math.round(tokens / 1000)}k${index ? '' : ' tokens'}`,
+    ]),
+  );
+}
 
 const reason = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
@@ -363,6 +400,7 @@ export async function runCommand(
       args,
       runtime.sandbox,
       new AbortController().signal,
+      (text) => runtime.jobs.redact(text, runtime.session.id, [args]),
     );
     await host.send(prompt);
     return true;
@@ -395,8 +433,11 @@ export async function runCommand(
         toast: (message) => host.notice(message),
         // A line on screen; the model does not see it.
         append: (message) => host.notice(message),
+        // An extension's words, but for the arguments the person typed
         sendUserMessage: (message) => {
-          void host.send(message).catch((error) => host.fail(error));
+          void host
+            .send(runtime.jobs.redact(message, runtime.session.id, [args]))
+            .catch((error) => host.fail(error));
         },
         // The conversation has a row for a server that waits for its sign-in
         showsSignIns: true,
@@ -699,6 +740,84 @@ function session(host: CommandHost): void {
   ];
   if (host.shared) rows.push(`shared   ${host.shared}`);
   host.notice(rows.join('\n'));
+}
+
+function limitRow(limit: PlanLimit): string {
+  const percent = usedPercent(limit);
+  const bar = workflowBar(percent, 100);
+  return (
+    `  ${LIMIT_WORDS[limit.kind].padEnd(7)}  ${bar.filled}${bar.rest}  ` +
+    (limit.reached ? 'used up' : `${percent}%`.padStart(4)) +
+    (limit.resetsAt ? ` · resets ${clock(limit.resetsAt)}` : '')
+  );
+}
+/** The plan's part of /usage; none for a connection without a plan. `view` is undefined while it is read. */
+function planRows(view: PlanUsageView | undefined, plan: string): string[] {
+  if (!view) return [`${plan} · reading…`, ''];
+  if (view.state === 'none') return [];
+  if (view.state === 'elsewhere')
+    return [
+      `${view.plan} plan`,
+      `  OpenAI offers no way to ask how much is left · ${view.url} shows it`,
+      '',
+    ];
+  if (view.state === 'unavailable')
+    return [`${view.plan} · unavailable`, `  ${view.problem}`, ''];
+  return [
+    view.plan,
+    ...view.limits.map(limitRow),
+    ...(view.problem ? [`  as of ${clock(view.readAt)}`] : []),
+    '',
+  ];
+}
+function sessionUsageRows(runtime: AgentRuntime): string[] {
+  const { settings } = runtime.options;
+  const { usage, costs } = runtime.stats();
+  const { model } = runtime.harness;
+  const { rates } =
+    model.modelFacts ?? runtime.catalog.facts(model.model, settings);
+  return [
+    'this session',
+    `  requests  ${costs.calls.toLocaleString('en-US')}`,
+    `  tokens    ↑ ${usage.input_tokens.toLocaleString('en-US')} · ↓ ${usage.output_tokens.toLocaleString('en-US')}`,
+    ...(usage.input_tokens ? [`  cache     ${cacheRateLabel(usage)}`] : []),
+    ...(pricedPerCall(settings.auth.protocol)
+      ? [
+          `  cost      ${formatCosts([costs], rates?.input !== undefined && rates.output !== undefined)}`,
+        ]
+      : []),
+  ];
+}
+// The session's part is known; the plan's is asked of its service every time. An answer that comes
+// within a moment is shown with it, a later one takes the place of what stands there by then.
+const USAGE_MOMENT = 400;
+async function usage(host: CommandHost): Promise<void> {
+  const { settings } = host.runtime.options;
+  const session = sessionUsageRows(host.runtime);
+  const text = (view: PlanUsageView | undefined): string =>
+    [...planRows(view, openCodeName(settings.auth.base_url)), ...session].join(
+      '\n',
+    );
+  const reading = host.planUsage.read(settings);
+  let timer: NodeJS.Timeout | undefined;
+  const soon = await Promise.race([
+    reading,
+    new Promise<undefined>((resolve) => {
+      timer = setTimeout(() => resolve(undefined), USAGE_MOMENT);
+    }),
+  ]);
+  clearTimeout(timer);
+  const shown = text(soon);
+  host.notice(shown);
+  if (soon) return;
+  const { state } = host;
+  void reading.then((view) => {
+    // A screen drawn again since (/new, /undo) has it no more
+    const at = state.notices.lastIndexOf(shown);
+    if (at < 0) return;
+    state.notices[at] = text(view);
+    host.repaint();
+  });
 }
 
 const APPROVAL_WORDS: Record<string, string> = {
@@ -1453,11 +1572,13 @@ function agents(host: CommandHost, args: string): void {
 }
 
 // The conversation as Markdown, as it is on screen, under a few lines that say what it is.
+// What a `!!` command printed is for the person alone.
 function screenMarkdown(host: CommandHost): string {
   const runtime = host.runtime;
   const rows = transcriptRows(
     {
       ...host.state,
+      userShells: host.state.userShells?.filter((shell) => !shell.quiet),
       messages: host.undo.visible(runtime.harness.messages),
       welcome: [],
       streaming: '',
@@ -1604,6 +1725,7 @@ async function importSession(host: CommandHost, args: string): Promise<void> {
   if (host.createSession) await host.createSession();
   else await runtime.newSession();
   const imported = host.runtime;
+  text = imported.jobs.redact(text, imported.session.id);
   host.previousSession = previous;
   imported.store.rename(
     imported.session.id,
@@ -1693,7 +1815,7 @@ function settingsList(host: CommandHost, focusKey?: string): void {
     {
       key: 'endpoint',
       label: 'endpoint',
-      meta: `${auth.protocol} · ${auth.base_url || '—'}`,
+      meta: `${auth.protocol === OPENCODE_PROTOCOL ? openCodeName(auth.base_url) : auth.protocol} · ${auth.base_url || '—'}`,
     },
     {
       key: 'trusted',
@@ -1804,13 +1926,14 @@ function effort(host: CommandHost, args: string): void {
   } catch {
     /* An unreadable settings.json marks no default. */
   }
+  const notes = depthNotes(runtime);
   host.picker(
     'Thinking depth',
     levels.map((level) => ({
       key: level,
       label: level,
       current: level === now,
-      meta: [DEPTH_NOTES[level] ?? '', level === saved ? 'default' : '']
+      meta: [notes[level] ?? '', level === saved ? 'default' : '']
         .filter(Boolean)
         .join(' · '),
     })),
@@ -1837,6 +1960,8 @@ function logout(host: CommandHost): void {
   const plan = host.settings.auth.protocol === 'chatgpt';
   withConnectionLock(host.home, () => {
     clearCredentials(host.home);
+    // The kept model lists too: they are what the account was offered
+    host.runtime.catalog.openCode.forget();
     host.settings.auth = defaultAuth();
     host.settings.initialized = false;
     saveSettingsChange(host.home, (saved) => {
@@ -2218,6 +2343,8 @@ async function skill(host: CommandHost, args: string): Promise<void> {
     return;
   }
   const tools = await runtime.activateSkillHooks(name);
+  // As the `skill` tool gives it
+  body = runtime.jobs.redact(body, runtime.session.id, [skillArgs]);
   const applied = runtime.applySkillTools(findSkill(name, skills)!, 'person');
   runtime.store.append(runtime.session.id, [
     {
@@ -2400,12 +2527,7 @@ function sessionList(
   const sessions = everywhere
     ? runtime.store.list()
     : runtime.store.list(host.workspace);
-  const labels = new Map(
-    sessions.map((session) => [
-      session.id,
-      sessionRowLabel(session, sessions, runtime.store),
-    ]),
-  );
+  const labels = sessionRowLabels(sessions, runtime.store);
   host.picker(
     everywhere ? 'Sessions · every folder' : 'Sessions · this folder',
     sessions.map((session) => {
@@ -2874,6 +2996,7 @@ const HANDLERS: Record<string, Handler> = {
   themes,
   name,
   session,
+  usage,
   approvals,
   mcp,
   bot: botCommand,

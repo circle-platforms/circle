@@ -276,6 +276,17 @@ test('a stop request does not fabricate a stopped process', () => {
   assert.equal(runtime.getSnapshot().requests[0]!.kind, 'execute');
   assert.equal(runtime.getSnapshot().files[0]!.status, 'modified');
 });
+test('a request to stop one agent of a job is recorded and leaves the job unmarked; a request to stop the job marks it', () => {
+  const runtime = new PreviewRuntime();
+  const stopRequested = () =>
+    runtime.getSnapshot().jobs.find((item) => item.id === 'j1')!.stopRequested;
+  runtime.request('stop-job', { id: 'j1', agent: 0 });
+  const { kind, payload } = runtime.getSnapshot().requests[0]!;
+  assert.deepEqual([kind, payload], ['stop-job', { id: 'j1', agent: 0 }]);
+  assert.equal(stopRequested(), false);
+  runtime.request('stop-job', { id: 'j1' });
+  assert.equal(stopRequested(), true);
+});
 test('preview imports retain branches but reject cyclic and duplicate identities', () => {
   const runtime = new PreviewRuntime();
   const base = currentSession(runtime.getSnapshot());

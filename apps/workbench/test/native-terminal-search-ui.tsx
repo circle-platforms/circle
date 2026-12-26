@@ -16,6 +16,8 @@ import '../src/styles/panes.css';
 const options = new URLSearchParams(location.search);
 const embedded = options.get('embedded') === 'true';
 const late = options.get('late') === 'true';
+// An event of the log is missing after the output, as when a line of it is damaged
+const gap = options.get('gap') === 'true';
 applyTheme(options.get('theme') === 'dark' ? 'dark' : 'light');
 (window as any).__terminalTimings = [];
 if (options.get('timing') !== 'off')
@@ -57,7 +59,6 @@ const snapshot = (sessionId: string) => ({
   ...(options.get('error') ? { error: options.get('error') } : {}),
   startedAt: new Date(0).toISOString(),
   lastSequence: late ? (ready ? 2 : 0) : 1,
-  logPath: '/fixture/log',
   kind: 'shell',
 });
 // The terminal reads the conversation, its jobs and its folder from the runtime.
@@ -105,20 +106,22 @@ const runtime = new PreviewRuntime({
               '\r\n',
           ]
         : [lines.join('\r\n') + '\r\n'];
+      const event = (data: string, index: number) => ({
+        terminalId: item.id,
+        owner: item.owner,
+        sessionId: item.sessionId,
+        epoch: item.epoch,
+        sequence: index + 1,
+        kind: 'data',
+        at: new Date(0).toISOString(),
+        data,
+      });
       const events = parts
         .slice(0, sequence)
-        .map((data, index) => ({
-          terminalId: item.id,
-          owner: item.owner,
-          sessionId: item.sessionId,
-          epoch: item.epoch,
-          sequence: index + 1,
-          kind: 'data',
-          at: new Date(0).toISOString(),
-          data,
-        }))
+        .map(event)
         .filter((event) => event.sequence > params.afterSequence)
         .slice(0, params.limit ?? 128);
+      if (gap && ready) events.push(event('AFTER', sequence + 1));
       const nextSequence = events.at(-1)?.sequence ?? params.afterSequence;
       return {
         ok: true,

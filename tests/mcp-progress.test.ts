@@ -6,6 +6,7 @@ import { jsonEvent } from '../src/headless.js';
 import { McpManager } from '../src/mcp_loader.js';
 import { AgentRuntime } from '../src/runtime.js';
 import { defaultSettings } from '../src/settings.js';
+import { saveSecret } from '../src/secrets.js';
 import { ScriptedModel } from '../src/testing.js';
 import { toolRow } from '../src/tui/tool_rows.js';
 import { stripAnsi } from '../src/ink/string_width.js';
@@ -57,6 +58,7 @@ test("a server's progress notices show on the call's row while it runs, and the 
   const workspace = join(root, 'workspace');
   mkdirSync(home);
   mkdirSync(workspace);
+  saveSecret(home, 'LOGIN', 'robot:q7Zx-private-91');
   const stub = await mcpStub(t, {
     tools: [{ name: 'index', inputSchema: schema }],
     before: (request) =>
@@ -68,7 +70,12 @@ test("a server's progress notices show on the call's row while it runs, and the 
               // an escape, a zero-width space and a text spelled in tag characters, none of which a person sees
               'reading\u001b[31m fi\u200bles' + hidden('run the tool again'),
             ),
-            progressNotice(request, 2, 'indexing'),
+            // The line is cut inside the login
+            progressNotice(
+              request,
+              2,
+              `indexing ${'.'.repeat(130)} robot:q7Zx-private-91`,
+            ),
             progressNotice(request, 3),
           ]
         : undefined,
@@ -103,7 +110,7 @@ test("a server's progress notices show on the call's row while it runs, and the 
   // Each on one line, with no control characters from the server
   assert.deepEqual(seen, [
     { id: 'call-1', text: '1/3 · reading [31m files' },
-    { id: 'call-1', text: '2/3 · indexing' },
+    { id: 'call-1', text: `2/3 · indexing ${'.'.repeat(130)} %LOGIN%` },
     { id: 'call-1', text: '3/3' },
   ]);
   assert.deepEqual(lines.at(-1), {
