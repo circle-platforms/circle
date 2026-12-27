@@ -5,6 +5,7 @@ import type { Message } from './types.js';
 import type { CheckpointStore } from './checkpoint_store.js';
 import { redact } from './redact.js';
 import { MAX_SECRET, restoreSecrets } from './secrets.js';
+import { titleSource } from './session_title.js';
 import {
   commandExecutionReceipt,
   type CommandExecution,
@@ -124,7 +125,11 @@ export class UserShells {
     for (const item of this.pending.splice(0))
       if (this.store.get(item.sessionId)) {
         this.store.append(item.sessionId, [item.message]);
-        if (!this.store.get(item.sessionId)!.title)
+        // A conversation that was started with a message waits for a title of that one
+        if (
+          !this.store.get(item.sessionId)!.title &&
+          !titleSource(this.store.messages(item.sessionId))
+        )
           this.store.rename(item.sessionId, item.message.display!.slice(0, 60));
       }
   }

@@ -116,7 +116,7 @@ These are gaps to know about before you trust Circle with a repository or a mach
 - **GitHub review threads have no Circle tool in front of them.** The built-in `create-pr` and `pr-review` skills run the GitHub CLI (`gh`) as a command, so they need the `gh` on your `PATH`, signed in the way `gh auth login` saves it. Circle has no pull request tool of its own, and the desktop application's `github_*` connection tools read a task's checks and failed logs and publish its draft without `gh`, but answer no review. The window shows pull requests with the copy of `gh` Circle installs for itself, which is not on the runtime `PATH`: on a machine with no `gh` of your own the card answers while a skill stops. `gh` in a conversation does not reach GitHub Enterprise unless you configure it there yourself.
 - **A pull request read through `gh` arrives as command output.** `gh pr diff` gives the whole patch in one command result, so a large one reaches the model as the tail of it, the way any long output does. Circle has no per-file pull request diff to read instead.
 - **Nobody can type into a running job from the keyboard.** `send_to_job` is a tool, so it is the model that tells a subagent something; the person's routes to a job that is running are still its approval cards and `stop_job`. A message the subagent never reached stays in that subagent's own queue and is shown in its conversation, so nothing is claimed as delivered that was not.
-- **Native web search depends on the endpoint and model.** A provider preset is not a guarantee that your model, subscription or gateway supports its search API. Custom compatible endpoints that silently ignore search tools fall back to DuckDuckGo because Circle cannot confirm execution. If native search is unavailable and both DuckDuckGo endpoints are blocked or serving challenges, `websearch` fails; `webfetch` can still read a known URL when that site is reachable. Hosted search fees are not included in known token prices and remain unpriced.
+- **Native web search depends on the endpoint and model.** A provider preset is not a guarantee that your model, subscription or gateway supports its search API. Custom compatible endpoints that silently ignore search tools fall back to DuckDuckGo because Circle cannot confirm execution. If native search is unavailable and DuckDuckGo limits the machine or cannot be reached, `websearch` fails, except on Kimi Coding, which has a search service of its own; `webfetch` can still read a known URL when that site is reachable. Hosted search fees are not included in known token prices and remain unpriced.
 
 ## Images and screenshots
 
@@ -175,7 +175,7 @@ These are gaps to know about before you trust Circle with a repository or a mach
 ## OpenCode
 
 - **No price for pay as you go.** The service's list has prices, some of them by the hour or the length of the context; Circle does not work them out and shows no cost on this connection. The console has the balance.
-- **No hosted web search on this connection**, as on a ChatGPT plan.
+- **No hosted web search on this connection**, as on a ChatGPT plan: searches go to DuckDuckGo. OpenCode has [a search of its own](https://opencode.ai/docs/console/websearch/), which costs $0.01 a search from the workspace's balance and works only where its owner or an administrator has turned it on. Circle does not use it.
 - **Bots of the Hub cannot use it yet.** It is not among the model services they are offered.
 
 ## Slow failures

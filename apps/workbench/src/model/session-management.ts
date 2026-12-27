@@ -406,16 +406,25 @@ export function deletionUnderWay(session: Session): boolean {
 
 /**
  * Why archive is unavailable, or nothing when it can be archived.
- * A running turn, a pending question and a live job each say so.
+ * A goal, a loop, a running turn, a pending question and a live job each say so.
  */
 export function archiveBlockReason(
   snapshot: WorkbenchSnapshot,
   session: Session,
 ): string | undefined {
-  if (session.archivedAt) return undefined;
+  return session.archivedAt ? undefined : heldBy(snapshot, session);
+}
+function heldBy(
+  snapshot: WorkbenchSnapshot,
+  session: Session,
+): string | undefined {
   if (session.lifecycle === 'deleting')
     return t('this session is being deleted');
   if (session.occupied) return t('open in another terminal; view only');
+  if (snapshot.goalsAtWork?.includes(session.id))
+    return t('a goal is active · /goal pause first');
+  if (snapshot.loopsAtWork?.includes(session.id))
+    return t('a loop is active · /loop stop ID first');
   if (session.state === 'waiting') return t('stop the turn before archiving');
   if (
     snapshot.interactions.some(
@@ -472,19 +481,7 @@ export function canArchiveSession(
   snapshot: WorkbenchSnapshot,
   session: Session,
 ): boolean {
-  return (
-    session.lifecycle !== 'deleting' &&
-    !session.occupied &&
-    session.state !== 'waiting' &&
-    !snapshot.interactions.some(
-      (item) => item.sessionId === session.id && item.status === 'pending',
-    ) &&
-    !snapshot.jobs.some(
-      (job) =>
-        job.sessionId === session.id &&
-        ['running', 'waiting'].includes(job.state),
-    )
-  );
+  return heldBy(snapshot, session) === undefined;
 }
 
 export function workspaceSessions(

@@ -68,6 +68,7 @@ import {
   titleConversation,
   titleRetrySystem,
   titleSkipReason,
+  titleSource,
 } from './session_title.js';
 import { tokenLen } from './middleware/tool_result_prune.js';
 import {
@@ -276,8 +277,8 @@ export interface HarnessOptions {
    * read-only harness, such as a subagent's, may change nothing. */
   planPrompt?: () => string;
   /**
-   * Leave a sentence untitled until its generated title arrives, instead of
-   * saving the short title first. The desktop shows it as a new session.
+   * Leave a sentence untitled until its generated title arrives or fails, instead
+   * of saving the short title first. The desktop shows it as a new session.
    */
   holdTitle?: boolean;
   /** Read stored history without taking the lease or repairing it. */
@@ -1120,11 +1121,20 @@ export class Harness {
    * never worth holding the channel: a gateway that hangs says nothing useful.
    */
   static readonly titleWaitMs = 10_000;
-  /** Set when the turn starts. Sent after the turn so it does not share that request. */
-  private pendingTitle?: { display: string; fallback: string };
+  /**
+   * Set when the turn starts. Sent after the turn so it does not share that request, and
+   * once more after the next turn when no title came of it.
+   */
+  private pendingTitle?: {
+    display: string;
+    fallback: string;
+    state?: 'asking' | 'failed';
+    /** A turn ended while it was being asked for. */
+    due?: boolean;
+  };
   /** Title requests in flight, so close can let them land before the store goes. */
-  private readonly titleTasks = new Set<Promise<void>>();
-  private agentTitles = Promise.resolve();
+  private readonly titleTasks = new Set<Promise<unknown>>();
+  private agentTitles: Promise<unknown> = Promise.resolve();
   // The parent tracks the side request even after the child has finished. Use the
   // child's model and task, without contributing any text to either conversation.
   nameAgent(session: Session, task: string, model: ChatModel): void {
@@ -1307,14 +1317,7 @@ export class Harness {
     });
     return acceptGeneratedTitle(response.message.content, text).title;
   }
-  private generateTitle(
-    display: string,
-    fallback: string,
-    sessionId = this.sessionId,
-  ): Promise<void> {
-    return this.trackTitle(this.requestTitle(display, fallback, sessionId));
-  }
-  private trackTitle(task: Promise<void>): Promise<void> {
+  private trackTitle(task: Promise<unknown>): Promise<unknown> {
     this.titleTasks.add(task);
     void task.finally(() => this.titleTasks.delete(task));
     return task;
@@ -1322,45 +1325,40 @@ export class Harness {
   /**
    * Ask the model for a short title. The terminal has already saved the short
    * title; with `holdTitle` (the desktop) a sentence stays untitled until this
-   * returns. A scripted model never sees this call. A rename that landed first
-   * is left alone. The request disables thinking: glm-5.3 still reasons when
-   * the field is omitted. Reasoning text is not a title. The prompt is wrapped
-   * as data, and a reply that answers the user is discarded.
+   * returns, and has the short title when no other came of it. A scripted model
+   * never sees this call. A rename that landed first is left alone. The request
+   * disables thinking: glm-5.3 still reasons when the field is omitted. Reasoning
+   * text is not a title. The prompt is wrapped as data, and a reply that answers
+   * the user is discarded. False when it is worth asking again.
    */
   private requestTitle(
     display: string,
     fallback: string,
     sessionId: string,
     agentModel?: ChatModel,
-  ): Promise<void> {
+  ): Promise<boolean> {
     // `this.model`, not the model passed at construction: /model and a reload replace it.
     const model = agentModel ?? this.model;
     const prompt = display.trim();
-    const report = (message: string, retained = false): void => {
+    // For the log: the conversation has its short title, and nothing there to act on.
+    const report = (message: string): void => {
       titleTrace(`failed: ${message}`);
       if (agentModel) return;
       this.bus.emit('info', {
-        payload: {
-          model_notice: {
-            event: 'title_failed',
-            message,
-            ...(retained ? { fallback_retained: true } : {}),
-          },
-        },
+        payload: { model_notice: { event: 'title_failed', message } },
       });
     };
     // A greeting keeps the fallback and stays quiet. A long line with no side
-    // request used to return here with no footer: the extension wrapper had
-    // dropped `sideRequests`. That one still says why.
+    // request says why: an extension's wrapper had once dropped `sideRequests`.
     const skip = titleSkipReason(prompt, model.sideRequests);
     if (skip === 'prompt too short') {
       titleTrace(`skipped (${skip})`);
-      return Promise.resolve();
+      return Promise.resolve(true);
     }
     if (skip) {
       titleTrace(`skipped (${skip})`);
       report(skip);
-      return Promise.resolve();
+      return Promise.resolve(true);
     }
     titleTrace(
       `request model=${model.model} chars=${prompt.length} maxTokens=${Harness.titleOutputTokens} thinking=disabled`,
@@ -1407,10 +1405,8 @@ export class Harness {
       this.bus.emit('info', { payload: { title, session_id: sessionId } });
       return true;
     };
-    // The terminal already stored the short title. The desktop held the
-    // sentence untitled: a failed summary must not quietly become that prompt.
     const keepFallback = (): void => {
-      if (agentModel || this.options.holdTitle) return;
+      if (agentModel) return;
       const current = this.storedSession(sessionId);
       if (current && !current.title && !current.title_locked)
         remember(fallback);
@@ -1422,52 +1418,37 @@ export class Harness {
         // One stricter retry. A second copy is not stored.
         if (decision.reason === 'echoes prompt') {
           const held = this.storedSession(sessionId);
-          if (!held || held.title_locked) return;
+          if (!held || held.title_locked) return true;
           if (!unchanged(held.title)) {
-            if (agentModel) return;
+            if (agentModel) return true;
             this.bus.emit('info', {
               payload: { title: held.title, session_id: sessionId },
             });
-            return;
+            return true;
           }
           const again = await call(titleRetrySystem(system));
           decision = acceptGeneratedTitle(again.message.content, prompt);
-          // A held session stays untitled after a second copy, and that is
-          // not a failure. The terminal keeps its short title and says so.
-          if (
-            decision.reason === 'echoes prompt' &&
-            this.options.holdTitle &&
-            !this.storedSession(sessionId)?.title
-          ) {
-            titleTrace('left untitled (title echoed the prompt)');
-            return;
-          }
         }
         if (!decision.title) {
           titleTrace(`discarded (${decision.reason})`);
           keepFallback();
-          report(
-            decision.reason,
-            decision.reason === 'number fragment' &&
-              !agentModel &&
-              Boolean(this.storedSession(sessionId)?.title),
-          );
-          return;
+          report(decision.reason);
+          return false;
         }
         const title = decision.title;
         const current = this.storedSession(sessionId);
-        if (!current || current.title_locked) return;
+        if (!current || current.title_locked) return true;
         if (!unchanged(current.title)) {
-          if (agentModel) return;
+          if (agentModel) return true;
           // A repair that finished first already renamed it. The resume line
           // still has the old title until this event.
           this.bus.emit('info', {
             payload: { title: current.title, session_id: sessionId },
           });
-          return;
+          return true;
         }
-        if (!remember(title)) return;
-        titleTrace(`renamed to ${JSON.stringify(title)}`);
+        if (remember(title)) titleTrace(`renamed to ${JSON.stringify(title)}`);
+        return true;
       })
       .catch((error: unknown) => {
         // The short title stays. A side request must not fail the turn.
@@ -1481,6 +1462,7 @@ export class Harness {
             error instanceof Error ? error.message : String(error),
           ),
         );
+        return false;
       });
   }
   private thoughtClock(): { thinking_seconds?: number } {
@@ -1519,19 +1501,42 @@ export class Harness {
   retitle(
     display: string,
     storedTitle: string,
-    sessionId?: string,
-  ): Promise<void> {
-    return this.generateTitle(
-      display,
-      storedTitle,
-      sessionId ?? this.sessionId,
-    );
+    sessionId = this.sessionId,
+  ): Promise<unknown> {
+    if (sessionId !== this.sessionId)
+      return this.trackTitle(
+        this.requestTitle(display, storedTitle, sessionId),
+      );
+    this.pendingTitle ??= { display, fallback: storedTitle };
+    this.flushTitle();
+    return Promise.resolve();
   }
   private flushTitle(): void {
     const pending = this.pendingTitle;
     if (!pending) return;
-    this.pendingTitle = undefined;
-    this.generateTitle(pending.display, pending.fallback);
+    if (pending.state === 'asking') {
+      pending.due = true;
+      return;
+    }
+    const session = this.storedSession();
+    // Closed meanwhile, or named by the person
+    if (!session || session.title_locked) {
+      this.pendingTitle = undefined;
+      return;
+    }
+    const again = pending.state === 'failed';
+    pending.state = 'asking';
+    this.trackTitle(
+      this.requestTitle(pending.display, pending.fallback, this.sessionId).then(
+        (settled) => {
+          if (settled || again) this.pendingTitle = undefined;
+          else {
+            pending.state = 'failed';
+            if (pending.due) this.flushTitle();
+          }
+        },
+      ),
+    );
   }
   private async runTurn(
     prompt: string | undefined,
@@ -1616,20 +1621,22 @@ export class Harness {
       if (verdict) this.hookContext(verdict, 'UserPromptSubmit');
     }
     const session = this.options.store.get(this.sessionId)!;
-    if (!session.title && shown?.display !== undefined) {
-      const fallback = fallbackTitle(shown.display);
+    const about =
+      session.title || this.pendingTitle ? '' : titleSource(this.messages);
+    if (about) {
+      const fallback = fallbackTitle(about);
       // The desktop holds a sentence untitled until its summary arrives, also
       // while a tool approval is open. A short line such as "hi" is its title.
       const hold =
         this.options.holdTitle &&
-        !titleSkipReason(shown.display.trim(), this.model.sideRequests);
+        !titleSkipReason(about.trim(), this.model.sideRequests);
       if (!hold) {
         this.options.store.rename(this.sessionId, fallback);
         this.bus.emit('info', {
           payload: { title: fallback, session_id: this.sessionId },
         });
       }
-      this.pendingTitle = { display: shown.display, fallback };
+      this.pendingTitle = { display: about, fallback };
     }
     this.bus.emit('run_start', { payload: { message: prompt } });
     // A step the endpoint refuses as too long is compacted and tried again, for as long as

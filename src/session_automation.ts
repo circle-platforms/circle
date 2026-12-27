@@ -3,7 +3,7 @@
 // session_goal.ts, the questions to the model in automation_review.ts.
 import { randomUUID } from 'node:crypto';
 import { formatEvery, parseEvery } from './schedule.js';
-import { fallbackTitle } from './session_title.js';
+import { fallbackTitle, GOAL_TURN } from './session_title.js';
 import { redact } from './redact.js';
 import { escapeReminder } from './reminder_tag.js';
 import { ModelCompletionFailure } from './model_completion.js';
@@ -214,6 +214,7 @@ const PAUSED_FOR_MODEL: Partial<Record<PauseCause, string>> = {
   model: 'you paused it at the request of the user',
   interrupt: 'the user stopped it',
   switched: 'the user left the conversation',
+  branch: 'the user went to another branch of the conversation',
 };
 /** How the notes on a goal start that no longer hold once it goes on again. */
 const IS_PAUSED = 'This conversation has a goal, and it is paused: ';
@@ -221,9 +222,8 @@ const IS_OVER = 'The goal that this conversation worked toward ';
 const LAST_WORDS =
   'The token budget of this goal is spent, and this is the last request made for it. Do not call a tool: no call is run. Say what is done, what is left, and the next step.';
 
-/** The prompt of a goal's turn starts with this; what the last review said may follow on a line of its own. */
-const workOn = (objective: string): string =>
-  `Work toward this goal: ${objective}`;
+/** What the last review said may follow on a line of its own. */
+const workOn = (objective: string): string => GOAL_TURN + objective;
 const LAST_REVIEW = 'Last review: ';
 /** What had happened to a goal that goes on by itself, and what its model cannot know: no notice says that its jobs are gone. */
 const MEANWHILE = {
@@ -715,12 +715,12 @@ export class SessionAutomation {
     return { kind: 'goal', event: 'cleared', was: goal.objective };
   }
   /** esc, ctrl+c or a stop control: an active goal waits until it is resumed. True when there was one. */
-  interrupt(): boolean {
+  interrupt(by: 'interrupt' | 'branch' = 'interrupt'): boolean {
     this.lastWords = false;
     if (this.closed || this.goal?.status !== 'active') return false;
     if (this.turn) this.turn.halted = true;
     if (this.running?.owner === this.goal.id) this.running.halted = true;
-    this.hold('interrupt', PAUSE_REASONS.interrupt);
+    this.hold(by, PAUSE_REASONS[by]);
     return true;
   }
   /** A program that has nobody to ask gives up: the goal waits until it is resumed. */
@@ -887,7 +887,7 @@ export class SessionAutomation {
   /** A long objective gets its few words beside the work, or is cut when they do not come. */
   private name(goal: SessionGoal): void {
     this.naming = undefined;
-    if (fallbackTitle(goal.objective) === goal.objective.trim()) return;
+    if (!shortTitle({ ...goal, title: undefined }).endsWith('…')) return;
     const summary = this.host.summary?.(goal.objective);
     if (!summary) return;
     this.naming = goal;
@@ -1599,6 +1599,9 @@ export function goalView(
 /** The objective in a few words: the model's, else its own first ones. */
 function shortTitle({ title, objective }: SessionGoal): string {
   if (title) return title;
+  // The title of a conversation leaves out the files that are named, which can be what a goal is about
+  const line = objective.replace(/\s+/g, ' ').trim();
+  if (Array.from(line).length <= 42) return line;
   const cut = fallbackTitle(objective);
   return objective.trim().endsWith(cut)
     ? cut

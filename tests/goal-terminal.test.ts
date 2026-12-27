@@ -215,6 +215,16 @@ test('after a sleep a goal keeps its conversation when another Circle starts; on
   s.ui.composer.clear();
   await s.app.runtime!.harness.cancel();
 });
+test('a goal that is typed without a space after its command, as Chinese is written, is one, and a short one keeps the file it names', async (t) => {
+  const s = await terminal(t, [hangs]);
+  s.enter('/goal把 @plan.md 里的三项都做完');
+  await s.when(() => s.model.requests.length === 1);
+  assert.equal(s.goal()?.objective, '把 @plan.md 里的三项都做完');
+  assert.equal(
+    s.app.runtime!.automationView().goal?.title,
+    '把 @plan.md 里的三项都做完',
+  );
+});
 test('what is typed while /new still opens the new conversation is in the new box, also in the middle of a word', async (t) => {
   const s = await terminal(t, [reply('ok'), hangs]);
   const first = s.app.runtime!;

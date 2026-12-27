@@ -3755,7 +3755,7 @@ export class McpManager {
     const tokens = tokenLen(text);
     if (text.length <= MAX_RESULT_CHARS && tokens <= most) return text;
     const path = save(text, tool, sessionId);
-    return `The result of ${tool} is too large to give here (${text.length} characters, about ${tokens} tokens), so ${KEPT_IN_FULL}${path}. Read the parts you need with read_file, with offset and limit, or search it with grep.`;
+    return `The result of ${tool} is too large to give here (${text.length} characters, about ${tokens} tokens), so ${KEPT_IN_FULL}${path}. Read the parts you need with read_file, with offset and limit, or search it with grep. Only these tools know that path: a command finds no such file.`;
   }
   /** A request made again after each of `waits` while it fails in a way that may pass (`passing`). */
   private async passingRetry<T>(

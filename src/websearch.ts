@@ -1,5 +1,6 @@
+import { setTimeout as delay } from 'node:timers/promises';
 import { decodeHTML } from 'entities';
-import { networkError, networkErrorReason } from './net.js';
+import { isNetworkFailure, networkError, networkErrorReason } from './net.js';
 export type FetchFunction = typeof fetch;
 export function stripTags(text: string): string {
   return decodeHTML(
@@ -13,6 +14,17 @@ export function stripTags(text: string): string {
     .replace(/\s+/gu, ' ')
     .trim();
 }
+const PAUSE_MS = 5 * 60_000;
+/** DuckDuckGo answered with its page that asks for a person. It does so to a machine, whatever is searched. */
+export class SearchLimited extends Error {
+  override name = 'SearchLimited';
+  constructor(ms = PAUSE_MS) {
+    const minutes = Math.ceil(ms / 60_000);
+    super(
+      `DuckDuckGo limits this machine for now, and other words do not help. Search again in ${minutes} ${minutes === 1 ? 'minute' : 'minutes'}, or open an address that you know with webfetch.`,
+    );
+  }
+}
 export function parseSearchHtml(
   raw: string,
   query: string,
@@ -23,14 +35,14 @@ export function parseSearchHtml(
     /<!--[\s\S]*?-->|<script\b[^>]*>[\s\S]*?<\/script>|<style\b[^>]*>[\s\S]*?<\/style>/gi,
     '',
   );
-  // Search endpoints can answer a challenge with HTTP 200 or 202. Treating
-  // such a page as an empty search would suppress the other endpoint.
+  // Search endpoints can answer a challenge with HTTP 200 or 202: such a page
+  // is no empty search.
   if (
     /<(?:form|div|section|input)\b[^>]*(?:action|id|class)\s*=\s*(["'])[^"']*(?:anomaly(?:\.js|-modal)|captcha|challenge-form)[^"']*\1/i.test(
       html,
     )
   )
-    throw new Error('DuckDuckGo returned a CAPTCHA or bot challenge');
+    throw new SearchLimited();
   const attribute = (tag: string, name: string): string | undefined => {
     const match = tag.match(
       new RegExp(
@@ -184,6 +196,7 @@ export async function webSearch(
   ]) {
     signal.throwIfAborted();
     const attemptSignal = AbortSignal.any([signal, AbortSignal.timeout(15000)]);
+    let page: string;
     try {
       const url = new URL(host);
       url.searchParams.set('q', text);
@@ -195,21 +208,92 @@ export async function webSearch(
           'Accept-Language': 'en-US,en;q=0.9',
         },
       });
+      if (response.status === 202) throw new SearchLimited();
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const body = await limitedBody(response, 500000);
-      if (body.text) return parseSearchHtml(body.text, text, numResults);
-      throw new Error('empty body');
+      if (!body.text) throw new Error('empty body');
+      page = body.text;
     } catch (error) {
       signal.throwIfAborted();
+      // The other address belongs to the same service
+      if (error instanceof SearchLimited) throw error;
       failures.push(
         webError(attemptSignal.aborted ? attemptSignal.reason : error, host),
       );
+      continue;
+    }
+    try {
+      return parseSearchHtml(page, text, numResults);
+    } catch (error) {
+      if (error instanceof SearchLimited) throw error;
+      failures.push(error as Error);
     }
   }
-  throw new Error(
+  const failed = new Error(
     'search failed: ' + failures.map((error) => error.message).join('; '),
     { cause: new AggregateError(failures, 'both search endpoints failed') },
   );
+  if (failures.every(isNetworkFailure)) failed.name = 'SearchUnreachable';
+  throw failed;
+}
+/** Work that others may share: a caller that is cancelled leaves it to them. */
+export function aborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  signal.throwIfAborted();
+  return new Promise((resolve, reject) => {
+    const cancel = () => reject(signal.reason);
+    signal.addEventListener('abort', cancel, { once: true });
+    work
+      .then(resolve, reject)
+      .finally(() => signal.removeEventListener('abort', cancel));
+  });
+}
+/** DuckDuckGo limits a machine that searches often, so what it said last holds for every conversation of a process. */
+export class DuckDuckGo {
+  private turn: Promise<unknown> = Promise.resolve();
+  private next = 0;
+  private limitedUntil = 0;
+  private unreachableUntil = 0;
+  constructor(
+    private readonly request?: FetchFunction,
+    private readonly gap = () => 500 + Math.random() * 1500,
+    private readonly now = () => performance.now(),
+  ) {}
+  /** Whether both its addresses could not be reached a short while ago. */
+  get unreachable(): boolean {
+    return this.unreachableUntil > this.now();
+  }
+  private checkLimit(): void {
+    const left = this.limitedUntil - this.now();
+    if (left > 0) throw new SearchLimited(left);
+  }
+  async search(
+    query: string,
+    signal: AbortSignal,
+    numResults: number,
+  ): Promise<string> {
+    const start = this.turn.then(async () => {
+      if (signal.aborted) return;
+      this.checkLimit();
+      const wait = this.next - this.now();
+      if (wait > 0) {
+        await delay(wait, undefined, { signal }).catch(() => {});
+        if (signal.aborted) return;
+        this.checkLimit();
+      }
+      this.next = this.now() + this.gap();
+    });
+    this.turn = start.catch(() => {});
+    await aborted(start, signal);
+    try {
+      return await webSearch(query, signal, numResults, this.request ?? fetch);
+    } catch (error) {
+      if (error instanceof SearchLimited)
+        this.limitedUntil = this.now() + PAUSE_MS;
+      if ((error as Error).name === 'SearchUnreachable')
+        this.unreachableUntil = this.now() + PAUSE_MS;
+      throw error;
+    }
+  }
 }
 export function blockedHost(host: string): boolean {
   const value = host.toLowerCase().replace(/^\[|\]$/g, '');

@@ -26,6 +26,16 @@ import {
 } from './workspace_folder.js';
 /** The folder of a project's workflow runs in its data folder, which the model names `/workflow_runs/…`. */
 export const WORKFLOW_RUNS_FOLDER = 'workflow_runs';
+/** The folders of Circle's own data that a file tool finds by their name alone, as `/large_tool_results/…`. */
+const NAMED_FOLDERS = [
+  'conversation_history',
+  'large_tool_results',
+  'background_jobs',
+  PLAN_FOLDER,
+  WORKFLOW_RUNS_FOLDER,
+];
+export const isNamedFolder = (name: string | undefined): boolean =>
+  NAMED_FOLDERS.includes(name ?? '');
 /**
  * A path the operating system already anchors. On POSIX every leading `/` is absolute,
  * including `/workspace`, `/srv`, `/data` and `/code`. On Windows a drive (`C:\`, `C:/`),
@@ -157,16 +167,7 @@ export class Sandbox {
         this.memoryRoot,
         virtual.slice(top.length).replace(/^\/+/, ''),
       );
-    else if (
-      this.offloadRoot &&
-      [
-        'conversation_history',
-        'large_tool_results',
-        'background_jobs',
-        PLAN_FOLDER,
-        WORKFLOW_RUNS_FOLDER,
-      ].includes(top ?? '')
-    )
+    else if (this.offloadRoot && isNamedFolder(top))
       full = resolve(this.offloadRoot, virtual);
     else
       full = isHostAbsolutePath(raw)

@@ -721,6 +721,30 @@ test('a file given with a goal is named in it by its path, and its text goes wit
   assert.ok(endpoint.bodies.map(userText).some((text) => readIt.test(text)));
 });
 
+test('what is piped in beside a goal goes with its first turn, however long, and is no part of the goal; its reviews count in the last line', async (t) => {
+  const home = scratch(t);
+  const workspace = realpathSync(scratch(t));
+  const content = '{"status":"complete","reason":"the cause is found"}';
+  const endpoint = await gateway(t, [{ content }]);
+  setUp(home, endpoint.base, [workspace]);
+  const log = 'a line of the log\n'.repeat(1_000);
+  const run = await circle(
+    home,
+    ['-p', '/goal find the cause', workspace, '--verbose'],
+    { stdin: log },
+  );
+  assert.equal(run.code, 0, run.stderr);
+  const sent = endpoint.bodies.map(userText);
+  const work = sent.find((text) => text.startsWith('Work toward this goal'))!;
+  assert.match(work, /^Work toward this goal: find the cause\n/);
+  assert.ok(work.includes(log.trimEnd()));
+  const review = sent.find((text) => text.includes('circle-goal-review'))!;
+  assert.ok(review.includes('<goal>\nfind the cause\n</goal>'));
+  assert.ok(!review.includes('a line of the log'));
+  // A reply of this endpoint is 1,200 tokens in and 34 out: one for the turn and one for the review
+  assert.equal(run.stderr.trimEnd().split('\n').at(-1), '↑ 2.4k · ↓ 68');
+});
+
 test('--list-models keeps the models that contain every word and marks the current one', async (t) => {
   const home = scratch(t);
   const endpoint = await gateway(

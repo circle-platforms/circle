@@ -2,7 +2,25 @@
 
 All notable changes to Circle are listed here, newest first. Circle generally follows [Semantic Versioning](https://semver.org) from 1.0 on; version 1.13.0 includes the breaking changes listed below.
 
-## Unreleased
+## 1.28.1 - 2026-12-28
+
+### Fixed
+- **`grep` counts every alternative in a very long line.** For `cookie|header` it gave the number and the places of the first word alone.
+- **The record of an answer has the thinking depth that its request carried.**
+- **A result that is kept in a file says that a command cannot open that file.** Only `read_file` and `grep` know its path.
+- **`/goal` and `/loop` with Chinese right after them are commands**: `/goal把测试修好` was sent as an ordinary message and did one turn. A short goal is shown whole in the line of the input box, with the files it names: `implement @plan.md` was shown as `implement…`.
+- **What is piped into `circle -p "/goal TEXT"` goes with the first turn of the goal.** It was made part of the goal: repeated in every turn and every review, and refused over 8,000 characters.
+- **The last line of `circle -p --verbose` counts the reviews of a goal too.**
+- **What is pasted while the page of a workflow or a job is open goes to the input box, and the page closes**, so that `enter` sends it. The text was in the box, but the page took `enter`.
+- **Going back in the session tree of the desktop application keeps the loops of the conversation**, and a goal that this pauses says so. The loops ended without a word, and the goal said that you had left the conversation.
+- **The menu of a conversation in the desktop application says that a goal or a loop keeps it from being archived**, and a refused archive is said in Chinese where the interface is.
+- **The desktop application shows that a turn is under way also in the later turns of a goal.** The row was missing until the model had written something.
+- **`grep` gives the full path of a file in the temporary folder of a run**, which `read_file` opens as it is.
+- **A conversation is no longer left without a title.** When the model gave none, the desktop application left `new session` in the list for good and wrote `title failed` into the conversation. The start of the first message is the title now, Circle asks once more after the next turn, and the reason goes to `logs/runtime.log`. The terminal does not write the line either. A conversation that was left without a title gets one when it is opened. A message or a `!` command that is sent while a conversation waits for its title does not become it, and a conversation started with `/goal` is named after the goal and not after `Work toward this goal`.
+- **Web search uses the provider's own search on more connections**: both addresses of the Bailian Token Plan, all models of Bailian that have it (a list in Circle left out `qwen4-max`, `glm-5.4` and `deepseek-v4.1-flash`, for example), and `deepseek-v4-pro` on DeepSeek's OpenAI address. Models of Bailian without it go straight to DuckDuckGo. Kimi Coding, which was asked each time and never searched, uses DuckDuckGo first and its own search service where that does not answer.
+- **When DuckDuckGo limits the machine, the search says so and for how long**, instead of `connection failure … CAPTCHA`. Circle asked its second address at once and both again with the next search; it now leaves it alone for five minutes, and starts two searches there 0.5 to 2 seconds apart.
+- **A provider's own search has 360 seconds instead of 30**, because on a hard question `qwen3.8-max` needed up to 263 and `glm-5.4` up to 239. The answer is streamed, and the row of the search shows what the model is looking for; the desktop application says `searching the web` where it said `1 tool running`. Bailian, which searches nothing and says nothing when an account searches too often, is asked once more before DuckDuckGo is. A search that waits for another one's first try is no longer failed for the time it waited.
+- **The sources that the answer of a search names come first** in what the model reads. It was given the first five of up to fifty, whatever the answer said.
 
 ## 1.28.0 - 2026-12-27
 

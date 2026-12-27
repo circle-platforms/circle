@@ -1,6 +1,7 @@
 // A conversation's goal: the record that is saved, what changes it, and how it is read back.
 // Nothing here runs: session_automation.ts decides when, and saves what these functions return.
 // The desktop's window imports this file, so it takes nothing from Node.
+import { spacedCommand } from './tui/slash_commands.js';
 import type { Usage } from './types.js';
 
 export type GoalStatus = 'active' | 'paused' | 'complete' | 'impossible';
@@ -12,6 +13,7 @@ export type PauseCause =
   | 'closed'
   | 'crashed'
   | 'switched'
+  | 'branch'
   | 'blocked'
   | 'stalled'
   | 'review'
@@ -70,7 +72,7 @@ export type GoalRef = Pick<SessionGoal, 'id' | 'objective'>;
 
 /** Whether a prompt is `/goal` with what follows it. */
 export const isGoalPrompt = (prompt: string): boolean =>
-  /^\/goal(?:\s|$)/.test(prompt);
+  /^\/goal(?:\s|$)/.test(spacedCommand(prompt));
 
 export const MOST_GOAL_CHARS = 8_000;
 const MOST_REVIEWS = 20;
@@ -86,6 +88,7 @@ export const PAUSE_REASONS = {
   closed: 'Circle was closed',
   crashed: 'Circle ended unexpectedly',
   switched: 'you left the conversation',
+  branch: 'you went to another branch of the conversation',
   stalled: `${MOST_IDLE_TURNS} turns in a row without a successful tool call`,
   budget: 'token budget reached',
   hook: 'a hook stopped the turn',
@@ -98,6 +101,7 @@ const PERSONS = new Set<PauseCause>([
   'interrupt',
   'closed',
   'switched',
+  'branch',
 ]);
 /** Whether a goal was paused by something the person has not done, and may not have seen. */
 export const pausedItself = (
@@ -233,6 +237,7 @@ const CAUSES = new Set<string>([
   'closed',
   'crashed',
   'switched',
+  'branch',
   'blocked',
   'stalled',
   'review',
@@ -404,6 +409,17 @@ export function parseGoalCommand(args: string): GoalCommand {
     objective: text,
     ...(typeof budget === 'number' ? { budget } : {}),
   };
+}
+/** Whether a prompt is a `/goal` that says itself what a new goal is, so that what comes with it is beside it. */
+export function setsGoal(prompt: string): boolean {
+  if (!isGoalPrompt(prompt)) return false;
+  try {
+    return (
+      parseGoalCommand(spacedCommand(prompt).slice('/goal'.length)).do === 'set'
+    );
+  } catch {
+    return false;
+  }
 }
 
 /** What a goal waits for before it goes on. */

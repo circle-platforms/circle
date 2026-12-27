@@ -817,6 +817,8 @@ export class GatewayModel implements ChatModel {
       ),
       response.usage,
     );
+    const effort = this.sentEffort(request);
+    if (effort) response.message.request_effort = effort;
     return response;
   }
   /** Model profiles are kept per API family; a Responses connection reads OpenAI's. */
@@ -1102,6 +1104,15 @@ export class GatewayModel implements ChatModel {
       effortLevels,
       connectionProvider,
     );
+  }
+  /** The thinking depth that the last request carried; none where the endpoint takes none. */
+  private sentEffort(request: ModelRequest): string {
+    const roots = this.anthropic
+      ? ['output_config', 'thinking']
+      : [this.responsesApi ? 'reasoning' : 'reasoning_effort'];
+    return roots.every((root) => this.dropped.has(root))
+      ? ''
+      : this.effortFor(request);
   }
   private sent(parameter: string): boolean {
     return this.sentParameters.getStore()?.has(parameter) ?? false;

@@ -73,12 +73,12 @@ try {
               new URL(req.url, `https://${host}`).searchParams.get('q'),
               'fallback synthetic query',
             );
-            res.writeHead(host.startsWith('lite.') ? 202 : 200, {
+            res.writeHead(host.startsWith('lite.') ? 503 : 200, {
               'Content-Type': 'text/html',
             });
             res.end(
               host.startsWith('lite.')
-                ? '<html><form id="challenge-form" action="/anomaly.js">Unfortunately, bots use DuckDuckGo too. Please complete the following challenge.</form></html>'
+                ? '<html>Service unavailable</html>'
                 : `<html><div class="results"><div class="result"><a class="result__a" href="${fallbackUrl}">Synthetic fallback source</a><a class="result__snippet">Fallback result bytes</a></div></div></html>`,
             );
             return;
@@ -419,7 +419,7 @@ try {
     ['lite.duckduckgo.com', 'html.duckduckgo.com'],
   );
   checks.push(
-    'explicitly unsupported native search falls back, challenge page advances to second endpoint',
+    'explicitly unsupported native search falls back, an endpoint that is down advances to the second',
   );
 
   await configure('cancel-fixture');

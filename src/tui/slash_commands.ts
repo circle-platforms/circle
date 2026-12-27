@@ -241,9 +241,16 @@ const CANONICAL = new Map<string, string>(
 export function knownSlashNames(): Set<string> {
   return new Set(CANONICAL.keys());
 }
+/** `/goal` and `/loop` take a text, and Chinese is written without a space before it: the same with one. */
+export const spacedCommand = (text: string): string =>
+  text.replace(/^(\s*\/(?:goal|loop))(?=\p{Script=Han})/iu, '$1 ');
 // `/name` or `/name args`: a command, known or not. `/usr/bin/x` is a path, not this.
 export function commandWord(text: string): string {
-  return text.match(/^\/([A-Za-z][\w:-]*)(?:\s|$)/)?.[1]?.toLowerCase() ?? '';
+  return (
+    spacedCommand(text)
+      .match(/^\/([A-Za-z][\w:-]*)(?:\s|$)/)?.[1]
+      ?.toLowerCase() ?? ''
+  );
 }
 /**
  * A slash token that must not be sent to the model: a command, known or not, or one
@@ -268,7 +275,7 @@ export function parseSlash(
   text: string,
   extra: Set<string> = new Set(),
 ): { name: string; rawName: string; args: string } | undefined {
-  const trimmed = text.trim();
+  const trimmed = spacedCommand(text.trim());
   if (!trimmed.startsWith('/')) return undefined;
   const body = trimmed.slice(1).trim();
   if (!body) return undefined;

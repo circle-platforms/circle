@@ -93,6 +93,8 @@ export interface Message {
   role: 'user' | 'assistant' | 'tool' | 'system';
   model?: string;
   request_model?: string;
+  /** The thinking depth that the request for this answer carried, where it carried one. */
+  request_effort?: string;
   request_budget?: import('./request_budget.js').RequestBudgetSnapshot;
   content: string;
   /** A desktop host-authored notice; content itself remains unchanged in history. */

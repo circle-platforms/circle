@@ -101,8 +101,8 @@ export function titleWorthy(text: string): boolean {
 
 /**
  * Why this prompt does not get a title request. `prompt too short` stays
- * quiet: the caller logs it only when debugging. Any other reason is shown
- * as `title failed · <reason>`. Undefined means the request should be sent.
+ * quiet: the caller logs it only when debugging. Any other reason goes to the
+ * log. Undefined means the request should be sent.
  */
 export function titleSkipReason(
   prompt: string,
@@ -530,6 +530,32 @@ export function userPrompts(messages: StoredUser[]): string[] {
     if (text) prompts.push(text);
   }
   return prompts;
+}
+
+/** The prompt of a goal's turn starts with this. */
+export const GOAL_TURN = 'Work toward this goal: ';
+
+const firstAsked = (messages: (StoredUser & { shell?: unknown })[]) =>
+  messages.find(
+    ({ role, internal, shell }) =>
+      role === 'user' &&
+      !shell &&
+      (!internal || internal === 'goal' || internal === 'loop'),
+  );
+/** What a conversation was started for: the person's first message, or the goal or loop they set. */
+export function titleSource(
+  messages: (StoredUser & { shell?: unknown })[],
+): string {
+  const first = firstAsked(messages);
+  const text = first?.display ?? first?.content ?? '';
+  return first?.internal === 'goal' ? text.replace(GOAL_TURN, '') : text;
+}
+/** What was asked for in a conversation, one line each, with the goal or loop that it was started with. */
+export function titleSources(messages: StoredUser[]): string[] {
+  const prompts = userPrompts(messages);
+  return firstAsked(messages)?.internal
+    ? [oneLine(titleSource(messages)), ...prompts]
+    : prompts;
 }
 
 /** The first thing the person wrote, which a stale title is rebuilt from. */

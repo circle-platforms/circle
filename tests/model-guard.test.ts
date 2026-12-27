@@ -251,7 +251,8 @@ test('real SDK retries, drops only rejected parameters and retains the downgrade
     waits.push(ms);
   });
   await instance.complete(request());
-  await instance.complete(request());
+  const { message } = await instance.complete(request());
+  assert.equal(message.request_effort, undefined, 'none was sent');
   assert.equal(bodies.length, 4);
   assert.equal(bodies[0]!.reasoning_effort, 'high');
   assert.ok(!('reasoning_effort' in bodies[2]!));
@@ -539,6 +540,7 @@ test('thinking repetition receives a bounded recovery reminder and varied text i
     response.end('data: [DONE]\n\n');
   });
   const result = await model(t, base).complete(request());
+  assert.equal(result.message.request_effort, 'high');
   assert.equal(result.message.content, 'changed approach');
   assert.equal(bodies.length, 2);
   assert.match(JSON.stringify(bodies[1]!.messages), /different approach/);

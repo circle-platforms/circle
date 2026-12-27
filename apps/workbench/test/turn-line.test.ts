@@ -82,3 +82,20 @@ test('the busy line hides once this turn has an answer', () => {
     true,
   );
 });
+
+test('a turn that no message in view began shows the busy line until it has an answer of its own', () => {
+  const turn = { startedAt: Date.parse('2026-10-15T00:01:00.000Z') };
+  const before = [
+    message('user', 'start'),
+    message('assistant', 'the first turn of the goal is done'),
+  ];
+  assert.equal(showTurnClock(before, 0, turn), true);
+  assert.equal(
+    showTurnClock(
+      [...before, message('assistant', 'more', '2026-10-15T00:01:07.000Z')],
+      0,
+      turn,
+    ),
+    false,
+  );
+});

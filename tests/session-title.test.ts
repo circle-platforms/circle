@@ -28,7 +28,12 @@ import {
 import { defaultSettings, saveCredentials } from '../src/settings.js';
 import { ScriptedModel } from '../src/testing.js';
 import { SessionApp } from '../src/tui/session_app.js';
-import type { ChatModel, ModelRequest, ModelResponse } from '../src/types.js';
+import type {
+  ChatModel,
+  Message,
+  ModelRequest,
+  ModelResponse,
+} from '../src/types.js';
 import { emptyUsage } from '../src/types.js';
 import { cleanup, scratch, until } from './helpers.js';
 
@@ -966,12 +971,12 @@ test('an Anthropic title request through the terminal replaces the fallback', as
   const failed = 'please explain how the workspace build is wired together';
   await app.submit(failed);
   const second = app.runtime!;
-  await until(
-    () => app.state.notices.some((line) => line.includes('title failed')),
-    titleWait,
+  const refusals = titleFailures(second.harness);
+  await until(() => refusals.length > 0, titleWait);
+  assert.doesNotMatch(
+    [app.state.flash, ...app.state.notices].join('\n'),
+    /title/,
   );
-  assert.match(app.state.flash, /title failed/);
-  assert.match(app.state.notices.join('\n'), /title failed/);
   assert.equal(
     second.store.get(second.session.id)?.title,
     fallbackTitle(failed),
@@ -1115,10 +1120,8 @@ test('an Anthropic title reply that is only thinking keeps the fallback', async 
   const prompt = 'look at @README.md and tell me what the first heading is';
   await app.submit(prompt);
   const runtime = app.runtime!;
-  await until(
-    () => app.state.notices.some((line) => line.includes('title failed')),
-    titleWait,
-  );
+  const refusals = titleFailures(runtime.harness);
+  await until(() => refusals.length > 0, titleWait);
   const title = bodies.find((body) =>
     systemText(body.system).includes('title generator'),
   );
@@ -1131,7 +1134,6 @@ test('an Anthropic title reply that is only thinking keeps the fallback', async 
   const stored = runtime.store.get(runtime.session.id)!.title;
   assert.equal(stored, fallbackTitle(prompt));
   assert.equal(stored.includes('The user is asking'), false);
-  assert.match(app.state.notices.join('\n'), /title failed/);
 });
 
 test('Chinese prompts are titled from the model over a real HTTP server', async (t) => {
@@ -1372,7 +1374,7 @@ test('opening a finished session re-requests a title that is only the trimmed pr
   assert.equal(pending.store.get(unanswered.id)!.title, fallbackTitle(prompt));
 });
 
-test('opening a finished session replaces a cut-off or done-sounding title', async (t) => {
+test('opening a finished session replaces a missing, cut-off or done-sounding title', async (t) => {
   const root = scratch(t);
   const store = new CheckpointStore(root);
   const createFile = 'create hello.txt with hi and then leave it';
@@ -1402,9 +1404,18 @@ test('opening a finished session replaces a cut-off or done-sounding title', asy
     { id: 'a4', role: 'assistant', content: 'done' },
   ]);
   store.rename(chosen.id, 'Creating hello.txt with hi', true);
+  const untitled = ['u5', 'u6'].map((id) => {
+    const session = store.create(root, 'scripted');
+    store.append(session.id, [
+      { id, role: 'user', content: createFile },
+      { id: `${id}-answer`, role: 'assistant', content: 'done' },
+    ]);
+    return session.id;
+  });
   store.close();
-  const open = (id: string, title: string) => {
+  const open = (id: string, title: string, failTitle = false) => {
     const model = new TitleModel('done', title);
+    model.failTitle = failTitle;
     const runtime = new AgentRuntime({
       workspace: root,
       home: root,
@@ -1454,6 +1465,19 @@ test('opening a finished session replaces a cut-off or done-sounding title', asy
   fibs.model.releaseTitle();
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(fibs.runtime.store.get(demo.id)!.title, 'Tail recursion demo');
+  const named = open(untitled[0]!, 'hello.txt creation request');
+  named.model.releaseTitle();
+  await named.runtime.harness.finishTitle();
+  assert.equal(
+    named.runtime.store.get(untitled[0]!)!.title,
+    'hello.txt creation request',
+  );
+  const refused = open(untitled[1]!, 'unused', true);
+  await refused.runtime.harness.finishTitle();
+  assert.equal(
+    refused.runtime.store.get(untitled[1]!)!.title,
+    fallbackTitle(createFile),
+  );
   const kept = open(chosen.id, 'should not be asked');
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(kept.model.requests.length, 0);
@@ -1640,7 +1664,7 @@ test('the desktop holds a sentence untitled until its title arrives', async (t) 
   assert.deepEqual(notes, []);
 });
 
-test('a held title that fails stays untitled and does not become the prompt', async (t) => {
+test('a held title that fails becomes the start of the first message', async (t) => {
   for (const [reply, reason] of [
     ['Sorry, I cannot title this', 'not a title'],
     ['', 'empty title'],
@@ -1654,8 +1678,7 @@ test('a held title that fails stays untitled and does not become the prompt', as
     assert.equal(store.get(session.id)!.title, '');
     model.releaseTitle();
     await run.finishTitle();
-    assert.equal(store.get(session.id)!.title, '');
-    assert.notEqual(store.get(session.id)!.title, fallbackTitle(LONG));
+    assert.equal(store.get(session.id)!.title, fallbackTitle(LONG));
     assert.deepEqual(notes, [reason]);
   }
   const root = scratch(t);
@@ -1666,11 +1689,139 @@ test('a held title that fails stays untitled and does not become the prompt', as
   const notes = titleFailures(run);
   await run.run(LONG);
   await run.finishTitle();
-  assert.equal(store.get(session.id)!.title, '');
+  assert.equal(store.get(session.id)!.title, fallbackTitle(LONG));
   assert.match(notes[0] ?? '', /title exploded/);
 });
 
-test('a held question that is echoed twice stays untitled without a failure', async (t) => {
+test('a title that was not given is asked for once more after the next turn, and about the first message', async (t) => {
+  for (const held of [true, false])
+    for (const next of ['Login bug fix', undefined]) {
+      const root = scratch(t);
+      const model = new TitleModel('done', next ?? 'unused');
+      model.releaseTitle();
+      model.failTitle = true;
+      const { harness: run, store, session } = harness(root, model, held);
+      cleanup(t, () => store.close());
+      await run.run(LONG);
+      await run.finishTitle();
+      assert.equal(store.get(session.id)!.title, fallbackTitle(LONG));
+      model.failTitle = next === undefined;
+      await run.run('now write the tests for the parser too');
+      await run.finishTitle();
+      assert.equal(
+        store.get(session.id)!.title,
+        next ?? fallbackTitle(LONG),
+        `held ${held}`,
+      );
+      await run.run('go on with the documentation of the parser');
+      await run.finishTitle();
+      const asked = model.requests.filter(
+        (request) => request.maxTokens === Harness.titleOutputTokens,
+      );
+      assert.equal(asked.length, 2);
+      for (const { messages } of asked)
+        assert.match(messages[0]!.content, /fix the login bug/);
+    }
+});
+
+test('a conversation is named after what it was started for, whatever comes before its title', async (t) => {
+  const ask = { id: 'u', role: 'user' as const, content: LONG };
+  const goal = 'fix every failing test of the login module';
+  const open = (messages: Message[], model: ChatModel) => {
+    const root = scratch(t);
+    const store = new CheckpointStore(root);
+    const { id } = store.create(root, model.model);
+    if (messages.length) store.append(id, messages);
+    store.close();
+    const runtime = new AgentRuntime({
+      workspace: root,
+      home: root,
+      settings: defaultSettings(),
+      model,
+      session: id,
+      headless: true,
+      localContext: false,
+      bundledExtensions: false,
+      holdTitle: true,
+    });
+    cleanup(t, () => runtime.close());
+    return { runtime, title: () => runtime.store.get(id)!.title };
+  };
+  // A message sent before the title of an untitled conversation has come
+  const model = new TitleModel('done', 'Login bug fix');
+  const opened = open(
+    [ask, { id: 'a', role: 'assistant', content: 'done' }],
+    model,
+  );
+  await opened.runtime.harness.run('go on');
+  // A command that the person runs meanwhile
+  await opened.runtime.userShells.run('echo hi');
+  assert.equal(opened.title(), '');
+  model.releaseTitle();
+  await opened.runtime.harness.finishTitle();
+  assert.equal(opened.title(), 'Login bug fix');
+  // A first turn that was cut off, and goes on
+  const late = new TitleModel('done', 'Login bug fix');
+  late.releaseTitle();
+  const cut = open([ask], late);
+  await cut.runtime.harness.run();
+  await cut.runtime.harness.finishTitle();
+  assert.equal(cut.title(), 'Login bug fix');
+  // A goal, whose turn begins with words of Circle's own
+  const refusing = new TitleModel('done', 'unused');
+  refusing.failTitle = true;
+  const working = open([], refusing);
+  await working.runtime.harness.run(
+    'Work toward this goal: ' + goal,
+    undefined,
+    undefined,
+    { source: 'goal' },
+  );
+  await working.runtime.harness.finishTitle();
+  assert.equal(working.title(), fallbackTitle(goal));
+  // The same, opened again after the person has written too
+  const said = 'also update the docs of the parser please';
+  const reopened = open(
+    [
+      {
+        id: 'g',
+        role: 'user',
+        internal: 'goal',
+        content: 'Work toward this goal: ' + goal,
+      },
+      { id: 'a', role: 'assistant', content: 'done' },
+      { id: 'u', role: 'user', content: said },
+      { id: 'b', role: 'assistant', content: 'done' },
+    ],
+    refusing,
+  );
+  await reopened.runtime.harness.finishTitle();
+  assert.equal(reopened.title(), fallbackTitle(goal));
+});
+
+test('a conversation that is closed asks for no title any more', async (t) => {
+  const model = new TitleModel('done', 'Login bug fix');
+  model.failTitle = true;
+  const { harness: run, store } = harness(scratch(t), model, true);
+  let refuse = () => {};
+  const refused = new Promise<void>((resolve) => (refuse = resolve));
+  const answer = model.complete.bind(model);
+  let asked = 0;
+  model.complete = async (request) => {
+    if (request.maxTokens === Harness.titleOutputTokens && !asked++)
+      await refused;
+    return answer(request);
+  };
+  await run.run(LONG);
+  await run.run('now write the tests for the parser too');
+  store.close();
+  refuse();
+  await run.finishTitle();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(asked, 1);
+});
+
+test('a held question that is echoed twice is its own title', async (t) => {
   const prompt = 'what is TCP';
   const root = scratch(t);
   const model = new TitleModel('done', 'unused');
@@ -1689,7 +1840,6 @@ test('a held question that is echoed twice stays untitled without a failure', as
   echo.scriptedTitles = ['What is TCP', 'what is TCP?'];
   const second = harness(again, echo, true);
   cleanup(t, () => second.store.close());
-  const quiet = titleFailures(second.harness);
   await second.harness.run(prompt);
   echo.releaseTitle();
   await second.harness.finishTitle();
@@ -1699,8 +1849,7 @@ test('a held question that is echoed twice stays untitled without a failure', as
     ).length,
     2,
   );
-  assert.equal(second.store.get(second.session.id)!.title, '');
-  assert.deepEqual(quiet, []);
+  assert.equal(second.store.get(second.session.id)!.title, prompt);
 });
 
 test('closing waits for a title in flight before the store goes', async (t) => {
@@ -1720,7 +1869,7 @@ test('closing waits for a title in flight before the store goes', async (t) => {
   assert.equal(store.get(session.id)!.title, 'Login bug fix');
 });
 
-test('a title stopped by its own clock is not asked again', async (t) => {
+test('a title stopped by its own clock is not asked again in the same turn', async (t) => {
   // A side request is worth ten seconds and nothing more: a gateway that hangs
   // must not spend the wait twice before the person sees their own answer.
   assert.equal(Harness.titleWaitMs, 10_000);
@@ -1736,7 +1885,7 @@ test('a title stopped by its own clock is not asked again', async (t) => {
     1,
     'a request the clock stopped is not sent again',
   );
-  assert.equal(store.get(session.id)!.title, '');
+  assert.equal(store.get(session.id)!.title, fallbackTitle(LONG));
   assert.match(notes[0] ?? '', /aborted/i);
 });
 

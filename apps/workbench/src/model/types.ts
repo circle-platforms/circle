@@ -769,6 +769,8 @@ export interface WorkbenchSnapshot {
   working?: true;
   /** The conversations, on screen or not, whose goal is at work: a runtime that is started again after a crash goes on with them. */
   goalsAtWork?: string[];
+  /** The conversations, on screen or not, that have a loop. */
+  loopsAtWork?: string[];
 }
 export interface VersionRequirementView {
   currentVersion: string;

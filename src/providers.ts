@@ -20,10 +20,10 @@ export type NativeSearchAdapter =
   | 'responses'
   | 'ark-responses'
   | 'anthropic'
-  | 'bailian'
   | 'zhipu'
   | 'gemini'
   | 'kimi'
+  | 'kimi-coding'
   | 'groq'
   | 'mistral'
   | 'unsupported';
@@ -34,10 +34,12 @@ const SEARCH_ADAPTERS: Readonly<Record<string, NativeSearchAdapter>> = {
   xai: 'responses',
   ark: 'ark-responses',
   'ark-anthropic': 'anthropic',
-  bailian: 'bailian',
+  bailian: 'responses',
+  'bailian-token-plan': 'responses',
   // The Messages route runs web_search once the request carries Bailian's
   // Claude Code billing identifier; see native_websearch.ts.
   'bailian-anthropic': 'anthropic',
+  'bailian-token-plan-anthropic': 'anthropic',
   zhipu: 'zhipu',
   // The Anthropic route has no web_search tool. Search uses the same key on paas v4.
   'zhipu-anthropic': 'zhipu',
@@ -45,8 +47,27 @@ const SEARCH_ADAPTERS: Readonly<Record<string, NativeSearchAdapter>> = {
   moonshot: 'kimi',
   groq: 'groq',
   mistral: 'mistral',
-  // Its Messages route is a separate contract from its Responses route.
+  deepseek: 'responses',
   'deepseek-anthropic': 'anthropic',
+};
+/** Whether a model searches on a provider's route, where not every model of it does. */
+const SEARCHES: Readonly<Record<string, (model: string) => boolean>> = {
+  groq: (model) =>
+    [
+      'openai/gpt-oss-20b',
+      'openai/gpt-oss-120b',
+      'openai/gpt-oss-safeguard-20b',
+    ].includes(model),
+  // https://api-docs.deepseek.com/guides/responses_api: deepseek-flash ignores web_search.
+  deepseek: (model) => model === 'deepseek-v4-pro',
+  // The models without web_search in the tables of
+  // https://help.aliyun.com/zh/model-studio/web-search (2026-12-28). A new one is tried.
+  bailian: (model) =>
+    !/^qwen-max|^qwen-(?:plus|flash)-character|^qwen-plus-2025-01-25$|^qwen3\.5-omni|-realtime/.test(
+      model,
+    ),
+  'bailian-anthropic': (model) =>
+    !/^qwen-(?:max|plus|flash)|-omni|-realtime/.test(model),
 };
 export const PROVIDER_PRESET_DATE = '2026-10-14';
 const online = (
@@ -395,6 +416,11 @@ export function searchProvider(
         id = 'bailian-anthropic';
     }
     if (id) match = PROVIDER_PRESETS.find((item) => item.id === id);
+    else if (
+      /^api\.kimi\.(?:com|ai)$/.test(url.hostname) &&
+      /^\/coding(?:\/v1)?$/.test(path)
+    )
+      return { id: 'kimi-coding', adapter: 'kimi-coding' };
   }
   if (!match) {
     const otherProtocol = PROVIDER_PRESETS.find((item) => {
@@ -412,18 +438,14 @@ export function searchProvider(
       adapter: protocol === 'anthropic' ? 'anthropic' : 'responses',
     };
   }
-  const adapter = match.webSearch ?? 'unsupported';
-  if (
-    adapter === 'groq' &&
-    ![
-      'openai/gpt-oss-20b',
-      'openai/gpt-oss-120b',
-      'openai/gpt-oss-safeguard-20b',
-    ].includes(model)
-  ) {
-    return { id: match.id, adapter: 'unsupported' };
-  }
-  return { id: match.id, adapter };
+  const searches = SEARCHES[match.id.replace('-token-plan', '')];
+  return {
+    id: match.id,
+    adapter:
+      searches?.(model) === false
+        ? 'unsupported'
+        : (match.webSearch ?? 'unsupported'),
+  };
 }
 
 /** Legacy connections did not save their provider; only a known preset route is inferred. */

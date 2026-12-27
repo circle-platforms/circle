@@ -27,7 +27,9 @@ import type {
   RuntimeCommandName,
   RuntimeUpdate,
 } from '../src/runtime-protocol.ts';
+import { setLanguage } from '../../workbench/src/i18n/index.ts';
 import { LiveRuntime } from '../../workbench/src/model/live.ts';
+import { archiveBlockReason } from '../../workbench/src/model/session-management.ts';
 import type { Session } from '../../workbench/src/model/types.ts';
 import type { DesktopBridge } from '../src/contracts.ts';
 import { patience } from './helpers/patience.mjs';
@@ -544,6 +546,69 @@ test('while the runtime of the window may only read the conversation, no goal is
   assert.equal(f.shown().goal!.status, 'active');
 });
 
+test('another branch of the conversation keeps its loops, and stops its goal as what the person did', async (t) => {
+  const f = await world(t, [
+    say('an answer'),
+    say('looked'),
+    () =>
+      Promise.reject(
+        Object.assign(new Error('Connection error.'), { code: 'ECONNRESET' }),
+      ),
+  ]);
+  await f.call('prompt', { text: 'hello' });
+  await f.when(() => f.model.requests.length === 1 && !f.shown().turn, 'said');
+  const { ok } = await f.call('session-automation', {
+    name: 'loop',
+    args: '5m look at the queue',
+  });
+  assert.ok(ok);
+  await f.when(() => f.model.requests.length === 2 && !f.shown().turn, 'loop');
+  assert.equal(await f.goal('finish it'), undefined);
+  await f.when(() => !!f.shown().goal?.waits?.trouble, 'it waits');
+  const first = f.shown().messages.find(({ role }) => role === 'user')!;
+  const reply = await f.call('select-branch', { messageId: first.id });
+  assert.equal(reply.ok, true, reply.error);
+  assert.deepEqual(
+    f.shown().loops?.map(({ prompt }) => prompt),
+    ['look at the queue'],
+  );
+  assert.equal(f.shown().goal?.pause?.by, 'branch');
+});
+test('the menu says that a goal or a loop keeps a conversation from being archived, on screen or not, and so does a refusal, in Chinese', async (t) => {
+  setLanguage('zh-CN');
+  t.after(() => setLanguage('en'));
+  const f = await world(t, [say('looked'), hangs]);
+  const window = new LiveRuntime(
+    {
+      onRuntime: () => () => {},
+      runtimeState: async () => f.updates.at(-1)!,
+      runtimeCommand: (command: RuntimeCommand) =>
+        f.controller.dispatch(command),
+    } as unknown as DesktopBridge,
+    f.updates.at(-1)!,
+  );
+  const why = (id: string) => {
+    const { snapshot } = f.updates.at(-1)!;
+    const session = snapshot.sessions.find((row) => row.id === id)!;
+    return archiveBlockReason(snapshot, session) ?? '';
+  };
+  const looping = f.shown().id;
+  await f.call('session-automation', {
+    name: 'loop',
+    args: '5m look at the queue',
+  });
+  await f.when(() => f.model.requests.length === 1 && !f.shown().turn, 'loop');
+  await f.call('new-session');
+  await f.when(() => f.shown().id !== looping, 'another one is on screen');
+  assert.match(why(looping), /循环/);
+  await assert.rejects(
+    window.request('archive-session', { id: looping, archived: true }),
+    /归档/,
+  );
+  await f.goal('finish it');
+  await f.when(() => f.model.requests.length === 2, 'the goal is at work');
+  assert.match(why(f.shown().id), /目标/);
+});
 test('while a goal waits for a background job the window has its name and the time of the next look at it', async (t) => {
   const f = await world(t, [
     say('', [

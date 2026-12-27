@@ -2,7 +2,7 @@ import { lstatSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { isAbsolute, join, posix, relative, sep } from 'node:path';
 import { AUTO_MEMORY_FOLDER } from './paths.js';
 import { glob } from 'glob';
-import type { Sandbox } from './sandbox.js';
+import { isNamedFolder, type Sandbox } from './sandbox.js';
 import type { ToolContext } from './types.js';
 import { MAX_LINE_CHARS } from './file_read.js';
 import { MAX_SECRET, shownPart, wholeUpTo } from './secrets.js';
@@ -14,25 +14,29 @@ const lowSurrogate = (text: string, at: number): boolean =>
   /[\uDC00-\uDFFF]/.test(text[at] ?? '');
 export function matchedLine(
   line: string,
-  pattern: string,
+  patterns: string | readonly string[],
   /** A text as the model may read it, for a line of which it gets a part. */
   shown: (text: string) => string = (text) => text,
 ): string {
   if (line.length <= MAX_LINE_CHARS) return line;
   const length = Array.from(line).length;
   if (length <= MAX_LINE_CHARS) return line;
+  const found = new Map<number, number>();
+  for (const pattern of [patterns].flat())
+    for (
+      let at = line.indexOf(pattern);
+      at >= 0;
+      at = line.indexOf(pattern, at + Math.max(1, pattern.length))
+    )
+      found.set(at, Math.max(pattern.length, found.get(at) ?? 0));
+  const hits = found.size;
   const windows: string[] = [];
-  let hits = 0;
-  for (
-    let at = line.indexOf(pattern);
-    at >= 0;
-    at = line.indexOf(pattern, at + Math.max(1, pattern.length))
-  ) {
-    hits++;
-    if (windows.length >= GREP_WINDOWS) continue;
+  for (const [at, size] of [...found]
+    .sort(([one], [other]) => one - other)
+    .slice(0, GREP_WINDOWS)) {
     let start = Math.max(0, at - GREP_WINDOW_CHARS);
     if (lowSurrogate(line, start)) start--;
-    let end = Math.min(line.length, at + pattern.length + GREP_WINDOW_CHARS);
+    let end = Math.min(line.length, at + size + GREP_WINDOW_CHARS);
     if (lowSurrogate(line, end)) end++;
     const offset = Array.from(line.slice(0, start)).length;
     windows.push(
@@ -155,20 +159,18 @@ function otherCaseNote(
     `${more > 0 ? ` and ${many(more, 'other way')}` : ''}.`
   );
 }
-/** The first piece of the first alternative a line holds, or undefined. */
-function heldPiece(line: string, alternatives: string[][]): string | undefined {
-  for (const parts of alternatives) {
-    let from = 0;
-    if (
-      parts.every((part) => {
+/** The first piece of each alternative that a line holds. */
+function heldPieces(line: string, alternatives: string[][]): string[] {
+  return alternatives
+    .filter((parts) => {
+      let from = 0;
+      return parts.every((part) => {
         const at = line.indexOf(part, from);
         from = at + part.length;
         return at >= 0;
-      })
-    )
-      return parts[0];
-  }
-  return undefined;
+      });
+    })
+    .map((parts) => parts[0]!);
 }
 const OUTPUT_MODES = ['files_with_matches', 'content', 'count'] as const;
 type OutputMode = (typeof OUTPUT_MODES)[number];
@@ -264,10 +266,11 @@ function pathShower(sandbox: Sandbox): (path: string) => string {
     if (kept !== undefined)
       return `/${AUTO_MEMORY_FOLDER}/${kept.split(sep).join('/')}`;
     for (const root of roots) {
-      const rel = inside(root, path);
-      if (rel !== undefined)
-        // A leading slash means the computer's root to every file tool, but for Circle's own folders
-        return (root === workspace ? '' : '/') + rel.split(sep).join('/');
+      const rel = inside(root, path)?.split(sep);
+      // A leading slash means the computer's root to every file tool, but for Circle's own folders.
+      // What lies beside those, as the temporary folder of a run, has only its full path.
+      if (rel && (root === workspace || isNamedFolder(rel[0])))
+        return (root === workspace ? '' : '/') + rel.join('/');
     }
     return path.split(sep).join('/');
   };
@@ -382,7 +385,7 @@ export async function grepSearch(
     );
   }
   const show = pathShower(sandbox);
-  const results = new Map<string, [number, string, string][]>();
+  const results = new Map<string, [number, string, string[]][]>();
   const counts: Record<SkipReason, number> = {
     too_big: 0,
     not_utf8: 0,
@@ -426,8 +429,8 @@ export async function grepSearch(
       const shown = show(file);
       for (let index = 0; index < lines.length; index++) {
         const line = lines[index]!.replace(/\r$/, '');
-        const held = heldPiece(line, alternatives);
-        if (held === undefined) continue;
+        const held = heldPieces(line, alternatives);
+        if (!held.length) continue;
         if (total >= cap) {
           truncated = true;
           return;

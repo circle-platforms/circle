@@ -450,11 +450,6 @@ test('what the core says of OpenCode is read in the language of the window', (t)
     completionNoticeText({ text: `✖ ${said[8]}\nUsageLimitError: no` }),
     '✖ 已达到用量限额 · OpenCode Go 套餐的每周限额\nUsageLimitError: no',
   );
-  // So does a title that could not be written
-  assert.equal(
-    completionNoticeText({ text: `title failed · ${said[0]}` }),
-    '标题失败 · OpenCode 不接受这个密钥。请在 https://opencode.ai/console 的 API keys 页创建一个。',
-  );
   const other = 'the answer is about OpenCode';
   assert.equal(openCodeText(other), other);
   const note = openCodeNote({

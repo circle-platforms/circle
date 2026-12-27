@@ -40,6 +40,7 @@ function desktop(t: TestContext, service: Service) {
   saveSettings(trustFolder(defaultSettings(), workspace), home);
   const updates: RuntimeUpdate[] = [];
   const replies: unknown[] = [];
+  const logged: string[] = [];
   const controller = new RuntimeController({
     home,
     workspace,
@@ -47,6 +48,7 @@ function desktop(t: TestContext, service: Service) {
     catalog: (path) =>
       new ModelCatalog(path, { env: { CIRCLE_NO_MODELS_REFRESH: '1' } }),
     emit: (update) => updates.push(update),
+    log: (text) => logged.push(text),
   });
   cleanup(t, () => controller.close());
   const call = async (
@@ -71,6 +73,7 @@ function desktop(t: TestContext, service: Service) {
     controller,
     call,
     session,
+    logged,
     kept: join(home, 'cache', 'opencode-models.json'),
     connect: async (model = 'glm-5.4') => {
       const reply = await call('configure', {
@@ -441,7 +444,7 @@ test('a refused turn says in its own words what is wrong, and a reached limit wh
   assert.ok(!f.shown().includes(key));
 });
 
-test('a title that is refused says the whole reason', async (t) => {
+test('a title that is refused has the whole reason in the log', async (t) => {
   const reason =
     'This model is offered to a few workspaces for now. Ask the owner of yours to turn it on under Settings, Models, Early access, and then try again.';
   const service = await openCodeService(t, {
@@ -461,13 +464,10 @@ test('a title that is refused says the whole reason', async (t) => {
   const f = desktop(t, service);
   await f.connect();
   await f.say('explain how the parser of this project reads a file');
-  const title = () =>
-    f.session().messages.find(({ id }) => id.startsWith('title-failed-'));
-  await until(() => !!title(), { label: 'the refusal is told' });
-  assert.equal(
-    title()!.text,
-    `title failed · OpenCode does not let this key use glm-5.4: ${reason}`,
-  );
+  await until(() => f.logged.length > 0, { label: 'the refusal is logged' });
+  assert.deepEqual(f.logged, [
+    `title failed · ${f.session().id} · OpenCode does not let this key use glm-5.4: ${reason}`,
+  ]);
 });
 
 test('a start that failed is still said after the window has asked for the usage', async (t) => {
