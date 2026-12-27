@@ -205,30 +205,28 @@ function inside(root: string, path: string): string | undefined {
 }
 
 function pathShower(sandbox: Sandbox): (path: string) => string {
-  const roots = [sandbox.offloadRoot, sandbox.workspace]
-    .filter((root): root is string => Boolean(root))
-    .map((root) => {
-      try {
-        return realpathSync(root);
-      } catch {
-        return root;
-      }
-    });
-  let memory: string | undefined;
-  if (sandbox.memoryRoot)
+  const real = (root: string): string => {
     try {
-      memory = realpathSync(sandbox.memoryRoot);
+      return realpathSync(root);
     } catch {
-      memory = sandbox.memoryRoot;
+      return root;
     }
+  };
+  const workspace = real(sandbox.workspace);
+  const roots = sandbox.offloadRoot
+    ? [real(sandbox.offloadRoot), workspace]
+    : [workspace];
+  const memory = sandbox.memoryRoot && real(sandbox.memoryRoot);
   return (path) => {
     // The model's own memory, by the name the model has for it
-    const kept = memory === undefined ? undefined : inside(memory, path);
+    const kept = memory ? inside(memory, path) : undefined;
     if (kept !== undefined)
       return `/${AUTO_MEMORY_FOLDER}/${kept.split(sep).join('/')}`;
     for (const root of roots) {
       const rel = inside(root, path);
-      if (rel !== undefined) return '/' + rel.split(sep).join('/');
+      if (rel !== undefined)
+        // A leading slash means the computer's root to every file tool, but for Circle's own folders
+        return (root === workspace ? '' : '/') + rel.split(sep).join('/');
     }
     return path.split(sep).join('/');
   };
