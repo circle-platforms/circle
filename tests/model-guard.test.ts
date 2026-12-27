@@ -969,11 +969,13 @@ test('an outage that is waited out takes nothing from what a summary may repeat'
     'answered',
   );
   assert.equal(recovery.used, 0);
-  assert.equal(
-    (await outage(lostNetwork, minutes(60), { recovery, unattended: false }))
-      .outcome,
-    'compaction recovery budget exhausted',
-  );
+  const watched = await outage(lostNetwork, minutes(60), {
+    recovery,
+    unattended: false,
+  });
+  // Where it is not waited out, what a summary may repeat ends it, and the failure is the network's
+  assert.deepEqual([watched.outcome, watched.sends], ['gave up', 3]);
+  assert.equal(recovery.used, 2);
 });
 
 test('the selected endpoint determines the effort sent by normal and title calls', async (t) => {

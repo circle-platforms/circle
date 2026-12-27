@@ -9,6 +9,8 @@ import {
   RecoveryBudget,
 } from '../src/request_budget.js';
 import { ModelCompletionFailure } from '../src/model_completion.js';
+import { RetriesExhausted } from '../src/model_guard.js';
+import { passesAt } from '../src/passing_failure.js';
 import type { ModelRequest } from '../src/types.js';
 import { scratch, cleanupServer } from './helpers.js';
 import { cleanup } from './helpers.js';
@@ -458,7 +460,12 @@ test('transport retries share the operation recovery allowance', async (t) => {
   const recovery = new RecoveryBudget(2);
   await assert.rejects(
     f.model.complete({ ...request(), recovery }),
-    /recovery budget exhausted/,
+    // What failed, and not that the allowance is used up: whoever waits an outage out must know it as one
+    (error) =>
+      error instanceof RetriesExhausted &&
+      error.retries === 2 &&
+      /synthetic temporary failure/.test(error.message) &&
+      passesAt(error) !== undefined,
   );
   assert.equal(f.bodies.length, 3);
   assert.equal(recovery.used, 2);
