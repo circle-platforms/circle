@@ -6975,7 +6975,10 @@ export class AgentRuntime {
     else if (event.kind === 'steer' && facts.personAt !== undefined)
       automation.personRead(facts.personAt);
     else if (event.kind === 'tool_result' && payload.status === 'success')
-      automation.toolSucceeded();
+      automation.toolSucceeded(
+        this.allTools.find((tool) => tool.name === payload.name)?.effect ===
+          'read',
+      );
     else if (event.kind === 'run_end') automation.turnEnded(facts.hookStop);
     else if (event.kind === 'run_error') {
       const message = String(payload.message ?? '');

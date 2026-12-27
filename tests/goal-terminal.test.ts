@@ -14,6 +14,8 @@ const reply = (content: string) => ({
   message: { id: crypto.randomUUID(), role: 'assistant' as const, content },
   usage: { ...emptyUsage(), input_tokens: 2, output_tokens: 1 },
 });
+/** The review of a goal whose turn left a job running. */
+const beside = reply('{"status":"continue","reason":"a job still runs"}');
 const hangs = (request: { signal: AbortSignal }) =>
   new Promise<never>((_, reject) =>
     request.signal.addEventListener('abort', () =>
@@ -293,6 +295,7 @@ test('while a goal waits for a job the screen is drawn as the lamps blink, not f
       job(s.app.runtime!, 'the build');
       return Promise.resolve(reply('it runs'));
     },
+    beside,
   ]);
   s.enter('/goal long work');
   await s.when(() => s.app.runtime!.automationView().goal?.doing === 'jobs');
@@ -307,6 +310,7 @@ test('/jobs lists the goal and the loops above the jobs; ctrl+k pauses the goal 
       job(s.app.runtime!, 'the build');
       return Promise.resolve(reply('it runs'));
     },
+    beside,
     reply('nothing yet'),
   ]);
   s.enter('/goal long work');
@@ -383,6 +387,7 @@ test('after esc a job that ends says that it waits, but not while a goal reads i
       ends.push(job(s.app.runtime!, 'the build'));
       return Promise.resolve(reply('it runs'));
     },
+    beside,
     reply('the build is done'),
     hangs,
   ]);
@@ -399,9 +404,9 @@ test('after esc a job that ends says that it waits, but not while a goal reads i
   await s.when(() => jobs.hasNotices(session.id, true));
   const ticking = setInterval(() => s.ui.tick(), 20);
   cleanup(t, () => clearInterval(ticking));
-  await s.when(() => s.model.requests.length >= 3);
+  await s.when(() => s.model.requests.length >= 4);
   assert.ok(
-    s.model.requests[2]!.messages.some((m) => m.internal === 'job_notice'),
+    s.model.requests[3]!.messages.some((m) => m.internal === 'job_notice'),
   );
   assert.doesNotMatch(s.notices(), /waits for your message/);
 

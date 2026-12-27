@@ -278,6 +278,7 @@ test('jobs that never end pause the goal after the wait of print mode, once no t
         );
         return Promise.resolve(reply('the server runs'));
       },
+      verdict('continue', 'the server has to answer first'),
     ],
     ['/goal start the server'],
   );
@@ -286,7 +287,7 @@ test('jobs that never end pause the goal after the wait of print mode, once no t
     stdout: 'the server runs\n',
     stderr: '✖ goal paused · its background jobs did not end\n',
   });
-  assert.equal(p.model.requests.length, 1);
+  assert.equal(p.model.requests.length, 2);
 });
 test('with --mode json each change of the goal is a record, and --verbose says it on standard error', async (t) => {
   const p = printer(t);

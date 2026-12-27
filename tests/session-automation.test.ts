@@ -97,9 +97,10 @@ function driver(
   over: Partial<AutomationHost> & {
     replies?: Replies;
     saved?: SessionGoal;
+    asksBeside?: boolean;
   } = {},
 ) {
-  const { replies = [], saved, ...host } = over;
+  const { replies = [], saved, asksBeside = false, ...host } = over;
   const store = new CheckpointStore();
   cleanup(t, () => store.close());
   const id = store.create(scratch(t), 'scripted').id;
@@ -107,16 +108,28 @@ function driver(
   const model = new ScriptedModel(replies);
   const { happened, when } = waits();
   onRequest(model, happened);
-  const state = { busy: false, message: false, jobs: [] as string[] };
+  const state: {
+    busy: boolean;
+    message: boolean;
+    jobs: string[];
+    /** What happens in a turn that this host runs. */
+    does?: () => void;
+  } = { busy: false, message: false, jobs: [] };
   const runs: AutomaticTurn[] = [];
   const told: string[] = [];
   let stops = 0;
+  /** What was asked of a goal beside jobs that run: answered with `continue`, unless `replies` are for it. */
+  const beside: string[] = [];
   const automation: SessionAutomation = new SessionAutomation({
     sessionId: id,
     store,
     model: () => model.model,
     context: () => [],
     ask: async ({ content, signal, effort, spend }) => {
+      if (/^Background jobs .* still run:$/m.test(content) && !asksBeside) {
+        beside.push(content);
+        return verdict('continue', 'a job still runs');
+      }
       const response = await model.complete({
         system: '',
         messages: [{ id: 'question', role: 'user', content }],
@@ -139,6 +152,7 @@ function driver(
     run: async (turn) => {
       runs.push(turn);
       automation.turnStarted({ source: turn.source });
+      state.does?.();
       automation.turnEnded();
     },
     stopTurn: () => stops++,
@@ -157,6 +171,7 @@ function driver(
     model,
     state,
     runs,
+    beside,
     told,
     goal: () => store.goal(id),
     stops: () => stops,
@@ -1363,22 +1378,23 @@ test('a background subagent counts for the goal that started it', async (t) => {
       }
       return reply('it runs in the background');
     },
+    verdict('continue', 'the report is on its way'),
     reply('the report is read'),
     verdict('complete', 'reported'),
   ]);
   cleanup(t, () => release.resolve());
   f.runtime.policy.setYolo(f.runtime.session.id, true);
   f.type('get a report');
-  await f.when(() => f.goal()?.owed === true);
-  await f.when(() => f.model.requests.length === 3);
-  assert.equal(f.goal()?.tokens, 6);
+  await f.when(() => f.goal()?.reviews.length === 1);
+  await f.when(() => f.model.requests.length === 4);
+  assert.equal(f.goal()?.tokens, 6 + 3);
   await dueTimers();
   assert.equal(f.runtime.busy, false);
-  assert.equal(f.model.requests.length, 3, 'no review while it runs');
+  assert.equal(f.model.requests.length, 4, 'one review while it runs');
   assert.equal(f.runtime.automationView().goal?.doing, 'jobs');
   release.resolve();
   await f.when(() => f.goal()?.status === 'complete');
-  assert.equal(f.goal()?.tokens, 6 + 501 + 3 + 3);
+  assert.equal(f.goal()?.tokens, 6 + 3 + 501 + 3 + 3);
   assert.equal(f.goal()?.turns, 2, 'the turn of its notice is work too');
 });
 test('a compaction in the turn of a goal counts once', async (t) => {
@@ -1722,47 +1738,71 @@ test('a turn of the person is never cut by the budget of the goal', async (t) =>
 
 // -- background jobs --
 
-test('a goal whose every turn leaves another job running is reviewed after as many turns as jobs may start in a row', async (t) => {
-  const before = process.env.CIRCLE_JOB_WAKES;
-  cleanup(t, () => {
-    if (before === undefined) delete process.env.CIRCLE_JOB_WAKES;
-    else process.env.CIRCLE_JOB_WAKES = before;
-  });
-  process.env.CIRCLE_JOB_WAKES = '3';
+test('a goal is reviewed when a turn ends beside a job that runs, once for each thing that changed, and then waits', async (t) => {
   const tick = clock(t);
-  const d = driver(t, {
-    replies: [
-      verdict('continue', 'not deployed yet'),
-      verdict('limit', 'five turns are over'),
-    ],
-  });
-  d.state.jobs = ['J1'];
-  d.automation.goalCommand('wait for the deploy, or stop after 5 turns');
-  await tick(0);
-  const noticeTurn = async () => {
-    d.automation.turnStarted({ source: 'notice' });
-    d.automation.turnEnded();
-    d.automation.wake();
-    await tick(0);
-  };
-  await noticeTurn();
-  assert.equal(d.model.requests.length, 0);
-  await noticeTurn();
-  assert.equal(d.model.requests.length, 1);
-  await tick(0);
-  assert.equal(d.runs.length, 1, 'the next turn still waits for the job');
+  const d = driver(t);
+  d.state.jobs = ['J1 · tests'];
+  d.automation.goalCommand('get the tests to pass');
+  for (let i = 0; i < 4; i++) await tick(0);
+  assert.equal(d.beside.length, 1);
+  // The review is told what has no result yet, and that a start is none
+  assert.match(
+    d.beside[0]!,
+    /still run:\n- J1\nThat a job was started is no result, .* answer "continue"\. A job that only serves/,
+  );
+  assert.equal(
+    d.runs.length,
+    1,
+    'then it waits, and does not work on beside it',
+  );
   assert.equal(d.automation.view.goal?.doing, 'jobs');
-  for (let turn = 0; turn < 3; turn++) await noticeTurn();
-  assert.equal(d.goal()?.status, 'complete');
-  // The same when the job of each turn has ended by then, and its notice waits
-  const quick = driver(t, {
-    replies: [verdict('limit', 'five turns are over')],
-    noticeWaits: () => true,
+  // Time that passes, a wake and a look that only reads bring nothing new
+  for (let wake = 0; wake < 5; wake++) d.automation.wake();
+  await tick(29 * 60_000);
+  assert.equal(d.beside.length, 1);
+  d.state.does = () => d.automation.toolSucceeded(true);
+  await tick(60_000);
+  await tick(0);
+  assert.equal(d.runs.length, 2, 'it has looked');
+  assert.equal(d.beside.length, 1, 'and found what the last review knew');
+  // A look that did something is reviewed
+  d.state.does = () => d.automation.toolSucceeded(false);
+  await tick(60 * 60_000);
+  await tick(0);
+  assert.equal(d.runs.length, 3);
+  assert.equal(d.beside.length, 2);
+  assert.equal(d.automation.view.goal?.doing, 'jobs');
+});
+test('a goal that is met ends although a server that it started runs on, and one that only a job can move on waits for it', async (t) => {
+  const tick = clock(t);
+  const met = driver(t, {
+    asksBeside: true,
+    replies: [verdict('complete', 'the page works')],
   });
-  quick.automation.goalCommand('wait for the deploy, or stop after 5 turns');
-  for (let turn = 0; turn < 5; turn++) await tick(0);
-  assert.equal(quick.goal()?.status, 'complete');
-  assert.equal(quick.goal()?.turns, 3);
+  met.state.jobs = ['J1 · dev server'];
+  met.automation.goalCommand('mend the login page');
+  await tick(0);
+  await tick(0);
+  assert.equal(met.goal()?.status, 'complete');
+  assert.equal(met.goal()?.turns, 1);
+
+  const blocked = driver(t, {
+    asksBeside: true,
+    replies: [verdict('blocked', 'the deploy has to end first')],
+  });
+  blocked.state.jobs = ['J1 · deploy'];
+  blocked.automation.goalCommand('deploy it');
+  await tick(0);
+  await tick(0);
+  assert.equal(blocked.goal()?.status, 'active');
+  assert.deepEqual(blocked.automation.view.goal?.waits?.jobs, ['J1']);
+  // Paused and resumed it waits on: no turn and no review for what did not change
+  blocked.automation.goalCommand('pause');
+  blocked.automation.goalCommand('resume');
+  await tick(0);
+  assert.deepEqual(blocked.automation.view.goal?.waits?.jobs, ['J1']);
+  assert.equal(blocked.runs.length, 1);
+  assert.equal(blocked.model.requests.length, 1);
 });
 test('a goal that waits for background jobs looks at them after 30 minutes, 1 hour and 2 hours, and every 2 hours from then on', async (t) => {
   const tick = clock(t);
@@ -1772,6 +1812,7 @@ test('a goal that waits for background jobs looks at them after 30 minutes, 1 ho
     'J2 · shell · running · npm run pack · output /background_jobs/J2',
   ];
   d.automation.goalCommand('build it @notes.md');
+  await tick(0);
   await tick(0);
   assert.equal(d.runs.length, 1, 'a new goal starts beside a job');
   assert.equal(d.runs[0]!.mentions, 'build it @notes.md');
@@ -1808,6 +1849,7 @@ test('a goal that waits for background jobs looks at them after 30 minutes, 1 ho
   assert.equal(d.automation.view.goal?.waits, undefined, 'not in a turn');
   d.automation.turnEnded();
   d.automation.wake();
+  await tick(0);
   assert.deepEqual(waits(), ['jobs', ['J1', 'J2'], 30]);
   await tick(30 * 60_000);
   assert.equal(d.runs.length, 10);
@@ -1840,6 +1882,7 @@ test('a job that ends while others run is read at once, where nothing else start
   d.state.jobs = ['J1 · server', 'J2 · tests'];
   d.automation.goalCommand('build it');
   await tick(0);
+  await tick(0);
   await tick(30 * 60_000);
   assert.deepEqual(waits(), [['J1', 'J2'], 60], 'it has looked once');
   d.state.jobs = ['J1 · server'];
@@ -1851,54 +1894,50 @@ test('a job that ends while others run is read at once, where nothing else start
   assert.equal(d.runs.at(-1)!.source, 'notice');
   notice = false;
   d.automation.wake();
+  await tick(0);
   assert.deepEqual(waits(), [['J1'], 30]);
   // Another job in the place of the one that a look stopped is another wait, with its own looks
+  d.state.does = () => {
+    d.state.jobs = ['J3 · server again'];
+    d.automation.toolSucceeded(false);
+  };
   await tick(30 * 60_000);
   assert.match(d.runs.at(-1)!.prompt!, /still run after 30 minutes/);
-  d.state.jobs = ['J3 · server again'];
-  d.automation.wake();
+  d.state.does = undefined;
+  await tick(0);
   assert.deepEqual(waits(), [['J3'], 30]);
   // Where nobody attends the run each wait has three looks, and not the goal
   d.automation.alone();
   for (const minutes of [30, 60, 120]) await tick(minutes * 60_000);
   assert.deepEqual(waits(), [['J3'], undefined]);
-  d.state.jobs = ['J4 · deploy'];
-  d.automation.wake();
+  // A job that ended has its notice, whose turn can start another one
+  d.state.jobs = [];
+  notice = true;
+  d.state.does = () => {
+    notice = false;
+    d.state.jobs = ['J4 · deploy'];
+  };
+  d.automation.jobEnded();
+  await tick(2_000);
+  await tick(0);
   assert.deepEqual(waits(), [['J4'], 30]);
 });
-test('turns without a review are counted from a changed text, and a goal in its review waits for nothing', async (t) => {
+test('a goal in its review waits for nothing, also beside a job', async (t) => {
   const tick = clock(t);
   const held = gate();
-  const review = { turn: 25, model: 'm', verdict: 'continue', reason: 'more' };
-  const old = saved({ turns: 25, reviews: [review as GoalReview] });
-  const d = driver(t, { saved: old });
-  d.automation.goalCommand('edit build it otherwise');
-  d.automation.goalCommand('resume');
-  d.state.jobs = ['J1 · build'];
-  await tick(0);
-  await tick(0);
-  assert.equal(d.runs.length, 1);
-  assert.equal(d.model.requests.length, 0, 'the review waits for the job');
-  assert.deepEqual(d.automation.view.goal?.waits?.jobs, ['J1']);
-
-  const before = process.env.CIRCLE_JOB_WAKES;
-  process.env.CIRCLE_JOB_WAKES = '1';
-  t.after(() => {
-    if (before === undefined) delete process.env.CIRCLE_JOB_WAKES;
-    else process.env.CIRCLE_JOB_WAKES = before;
-  });
-  const other = driver(t, {
+  const d = driver(t, {
+    asksBeside: true,
     replies: [() => held.promise.then(() => verdict('complete', 'built'))],
   });
-  other.state.jobs = ['J1 · build'];
-  other.automation.goalCommand('build it');
+  d.state.jobs = ['J1 · build'];
+  d.automation.goalCommand('build it');
   await tick(0);
   await tick(0);
-  assert.equal(other.automation.view.goal?.doing, 'review');
-  assert.equal(other.automation.view.goal?.waits, undefined);
+  assert.equal(d.automation.view.goal?.doing, 'review');
+  assert.equal(d.automation.view.goal?.waits, undefined);
   held.resolve();
   await tick(0);
-  assert.equal(other.goal()?.status, 'complete');
+  assert.equal(d.goal()?.status, 'complete');
 });
 test('after a review that could not be read a resumed goal is not told what an earlier one said', async (t) => {
   const f = fixture(t, [
@@ -1938,6 +1977,7 @@ test('CIRCLE_GOAL_CHECKIN_MINUTES sets the first look at background jobs, and 0 
     d.state.jobs = ['J1'];
     d.automation.goalCommand('wait for it');
     await tick(0);
+    await tick(0);
     await tick(5 * 60_000);
     assert.equal(d.runs.length, runs, minutes);
     d.automation.disarm();
@@ -1949,6 +1989,7 @@ test("a loop keeps its clock while the goal waits, and its runs are not the goal
   d.state.jobs = ['J1'];
   d.automation.goalCommand('wait for it');
   await tick(0);
+  await tick(0);
   d.automation.loopCommand('5m look');
   await tick(0);
   await tick(5 * 60_000);
@@ -1958,21 +1999,24 @@ test("a loop keeps its clock while the goal waits, and its runs are not the goal
   );
   assert.equal(d.goal()?.turns, 1);
 });
-test('the review waits for a background command and for the turn of its notice', async (t) => {
+test('a goal that is not met waits for a background command and the turn of its notice, and is reviewed after it', async (t) => {
   const f = fixture(t, [
     call('execute', {
       command: `"${process.execPath}" -e "setTimeout(() => console.log('built'), 400)"`,
       background: true,
     }),
     reply('it is building'),
+    verdict('continue', 'the build runs'),
     reply('the build is done'),
     verdict('complete', 'built'),
   ]);
   f.runtime.policy.setYolo(f.runtime.session.id, true);
   f.type('build it');
   await f.when(() => f.goal()?.status === 'complete');
-  assert.equal(f.model.requests.length, 4);
-  const notice = f.model.requests[2]!.messages.at(-1)!;
+  assert.equal(f.model.requests.length, 5);
+  assert.match(f.asked()[2]!, /still run:\n- j1 /);
+  assert.doesNotMatch(f.asked()[4]!, /still run:/);
+  const notice = f.model.requests[3]!.messages.at(-1)!;
   assert.equal(notice.internal, 'job_notice');
   assert.match(notice.content, /built/);
 });
@@ -1983,14 +2027,15 @@ test("/goal pause stops the turn of a job's notice, and whoever started it is to
       background: true,
     }),
     reply('it runs'),
+    verdict('continue', 'it runs'),
     hangs,
   ]);
   f.runtime.policy.setYolo(f.runtime.session.id, true);
   f.type('run it');
-  await f.when(() => f.goal()?.owed === true);
+  await f.when(() => f.goal()?.reviews.length === 1);
   await noticeWaits(f);
   const notice = f.runtime.runJobNotices();
-  await f.when(() => f.model.requests.length === 3);
+  await f.when(() => f.model.requests.length === 4);
   assert.equal(f.goal()?.turns, 2);
   f.type('pause');
   assert.equal(await notice, undefined);
