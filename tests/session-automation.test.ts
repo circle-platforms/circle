@@ -2314,7 +2314,7 @@ test('beside a job that only serves the work goes on while the reviews ask for m
   const tick = clock(t);
   const d = driver(t, {
     asksBeside: true,
-    replies: Array.from({ length: 40 }, () =>
+    replies: Array.from({ length: 60 }, () =>
       verdict('continue', 'two pages are missing'),
     ),
   });
@@ -2341,6 +2341,21 @@ test('beside a job that only serves the work goes on while the reviews ask for m
   for (let step = 0; step < 40; step++) await tick(0);
   assert.equal(d.automation.view.goal?.doing, 'jobs');
   assert.ok(d.runs.length <= 28, `${d.runs.length} turns`);
+  // While nothing changes it looks less and less often, as at a job that a review waits for
+  const away = () =>
+    (d.automation.view.goal!.waits!.next! - Date.now()) / 60_000;
+  assert.equal(away(), 60);
+  d.state.does = undefined;
+  await tick(60 * 60_000);
+  for (let step = 0; step < 12; step++) await tick(0);
+  assert.equal(away(), 120);
+  // Something was done: it starts anew
+  d.state.does = () => d.automation.toolSucceeded(false);
+  await tick(120 * 60_000);
+  await tick(0);
+  d.state.does = undefined;
+  for (let step = 0; step < 12; step++) await tick(0);
+  assert.equal(away(), 30);
 });
 test('a turn that was cut beside other jobs is gone on with once the goal is resumed, before a review and before a wait', async (t) => {
   const tick = clock(t);

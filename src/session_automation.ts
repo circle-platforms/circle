@@ -313,6 +313,8 @@ export class SessionAutomation {
     jobs: string[];
     asked?: boolean;
   };
+  /** The last wait that no review asked for, while nothing has changed since: the next one goes on with its looks. */
+  private idled?: SessionAutomation['waiting'];
   /** What the goal does next failed so often in a row for something that passes, and is tried again at that time. */
   private retry?: { at: number; tries: number; reason: string };
   /** The most turns and the most time that the goal's own text allows, by its last review. */
@@ -510,6 +512,7 @@ export class SessionAutomation {
   private rest(): void {
     if (this.asking?.review) this.asking.control.abort();
     this.waiting = undefined;
+    this.idled = undefined;
     this.retry = undefined;
     this.lastWords = false;
     this.idleTurns = 0;
@@ -1063,6 +1066,7 @@ Do not work on it unless the user asks for it. If they do, call goal with resume
     if (turn.acted) this.idleTurns = 0;
     else if (turn.step === 'work') this.idleTurns++;
     this.readingTurns = turn.changed ? 0 : this.readingTurns + 1;
+    if (turn.changed) this.idled = undefined;
     // A look that only read, at jobs that all still run, leaves the goal as its last review found it
     const same =
       turn.step === 'check' &&
@@ -1278,6 +1282,7 @@ Do not work on it unless the user asks for it. If they do, call goal with resume
           checks: checks + 1,
           jobs: this.host.jobNames(),
         };
+        if (this.waiting.asked) this.idled = this.waiting;
         return {
           source: 'goal',
           prompt: `Background jobs that this goal waits for still run after ${waited} minutes:\n${jobs.map((job) => `- ${job}`).join('\n')}\n\nRead their output. Stop a job that is stuck or no longer needed, and go on with what does not need the result of one. When nothing else is left, end your turn: a notice comes when one ends.`,
@@ -1396,12 +1401,15 @@ Do not work on it unless the user asks for it. If they do, call goal with resume
     const jobs = this.host.jobNames();
     if (!jobs.length) return false;
     const now = Date.now();
-    const same = this.waiting?.jobs.some((job) => jobs.includes(job));
+    const before = this.waiting ?? (asked ? this.idled : undefined);
+    const same = before?.jobs.some((job) => jobs.includes(job));
     this.waiting = {
-      ...(same ? this.waiting! : { from: now, since: now, checks: 0 }),
+      ...(same ? before! : { from: now, checks: 0 }),
+      since: this.waiting && same ? this.waiting.since : now,
       jobs,
       asked,
     };
+    if (asked) this.idled = this.waiting;
     this.idleTurns = 0;
     this.readingTurns = 0;
     return true;
