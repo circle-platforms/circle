@@ -98,11 +98,26 @@ const run = async (
   publish(sessionId);
   return { notice: `goal ${event}` };
 };
+// What the window asks the runtime to stop
+const stops: string[] = [];
+const request = runtime.request;
+runtime.request = (kind, payload) => {
+  if (kind === 'abort') stops.push(kind);
+  return request(kind, payload);
+};
 Object.assign(runtime, { command: run });
 Object.assign(window, {
   goalFixture: {
     runtime,
     commands,
+    stops: () => stops.length,
+    // A turn runs or none does, and between the turns the goal waits for background jobs or goes on
+    state: (state: 'idle' | 'waiting', jobs?: string[]) =>
+      runtime.change((draft) => {
+        const row = draft.sessions.find((item) => item.id === shown())!;
+        row.state = state;
+        row.goal!.waits = jobs && { jobs };
+      }),
     goal: (id = shown()) => goals.get(id),
     /** A goal as the runtime has it: paused with a cause and its words, or active. */
     set: (

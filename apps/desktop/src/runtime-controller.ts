@@ -7197,6 +7197,13 @@ export class RuntimeController {
             runtime.compaction.status !== 'running')
         )
           return {};
+        // The turn that it meant has ended, and the goal waits for background jobs: it goes on waiting
+        if (
+          !operationId &&
+          !runtime.busy &&
+          runtime.automationView().goal?.waits
+        )
+          return {};
         if (!operationId) this.jobWakes.get(runtime)?.snooze();
         const id = runtime.session.id;
         this.cancelling.add(id);

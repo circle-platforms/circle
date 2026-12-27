@@ -849,6 +849,9 @@ export function App() {
     if (whole) setFullView(false);
     else if (inspectorVisible) closeDrawer();
     else if (narrow && overviewOverlay) setOverviewOverlay(false);
+    else return;
+    // That was all of this press: it does not stop the turn as well
+    event.preventDefault();
   };
   const overlayOpener = useRef<HTMLElement | null>(null);
   useLayoutEffect(() => {

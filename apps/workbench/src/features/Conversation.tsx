@@ -131,6 +131,7 @@ import {
   takeComposerText,
 } from '../model/composer-focus';
 import { terminalKeyboardClaimed } from '../model/terminal-keyboard';
+import { goalGoesOn, runs, stopsTurn } from '../model/stop-key';
 interface Props {
   /** The goal and the loops, while the overview is not there to show them. */
   goal?: GoalControls;
@@ -700,6 +701,7 @@ export function Conversation({
       // A custom chord does not grant permission to read the clipboard either.
       if (mapped === 'image.paste') return;
       if (preserveNativeEditing(event, mapped)) return;
+      if (mapped === 'interrupt' && !stopsTurn(event, current)) return;
       if (mapped) {
         event.preventDefault();
         event.stopImmediatePropagation();
@@ -1015,7 +1017,10 @@ export function Conversation({
                       value + (event.shiftKey ? -1 : 1) + matches.length,
                   );
                 }
-                if (event.key === 'Escape') setFinding(false);
+                if (event.key === 'Escape') {
+                  event.preventDefault();
+                  setFinding(false);
+                }
               },
             }}
           />
@@ -1786,7 +1791,10 @@ export function Conversation({
                 }
                 if (event.key === 'Escape') {
                   event.preventDefault();
-                  if (session.state === 'waiting') {
+                  if (
+                    runs(session) ||
+                    (!session.draft && goalGoesOn(session))
+                  ) {
                     perform(() =>
                       runtime.change((state) => {
                         currentSession(state).state = 'paused';

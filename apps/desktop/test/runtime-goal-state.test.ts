@@ -504,6 +504,10 @@ test('while a goal waits for a background job the window has its name and the ti
   assert.deepEqual(jobs, ['j1 the long check']);
   assert.ok(next! >= before + 30 * 60_000 && next! <= Date.now() + 30 * 60_000);
   assert.equal(afterRuntime(f.shown()).goal!.waits, undefined);
+  // A stop that comes once the turn it meant has ended does not stop the goal
+  await f.call('abort');
+  assert.equal(f.shown().goal!.status, 'active');
+  assert.ok(f.shown().goal!.waits, 'it still waits');
   await f.goal('pause');
   assert.equal(f.shown().goal!.status, 'paused');
   assert.equal(f.shown().goal!.waits, undefined);

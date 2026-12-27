@@ -917,6 +917,95 @@ try {
       { by: 'user', reason: 'you paused it' },
     );
 
+    // Esc stops the goal's work. An Esc that closes something does that alone, also while a turn
+    // runs, and while the goal waits for a background job there is nothing to stop
+    await fixture('set', { objective: OBJECTIVE });
+    const jobs = page.locator('.ch-wb-modes > [data-mode="jobs"]').first();
+    const pressed = (on) =>
+      jobs.getAttribute('aria-pressed').then((v) => v === String(on));
+    const stopsBefore = await fixture('stops');
+    const stopped = async (times, what) => {
+      await page.waitForTimeout(60);
+      assert.equal((await fixture('stops')) - stopsBefore, times, what);
+    };
+    const find = page.locator('.find-bar input');
+    const openFind = async () => {
+      await page.evaluate(() => document.activeElement?.blur());
+      await page.keyboard.press('ControlOrMeta+f');
+      await find.waitFor();
+    };
+    for (const state of ['idle', 'waiting']) {
+      await fixture('state', state, state === 'idle' ? ['j1 sleep 60'] : null);
+      await jobs.click();
+      await until(() => pressed(true), 'the panel is open');
+      await page
+        .locator('.work-drawer')
+        .evaluate((node) => node.closest('[tabindex="-1"]').focus());
+      await page.keyboard.press('Escape');
+      await until(() => pressed(false), 'Esc closes the panel');
+      await stopped(0, state + ': closing a panel stops nothing');
+      await openFind();
+      await page.keyboard.press('Escape');
+      await find.waitFor({ state: 'detached' });
+      await stopped(0, state + ': closing find stops nothing');
+      await composer.fill('/go');
+      await page.getByRole('option').first().waitFor();
+      await page.keyboard.press('Escape');
+      await page.getByRole('option').first().waitFor({ state: 'detached' });
+      await stopped(0, state + ': closing the list stops nothing');
+      // An input method takes Esc to drop what it was composing
+      await composer.evaluate((node) =>
+        node.dispatchEvent(
+          new KeyboardEvent('keydown', {
+            key: 'Escape',
+            isComposing: true,
+            keyCode: 229,
+            bubbles: true,
+            cancelable: true,
+          }),
+        ),
+      );
+      await stopped(0, state + ': an input method keeps its Esc');
+      if (state === 'waiting') break;
+      await composer.fill('a draft');
+      await page.keyboard.press('Escape');
+      assert.equal(await composer.inputValue(), '');
+      await stopped(0, 'clearing a draft stops nothing');
+      await page.evaluate(() => document.activeElement?.blur());
+      await page.keyboard.press('Escape');
+      await stopped(0, 'there is no turn to stop');
+      await page.setViewportSize(NARROW);
+      await toggleOverview.click();
+      await card.waitFor();
+      await page.keyboard.press('Escape');
+      await card.waitFor({ state: 'detached' });
+      await stopped(0, 'closing the overview stops nothing');
+      await page.setViewportSize(WIDE);
+      await card.waitFor();
+    }
+    // With nothing left to close it stops the turn, from the message box and from anywhere else
+    await composer.fill('');
+    await composer.press('Escape');
+    await stopped(1, 'Esc in the message box stops the turn, once');
+    await fixture('state', 'waiting');
+    await page.evaluate(() => document.activeElement?.blur());
+    await page.keyboard.press('Escape');
+    await stopped(2, 'and so does Esc in the conversation');
+    // Between two turns, as during a review, the goal is at work without a turn: a draft goes first
+    await fixture('state', 'idle');
+    await composer.fill('a draft');
+    await composer.press('Escape');
+    assert.equal(await composer.inputValue(), '');
+    await stopped(2, 'the draft is cleared');
+    await composer.press('Escape');
+    await stopped(3, 'then the review is stopped');
+    await fixture('state', 'idle');
+    await fixture(
+      'set',
+      { objective: OBJECTIVE },
+      { by: 'user', reason: 'you paused it' },
+    );
+
     // An archived conversation has no message box and is only read
     await page.evaluate(() =>
       window.goalFixture.runtime.change((state) => {
