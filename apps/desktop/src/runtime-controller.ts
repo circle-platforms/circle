@@ -5288,6 +5288,11 @@ export class RuntimeController {
       eventSeq: event.seq,
       at: event.ts,
       parentRunId: event.parent_run_id ?? undefined,
+      ...(['run_end', 'run_error'].includes(event.kind) &&
+      !event.tags?.subagent &&
+      runtime.goalTellsEnd
+        ? { goalTells: true as const }
+        : {}),
     });
   }
   private wait(

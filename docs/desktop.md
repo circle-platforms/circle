@@ -317,7 +317,7 @@ A right-click in a text field offers **Cut**, **Copy**, **Paste** and **Select A
 
 ## Outside the window
 
-While the window is in the background, Circle sends a system notification when a request needs you and when a turn ends or fails. On macOS the Dock icon counts the requests that wait. On Windows and Linux the taskbar shows a busy bar while Circle works.
+While the window is in the background, Circle sends a system notification when a request needs you and when a turn ends or fails. A [goal](usage.md#goals) goes on from turn to turn, so its turns are not announced: one notification comes when the goal is met or cannot be, with what the review said, or when it pauses without you having paused it, with the reason. On macOS the Dock icon counts the requests that wait. On Windows and Linux the taskbar shows a busy bar while Circle works.
 
 On Windows and Linux, closing the window keeps Circle running in the tray by the clock.
 The runtime goes on with its sessions. Click the tray icon to bring the window back, with

@@ -91,6 +91,19 @@ export const PAUSE_REASONS = {
   hook: 'a hook stopped the turn',
 } as const satisfies Partial<Record<PauseCause, string>>;
 
+/** Causes that come from what the person did, who knows of them. */
+const PERSONS = new Set<PauseCause>([
+  'user',
+  'model',
+  'interrupt',
+  'closed',
+  'switched',
+]);
+/** Whether a goal was paused by something the person has not done, and may not have seen. */
+export const pausedItself = (
+  pause: Pick<GoalPause, 'by'> | undefined,
+): boolean => !!pause && !PERSONS.has(pause.by);
+
 /** Why a goal pauses that no review could be read of; what went wrong with the last of them stands between. */
 export const UNREAD_REASON = `${MOST_UNREAD_REVIEWS} reviews in a row could not be read`;
 export const HOW_TO_RESUME = '/goal resume goes on with it';

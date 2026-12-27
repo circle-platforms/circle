@@ -31,6 +31,7 @@ import {
   outOfBudget,
   parseGoalCommand,
   PAUSE_REASONS,
+  pausedItself,
   pausedGoal,
   reviewedGoal,
   sameGoal,
@@ -288,6 +289,8 @@ export class SessionAutomation {
   private running?: { owner: string; step: StepName; halted: boolean };
   /** The last turn that ended was stopped with its goal or loop. */
   private lastHalted = false;
+  /** The turn that ended last was work for the goal. */
+  private lastWorked = false;
   /** A question to the model beside the turns. */
   private asking?: { control: AbortController; review: boolean };
   private timer?: NodeJS.Timeout;
@@ -425,6 +428,13 @@ export class SessionAutomation {
       next_run: due,
       interval_ms: every,
     }));
+  }
+  /** The turn that has just ended was the goal's, which goes on, or has said why it does not. */
+  get tellsEnd(): boolean {
+    return (
+      this.lastWorked &&
+      (this.goal?.status === 'active' || pausedItself(this.goal?.pause))
+    );
   }
   /** The last turn that began was the goal's own and was cut short: only a resumed goal goes on. */
   get cutShort(): boolean {
@@ -1107,6 +1117,7 @@ Do not work on it unless the user asks for it. If they do, call goal with resume
     const turn = this.turn;
     this.turn = undefined;
     this.lastHalted = turn?.halted === true;
+    this.lastWorked = turn?.work !== undefined;
     return turn;
   }
   jobEnded(): void {

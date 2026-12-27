@@ -1,5 +1,7 @@
 // The words the main process shows itself: menus, system dialogs and notifications. The
 // window's own words are in the workbench's i18n; English is the key in both.
+import { conversation } from '../../workbench/src/i18n/zh-CN/conversation';
+
 export type NativeLocale = 'en' | 'zh-CN';
 
 const ZH_CN: Record<string, string> = {
@@ -62,6 +64,9 @@ const ZH_CN: Record<string, string> = {
   'Circle has a question': 'Circle 有一个问题',
   'Circle finished': 'Circle 已完成',
   'Circle stopped with an error': 'Circle 因错误停止',
+  'Goal complete': '目标已完成',
+  'Goal impossible': '目标无法达成',
+  'Goal paused': '目标已暂停',
   click: '点击',
   type: '输入',
   select: '选择',
@@ -98,6 +103,8 @@ export const isNativeLocale = (value: unknown): value is NativeLocale =>
 /** Any Chinese system language reads the Simplified interface, as the window does. */
 export const systemNativeLocale = (languages: string[]): NativeLocale =>
   languages.some((language) => /^zh\b/i.test(language)) ? 'zh-CN' : 'en';
+/** Why a goal is paused is said in the words of its conversation. */
 export function nativeText(locale: NativeLocale) {
-  return (text: string) => (locale === 'zh-CN' ? (ZH_CN[text] ?? text) : text);
+  return (text: string) =>
+    locale === 'zh-CN' ? (ZH_CN[text] ?? conversation[text] ?? text) : text;
 }

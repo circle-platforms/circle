@@ -7,6 +7,7 @@ import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { RuntimeController } from '../src/runtime-controller.ts';
 import { afterRuntime } from '../src/goal-state.ts';
+import { attention } from '../src/attention.ts';
 import { ScriptedModel } from '../../../src/testing.ts';
 import { AgentRuntime } from '../../../src/runtime.ts';
 import { CheckpointStore } from '../../../src/checkpoint_store.ts';
@@ -370,7 +371,6 @@ test('a goal goes on by itself, once, where the desktop started the stopped runt
   await f.goal('port the parser');
   await f.when(() => f.model.requests.length === 2, 'the goal is at work');
   const store = new CheckpointStore(f.home);
-  t.after(() => store.close());
   const active = store.goal(id)!;
   await f.controller.close();
   const said = (one: typeof f) =>
@@ -410,6 +410,8 @@ test('a goal goes on by itself, once, where the desktop started the stopped runt
   const closed = await opens([id], false);
   assert.equal(closed.shown().goal!.pause!.by, 'user');
   assert.equal(closed.model.requests.length, 0);
+  await closed.controller.close();
+  store.close();
 });
 
 test('a conversation that opens where the one on screen was deleted has its paused goal, and keeps it once it was resumed', async (t) => {
@@ -583,6 +585,53 @@ test('loops come with their prompts and the time of the next run, beside a goal 
     args: 'stop ' + loop!.id,
   });
   assert.equal(f.shown().loops, undefined);
+});
+
+test('outside the window a goal is announced once: when it is met, or when it pauses by itself', async (t) => {
+  const f = await world(t, [
+    say('a first part'),
+    verdict('continue'),
+    say('the rest'),
+    verdict('complete'),
+    say('an answer'),
+    async () => {
+      throw Error('400 this model does not exist');
+    },
+  ]);
+  const seen = new Set<string>();
+  const announced = () =>
+    f.updates
+      .splice(0, f.updates.length - 1)
+      .flatMap((update) => attention(update, seen, (text) => text).notices)
+      .map(({ title, body }) => [title, body]);
+  await f.goal('port the parser');
+  await f.when(
+    () => f.model.requests.length === 4 && !f.shown().goal,
+    'the goal is met',
+  );
+  f.controller.publish();
+  assert.deepEqual(announced(), [
+    ['Goal complete', 'port the parser · as shown'],
+  ]);
+  // A turn of the person's own is announced as ever
+  await f.call('prompt', { text: 'hi there' });
+  await f.when(
+    () => f.model.requests.length === 5 && f.shown().state === 'idle',
+    'the answer',
+  );
+  f.controller.publish();
+  assert.deepEqual(
+    announced().map(([title]) => title),
+    ['Circle finished'],
+  );
+  await f.goal('port the printer');
+  await f.when(() => f.shown().goal?.status === 'paused', 'the failure');
+  await f.when(() => f.shown().state === 'idle', 'the turn is over');
+  f.controller.publish();
+  const [failed, ...others] = announced();
+  assert.equal(failed![0], 'Goal paused');
+  assert.match(failed![1]!, /^port the printer · .*this model does not exist/);
+  assert.deepEqual(others, [], 'and not as a turn that failed as well');
 });
 
 test('once the runtime has stopped the goal no longer runs and the loops are gone', () => {

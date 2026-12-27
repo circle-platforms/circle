@@ -128,6 +128,8 @@ export interface RuntimeUpdate {
     eventSeq?: number;
     at?: string;
     parentRunId?: string;
+    /** With the end of a turn that was the goal's: the goal goes on, or its own line says why it does not. */
+    goalTells?: true;
   };
   error?: string;
 }

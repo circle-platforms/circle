@@ -7027,6 +7027,10 @@ export class AgentRuntime {
   interruptGoal(): boolean {
     return this.automation?.interrupt() ?? false;
   }
+  /** The end of the last turn needs no word of its own: it was the goal's, and the goal says how it stands. */
+  get goalTellsEnd(): boolean {
+    return this.automation?.tellsEnd ?? false;
+  }
   /** Goes on with a goal that was at work when Circle ended unexpectedly. True when there was one. */
   continueCutGoal(): boolean {
     return (

@@ -6,7 +6,7 @@ import {
 import {
   AutomationRefused,
   checkObjective,
-  type PauseCause,
+  pausedItself,
 } from '../../../../src/session_goal';
 import { t, tn } from '../i18n';
 import type { GoalState, LoopState } from './types';
@@ -115,16 +115,9 @@ export const pausedWhy = ({ pause }: GoalState): string =>
 /** Which background jobs an active goal waits for, and when it looks at them next. */
 export const waitsFor = ({ waits }: GoalState): string =>
   waits ? waitWords(waits, t) : '';
-/** Causes that the person knows of, as they come from what they did: one line says no more of them. */
-const OWN = new Set<PauseCause>([
-  'user',
-  'model',
-  'interrupt',
-  'closed',
-  'switched',
-]);
+/** One line says no more of a pause that the person made. */
 export const stoppedItself = ({ pause }: GoalState): boolean =>
-  !!pause && !OWN.has(pause.by);
+  pausedItself(pause);
 /** When the next of the loops runs. None while all of them run or are due. */
 export function nextRun(
   loops: readonly LoopState[],
