@@ -76,6 +76,24 @@ export function preserveNativeEditing(
 }
 
 /**
+ * Whether Shift+Tab goes back to the control before, as in any window. It is the next approval
+ * mode in the message box, and where no control that Tab reaches has the keyboard.
+ */
+export function preserveTabOrder(
+  event: KeyboardEvent,
+  action?: string,
+): boolean {
+  const { target } = event;
+  return (
+    action === 'mode.cycle' &&
+    event.key === 'Tab' &&
+    target instanceof HTMLElement &&
+    target.tabIndex >= 0 &&
+    textTarget(event)?.kind !== 'composer'
+  );
+}
+
+/**
  * Whether the key that clears the draft (Control+C by default) is the window's own
  * copy instead: the person selected text with the mouse outside any text field, as in
  * the conversation, and expects that selection to go to the clipboard.

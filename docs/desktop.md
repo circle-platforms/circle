@@ -136,7 +136,7 @@ A question from the model appears the same way, with its choices and a box for y
 
 ## Modes
 
-The button under the input box, on the left, shows how this session asks. Click it to choose, or press `shift+tab` in the input box to move to the next one.
+The button under the input box, on the left, shows how this session asks. Click it to choose, or press `shift+tab` in the input box, or while no control has the keyboard, to move to the next one. On a button or a link `shift+tab` goes back to the control before it.
 
 | Mode         | What it does                                                                                                                                                                                                                          |
 | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

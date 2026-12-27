@@ -917,6 +917,35 @@ try {
       { by: 'user', reason: 'you paused it' },
     );
 
+    // Shift+Tab goes back to the button before. In the message box, and where no control has the
+    // keyboard, it is the next approval mode
+    const mode = () =>
+      page.evaluate(() => {
+        const { sessions, activeSessionId } =
+          window.goalFixture.runtime.getSnapshot();
+        return sessions.find((one) => one.id === activeSessionId).mode;
+      });
+    const changed = async (from, where) => {
+      await until(async () => (await mode()) !== from, where);
+      return mode();
+    };
+    await button(card, 'clear', '清除').focus();
+    await page.keyboard.press('Shift+Tab');
+    assert.ok(await focused(button(card, 'edit', '修改')));
+    const atFirst = await mode();
+    await composer.press('Shift+Tab');
+    const second = await changed(
+      atFirst,
+      'the mode changes in the message box',
+    );
+    await button(card, 'clear', '清除').focus();
+    await page.keyboard.press('Shift+Tab');
+    assert.ok(await focused(button(card, 'edit', '修改')));
+    await page.evaluate(() => document.activeElement?.blur());
+    assert.equal(await mode(), second, 'a button only moves the keyboard');
+    await page.keyboard.press('Shift+Tab');
+    await changed(second, 'the mode changes with nothing focused');
+
     // Esc stops the goal's work. An Esc that closes something does that alone, also while a turn
     // runs, and while the goal waits for a background job there is nothing to stop
     await fixture('set', { objective: OBJECTIVE });

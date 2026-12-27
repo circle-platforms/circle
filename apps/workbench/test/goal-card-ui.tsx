@@ -62,14 +62,14 @@ const shown = () => runtime.getSnapshot().activeSessionId;
 const commands: { args: string; goal: unknown; sessionId?: string }[] = [];
 let held: Promise<void> | undefined;
 let release = () => {};
+const preview = runtime.command;
 const run = async (
   name: string,
   args = '',
   sessionId = shown(),
   meant?: { id: string },
 ): Promise<CommandResult> => {
-  if (name !== 'goal')
-    return PreviewRuntime.prototype.command.call(runtime, name, args);
+  if (name !== 'goal') return preview(name, args);
   commands.push({ args, goal: meant, sessionId });
   await held;
   await new Promise((done) => setTimeout(done, 5));

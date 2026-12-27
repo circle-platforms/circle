@@ -32,6 +32,7 @@ import { CompactionRow } from './CompactionStatus';
 import {
   preserveNativeCopy,
   preserveNativeEditing,
+  preserveTabOrder,
 } from '../model/native-editable-shortcut';
 import { effectiveBindings, matchingAction } from '../model/shortcuts';
 import {
@@ -701,6 +702,7 @@ export function Conversation({
       // A custom chord does not grant permission to read the clipboard either.
       if (mapped === 'image.paste') return;
       if (preserveNativeEditing(event, mapped)) return;
+      if (preserveTabOrder(event, mapped)) return;
       if (mapped === 'interrupt' && !stopsTurn(event, current)) return;
       if (mapped) {
         event.preventDefault();
