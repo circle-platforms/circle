@@ -626,6 +626,7 @@ export function createFixtures(): WorkbenchSnapshot {
       defaultEffort: 'high',
       enabledModels: [],
       doubleEscape: 'tree',
+      workflowAgents: 6,
       endpoint: 'https://api.example.test/v1',
       protocol: 'openai',
       credentialFiles: ['*.key'],

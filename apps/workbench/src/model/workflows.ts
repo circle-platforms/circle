@@ -1,3 +1,4 @@
+import { stepName } from '../../../../src/workflow_step';
 import { t } from '../i18n/index.ts';
 import type {
   AgentRecord,
@@ -106,11 +107,13 @@ export function besideRun(
   return { job: job!, run, agent, ...(row ? { row } : {}) };
 }
 
-/** An agent's name wherever it is listed: its label, with which send of it and which retry it is, when there were more. */
+/** An agent's name wherever it is listed: its label as it reads while the agent runs or once it does not, with which send of it and which retry it is, when there were more. */
 export function workflowAgentName(
   agent: Pick<AgentWorkflow, 'label' | 'place' | 'attempt'>,
+  running: boolean,
 ): string {
-  const name = agent.place ? `${agent.label} #${agent.place}` : agent.label;
+  const label = stepName(agent.label, running);
+  const name = agent.place ? `${label} #${agent.place}` : label;
   return agent.attempt > 1
     ? t('{name} (retry {n})', { name, n: agent.attempt - 1 })
     : name;

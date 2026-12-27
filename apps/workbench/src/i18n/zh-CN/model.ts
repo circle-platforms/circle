@@ -55,6 +55,8 @@ export const model: Record<string, string> = {
   'unknown command /{name}': '未知命令 /{name}',
   'unknown command /{name} · turn it on with /extensions enable {extension}':
     '未知命令 /{name} · 用 /extensions enable {extension} 打开它',
+  'a loop takes no attached files ({names}) · name a file of the folder with @ in its text':
+    '循环不能带附件（{names}）· 请在循环的文字里用 @ 写上文件夹里的文件名',
   'the message and its files are over 64 MB; remove some pictures or PDFs':
     '消息和附带的文件超过 64 MB，请移除一些图片或 PDF',
   'prompt is empty': '请先写一条消息',
@@ -138,6 +140,10 @@ export const model: Record<string, string> = {
     '提出一个或多个带选项的问题，或请求密钥',
   'Ask you one or more questions with options, or ask for a secret. Your answers become the tool result. See Answer a question and Secrets.':
     '提出一个或多个带选项的问题，或请求密钥。人工回答将成为工具结果。参见文档中的 Answer a question 和 Secrets。',
+  'Pause, resume or edit the goal when you ask for it':
+    '应用户要求暂停、继续或修改目标',
+  'Pause the goal, resume it or change its text, only in a turn that read a message of yours. It cannot set, clear or complete a goal. See Goals.':
+    '暂停目标、继续目标或修改目标内容，只在读到用户消息的回合里可用。它不能设定、清除或完成目标。参见文档中的 Goals。',
   'Switch to read-only mode, as /plan does.': '切换到只读模式，与 /plan 相同。',
   'Switch to `read-only` mode, as `/plan` does.':
     '切换到只读（`read-only`）模式，与 `/plan` 相同。',

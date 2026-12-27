@@ -16,6 +16,8 @@ import { EFFORT_LEVELS } from './effort.js';
 import { parseToolInput } from './tool_call_compat.js';
 import type { CommandResult } from './types.js';
 import { newTraceId } from './sandbox.js';
+import { isWorkflowAgents } from './settings.js';
+import { stepName } from './workflow_step.js';
 import {
   workflowCommandPreview,
   workflowCommandLabel,
@@ -45,15 +47,22 @@ function whole(value: string | undefined): number | undefined {
 /** How many agents of one run work at once when nothing says otherwise. */
 export const WORKFLOW_AGENTS = 6;
 /**
- * How many agents of one run work at once: 6, or what `CIRCLE_WORKFLOW_MAX_CONCURRENT_AGENTS` says
- * (1 to 256). The number does not follow the machine: what bounds a run's agents is what the model
+ * How many agents of one run work at once: what `CIRCLE_WORKFLOW_MAX_CONCURRENT_AGENTS` says (1 to
+ * 256), else the person's setting (`saved`), else 6. The number does not follow the machine: what bounds a run's agents is what the model
  * endpoint gives an account in a minute, and the processors say nothing of that.
  */
 export function maxWorkflowAgents(
   env: NodeJS.ProcessEnv = process.env,
+  saved = WORKFLOW_AGENTS,
 ): number {
+  return workflowAgentsSet(env) ?? saved;
+}
+/** The number that `CIRCLE_WORKFLOW_MAX_CONCURRENT_AGENTS` says, when it says one that can be. */
+export function workflowAgentsSet(
+  env: NodeJS.ProcessEnv = process.env,
+): number | undefined {
   const set = whole(env.CIRCLE_WORKFLOW_MAX_CONCURRENT_AGENTS);
-  return set !== undefined && set <= 256 ? set : WORKFLOW_AGENTS;
+  return isWorkflowAgents(set) ? set : undefined;
 }
 /** How many tries an agent has to return output that fits its schema (`CIRCLE_MAX_STRUCTURED_OUTPUT_RETRIES`). */
 export function structuredOutputAttempts(
@@ -154,7 +163,7 @@ export type CommandRunner = (
 export const COMMAND_SECONDS = 120;
 const MAX_COMMAND_SECONDS = 600;
 const MAX_RUN_COMMANDS = 10_000;
-/** The call itself failed, and the script gets the error: its schema never fit, its model requests ran out first, or it stalled every time. */
+/** The call itself failed, and the script gets the error: its schema never fit, its model requests or the budget of the goal ran out first, or it stalled every time. */
 export class AgentCallError extends Error {
   constructor(message: string) {
     super(message);
@@ -719,6 +728,10 @@ export class WorkflowRun {
   private changed(): void {
     this.options.changed?.(this.view);
   }
+  /** How a call that has ended came out, under the name that it has from then on. */
+  private told(call: Call, how: string): void {
+    this.progress(`${stepName(call.view.label, false)}: ${how}`);
+  }
   private progress(line: string): void {
     this.options.progress?.(line);
   }
@@ -1127,7 +1140,7 @@ export class WorkflowRun {
     call.view.state = 'cached';
     call.view.result = this.preview(result ?? null);
     this.record({ t: 'end', i: call.index, status: 'done', result });
-    this.progress(`${call.view.label}: saved result`);
+    this.told(call, 'saved result');
     this.changed();
     this.deliver(call.resolve, JSON.stringify(result ?? null));
   }
@@ -1201,7 +1214,7 @@ export class WorkflowRun {
         status: 'done',
         result: outcome.value,
       });
-      this.progress(`${call.view.label}: done`);
+      this.told(call, 'done');
       this.changed();
       this.deliver(call.resolve, JSON.stringify(outcome.value ?? null));
     } else if ('nothing' in outcome) {
@@ -1214,7 +1227,7 @@ export class WorkflowRun {
         result: null,
         error: outcome.nothing,
       });
-      this.progress(`${call.view.label}: ${outcome.nothing}`);
+      this.told(call, outcome.nothing);
       this.changed();
       this.deliver(call.resolve, 'null');
     } else {
@@ -1226,7 +1239,7 @@ export class WorkflowRun {
         status: 'failed',
         error: outcome.error,
       });
-      this.progress(`${call.view.label}: ${outcome.error}`);
+      this.told(call, outcome.error);
       this.changed();
       this.deliver(call.reject, outcome.error);
     }

@@ -12,6 +12,7 @@ import {
   readFileSync,
   writeFileSync,
 } from 'node:fs';
+import { hostname } from 'node:os';
 import { setImmediate as nextTurn } from 'node:timers/promises';
 import { createHash, randomBytes } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
@@ -602,7 +603,13 @@ for (const leaseOwner of ['root', 'child'] as const) {
       'session-locks',
       createHash('sha256').update(leaseId).digest('hex') + '.lock',
     );
+    // Another Circle has taken it: a lock that is only gone is taken again
     rmSync(lock, { recursive: true });
+    mkdirSync(lock);
+    writeFileSync(
+      lock.replace(/lock$/, 'owner'),
+      JSON.stringify({ mark: 'another', pid: process.ppid, host: hostname() }),
+    );
     await Promise.race([
       lost,
       new Promise<never>((_, reject) => {

@@ -108,15 +108,22 @@ test("an agent's dot says its state, as a subagent's does", () => {
 });
 
 test('an agent goes by its label, with which send and which retry of it this is', () => {
-  assert.equal(workflowAgentName({ label: 'write 1', attempt: 1 }), 'write 1');
   assert.equal(
-    workflowAgentName({ label: 'write 2', place: 2, attempt: 1 }),
+    workflowAgentName({ label: 'write 1', attempt: 1 }, true),
+    'write 1',
+  );
+  assert.equal(
+    workflowAgentName({ label: 'write 2', place: 2, attempt: 1 }, false),
     'write 2 #2',
   );
   assert.equal(
-    workflowAgentName({ label: 'write 2', place: 1, attempt: 3 }),
+    workflowAgentName({ label: 'write 2', place: 1, attempt: 3 }, true),
     'write 2 #1 (retry 2)',
   );
+  // 正在 says that it is being done, so it is there only while it is
+  const doing = { label: '正在审核 06 号', place: 2, attempt: 2 };
+  assert.equal(workflowAgentName(doing, true), '正在审核 06 号 #2 (retry 1)');
+  assert.equal(workflowAgentName(doing, false), '审核 06 号 #2 (retry 1)');
   assert.equal(
     workflowPlace({ name: 'compile', phase: 'Write' }),
     'compile › Write',

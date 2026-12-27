@@ -227,6 +227,39 @@ test('a runtime started anew is told that the application still runs, and anothe
   assert.equal(second[1], second[0]);
   assert.notEqual(second[0], first[0]);
 });
+test('a runtime that is started again by itself is told which goals were at work, and the window says why they stand still', async () => {
+  const goal = (id: string, status: string) => ({
+    id,
+    state: 'idle',
+    messages: [],
+    goal: { id: 'g-' + id, objective: 'port it', title: '', status, ms: 5 },
+  });
+  await fixture(
+    async (supervisor, child, children) => {
+      const pause = () =>
+        supervisor.state().snapshot.sessions.map((row) => row.goal?.pause?.by);
+      child.emit('exit', 1);
+      assert.deepEqual(pause(), ['crashed', undefined]);
+      while (children.length < 2) await settle();
+      await settle();
+      const told = () =>
+        children.map(({ env }) => env!.CIRCLE_DESKTOP_CUT_GOALS);
+      assert.deepEqual(told(), [undefined, 'at-work not-on-screen']);
+      // Soon after it stays stopped, and the person starts it: that goal waits for them
+      children[1]!.emit('exit', 1);
+      await settle();
+      assert.equal(children.length, 2);
+      await supervisor.restart();
+      assert.deepEqual(told(), [undefined, 'at-work not-on-screen', undefined]);
+    },
+    { restartDelayMs: 0 },
+    {
+      sessions: [goal('at-work', 'active'), goal('resting', 'paused')],
+      goalsAtWork: ['at-work', 'not-on-screen'],
+      runtime: { connected: true },
+    },
+  );
+});
 test('private credential requests execute once and never reach snapshot listeners', () =>
   fixture(async (supervisor, child) => {
     let puts = 0,

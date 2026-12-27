@@ -703,6 +703,8 @@ export async function runBotWorkspaceTurn(
     run: {
       ...defaultRunOptions(),
       no_session: true,
+      // A goal is set with a command, which his conversation has none of
+      exclude_tools: ['goal'],
       append_system_prompt: notes,
     },
     extraTools: [

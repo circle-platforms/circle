@@ -1,7 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { LiveRuntime } from '../src/model/live.ts';
+import { visibleMessages } from '../src/model/state.ts';
 import { createFixtures } from '../src/preview/fixtures.ts';
+import type { Message, Session } from '../src/model/types.ts';
 import type { DesktopBridge } from '../../desktop/src/contracts.ts';
 import type {
   RuntimeCommand,
@@ -179,4 +182,136 @@ test('kept answers stay bounded, newest last', () => {
     messages.map((message) => message.text),
     'a republished transcript keeps the same answers in the same order',
   );
+});
+
+// The rows as the desktop's runtime gives them (apps/desktop/src/runtime-controller.ts). What is being
+// written, a call at work and the mark of a stop are there for a while only.
+const row = (id: string, more: Partial<Message> = {}): Message => ({
+  id,
+  parentId: null,
+  role: 'assistant',
+  text: id,
+  at: '2026-12-27T10:00:00.000Z',
+  ...more,
+});
+const call = (
+  id: string,
+  status: 'running' | 'success',
+  result = '',
+): Message =>
+  row(result || `answer:${id}`, {
+    parentId: 'answer',
+    role: 'tool',
+    tool: { id, name: 'execute', input: {}, output: '', status },
+  });
+const passing = (word: string, more: Partial<Message> = {}) =>
+  row(`${word}-${randomUUID()}`, { text: word, ...more });
+/** What session3 shows after each state of its transcript, with the lines said in between. */
+function transcript() {
+  const { runtime, host } = live();
+  return {
+    say: (text: string) => runtime.appendNotice('session3', text),
+    shows(messages: Message[], state: Session['state'] = 'waiting') {
+      const next = structuredClone(createFixtures());
+      const session = next.sessions.find((item) => item.id === 'session3')!;
+      session.messages = structuredClone(messages);
+      session.branchIds = messages.map((message) => message.id);
+      session.state = state;
+      host.update(next);
+      return visibleMessages(sessionOf(runtime, 'session3')!).map(
+        (message) => message.text,
+      );
+    },
+  };
+}
+
+test('what is said while calls run stays after them once they have their results', () => {
+  const { say, shows } = transcript();
+  const asked = row('asked', { role: 'user' });
+  const answer = row('answer');
+  shows([asked, answer, call('c1', 'running'), call('c2', 'running')]);
+  say('goal paused');
+  const results = [
+    { ...call('c1', 'success', 'r1'), text: 'r1' },
+    { ...call('c2', 'success', 'r2'), text: 'r2', parentId: 'r1' },
+  ];
+  const stop = passing('interrupted', { role: 'notice', text: 'stopped' });
+  const all = ['asked', 'answer', 'r1', 'r2', 'goal paused'];
+  assert.deepEqual(shows([asked, answer, ...results, stop], 'idle'), [
+    ...all,
+    'stopped',
+  ]);
+  // Resumed: the mark of the stop goes as the next turn starts
+  say('goal active');
+  shows([asked, answer, ...results], 'idle');
+  assert.deepEqual(shows([asked, answer, ...results, row('next')]), [
+    ...all,
+    'goal active',
+    'next',
+  ]);
+  // Another branch still takes them away
+  assert.deepEqual(shows([asked]), ['asked']);
+});
+
+test('what is said while an answer is written stays after that answer', () => {
+  for (const kept of [true, false]) {
+    const { say, shows } = transcript();
+    const asked = row('asked', { role: 'user' });
+    shows([asked, passing('stream')]);
+    say('goal paused');
+    // Between the end of the stream and the stored answer
+    assert.deepEqual(shows([asked]), ['asked', 'goal paused']);
+    const answer = kept ? [row('answer')] : [];
+    const stop = passing('interrupted', { role: 'notice', text: 'stopped' });
+    const texts = [...answer.map(({ text }) => text), 'goal paused'];
+    assert.deepEqual(shows([asked, ...answer, stop], 'idle'), [
+      'asked',
+      ...texts,
+      'stopped',
+    ]);
+    say('goal active');
+    assert.deepEqual(shows([asked, ...answer, row('next')]), [
+      'asked',
+      ...texts,
+      'goal active',
+      'next',
+    ]);
+  }
+});
+
+test('in a conversation of a goal alone, whose request is not shown, the lines stay in their order', () => {
+  const { say, shows } = transcript();
+  shows([passing('stream')]);
+  say('goal paused');
+  shows([passing('interrupted', { role: 'notice' })], 'idle');
+  say('goal active');
+  assert.deepEqual(shows([row('next')]), [
+    'goal paused',
+    'goal active',
+    'next',
+  ]);
+});
+
+test('a goal paused before its turn has said anything and resumed says so below the line of its last review', () => {
+  const { say, shows } = transcript();
+  const done = [row('asked', { role: 'user' }), row('answer')];
+  const reviewed = passing('local-tools', { role: 'notice', text: 'review' });
+  shows([...done, reviewed, passing('stream')]);
+  say('goal paused');
+  shows([...done, reviewed], 'idle');
+  say('goal active');
+  const lines = ['review', 'goal paused', 'goal active'];
+  assert.deepEqual(shows([...done, reviewed, row('next')]), [
+    'asked',
+    'answer',
+    ...lines,
+    'next',
+  ]);
+  // The runtime started again: its own line is gone, those of the window stay
+  assert.deepEqual(shows([...done, row('next')]), [
+    'asked',
+    'answer',
+    ...lines.slice(1),
+    'next',
+  ]);
 });

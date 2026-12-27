@@ -5,7 +5,31 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { rpcJob } from './rpc_codec.js';
 import type { Message } from './types.js';
 import { NotListedError } from './opencode.js';
-import { answerJobsBeforeLeaving, turnsStartedByJobs } from './job_wake.js';
+import {
+  answerJobsBeforeLeaving,
+  jobWaitMs,
+  turnsStartedByJobs,
+} from './job_wake.js';
+import {
+  automationText,
+  type AutomationNotice,
+} from './session_automation_text.js';
+import { isGoalPrompt } from './session_goal.js';
+import { UsageError } from './usage_error.js';
+/** What a goal's line in the conversation tells, for a program: how it stands after the event. */
+function goalRecord(
+  notice: AutomationNotice,
+): Record<string, unknown> | undefined {
+  if (notice.kind !== 'goal') return undefined;
+  const { event, by, was, goal } = notice;
+  return {
+    type: 'goal',
+    event,
+    ...(by ? { by } : {}),
+    ...(was === undefined ? {} : { was }),
+    ...goal,
+  };
+}
 export function jsonEvent(
   event: CircleEvent,
 ): Record<string, unknown> | undefined {
@@ -63,6 +87,8 @@ export function jsonEvent(
         : {}),
     };
   if (event.kind === 'steer') return { type: 'steer', message: data.message };
+  if (event.kind === 'info' && data.automation_notice)
+    return goalRecord(data.automation_notice as AutomationNotice);
   if (event.kind === 'tool_progress')
     return { type: 'tool_progress', id: data.id, text: data.text };
   return undefined;
@@ -80,6 +106,7 @@ const SHORT_NAMES: Record<string, string> = {
   execute: 'Bash',
   task: 'Agent',
   write_todos: 'TodoWrite',
+  goal: 'Goal',
   webfetch: 'Fetch',
   websearch: 'Search',
   question: 'Question',
@@ -130,6 +157,7 @@ const ARG_SUMMARY: Record<string, [string, Style][]> = {
     ['operation', 'text'],
     ['file_path', 'path_tail'],
   ],
+  goal: [['action', 'text']],
   stop_job: [['job_id', 'text']],
 };
 function clip(text: string, width = 60): string {
@@ -306,6 +334,9 @@ export class HeadlessProgress {
       this.write(
         `  … OpenCode now serves ${String(notice.model)} over ${String(notice.api)} (${String(notice.was)} before) · reasoning of earlier answers is not sent back`,
       );
+    } else if (event.kind === 'info' && !subagent && data.automation_notice) {
+      const text = automationText(data.automation_notice as AutomationNotice);
+      this.say(`  … ${text.replaceAll('\n', ' · ')}`);
     } else if (event.kind === 'info' && !subagent && data.model_notice) {
       const notice = data.model_notice as Record<string, unknown>;
       if (notice.event === 'retry')
@@ -354,7 +385,34 @@ export interface HeadlessOptions {
   waitJobs?: boolean;
   progress?: HeadlessProgress;
 }
-// `circle -p`: one turn for each prompt; only the last answer goes to standard output.
+/** Circle's own commands that a prompt can be, as typed in the full-screen interface. */
+const COMMAND = /^\/(goal|loop)(?:\s+([\s\S]*))?$/;
+/**
+ * Waits until the goal ends or pauses. Nobody is there to ask, so once no turn looks at the
+ * background jobs it waits for any more, they get as long as after a prompt; then it pauses.
+ */
+export async function goalStops(
+  runtime: AgentRuntime,
+  signal?: AbortSignal,
+): Promise<void> {
+  let since: number | undefined;
+  runtime.leaveGoalAlone();
+  while (runtime.hasSessionAutomation || runtime.busy) {
+    await delay(50, undefined, { signal });
+    const waits = runtime.automationView().goal?.waits;
+    // As after a prompt, a workflow has all the time it takes, unless the wait is set
+    const workflow =
+      process.env.CIRCLE_JOB_WAIT === undefined &&
+      runtime.jobs
+        .list(runtime.session.id)
+        .some((job) => job.workflow && job.status === 'running');
+    if (!waits || waits.next !== undefined || workflow) since = undefined;
+    else if (Date.now() - (since ??= Date.now()) >= jobWaitMs())
+      runtime.giveUpGoal('its background jobs did not end');
+  }
+}
+// `circle -p`: one turn for each prompt; only the last answer goes to standard output. A
+// `/goal` that sets or resumes one takes as many turns as it needs.
 export async function runPrint(
   runtime: AgentRuntime,
   prompts: string[],
@@ -362,11 +420,18 @@ export async function runPrint(
 ): Promise<number> {
   const progress =
     options.progress ?? new HeadlessProgress(options.verbose, options.yolo);
+  let answer = '';
+  /** Set by a goal: whether it ended as it should counts, not whether there is an answer. */
+  let code: number | undefined;
+  const record = (value: Record<string, unknown> | undefined): void => {
+    if (options.json && value)
+      process.stdout.write(JSON.stringify(value) + '\n');
+  };
   const off = runtime.bus.subscribe((event) => {
-    const record = jsonEvent(event);
-    if (options.json && record)
-      process.stdout.write(JSON.stringify(record) + '\n');
+    record(jsonEvent(event));
     progress.event(event);
+    if (event.kind === 'run_end' && !event.tags.subagent)
+      answer = String(event.payload.answer ?? '');
   });
   const waiting = new AbortController();
   const cancel = (): void => {
@@ -374,20 +439,46 @@ export async function runPrint(
     void runtime.cancel();
   };
   process.on('SIGINT', cancel);
-  if (options.json)
-    process.stdout.write(
-      JSON.stringify({
-        type: 'session',
-        id: runtime.session.id,
-        workspace: runtime.session.workspace,
-        model: runtime.harness.model.model,
-      }) + '\n',
-    );
-  let answer = '';
+  record({
+    type: 'session',
+    id: runtime.session.id,
+    workspace: runtime.session.workspace,
+    model: runtime.harness.model.model,
+  });
   try {
-    for (const prompt of prompts)
-      answer = (await runtime.harness.run(prompt)).answer;
-    if (options.waitJobs !== false) {
+    for (const prompt of prompts) {
+      const [, command, args = ''] = COMMAND.exec(prompt) ?? [];
+      code = undefined;
+      if (command === 'loop')
+        throw new UsageError(
+          '/loop runs in an open conversation · circle schedule runs a prompt on a clock',
+        );
+      if (command) {
+        const notice = runtime.sessionAutomation('goal', args);
+        record(goalRecord(notice));
+        answer = automationText(notice);
+      } else answer = (await runtime.harness.run(prompt)).answer;
+      // Set or resumed, also by the model at the prompt's request
+      if (!runtime.hasSessionAutomation) continue;
+      if (command) answer = '';
+      await goalStops(runtime, waiting.signal);
+      const goal = runtime.goal;
+      code = goal?.status === 'complete' ? 0 : 1;
+      // Where only a review was left, the last answer came before this call
+      if (!code)
+        answer ||=
+          runtime.harness.messages.findLast(
+            ({ role, content }) => role === 'assistant' && content.trim(),
+          )?.content ?? '';
+      if (code) {
+        const why = goal?.pause?.reason ?? goal?.review?.reason;
+        process.stderr.write(
+          `✖ goal ${goal?.status ?? 'stopped'}${why ? ` · ${why}` : ''}\n`,
+        );
+        break;
+      }
+    }
+    if (options.waitJobs !== false && !code) {
       const left = await answerJobsBeforeLeaving(runtime, {
         delay: (ms) => delay(ms, undefined, { signal: waiting.signal }),
         carryOn: () => {
@@ -409,21 +500,24 @@ export async function runPrint(
         );
     }
   } catch (error) {
-    const message =
-      error instanceof NotListedError
+    const stopped = waiting.signal.aborted;
+    const message = stopped
+      ? 'Interrupted'
+      : error instanceof NotListedError
         ? error.outside
         : error instanceof Error
           ? error.message
           : String(error);
     process.stderr.write(`✖ ${message}\n`);
-    return waiting.signal.aborted || message === 'Interrupted' ? 130 : 1;
+    if (error instanceof UsageError) return 2;
+    return message === 'Interrupted' ? 130 : 1;
   } finally {
     off();
     process.off('SIGINT', cancel);
   }
   if (answer && !options.json) process.stdout.write(answer + '\n');
   if (!options.progress) progress.finish();
-  return answer ? 0 : 1;
+  return code ?? (answer ? 0 : 1);
 }
 // Line mode: one prompt per line of standard input, all in one conversation.
 export async function runLine(
@@ -454,7 +548,9 @@ export async function runLine(
       }
       if (/^\/[A-Za-z-]+(?:\s|$)/.test(line)) {
         process.stderr.write(
-          'This command works in the full-screen interface only.\n',
+          isGoalPrompt(line)
+            ? 'A goal works in the full-screen interface, or without one as circle -p "/goal OBJECTIVE".\n'
+            : 'This command works in the full-screen interface only.\n',
         );
         continue;
       }

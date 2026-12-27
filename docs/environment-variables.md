@@ -42,7 +42,8 @@ This also applies to `websearch`'s native provider request and DuckDuckGo fallba
 | Variable                     | Effect                                                                                                                                                                                                  | Default |
 | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------- |
 | `CIRCLE_JOB_WAKES`           | How many turns in a row finished [background jobs](background-jobs.md) may start by themselves before Circle waits for a message of yours; print mode and, once its input ends, RPC mode stop answering finished jobs after that many. Raise it for work that runs many jobs by design. | `20`    |
-| `CIRCLE_JOB_WAIT`            | How many seconds print mode (and RPC mode, when its input ends) waits after its answer for [background jobs](background-jobs.md) the model started. What still runs then is stopped. `0` does not wait. While a workflow runs and this is not set, the wait lasts until the run ends; a value set here applies to every job, a workflow included. | `1800`  |
+| `CIRCLE_GOAL_CHECKIN_MINUTES` | How many minutes a [goal](usage.md#goals) waits for running background jobs before a turn looks at them. The next look comes after 1 hour, and the later ones every 2 hours. `0` turns them off. | `30` |
+| `CIRCLE_JOB_WAIT`            | How many seconds print mode (and RPC mode, when its input ends) waits after its answer for [background jobs](background-jobs.md) the model started. What still runs then is stopped. `0` does not wait. While a workflow runs and this is not set, the wait lasts until the run ends; a value set here applies to every job, a workflow included. A [goal](cli.md#print-mode) in print mode waits this long for its jobs once none of its turns looks at them any more. | `1800`  |
 | `CIRCLE_JOB_OUTPUT_LIMIT_MB` | A background job that writes more output than this is stopped. Also applies to a command in the foreground.                                                                                             | `1024`  |
 
 ## Subagents
@@ -56,7 +57,7 @@ This also applies to `websearch`'s native provider request and DuckDuckGo fallba
 
 | Variable | Effect | Default |
 | --- | --- | --- |
-| `CIRCLE_WORKFLOW_MAX_CONCURRENT_AGENTS` | How many agents of one [workflow](workflows.md) run at once, from 1 to 256; the others wait their turn. | `6` |
+| `CIRCLE_WORKFLOW_MAX_CONCURRENT_AGENTS` | How many agents of one [workflow](workflows.md) run at once, from 1 to 256; the others wait their turn. It wins over `workflow_agents` in [settings.json](settings.md#keys). | `6` |
 | `CIRCLE_MAX_STRUCTURED_OUTPUT_RETRIES` | Total tries per `agent()` call with a `schema`, including all restarts. Falls back to `MAX_STRUCTURED_OUTPUT_RETRIES` when unset. | `5` |
 | `CIRCLE_ASYNC_AGENT_STALL_TIMEOUT_MS` | Milliseconds of silence during a model send before an ordinary subagent stops or a workflow agent starts over. A whole number from 1 through 2147483647. An `agent()` call can override it with `stallMs`. | `600000` |
 

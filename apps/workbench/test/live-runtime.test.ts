@@ -189,6 +189,60 @@ test('session presentation survives background snapshots and switching without r
   assert.deepEqual(host.commands, []);
 });
 
+test('a refused goal puts its line back into the message box it was typed in, unless something else is there', async () => {
+  const { runtime, host } = live();
+  const id = runtime.getSnapshot().activeSessionId;
+  const draft = () =>
+    runtime.getSnapshot().sessions.find((item) => item.id === id)!.draft;
+  const refuse = (error: string, errorCode: string, before = () => {}) => {
+    host.runtimeCommand = async (command) => {
+      host.commands.push(command);
+      before();
+      return { id: command.id, ok: false, error, errorCode };
+    };
+  };
+  const type = (text: string) => runtime.updateSessionView(id, { draft: text });
+
+  refuse(
+    'a goal is active · /goal pause or /goal clear first',
+    'goal-text-refused',
+    () => assert.equal(draft(), '', 'the box is free while it is asked'),
+  );
+  type('/goal  port the printer');
+  await assert.rejects(runtime.send('steering'), /a goal is active/);
+  assert.equal(draft(), '/goal  port the printer');
+  assert.deepEqual(host.commands.at(-1)!.payload, {
+    name: 'goal',
+    args: 'port the printer',
+  });
+
+  refuse('a goal is active', 'goal-text-refused', () => type('a message'));
+  type('/goal port the printer');
+  await assert.rejects(runtime.send('steering'));
+  assert.equal(draft(), 'a message', 'what was typed meanwhile stays');
+
+  // Whatever the cause: the folder is not trusted, or it is gone
+  refuse('trust this workspace before running Circle', 'folder-untrusted');
+  for (const line of [
+    '/goal port the printer',
+    '/goal edit --budget 5 port it',
+    '/goal resume please',
+  ]) {
+    type(line);
+    await assert.rejects(runtime.send('steering'), /trust/);
+    assert.equal(draft(), line);
+  }
+  type('/goal resume');
+  await assert.rejects(runtime.send('steering'), /trust/);
+  assert.equal(draft(), '');
+
+  // A command without words of its own is not worth keeping, as in the terminal
+  refuse('out of budget · /goal edit --budget N', 'goal-refused');
+  type('/goal resume');
+  await assert.rejects(runtime.send('steering'), /out of budget/);
+  assert.equal(draft(), '');
+});
+
 test('a pasted picture is stored once, not again with each keystroke, and comes back with the draft', () => {
   const values = new Map<string, string>();
   const writes: { key: string; characters: number }[] = [];

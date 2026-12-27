@@ -1106,6 +1106,8 @@ test('the bot goes on from the conversation, and has the tools of his own Circle
     'execute',
   ])
     assert.ok(names.includes(name), name + ' is offered');
+  // His conversation has no command that sets a goal
+  assert.ok(!names.includes('goal'));
 });
 
 test('a request that runs on past the credential it started with goes on as the member with the one the Hub renewed, and nothing of it is written', async (t) => {

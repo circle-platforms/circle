@@ -1,3 +1,8 @@
+import {
+  pauseReason,
+  type AutomationNotice,
+} from '../../../src/session_automation_text.js';
+import { pausedItself } from '../../../src/session_goal.js';
 import type { RuntimeUpdate } from './runtime-protocol';
 
 export interface Attention {
@@ -11,7 +16,8 @@ export interface Attention {
 
 /**
  * What the app shows outside its window for one runtime update: a badge for the requests
- * that wait, a busy bar, and a notification for a new request or a turn that ended.
+ * that wait, a busy bar, and a notification for a new request, a turn that ended, or a goal
+ * that ended or paused by itself. A goal goes on from turn to turn: those are not announced.
  * `seen` keeps the request ids already announced, so each is announced once; `text`
  * gives the words in the window's language (native-text.ts).
  */
@@ -50,7 +56,8 @@ export function attention(
   if (
     session &&
     (event?.kind === 'run_end' || event?.kind === 'run_error') &&
-    !event.payload.interrupted
+    !event.payload.interrupted &&
+    !event.goalTells
   )
     notices.push({
       title:
@@ -60,9 +67,37 @@ export function attention(
       body: session.title,
       sessionId: session.id,
     });
+  const goal =
+    session && event?.kind === 'info'
+      ? goalNotice(
+          event.payload.automation_notice as AutomationNotice | undefined,
+          text,
+        )
+      : undefined;
+  if (goal) notices.push({ ...goal, sessionId: session!.id });
   return {
     badge: pending.length,
     busy: snapshot.sessions.some((row) => row.state === 'waiting'),
     notices,
+  };
+}
+/** What is said of a goal that has ended, or that stands still without the person having paused it. */
+function goalNotice(
+  notice: AutomationNotice | undefined,
+  text: (english: string) => string,
+): { title: string; body: string } | undefined {
+  if (notice?.kind !== 'goal' || !notice.goal) return undefined;
+  const { event, goal } = notice;
+  const paused = event === 'paused' && pausedItself(goal.pause);
+  if (event !== 'ended' && !paused) return undefined;
+  const title = paused
+    ? 'Goal paused'
+    : goal.status === 'impossible'
+      ? 'Goal impossible'
+      : 'Goal complete';
+  const reason = paused ? pauseReason(goal.pause!, text) : goal.review?.reason;
+  return {
+    title: text(title),
+    body: [goal.title || goal.objective, reason].filter(Boolean).join(' · '),
   };
 }

@@ -217,7 +217,7 @@ export function JobsMode({
               key: record.id,
               agent: record,
               dot: 'idle',
-              name: workflowAgentName(record.workflow!),
+              name: workflowAgentName(record.workflow!, false),
               detail: t('did not finish; started again'),
             }),
           );
@@ -255,7 +255,7 @@ export function JobsMode({
       key: agent.index,
       agent: record,
       dot: asked ? 'wait' : workflowAgentDot(agent),
-      name: workflowAgentName(agent),
+      name: workflowAgentName(agent, agent.state === 'running'),
       detail,
       ...(asked ? { title: asked.command ?? asked.tool ?? asked.title } : {}),
       meta,
@@ -612,7 +612,9 @@ export function JobsMode({
         <AgentDetail
           key="agent"
           agent={beside.agent}
-          name={named && workflowAgentName(named)}
+          name={
+            named && workflowAgentName(named, beside.row?.state === 'running')
+          }
           closeButton={closeButton}
           under={
             <>

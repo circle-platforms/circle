@@ -16,7 +16,7 @@ import { Harness } from '../src/harness.js';
 import { titleConversation } from '../src/session_title.js';
 import { AgentRuntime, type RuntimeOptions } from '../src/runtime.js';
 import { defaultSettings, trustFolder } from '../src/settings.js';
-import type { ScriptedModel } from '../src/testing.js';
+import { ScriptedModel } from '../src/testing.js';
 import {
   emptyUsage,
   type Message,
@@ -674,46 +674,110 @@ return { late, never, direct }
   assert.equal(view!.agents[1]!.error, 'agent stalled on all 6 attempts');
 });
 
-test('at most so many agents of a run work at once, and the rest wait their turn', async (t) => {
-  const paths = folders(t);
-  envFor(t, 'CIRCLE_WORKFLOW_MAX_CONCURRENT_AGENTS')('3');
-  let working = 0;
-  let most = 0;
-  const gate = deferred();
-  const busy: AskerReply = async () => {
-    working++;
-    most = Math.max(most, working);
-    await gate.promise;
-    working--;
-    return reply('done');
-  };
-  const prompts = Array.from({ length: 7 }, (_, at) => `item ${at}`);
-  const script =
-    META('fan') +
-    `const results = await pipeline(${JSON.stringify(prompts)}, (prompt) => agent(prompt))
+for (const says of ['variable', 'setting'] as const)
+  test(`at most so many agents of a run work at once as the ${says} says, and the rest wait their turn`, async (t) => {
+    const paths = folders(t);
+    const variable = 'CIRCLE_WORKFLOW_MAX_CONCURRENT_AGENTS';
+    const set = envFor(t, variable);
+    if (says === 'variable') set('3');
+    else delete process.env[variable];
+    let working = 0;
+    let most = 0;
+    const gate = deferred();
+    const busy: AskerReply = async () => {
+      working++;
+      most = Math.max(most, working);
+      await gate.promise;
+      working--;
+      return reply('done');
+    };
+    const prompts = Array.from({ length: 7 }, (_, at) => `item ${at}`);
+    const script =
+      META('fan') +
+      `const results = await pipeline(${JSON.stringify(prompts)}, (prompt) => agent(prompt))
 return results.length`;
+    const model = modelByAsker({
+      go: [workflowCall('w1', { script }), reply('started')],
+      ...Object.fromEntries(prompts.map((prompt) => [prompt, [busy]])),
+    });
+    const runtime = runtimeFor(t, paths, model, {
+      settings: {
+        ...defaultSettings(),
+        workflow_agents: says === 'setting' ? 3 : 5,
+      },
+    });
+    await runtime.initialize();
+    // The model is told the number that holds
+    assert.match(
+      runtime.allTools.find(({ name }) => name === 'workflow')!.description,
+      /At most 3 agents run at once/,
+    );
+    await runtime.harness.run('go');
+    const { job } = started(runtime, 'w1');
+    await until(() => working === 3);
+    // The others wait for a place; none has asked its model yet
+    const view = () => runtime.workflowRunViews()[0]!;
+    assert.deepEqual(
+      view().agents.map((agent) => agent.state),
+      ['running', 'running', 'running', 'queued', 'queued', 'queued', 'queued'],
+    );
+    gate.open();
+    assert.equal((await finished(runtime, job)).status, 'done');
+    assert.equal(most, 3);
+    assert.equal(
+      view().agents.filter((agent) => agent.state === 'done').length,
+      7,
+    );
+  });
+
+test('a conversation that is open is told the number of agents that is set now', async (t) => {
+  const variable = 'CIRCLE_WORKFLOW_MAX_CONCURRENT_AGENTS';
+  envFor(t, variable);
+  delete process.env[variable];
+  const told: (string | undefined)[] = [];
+  const answers = ({ tools }: ModelRequest) => {
+    const { description } = tools.find(({ name }) => name === 'workflow')!;
+    told.push(/At most (\d+) agents run at once/.exec(description)?.[1]);
+    return Promise.resolve(reply('answered'));
+  };
+  const runtime = runtimeFor(
+    t,
+    folders(t),
+    new ScriptedModel([answers, answers]),
+  );
+  await runtime.harness.run('one');
+  // As the desktop application saves it, for the conversations that are open too
+  runtime.options.settings.workflow_agents = 24;
+  await runtime.harness.run('two');
+  assert.deepEqual(told, ['6', '24']);
+});
+
+test('the output of a run says that a step is being done only until it has ended', async (t) => {
+  const paths = folders(t);
+  const script =
+    META('steps') +
+    `await agent('write it', { label: '正在编写 06 号' })
+await agent('check it', { label: '正在审核 06 号' })
+return 'done'`;
   const model = modelByAsker({
     go: [workflowCall('w1', { script }), reply('started')],
-    ...Object.fromEntries(prompts.map((prompt) => [prompt, [busy]])),
+    'write it': [reply('written')],
+    'check it': [() => Promise.reject(new Error('no such model'))],
   });
   const runtime = runtimeFor(t, paths, model);
   await runtime.initialize();
   await runtime.harness.run('go');
   const { job } = started(runtime, 'w1');
-  await until(() => working === 3);
-  // The others wait for a place; none has asked its model yet
-  const view = () => runtime.workflowRunViews()[0]!;
-  assert.deepEqual(
-    view().agents.map((agent) => agent.state),
-    ['running', 'running', 'running', 'queued', 'queued', 'queued', 'queued'],
-  );
-  gate.open();
-  assert.equal((await finished(runtime, job)).status, 'done');
-  assert.equal(most, 3);
-  assert.equal(
-    view().agents.filter((agent) => agent.state === 'done').length,
-    7,
-  );
+  const { outputPath } = await finished(runtime, job);
+  const lines = readFileSync(outputPath, 'utf8')
+    .split('\n')
+    .filter((line) => line.includes('06 号'));
+  assert.deepEqual(lines.slice(0, 3), [
+    '正在编写 06 号: started',
+    '编写 06 号: done',
+    '正在审核 06 号: started',
+  ]);
+  assert.match(lines[3]!, /^审核 06 号: .*no such model/);
 });
 
 test('a subagent cannot start a workflow: it is not offered one, and a call it makes anyway is refused', async (t) => {

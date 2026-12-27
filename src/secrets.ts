@@ -327,12 +327,20 @@ function strings(value: unknown, into: string[]): void {
     for (const item of Object.values(value)) strings(item, into);
 }
 // Circle sends a goal's and a loop's prompt, but the person wrote it
-const OWN_WORDS = new Set([undefined, 'goal', 'loop']);
+const OWN_WORDS = new Set([undefined, 'goal', 'loop', 'goal-note']);
+/** What the person wrote of a message: of a note on the goal its text, and not why it is paused. */
+function ownWords({ internal, content }: Message): string {
+  if (internal !== 'goal-note') return content;
+  return content.slice(
+    content.lastIndexOf('<goal>\n') + '<goal>\n'.length,
+    content.lastIndexOf('\n</goal>'),
+  );
+}
 export function written(messages: readonly Message[]): string[] {
   const lines: string[] = [];
   for (const message of messages) {
     if (!OWN_WORDS.has(message.internal) || message.shell) continue;
-    if (message.role === 'user') lines.push(message.content);
+    if (message.role === 'user') lines.push(ownWords(message));
     else if (message.role === 'assistant') {
       lines.push(message.content);
       for (const call of message.tool_calls ?? []) strings(call.args, lines);

@@ -1,4 +1,2 @@
-- Finds files by name patterns like "**/*.js" or "src/**/*.ts", in a codebase of any size
-- Returns the paths, 5000 at most; the answer says when there are more
-- For an open-ended search that may take several rounds of globbing and grepping, use the Task tool instead
-- You can call several tools in one response: send the searches that may be useful together
+- Finds files by name pattern (`**/*.js`, `src/**/*.ts`); returns the paths, 5000 at most, and says when there are more
+- For an open-ended search over several rounds of glob and grep, use the Task tool instead

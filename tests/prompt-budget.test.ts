@@ -81,6 +81,7 @@ test('a greeting request stays within the trimmed tool budget', (t) => {
     question: async () => '',
     skill: async () => '',
     compact: async () => '',
+    goal: () => '',
     plan: async () => '',
     screenshot: {},
     todos: () => {},
@@ -110,6 +111,9 @@ test('a greeting request stays within the trimmed tool budget', (t) => {
   // cannot slip back into this total unnoticed.
   assert.ok(greeting < 7_000, String(greeting));
   assert.ok(browserTokens > 3_000, String(browserTokens));
+  // Every request of a conversation has it, with a goal or without: it says no more than it must
+  const goal = tokenLen(payload(core.filter(({ name }) => name === 'goal')));
+  assert.ok(goal > 0 && goal < 100, String(goal));
 });
 
 test('browser tool schemas are sent only when a page is asked for or already used', () => {

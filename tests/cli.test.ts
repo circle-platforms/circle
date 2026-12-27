@@ -21,6 +21,7 @@ import { PassThrough } from 'node:stream';
 import { pathToFileURL } from 'node:url';
 import {
   fileBlocks,
+  fileMentions,
   helpText,
   parseCli,
   pipedText,
@@ -612,6 +613,16 @@ test('the full-screen interface shows @path while the model gets the file text',
   );
   assert.equal(model.requests[0]!.messages.at(-1)!.content, user!.content);
   assert.equal(after!.content, 'and then');
+  // With a goal the window gives the paths too
+  const given: boolean[] = [];
+  const submitted: string[] = [];
+  ui.submit = (message: string) => void submitted.push(message);
+  await app.begin(['/goal follow the plan'], (_, goal) => {
+    given.push(!!goal);
+    return fileMentions(['notes.txt'], workspace, here);
+  });
+  assert.deepEqual(given, [true]);
+  assert.match(submitted[0]!, /^\/goal follow the plan @\S*notes\.txt$/);
   assert.equal(
     runtime.store.get(runtime.session.id)!.title,
     'review as operator',
@@ -670,6 +681,44 @@ test('print mode sends each message as a turn and writes only the last answer', 
   assert.equal(run.stdout, 'second answer\n');
   assert.equal(userText(endpoint.bodies[0]!), 'first question');
   assert.equal(userText(endpoint.bodies[1]!), 'second question');
+});
+
+test('a file given with a goal is named in it by its path, and its text goes with the first turn alone, however long', async (t) => {
+  const home = scratch(t);
+  const workspace = realpathSync(scratch(t));
+  const elsewhere = realpathSync(scratch(t));
+  const plan = 'step of the plan\n'.repeat(1_000);
+  writeFileSync(join(workspace, 'plan.md'), plan);
+  writeFileSync(join(elsewhere, 'my notes.txt'), 'kept elsewhere\n');
+  const notes = join(elsewhere, 'my notes.txt');
+  const content = '{"status":"complete","reason":"all steps are done"}';
+  const endpoint = await gateway(t, [{ content }]);
+  setUp(home, endpoint.base, [workspace]);
+  const run = await circle(
+    home,
+    ['-p', '/goal follow the plan', '@plan.md', `@${notes}`, workspace],
+    { stdin: '' },
+  );
+  assert.equal(run.code, 0, run.stderr);
+  const goal = `follow the plan @plan.md @"${notes}"`;
+  const sent = endpoint.bodies.map(userText);
+  const work = sent.find((text) => text.startsWith('Work toward this goal'))!;
+  assert.ok(
+    work.startsWith(`Work toward this goal: ${goal}\n\n<file path="plan.md">`),
+    work.slice(0, 300),
+  );
+  assert.ok(work.includes(plan.trimEnd()));
+  assert.ok(!work.includes('kept elsewhere'), 'a path that the model can read');
+  const review = sent.find((text) => text.includes('circle-goal-review'))!;
+  assert.ok(review.includes(`<goal>\n${goal}\n</goal>`));
+  // Without a goal the text goes with the message, wherever the file is
+  const plain = await circle(home, ['-p', 'read it', `@${notes}`, workspace], {
+    stdin: '',
+  });
+  assert.equal(plain.code, 0, plain.stderr);
+  const readIt =
+    /^read it\n\n<file path=".*my notes\.txt">\nkept elsewhere\n<\/file>$/;
+  assert.ok(endpoint.bodies.map(userText).some((text) => readIt.test(text)));
 });
 
 test('--list-models keeps the models that contain every word and marks the current one', async (t) => {

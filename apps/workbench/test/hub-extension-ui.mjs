@@ -547,9 +547,66 @@ try {
             JSON.stringify(window.hubExtensionFixture.updateActions) ===
             JSON.stringify(['check', 'download', 'install']),
         );
-        await page.evaluate(() =>
-          window.hubExtensionFixture.setVersionRequirement(undefined),
-        );
+        // In auto mode nobody has said yes: what is at work is not cut for the restart
+        const upgrade = page.locator('.version-requirement-banner');
+        const auto = (requiredVersion) =>
+          page.evaluate((requiredVersion) => {
+            window.hubExtensionFixture.working(true);
+            window.hubExtensionFixture.setVersionRequirement({
+              currentVersion: '1.18.1',
+              requiredVersion,
+              source: 'task-pack',
+              sourceName: 'deploy',
+              mode: 'auto',
+              status: 'updating',
+            });
+          }, requiredVersion);
+        const did = (...steps) =>
+          page.waitForFunction(
+            (steps) =>
+              JSON.stringify(window.hubExtensionFixture.updateActions) ===
+              JSON.stringify(steps),
+            steps,
+          );
+        await page.clock.install();
+        for (const [version, pressed] of [
+          ['1.21.0', false],
+          ['1.22.0', true],
+        ]) {
+          await auto(version);
+          await upgrade
+            .getByText(
+              label(
+                `Circle ${version} is downloaded. It is installed once the goals, loops, turns and background jobs have ended and the window has not been used for five minutes, or when you restart now.`,
+                `Circle ${version} 已下载。目标、循环、对话和后台任务都结束，并且五分钟没有人用这个窗口以后，会自动安装；也可以现在重启。`,
+              ),
+              { exact: true },
+            )
+            .waitFor();
+          await did('check', 'download');
+          if (pressed)
+            await upgrade
+              .getByRole('button', {
+                name: label('restart to update', '重启以更新'),
+                exact: true,
+              })
+              .click();
+          else {
+            // The person has just stopped it to say something: the window does not go under their hands
+            await page.keyboard.press('Shift');
+            await page.evaluate(() =>
+              window.hubExtensionFixture.working(false),
+            );
+            await page.clock.runFor(4 * 60_000);
+            await did('check', 'download');
+            await page.clock.runFor(61_000);
+          }
+          await did('check', 'download', 'install');
+          await page.evaluate(() =>
+            window.hubExtensionFixture.setVersionRequirement(undefined),
+          );
+        }
+        assert.equal(await upgrade.count(), 0);
         assert.deepEqual(errors, []);
         receipts.push(name);
         await page.close();

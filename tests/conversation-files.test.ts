@@ -11,6 +11,7 @@ import { planPath } from '../src/plan_file.js';
 import { defaultRunOptions, type RunOptions } from '../src/run_options.js';
 import { AgentRuntime } from '../src/runtime.js';
 import { toSessionBundle } from '../src/session_export.js';
+import { newGoal, PAUSE_REASONS, pausedGoal } from '../src/session_goal.js';
 import { defaultSettings } from '../src/settings.js';
 import { ScriptedModel } from '../src/testing.js';
 import type { Message } from '../src/types.js';
@@ -462,14 +463,10 @@ test('a picture stays that a message waiting in another conversation names, or i
     const { store, session } = second;
     const text = `and @${named}`;
     if (waits === 'goal')
-      store.setGoal(session.id, {
-        objective: text,
-        status: 'paused',
-        reason: '',
-        tokens: 0,
-        turns: 0,
-        reviews: [],
-      });
+      store.setGoal(
+        session.id,
+        pausedGoal(newGoal(text), 'user', PAUSE_REASONS.user),
+      );
     else
       store.inputs.enqueue(session.id, 'epoch', 'followUp', {
         text,

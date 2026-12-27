@@ -168,6 +168,8 @@ export function settingsGroups(context: SettingsContext): SettingsGroup[] {
             t('tasks with no project'),
             t('workspace trust'),
             t('parallel tasks'),
+            t('workflows'),
+            t('subagents at once'),
           ),
         },
         {

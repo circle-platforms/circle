@@ -14,8 +14,12 @@ import {
 } from '../../../src/chatgpt_plan.js';
 import {
   automationText,
+  goalWent,
   type AutomationNotice,
 } from '../../../src/session_automation_text.js';
+import { goalView } from '../../../src/session_automation.js';
+import { AutomationRefused, openedGoal } from '../../../src/session_goal.js';
+import { goalAndLoops, meansGoal } from './goal-state.js';
 import { DesktopKnowledge } from './knowledge-service';
 import { FileRewindJournal } from '../../../src/file_rewind.js';
 import { ExternalFileGrants } from './workspace/external-file-grants';
@@ -66,6 +70,8 @@ import {
   workflowPhaseNow,
   workflowPhases,
   workflowProgress,
+  maxWorkflowAgents,
+  workflowAgentsSet,
   type AgentOrigin,
 } from '../../../src/workflows.js';
 import {
@@ -137,6 +143,7 @@ import {
   writePrivateJson,
   loadCredentials,
   type CircleSettings,
+  isWorkflowAgents,
   VARIABLE_NAME,
 } from '../../../src/settings.js';
 import {
@@ -430,6 +437,20 @@ const WITHOUT_FOLDER = new Set<string>([
   'hub-disconnect',
   'trust-certificate',
 ]);
+/** Commands about the application and not about the conversation on screen: they run also while another Circle has that one. */
+const WITHOUT_CONVERSATION = new Set<string>([
+  'save-settings',
+  'save-secret',
+  'remove-secret',
+  'probe-connection',
+  'discover-models',
+  'set-task-folder',
+  'check-update',
+  'dismiss-whats-new',
+  'confirm-version-upgrade',
+  'dismiss-version-requirement',
+  'link-opened',
+]);
 /** Commands that write into the folder or say what is in it. */
 const IN_FOLDER = new Set<string>([
   'init',
@@ -452,7 +473,9 @@ function folderNeed(
   // A goal or a loop is looked at and stopped anywhere, and started only where a message may go
   if (
     name === 'session-automation' &&
-    /^(?:stop|pause|clear)?(?:\s|$)/.test(String(payload.args ?? '').trim())
+    /^(?:stop|pause|clear|status|list|edit|off|reset|none|cancel)?(?:\s|$)/.test(
+      String(payload.args ?? '').trim(),
+    )
   )
     return 'none';
   return IN_FOLDER.has(name) ? 'needed' : 'path';
@@ -500,6 +523,31 @@ const text = (value: unknown, label: string, max = 1_000_000) => {
   if (typeof value !== 'string' || value.length > max)
     throw Error(`invalid ${label}`);
   return value;
+};
+/** How often a conversation on screen that another Circle has is looked at. */
+const VIEWED_WATCH_MS = 2000;
+/** The pictures and PDFs that came with a message or with a goal. */
+const givenMedia = (value: unknown): MediaAttachment[] => {
+  if (value !== undefined && (!Array.isArray(value) || value.length > 16))
+    throw Error('invalid attachments');
+  return (
+    (value ?? []) as {
+      content: string;
+      mime: MediaAttachment['mime_type'];
+      name: string;
+    }[]
+  ).map((item) =>
+    attachmentFromBase64(
+      // up to the core's 20 MiB, as base64 behind a data: prefix
+      text(
+        item.content,
+        'attachment',
+        Math.ceil(MAX_MEDIA_BYTES / 3) * 4 + 100,
+      ).replace(/^data:[^;]+;base64,/, ''),
+      item.mime,
+      text(item.name, 'filename', 500),
+    ),
+  );
 };
 const flag = (value: unknown) => {
   if (typeof value !== 'boolean') throw Error('boolean required');
@@ -695,6 +743,8 @@ export interface ControllerOptions {
    * the same run goes on with the journals they follow. This process's own when not given.
    */
   appRun?: string;
+  /** The conversations whose goal was at work when the runtime before this one ended unexpectedly, where the application started this one by itself. */
+  cutGoals?: string[];
   /** Effective Circle version for compatibility checks; defaults to VERSION. */
   clientVersion?: string;
   /** Called when Hub discovery or a pack requires a newer Circle version. */
@@ -792,6 +842,7 @@ export class RuntimeController {
   private active!: AgentRuntime;
   // Inspecting another process's history never acquires its execution lease.
   private viewedSessionId?: string;
+  private viewedWatch?: NodeJS.Timeout;
   private pendingTrustReloads = new Set<AgentRuntime>();
   private previous: string | null = null;
   private sequence = 0;
@@ -817,6 +868,10 @@ export class RuntimeController {
   >();
   /** The failure line each conversation stopped at, until a turn of its starts. */
   private stoppedAt = new Map<string, string>();
+  /** Those of ControllerOptions.cutGoals that have not been opened since. */
+  private readonly cutGoals: Set<string>;
+  /** Until each of them was tried once after the start: they are about to be at work. */
+  private startingGoals: boolean;
   private toolStates = new Map<
     string,
     {
@@ -945,6 +1000,8 @@ export class RuntimeController {
   private versionRequirement?: import('../../workbench/src/model/types').VersionRequirementView;
   constructor(readonly options: ControllerOptions) {
     this.home = options.home;
+    this.cutGoals = new Set(options.cutGoals);
+    this.startingGoals = this.cutGoals.size > 0;
     this.planUsage = new PlanUsageReader(this.home);
     mkdirSync(this.home, { recursive: true, mode: 0o700 });
     this.taskSettingsPath = join(
@@ -1044,13 +1101,43 @@ export class RuntimeController {
         this.publish();
         if (!this.closing) this.commandLogs.start();
         if (!this.closing && !this.error && this.active === runtime)
-          if (!this.maybeContinueInterruptedTurn(runtime))
-            if (!this.maybeResumePausedTurn(runtime))
-              this.maybeContinueNetworkInterruptedTurn(runtime);
+          if (!this.maybeContinueCutGoal(runtime))
+            if (!this.maybeContinueInterruptedTurn(runtime))
+              if (!this.maybeResumePausedTurn(runtime))
+                this.maybeContinueNetworkInterruptedTurn(runtime);
+        void this.continueCutGoals();
       }
     });
     this.mutation = ready;
     return ready;
+  }
+  /** The goals of the conversations that are not on screen go on too, one after the other: a person's command goes between them. */
+  private async continueCutGoals(): Promise<void> {
+    if (!this.startingGoals) return;
+    for (const id of this.cutGoals)
+      // One that cannot be opened now, as its folder is gone or another Circle has it, stays paused
+      await this.betweenCommands(async () => {
+        const row = this.store.get(id);
+        if (
+          !row ||
+          !this.cutGoals.has(id) ||
+          !isFolderTrusted(loadSettings(this.home), row.workspace)
+        )
+          return;
+        const owner = this.runtimes.open(row.workspace, id);
+        await this.reloadTrustedRuntime(owner);
+        this.maybeContinueCutGoal(owner);
+      });
+    this.startingGoals = false;
+    if (!this.closing) this.publish();
+  }
+  /** Something that no command asked for, in its turn among them. */
+  private betweenCommands(task: () => Promise<void> | void): Promise<void> {
+    const done = this.mutation.then(async () => {
+      if (!this.closing) await task();
+    });
+    this.mutation = done.catch(() => {});
+    return this.mutation;
   }
   private get appRun(): string {
     return this.options.appRun ?? PROCESS_RUN;
@@ -1168,6 +1255,7 @@ export class RuntimeController {
   private async projectlessTask(
     runtime: AgentRuntime,
     previous: string,
+    left: AgentRuntime | undefined,
   ): Promise<AgentRuntime | undefined> {
     const current = runtime.options.workspace;
     if (!this.isDefaultWorkspace(current, loadSettings(this.home)))
@@ -1175,8 +1263,19 @@ export class RuntimeController {
     const owner = this.runtimes.create(this.taskFolder());
     // The extensions the person had running come along, as for any new session.
     await this.carryExtensions(owner, previous);
+    this.leaveForNew(left, owner);
     this.selectRuntime(owner);
     return owner;
+  }
+  /** `/new` was typed there: the goal goes, both conversations say so, and what its jobs bring waits until the person speaks there. */
+  private leaveForNew(
+    left: AgentRuntime | undefined,
+    opened: AgentRuntime,
+  ): void {
+    const gone = left?.leaveAutomation('new') ?? [];
+    if (left && gone.some(goalWent)) this.jobWakes.get(left)?.snooze();
+    for (const notice of gone)
+      opened.bus.emit('info', { payload: { automation_notice: notice } });
   }
   private defaultWorkspace(settings: CircleSettings): {
     folder: string;
@@ -1257,6 +1356,45 @@ export class RuntimeController {
     this.active = runtime;
     this.viewedSessionId = undefined;
     this.workspaceSessions.set(runtime.options.workspace, runtime.session.id);
+  }
+  /** Takes the conversation on screen, which another Circle had, back from it. False while it is not free. */
+  private async takeBackViewed(row: CheckpointSession): Promise<boolean> {
+    this.workspacePath(row.workspace);
+    let runtime = this.runtimes.open(row.workspace, row.id);
+    if (runtime.lost) {
+      // It stopped for good when the other one took the conversation: a new one goes on, and with its goal
+      if (runtime.busy || sessionOccupied(this.home, row.id)) return false;
+      const { lostGoal } = runtime;
+      runtime = await this.relocate(
+        runtime,
+        row.workspace,
+        row.origin_workspace ?? row.workspace,
+      );
+      if (lostGoal && this.mayStartTurn(runtime))
+        runtime.continueCutGoal('returned');
+    }
+    if (!runtime.resumeLease()) return false;
+    this.active = runtime;
+    this.viewedSessionId = undefined;
+    this.workspaceSessions.set(row.workspace, row.id);
+    return true;
+  }
+  /** While the conversation on screen is another Circle's: once that one lets go of it, it is the window's again by itself. */
+  private watchViewed(): void {
+    if (this.viewedWatch || this.closing) return;
+    this.viewedWatch = setTimeout(() => {
+      this.viewedWatch = undefined;
+      const id = this.viewedSessionId;
+      if (!id || this.closing) return;
+      if (sessionOccupied(this.home, id)) return this.watchViewed();
+      void this.betweenCommands(async () => {
+        const row = this.viewedSessionId === id && this.store.get(id);
+        if (row && (await this.takeBackViewed(row))) this.publish();
+      }).then(() => {
+        if (this.viewedSessionId === id) this.watchViewed();
+      });
+    }, VIEWED_WATCH_MS);
+    this.viewedWatch.unref();
   }
   private get selectedSessionId(): string {
     return this.viewedSessionId ?? this.active.session.id;
@@ -1404,6 +1542,7 @@ export class RuntimeController {
         attribution: { ...settings.attribution },
         enabled_models: [...settings.enabled_models],
         credential_files: [...settings.credential_files],
+        workflow_agents: settings.workflow_agents,
         variables: { ...settings.variables },
         trusted_folders: [...settings.trusted_folders],
       });
@@ -1876,11 +2015,15 @@ export class RuntimeController {
       : `The user gave ${detail.name} back. It is yours again. Continue in that tab with the terminal tools. Do not use execute for it.`;
     this.handbackSessions.add(conversation);
     if (runtime.harness.busy) {
-      runtime.harness.queue(prompt, 'followUp', undefined, { display });
+      runtime.harness.queue(prompt, 'followUp', undefined, {
+        display,
+        automatic: true,
+      });
       this.publish();
       return;
     }
-    this.track(runtime.harness.run(prompt, display), runtime);
+    // Circle's words, not the person's
+    this.track(runtime.harness.run(prompt, display, undefined, {}), runtime);
   }
   /**
    * The person moved the command of an `execute` card into one of their terminal tabs.
@@ -3226,6 +3369,7 @@ export class RuntimeController {
           hasNotice: () => runtime.jobs.hasNotices(runtime.session.id, true),
           occupied: () =>
             runtime.busy ||
+            runtime.reviewsGoal ||
             [...this.pending.values()].some(
               (pending) => pending.row.sessionId === runtime.session.id,
             ),
@@ -3247,6 +3391,8 @@ export class RuntimeController {
           // A notice no turn starts for waits for the person's next message: a line in the conversation, as in the
           // terminal, placed after the last stored row and not stored in the history
           holding: (hold) => {
+            // An active goal reads them in a turn of its own
+            if (runtime.goal?.status === 'active') return false;
             const id = runtime.session.id;
             const news = unsaidNotices(runtime, said);
             if (news.length === 0) return;
@@ -4156,6 +4302,27 @@ export class RuntimeController {
       throw Error('model is not listed for the current connection');
     runtime.setModel(id);
   }
+  /** The conversations, on screen or not, whose goal is at work. */
+  private get goalsAtWork(): string[] {
+    return [...this.runtimes.values()]
+      .filter(
+        (owner) =>
+          !owner.isClosing && owner.automationView().goal?.status === 'active',
+      )
+      .map((owner) => owner.session.id);
+  }
+  /** Whether a restart would cut something in a conversation, on screen or not. */
+  private get working(): boolean {
+    if (this.startingGoals) return true;
+    return [...this.runtimes.values(), ...this.taskRuntimes.values()].some(
+      (owner) =>
+        !owner.isClosing &&
+        (owner.busy ||
+          owner.hasSessionAutomation ||
+          owner.jobs.list().some((job) => job.status === 'running') ||
+          this.jobWakes.get(owner)?.due),
+    );
+  }
   snapshot(): WorkbenchSnapshot {
     this.metadata.refresh();
     if (this.viewedSessionId && !this.store.get(this.viewedSessionId))
@@ -4164,6 +4331,7 @@ export class RuntimeController {
     const settings = runtime.options.settings;
     const savedSettings = loadSettings(this.home);
     const inspecting = !!this.viewedSessionId;
+    if (inspecting) this.watchViewed();
     const defaultFolder = this.defaultWorkspace(savedSettings);
     const taskRoot = this.tasksRootFor(savedSettings);
     // One listing for the sessions, the subagents and the tasks' owners: it costs a
@@ -4183,6 +4351,7 @@ export class RuntimeController {
     const nativeAgents = this.nativeTaskAgents(historyInputs, listed);
     const workflows = this.projectWorkflows();
     const workflowAgents = this.workflowAgents(listed, workflows);
+    const { goalsAtWork } = this;
     const sessions: Session[] = rows.map((row) => {
       const owner =
         this.runtimes.get(row.id) ??
@@ -4197,6 +4366,12 @@ export class RuntimeController {
           )
         : [];
       const history = this.sessionHistory(row.id, row.head, historyInputs, row);
+      // One that was open here is read-only since another Circle has taken it
+      const occupied =
+        (!owner || owner.viewOnly) && sessionOccupied(this.home, row.id);
+      // A goal whose first turn never began is all that such a conversation has
+      const started =
+        !row.title && !history.messages.length && this.store.goal(row.id);
       const unusable = this.workspaceProblem(row.workspace);
       const executionRootValid = !unusable;
       return {
@@ -4207,13 +4382,14 @@ export class RuntimeController {
         ...(this.deletionFailures.has(row.id)
           ? { deletionFailed: this.deletionFailures.get(row.id) }
           : {}),
-        occupied: !owner && sessionOccupied(this.home, row.id),
+        occupied,
         nativeResourcesActive: this.nativeSessionActiveNow(
           row.id,
           row.workspace,
         ),
         ...(history.usedTasks ? { usedTasks: true } : {}),
-        title: row.title || 'new session',
+        title:
+          row.title || (started && goalView(started)?.title) || 'new session',
         workspaceId: identity(row.origin_workspace ?? row.workspace),
         executionPath: row.workspace,
         ...(unusable ? { folderProblem: unusable } : {}),
@@ -4259,6 +4435,9 @@ export class RuntimeController {
             }))
           : [],
         ...(plan ? { plan } : {}),
+        ...(row.id === this.selectedSessionId && !occupied
+          ? this.goalAndLoops(row.id, owner)
+          : {}),
         pinned: false,
         shared: false,
         updatedAt: new Date(row.updated).toISOString(),
@@ -4589,6 +4768,8 @@ export class RuntimeController {
       ...(this.versionRequirement
         ? { versionRequirement: this.versionRequirement }
         : {}),
+      ...(this.working ? { working: true as const } : {}),
+      ...(goalsAtWork.length ? { goalsAtWork } : {}),
       settings: {
         theme: savedSettings.theme,
         hideThinking: savedSettings.hide_thinking,
@@ -4597,6 +4778,13 @@ export class RuntimeController {
         defaultEffort: (savedSettings.default_thinking || 'default') as Effort,
         enabledModels: savedSettings.enabled_models,
         doubleEscape: savedSettings.double_escape,
+        workflowAgents: maxWorkflowAgents(
+          process.env,
+          savedSettings.workflow_agents,
+        ),
+        ...(workflowAgentsSet() === undefined
+          ? {}
+          : { workflowAgentsFixed: true }),
         endpoint: settings.auth.base_url,
         ...(settings.auth.provider ? { provider: settings.auth.provider } : {}),
         protocol: isProtocol(settings.auth.protocol)
@@ -4632,6 +4820,19 @@ export class RuntimeController {
         hooksDisabled: runtime.hookCatalog.disabled,
       },
     };
+  }
+  /**
+   * The goal and the loops of the conversation on screen, from the runtime that has it open. One
+   * that may only read it, because another Circle had it, has none, also once that one is gone: it
+   * could not act on them. Where none has it open, the saved goal reads as opening would find it.
+   */
+  private goalAndLoops(id: string, owner: AgentRuntime | undefined) {
+    const saved = this.store.goal(id);
+    if (owner) return goalAndLoops(owner.automationView(), saved?.ms);
+    return goalAndLoops({
+      goal: goalView(saved && openedGoal(saved)),
+      loops: [],
+    });
   }
   // The terminal footer's numbers (src/tui/session_app.ts): usage over the whole session,
   // cost as formatCosts writes it, and the context of the last answer from this model.
@@ -4988,6 +5189,18 @@ export class RuntimeController {
       });
       this.notices.set(id, rows);
     }
+    if (event.kind === 'error' && event.payload.session_ownership_lost) {
+      // Another Circle has the conversation now: it is shown as any other one's, and taken back like it
+      const rows = this.notices.get(id) ?? [];
+      rows.push({
+        id: `taken-over-${randomUUID()}`,
+        after: runtime.store.get(id)?.head ?? null,
+        text: `✖ ${String(event.payload.message)}`,
+        at: event.ts,
+      });
+      this.notices.set(id, rows);
+      if (this.active === runtime) this.viewedSessionId ??= runtime.session.id;
+    }
     if (
       event.kind === 'info' &&
       !event.tags?.subagent &&
@@ -5241,6 +5454,11 @@ export class RuntimeController {
       eventSeq: event.seq,
       at: event.ts,
       parentRunId: event.parent_run_id ?? undefined,
+      ...(['run_end', 'run_error'].includes(event.kind) &&
+      !event.tags?.subagent &&
+      runtime.goalTellsEnd
+        ? { goalTells: true as const }
+        : {}),
     });
   }
   private wait(
@@ -5662,6 +5880,14 @@ export class RuntimeController {
         runtime.canContinueNetworkInterruptedTurn());
     return { stopped: { failure: failure.id, resumable } };
   }
+  /** As a turn that was cut off, once: a goal that was at work when the runtime crashed. */
+  private maybeContinueCutGoal(runtime: AgentRuntime | undefined): boolean {
+    return (
+      this.mayStartTurn(runtime) &&
+      this.cutGoals.delete(runtime!.session.id) &&
+      runtime!.continueCutGoal()
+    );
+  }
   private maybeContinueInterruptedTurn(
     runtime: AgentRuntime | undefined,
   ): boolean {
@@ -5835,6 +6061,9 @@ export class RuntimeController {
             ? { errorStatus: meta.status }
             : {}),
           ...(typeof meta?.code === 'string' ? { errorCode: meta.code } : {}),
+          ...(error instanceof SessionOccupiedError
+            ? { errorCode: 'SESSION_OCCUPIED', errorDetail: error.sessionId }
+            : {}),
           ...(errorDetail ? { errorDetail } : {}),
           ...(typeof meta?.scope === 'string' && meta.scope
             ? { errorScope: meta.scope }
@@ -6220,6 +6449,8 @@ export class RuntimeController {
     } catch {
       this.active = this.runtimes.create(this.startFolder());
     }
+    // One that was off screen let go of what it had: it is on screen again
+    this.active.resumeLease();
     this.workspaceSessions.set(
       this.active.options.workspace,
       this.active.session.id,
@@ -6609,6 +6840,7 @@ export class RuntimeController {
           !row.title &&
           !this.metadata.archivedAt(row.id) &&
           this.store.messages(row.id).length === 0 &&
+          !this.store.goal(row.id) &&
           this.runtimes.lifecycle(row.id) !== 'deleting' &&
           !this.runtimes.get(row.id)?.busy,
       );
@@ -6653,29 +6885,7 @@ export class RuntimeController {
     const kind = p.kind ?? 'steering';
     if (!['steering', 'follow-up', 'now'].includes(String(kind)))
       throw Error('invalid queue kind');
-    if (
-      p.attachments !== undefined &&
-      (!Array.isArray(p.attachments) || p.attachments.length > 16)
-    )
-      throw Error('invalid attachments');
-    const attachments = (
-      (p.attachments ?? []) as {
-        content: string;
-        mime: MediaAttachment['mime_type'];
-        name: string;
-      }[]
-    ).map((item) =>
-      attachmentFromBase64(
-        // up to the core's 20 MiB, as base64 behind a data: prefix
-        text(
-          item.content,
-          'attachment',
-          Math.ceil(MAX_MEDIA_BYTES / 3) * 4 + 100,
-        ).replace(/^data:[^;]+;base64,/, ''),
-        item.mime,
-        text(item.name, 'filename', 500),
-      ),
-    );
+    const attachments = givenMedia(p.attachments);
     const display =
       p.display === undefined ? undefined : text(p.display, 'display');
     // A command whose durable input is already recorded is a replay: it goes
@@ -6892,6 +7102,7 @@ export class RuntimeController {
         else this.workspacePath(workspace);
     if (
       this.viewedSessionId &&
+      !WITHOUT_CONVERSATION.has(command.name) &&
       ![
         'state',
         'close',
@@ -6922,11 +7133,9 @@ export class RuntimeController {
         throw Error('task conversations use their own worktree');
       // This acquires a lease only after the previous writer released it. A live
       // foreign writer rejects the action without touching the selected history.
-      this.workspacePath(row.workspace);
-      runtime = this.runtimes.open(row.workspace, row.id);
-      this.active = runtime;
-      this.viewedSessionId = undefined;
-      this.workspaceSessions.set(row.workspace, row.id);
+      if (!(await this.takeBackViewed(row)))
+        throw new SessionOccupiedError(row.id);
+      runtime = this.active;
     }
     if (
       this.runtimes.lifecycle(this.selectedSessionId) !== 'open' &&
@@ -7154,16 +7363,33 @@ export class RuntimeController {
             runtime.compaction.status !== 'running')
         )
           return {};
+        // The turn that it meant has ended, and the goal waits for background jobs: it goes on waiting
+        if (
+          !operationId &&
+          !runtime.busy &&
+          runtime.automationView().goal?.waits
+        )
+          return {};
         if (!operationId) this.jobWakes.get(runtime)?.snooze();
         const id = runtime.session.id;
         this.cancelling.add(id);
         try {
           await runtime.cancel({
-            keepQueue: false,
+            keepQueue: true,
             compactionOperationId: operationId,
           });
         } finally {
           this.cancelling.delete(id);
+        }
+        // What the turn had not read yet is sent next, one turn each, as esc in the terminal does it
+        if (
+          !runtime.isClosing &&
+          !runtime.busy &&
+          runtime.harness.pendingMessageCount
+        ) {
+          this.jobWakes.get(runtime)?.personSent();
+          const work = runtime.runPendingInputs();
+          if (work) this.track(work, runtime);
         }
         return {};
       }
@@ -7175,12 +7401,29 @@ export class RuntimeController {
           !isFolderTrusted(runtime.options.settings, runtime.options.workspace)
         )
           throw Error('trust the workspace before running Circle');
-        return {
-          notice: runtime.sessionAutomation(
-            p.name,
-            text(p.args ?? '', 'arguments'),
-          ),
-        };
+        // The card and the row act on the goal they show, never on one that took its place. Where
+        // nothing may be written, that is the reason that is said
+        if (
+          p.goal !== undefined &&
+          !runtime.viewOnly &&
+          !meansGoal(runtime.automationView().goal, p.goal)
+        )
+          throw new AutomationRefused('the goal has changed meanwhile');
+        const args = text(p.args ?? '', 'arguments');
+        // Read for the person, as the files of a message are: a saved secret in one reads as its name
+        const files = runtime.jobs.redact(
+          text(p.files ?? '', 'files'),
+          runtime.session.id,
+          [args],
+        );
+        const media = givenMedia(p.attachments);
+        const notice = runtime.sessionAutomation(
+          p.name,
+          args,
+          files || media.length ? { files, media } : undefined,
+        );
+        if (goalWent(notice)) this.jobWakes.get(runtime)?.snooze();
+        return { notice };
       }
       case 'send-queued': {
         this.track(
@@ -7228,16 +7471,24 @@ export class RuntimeController {
         return runtime.jobs.backgroundForeground();
       case 'new-session': {
         const previous = this.selectedSessionId;
+        // `/new` typed in a conversation takes its goal and its loops away. The new session
+        // button only opens another one beside it.
+        const left =
+          p.leaves === undefined
+            ? undefined
+            : this.runtimes.get(text(p.leaves, 'session', 200));
         // Work with no project of its own gets a task folder; a project keeps its
         // own sessions together. The draft conversation the app fell back to is not
         // this task's, so it stays where it was, ready for the next loose question.
-        const task = await this.projectlessTask(runtime, previous);
+        const task = await this.projectlessTask(runtime, previous, left);
         if (task) return { sessionId: task.session.id };
         this.workspaceRoot(this.selectedWorkspace);
         if ((await this.unusedSession(previous)) && !this.viewedSessionId)
           return { sessionId: previous };
         const owner = this.runtimes.create(this.selectedWorkspace);
         await this.carryExtensions(owner, previous);
+        // While it still holds what it leaves
+        this.leaveForNew(left, owner);
         this.selectRuntime(owner);
         if (previous !== owner.session.id) await this.dropUnused(previous);
         return { sessionId: owner.session.id };
@@ -7267,7 +7518,8 @@ export class RuntimeController {
           if (previous !== id) owner.reopened();
           this.selectRuntime(owner);
           if (previous !== id) await this.dropUnused(previous);
-          this.maybeContinueInterruptedTurn(owner);
+          if (!this.maybeContinueCutGoal(owner))
+            this.maybeContinueInterruptedTurn(owner);
         } catch (error) {
           if (!(error instanceof SessionOccupiedError)) throw error;
           const leaving = this.runtimes.get(previous);
@@ -7790,6 +8042,11 @@ export class RuntimeController {
               throw Error('invalid shortcut');
             settings.double_escape =
               data.doubleEscape as CircleSettings['double_escape'];
+          }
+          if (data.workflowAgents !== undefined) {
+            if (!isWorkflowAgents(data.workflowAgents))
+              throw Error('the number of subagents is from 1 to 256');
+            settings.workflow_agents = data.workflowAgents;
           }
           for (const [ui, core] of [
             ['enabledModels', 'enabled_models'],
@@ -8324,6 +8581,9 @@ export class RuntimeController {
               this.track(
                 runtime.harness.run(
                   runtime.jobs.redact(prompt, runtime.session.id, [args]),
+                  undefined,
+                  undefined,
+                  {},
                 ),
                 runtime,
               );
@@ -8777,6 +9037,7 @@ export class RuntimeController {
   private async closeAll(): Promise<void> {
     this.persistLocation();
     this.closing = true;
+    clearTimeout(this.viewedWatch);
     this.planUsage.stop();
     for (const runtime of this.runtimes.values()) runtime.beginClose();
     for (const runtime of this.taskRuntimes.values()) runtime.beginClose();

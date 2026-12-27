@@ -102,12 +102,14 @@ export function desktopAutomationText(notice: AutomationNotice): string {
       const cadence = interval
         ? t(units[interval[2]!]!, { n: interval[1]! })
         : t('adaptive');
-      return t('{id} · {interval} · next run {time} · {prompt}', {
-        id: loop.id,
-        interval: cadence,
-        time: fullTime(new Date(loop.due).toISOString())!,
-        prompt: loop.prompt,
-      });
+      // Not in the future: it runs, or waits for the turn to end
+      const due =
+        loop.due > Date.now()
+          ? t('next run {time}', {
+              time: fullTime(new Date(loop.due).toISOString())!,
+            })
+          : t('due now');
+      return [loop.id, cadence, due, loop.prompt].join(' · ');
     })
     .join('\n');
 }

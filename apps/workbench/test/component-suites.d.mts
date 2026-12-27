@@ -3,7 +3,10 @@ export function componentShard<T>(
   suites: readonly T[],
   index: number,
   count: number,
+  nameOf?: (suite: T) => string,
 ): T[];
+export const SUITE_SECONDS: Readonly<Record<string, number>>;
+export const OTHER_SECONDS: number;
 export interface ComponentSuiteResult {
   file: string;
   directory: string;

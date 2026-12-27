@@ -1,5 +1,5 @@
 import { ERROR_PARTS, errorClass } from 'circle-design/components/error-state';
-import { SECTION_PARTS } from 'circle-design/components/section';
+import { SECTION_PARTS, SETTING_PARTS } from 'circle-design/components/section';
 import { BASE } from 'circle-design/base';
 import { CircleAlert } from 'lucide-react';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
@@ -68,12 +68,12 @@ export function TaskLimitsSettings({ sessionId }: { sessionId: string }) {
     >
       <h2 className={SECTION_PARTS.title}>{t('parallel tasks')}</h2>
       <div className={SETTING}>
-        <label htmlFor={id}>
-          {t('agents at once')}
-          <small>
+        <span className={SETTING_PARTS.text}>
+          <label htmlFor={id}>{t('agents at once')}</label>
+          <small className={SETTING_PARTS.hint}>
             {t('how many task agents can work at the same time, 1 to 32')}
           </small>
-        </label>
+        </span>
         <input
           id={id}
           className={`${FIELD} task-limits-input`}

@@ -109,6 +109,7 @@ function mentionedFiles(
  * `problems`, so the message itself still goes.
  * A PNG scaled down to send is named with both sizes, as `read_file` names one. `given` are
  * files sent with the prompt rather than named in it (the desktop's), taken the same way.
+ * `named` is the text whose mentions count, when it is not the whole prompt.
  */
 export async function attachPrompt(
   text: string,
@@ -119,6 +120,7 @@ export async function attachPrompt(
   given: MediaAttachment[] = [],
   save?: (item: MediaAttachment) => string,
   shown?: (body: string) => string,
+  named = text,
 ): Promise<{
   message: Pick<Message, 'content' | 'attachments' | 'inlined'>;
   leftOut: number;
@@ -133,7 +135,7 @@ export async function attachPrompt(
   const savedImages: string[] = [];
   const seen = new Set<string>();
   let leftOut = 0;
-  for (const raw of mentions(text)) {
+  for (const raw of mentions(named)) {
     let full: string;
     try {
       full = realpathSync(resolve(root, expandUser(raw)));
@@ -207,7 +209,7 @@ export async function attachPrompt(
   signal.throwIfAborted();
   validateAttachments(attachments);
   const files = mentionedFiles(
-    text,
+    named,
     root,
     (path) => allowed(path) && !mediaType(path),
     shown,

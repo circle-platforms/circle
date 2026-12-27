@@ -36,7 +36,7 @@ import {
   mightBeStaleTitle,
   repairedTitle,
 } from './session_title.js';
-import type { SessionGoal } from './session_automation.js';
+import { readGoal, type SessionGoal } from './session_goal.js';
 import type { AgentOrigin } from './workflows.js';
 export interface Session {
   id: string;
@@ -122,6 +122,16 @@ interface KeptContext {
   state: ContextState;
   from: 'version' | 'legacy' | 'nothing';
 }
+/** What a request cost that no message of the conversation holds: a question beside its turns. */
+export interface SessionCall {
+  model: string;
+  usage: import('./types.js').Usage;
+  /** False when the endpoint did not say what it read from its cache. */
+  cacheReported?: boolean;
+  cost?: import('./pricing.js').PriceReceipt;
+  /** An answer that could not be used: why, and what it said, cut to 2,000 characters. */
+  unusable?: { why: string; said: string; at: number };
+}
 export const emptyContextState = (): ContextState => ({
   prunedIds: [],
   stripThinkingIds: [],
@@ -203,6 +213,8 @@ function openDatabase(
       CREATE TABLE IF NOT EXISTS context_versions (version INTEGER PRIMARY KEY AUTOINCREMENT, checkpoint_id TEXT NOT NULL REFERENCES checkpoints(id) ON DELETE CASCADE, state TEXT NOT NULL, created REAL NOT NULL);
       CREATE INDEX IF NOT EXISTS context_versions_checkpoint ON context_versions(checkpoint_id, version);
       CREATE TABLE IF NOT EXISTS session_goals (session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE, goal TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS session_calls (session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE, call TEXT NOT NULL);
+      CREATE INDEX IF NOT EXISTS session_calls_session ON session_calls(session_id);
       CREATE TABLE IF NOT EXISTS labels (session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE, message_id TEXT NOT NULL, label TEXT NOT NULL, PRIMARY KEY(session_id, message_id));
       `,
       );
@@ -448,7 +460,7 @@ export class CheckpointStore {
   /** Sessions kept in memory until the first message, so an unused /new leaves no row. */
   private deferred = new Map<string, Session>();
   /**
-   * Delete untitled sessions that never received a message. A live runtime still
+   * Delete untitled sessions that never received a message and have no goal. A live runtime still
    * holds the lease, so opening another store does not remove a conversation
    * that simply has not been written yet. The terminal calls this on startup.
    */
@@ -456,7 +468,7 @@ export class CheckpointStore {
     const ids = (
       this.db
         .prepare(
-          `SELECT id FROM sessions WHERE parent_id IS NULL AND head IS NULL AND title = '' AND NOT EXISTS (SELECT 1 FROM input_outbox WHERE session_id = sessions.id AND state IN ('queued','recovery_pending'))`,
+          `SELECT id FROM sessions WHERE parent_id IS NULL AND head IS NULL AND title = '' AND NOT EXISTS (SELECT 1 FROM session_goals WHERE session_id = sessions.id) AND NOT EXISTS (SELECT 1 FROM input_outbox WHERE session_id = sessions.id AND state IN ('queued','recovery_pending'))`,
         )
         .all() as { id: string }[]
     ).filter(({ id }) => !this.home || !sessionOccupied(this.home, id));
@@ -514,18 +526,22 @@ export class CheckpointStore {
   dropDeferred(sessionId: string): void {
     if (this.deferred.delete(sessionId)) this.wrote([sessionId]);
   }
-  /** Hold execution ownership through turns, background tasks and shutdown. */
+  /** Hold execution ownership through turns, background tasks and shutdown. `wait`: see acquireSessionLease. */
   claimSession(
     sessionId: string,
     onCompromised?: (error: Error) => void,
+    options?: { wait?: boolean },
   ): void {
     if (!this.home) return;
     const fresh = !this.ownership.has(sessionId);
     if (fresh)
       this.ownership.set(
         sessionId,
-        acquireSessionLease(this.home, sessionId, (error) =>
-          this.ownershipHandlers.get(sessionId)?.(error),
+        acquireSessionLease(
+          this.home,
+          sessionId,
+          (error) => this.ownershipHandlers.get(sessionId)?.(error),
+          options,
         ),
       );
     if (onCompromised) this.ownershipHandlers.set(sessionId, onCompromised);
@@ -542,7 +558,10 @@ export class CheckpointStore {
       for (const id of [...new Set(sessionIds)].sort()) {
         const owned = this.ownership.get(id);
         if (owned) owned.assertActive();
-        else if (this.home) temporary.push(acquireSessionLease(this.home, id));
+        else if (this.home)
+          temporary.push(
+            acquireSessionLease(this.home, id, undefined, { brief: true }),
+          );
       }
       return operation();
     } finally {
@@ -696,7 +715,7 @@ export class CheckpointStore {
       ? ''
       : empty
         ? 'AND parent_id IS NULL'
-        : "AND parent_id IS NULL AND NOT (head IS NULL AND title = '' AND NOT EXISTS (SELECT 1 FROM input_outbox WHERE session_id = sessions.id AND state IN ('queued','recovery_pending')))";
+        : "AND parent_id IS NULL AND NOT (head IS NULL AND title = '' AND NOT EXISTS (SELECT 1 FROM session_goals WHERE session_id = sessions.id) AND NOT EXISTS (SELECT 1 FROM input_outbox WHERE session_id = sessions.id AND state IN ('queued','recovery_pending')))";
     return (workspace
       ? this.db
           .prepare(
@@ -1641,6 +1660,7 @@ export class CheckpointStore {
         message.internal !== 'hook_notice' &&
         message.internal !== 'instructions' &&
         message.internal !== 'workspace-folder' &&
+        message.internal !== 'goal-note' &&
         message.internal !== 'restored',
     );
     if (!last) return false;
@@ -1682,11 +1702,12 @@ export class CheckpointStore {
       return true;
     });
   }
+  /** The goal saved with a session; none when its record cannot be read. */
   goal(sessionId: string): SessionGoal | undefined {
     const row = this.db
       .prepare('SELECT goal FROM session_goals WHERE session_id=?')
       .get(sessionId);
-    return row ? (JSON.parse(String(row.goal)) as SessionGoal) : undefined;
+    return row ? readGoal(String(row.goal)) : undefined;
   }
   setGoal(sessionId: string, goal?: SessionGoal): void {
     this.writing([sessionId], () => {
@@ -1703,6 +1724,19 @@ export class CheckpointStore {
           .run(sessionId, JSON.stringify(goal));
       }
     });
+  }
+  addCall(sessionId: string, call: SessionCall): void {
+    this.writing([sessionId], () => {
+      this.db
+        .prepare('INSERT INTO session_calls VALUES (?,?)')
+        .run(sessionId, JSON.stringify(call));
+    });
+  }
+  calls(sessionId: string): SessionCall[] {
+    return this.db
+      .prepare('SELECT call FROM session_calls WHERE session_id=?')
+      .all(sessionId)
+      .map((row) => JSON.parse(String(row.call)) as SessionCall);
   }
   /** Persist a recoverable model pause (`quota` | `auth` | `rate_limit`) across process restarts. */
   setPausedTurn(pause: ModelPauseState): void {

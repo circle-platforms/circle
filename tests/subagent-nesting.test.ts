@@ -169,6 +169,7 @@ test('a subagent starts subagents of its own three layers deep, each layer works
       'question',
       'plan_enter',
       'plan_exit',
+      'goal',
       'compact_conversation',
     ])
       assert.ok(!offered.includes(tool), `${layer} has no ${tool}`);

@@ -13,7 +13,8 @@ export interface JobWakeHost {
   occupied(): boolean;
   closed(): boolean;
   start(owed: boolean): Promise<unknown>;
-  holding?(hold: JobHold): void;
+  /** False when a turn is coming all the same: it is asked again until the notices are read. */
+  holding?(hold: JobHold): void | false;
 }
 
 const SETTLE_MS = 1000;
@@ -45,6 +46,15 @@ export class JobWake {
   ) {}
   get snoozed(): boolean {
     return this.held;
+  }
+  /** A turn is to read what ended: it has been held up only for a moment. */
+  get due(): boolean {
+    return (
+      !this.held &&
+      this.wakes < this.most &&
+      !this.host.closed() &&
+      (this.owed || this.host.hasNotice())
+    );
   }
   get wakesInARow(): number {
     return this.wakes;
@@ -110,10 +120,11 @@ export class JobWake {
       this.look();
       return;
     }
-    this.told = true;
-    this.host.holding(
-      this.held ? { why: 'stopped' } : { why: 'limit', most: this.most },
-    );
+    this.told =
+      this.host.holding(
+        this.held ? { why: 'stopped' } : { why: 'limit', most: this.most },
+      ) !== false;
+    if (!this.told) this.look();
   }
   private look(): void {
     if (!this.options.timed) return;
@@ -135,6 +146,14 @@ export function unsaidNotices(
   return news;
 }
 
+/** How long print mode waits for jobs, in milliseconds (CIRCLE_JOB_WAIT, in seconds). */
+export function jobWaitMs(): number {
+  const configured = Number(process.env.CIRCLE_JOB_WAIT ?? 1800);
+  return (
+    (Number.isFinite(configured) && configured >= 0 ? configured : 1800) * 1000
+  );
+}
+
 export async function answerJobsBeforeLeaving(
   runtime: Pick<AgentRuntime, 'jobs' | 'session'>,
   options: {
@@ -145,10 +164,7 @@ export async function answerJobsBeforeLeaving(
   },
 ): Promise<JobHold | undefined> {
   const carryOn = options.carryOn ?? (() => true);
-  const configured = Number(process.env.CIRCLE_JOB_WAIT ?? 1800);
-  const deadline =
-    Date.now() +
-    (Number.isFinite(configured) && configured >= 0 ? configured : 1800) * 1000;
+  const deadline = Date.now() + jobWaitMs();
   for (const job of runtime.jobs
     .list()
     .filter((job) => job.kind === 'adopted' && job.status === 'running'))

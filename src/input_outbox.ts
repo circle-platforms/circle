@@ -14,6 +14,8 @@ export interface InputPayload {
   attachmentOffset?: number;
   pastes?: Record<string, string>;
   attachments?: MediaAttachment[];
+  /** Circle or an extension sends it in the place of the person: it is no message of theirs. */
+  automatic?: true;
 }
 export interface StoredInput {
   id: string;

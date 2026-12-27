@@ -200,6 +200,7 @@ type InternalKind =
   | 'jobs'
   | 'question'
   | 'plan mode'
+  | 'goal'
   | 'skill';
 
 /** Circle's own tools by what they are for. A tool from elsewhere keeps its name. */
@@ -211,6 +212,7 @@ function internalKind(tool: string): InternalKind | undefined {
   if (JOBS.includes(tool)) return 'jobs';
   if (tool === 'question') return 'question';
   if (PLAN_MODE.includes(tool)) return 'plan mode';
+  if (tool === 'goal') return 'goal';
   if (tool === 'skill') return 'skill';
   return undefined;
 }
@@ -240,6 +242,8 @@ export function internalToolTitle(tool: string): string | undefined {
       return t('ask a question');
     case 'plan mode':
       return t('plan mode');
+    case 'goal':
+      return t('change the goal');
     case 'skill':
       return t('load a skill');
     default:
@@ -254,6 +258,7 @@ function internalPhrase(kind: InternalKind): string {
   if (kind === 'jobs') return t('checked background jobs');
   if (kind === 'question') return t('asked a question');
   if (kind === 'plan mode') return t('changed plan mode');
+  if (kind === 'goal') return t('changed the goal');
   if (kind === 'skill') return t('loaded a skill');
   return t('updated the plan');
 }

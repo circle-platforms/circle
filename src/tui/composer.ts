@@ -412,6 +412,13 @@ export class Composer {
     this.nextPaste = Math.max(this.nextPaste - 1, ...this.pastes.keys()) + 1;
     this.state.completion = undefined;
   }
+  /** Moves what was typed here to the box of another conversation, with the cursor at its end. */
+  handOver(to: Composer): void {
+    const text = this.state.draft;
+    if (!text) return;
+    to.restore(text, this.pastesOf(text));
+    this.clear();
+  }
   /** Text taken back into the box with the pastes its placeholders stand for; the box's own pastes stay. */
   putBack(text: string, pastes: Record<string, string> = {}): void {
     for (const [id, content] of Object.entries(pastes))
