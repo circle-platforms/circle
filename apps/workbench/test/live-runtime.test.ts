@@ -221,6 +221,21 @@ test('a refused goal puts its line back into the message box it was typed in, un
   await assert.rejects(runtime.send('steering'));
   assert.equal(draft(), 'a message', 'what was typed meanwhile stays');
 
+  // Whatever the cause: the folder is not trusted, or it is gone
+  refuse('trust this workspace before running Circle', 'folder-untrusted');
+  for (const line of [
+    '/goal port the printer',
+    '/goal edit --budget 5 port it',
+    '/goal resume please',
+  ]) {
+    type(line);
+    await assert.rejects(runtime.send('steering'), /trust/);
+    assert.equal(draft(), line);
+  }
+  type('/goal resume');
+  await assert.rejects(runtime.send('steering'), /trust/);
+  assert.equal(draft(), '');
+
   // A command without words of its own is not worth keeping, as in the terminal
   refuse('out of budget · /goal edit --budget N', 'goal-refused');
   type('/goal resume');

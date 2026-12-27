@@ -43,6 +43,7 @@ import { t } from '../i18n/index.ts';
 import { presentHostError } from './host-error.ts';
 import { SessionActionError } from './action-error';
 import { desktopAutomationText, runtimeStoppedNotice } from './runtime-notice';
+import { holdsWords } from './goal';
 import { armComposerFocus, cancelComposerFocus } from './composer-focus';
 import { sessionHasContent } from './session-management';
 import { folderErrorText, folderProblemText } from './folder-problem';
@@ -1379,8 +1380,9 @@ export class LiveRuntime implements RuntimePort {
       } catch (error) {
         // The words of a refused goal go back to the box, unless others are there by now
         if (
-          error instanceof SessionActionError &&
-          error.code === GOAL_TEXT_REFUSED
+          (error instanceof SessionActionError &&
+            error.code === GOAL_TEXT_REFUSED) ||
+          (slash.name === 'goal' && holdsWords(slash.args))
         )
           this.change((state) => {
             const target = state.sessions.find(

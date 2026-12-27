@@ -6,6 +6,7 @@ import {
 import {
   AutomationRefused,
   checkObjective,
+  parseGoalCommand,
   pausedItself,
 } from '../../../../src/session_goal';
 import { t, tn } from '../i18n';
@@ -115,6 +116,14 @@ export const pausedWhy = ({ pause }: GoalState): string =>
 /** Which background jobs an active goal waits for, and when it looks at them next. */
 export const waitsFor = ({ waits }: GoalState): string =>
   waits ? waitWords(waits, t) : '';
+/** Whether what follows `/goal` holds words of the person's: a text or a budget, also one that is not understood. */
+export function holdsWords(args: string): boolean {
+  try {
+    return ['set', 'edit'].includes(parseGoalCommand(args).do);
+  } catch {
+    return true;
+  }
+}
 /** One line says no more of a pause that the person made. */
 export const stoppedItself = ({ pause }: GoalState): boolean =>
   pausedItself(pause);
