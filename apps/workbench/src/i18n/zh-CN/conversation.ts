@@ -63,7 +63,7 @@ export const conversation: Record<string, string> = {
   'no goal · /goal OBJECTIVE': '没有目标。输入 /goal 目标 来设定',
   'the goal has ended · /goal OBJECTIVE':
     '目标已结束。输入 /goal 目标 来设定新的目标',
-  'a goal has at most 8,000 characters · put the rest in a file and name it with @':
+  'over 8,000 characters · put the rest in a file, name it with @':
     '目标最多 8,000 个字符。请把其余内容放进文件，再用 @ 引用',
   'a goal that starts with a control word needs -- · /goal -- OBJECTIVE':
     '以控制词开头的目标需要加 --：/goal -- 目标',

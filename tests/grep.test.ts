@@ -213,6 +213,14 @@ test('a search that finds nothing says what it would find if case did not count,
   );
   assert.equal(await said({ pattern: 'QUIC', glob: '*.txt' }), all);
   assert.equal(await said({ pattern: 'QUIC|QUic', glob: '*.txt' }), all);
+  // It does not read a large folder for ever: what it says is then a part
+  let now = Date.now();
+  const time = t.mock.method(Date, 'now', () => (now += 300));
+  assert.match(
+    (await said({ pattern: 'QUIC', glob: '*.txt' }))!,
+    /at least \d lines? in 1 file would match/,
+  );
+  time.mock.restore();
   // Spelled as a pattern that finds it
   assert.match(
     (await said({ pattern: 'http3.*LISTENER' }))!,

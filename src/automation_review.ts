@@ -182,7 +182,7 @@ Answer with one JSON object and nothing else: {"status": "…", "reason": "…"}
 status:
 - "complete": every part of the goal is met, and the conversation shows it.
 - "continue": something is left to do or to check${jobs.length ? ', and part of it can be done now, while the jobs run' : ''}.
-${jobs.length ? '- "wait": something is left, and all of it needs the result of a background job that still runs.\n' : ''}- "blocked": only the user or an outside event can move it on${jobs.length ? ', and not one of the jobs' : ''}.
+${jobs.length ? '- "wait": something is left, and all of it needs the result of a background job that still runs.\n' : ''}- "blocked": only the user or an outside event can move it on${jobs.length ? ': nothing can be done now, and no result of a job that runs will change that' : ''}.
 - "impossible": the conversation shows that the goal cannot be met.
 - "limit": a limit written in the goal, such as a number of turns or minutes, is reached.
 reason: one or two sentences in the language of the goal. Name the result that shows it, or what is missing.

@@ -21,6 +21,10 @@ All notable changes to Circle are listed here, newest first. Circle generally fo
 - **`/jobs` lists the goal and the loops too**, and `ctrl+k` there pauses the goal or stops a loop with the check it is running. `/loop` gives the times of this computer's clock.
 - **Programs are told of goals.** `--mode json` has a `goal` event, and in RPC mode `agent_settled` comes only once a goal that a prompt resumed has ended or paused.
 - **A workflow's step says that it is being done only while it runs.** In Chinese its name begins with `正在`: `正在编写 06 号` is listed as `编写 06 号` while it waits and once it has ended, in the terminal, in the desktop application and in the run's output.
+- **In the desktop application `esc` does one thing at a press.** It pauses a goal only while the goal works, in a turn or a review. Closing a panel, the search or a list, clearing a draft, or pressing it while the goal waits for background jobs no longer stops the goal; its buttons do that at any time.
+- **A goal sends one notification of the desktop application**, when it is met, cannot be met or pauses by itself, with the reason, instead of `Circle finished` after every turn.
+- **In `auto` mode the desktop application installs a required update only once nothing is at work**: no turn, goal, loop or background job. It is downloaded meanwhile, and **restart to update** installs it at once.
+- **What a typed command answers stays in the conversation** of the desktop application, also when the turn stops or the next one starts.
 - **`grep` gives the paths of the project without a leading slash.** The other file tools read such a path from the root of the computer, so a model that passed one on found nothing.
 
 ### Fixed
@@ -28,6 +32,11 @@ All notable changes to Circle are listed here, newest first. Circle generally fo
 - **The model hears that a goal goes on, is cleared or has ended.** After a pause and `/goal resume` it still read that the goal was paused, and after `/goal clear` or `/new` the end of a background job made it go on with the goal, for up to twenty turns. Such a job now waits for your next message.
 - **What you type right after `/new` goes to the new session**, also while that one is still opening.
 - **A session with a goal and no message yet is listed**, and is not removed when Circle starts.
+- **A goal whose Circle ended unexpectedly says so**, instead of that Circle was closed. Where the desktop application starts its stopped runtime again by itself, the goal goes on, once, and the conversation says so.
+- **A conversation that a terminal has taken over is view only in the desktop application**, also when it had been open there before. A message sent to it used to vanish; it now stays in the box, and the conversation can be used again once the terminal has closed it.
+- **`shift+tab` on a button of the desktop application goes back to the control before it**, and changes the approval mode only from the message box or where nothing has the keyboard.
+- **A `/goal` line that is refused goes back to the message box** of the desktop application whatever refused it, also in a folder that is not trusted or is gone.
+- **After a compaction files that no longer fit are left out** instead of ending the turn with an error.
 - **A turn of a goal that Circle was closed in is not taken up again** once the goal has been cleared.
 - **A goal no longer stops for one review that cannot be read.** An answer with words around its verdict or with unescaped quotation marks in it is read, and one that breaks off or that is no verdict is asked for once more. If that one cannot be read either, the goal goes on as not met yet; only three such reviews in a row pause it, and the line says so and names `/goal resume`. What the model answered is kept with the conversation, up to 2,000 characters.
 - **The cursor does not jump about while a conversation scrolls**, in a terminal that draws in the middle of a frame. It is hidden while Circle writes the rows and is back in the input box after them.

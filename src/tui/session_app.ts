@@ -1922,7 +1922,12 @@ export class SessionApp {
             if (completed !== undefined)
               this.addNotice(`plan completed · ${completed} steps`);
           }
-          if (['job_started', 'job_updated', 'job_ended'].includes(event.kind))
+          // The goal and the loops stand in that list too
+          if (
+            ['job_started', 'job_updated', 'job_ended'].includes(event.kind) ||
+            event.payload.automation_notice ||
+            event.payload.automation_changed
+          )
             this.refreshJobsList();
           // A background subagent reports every step on its job's row
           if (event.kind === 'job_updated') coalesce = true;

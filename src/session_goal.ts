@@ -345,7 +345,7 @@ const CONTROLS: Record<string, 'status' | 'pause' | 'resume' | 'clear'> = {
 export function checkObjective(text: string): string {
   if (Array.from(text).length > MOST_GOAL_CHARS)
     throw new AutomationRefused(
-      'a goal has at most 8,000 characters · put the rest in a file and name it with @',
+      'over 8,000 characters · put the rest in a file, name it with @',
       true,
     );
   return text;

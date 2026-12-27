@@ -1415,20 +1415,17 @@ Do not work on it unless the user asks for it. If they do, call goal with resume
     const stuck =
       this.idleTurns >= MOST_IDLE_TURNS ||
       this.readingTurns >= MOST_READING_TURNS;
-    // What only an outside event can move on may be what a job that still runs will bring
     const waits =
-      (status === 'wait' ||
-        status === 'blocked' ||
-        (status === 'continue' && stuck)) &&
+      (status === 'wait' || (status === 'continue' && stuck)) &&
       this.waitForJobs(status === 'continue');
     if (!waits) this.waiting = undefined;
     const next = reviewedGoal(goal, {
       turn: goal.turns,
       model,
-      verdict: waits || status === 'wait' ? 'continue' : status,
+      verdict: status === 'wait' ? 'continue' : status,
       reason,
     });
-    if (status === 'blocked' && !waits) {
+    if (status === 'blocked') {
       if (this.record(pausedGoal(next, 'blocked', reason))) this.tell('paused');
     } else if (next.status !== 'active') {
       if (this.record(next)) this.tell('ended');

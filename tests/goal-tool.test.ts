@@ -441,7 +441,7 @@ for (const [name, state, args, says] of [
     'edit with too long a text',
     PAUSED,
     { action: 'edit', objective: 'x'.repeat(8_001) },
-    /at most 8,000 characters/,
+    /over 8,000 characters/,
   ],
   [
     'resume with another text',

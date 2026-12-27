@@ -449,6 +449,17 @@ test('/jobs lists the goal and the loops above the jobs; ctrl+k pauses the goal 
   await s.when(() => /\/goal resume · \/goal edit/.test(s.notices()));
   assert.equal(s.app.state.picker, undefined);
 });
+test('an open /jobs list says at once that the goal was paused, with no job to follow', async (t) => {
+  const s = await terminal(t, [reply('done'), hangs]);
+  s.enter('/goal long work');
+  await s.when(() => s.app.runtime!.automationView().goal?.doing === 'review');
+  s.enter('/jobs');
+  await s.when(() => s.app.state.picker !== undefined);
+  const list = s.app.state.picker!;
+  assert.match(list.items[0]!.meta!, /^active/);
+  s.app.runtime!.giveUpGoal('the key is missing');
+  assert.match(list.items[0]!.meta!, /^paused/);
+});
 test('a long title in /jobs is cut, so that every row shows how it stands, and the search finds all of it', async (t) => {
   const s = await terminal(t, [hangs]);
   s.enter(`/goal ${'port the parser '.repeat(2)}and the printer`);

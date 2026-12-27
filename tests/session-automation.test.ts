@@ -1829,7 +1829,7 @@ test('a goal is reviewed when a turn ends beside a job that runs, once for each 
   assert.equal(d.beside.length, 2);
   assert.equal(d.automation.view.goal?.doing, 'jobs');
 });
-test('a goal that is met ends although a server that it started runs on, and one that only a job can move on waits for it', async (t) => {
+test('a goal that is met ends although a server that it started runs on, one that needs a job waits for it, and one that needs the person pauses', async (t) => {
   const tick = clock(t);
   const met = driver(t, {
     asksBeside: true,
@@ -1842,23 +1842,38 @@ test('a goal that is met ends although a server that it started runs on, and one
   assert.equal(met.goal()?.status, 'complete');
   assert.equal(met.goal()?.turns, 1);
 
-  const blocked = driver(t, {
+  const needs = driver(t, {
     asksBeside: true,
-    replies: [verdict('blocked', 'the deploy has to end first')],
+    replies: [verdict('wait', 'the deploy has to end first')],
   });
-  blocked.state.jobs = ['J1 · deploy'];
-  blocked.automation.goalCommand('deploy it');
+  needs.state.jobs = ['J1 · deploy'];
+  needs.automation.goalCommand('deploy it');
   await tick(0);
   await tick(0);
-  assert.equal(blocked.goal()?.status, 'active');
-  assert.deepEqual(blocked.automation.view.goal?.waits?.jobs, ['J1']);
+  assert.equal(needs.goal()?.status, 'active');
+  assert.deepEqual(needs.automation.view.goal?.waits?.jobs, ['J1']);
   // Paused and resumed it waits on: no turn and no review for what did not change
-  blocked.automation.goalCommand('pause');
-  blocked.automation.goalCommand('resume');
+  needs.automation.goalCommand('pause');
+  needs.automation.goalCommand('resume');
   await tick(0);
-  assert.deepEqual(blocked.automation.view.goal?.waits?.jobs, ['J1']);
-  assert.equal(blocked.runs.length, 1);
-  assert.equal(blocked.model.requests.length, 1);
+  assert.deepEqual(needs.automation.view.goal?.waits?.jobs, ['J1']);
+  assert.equal(needs.runs.length, 1);
+  assert.equal(needs.model.requests.length, 1);
+
+  // What only the person has is asked for at once, whatever runs
+  const locked = driver(t, {
+    asksBeside: true,
+    replies: [verdict('blocked', 'the password is missing')],
+  });
+  locked.state.jobs = ['J1 · dev server'];
+  locked.automation.goalCommand('mend the login page');
+  await tick(0);
+  await tick(0);
+  assert.equal(locked.goal()?.pause?.by, 'blocked');
+  assert.match(
+    locked.model.requests[0]!.messages[0]!.content,
+    /"wait": .*needs the result of a background job.*\n- "blocked": .*no result of a job that runs will change that/,
+  );
 });
 test('a goal that waits for background jobs looks at them after 30 minutes, 1 hour and 2 hours, and every 2 hours from then on', async (t) => {
   const tick = clock(t);

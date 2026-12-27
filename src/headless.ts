@@ -14,6 +14,7 @@ import {
   automationText,
   type AutomationNotice,
 } from './session_automation_text.js';
+import { isGoalPrompt } from './session_goal.js';
 import { UsageError } from './usage_error.js';
 /** What a goal's line in the conversation tells, for a program: how it stands after the event. */
 function goalRecord(
@@ -547,7 +548,9 @@ export async function runLine(
       }
       if (/^\/[A-Za-z-]+(?:\s|$)/.test(line)) {
         process.stderr.write(
-          'This command works in the full-screen interface only.\n',
+          isGoalPrompt(line)
+            ? 'A goal works in the full-screen interface, or without one as circle -p "/goal OBJECTIVE".\n'
+            : 'This command works in the full-screen interface only.\n',
         );
         continue;
       }

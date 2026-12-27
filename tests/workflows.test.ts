@@ -707,6 +707,11 @@ return results.length`;
       },
     });
     await runtime.initialize();
+    // The model is told the number that holds
+    assert.match(
+      runtime.allTools.find(({ name }) => name === 'workflow')!.description,
+      /At most 3 agents run at once/,
+    );
     await runtime.harness.run('go');
     const { job } = started(runtime, 'w1');
     await until(() => working === 3);

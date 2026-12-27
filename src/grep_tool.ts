@@ -137,13 +137,20 @@ function spelledIn(line: string, folded: string[][]): string | undefined {
   return undefined;
 }
 const SPELLINGS = 3;
-function otherCaseNote(lines: number, files: number, as: Set<string>): string {
+/** How long a search that found nothing looks for the text in another case. */
+const OTHER_CASE_MS = 1000;
+function otherCaseNote(
+  lines: number,
+  files: number,
+  as: Set<string>,
+  whole: boolean,
+): string {
   const many = (count: number, one: string): string =>
     `${count} ${one}${count === 1 ? '' : 's'}`;
   const shown = [...as].slice(0, SPELLINGS).map((text) => `\`${text}\``);
   const more = as.size - shown.length;
   return (
-    `Note: the search is case-sensitive. Ignoring case, ${many(lines, 'line')} in ` +
+    `Note: the search is case-sensitive. Ignoring case, ${whole ? '' : 'at least '}${many(lines, 'line')} in ` +
     `${many(files, 'file')} would match, written ${shown.join(', ')}` +
     `${more > 0 ? ` and ${many(more, 'other way')}` : ''}.`
   );
@@ -446,8 +453,15 @@ export async function grepSearch(
     let lines = 0;
     let found = 0;
     const as = new Set<string>();
+    // It reads every file once more, and nothing else runs meanwhile
+    const until = Date.now() + OTHER_CASE_MS;
+    let whole = true;
     for (const file of files) {
       signal.throwIfAborted();
+      if (Date.now() > until) {
+        whole = false;
+        break;
+      }
       const read = readSearchableFile(sandbox, file, root, directory);
       if (!('data' in read)) continue;
       const text = decoded(read.data);
@@ -463,7 +477,7 @@ export async function grepSearch(
       }
       if (lines > before) found++;
     }
-    return lines ? otherCaseNote(lines, found, as) : undefined;
+    return lines ? otherCaseNote(lines, found, as, whole) : undefined;
   };
   if (!directory && !results.size) {
     const reason = SKIP_REASONS.find((reason) => counts[reason] > 0);

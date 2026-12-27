@@ -4589,11 +4589,17 @@ export class AgentRuntime {
     const saved = this.savedWorkflows().workflows;
     const said = (text: string) =>
       shownPart(text, 0, MAX_DESCRIPTION, (text) => this.redact(text));
+    const most = maxWorkflowAgents(
+      process.env,
+      this.options.settings.workflow_agents,
+    );
     tool.description =
       readFileSync(
         join(import.meta.dirname, 'prompts/tools/workflow.md'),
         'utf8',
-      ).trim() +
+      )
+        .trim()
+        .replace('At most 6 agents run', `At most ${most} agents run`) +
       (saved.length
         ? '\n\nSaved workflows:\n' +
           saved

@@ -145,7 +145,7 @@ A point where a turn stopped on an approval card cannot be gone back to. Choose 
 - `/fork` lists your messages. Pick one and a new session starts with everything before it; the message is put back in the input box. `/fork <words>` opens the list searching for those words.
 - `/clone` starts a new session with the current branch, up to the point you went back to if you did.
 
-A fork or clone takes the branch with what Circle knows about it: an earlier compaction, the plan and the subagents' records. It starts with a copy of plan mode's plan, which it then changes on its own. It has no [goal](usage.md#goals); the goal of the original stays with it, paused. The original session stays in `/resume`. `esc` twice opens `/fork` instead of `/tree`, or nothing, when you set `double_escape` in [settings](settings.md#keys).
+A fork or clone takes the branch with what Circle knows about it: an earlier compaction, the plan and the subagents' records. It starts with a copy of plan mode's plan, which it then changes on its own. It has no [goal](usage.md#goals); the goal of the original stays with it: paused in the terminal, and at work as before in the desktop application. The original session stays in `/resume`. `esc` twice opens `/fork` instead of `/tree`, or nothing, when you set `double_escape` in [settings](settings.md#keys).
 
 Before sending a complete tool-call batch to the model, Circle places its mode changes, hook notices and background-job notices after all matching tool results. The stored history keeps their original order. Missing or duplicate results and ordinary user input are left as stored; Circle does not invent results to repair an incomplete batch.
 

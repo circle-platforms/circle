@@ -101,7 +101,7 @@ test('a text or a budget that cannot be is refused with the reason in the langua
       },
     );
   refused({ text: ' \n ' }, /^AutomationRefused: a goal cannot be empty$/);
-  refused({ text: 'x'.repeat(8_001) }, /at most 8,000 characters/);
+  refused({ text: 'x'.repeat(8_001) }, /over 8,000 characters/);
   for (const budget of ['', '0', '-3', '1.5', '1e5', '99999999999999999999'])
     refused({ budget }, /a budget is a whole number of tokens$/);
   // As many characters as the runtime counts, not as many units of UTF-16
