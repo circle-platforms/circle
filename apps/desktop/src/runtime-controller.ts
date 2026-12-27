@@ -437,6 +437,20 @@ const WITHOUT_FOLDER = new Set<string>([
   'hub-disconnect',
   'trust-certificate',
 ]);
+/** Commands about the application and not about the conversation on screen: they run also while another Circle has that one. */
+const WITHOUT_CONVERSATION = new Set<string>([
+  'save-settings',
+  'save-secret',
+  'remove-secret',
+  'probe-connection',
+  'discover-models',
+  'set-task-folder',
+  'check-update',
+  'dismiss-whats-new',
+  'confirm-version-upgrade',
+  'dismiss-version-requirement',
+  'link-opened',
+]);
 /** Commands that write into the folder or say what is in it. */
 const IN_FOLDER = new Set<string>([
   'init',
@@ -6022,6 +6036,9 @@ export class RuntimeController {
             ? { errorStatus: meta.status }
             : {}),
           ...(typeof meta?.code === 'string' ? { errorCode: meta.code } : {}),
+          ...(error instanceof SessionOccupiedError
+            ? { errorCode: 'SESSION_OCCUPIED', errorDetail: error.sessionId }
+            : {}),
           ...(errorDetail ? { errorDetail } : {}),
           ...(typeof meta?.scope === 'string' && meta.scope
             ? { errorScope: meta.scope }
@@ -7060,6 +7077,7 @@ export class RuntimeController {
         else this.workspacePath(workspace);
     if (
       this.viewedSessionId &&
+      !WITHOUT_CONVERSATION.has(command.name) &&
       ![
         'state',
         'close',

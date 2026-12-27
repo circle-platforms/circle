@@ -769,11 +769,16 @@ export class LiveRuntime implements RuntimePort {
           );
         throw Object.assign(
           Error(
-            folderErrorText(
-              reply.errorCode,
-              reply.errorReason,
-              reply.errorDetail,
-            ) ??
+            (reply.errorCode === 'SESSION_OCCUPIED'
+              ? t(
+                  'this session is open in another terminal. Close it there to continue, or copy it with circle --fork {id}',
+                  { id: reply.errorDetail ?? '' },
+                )
+              : folderErrorText(
+                  reply.errorCode,
+                  reply.errorReason,
+                  reply.errorDetail,
+                )) ??
               (reply.error
                 ? localError
                   ? t(reply.error)

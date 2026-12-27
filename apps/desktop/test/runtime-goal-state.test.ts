@@ -745,6 +745,10 @@ test('while the runtime of the window may only read the conversation, no goal is
   assert.match(sent.error ?? '', refused);
   assert.equal(f.shown().occupied, true);
   assert.equal(f.shown().id, first);
+  // What belongs to the application needs no conversation
+  const settings = { theme: 'dark', workflowAgents: 24 };
+  assert.equal((await f.call('save-settings', { settings })).ok, true);
+  assert.equal(f.shown().occupied, true);
   await other.close();
   open = false;
   f.controller.publish();

@@ -165,6 +165,8 @@ export const conversation: Record<string, string> = {
     '钩子改写了此次调用的输入（{name}），改写后无法运行：',
   'stopping work before deletion…': '正在停止任务以便删除…',
   'open in another terminal; view only': '已在其他终端打开，仅可查看',
+  'this session is open in another terminal. Close it there to continue, or copy it with circle --fork {id}':
+    '这个会话已在其他终端打开。请在那边关掉它再继续，或者用 circle --fork {id} 复制一份',
   'no model connected': '未连接模型',
   // the heading and the session actions
   'find in conversation': '在对话中查找',
