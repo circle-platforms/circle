@@ -111,6 +111,7 @@ import {
   type WorkflowHit,
   type WorkflowPageState,
 } from './workflow_page.js';
+import { stepName } from '../workflow_step.js';
 import { TurnStatus } from './turn_status.js';
 import { PlanCompletionTracker, planVisible } from '../plan_state.js';
 import {
@@ -5727,8 +5728,9 @@ export class SessionApp {
     void (async () => {
       if (page.view === 'agents') {
         if (!agent || !['running', 'queued'].includes(agent.state)) return;
+        const step = stepName(agent.label, agent.state === 'running');
         if (
-          (await this.askChoice(`stop ${agent.label}`, `workflow ${run.name}`, [
+          (await this.askChoice(`stop ${step}`, `workflow ${run.name}`, [
             'stop agent',
             'keep running',
           ])) === 'stop agent'
