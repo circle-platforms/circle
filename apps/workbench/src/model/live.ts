@@ -38,6 +38,7 @@ import {
 import { saveExport } from '../host';
 import { MAX_PROMPT_PAYLOAD } from '../../../desktop/src/runtime-protocol';
 import { entryLine, today } from '../../../../src/memory_line';
+import { GOAL_TEXT_REFUSED } from '../../../../src/session_goal';
 import { t } from '../i18n/index.ts';
 import { presentHostError } from './host-error.ts';
 import { SessionActionError } from './action-error';
@@ -1029,7 +1030,9 @@ export class LiveRuntime implements RuntimePort {
           this.report(error, operation.sessionId);
         });
   };
-  newSession = async (workspaceId?: string) => {
+  newSession = async (workspaceId?: string) => this.openNew(workspaceId);
+  /** `leaves`: the conversation `/new` was typed in, whose goal and loops go. */
+  private openNew = async (workspaceId?: string, leaves?: string) => {
     workspaceId ??= currentSession(this.snapshot).workspaceId;
     await this.changes;
     if (
@@ -1043,7 +1046,10 @@ export class LiveRuntime implements RuntimePort {
         throw Error(t('open the workspace through the native folder dialog'));
       await this.selectSession(session.id);
     }
-    const result = (await this.native('new-session')) as { sessionId: string };
+    const result = (await this.native(
+      'new-session',
+      leaves === undefined ? {} : { leaves },
+    )) as { sessionId: string };
     const id = result.sessionId;
     const row = this.snapshot.sessions.find((item) => item.id === id);
     // Reused empty session: drop a leftover draft. A new id has none.
@@ -1352,7 +1358,22 @@ export class LiveRuntime implements RuntimePort {
         const target = state.sessions.find((item) => item.id === session.id);
         if (target?.draft === session.draft) target.draft = '';
       });
-      return this.command(slash.name, slash.args, session.id);
+      try {
+        return await this.command(slash.name, slash.args, session.id);
+      } catch (error) {
+        // The words of a refused goal go back to the box, unless others are there by now
+        if (
+          error instanceof SessionActionError &&
+          error.code === GOAL_TEXT_REFUSED
+        )
+          this.change((state) => {
+            const target = state.sessions.find(
+              (item) => item.id === session.id,
+            );
+            if (target && !target.draft) target.draft = session.draft;
+          });
+        throw error;
+      }
     }
     if (commandWord(raw)) {
       const word = commandWord(raw);
@@ -1471,7 +1492,7 @@ export class LiveRuntime implements RuntimePort {
       payload: Record<string, unknown> = {},
     ) => this.native(name, payload, session.id);
     if (name === 'new') {
-      await this.newSession(session.workspaceId);
+      await this.openNew(session.workspaceId, session.id);
       return { openSession: true, focusComposer: true };
     }
     if (name === 'resume' && args) {

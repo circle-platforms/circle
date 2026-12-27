@@ -44,6 +44,7 @@ const SHORT_NAMES: Record<string, string> = {
   task: 'Agent',
   workflow: 'Workflow',
   write_todos: 'TodoWrite',
+  goal: 'Goal',
   webfetch: 'Fetch',
   websearch: 'Search',
   question: 'Question',

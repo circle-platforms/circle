@@ -16,9 +16,9 @@ circle schedule start
 
 ## Loops in an open conversation
 
-Use `/loop 5m check whether the build passed` to run the check now and every five minutes while the conversation remains open. Use `/loop check whether the build passed` for an adaptive interval. After an adaptive check the model chooses its next interval or ends the loop. `/loop` lists IDs and next run times. `/loop stop <id>` stops one.
+Use `/loop 5m check whether the build passed` to run the check now and every five minutes while the conversation remains open. Use `/loop check whether the build passed` for an adaptive interval. After an adaptive check the model chooses its next interval or ends the loop. `/loop` lists IDs and next run times, on this computer's clock. `/loop stop <id>` stops one, with the check it is running; `/jobs` lists the loops too, and `ctrl+k` there stops one. The line above the input box says how many loops are active and when the next check runs.
 
-Each iteration sees the same conversation, including anything you typed since the last check. While a turn is busy, missed times for one loop produce one check when it can run. Your messages take priority. Switching to another open conversation leaves the timer running. Quitting ends the session's loops and discards any check still waiting for foreground work to finish. Only iterations that already started belong in the reopened history. For a standing task that runs its own conversation on a clock, use `circle schedule` as described below.
+Each iteration sees the same conversation, including anything you typed since the last check. While a turn is busy, missed times for one loop produce one check when it can run. Your messages take priority. A check that is due also goes before the next turn of a [goal](usage.md#goals). A check that you stop with `esc`, or whose request fails, ends its loop, and the conversation says why. A [hook](hooks.md) that answers `"continue": false` ends that check only. Switching to another open conversation leaves the timer running. `/new` removes the loops of the conversation it leaves. Quitting ends the session's loops and discards any check still waiting for foreground work to finish. Only iterations that already started belong in the reopened history. For a standing task that runs its own conversation on a clock, use `circle schedule` as described below.
 
 ## What a schedule is
 
@@ -106,6 +106,9 @@ gone fails without starting: it never runs in another folder.
 
 ## Notes
 
+- A schedule can work toward a [goal](usage.md#goals): its prompt is then `/goal TEXT`, and the
+  run lasts until the goal ends or pauses. A goal that pauses fails the run. The model of a
+  scheduled run has no `goal` tool, since nobody is there to ask for a change.
 - Clocks follow your machine's local time. A wall time that daylight saving skips does not
   come that day.
 - The first run of `--every` is one spacing after you add it, not at once. If you want it

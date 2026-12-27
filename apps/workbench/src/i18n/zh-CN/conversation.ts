@@ -9,12 +9,46 @@ export const conversation: Record<string, string> = {
   'goal paused': '目标已暂停',
   'goal complete': '目标已完成',
   'goal impossible': '目标无法达成',
-  'goal budget': '目标已达到预算',
-  'the work turn stopped': '执行回合已停止',
-  'stopped by the user': '已手动停止',
+  'goal cleared': '目标已清除',
+  'replaced the paused goal': '已替换暂停的目标',
+  'goal paused by the model': '模型已暂停目标',
+  'goal resumed by the model': '模型已继续目标',
+  'goal changed by the model': '模型已修改目标',
+  'ended by its own limit': '已达到目标自带的上限',
+  'last review': '最近一次复核',
+  'you paused it': '已手动暂停',
+  'the model paused it at your request': '模型已按要求暂停',
+  'you stopped it': '已手动停止',
+  'Circle was closed': 'Circle 已关闭',
+  'you left the conversation': '已离开此会话',
+  '3 turns in a row without a successful tool call':
+    '连续 3 轮没有成功的工具调用',
+  'a goal is active · /goal pause or /goal clear first':
+    '目标正在执行。请先输入 /goal pause 或 /goal clear',
+  'a goal is active · /goal pause first': '目标正在执行。请先输入 /goal pause',
+  'the goal is active': '目标正在执行',
+  'out of budget · /goal edit --budget N':
+    '预算已用完。输入 /goal edit --budget 数量 提高预算',
+  '/goal OBJECTIVE': '/goal 目标',
+  '/goal edit --budget N': '/goal edit --budget 数量',
+  'no goal · /goal OBJECTIVE': '没有目标。输入 /goal 目标 来设定',
+  'the goal has ended · /goal OBJECTIVE':
+    '目标已结束。输入 /goal 目标 来设定新的目标',
+  'a goal has at most 8,000 characters · put the rest in a file and name it with @':
+    '目标最多 8,000 个字符。请把其余内容放进文件，再用 @ 引用',
+  'a goal that starts with a control word needs -- · /goal -- OBJECTIVE':
+    '以控制词开头的目标需要加 --：/goal -- 目标',
+  'a loop is active · /loop stop ID first':
+    '定时任务正在运行。请先输入 /loop stop ID',
+  'a hook stopped the turn': '钩子结束了这一轮',
+  'paused in an earlier version of Circle': '在旧版 Circle 中暂停',
+  'review failed': '复核失败',
+  'choosing the next time failed': '选择下次执行时间失败',
   'invalid goal review': '模型返回的目标复核结果无效',
   'invalid loop interval': '模型返回的下次执行间隔无效',
   'usage: /goal --budget TOKENS OBJECTIVE': '用法：/goal --budget 数量 目标',
+  'usage: /goal edit [--budget TOKENS|none] [OBJECTIVE]':
+    '用法：/goal edit [--budget 数量|none] [目标]',
   'usage: /loop [INTERVAL] PROMPT': '用法：/loop [间隔] 任务',
   'unknown loop · /loop lists this session’s loops':
     '找不到这个定时任务。输入 /loop 查看当前会话的任务。',
@@ -28,8 +62,8 @@ export const conversation: Record<string, string> = {
   'queued message cannot be empty': '排队消息不能为空',
   'session is not writable': '当前会话无法写入',
   'trust the workspace before running Circle': '请先信任工作区，再运行 Circle',
-  '{id} · {interval} · next run {time} · {prompt}':
-    '{id} · {interval} · 下次执行 {time} · {prompt}',
+  'next run {time}': '下次执行 {time}',
+  'due now': '已到执行时间',
   '{n} seconds': '{n} 秒',
   '{n} minutes': '{n} 分钟',
   '{n} hours': '{n} 小时',
@@ -39,6 +73,8 @@ export const conversation: Record<string, string> = {
   'Device terminals: open a console, connect a profile, cut one':
     '打开设备终端、连接已保存的配置或断开连接',
   'send queued messages and the draft now': '立即发送排队消息和当前草稿',
+  '{turns} turn · {tokens} tokens':
+    '已执行 {turns} 轮 · 用量 {tokens} 个 token',
   '{turns} turns · {tokens} tokens':
     '已执行 {turns} 轮 · 用量 {tokens} 个 token',
   'token budget reached': '已达到 token 预算',

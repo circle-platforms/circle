@@ -98,6 +98,8 @@ A question from the model comes back to it as text, and it asks the question in 
 
 [Background jobs](background-jobs.md) the model started (commands, subagents, watches) are waited for after its answer: when one ends, the model gets its notice and answers again, and that answer is the one printed. The wait lasts up to `CIRCLE_JOB_WAIT` seconds (1800 by default, `0` does not wait; while a workflow runs and the variable is not set, until the run ends) and twenty such answers (`CIRCLE_JOB_WAKES` sets that number); what still runs then is stopped. A job that ends after the last of those answers has its notice left unread: standard error then names the jobs and the limit, as in `Notices not read after 20 turns in a row started by jobs (CIRCLE_JOB_WAKES sets the limit): j21.`, and standard output is the last answer, as before. Processes a command left running, usually servers, are stopped at once. Background subagents follow the same approval rule.
 
+A prompt can be a [goal](usage.md#goals): `circle -p "/goal make npm test pass"`, with `--budget N` before the text for a token budget. Circle then takes as many turns as the goal needs, waits for its background jobs, and prints the last answer when the goal ends or pauses. The exit code is `0` when it is complete and otherwise `1`, with the reason on standard error (`✖ goal paused · token budget reached`); messages after it are sent only when it is complete. `ctrl+c` leaves it paused, and `circle -p -c "/goal resume"` goes on with it. The other forms of `/goal` work too and print what they say. Piped input is put after such a prompt. Once none of the goal's turns looks at a job that still runs, the goal waits up to `CIRCLE_JOB_WAIT` seconds more and then pauses. `/loop` is refused, because a loop ends with its conversation: use [`circle schedule`](scheduled-tasks.md).
+
 Print mode does not load MCP servers, extensions or custom commands, unless you add `--extensions`: then MCP servers and enabled extensions load before the first prompt, as in the full-screen interface, and their tools are there from the first turn. Custom commands still are not. It does apply `credential_files` and a project's `.circle/settings.json`. The conversation is saved, so `circle -c` (with or without `-p`) can go on with it.
 
 Print mode, line mode and RPC mode need Circle set up and the folder trusted. When standard input is a terminal, they ask the setup and trust questions line by line first; otherwise they stop with exit code `2`, unless you pass `--trust`, which trusts this folder and remembers it for later runs. A trusted parent covers the folders inside it.
@@ -106,9 +108,9 @@ A trusted project's hooks run in these modes as in the terminal. A `PermissionRe
 
 | Exit code | When |
 |---|---|
-| `0` | The model answered. |
-| `1` | No answer: the request failed, or the turn ended without text. The reason is on standard error. Also an unknown `--session`, or `-c` with nothing saved in this folder. |
-| `2` | A usage error: no prompt, an unknown option, a missing `@file`, options that cannot go together, a folder that does not exist, a `settings.json` that cannot be read, and without a terminal: settings not set up or the folder not trusted. |
+| `0` | The model answered. With `/goal`: the goal is complete, or a command that only shows or changes it did so. |
+| `1` | No answer: the request failed, or the turn ended without text. With `/goal`: the goal paused, is impossible, or the command was refused. The reason is on standard error. Also an unknown `--session`, or `-c` with nothing saved in this folder. |
+| `2` | A usage error: no prompt, `/loop` as the prompt, an unknown option, a missing `@file`, options that cannot go together, a folder that does not exist, a `settings.json` that cannot be read, and without a terminal: settings not set up or the folder not trusted. |
 | `130` | Interrupted with `ctrl+c`. |
 
 ## JSON events
@@ -118,13 +120,14 @@ A trusted project's hooks run in these modes as in the terminal. A `PermissionRe
 | `type` | Fields | When |
 |---|---|---|
 | `session` | `id`, `workspace`, `model` | First. |
-| `turn_start` | `message`, absent for a turn started for finished jobs | Before each prompt is sent. |
+| `turn_start` | `message`, absent for a turn started for finished jobs | Before each prompt is sent, and before each turn of a goal. |
 | `assistant` | `id`, `text`, `tool_calls` (each `id`, `name`, `args`), `usage` (`input_tokens`, `output_tokens`, `cache_read_tokens`, and `cache_write_tokens` when the endpoint reports it) | Each time the model answers, with or without tool calls. |
 | `tool_result` | `id` (the call's), `name`, `status` (`success` or `error`), `output` | Each tool result. |
 | `tool_progress` | `id` (the call's), `text` | What a running MCP tool call says of how far it has come, as its row shows it: the server's progress (`3/10 · indexing`) or, for a call run as a task, the task's state (`task working · …`). See [MCP](mcp.md#progress-and-tasks). |
 | `not_run` | `name`, `args`, `reason` (why the call would ask, such as `runs a shell command` or `destructive operation`) | A call that is not run because nobody can approve it. Its `tool_result` follows with the error. |
 | `job` | `event` (`started`, `updated`, `ended`), `job` (`id`, `kind`, `title`, `status`, `reason`, `exitCode`, `startedBy`, `elapsed` in seconds, `output`, `sessionId`) | A [background job](background-jobs.md) started, changed or ended. |
 | `compaction` | `phase`, `trigger`, and as the phase has them `tokens_before`, `tokens_after`, `summarized`, `kept`, `file`, `seconds`, `message` | A [compaction](sessions.md#compaction) started, moved on, ended or failed. |
+| `goal` | `event` (`set`, `status`, `reviewed`, `paused`, `resumed`, `edited`, `cleared`, `ended`), `by` when the model did it, `was` (the objective of the goal it replaced or cleared), and of the goal `objective`, `title` (a long objective in a few words), `status`, `pause` (`by`, `reason`, `at`), `turns`, `tokens`, `budget`, `ms` and `review` (`verdict`, `reason`) as it has them | A [goal](usage.md#goals) was set, changed, reviewed or ended. |
 | `subagent_event` | `event`, the event's fields, `tags` (`subagent`, `name`, and `job_id` for a background one) | Something a subagent did. After an `info` event whose `model_notice` is a `retry`, the text a subagent streams (`llm_token`) starts over. |
 | `turn_end` | `answer`, `usage` (this turn) | When a prompt's turn ends. |
 | `error` | `message` | The run stopped. |

@@ -4,7 +4,7 @@ nav_order: 20
 
 # Built-in tools
 
-The main agent has these twenty-one core tools, and `vision` when a [side vision model](usage.md#images-and-screenshots) is set. The desktop application adds the thirteen [browser tools](#the-browser) below, and so does the full-screen terminal interface when Chrome, Edge or Chromium is installed. The nine [device terminal](#device-terminals) tools, and the four that scan, check and keep a record of an environment before it is onboarded, come with both. MCP servers and [extensions](extensions.md) add more.
+The main agent has these twenty-two core tools, and `vision` when a [side vision model](usage.md#images-and-screenshots) is set. The desktop application adds the thirteen [browser tools](#the-browser) below, and so does the full-screen terminal interface when Chrome, Edge or Chromium is installed. The nine [device terminal](#device-terminals) tools, and the four that scan, check and keep a record of an environment before it is onboarded, come with both. MCP servers and [extensions](extensions.md) add more.
 
 "Asks" means Circle shows an approval card before the call runs. See [Security](security.md). In `read-only` mode the tools that do not ask keep working; the others are refused, except writing the conversation's plan and starting a [workflow](workflows.md), whose agents work in read-only mode too (see [Read-only mode](security.md#read-only-mode)).
 
@@ -249,6 +249,7 @@ The model still has `read_file`, `edit_file` and `apply_patch` for the work itse
 | `question` | Ask you one or more questions with options, or ask for a secret. Your answers become the tool result. A question with a `key` keeps your answer as a variable, a secret question as a secret, both written `%KEY%` afterwards. Next to `task` calls in one reply it is asked at once, while their subagents work. Only the main agent has it; subagents cannot ask questions ([Subagents](agents.md#what-holds-for-every-subagent)). See [Answer a question](usage.md#answer-a-question) and [Secrets](usage.md#secrets). | no |
 | `plan_enter` | Switch to `read-only` mode, as `/plan` does. | no |
 | `plan_exit` | Ask you what to do with the finished plan: implement it in `auto` mode or with manual approval, which leaves `read-only` mode; change it, and the model gets what you write; or save it and change nothing. Only you can answer, so it fails without the full-screen interface or the desktop application. | no |
+| `goal` | Pause the conversation's [goal](usage.md#goals), resume it, or change its text while it is paused. Arguments: `action` (`pause`, `resume` or `edit`) and, for `edit`, `objective`. It works only in a turn that read a message of yours, sent after the goal was paused unless the model paused it in the same turn; each change leaves a line in the conversation. It cannot set, clear or complete a goal. Only the main agent has it, and not in a [scheduled](scheduled-tasks.md) run or a bot's conversation. | no |
 
 Without the full-screen interface, a `question` call returns the questions as text, and the model asks them in its answer.
 

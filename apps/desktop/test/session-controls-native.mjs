@@ -281,12 +281,24 @@ async function verify(language) {
       async () => (await requests()).length === 5,
       'goal work and review',
     );
-    assert.deepEqual((await requests())[4].tools, []);
+    // The review is the conversation's own next request: the same tools, and one message more
+    const [work, review] = (await requests()).slice(3, 5);
+    assert.deepEqual(review.tools, work.tools);
+    assert.match(review.messages.at(-1).content, /circle-goal-review/);
     await send('/goal');
     await page
       .getByText(zh ? /目标已完成/ : /goal complete/)
       .first()
       .waitFor();
+    // What /goal answered stays in the conversation, a line for each thing it says
+    const standing = conversation.locator('.transcript-notice').filter({
+      hasText: zh ? '最近一次复核' : 'last review',
+    });
+    await standing.waitFor();
+    assert.ok(
+      (await standing.innerText()).split('\n').length >= 3,
+      await standing.innerText(),
+    );
     if (zh) {
       for (const [languageName, lang, expected, old] of [
         ['English', 'en', 'goal complete', '目标已完成'],
@@ -355,6 +367,11 @@ async function verify(language) {
       )
       .first()
       .waitFor();
+    // A refused goal is not lost: the line is back in the message box
+    await wait(
+      async () => (await box.inputValue()) === '/goal --budget invalid',
+      'the refused goal is back in the box',
+    );
     await page.screenshot({ path: join(output, 'commands.png') });
     await send(words('read the bundled usage guide', '读取离线帮助'));
     await page.getByText('read the installed guide', { exact: true }).waitFor();

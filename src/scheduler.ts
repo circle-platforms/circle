@@ -97,6 +97,8 @@ export function runArguments(record: ScheduleRecord): string[] {
   if (record.model) args.push('-m', record.model);
   if (record.yolo) args.push('--yolo');
   if (record.extensions) args.push('--extensions');
+  // Nobody is there to ask for a change of a goal
+  args.push('--exclude-tools', 'goal');
   args.push('-p', '--', record.prompt, record.workspace);
   return args;
 }

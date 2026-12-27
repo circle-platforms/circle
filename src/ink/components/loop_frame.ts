@@ -1,9 +1,9 @@
 // The input box's frame says whose turn it is. While the model works one rainbow travels
 // round the rounded rectangle, and the busy word sits on the top edge from column 3 taking
 // its colour from the same sweep. Otherwise the frame is still, faint, or in `border` (the
-// card's yellow). The mode word (`read-only` / `auto`) sits at the bottom-right corner in its
-// own colour, never the rainbow. `CIRCLE_TUI_SHIMMER=0` keeps
-// the frame still while the model works.
+// card's yellow). A note can stand at the top edge's right end. The mode word (`read-only` /
+// `auto`) sits at the bottom-right corner in its own colour, never the rainbow.
+// `CIRCLE_TUI_SHIMMER=0` keeps the frame still while the model works.
 import { palette, rainbowAt } from '../theme.js';
 import { stringWidth, stripAnsi, truncate } from '../string_width.js';
 
@@ -17,6 +17,8 @@ export interface LoopFrameOptions {
   // Seconds since the model's turn began; undefined draws a still frame.
   elapsed?: number;
   label?: string;
+  /** Styled words on the right end of the top edge; left out where they do not fit. */
+  note?: string;
   mode?: string;
   modeSgr?: string;
   border?: string;
@@ -54,6 +56,28 @@ function fitLabel(label: string, width: number): string {
     : room > 1
       ? truncate(plain, room)
       : '';
+}
+
+// The top edge from `from` to the right corner, with the note one cell before the corner. A
+// still edge has one colour, which goes on after the note; a moving one colours each cell.
+function topRight(
+  from: number,
+  width: number,
+  note = '',
+  colour: string | ((col: number) => string),
+): string {
+  const still = typeof colour === 'string';
+  const size = note ? stringWidth(stripAnsi(note)) + 2 : 0;
+  const noteAt = width - 2 - size;
+  let out = '';
+  for (let col = from; col < width; col++) {
+    if (size && noteAt > from && col === noteAt) {
+      out += `${palette().reset} ${note}${palette().reset} ${still ? colour : ''}`;
+      col += size;
+    }
+    out += (still ? '' : colour(col)) + (col === width - 1 ? '╮' : '─');
+  }
+  return out;
 }
 
 function modeBottom(
@@ -96,9 +120,12 @@ export function loopFrame(
   const { elapsed } = options;
   if (elapsed === undefined || !shimmerEnabled()) {
     const edge = options.border || p.faint;
-    const top = label
-      ? `${edge}╭──${label}${'─'.repeat(Math.max(0, width - 4 - stringWidth(label)))}╮${p.reset}`
-      : `${edge}╭${'─'.repeat(width - 2)}╮${p.reset}`;
+    const lead = label ? `╭──${label}` : '╭';
+    const top =
+      edge +
+      lead +
+      topRight(stringWidth(lead), width, options.note, edge) +
+      p.reset;
     const bottom = mode
       ? modeBottom(width, mode, modeSgr, edge)
       : `${edge}╰${'─'.repeat(width - 2)}╯${p.reset}`;
@@ -115,7 +142,7 @@ export function loopFrame(
     top += colorAt(col, perimeter, elapsed) + glyph;
     col++;
   };
-  while (col < (shown ? labelAt : width)) edge();
+  while (col < (shown ? labelAt : 1)) edge();
   if (shown) {
     for (const { segment } of new Intl.Segmenter(undefined, {
       granularity: 'grapheme',
@@ -123,9 +150,11 @@ export function loopFrame(
       top += colorAt(col, perimeter, elapsed) + segment;
       col += stringWidth(segment);
     }
-    while (col < width) edge();
   }
-  top += p.reset;
+  top +=
+    topRight(col, width, options.note, (at) =>
+      colorAt(at, perimeter, elapsed),
+    ) + p.reset;
   let bottom: string;
   if (mode) bottom = modeBottom(width, mode, modeSgr, p.faint, elapsed);
   else {

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { LiveRuntime } from '../src/model/live.ts';
+import { visibleMessages } from '../src/model/state.ts';
 import { createFixtures } from '../src/preview/fixtures.ts';
 import type { DesktopBridge } from '../../desktop/src/contracts.ts';
 import type {
@@ -79,6 +80,29 @@ test('a command answer stays in the conversation that asked for it', () => {
     false,
     'other conversations do not gain it',
   );
+});
+
+test('the answer shows with the row it followed when the runtime names the branch, and hides with it', () => {
+  const { runtime, host } = live();
+  const asking = runtime.getSnapshot().activeSessionId;
+  // As the runtime sends every conversation: the rows of the selected branch by id
+  const branched = (leave = 0) => {
+    const snapshot = structuredClone(createFixtures());
+    const session = snapshot.sessions.find((item) => item.id === asking)!;
+    session.branchIds = session.messages
+      .slice(0, session.messages.length - leave)
+      .map((message) => message.id);
+    return snapshot;
+  };
+  host.update(branched());
+  runtime.appendNotice(asking, 'goal paused · port the parser\nyou paused it');
+  const shown = () =>
+    visibleMessages(sessionOf(runtime, asking)!).map((message) => message.text);
+  assert.match(shown().at(-1)!, /^goal paused · port the parser\n/);
+  host.update(branched());
+  assert.match(shown().at(-1)!, /^goal paused/, 'also after the next state');
+  host.update(branched(1));
+  assert.ok(!shown().some((text) => text.startsWith('goal paused')));
 });
 
 test('an answer reaches the conversation that asked, not the one on screen', () => {

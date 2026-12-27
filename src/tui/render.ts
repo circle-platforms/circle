@@ -1,7 +1,13 @@
 import { palette, sgrJoin, statusLight } from '../ink/theme.js';
 import { DATABASE_WAIT_STATUS } from '../locale.js';
 import type { LampState } from '../ink/theme.js';
-import { wrap, pad, truncate, truncateStyled } from '../ink/string_width.js';
+import {
+  wrap,
+  pad,
+  stringWidth,
+  truncate,
+  truncateStyled,
+} from '../ink/string_width.js';
 import { Kept } from '../ink/kept.js';
 import type { Message, Usage } from '../types.js';
 import type { Todo } from '../tools.js';
@@ -38,6 +44,7 @@ import {
   turnUsageRow,
   type TurnUsage,
 } from './status_rows.js';
+import { automationStatus, automationWords } from './automation_line.js';
 import {
   agentRows,
   agentTitle,
@@ -104,6 +111,8 @@ export interface ScreenState {
   version: string;
   busy: boolean;
   waiting: boolean;
+  /** Text on the screen is selected with the mouse: esc takes the selection away. */
+  selected?: boolean;
   /** By call id, the latest a running call said of its progress (#554). */
   toolProgress?: Record<string, string>;
   planMode: boolean;
@@ -155,6 +164,8 @@ export interface ScreenState {
   picker?: Picker;
   hiddenTurns: number;
   jobs?: Job[];
+  /** The goal and the loops of this conversation, while they hold. */
+  automation?: import('../session_automation.js').AutomationView;
   otherSessions?: { id: string; title: string; waiting: boolean }[];
   jobDetail?: Job;
   /** What a job printed, as it is shown: a saved secret's value reads as its name. */
@@ -967,16 +978,45 @@ export function renderScreen(
       : state.autoMode
         ? p.yellow
         : p.blue;
+  // How the goal and the loops stand, directly above the input box: a list that opens over the
+  // box does not move it.
+  const standing =
+    state.automation &&
+    automationStatus(state.automation, width - 2, { still: state.waiting });
+  const standingRow = standing ? [' ' + standing] : [];
+  // What is left of the box's top edge, after its corners and a word on its left.
+  const note = (
+    taken: number,
+    hint: 'none' | 'typed' | 'all',
+  ): string | undefined =>
+    state.automation &&
+    automationWords(state.automation, width - 8 - taken, hint);
+  // What else esc does first: it closes what is open, and clears a draft while nothing runs
+  const escTaken =
+    state.selected ||
+    state.picker ||
+    state.completion ||
+    state.find ||
+    state.historySearch ||
+    state.planFocused ||
+    state.selectedAgent ||
+    state.jobDetail ||
+    state.agentDetail ||
+    state.workflowPage ||
+    state.terminalDetail ||
+    (state.draft && !state.busy);
   // The reason row is the composer, so its completion list sits above the card.
   if (state.dialog?.input !== undefined && state.completion && !state.picker)
     bottom.push(...completionRows(state.completion, width));
   if (state.dialog)
     bottom.push(
+      ...standingRow,
       ...dialogRows(
         state.dialog,
         width,
-        Math.max(5, height - 4 - strip.length),
+        Math.max(5, height - 4 - strip.length - standingRow.length),
         { word: mode, sgr: modeSgr },
+        note(0, 'none'),
       ),
     );
   else {
@@ -1001,10 +1041,16 @@ export function renderScreen(
     const frame = loopFrame(width, {
       elapsed: waiting || !state.busy ? undefined : frameElapsed(seconds),
       label,
+      // The busy word keeps its place. Its clock has the room of two digits from the start, or
+      // the goal's words would be cut anew whenever it gets its second one or loses it
+      note: note(
+        stringWidth(label.replace(/\b\d(?=[ms]\b)/g, '00')),
+        escTaken ? 'typed' : 'all',
+      ),
       mode,
       modeSgr,
     });
-    bottom.push(frame.top);
+    bottom.push(...standingRow, frame.top);
     const draftStart = bottom.length;
     for (const line of draftLines(state, width, height))
       bottom.push(

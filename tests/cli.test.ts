@@ -672,6 +672,33 @@ test('print mode sends each message as a turn and writes only the last answer', 
   assert.equal(userText(endpoint.bodies[1]!), 'second question');
 });
 
+test('a goal as the prompt has the piped input after it, and /loop is a usage error that sends nothing', async (t) => {
+  const home = scratch(t);
+  const workspace = realpathSync(scratch(t));
+  // Every request gets the same reply: the answer of the turn and the verdict on it
+  const content = '{"status":"complete","reason":"the log is empty now"}';
+  const endpoint = await gateway(t, [{ content }]);
+  setUp(home, endpoint.base, [workspace]);
+  const run = await circle(home, ['-p', '/goal fix this', workspace], {
+    stdin: '2 errors in the log\n',
+  });
+  assert.equal(run.code, 0, run.stderr);
+  assert.equal(run.stdout, content + '\n');
+  // Titles are asked for beside the turn
+  assert.ok(
+    endpoint.bodies
+      .map(userText)
+      .includes('Work toward this goal: fix this\n\n2 errors in the log'),
+  );
+  const sent = endpoint.bodies.length;
+  const loop = await circle(home, ['-p', '/loop 5m look', workspace], {
+    stdin: '',
+  });
+  assert.equal(loop.code, 2);
+  assert.match(loop.stderr, /circle schedule/);
+  assert.equal(endpoint.bodies.length, sent);
+});
+
 test('--list-models keeps the models that contain every word and marks the current one', async (t) => {
   const home = scratch(t);
   const endpoint = await gateway(

@@ -813,7 +813,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       const { runRpc } = await import('./rpc.js');
       return await runRpc(runtime);
     }
-    const { runPrint, runLine } = await import('./headless.js');
+    const { isGoalPrompt, runPrint, runLine } = await import('./headless.js');
     if (printing) {
       const [prompt = '', ...rest] = options.prompts;
       const { jobs, session } = runtime;
@@ -821,7 +821,10 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       const own = [prompt || piped, ...rest, ...options.files];
       const read = (text: string) => jobs.redact(text, session.id, own);
       // The prompt, then piped input before it and the @files after it.
-      const first = [prompt ? read(piped) : piped, prompt, attached(read)]
+      const parts = [prompt ? read(piped) : piped, prompt];
+      // A command comes first, or it is none
+      if (isGoalPrompt(prompt)) parts.reverse();
+      const first = [...parts, attached(read)]
         .map((part) => part.trimEnd())
         .filter(Boolean)
         .join('\n\n')

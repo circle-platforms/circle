@@ -394,6 +394,8 @@ export interface ChatModel {
   model: string;
   contextWindow?: number;
   outputBudget?: number;
+  /** The part of the output that it thinks in, where its endpoint takes that as a number of its own. */
+  thinkingBudget?: number;
   inputLimit?: number;
   outputLimit?: number;
   /** Opaque connection/model identity; never an API key or URL in a prompt. */

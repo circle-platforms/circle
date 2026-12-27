@@ -452,7 +452,9 @@ function folderNeed(
   // A goal or a loop is looked at and stopped anywhere, and started only where a message may go
   if (
     name === 'session-automation' &&
-    /^(?:stop|pause|clear)?(?:\s|$)/.test(String(payload.args ?? '').trim())
+    /^(?:stop|pause|clear|status|list|edit|off|reset|none|cancel)?(?:\s|$)/.test(
+      String(payload.args ?? '').trim(),
+    )
   )
     return 'none';
   return IN_FOLDER.has(name) ? 'needed' : 'path';
@@ -1168,6 +1170,7 @@ export class RuntimeController {
   private async projectlessTask(
     runtime: AgentRuntime,
     previous: string,
+    left: AgentRuntime | undefined,
   ): Promise<AgentRuntime | undefined> {
     const current = runtime.options.workspace;
     if (!this.isDefaultWorkspace(current, loadSettings(this.home)))
@@ -1175,6 +1178,7 @@ export class RuntimeController {
     const owner = this.runtimes.create(this.taskFolder());
     // The extensions the person had running come along, as for any new session.
     await this.carryExtensions(owner, previous);
+    left?.leaveAutomation('new');
     this.selectRuntime(owner);
     return owner;
   }
@@ -1876,11 +1880,15 @@ export class RuntimeController {
       : `The user gave ${detail.name} back. It is yours again. Continue in that tab with the terminal tools. Do not use execute for it.`;
     this.handbackSessions.add(conversation);
     if (runtime.harness.busy) {
-      runtime.harness.queue(prompt, 'followUp', undefined, { display });
+      runtime.harness.queue(prompt, 'followUp', undefined, {
+        display,
+        automatic: true,
+      });
       this.publish();
       return;
     }
-    this.track(runtime.harness.run(prompt, display), runtime);
+    // Circle's words, not the person's
+    this.track(runtime.harness.run(prompt, display, undefined, {}), runtime);
   }
   /**
    * The person moved the command of an `execute` card into one of their terminal tabs.
@@ -3247,6 +3255,8 @@ export class RuntimeController {
           // A notice no turn starts for waits for the person's next message: a line in the conversation, as in the
           // terminal, placed after the last stored row and not stored in the history
           holding: (hold) => {
+            // An active goal reads them in a turn of its own
+            if (runtime.goal?.status === 'active') return false;
             const id = runtime.session.id;
             const news = unsaidNotices(runtime, said);
             if (news.length === 0) return;
@@ -7228,16 +7238,24 @@ export class RuntimeController {
         return runtime.jobs.backgroundForeground();
       case 'new-session': {
         const previous = this.selectedSessionId;
+        // `/new` typed in a conversation takes its goal and its loops away. The new session
+        // button only opens another one beside it.
+        const left =
+          p.leaves === undefined
+            ? undefined
+            : this.runtimes.get(text(p.leaves, 'session', 200));
         // Work with no project of its own gets a task folder; a project keeps its
         // own sessions together. The draft conversation the app fell back to is not
         // this task's, so it stays where it was, ready for the next loose question.
-        const task = await this.projectlessTask(runtime, previous);
+        const task = await this.projectlessTask(runtime, previous, left);
         if (task) return { sessionId: task.session.id };
         this.workspaceRoot(this.selectedWorkspace);
         if ((await this.unusedSession(previous)) && !this.viewedSessionId)
           return { sessionId: previous };
         const owner = this.runtimes.create(this.selectedWorkspace);
         await this.carryExtensions(owner, previous);
+        // While it still holds what it leaves
+        left?.leaveAutomation('new');
         this.selectRuntime(owner);
         if (previous !== owner.session.id) await this.dropUnused(previous);
         return { sessionId: owner.session.id };
@@ -8324,6 +8342,9 @@ export class RuntimeController {
               this.track(
                 runtime.harness.run(
                   runtime.jobs.redact(prompt, runtime.session.id, [args]),
+                  undefined,
+                  undefined,
+                  {},
                 ),
                 runtime,
               );

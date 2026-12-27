@@ -260,14 +260,18 @@ test('a conversation keeps its name through steps, titles, goals, a change of mo
   const summing = service.calls().slice(beforeSummary);
   assert.ok(summing.length > 3, 'the summary was asked for');
   assert.ok(summing.every((call) => session(call) === id));
-  first.sessionAutomation('goal', 'finish it');
-  await until(() =>
-    service
-      .calls()
-      .some(
-        ({ json }) => /finish it/.test(JSON.stringify(json)) && !json!.tools,
-      ),
+  // Long enough to be given a few words of its own, and reviewed as the conversation's next request
+  first.sessionAutomation(
+    'goal',
+    'finish it, and show what the last of the checks printed when all of them had passed',
   );
+  const ofGoal = (which: RegExp) => () =>
+    service.calls().some(({ json }) => {
+      const said = JSON.stringify(json);
+      return /finish it/.test(said) && which.test(said);
+    });
+  await until(ofGoal(/"max_tokens":512\b/));
+  await until(ofGoal(/circle-goal-review/));
   first.sessionAutomation('goal', 'clear');
   assert.ok(
     service

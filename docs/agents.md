@@ -193,7 +193,7 @@ It has a memory only where your session keeps [the model's own](configuration.md
 ## What holds for every subagent
 
 - `task` runs it to the end and returns its report.
-- It never gets `question`, `plan_enter`, `plan_exit` or `compact_conversation`, whatever its `tools` say: those ask you, or act on the conversation itself. It gets `task` while the depth limit allows.
+- It never gets `question`, `plan_enter`, `plan_exit`, `goal` or `compact_conversation`, whatever its `tools` say: those ask you, or act on the conversation itself. It gets `task` while the depth limit allows.
 - Approvals apply as they do to the main agent, in the mode [Permission modes](#permission-modes) gives it: a write or a command asks you, `auto` runs it, read-only refuses it. See [Security](security.md).
 - Its context is its own. It sees the description `task` gives it, not your conversation, and its work stays in its own record until it answers. See [How Circle works](how-circle-works.md#subagents).
 - It has none of [the model's own memory](configuration.md#the-models-own-memory): the index is not in its prompt, also when `sessionPrompt` gives it the conversation's, and a write of its own to that folder asks. A definition can give it [a memory of its own](#its-own-memory).

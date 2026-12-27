@@ -26,12 +26,15 @@ test('built-in command help and automation receipts follow the current desktop l
     text: 'goal paused · Build EN',
     automationNotice: {
       kind: 'goal' as const,
+      event: 'paused' as const,
       goal: {
         status: 'paused' as const,
         objective: 'Build EN',
         turns: 1,
         tokens: 19,
-        reason: 'the work turn stopped',
+        ms: 0,
+        // What a hook or the endpoint said is not translated, also when it reads as Circle's words
+        pause: { by: 'hook' as const, reason: 'you stopped it', at: 0 },
       },
     },
   };
@@ -46,14 +49,77 @@ test('built-in command help and automation receipts follow the current desktop l
     );
   assert.equal(
     formatRuntimeNotice(row),
-    '目标已暂停 · Build EN\n已执行 1 轮 · 用量 19 个 token\nthe work turn stopped',
+    '目标已暂停 · Build EN\n已执行 1 轮 · 用量 19 个 token\nyou stopped it',
   );
   assert.match(
     desktopAutomationText({
       ...row.automationNotice,
-      goal: { ...row.automationNotice.goal, reasonFromRuntime: true },
+      goal: {
+        ...row.automationNotice.goal,
+        pause: { by: 'interrupt', reason: 'you stopped it', at: 0 },
+      },
     }),
-    /执行回合已停止$/,
+    /已手动停止$/,
+  );
+  // How long it worked and what can be typed now
+  for (const [status, budget, ms, line, commands] of [
+    ['complete', undefined, 9_000, '9 秒', '/goal 目标 · /goal clear'],
+    [
+      'paused',
+      10,
+      134_000,
+      '2 分 14 秒',
+      '/goal edit --budget 数量 · /goal clear',
+    ],
+    [
+      'active',
+      undefined,
+      3_725_000,
+      '1 小时 2 分',
+      '/goal pause · /goal clear',
+    ],
+  ] as const) {
+    const said = desktopAutomationText({
+      kind: 'goal',
+      event: 'status',
+      goal: { ...row.automationNotice.goal, status, budget, ms },
+    }).split('\n');
+    assert.ok(said[1]!.endsWith(` · ${line}`), said[1]);
+    assert.equal(said.at(-1), commands);
+  }
+  // What Circle itself has to say of a hook, a review that failed or a loop is translated
+  for (const [by, reason, words] of [
+    ['hook', 'a hook stopped the turn', '钩子结束了这一轮'],
+    [
+      'review',
+      'review failed · model returned an empty response',
+      '复核失败 · 模型返回了空响应',
+    ],
+    [
+      'closed',
+      'paused in an earlier version of Circle',
+      '在旧版 Circle 中暂停',
+    ],
+  ] as const)
+    assert.equal(
+      desktopAutomationText({
+        ...row.automationNotice,
+        goal: { ...row.automationNotice.goal, pause: { by, reason, at: 0 } },
+      })
+        .split('\n')
+        .at(-1),
+      words,
+    );
+  assert.equal(
+    desktopAutomationText({
+      kind: 'stopped',
+      id: 'demo',
+      reason:
+        'choosing the next time failed · model output limit reached; response incomplete',
+      reasonFromRuntime: true,
+    }),
+    '已停止定时任务 demo · 选择下次执行时间失败 · ' +
+      ZH_CN['model output limit reached; response incomplete'],
   );
   assert.equal(
     formatRuntimeNotice({ role: 'assistant', text: 'goal paused · Build EN' }),
@@ -66,11 +132,13 @@ test('built-in command help and automation receipts follow the current desktop l
         id: 'demo',
         prompt: 'Inspect EN',
         interval: '5m',
-        due: 1_800_000_000_000,
+        due: Date.now() + 300_000,
       },
+      { id: 'now', prompt: 'At work', due: Date.now() - 1_000 },
     ],
   });
-  assert.match(listing, /5 分钟 · 下次执行 .+ · Inspect EN/);
+  assert.match(listing, /5 分钟 · 下次执行 .+ · Inspect EN\n/);
+  assert.match(listing, /\nnow · 自动调整间隔 · 已到执行时间 · At work$/);
 });
 
 const root = fileURLToPath(new URL('../src/', import.meta.url));

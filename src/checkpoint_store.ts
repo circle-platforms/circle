@@ -36,7 +36,7 @@ import {
   mightBeStaleTitle,
   repairedTitle,
 } from './session_title.js';
-import type { SessionGoal } from './session_automation.js';
+import { readGoal, type SessionGoal } from './session_goal.js';
 import type { AgentOrigin } from './workflows.js';
 export interface Session {
   id: string;
@@ -122,6 +122,14 @@ interface KeptContext {
   state: ContextState;
   from: 'version' | 'legacy' | 'nothing';
 }
+/** What a request cost that no message of the conversation holds: a question beside its turns. */
+export interface SessionCall {
+  model: string;
+  usage: import('./types.js').Usage;
+  /** False when the endpoint did not say what it read from its cache. */
+  cacheReported?: boolean;
+  cost?: import('./pricing.js').PriceReceipt;
+}
 export const emptyContextState = (): ContextState => ({
   prunedIds: [],
   stripThinkingIds: [],
@@ -203,6 +211,8 @@ function openDatabase(
       CREATE TABLE IF NOT EXISTS context_versions (version INTEGER PRIMARY KEY AUTOINCREMENT, checkpoint_id TEXT NOT NULL REFERENCES checkpoints(id) ON DELETE CASCADE, state TEXT NOT NULL, created REAL NOT NULL);
       CREATE INDEX IF NOT EXISTS context_versions_checkpoint ON context_versions(checkpoint_id, version);
       CREATE TABLE IF NOT EXISTS session_goals (session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE, goal TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS session_calls (session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE, call TEXT NOT NULL);
+      CREATE INDEX IF NOT EXISTS session_calls_session ON session_calls(session_id);
       CREATE TABLE IF NOT EXISTS labels (session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE, message_id TEXT NOT NULL, label TEXT NOT NULL, PRIMARY KEY(session_id, message_id));
       `,
       );
@@ -1641,6 +1651,7 @@ export class CheckpointStore {
         message.internal !== 'hook_notice' &&
         message.internal !== 'instructions' &&
         message.internal !== 'workspace-folder' &&
+        message.internal !== 'goal-note' &&
         message.internal !== 'restored',
     );
     if (!last) return false;
@@ -1682,11 +1693,12 @@ export class CheckpointStore {
       return true;
     });
   }
+  /** The goal saved with a session; none when its record cannot be read. */
   goal(sessionId: string): SessionGoal | undefined {
     const row = this.db
       .prepare('SELECT goal FROM session_goals WHERE session_id=?')
       .get(sessionId);
-    return row ? (JSON.parse(String(row.goal)) as SessionGoal) : undefined;
+    return row ? readGoal(String(row.goal)) : undefined;
   }
   setGoal(sessionId: string, goal?: SessionGoal): void {
     this.writing([sessionId], () => {
@@ -1703,6 +1715,19 @@ export class CheckpointStore {
           .run(sessionId, JSON.stringify(goal));
       }
     });
+  }
+  addCall(sessionId: string, call: SessionCall): void {
+    this.writing([sessionId], () => {
+      this.db
+        .prepare('INSERT INTO session_calls VALUES (?,?)')
+        .run(sessionId, JSON.stringify(call));
+    });
+  }
+  calls(sessionId: string): SessionCall[] {
+    return this.db
+      .prepare('SELECT call FROM session_calls WHERE session_id=?')
+      .all(sessionId)
+      .map((row) => JSON.parse(String(row.call)) as SessionCall);
   }
   /** Persist a recoverable model pause (`quota` | `auth` | `rate_limit`) across process restarts. */
   setPausedTurn(pause: ModelPauseState): void {

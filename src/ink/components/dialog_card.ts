@@ -409,12 +409,14 @@ export function dialogRows(
   width: number,
   height: number,
   mode: { word?: string; sgr?: string } = {},
+  note?: string,
 ): string[] {
   const p = palette();
   width = Math.max(12, width);
   const inner = cardRows(dialog, width - 2, Math.max(3, height - 2));
   const frame = loopFrame(width, {
     border: dialog.lamp === 'running' ? p.faint : p.yellow,
+    note,
     mode: mode.word,
     modeSgr: mode.sgr,
   });

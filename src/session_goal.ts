@@ -1,0 +1,384 @@
+// A conversation's goal: the record that is saved, what changes it, and how it is read back.
+// Nothing here runs: session_automation.ts decides when, and saves what these functions return.
+// The desktop's window imports this file, so it takes nothing from Node.
+import type { Usage } from './types.js';
+
+export type GoalStatus = 'active' | 'paused' | 'complete' | 'impossible';
+/** Who or what paused a goal. */
+export type PauseCause =
+  | 'user'
+  | 'model'
+  | 'interrupt'
+  | 'closed'
+  | 'switched'
+  | 'blocked'
+  | 'stalled'
+  | 'review'
+  | 'error'
+  | 'hook'
+  | 'budget';
+export interface GoalPause {
+  by: PauseCause;
+  /** What caused it, as a plain English fragment: the endpoint's error, a hook's words. */
+  reason: string;
+  at: number;
+}
+/** What a review can say of a goal. `limit`: a limit written in the objective was reached. */
+export const VERDICTS = [
+  'complete',
+  'continue',
+  'blocked',
+  'impossible',
+  'limit',
+] as const;
+export type Verdict = (typeof VERDICTS)[number];
+export interface GoalReview {
+  turn: number;
+  model: string;
+  verdict: Verdict;
+  reason: string;
+}
+export interface SessionGoal {
+  /** New for each goal: a result that belongs to another one changes nothing. */
+  id: string;
+  objective: string;
+  /** A few words for a long objective, from the model that names sessions. */
+  title?: string;
+  status: GoalStatus;
+  /** Set while it is paused, and only then. */
+  pause?: GoalPause;
+  turns: number;
+  tokens: number;
+  budget?: number;
+  /** How long it has been active, in milliseconds. */
+  ms: number;
+  /** A turn of it has ended and no review of that turn has. */
+  owed?: boolean;
+  /**
+   * The last turn that began was the goal's own: it started the turn, or was resumed in it. Still
+   * set once that turn is over, it was cut short, and nothing goes on with it by itself.
+   */
+  cut?: boolean;
+  /** The last of them, oldest first. */
+  reviews: GoalReview[];
+}
+/** A goal as one objective of it: what a turn, a review or a title belongs to. */
+export type GoalRef = Pick<SessionGoal, 'id' | 'objective'>;
+
+export const MOST_GOAL_CHARS = 8_000;
+const MOST_REVIEWS = 20;
+/** Turns of the goal in a row without a successful tool call that pause it. */
+export const MOST_IDLE_TURNS = 3;
+/** The causes whose words are Circle's own; the others bring theirs. */
+export const PAUSE_REASONS = {
+  user: 'you paused it',
+  model: 'the model paused it at your request',
+  interrupt: 'you stopped it',
+  closed: 'Circle was closed',
+  switched: 'you left the conversation',
+  stalled: `${MOST_IDLE_TURNS} turns in a row without a successful tool call`,
+  budget: 'token budget reached',
+  hook: 'a hook stopped the turn',
+} as const satisfies Partial<Record<PauseCause, string>>;
+
+/** The `code` of a refused line whose words go back to the input box, also in the desktop's window. */
+export const GOAL_TEXT_REFUSED = 'goal-text-refused';
+/** A goal or a loop that is not changed as asked, and why. */
+export class AutomationRefused extends Error {
+  readonly code: string;
+  /** `typed`: the line holds words worth keeping. */
+  constructor(
+    message: string,
+    readonly typed = false,
+  ) {
+    super(message);
+    this.name = 'AutomationRefused';
+    this.code = typed ? GOAL_TEXT_REFUSED : 'goal-refused';
+  }
+}
+
+export function newGoal(objective: string, budget?: number): SessionGoal {
+  return {
+    id: crypto.randomUUID(),
+    objective,
+    status: 'active',
+    turns: 0,
+    tokens: 0,
+    ...(budget === undefined ? {} : { budget }),
+    ms: 0,
+    reviews: [],
+  };
+}
+export function pausedGoal(
+  goal: SessionGoal,
+  by: PauseCause,
+  reason: string,
+  at = Date.now(),
+): SessionGoal {
+  return { ...goal, status: 'paused', pause: { by, reason, at } };
+}
+export function activeGoal(goal: SessionGoal): SessionGoal {
+  const { pause: _pause, ...rest } = goal;
+  return { ...rest, status: 'active' };
+}
+/**
+ * Another text or budget for a paused goal. Its turns, tokens and time stay. What was said of
+ * the text before, its title and its reviews, is not about the new one and goes.
+ */
+export function editedGoal(
+  goal: SessionGoal,
+  change: { objective?: string; budget?: number | null },
+): SessionGoal {
+  const next = { ...goal };
+  if (change.budget === null) delete next.budget;
+  else if (change.budget !== undefined) next.budget = change.budget;
+  if (change.objective === undefined || change.objective === goal.objective)
+    return next;
+  delete next.title;
+  delete next.owed;
+  return { ...next, objective: change.objective, reviews: [] };
+}
+/** The goal with a review of it. Only `complete`, `impossible` and `limit` end it. */
+export function reviewedGoal(
+  goal: SessionGoal,
+  review: GoalReview,
+): SessionGoal {
+  const { owed: _owed, ...rest } = goal;
+  return {
+    ...rest,
+    status:
+      review.verdict === 'complete' || review.verdict === 'limit'
+        ? 'complete'
+        : review.verdict === 'impossible'
+          ? 'impossible'
+          : goal.status,
+    reviews: [...goal.reviews, review].slice(-MOST_REVIEWS),
+  };
+}
+export function sameGoal(
+  a: GoalRef | undefined,
+  b: GoalRef | undefined,
+): boolean {
+  return !!a && !!b && a.id === b.id && a.objective === b.objective;
+}
+export function outOfBudget(
+  goal: Pick<SessionGoal, 'budget' | 'tokens'> | undefined,
+): boolean {
+  return goal?.budget !== undefined && goal.tokens >= goal.budget;
+}
+/** What a request costs a goal: the input its endpoint did not read from a cache, and the output. */
+export function goalTokens(usage: Usage): number {
+  // An endpoint that counts what it read from its cache beside the input shows it by reading
+  // more from there than its input holds (request_budget.ts)
+  const input =
+    usage.cache_read_tokens > usage.input_tokens
+      ? usage.input_tokens + (usage.cache_write_tokens ?? 0)
+      : usage.input_tokens - usage.cache_read_tokens;
+  return input + usage.output_tokens;
+}
+
+const record = (value: unknown): value is Record<string, unknown> =>
+  !!value && typeof value === 'object' && !Array.isArray(value);
+const count = (value: unknown): number =>
+  typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : 0;
+const CAUSES = new Set<string>([
+  'user',
+  'model',
+  'interrupt',
+  'closed',
+  'switched',
+  'blocked',
+  'stalled',
+  'review',
+  'error',
+  'hook',
+  'budget',
+] satisfies PauseCause[]);
+/**
+ * A saved goal, also one of an earlier version: those had no id, a status `budget`, and did
+ * not say what paused them. Nothing for a record that cannot be read: a conversation opens
+ * without its goal rather than not at all.
+ */
+export function readGoal(saved: string): SessionGoal | undefined {
+  let value: unknown;
+  try {
+    value = JSON.parse(saved);
+  } catch {
+    return undefined;
+  }
+  if (!record(value)) return undefined;
+  const { objective, status, pause } = value;
+  if (typeof objective !== 'string' || !objective.trim()) return undefined;
+  if (
+    !['active', 'paused', 'complete', 'impossible', 'budget'].includes(
+      String(status),
+    )
+  )
+    return undefined;
+  const goal: SessionGoal = {
+    id: typeof value.id === 'string' && value.id ? value.id : 'saved',
+    objective,
+    ...(typeof value.title === 'string' && value.title
+      ? { title: value.title }
+      : {}),
+    status: status === 'budget' ? 'paused' : (status as GoalStatus),
+    turns: count(value.turns),
+    tokens: count(value.tokens),
+    ...(count(value.budget) ? { budget: count(value.budget) } : {}),
+    ms: count(value.ms),
+    ...(value.owed === true ? { owed: true } : {}),
+    ...(value.cut === true ? { cut: true } : {}),
+    reviews: (Array.isArray(value.reviews) ? value.reviews : [])
+      .filter(
+        (row): row is GoalReview =>
+          record(row) &&
+          VERDICTS.includes(row.verdict as Verdict) &&
+          typeof row.reason === 'string',
+      )
+      .map((row) => ({
+        turn: count(row.turn),
+        model: String(row.model ?? ''),
+        verdict: row.verdict,
+        reason: row.reason,
+      }))
+      .slice(-MOST_REVIEWS),
+  };
+  if (goal.status !== 'paused') return goal;
+  if (status === 'budget')
+    return pausedGoal(goal, 'budget', PAUSE_REASONS.budget, 0);
+  if (
+    record(pause) &&
+    CAUSES.has(String(pause.by)) &&
+    typeof pause.reason === 'string'
+  )
+    return pausedGoal(
+      goal,
+      pause.by as PauseCause,
+      pause.reason,
+      count(pause.at),
+    );
+  // An earlier version kept one `reason` for what stopped a goal and for what its last review said
+  const said = typeof value.reason === 'string' ? value.reason : '';
+  const review = goal.reviews.at(-1);
+  if (said === 'stopped by the user')
+    return pausedGoal(goal, 'interrupt', PAUSE_REASONS.interrupt, 0);
+  if (said === 'invalid goal review')
+    return pausedGoal(goal, 'review', said, 0);
+  if (said && said === review?.reason && review.verdict === 'blocked')
+    return pausedGoal(goal, 'blocked', said, 0);
+  // It wrote this where a request failed, and also where Circle was left in a turn
+  return said && said !== review?.reason && said !== 'the work turn stopped'
+    ? pausedGoal(goal, 'error', said, 0)
+    : pausedGoal(goal, 'closed', 'paused in an earlier version of Circle', 0);
+}
+
+export type GoalCommand =
+  | { do: 'status' | 'pause' | 'resume' | 'clear' }
+  | { do: 'set'; objective: string; budget?: number }
+  | { do: 'edit'; objective?: string; budget?: number | null };
+const CONTROLS: Record<string, 'status' | 'pause' | 'resume' | 'clear'> = {
+  status: 'status',
+  pause: 'pause',
+  resume: 'resume',
+  clear: 'clear',
+  stop: 'clear',
+  off: 'clear',
+  reset: 'clear',
+  none: 'clear',
+  cancel: 'clear',
+};
+/** The text of a goal, which every request that reviews it holds. */
+export function checkObjective(text: string): string {
+  if (Array.from(text).length > MOST_GOAL_CHARS)
+    throw new AutomationRefused(
+      'a goal has at most 8,000 characters · put the rest in a file and name it with @',
+      true,
+    );
+  return text;
+}
+/** `[--budget N] [--] TEXT`, as `/goal` and `/goal edit` take it. */
+function textAndBudget(
+  typed: string,
+  usage: string,
+  removable = false,
+): { text: string; budget?: number | null } {
+  let text = typed;
+  let budget: number | null | undefined;
+  if (text.startsWith('--budget')) {
+    const option = /^--budget(?:\s+(\S+))?(?:\s+([\s\S]*))?$/.exec(text);
+    const amount = option?.[1] ?? '';
+    budget = removable && amount === 'none' ? null : Number(amount);
+    if (
+      budget !== null &&
+      (!/^\d+$/.test(amount) || !Number.isSafeInteger(budget) || budget < 1)
+    )
+      throw new AutomationRefused(usage, true);
+    text = option?.[2] ?? '';
+  }
+  text = checkObjective(text.replace(/^--(?:\s+|$)/, '').trim());
+  return { text, ...(budget === undefined ? {} : { budget }) };
+}
+/** What was typed after `/goal`. */
+export function parseGoalCommand(args: string): GoalCommand {
+  const typed = args.trim();
+  if (!typed) return { do: 'status' };
+  const [, word = '', rest = ''] = /^(\S+)\s*([\s\S]*)$/.exec(typed)!;
+  if (word === 'edit') {
+    const usage = 'usage: /goal edit [--budget TOKENS|none] [OBJECTIVE]';
+    const { text, budget } = textAndBudget(rest, usage, true);
+    if (!text && budget === undefined) throw new AutomationRefused(usage, true);
+    return {
+      do: 'edit',
+      ...(text ? { objective: text } : {}),
+      ...(budget === undefined ? {} : { budget }),
+    };
+  }
+  if (Object.hasOwn(CONTROLS, word)) {
+    // `resume please` must not take the place of the goal it means
+    if (rest)
+      throw new AutomationRefused(
+        'a goal that starts with a control word needs -- · /goal -- OBJECTIVE',
+        true,
+      );
+    return { do: CONTROLS[word]! };
+  }
+  const usage = 'usage: /goal --budget TOKENS OBJECTIVE';
+  const { text, budget } = textAndBudget(typed, usage);
+  if (!text) throw new AutomationRefused(usage, true);
+  return {
+    do: 'set',
+    objective: text,
+    ...(typeof budget === 'number' ? { budget } : {}),
+  };
+}
+
+/** A goal as it is told: to a person who asks for it, in a notice, to a program. */
+export interface GoalReport {
+  objective: string;
+  /** A long objective in a few words, for a line that need not repeat all of it. */
+  title?: string;
+  status: GoalStatus;
+  pause?: GoalPause;
+  turns: number;
+  tokens: number;
+  budget?: number;
+  ms: number;
+  /** The last review of this objective. */
+  review?: Pick<GoalReview, 'verdict' | 'reason'>;
+}
+export function goalReport(goal: SessionGoal, ms = goal.ms): GoalReport {
+  const { objective, status, pause, turns, tokens, budget } = goal;
+  const review = goal.reviews.at(-1);
+  return {
+    objective,
+    status,
+    ...(pause ? { pause } : {}),
+    turns,
+    tokens,
+    ...(budget === undefined ? {} : { budget }),
+    ms,
+    ...(review
+      ? { review: { verdict: review.verdict, reason: review.reason } }
+      : {}),
+  };
+}

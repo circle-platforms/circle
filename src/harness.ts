@@ -55,6 +55,12 @@ import {
 import { validateAttachments } from './media.js';
 import { readPrompt } from './system_prompt.js';
 import {
+  PromptHeldByHook,
+  type AutomaticTurn,
+  type TurnFacts,
+} from './session_automation.js';
+import { OutdatedAnswer, type SideQuestion } from './automation_review.js';
+import {
   acceptGeneratedTitle,
   fallbackTitle,
   friendlyTitleFailure,
@@ -198,7 +204,14 @@ export interface HarnessOptions {
   backgroundCommand?: () => boolean;
   userInput?: () => void;
   sessionCrons?: () => unknown[];
-  stopAutomatic?: (source: 'goal' | 'loop') => boolean;
+  /**
+   * Whether the turn ends after the reply it has, because what it works for is out of budget: its
+   * calls are not run, and `ask`, when it is given, is the last request the turn makes. `reports`:
+   * the reply calls nothing, or only the tool that hands a result to the caller.
+   */
+  stopAutomatic?: (reports?: boolean) => { ask?: string } | undefined;
+  /** Makes room in the conversation: a question beside the turns was too long for the model. */
+  makeRoom?: (signal: AbortSignal) => Promise<unknown>;
   priceUsage?: (
     model: string,
     usage: Usage,
@@ -436,6 +449,11 @@ export class Harness {
     this.savePresentation(text, presentation),
   );
   private active?: Promise<{ answer: string; usage: Usage }>;
+  private facts: TurnFacts & { hookStop?: string } = {};
+  /** What started the turn under way, the person's last message it read, and what a hook said that ends it. */
+  get turnFacts(): Readonly<TurnFacts & { hookStop?: string }> {
+    return this.facts;
+  }
   private preserveTurnOnCancel = false;
   /** Text of the model call in flight, kept when the user stops it before the reply is stored. */
   private streamed = '';
@@ -530,6 +548,11 @@ export class Harness {
   endTurnAfterCalls(): void {
     this.hookStop ??= '';
   }
+  /** The turn ends: what a hook said to end it is kept for what follows the turn. */
+  private endHookStop(): void {
+    if (this.hookStop !== undefined) this.facts.hookStop = this.hookStop;
+    this.hookStop = undefined;
+  }
   /** The approval mode this harness's calls are decided in. */
   private approvalMode(): ApprovalMode {
     return (
@@ -613,6 +636,7 @@ export class Harness {
       attachmentOffset?: number;
       display?: string;
       pastes?: Record<string, string>;
+      automatic?: true;
     } = {},
   ): string {
     if (attachments?.length) validateAttachments(attachments);
@@ -625,6 +649,7 @@ export class Harness {
       {
         text: message,
         display: options.display ?? previous?.display ?? message,
+        ...(options.automatic ? { automatic: true } : {}),
         ...(options.attachmentOffset === undefined
           ? {}
           : { attachmentOffset: options.attachmentOffset }),
@@ -894,7 +919,8 @@ export class Harness {
       throw error;
     }
   }
-  // A prompt with the files it mentions and the ones given with it (the desktop's). A model
+  // A prompt with the files it mentions and the ones given with it (the desktop's); with
+  // `mentions`, those that text mentions and not the rest of the prompt. A model
   // known not to read images gets their paths only, and the screen says so. A file that
   // cannot go is left out: the model and the screen are told which and why.
   private async attach(
@@ -902,6 +928,7 @@ export class Harness {
     workspace: string,
     signal: AbortSignal,
     given?: MediaAttachment[],
+    mentions?: string,
   ): Promise<Pick<Message, 'content' | 'attachments' | 'inlined'>> {
     const { message, leftOut, saved, problems } = await attachPrompt(
       prompt,
@@ -914,6 +941,7 @@ export class Harness {
       // Read for the person, not written by them: a saved secret in a file reads as its name
       (body) =>
         this.redact(body, {}, () => [...written(this.messages), prompt]),
+      mentions,
     );
     if (leftOut)
       this.bus.emit('info', {
@@ -951,6 +979,23 @@ export class Harness {
   private nextQueued(mode: 'steer' | 'followUp'): StoredInput | undefined {
     return this.inputs.find((item) => item.kind === mode);
   }
+  /** When the person sent the message that a turn cut short was at: it has no answer yet. */
+  private unansweredAt(): number | undefined {
+    const { messages } = this;
+    const at = messages.findLastIndex(
+      ({ role, internal, shell }) => role === 'user' && !internal && !shell,
+    );
+    const answered = messages
+      .slice(at + 1)
+      .some(
+        ({ role, tool_calls, interrupted }) =>
+          role === 'assistant' && !tool_calls?.length && !interrupted,
+      );
+    if (at < 0 || answered) return undefined;
+    return this.options.store
+      .tree(this.sessionId)
+      .findLast(({ message }) => message.id === messages[at]!.id)?.created;
+  }
   private consumeInput(
     input: StoredInput,
     message: Pick<Message, 'content' | 'attachments' | 'inlined'>,
@@ -979,6 +1024,8 @@ export class Harness {
     this.queueVersion++;
     if (!this.hasText(input.payload.text))
       this.shown.delete(input.payload.text);
+    // Taken back between turns: what waited for the message to go first may start
+    if (!this.active && !this.inputs.length) this.options.settled?.();
   }
   // `display` is what the conversation shows for the prompt when it differs from the text
   // the model gets (`circle "question" @file`).
@@ -986,7 +1033,7 @@ export class Harness {
     prompt?: string,
     display?: string,
     attachments?: MediaAttachment[],
-    source?: 'goal' | 'loop',
+    automatic?: Omit<AutomaticTurn, 'prompt'>,
   ): Promise<{ answer: string; usage: Usage }> {
     if (this.options.inspect)
       throw new Error(occupiedSessionMessage(this.sessionId));
@@ -1004,8 +1051,8 @@ export class Harness {
     }
     this.preserveTurnOnCancel = false;
     this.controller = new AbortController();
-    if (!source) this.options.userInput?.();
-    this.active = this.runQueued(prompt, this.controller.signal, source);
+    if (!automatic) this.options.userInput?.();
+    this.active = this.runQueued(prompt, this.controller.signal, automatic);
     try {
       const result = await this.active;
       // An input may arrive after run_end but before this continuation clears active.
@@ -1030,9 +1077,11 @@ export class Harness {
   private async runQueued(
     prompt: string | undefined,
     signal: AbortSignal,
-    source?: 'goal' | 'loop',
+    automatic?: Omit<AutomaticTurn, 'prompt'>,
   ): Promise<{ answer: string; usage: Usage }> {
     await this.options.beforeRun?.(signal);
+    // A compaction for a question beside the turns ends first: one at a time
+    await this.readying?.catch(() => undefined);
     signal.throwIfAborted();
     const total = emptyUsage();
     let answer = '';
@@ -1051,7 +1100,8 @@ export class Harness {
         next,
         signal,
         queued,
-        first ? source : undefined,
+        // A message of the person that waited goes before the notices the run was started for
+        first && !queued ? automatic : undefined,
       );
       answer = result.answer;
       addUsage(total, result.usage);
@@ -1100,6 +1150,138 @@ export class Harness {
       })
       .catch((error) => titleTrace(String(error)));
     this.trackTitle(this.agentTitles);
+  }
+  /**
+   * What the conversation's next request is made of, whatever it asks: its system prompt, its
+   * tools, its messages and its thinking depth. An endpoint that caches prompts reads what it
+   * was sent before of it from there. `newTurn` as for `prepareMessages`.
+   */
+  private async nextRequest(
+    signal: AbortSignal,
+    newTurn: boolean,
+  ): Promise<Omit<ModelRequest, 'signal' | 'token'>> {
+    const messages = orderModeToolResults(
+      this.options.prepareMessages
+        ? await this.options.prepareMessages(signal, newTurn)
+        : this.options.store
+            .projectedMessages(this.sessionId)
+            .map(leaveOutRepetition),
+    );
+    return {
+      enforceBudget: true,
+      cacheKey: this.sessionId,
+      // After the messages: a compaction on the way changes the system prompt
+      ...this.requestFrame(),
+      messages,
+    };
+  }
+  /** The messages for a question beside the turns are made ready, which can take a compaction. */
+  private readying?: Promise<unknown>;
+  /**
+   * A question to the model beside the turns: the conversation's next request with one more
+   * message. No call in the answer is run, and neither the question nor the answer is stored,
+   * only what it cost. A conversation too long for the model is compacted once.
+   */
+  async ask(question: SideQuestion): Promise<ModelResponse> {
+    const { content, signal, maxTokens } = question;
+    for (let roomMade = false; ; roomMade = true) {
+      signal.throwIfAborted();
+      const ready = (async () => {
+        // Before anything is measured against a window that is not known yet
+        await this.model.ready?.(signal);
+        if (roomMade) await this.options.makeRoom?.(signal);
+        // No turn goes on with it, also not one that was stopped
+        return this.nextRequest(signal, true);
+      })();
+      this.readying = ready;
+      let next: Awaited<typeof ready>;
+      try {
+        next = await ready;
+      } finally {
+        if (this.readying === ready) this.readying = undefined;
+      }
+      const model = this.model;
+      // A model that decides itself for how long it thinks could use up any room before its answer
+      const effort =
+        question.effort ?? (model.modelFacts?.thinkingSwitch ? '' : undefined);
+      const head = this.options.store.get(this.sessionId)?.head;
+      const request: ModelRequest = {
+        ...next,
+        messages: [
+          ...next.messages,
+          { id: randomUUID(), role: 'user', content },
+        ],
+        ...(effort === undefined ? {} : { effort }),
+        // A thinking budget is kept beside the answer's cap: another one than the turns have
+        // would make the endpoint read the messages anew
+        maxTokens: Math.min(
+          maxTokens + (effort === '' ? 0 : (model.thinkingBudget ?? 0)),
+          model.outputBudget ?? Infinity,
+          model.outputLimit ?? Infinity,
+        ),
+        signal,
+        token: () => {},
+      };
+      let response: ModelResponse;
+      try {
+        response = await model.complete(request);
+      } catch (error) {
+        if (roomMade || signal.aborted || !isContextLimitError(error))
+          throw error;
+        // As in a turn: the endpoint's refusal shows how much the model takes
+        if (!(error instanceof BudgetExceeded))
+          model.noteContextRefusal?.(requestBudget(model, request).input);
+        continue;
+      }
+      this.sideCall(model, response);
+      question.spend(response.usage);
+      signal.throwIfAborted();
+      if (
+        this.options.store.get(this.sessionId)?.head !== head ||
+        this.model.model !== model.model
+      )
+        throw new OutdatedAnswer();
+      return response;
+    }
+  }
+  /** What a request beside the turns cost is part of the conversation's totals. */
+  private sideCall(model: ChatModel, { message, usage }: ModelResponse): void {
+    try {
+      this.options.store.addCall(this.sessionId, {
+        model: message.model || model.model,
+        usage,
+        ...(message.cache_reported === undefined
+          ? {}
+          : { cacheReported: message.cache_reported }),
+        cost:
+          message.cost ??
+          this.options.priceUsage?.(message.model || model.model, usage),
+      });
+    } catch {
+      /* The store may already be closing: the answer comes too late for its totals. */
+    }
+  }
+  /** A long text in a few words, asked as a session's title is; nothing is stored. */
+  async summary(text: string): Promise<string | undefined> {
+    const model = this.model;
+    if (titleSkipReason(text.trim(), model.sideRequests)) return undefined;
+    const response = await model.complete({
+      system: readPrompt('agent', 'title.md'),
+      messages: [
+        {
+          id: 'title',
+          role: 'user',
+          content: titleConversation(text.trim()),
+        },
+      ],
+      tools: [],
+      signal: AbortSignal.timeout(Harness.titleWaitMs),
+      conversation: this.sessionId,
+      effort: '',
+      maxTokens: Harness.titleOutputTokens,
+      token: () => {},
+    });
+    return acceptGeneratedTitle(response.message.content, text).title;
   }
   private generateTitle(
     display: string,
@@ -1331,8 +1513,9 @@ export class Harness {
     prompt: string | undefined,
     signal: AbortSignal,
     queued?: StoredInput,
-    source?: 'goal' | 'loop',
+    automatic?: Omit<AutomaticTurn, 'prompt'>,
   ): Promise<{ answer: string; usage: Usage }> {
+    const source = automatic?.source;
     const start = Date.now();
     const usage = emptyUsage();
     let answer = '';
@@ -1348,6 +1531,19 @@ export class Harness {
     this.stopHookActive = false;
     // A `continue: false` belongs to the turn it was said in
     this.hookStop = undefined;
+    const personAt = queued
+      ? queued.payload.automatic
+        ? undefined
+        : queued.createdAt
+      : automatic
+        ? undefined
+        : prompt === undefined
+          ? this.unansweredAt()
+          : start;
+    this.facts = {
+      ...(source ? { source } : {}),
+      ...(personAt === undefined ? {} : { personAt }),
+    };
     // SessionStart's words come before the first prompt
     await this.announceHooks(signal);
     if (prompt !== undefined) {
@@ -1356,6 +1552,7 @@ export class Harness {
         this.options.session.workspace,
         signal,
         given,
+        automatic?.mentions,
       );
       const changed = () => !!queued && this.firstQueued() !== queued;
       const again = () => {
@@ -1375,13 +1572,17 @@ export class Harness {
         if (queued) this.dropInput(queued, note);
         else this.save(note);
         this.flushHookNotes();
-        if (source) throw Error('automatic prompt blocked by a hook');
+        if (source)
+          throw new PromptHeldByHook(
+            verdict.stop?.reason || verdict.reason,
+            !verdict.blocked,
+          );
         return { answer: '', usage };
       }
       if (queued) this.consumeInput(queued, content);
       else
         this.save({
-          id: randomUUID(),
+          id: automatic?.id ?? randomUUID(),
           role: 'user',
           ...(source ? { internal: source } : {}),
           ...content,
@@ -1414,6 +1615,27 @@ export class Harness {
     // A response stopped for repeating itself is followed by one more request in the turn;
     // a second one stopped the same way ends the turn
     let continuedAfterRepetition = false;
+    // The last request of a turn whose goal has spent its budget is made once
+    let lastAsked = false;
+    const lastRequest = (stop: { ask?: string } | undefined): boolean => {
+      if (
+        !stop?.ask ||
+        lastAsked ||
+        // What it says would reach nobody: its caller reads the result alone
+        this.options.resultTool !== undefined ||
+        this.hookStop !== undefined ||
+        this.nextSteering()
+      )
+        return false;
+      lastAsked = true;
+      this.save({
+        id: randomUUID(),
+        role: 'user',
+        internal: 'goal',
+        content: stop.ask,
+      });
+      return true;
+    };
     try {
       // Every step of this turn names it, for an endpoint that routes a turn's requests together.
       const turn = randomUUID();
@@ -1484,7 +1706,7 @@ export class Harness {
             continue;
           }
           this.consumeInput(input, content);
-          source = undefined;
+          if (!input.payload.automatic) this.facts.personAt = input.createdAt;
           this.options.skills?.message(this.sessionId);
           this.bus.emit('steer', { payload: { message } });
           if (verdict) this.hookContext(verdict, 'UserPromptSubmit');
@@ -1502,20 +1724,14 @@ export class Harness {
           this.options.store.noteTurn(this.sessionId);
           // Before anything is measured against a window that is not known yet
           await this.model.ready?.(stepSignal);
-          const messages = orderModeToolResults(
-            this.options.prepareMessages
-              ? await this.options.prepareMessages(signal, !answered)
-              : this.options.store
-                  .projectedMessages(this.sessionId)
-                  .map(leaveOutRepetition),
-          );
-          const frame = this.requestFrame();
+          const next = await this.nextRequest(signal, !answered);
+          // A compaction on the way can have spent the budget of the goal
+          const overspent = this.options.stopAutomatic?.();
+          if (overspent && (this.nextSteering() || lastRequest(overspent)))
+            continue;
           const request: ModelRequest = {
-            enforceBudget: true,
-            cacheKey: this.sessionId,
+            ...next,
             turn,
-            ...frame,
-            messages,
             signal: stepSignal,
             retryWait: (waiting) =>
               this.options.modelActivity?.(waiting ? 'end' : 'start'),
@@ -1645,7 +1861,9 @@ export class Harness {
           });
           const calls = response.message.tool_calls ?? [];
           const incomplete = completionFailure(message);
-          const stopped = source && this.options.stopAutomatic?.(source);
+          const stopped = this.options.stopAutomatic?.(
+            calls.every((call) => call.name === this.options.resultTool),
+          );
           if (incomplete || stopped) {
             // No tool in an incomplete response is safe to execute, including
             // earlier calls whose arguments happened to parse before the cutoff.
@@ -1688,7 +1906,7 @@ export class Harness {
           }
           if (!calls.length || stopped) {
             answer = response.message.content;
-            if (this.nextSteering()) continue;
+            if (this.nextSteering() || lastRequest(stopped)) continue;
             if (
               !stopped &&
               this.hookStop === undefined &&
@@ -1696,7 +1914,7 @@ export class Harness {
             )
               continue;
             stepSignal.throwIfAborted();
-            this.hookStop = undefined;
+            this.endHookStop();
             this.bus.emit('run_end', {
               payload: { answer },
               usage: { ...usage },
@@ -1746,11 +1964,10 @@ export class Harness {
           }
           stepSignal.throwIfAborted();
           // A hook said `continue: false`: the turn ends with the calls it has made
-          if (
-            this.hookStop !== undefined ||
-            (source && this.options.stopAutomatic?.(source))
-          ) {
-            this.hookStop = undefined;
+          const spent = this.options.stopAutomatic?.();
+          if (lastRequest(spent)) continue;
+          if (this.hookStop !== undefined || spent) {
+            this.endHookStop();
             this.bus.emit('run_end', {
               payload: { answer },
               usage: { ...usage },
@@ -1814,9 +2031,12 @@ export class Harness {
         this.streamedThinking = '';
       } else if (!signal.aborted) {
         const asked = this.messages.some(
-          (message) => message.role === 'user' && !message.internal,
+          ({ role, internal }) =>
+            role === 'user' &&
+            (!internal || internal === 'goal' || internal === 'loop'),
         );
-        // Keep the person's words on screen. Drop the row only when nothing was saved.
+        // Keep the person's words on screen, and the goal or loop they set. Drop the row only when
+        // nothing was saved.
         if (!asked)
           try {
             this.options.store.abandonUnanswered(this.sessionId);
@@ -2134,6 +2354,7 @@ export class Harness {
     for (const notice of batch.notices)
       if (notice.kind !== 'output') this.saveHook(notice);
     // `continue: false` comes before any block: the turn ends
+    if (batch.stop) this.hookStop = batch.stop.reason;
     if (batch.stop || (!batch.blocked && !batch.context)) return false;
     if (this.stopContinuations >= stopHookCap()) {
       this.saveHook({

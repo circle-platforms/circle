@@ -1,7 +1,7 @@
 import { connectionKey } from './chatgpt_plan.js';
 import { createInterface } from 'node:readline';
 import type { AgentRuntime } from './runtime.js';
-import { jsonEvent } from './headless.js';
+import { goalStops, jsonEvent } from './headless.js';
 import { availableModels } from './connection_models.js';
 import { toHtml } from './session_export.js';
 import { writeFileSync } from 'node:fs';
@@ -47,22 +47,30 @@ export async function runRpc(
         ...hold,
       });
   };
+  // What a command or a job started has ended once no goal that the model resumed goes on after it
+  const settle = (run: Promise<unknown>): void => {
+    running = run
+      .then(
+        () => {},
+        () => {},
+      )
+      .then(() => goalStops(runtime))
+      .finally(() => send({ type: 'agent_settled' }));
+  };
   const wake = new JobWake({
     hasNotice: () => runtime.jobs.hasNotices(runtime.session.id, true),
     occupied: () => runtime.busy,
     closed: () => ended,
     start: (owed) => {
       const run = runtime.runJobNotices(owed);
-      running = run
-        .then(
-          () => {},
-          () => {},
-        )
-        .finally(() => send({ type: 'agent_settled' }));
+      settle(run);
       return run;
     },
-    // A notice no turn starts for waits for the next prompt
-    holding: say,
+    // A notice no turn starts for waits for the next prompt; an active goal reads it by itself
+    holding: (hold) => {
+      if (runtime.goal?.status === 'active') return false;
+      say(hold);
+    },
   });
   const off = runtime.bus.subscribe((event) => {
     if (event.kind === 'job_ended') wake.jobEnded();
@@ -130,13 +138,7 @@ export async function runRpc(
             response({ disposition: 'queued' });
           } else {
             response({ disposition: 'started' });
-            running = runtime.harness
-              .run(command.message)
-              .then(
-                () => {},
-                () => {},
-              )
-              .finally(() => send({ type: 'agent_settled' }));
+            settle(runtime.harness.run(command.message));
           }
         } else if (type === 'abort') {
           wake.snooze();
@@ -225,14 +227,7 @@ export async function runRpc(
           if (model) await runtime.requireListedModel(model);
           runtime.setModel(model);
           response({ model: runtime.harness.model.model });
-          if (runtime.canResumePausedTurn())
-            running = runtime
-              .resumePausedTurn()
-              .then(
-                () => {},
-                () => {},
-              )
-              .finally(() => send({ type: 'agent_settled' }));
+          if (runtime.canResumePausedTurn()) settle(runtime.resumePausedTurn());
         } else if (type === 'set_thinking_level') {
           runtime.setThinkingLevel(
             String(command.level || '')

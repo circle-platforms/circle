@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import {
   mkdtempSync,
@@ -13,8 +14,10 @@ import { syncBuiltinESMExports } from 'node:module';
 import { join } from 'node:path';
 import os, { tmpdir } from 'node:os';
 import { loopbackEvidence } from './browser-port.mjs';
+import type { AgentRuntime } from '../src/runtime.js';
 import { ScriptedModel } from '../src/testing.js';
 import type { ModelRequest, ModelResponse } from '../src/types.js';
+import { Watch } from '../src/watch.js';
 interface TestContext {
   after(fn: () => void | Promise<void>): void;
   /** By its cleanup, node:test's own context says whether the test failed. */
@@ -123,6 +126,85 @@ export async function until(
       );
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
+}
+/**
+ * Waits without a deadline of their own, which a busy machine makes longer and never wrong.
+ * `when(holds)` looks at once, and again after everything that `happened` is told of (an event of
+ * a runtime, a request to its model, a frame drawn), as soon as what that set off has run. The
+ * test runner ends a test that hangs. `over` says why nothing more can happen, when it cannot: a
+ * wait that is still open then fails at once with that.
+ */
+export function waits(over: () => string | undefined = () => undefined) {
+  const looks = new Set<() => void>();
+  return {
+    happened: (): void => {
+      setImmediate(() => {
+        for (const look of [...looks]) look();
+      });
+    },
+    when: (holds: () => boolean): Promise<void> =>
+      new Promise((resolve, reject) => {
+        const open = (): boolean => {
+          if (!holds()) return true;
+          looks.delete(look);
+          resolve();
+          return false;
+        };
+        const look = (): void => {
+          const why = open() && over();
+          if (!why) return;
+          looks.delete(look);
+          reject(new Error(`${why}, and this does not hold: ${holds}`));
+        };
+        looks.add(look);
+        open();
+      }),
+  };
+}
+/** Tells of each request to a scripted model, once the model has it. */
+export function onRequest(model: ScriptedModel, happened: () => void): void {
+  const complete = model.complete.bind(model);
+  model.complete = (request) => {
+    const reply = complete(request);
+    happened();
+    return reply;
+  };
+}
+/** `when` for a runtime with a scripted model: it looks after each event and each request. */
+export function follow(runtime: AgentRuntime, model: ScriptedModel) {
+  const { happened, when } = waits(() =>
+    runtime.busy ||
+    runtime.hasSessionAutomation ||
+    runtime.jobs.list(runtime.session.id).some((j) => j.status === 'running')
+      ? undefined
+      : `nothing goes on, the goal is ${JSON.stringify(runtime.goal)}`,
+  );
+  runtime.bus.subscribe(happened);
+  onRequest(model, happened);
+  return when;
+}
+/**
+ * Lets begin what is due. A goal or a loop starts its next step with a timer of 0 ms, and timers of
+ * one length run in the order they were set, so after this one that step is under way.
+ */
+export const dueTimers = (): Promise<void> =>
+  new Promise((done) => setTimeout(done, 0));
+/** Nothing goes on in a conversation, and no goal or loop is left that could start something. */
+export async function rests(runtime: AgentRuntime): Promise<void> {
+  await dueTimers();
+  assert.equal(runtime.busy, false, 'a turn runs');
+  assert.equal(runtime.hasSessionAutomation, false, 'a turn can follow');
+}
+/** A background job of the model's that ends when the returned function is called. */
+export function job(runtime: AgentRuntime, title: string): () => void {
+  let ended = false;
+  runtime.jobs.startWatch(
+    new Watch(title, () => (ended ? 'ok' : null), { interval_s: 0.01 }),
+    { sessionId: runtime.session.id, startedBy: 'model' },
+  );
+  return () => {
+    ended = true;
+  };
 }
 /** The process ids a fixture wrote as one line, or undefined until the line is complete. */
 export function writtenPids(path: string): number[] | undefined {

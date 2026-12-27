@@ -38,7 +38,7 @@ A session from another folder is not moved. Picking one copies it into a new ses
 
 ## Concurrent conversations
 
-In the full-screen terminal, `/new`, `/resume` and `/continue` switch the view while other conversations keep running. `alt+s` opens the session list even while an approval card is waiting. The list marks running conversations and requests waiting for you. Switching back restores the draft, attachments, scroll position and pending card. Interrupt stops the selected conversation; leaving Circle stops every conversation and job owned by that terminal.
+In the full-screen terminal, `/new`, `/resume` and `/continue` switch the view while other conversations keep running. A [goal](usage.md#goals) does not go on unseen: it pauses when you leave its conversation, and `/new` removes it together with the [loops](scheduled-tasks.md#loops-in-an-open-conversation) of that conversation. `alt+s` opens the session list even while an approval card is waiting. The list marks running conversations and requests waiting for you. Switching back restores the draft, attachments, scroll position and pending card. Interrupt stops the selected conversation; leaving Circle stops every conversation and job owned by that terminal.
 
 Changing the connection or signing out waits for every session and background task in that terminal to finish. A completed connection change refreshes the clients of all its open conversations; signing out prevents their next request. Work already running in other terminals keeps its existing client; their next turn, model change or manual compaction requires reconnecting when the saved endpoint or credentials changed.
 
@@ -68,7 +68,9 @@ A reopened session is drawn again from its saved messages: your messages, the an
 
 **The network.** A turn that ended on a network failure (a refused or dropped connection, a name that does not resolve, TLS, a timeout) is not a pause for a model change. It is continued once when you reopen the session with `circle -c` or `--session`, or when the desktop application starts, and not with `/resume` or `/continue` or when you select it there. In the desktop application **resume conversation** on its failure line goes on with it too. A timeout is any the retries did not get past: no connection, no answer, a stream that went quiet, or a 408, 504 or 524 from the endpoint.
 
-Neither of these two goes on when the last try had already written part of an answer or its thinking. That part stays in the conversation as an interrupted reply, and your next message goes on from it.
+A turn that a [loop](scheduled-tasks.md#loops-in-an-open-conversation) started is in none of these cases taken up again by itself, and neither is one of a [goal](usage.md#goals), also when it had read a message of yours: the goal is paused, and `/goal resume` goes on with it.
+
+A failed turn does not go on either when the last try had already written part of an answer or its thinking. That part stays in the conversation as an interrupted reply, and your next message goes on from it.
 
 The terminal starts none of these while any session is working or a background job runs.
 
@@ -79,7 +81,7 @@ The terminal starts none of these while any session is working or a background j
 - The history, mode, model, thinking depth and plan come along. The session is listed under the new folder from then on, and no copy stays behind. Files and uncommitted changes stay where they are.
 - The new folder's settings, hooks, MCP servers, skills, subagents and instruction files apply at once, and those of the old folder no longer do. The model is told that it moved.
 - A folder you have not trusted is asked about first, with what it holds. Staying changes nothing.
-- The session has to be at rest: no turn, background job, goal, loop or queued message. What you allowed for this session is asked again.
+- The session has to be at rest: no turn, background job, active goal, loop or queued message. A paused goal comes along. What you allowed for this session is asked again.
 
 In the desktop application, **move to folder…** is in the session's ⋯ menu and in the conversation's title menu, and `/cd` opens the same dialog. The folder is always chosen in the system's dialog; a path typed after `/cd` there is not used.
 
@@ -143,7 +145,7 @@ A point where a turn stopped on an approval card cannot be gone back to. Choose 
 - `/fork` lists your messages. Pick one and a new session starts with everything before it; the message is put back in the input box. `/fork <words>` opens the list searching for those words.
 - `/clone` starts a new session with the current branch, up to the point you went back to if you did.
 
-A fork or clone takes the branch with what Circle knows about it: an earlier compaction, the plan and the subagents' records. It starts with a copy of plan mode's plan, which it then changes on its own. The original session stays in `/resume`. `esc` twice opens `/fork` instead of `/tree`, or nothing, when you set `double_escape` in [settings](settings.md#keys).
+A fork or clone takes the branch with what Circle knows about it: an earlier compaction, the plan and the subagents' records. It starts with a copy of plan mode's plan, which it then changes on its own. It has no [goal](usage.md#goals); the goal of the original stays with it, paused. The original session stays in `/resume`. `esc` twice opens `/fork` instead of `/tree`, or nothing, when you set `double_escape` in [settings](settings.md#keys).
 
 Before sending a complete tool-call batch to the model, Circle places its mode changes, hook notices and background-job notices after all matching tool results. The stored history keeps their original order. Missing or duplicate results and ordinary user input are left as stored; Circle does not invent results to repair an incomplete batch.
 
@@ -153,7 +155,7 @@ A result of a call that failed is marked as an error on Anthropic Messages, whos
 
 Long conversations are summarized when the estimated next request reaches 85% of the model's context window, or sooner when its input, output reservation and safety margin would not fit (see [Models](models.md#cost-and-context-in-the-footer)). One message then stands in the request for the earlier part of the conversation. It holds, in this order:
 
-- **Your messages so far, word for word**, without the commands you ran yourself. They take a tenth of the window at most, and never more than 20,000 tokens. When they come to more, the last one and the first one go before the others, and of these the latest. None takes more than half of what is left while others wait; one that is given in part gives its start and its end, and a line says how many are left out. In a request with little room they leave most of it to the summary. Of a text file you named with `@` they give the path, not the text it had then. Pictures and PDFs are named, but those that came with the last prompt of the turn under way are shown again while there is room for them. A `/goal` or `/loop` prompt counts while its turn runs.
+- **Your messages so far, word for word**, without the commands you ran yourself. They take a tenth of the window at most, and never more than 20,000 tokens. When they come to more, the last one and the first one go before the others, and of these the latest. None takes more than half of what is left while others wait; one that is given in part gives its start and its end, and a line says how many are left out. In a request with little room they leave most of it to the summary. Of a text file you named with `@` they give the path, not the text it had then. Pictures and PDFs are named, but those that came with the last prompt of the turn under way are shown again while there is room for them. A `/goal` or `/loop` prompt counts while its turn runs. Where they do not have the text of the [goal](usage.md#goals) that a turn of it works toward, whole and as it is now, the model is told it again after the summary.
 - **The summary** of all of it.
 - **Where the originals are.** They are saved under `projects/<folder>-<id>/conversation_history/`, and the model can read them at `/conversation_history/`. Stored messages are never rewritten.
 - **That the work goes on**, when the summary was made in the middle of a turn: from where it stopped, without starting over.

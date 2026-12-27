@@ -100,6 +100,7 @@ export interface ToolHooks {
     context: ToolContext,
   ) => Promise<string>;
   plan?: (enabled: boolean, context: ToolContext) => Promise<string>;
+  goal?: (args: Record<string, unknown>) => string;
   task?: (
     args: Record<string, unknown>,
     context: ToolContext,
@@ -287,6 +288,7 @@ export function buildTools(sandbox: Sandbox, hooks: ToolHooks = {}): Tool[] {
     'write_todos',
     'plan_enter',
     'plan_exit',
+    'goal',
     'skill',
     'compact_conversation',
     'send_to_job',
@@ -635,11 +637,7 @@ export function buildTools(sandbox: Sandbox, hooks: ToolHooks = {}): Tool[] {
           'Timeout in seconds; 0 disables a background deadline',
           0,
         ),
-        background: {
-          type: 'boolean',
-          description:
-            'Run as a background job; a notice arrives when it ends. Do not poll or sleep.',
-        },
+        background: { type: 'boolean', description: 'Run as a background job' },
       },
       ['command'],
     ),
@@ -1067,6 +1065,19 @@ export function buildTools(sandbox: Sandbox, hooks: ToolHooks = {}): Tool[] {
       hooks.plan!(false, context),
     );
   }
+  if (hooks.goal)
+    add(
+      'goal',
+      'read',
+      schema(
+        {
+          action: { type: 'string', enum: ['pause', 'resume', 'edit'] },
+          objective: text('New text, for edit'),
+        },
+        ['action'],
+      ),
+      async (args) => hooks.goal!(args),
+    );
   if (hooks.task)
     add(
       'task',

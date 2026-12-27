@@ -41,6 +41,7 @@ import { SessionRuntimeManager } from '../session_manager.js';
 import { fromJsonl } from '../session_export.js';
 import { sessionOccupied, SessionOccupiedError } from '../session_lock.js';
 import { friendlyModelError, runErrorCodes } from '../model_error.js';
+import { goalClock } from './automation_line.js';
 import { agentName, agentTitle } from './strip_rows.js';
 import type { CircleSettings } from '../settings.js';
 import {
@@ -75,7 +76,7 @@ import {
 } from '../tls_trust.js';
 import { InputParser, type InputEvent } from '../ink/parse_keypress.js';
 import { ThemeWatch } from '../ink/theme_watch.js';
-import { palette } from '../ink/theme.js';
+import { lampPhase, palette } from '../ink/theme.js';
 import {
   Picker,
   type PickerItem,
@@ -261,7 +262,12 @@ interface SessionView {
   signInTails?: Map<string, string>;
 }
 /** The command being run, as it was typed, until the conversation has shown it above the first line it leaves there. */
-const typedCommand = new AsyncLocalStorage<{ text: string; shown: boolean }>();
+const typedCommand = new AsyncLocalStorage<{
+  text: string;
+  shown: boolean;
+  /** The input box as it was sent, for a command that gives it back. */
+  box?: { raw: string; pastes?: Record<string, string> };
+}>();
 // A layout of the whole conversation that takes longer than a frame is put off while the
 // window's edge is dragged. A few rows never take that long, whatever else slowed their frame.
 const SLOW_LAYOUT_MS = 16;
@@ -345,6 +351,7 @@ export class SessionApp {
   private closing?: Promise<void>;
   private externalEditor = false;
   private animation?: NodeJS.Timeout;
+  private drawnPhase = 0;
   private get flashTimer() {
     return this.view.flashTimer;
   }
@@ -613,7 +620,7 @@ export class SessionApp {
             ? this.runtime.compaction.operationId
             : undefined,
       });
-    else this.exit(0);
+    else if (!this.runtime?.interruptGoal()) this.exit(0);
   };
   constructor(
     // Where Circle was started; each conversation has its own from then on
@@ -720,6 +727,8 @@ export class SessionApp {
         holding: (hold) => {
           const runtime = this.runtime;
           if (!runtime) return;
+          // An active goal reads them in a turn of its own
+          if (runtime.goal?.status === 'active') return false;
           for (const notice of unsaidNotices(runtime, said))
             this.notice(waitingSentence(notice.line, hold));
         },
@@ -778,31 +787,42 @@ export class SessionApp {
     );
     this.started = true;
     this.theme.start();
-    this.animation = setInterval(() => {
-      this.watchLease();
-      if (this.jobsList) this.refreshJobsList();
-      if (
-        [...this.views.values()].some(
-          (view) => view.runtime?.busy || view.interactions.pendingCount > 0,
-        ) ||
-        this.state.busy ||
-        this.state.waiting ||
-        this.runtime?.jobs.list().some((job) => job.status === 'running') ||
-        this.state.jobDetail ||
-        this.state.agentDetail ||
-        this.state.workflowPage ||
-        this.state.terminalDetail ||
-        (this.state.terminals?.length ?? 0) > 0 ||
-        this.connecting
-      )
-        this.requestRender();
-      for (const view of this.views.values())
-        this.inView(view, () => {
-          this.jobWake.check();
-          this.refreshTerminalsList();
-        });
-    }, FRAME_BEAT_MS);
+    this.animation = setInterval(() => this.tick(), FRAME_BEAT_MS);
     this.repaint();
+  }
+  /** What the screen's clock does. It draws only while something on screen moves by itself. */
+  private tick(): void {
+    this.watchLease();
+    if (this.jobsList) this.refreshJobsList();
+    // A lamp blinks at this pace, and nothing about a job without a page moves faster
+    const phase = lampPhase();
+    const blinked = phase !== this.drawnPhase;
+    this.drawnPhase = phase;
+    if (
+      [...this.views.values()].some(
+        (view) => view.runtime?.busy || view.interactions.pendingCount > 0,
+      ) ||
+      this.state.busy ||
+      this.state.waiting ||
+      // A goal that is reviewed or waits moves its clock, a loop that waits nothing. Lamps draw
+      // more often than a clock needs
+      (this.runtime?.jobs.list().some((job) => job.status === 'running')
+        ? blinked
+        : goalClock(this.runtime?.automationView()) !==
+          goalClock(this.state.automation)) ||
+      this.state.jobDetail ||
+      this.state.agentDetail ||
+      this.state.workflowPage ||
+      this.state.terminalDetail ||
+      (this.state.terminals?.length ?? 0) > 0 ||
+      this.connecting
+    )
+      this.requestRender();
+    for (const view of this.views.values())
+      this.inView(view, () => {
+        this.jobWake.check();
+        this.refreshTerminalsList();
+      });
   }
   // A repaint can come from work that settles after leaving (a stopped job, a late reply):
   // the session store may be closed by then.
@@ -824,8 +844,12 @@ export class SessionApp {
     }
     this.selectionPending = false;
     if (!this.mayDraw) return;
+    // Beside an active goal stands what esc does, and with words selected it does something else
+    const same =
+      this.state.automation?.goal?.status !== 'active' ||
+      hasSelection(this.selection.state) === this.state.selected;
     const rows = this.selection.painted();
-    if (rows.length) this.screen.render(rows, this.frameCursor);
+    if (rows.length && same) this.screen.render(rows, this.frameCursor);
     else this.repaint();
   }
   private repaint(): void {
@@ -932,6 +956,7 @@ export class SessionApp {
         ? formatCosts([costs], priced)
         : '';
       this.state.jobs = this.runtime.jobs.list();
+      this.state.automation = this.runtime.automationView();
       const terminals = this.terminalManager;
       this.state.terminals = terminals?.views(this.runtime.session.id) ?? [];
       if (this.state.terminalDetail) {
@@ -1120,6 +1145,7 @@ export class SessionApp {
     }
     if (!this.runtime?.isClosing) this.syncStatus();
     else this.state.busy = false;
+    this.state.selected = hasSelection(this.selection.state);
     const cursor: { value?: ScreenCursor } = {};
     const columns = process.stdout.columns || 80;
     const laidColumns = this.resizeTimer ? this.laidColumns : columns;
@@ -1443,9 +1469,15 @@ export class SessionApp {
     anchors.push(anchor);
   }
   /** Runs a command a person typed: it stands above the first line it leaves, without what it keeps off the screen. */
-  private runTyped(typed: string, name: string, args: string): Promise<void> {
-    return typedCommand.run({ text: commandEcho(typed), shown: false }, () =>
-      this.command(name, args),
+  private runTyped(
+    typed: string,
+    name: string,
+    args: string,
+    box?: { raw: string; pastes?: Record<string, string> },
+  ): Promise<void> {
+    return typedCommand.run(
+      { text: commandEcho(typed), shown: false, box },
+      () => this.command(name, args),
     );
   }
   /** Where a notice goes now: after the newest message on screen, `''` before the first, nothing with no session open. */
@@ -2231,13 +2263,18 @@ export class SessionApp {
     else this.repaint();
     this.maybeContinueInterruptedTurn(runtime);
   }
-  private async selectRuntime(runtime: AgentRuntime): Promise<void> {
+  /** `leaving`: what the goal and the loops of the conversation on screen are left with. */
+  private async selectRuntime(
+    runtime: AgentRuntime,
+    leaving: 'new' | 'switch' = 'switch',
+  ): Promise<void> {
     await runtime.initialize();
     if (this.ended || this.sessions?.lifecycle(runtime.session.id) !== 'open')
       throw new Error('session is closing');
     const oldRuntime = this.runtime;
     const old = oldRuntime?.session.id;
     if (oldRuntime && oldRuntime !== runtime) {
+      oldRuntime.leaveAutomation(leaving);
       oldRuntime.yieldLease();
       // Opened again from another conversation: its instruction files are read as they are now
       runtime.reopened();
@@ -2285,7 +2322,10 @@ export class SessionApp {
     }
     return this.sessions;
   }
-  private changeSession(id?: string): Promise<void> {
+  private changeSession(
+    id?: string,
+    leaving: 'new' | 'switch' = 'switch',
+  ): Promise<void> {
     // /new always opens another runtime. An unused one stays deferred (no
     // sqlite row) until its first message, so startup and /new do not persist
     // empty sessions, and a live conversation can still sit beside it.
@@ -2305,7 +2345,7 @@ export class SessionApp {
         if (!(error instanceof SessionOccupiedError) || !id) throw error;
         runtime = this.openOccupied(id);
       }
-      await this.selectRuntime(runtime);
+      await this.selectRuntime(runtime, leaving);
       if (id && this.runtime === runtime)
         this.maybeContinueInterruptedTurn(runtime);
     });
@@ -3783,6 +3823,8 @@ export class SessionApp {
           this.lastEscape = Date.now();
           this.flash('press esc again to clear · ctrl+y restores');
         }
+      } else if (this.runtime?.interruptGoal()) {
+        this.lastEscape = 0;
       } else if (this.whatsNew && this.transcriptIsHome()) {
         this.dismissNotice();
       } else if (
@@ -3953,14 +3995,14 @@ export class SessionApp {
     this.repaint();
   }
   // ctrl+c with nothing typed: it stops a running turn; otherwise the first press
-  // says how to leave and a second within 1.5 s leaves (so does one just after a stop).
+  // says how to leave and a second within 1.5 s leaves (so does one just after a stop). A
+  // press that pauses a goal, in its turn or between its turns, is not the first of those.
   private ctrlC(): void {
     this.jobWake.snooze();
     const now = Date.now();
-    if (this.runtime?.busy) {
-      this.interrupt();
-      this.lastCtrlC = now;
-    } else if (now - this.lastCtrlC < 1500) this.exit(0);
+    if (this.runtime?.busy) this.lastCtrlC = this.interrupt() ? 0 : now;
+    else if (this.runtime?.interruptGoal()) this.lastCtrlC = 0;
+    else if (now - this.lastCtrlC < 1500) this.exit(0);
     else {
       this.lastCtrlC = now;
       const live =
@@ -3974,11 +4016,12 @@ export class SessionApp {
     }
   }
   // esc or ctrl+c during a turn: the turn stops, and the messages it had not read
-  // yet are sent next, one turn each, the steering ones first.
-  private interrupt(): void {
+  // yet are sent next, one turn each, the steering ones first. True when it paused a goal.
+  private interrupt(): boolean {
     const runtime = this.runtime;
     const view = this.view;
-    if (!runtime) return;
+    if (!runtime) return false;
+    const paused = runtime.interruptGoal();
     void runtime
       .cancel({
         keepQueue: true,
@@ -4004,6 +4047,7 @@ export class SessionApp {
           })
           .finally(() => this.repaint());
       });
+    return paused;
   }
   // ctrl+z: the shell gets the terminal back and `fg` brings Circle back with the screen drawn
   // again. Windows has no job control.
@@ -4234,11 +4278,13 @@ export class SessionApp {
     mode: 'steer' | 'followUp',
     raw: string,
     pastes?: Record<string, string>,
+    automatic?: true,
   ): string | false {
     try {
       return runtime.harness.queue(message, mode, undefined, {
         display: raw.trim(),
         pastes: pastes ?? {},
+        automatic,
       });
     } catch (error) {
       if (!this.state.draft) this.composer.restore(raw, pastes);
@@ -4265,8 +4311,13 @@ export class SessionApp {
     const message = this.composer.modelText(shown);
     const pastes = this.composer.pastesOf(shown);
     this.remember(this.composer.historyText(shown));
+    // A command for the goal or the loops is about what runs now: no key makes it a message
+    const automation = ['goal', 'loop'].includes(
+      parseSlash(message)?.name ?? '',
+    );
     if (
       kind === 'followUp' &&
+      !automation &&
       this.runtime &&
       !this.runtime.viewOnly &&
       (this.runtime.busy || this.runtime.harness.pendingMessageCount)
@@ -4333,6 +4384,7 @@ export class SessionApp {
   // `raw` is the box as it was sent: with a space before it, a mistyped /command goes to the
   // model as text. `plain` text (from /init or a custom command) is never read as a command.
   // `shown` and `pastes`: the box showed long pastes folded; the model reads `message` whole.
+  // `automatic`: an extension sends it, not the person.
   async submit(
     message: string,
     raw = message,
@@ -4340,6 +4392,7 @@ export class SessionApp {
     shown = message,
     pastes?: Record<string, string>,
     sendNow = false,
+    automatic?: true,
   ): Promise<void> {
     if (!plain && message === '?') {
       await this.command('hotkeys', '');
@@ -4354,7 +4407,10 @@ export class SessionApp {
       ]);
       const slash = parseSlash(message, extra);
       if (slash) {
-        await this.runTyped(shown.trim(), slash.name, slash.args);
+        await this.runTyped(shown.trim(), slash.name, slash.args, {
+          raw,
+          pastes,
+        });
         return;
       }
       if (
@@ -4417,7 +4473,14 @@ export class SessionApp {
     // show it again. Dismiss or this prompt marks it seen.
     if (this.whatsNewShown) this.dismissNotice();
     if (runtime.busy || runtime.harness.pendingMessageCount) {
-      const id = this.queueMessage(runtime, message, 'steer', raw, pastes);
+      const id = this.queueMessage(
+        runtime,
+        message,
+        'steer',
+        raw,
+        pastes,
+        automatic,
+      );
       if (id && sendNow) await runtime.sendQueuedThrough(id);
       else if (id) {
         this.flash('Queued steering');
@@ -4427,7 +4490,12 @@ export class SessionApp {
       try {
         if (shown !== message)
           runtime.harness.shown.set(message, { display: shown, pastes });
-        await runtime.harness.run(message);
+        await runtime.harness.run(
+          message,
+          undefined,
+          undefined,
+          automatic && {},
+        );
       } catch {
         /* Run error is already displayed by the event bus. */
       }
@@ -4504,9 +4572,9 @@ export class SessionApp {
       get runtime() {
         return owner.runtime!;
       },
-      createSession: async () => {
+      createSession: async (leaving) => {
         const before = this.runtime?.session.id;
-        await this.changeSession();
+        await this.changeSession(undefined, leaving);
         owner = this.selectedView;
         return this.runtime?.session.id !== before;
       },
@@ -4607,10 +4675,18 @@ export class SessionApp {
         this.repaint();
       },
       setDraft: (text, pastes) => owner.composer.restore(text, pastes),
+      giveBack: (command) => {
+        if (owner.state.draft) return;
+        const box = typedCommand.getStore()?.box;
+        owner.composer.restore(box?.raw ?? command, box?.pastes);
+      },
       snoozeJobs: () => {
         owner.jobWake.snooze();
       },
-      send: (text) => this.inView(owner, () => this.submit(text, text, true)),
+      send: (text, automatic) =>
+        this.inView(owner, () =>
+          this.submit(text, text, true, text, undefined, false, automatic),
+        ),
       command: (name, args) =>
         this.inView(owner, () => this.command(name, args)),
       setTheme: (mode) => {

@@ -128,6 +128,87 @@ async function setup(
   return { root, home, workspace, model, controller, call, updates };
 }
 
+test('a new session beside a goal leaves it at work; /new typed in its conversation removes it', async (t) => {
+  const hangs = (request: { signal: AbortSignal }) =>
+    new Promise<never>((_, reject) =>
+      request.signal.addEventListener('abort', () =>
+        reject(request.signal.reason),
+      ),
+    );
+  const f = await setup(t, [hangs]);
+  const id = f.controller.snapshot().activeSessionId;
+  const store = new CheckpointStore(f.home);
+  t.after(() => store.close());
+  assert.equal(
+    (await f.call('session-automation', { name: 'goal', args: 'long work' }))
+      .ok,
+    true,
+  );
+  await wait(() => f.model.requests.length === 1, 'the goal is at work');
+  // The window puts a line back into its box by this code
+  const refused = await f.call('session-automation', {
+    name: 'goal',
+    args: 'other work',
+  });
+  assert.equal(refused.ok, false);
+  assert.equal(refused.errorCode, 'goal-text-refused');
+  assert.match(refused.error!, /a goal is active/);
+  assert.equal(store.goal(id)?.objective, 'long work');
+  assert.equal((await f.call('new-session')).ok, true);
+  assert.notEqual(f.controller.snapshot().activeSessionId, id);
+  assert.equal(store.goal(id)?.status, 'active');
+  await f.call('select-session', { id });
+  assert.equal((await f.call('new-session', { leaves: id })).ok, true);
+  assert.equal(store.goal(id), undefined);
+  assert.equal(f.model.requests.length, 1);
+});
+test('/new gives up the conversation it was typed in, and what another Circle then sets there is seen', async (t) => {
+  for (const loop of [true, false]) {
+    const f = await setup(t, [
+      { message: assistant('hello') },
+      { message: assistant('checked') },
+    ]);
+    const id = f.controller.snapshot().activeSessionId;
+    const goal = (args: string) =>
+      f.call('session-automation', { name: 'goal', args });
+    assert.equal((await f.call('prompt', { text: 'hi there' })).ok, true);
+    await wait(() => f.model.requests.length === 1, 'the answer');
+    if (loop) {
+      await f.call('session-automation', { name: 'loop', args: '5m check' });
+      await wait(() => f.model.requests.length === 2, 'the first run');
+    }
+    await wait(
+      () =>
+        f.controller.snapshot().sessions.find((row) => row.id === id)?.state ===
+        'idle',
+      'nothing runs',
+    );
+    assert.equal((await f.call('new-session', { leaves: id })).ok, true);
+    const other = new AgentRuntime({
+      home: f.home,
+      workspace: f.workspace,
+      session: id,
+      settings: defaultSettings(),
+      model: new ScriptedModel(),
+      headless: true,
+    });
+    try {
+      other.sessionAutomation('goal', 'set in the terminal');
+      other.sessionAutomation('goal', 'pause');
+    } finally {
+      await other.close();
+    }
+    assert.equal((await f.call('select-session', { id })).ok, true);
+    assert.equal((await goal('edit --budget 9')).ok, true);
+    const store = new CheckpointStore(f.home);
+    try {
+      assert.equal(store.goal(id)?.objective, 'set in the terminal');
+      assert.equal(store.goal(id)?.budget, 9);
+    } finally {
+      store.close();
+    }
+  }
+});
 test('desktop shutdown prevents due automation while its resources are closing', async (t) => {
   const f = await setup(t, [
     { message: assistant('unexpected automatic turn') },

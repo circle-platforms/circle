@@ -206,8 +206,13 @@ export function visibleMessages(session: Session) {
   const hidden = new Set(session.hiddenIds);
   if (session.branchIds) {
     const branch = new Set(session.branchIds);
+    // What the window answered to a command is on no branch: it shows with the row it followed
+    const shown = (message: Message) =>
+      branch.has(message.id) ||
+      (message.id.startsWith('command-') &&
+        (message.parentId === null || branch.has(message.parentId)));
     return session.messages.filter(
-      (message) => branch.has(message.id) && !hidden.has(message.id),
+      (message) => shown(message) && !hidden.has(message.id),
     );
   }
   return branchMessages(session).filter((message) => !hidden.has(message.id));
