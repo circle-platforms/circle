@@ -510,6 +510,8 @@ const text = (value: unknown, label: string, max = 1_000_000) => {
     throw Error(`invalid ${label}`);
   return value;
 };
+/** How often a conversation on screen that another Circle has is looked at. */
+const VIEWED_WATCH_MS = 2000;
 /** The pictures and PDFs that came with a message or with a goal. */
 const givenMedia = (value: unknown): MediaAttachment[] => {
   if (value !== undefined && (!Array.isArray(value) || value.length > 16))
@@ -826,6 +828,7 @@ export class RuntimeController {
   private active!: AgentRuntime;
   // Inspecting another process's history never acquires its execution lease.
   private viewedSessionId?: string;
+  private viewedWatch?: NodeJS.Timeout;
   private pendingTrustReloads = new Set<AgentRuntime>();
   private previous: string | null = null;
   private sequence = 0;
@@ -1097,11 +1100,11 @@ export class RuntimeController {
   /** The goals of the conversations that are not on screen go on too, one after the other: a person's command goes between them. */
   private async continueCutGoals(): Promise<void> {
     if (!this.startingGoals) return;
-    for (const id of this.cutGoals) {
-      const tried = this.mutation.then(async () => {
+    for (const id of this.cutGoals)
+      // One that cannot be opened now, as its folder is gone or another Circle has it, stays paused
+      await this.betweenCommands(async () => {
         const row = this.store.get(id);
         if (
-          this.closing ||
           !row ||
           !this.cutGoals.has(id) ||
           !isFolderTrusted(loadSettings(this.home), row.workspace)
@@ -1111,12 +1114,16 @@ export class RuntimeController {
         await this.reloadTrustedRuntime(owner);
         this.maybeContinueCutGoal(owner);
       });
-      // One that cannot be opened now, as its folder is gone or another Circle has it, stays paused
-      this.mutation = tried.catch(() => {});
-      await this.mutation;
-    }
     this.startingGoals = false;
     if (!this.closing) this.publish();
+  }
+  /** Something that no command asked for, in its turn among them. */
+  private betweenCommands(task: () => Promise<void> | void): Promise<void> {
+    const done = this.mutation.then(async () => {
+      if (!this.closing) await task();
+    });
+    this.mutation = done.catch(() => {});
+    return this.mutation;
   }
   private get appRun(): string {
     return this.options.appRun ?? PROCESS_RUN;
@@ -1335,6 +1342,33 @@ export class RuntimeController {
     this.active = runtime;
     this.viewedSessionId = undefined;
     this.workspaceSessions.set(runtime.options.workspace, runtime.session.id);
+  }
+  /** Takes the conversation on screen, which another Circle had, back from it. False while it is not free. */
+  private takeBackViewed(row: CheckpointSession): boolean {
+    this.workspacePath(row.workspace);
+    const runtime = this.runtimes.open(row.workspace, row.id);
+    if (!runtime.resumeLease()) return false;
+    this.active = runtime;
+    this.viewedSessionId = undefined;
+    this.workspaceSessions.set(row.workspace, row.id);
+    return true;
+  }
+  /** While the conversation on screen is another Circle's: once that one lets go of it, it is the window's again by itself. */
+  private watchViewed(): void {
+    if (this.viewedWatch || this.closing) return;
+    this.viewedWatch = setTimeout(() => {
+      this.viewedWatch = undefined;
+      const id = this.viewedSessionId;
+      if (!id || this.closing) return;
+      if (sessionOccupied(this.home, id)) return this.watchViewed();
+      void this.betweenCommands(() => {
+        const row = this.viewedSessionId === id && this.store.get(id);
+        if (row && this.takeBackViewed(row)) this.publish();
+      }).then(() => {
+        if (this.viewedSessionId === id) this.watchViewed();
+      });
+    }, VIEWED_WATCH_MS);
+    this.viewedWatch.unref();
   }
   private get selectedSessionId(): string {
     return this.viewedSessionId ?? this.active.session.id;
@@ -4270,6 +4304,7 @@ export class RuntimeController {
     const settings = runtime.options.settings;
     const savedSettings = loadSettings(this.home);
     const inspecting = !!this.viewedSessionId;
+    if (inspecting) this.watchViewed();
     const defaultFolder = this.defaultWorkspace(savedSettings);
     const taskRoot = this.tasksRootFor(savedSettings);
     // One listing for the sessions, the subagents and the tasks' owners: it costs a
@@ -7055,12 +7090,8 @@ export class RuntimeController {
         throw Error('task conversations use their own worktree');
       // This acquires a lease only after the previous writer released it. A live
       // foreign writer rejects the action without touching the selected history.
-      this.workspacePath(row.workspace);
-      runtime = this.runtimes.open(row.workspace, row.id);
-      if (!runtime.resumeLease()) throw new SessionOccupiedError(row.id);
-      this.active = runtime;
-      this.viewedSessionId = undefined;
-      this.workspaceSessions.set(row.workspace, row.id);
+      if (!this.takeBackViewed(row)) throw new SessionOccupiedError(row.id);
+      runtime = this.active;
     }
     if (
       this.runtimes.lifecycle(this.selectedSessionId) !== 'open' &&
@@ -8962,6 +8993,7 @@ export class RuntimeController {
   private async closeAll(): Promise<void> {
     this.persistLocation();
     this.closing = true;
+    clearTimeout(this.viewedWatch);
     this.planUsage.stop();
     for (const runtime of this.runtimes.values()) runtime.beginClose();
     for (const runtime of this.taskRuntimes.values()) runtime.beginClose();

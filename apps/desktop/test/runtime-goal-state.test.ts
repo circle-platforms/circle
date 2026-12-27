@@ -679,6 +679,35 @@ test('once a goal is cleared or left with /new the end of its job starts no turn
     await f.controller.close();
   }
 });
+test('a conversation on screen that another Circle gives up is the window’s again by itself, with its goal', async (t) => {
+  const f = await world(t, [hangs]);
+  const own = f.shown().id;
+  const other = new AgentRuntime({
+    home: f.home,
+    workspace: f.workspace,
+    settings: defaultSettings(),
+    model: new ScriptedModel([say('hello'), hangs]),
+    headless: true,
+  });
+  let open = true;
+  t.after(() => (open ? other.close() : undefined));
+  await other.harness.run('hi there');
+  other.sessionAutomation('goal', 'set in the terminal');
+  await f.call('select-session', { id: other.session.id });
+  const count = f.updates.length;
+  await delay(2500);
+  assert.equal(f.shown().occupied, true, 'while it is there it keeps it');
+  assert.equal(f.updates.length, count, 'and nothing is sent for the look');
+  await other.close();
+  open = false;
+  await f.when(() => !f.shown().occupied && !!f.shown().goal, 'it is free');
+  assert.equal(f.shown().id, other.session.id);
+  assert.notEqual(f.shown().id, own);
+  assert.equal(f.shown().goal!.status, 'paused');
+  assert.equal(f.shown().goal!.objective, 'set in the terminal');
+  assert.equal(await f.goal('resume'), undefined);
+  await f.when(() => f.model.requests.length === 1, 'and it works for it');
+});
 test('while the runtime of the window may only read the conversation, no goal is offered that a press could not act on', async (t) => {
   const f = await world(t, [hangs, hangs]);
   await f.goal('port the parser');
