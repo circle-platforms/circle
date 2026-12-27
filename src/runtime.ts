@@ -41,6 +41,7 @@ import type {
   Message,
   PreparedRun,
   ToolCall,
+  MediaAttachment,
 } from './types.js';
 import { GatewayModel, EFFORT_LEVELS, defaultEffort } from './model.js';
 import { connectionKey } from './chatgpt_plan.js';
@@ -941,6 +942,8 @@ export class AgentRuntime {
     { harness: Harness; waiting: number; sent: string[] }
   >();
   private automationNow?: SessionAutomation;
+  /** What came with the goal's text besides it, for the turns that give the text to the model. */
+  private goalFiles?: { goal: string; files: string; media: MediaAttachment[] };
   /** The attempts of compactions whose tokens a goal has counted. */
   private countedAttempts = new Set<string>();
   private closing = false;
@@ -6947,7 +6950,14 @@ export class AgentRuntime {
       // stops and a goal pauses, and both say why.
       run: async ({ prompt, ...turn }) => {
         requireFolder(this.options.workspace);
-        return this.harness.run(prompt, undefined, undefined, turn);
+        // They go where the files that the goal's text names go: with the turn that gives it
+        const given =
+          prompt && turn.source === 'goal' && turn.mentions
+            ? this.goalFiles
+            : undefined;
+        return given && given.goal === this.automationView().goal?.id
+          ? this.harness.run(prompt + given.files, prompt, given.media, turn)
+          : this.harness.run(prompt, undefined, undefined, turn);
       },
       stopTurn: () =>
         void this.harness
@@ -7013,14 +7023,27 @@ export class AgentRuntime {
       });
     }
   }
-  /** `/goal` and `/loop` with what the person typed after them. A refusal is thrown. */
-  sessionAutomation(name: 'goal' | 'loop', args: string): AutomationNotice {
+  /**
+   * `/goal` and `/loop` with what the person typed after them. A refusal is thrown. `given`: the
+   * files that the desktop's window sends with the text of a goal.
+   */
+  sessionAutomation(
+    name: 'goal' | 'loop',
+    args: string,
+    given?: { files: string; media: MediaAttachment[] },
+  ): AutomationNotice {
     const automation = this.closing ? undefined : this.openAutomation();
     if (!automation)
       throw new AutomationRefused('session is not writable', !!args.trim());
     if (name === 'loop') return automation.loopCommand(args);
     const { cutShort } = automation;
     const notice = automation.goalCommand(args);
+    if (given)
+      this.goalFiles = {
+        goal: this.automationView().goal!.id,
+        files: given.files && `\n[attached with the goal]${given.files}`,
+        media: given.media,
+      };
     if (cutShort && !automation.cutShort) this.forgetCutTurn();
     return notice;
   }

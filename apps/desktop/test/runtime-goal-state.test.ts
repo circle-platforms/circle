@@ -23,10 +23,13 @@ import {
   type ModelResponse,
 } from '../../../src/types.ts';
 import type {
+  RuntimeCommand,
   RuntimeCommandName,
   RuntimeUpdate,
 } from '../src/runtime-protocol.ts';
+import { LiveRuntime } from '../../workbench/src/model/live.ts';
 import type { Session } from '../../workbench/src/model/types.ts';
+import type { DesktopBridge } from '../src/contracts.ts';
 import { patience } from './helpers/patience.mjs';
 
 // What the window is told of the goal and the loops of the conversation on screen: after each
@@ -182,6 +185,72 @@ test('set, paused, resumed, edited and cleared: the window has each at once, wit
   assert.equal(f.model.requests.length, 2);
 });
 
+test('text pasted after /goal and files beside the box go to the model with the goal, and stay in the box where they cannot', async (t) => {
+  const f = await world(t, [say('first part'), verdict('continue'), hangs]);
+  const window = new LiveRuntime(
+    {
+      onRuntime: () => () => {},
+      runtimeState: async () => f.updates.at(-1)!,
+      runtimeCommand: (command: RuntimeCommand) =>
+        f.controller.dispatch(command),
+    } as unknown as DesktopBridge,
+    f.updates.at(-1)!,
+  );
+  const id = f.shown().id;
+  const box = () => {
+    const { draft, attachments } = window
+      .getSnapshot()
+      .sessions.find((row) => row.id === id)!;
+    return { draft, attachments };
+  };
+  const steps = ['run them in turn:', '1. A', '2. B', '3. both'].join('\n');
+  const mark = '[pasted text 1 · 4 lines]';
+  const paste = { id: 'p', name: mark, kind: 'paste' as const, content: steps };
+  const file = {
+    id: 'f',
+    name: 'plan.md',
+    kind: 'file' as const,
+    content: 'the plan',
+  };
+  const picture = {
+    id: 'i',
+    name: 'rack.png',
+    kind: 'image' as const,
+    mime: 'image/png',
+    content:
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+  };
+  // A loop has no first turn to give them with
+  const loop = { draft: `/loop 5m ${mark}`, attachments: [paste, file] };
+  window.updateSessionView(id, loop);
+  assert.match((await window.send()).notice!, /plan\.md/);
+  assert.deepEqual(box(), loop);
+
+  window.updateSessionView(id, {
+    draft: `/goal ${mark}`,
+    attachments: [paste, file, picture],
+  });
+  await window.send();
+  assert.deepEqual(box(), { draft: '', attachments: [] });
+  await f.when(() => f.model.requests.length === 3, 'the second turn');
+  assert.equal(f.shown().goal!.objective, steps);
+  const given = f.model.requests[2]!.messages.filter(
+    ({ internal }) => internal === 'goal',
+  );
+  assert.deepEqual(
+    given.map(({ content, attachments = [] }) => [
+      content.includes(steps),
+      content.includes('the plan'),
+      attachments.length,
+    ]),
+    [
+      [true, true, 1],
+      [true, false, 0],
+    ],
+    'the files once',
+  );
+});
+
 test('a goal is paused during its review, and what a card sends for another goal is refused', async (t) => {
   const f = await world(t, [
     say('did some'),
@@ -257,6 +326,37 @@ test('a failed request, a spent budget and esc pause it with their reasons', asy
     by: 'interrupt',
     reason: 'you stopped it',
   });
+});
+
+test('what waits in the queue when a turn is stopped is sent next, one turn each, and the goal stays paused', async (t) => {
+  const f = await world(t, [
+    hangs,
+    say('noted'),
+    say('that too'),
+    verdict('continue'),
+    hangs,
+  ]);
+  await f.goal('run every part');
+  await f.when(() => f.model.requests.length === 1, 'the turn');
+  for (const text of ['skip device B', 'and device C'])
+    assert.equal((await f.call('prompt', { text })).ok, true);
+  await f.when(() => f.shown().queue.length === 2, 'both wait');
+  assert.equal((await f.call('abort')).ok, true);
+  await f.when(
+    () => f.model.requests.length === 3 && f.shown().state === 'idle',
+    'both are answered',
+  );
+  assert.deepEqual(
+    f.model.requests
+      .slice(1)
+      .map(({ messages }) =>
+        messages.findLast(({ role, internal }) => role === 'user' && !internal),
+      )
+      .map((message) => message!.content),
+    ['skip device B', 'and device C'],
+  );
+  assert.equal(f.shown().queue.length, 0);
+  assert.equal(f.shown().goal?.status, 'paused');
 });
 
 test('the model pauses, changes and resumes it at a request, and the window follows', async (t) => {
@@ -414,6 +514,56 @@ test('a goal goes on by itself, once, where the desktop started the stopped runt
   store.close();
 });
 
+test('goals at work in conversations that are not on screen go on as well after a crash, each with its line', async (t) => {
+  const f = await world(t, [hangs, hangs, say('hello')]);
+  const first = f.shown().id;
+  await f.goal('port the parser');
+  await f.when(() => f.model.requests.length === 1, 'the first is at work');
+  await f.call('new-session');
+  const second = f.shown().id;
+  await f.goal('port the printer');
+  await f.when(() => f.model.requests.length === 2, 'the second too');
+  await f.call('new-session');
+  const third = f.shown().id;
+  await f.call('prompt', { text: 'hi there' });
+  await f.when(
+    () => f.model.requests.length === 3 && f.shown().state === 'idle',
+    'and one without a goal is on screen',
+  );
+  // What the application has when the runtime is gone
+  const { goalsAtWork } = f.updates.at(-1)!.snapshot;
+  assert.deepEqual([...goalsAtWork!].sort(), [first, second].sort());
+  const store = new CheckpointStore(f.home);
+  t.after(() => store.close());
+  const active = [first, second].map((id) => [id, store.goal(id)!] as const);
+  await f.controller.close();
+  for (const [id, goal] of active) store.setGoal(id, goal);
+
+  const model = new ScriptedModel([hangs, hangs]);
+  const again = await world(t, [], {
+    root: f.root,
+    model,
+    cutGoals: goalsAtWork,
+  });
+  assert.equal(again.controller.snapshot().working, true, 'they are about to');
+  await again.controller.initialize();
+  await again.when(() => model.requests.length === 2, 'both go on');
+  assert.equal(again.shown().id, third, 'the one on screen stays there');
+  for (const [id, { objective }] of active) {
+    await again.call('select-session', { id });
+    assert.equal(again.shown().goal!.status, 'active');
+    assert.equal(again.shown().goal!.objective, objective);
+    assert.deepEqual(
+      again
+        .shown()
+        .messages.filter((row) => row.automationNotice)
+        .map((row) => row.text),
+      ['Circle ended unexpectedly and started again · the goal goes on'],
+    );
+  }
+  assert.equal(model.requests.length, 2, 'once');
+});
+
 test('a conversation that opens where the one on screen was deleted has its paused goal, and keeps it once it was resumed', async (t) => {
   const f = await world(t, [say('hello'), hangs, say('hello again'), hangs]);
   await f.call('prompt', { text: 'hi there' });
@@ -529,6 +679,35 @@ test('once a goal is cleared or left with /new the end of its job starts no turn
     await f.controller.close();
   }
 });
+test('a conversation on screen that another Circle gives up is the window’s again by itself, with its goal', async (t) => {
+  const f = await world(t, [hangs]);
+  const own = f.shown().id;
+  const other = new AgentRuntime({
+    home: f.home,
+    workspace: f.workspace,
+    settings: defaultSettings(),
+    model: new ScriptedModel([say('hello'), hangs]),
+    headless: true,
+  });
+  let open = true;
+  t.after(() => (open ? other.close() : undefined));
+  await other.harness.run('hi there');
+  other.sessionAutomation('goal', 'set in the terminal');
+  await f.call('select-session', { id: other.session.id });
+  const count = f.updates.length;
+  await delay(2500);
+  assert.equal(f.shown().occupied, true, 'while it is there it keeps it');
+  assert.equal(f.updates.length, count, 'and nothing is sent for the look');
+  await other.close();
+  open = false;
+  await f.when(() => !f.shown().occupied && !!f.shown().goal, 'it is free');
+  assert.equal(f.shown().id, other.session.id);
+  assert.notEqual(f.shown().id, own);
+  assert.equal(f.shown().goal!.status, 'paused');
+  assert.equal(f.shown().goal!.objective, 'set in the terminal');
+  assert.equal(await f.goal('resume'), undefined);
+  await f.when(() => f.model.requests.length === 1, 'and it works for it');
+});
 test('while the runtime of the window may only read the conversation, no goal is offered that a press could not act on', async (t) => {
   const f = await world(t, [hangs, hangs]);
   await f.goal('port the parser');
@@ -566,6 +745,10 @@ test('while the runtime of the window may only read the conversation, no goal is
   assert.match(sent.error ?? '', refused);
   assert.equal(f.shown().occupied, true);
   assert.equal(f.shown().id, first);
+  // What belongs to the application needs no conversation
+  const settings = { theme: 'dark', workflowAgents: 24 };
+  assert.equal((await f.call('save-settings', { settings })).ok, true);
+  assert.equal(f.shown().occupied, true);
   await other.close();
   open = false;
   f.controller.publish();

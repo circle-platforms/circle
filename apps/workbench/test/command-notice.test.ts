@@ -314,3 +314,27 @@ test('in a conversation of a goal alone, whose request is not shown, the lines s
     'next',
   ]);
 });
+
+test('a goal paused before its turn has said anything and resumed says so below the line of its last review', () => {
+  const { say, shows } = transcript();
+  const done = [row('asked', { role: 'user' }), row('answer')];
+  const reviewed = passing('local-tools', { role: 'notice', text: 'review' });
+  shows([...done, reviewed, passing('stream')]);
+  say('goal paused');
+  shows([...done, reviewed], 'idle');
+  say('goal active');
+  const lines = ['review', 'goal paused', 'goal active'];
+  assert.deepEqual(shows([...done, reviewed, row('next')]), [
+    'asked',
+    'answer',
+    ...lines,
+    'next',
+  ]);
+  // The runtime started again: its own line is gone, those of the window stay
+  assert.deepEqual(shows([...done, row('next')]), [
+    'asked',
+    'answer',
+    ...lines.slice(1),
+    'next',
+  ]);
+});

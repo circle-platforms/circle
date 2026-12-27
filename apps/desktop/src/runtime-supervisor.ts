@@ -463,11 +463,7 @@ export class RuntimeSupervisor {
       !!this.latest &&
       this.automaticRestart();
     // Before the window is told that they stand still. A person who starts it decides for themselves
-    this.cutGoals = restarting
-      ? this.latest!.snapshot.sessions.filter(
-          ({ goal }) => goal?.status === 'active',
-        ).map(({ id }) => id)
-      : [];
+    this.cutGoals = restarting ? (this.latest!.snapshot.goalsAtWork ?? []) : [];
     if (!expected)
       this.log(
         [
