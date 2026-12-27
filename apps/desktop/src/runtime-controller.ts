@@ -1358,9 +1358,20 @@ export class RuntimeController {
     this.workspaceSessions.set(runtime.options.workspace, runtime.session.id);
   }
   /** Takes the conversation on screen, which another Circle had, back from it. False while it is not free. */
-  private takeBackViewed(row: CheckpointSession): boolean {
+  private async takeBackViewed(row: CheckpointSession): Promise<boolean> {
     this.workspacePath(row.workspace);
-    const runtime = this.runtimes.open(row.workspace, row.id);
+    let runtime = this.runtimes.open(row.workspace, row.id);
+    if (runtime.lost) {
+      // It stopped for good when the other one took the conversation: a new one goes on, and with its goal
+      if (runtime.busy || sessionOccupied(this.home, row.id)) return false;
+      const { lostGoal } = runtime;
+      runtime = await this.relocate(
+        runtime,
+        row.workspace,
+        row.origin_workspace ?? row.workspace,
+      );
+      if (lostGoal && this.mayStartTurn(runtime)) runtime.continueCutGoal();
+    }
     if (!runtime.resumeLease()) return false;
     this.active = runtime;
     this.viewedSessionId = undefined;
@@ -1375,9 +1386,9 @@ export class RuntimeController {
       const id = this.viewedSessionId;
       if (!id || this.closing) return;
       if (sessionOccupied(this.home, id)) return this.watchViewed();
-      void this.betweenCommands(() => {
+      void this.betweenCommands(async () => {
         const row = this.viewedSessionId === id && this.store.get(id);
-        if (row && this.takeBackViewed(row)) this.publish();
+        if (row && (await this.takeBackViewed(row))) this.publish();
       }).then(() => {
         if (this.viewedSessionId === id) this.watchViewed();
       });
@@ -5176,6 +5187,18 @@ export class RuntimeController {
       });
       this.notices.set(id, rows);
     }
+    if (event.kind === 'error' && event.payload.session_ownership_lost) {
+      // Another Circle has the conversation now: it is shown as any other one's, and taken back like it
+      const rows = this.notices.get(id) ?? [];
+      rows.push({
+        id: `taken-over-${randomUUID()}`,
+        after: runtime.store.get(id)?.head ?? null,
+        text: `✖ ${String(event.payload.message)}`,
+        at: event.ts,
+      });
+      this.notices.set(id, rows);
+      if (this.active === runtime) this.viewedSessionId ??= runtime.session.id;
+    }
     if (
       event.kind === 'info' &&
       !event.tags?.subagent &&
@@ -7108,7 +7131,8 @@ export class RuntimeController {
         throw Error('task conversations use their own worktree');
       // This acquires a lease only after the previous writer released it. A live
       // foreign writer rejects the action without touching the selected history.
-      if (!this.takeBackViewed(row)) throw new SessionOccupiedError(row.id);
+      if (!(await this.takeBackViewed(row)))
+        throw new SessionOccupiedError(row.id);
       runtime = this.active;
     }
     if (

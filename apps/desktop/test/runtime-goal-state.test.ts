@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { RuntimeController } from '../src/runtime-controller.ts';
 import { afterRuntime } from '../src/goal-state.ts';
@@ -707,6 +707,35 @@ test('a conversation on screen that another Circle gives up is the window’s ag
   assert.equal(f.shown().goal!.objective, 'set in the terminal');
   assert.equal(await f.goal('resume'), undefined);
   await f.when(() => f.model.requests.length === 1, 'and it works for it');
+});
+test('a conversation that another Circle took over keeps what is typed, and goes on with its goal once that one is gone', async (t) => {
+  const f = await world(t, [hangs, hangs]);
+  await f.goal('port the parser');
+  await f.when(() => f.model.requests.length === 1, 'the goal is at work');
+  const { id } = f.shown();
+  const lock = join(
+    f.home,
+    'session-locks',
+    createHash('sha256').update(id).digest('hex'),
+  );
+  await rm(lock + '.lock', { recursive: true });
+  await mkdir(lock + '.lock');
+  await writeFile(lock + '.owner', '{"mark":"another","pid":1}');
+  // Noticed at the next renewal of the lock, at most 5 seconds later
+  await f.when(() => !!f.shown().occupied, 'the window says so');
+  assert.ok(
+    f
+      .shown()
+      .messages.some(({ text }) => /^✖ another Circle took this/.test(text)),
+  );
+  const sent = await f.call('prompt', { text: 'are you there?' });
+  assert.equal(sent.ok, false);
+  await rm(lock + '.owner');
+  await rm(lock + '.lock', { recursive: true });
+  await f.when(() => f.model.requests.length === 2, 'the goal goes on');
+  assert.equal(f.shown().id, id);
+  assert.equal(f.shown().occupied, false);
+  assert.equal(f.shown().goal!.status, 'active');
 });
 test('while the runtime of the window may only read the conversation, no goal is offered that a press could not act on', async (t) => {
   const f = await world(t, [hangs, hangs]);
