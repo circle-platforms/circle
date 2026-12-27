@@ -247,8 +247,8 @@ jobs:
   # The renderer component journeys, sharded: 64 Chromium journeys in one
   # serial step shared a single 20-minute budget, and a runner running at
   # half speed starved the tail of the list (#296). Three parallel jobs run
-  # interleaved thirds of the same ordered list, each with budgets of its
-  # own. The journeys launch headless Chromium, so this job needs no
+  # thirds of the same list that take about as long as one another, by the
+  # times in component-suites.mjs, each with budgets of its own. The journeys launch headless Chromium, so this job needs no
   # display; it does need the desktop install, because the terminal suites
   # import the desktop terminal manager and its node-pty.
   components:

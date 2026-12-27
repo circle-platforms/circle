@@ -7,6 +7,8 @@ import {
   runComponentSuites,
   componentShard,
   COMPONENT_SUITES,
+  OTHER_SECONDS,
+  SUITE_SECONDS,
 } from './component-suites.mjs';
 
 test('component gate runs real child processes serially and retains the first failure without running later suites', async (t) => {
@@ -319,17 +321,27 @@ test('component shards partition the ordered suites without overlap or loss', ()
     COMPONENT_SUITES.length,
   );
   assert.equal(new Set(shards.flat()).size, COMPONENT_SUITES.length);
-  // Each shard keeps the list's order and its stride: shard i starts at
-  // position i and steps by the shard count.
-  for (const [index, shard] of shards.entries()) {
-    assert.equal(shard[0], COMPONENT_SUITES[index]);
-    assert.equal(shard[1], COMPONENT_SUITES[index + 3]);
+  // A time is of a suite that is there, and each shard keeps the list's order.
+  for (const name of Object.keys(SUITE_SECONDS))
+    assert.ok(COMPONENT_SUITES.includes(name), name);
+  for (const shard of shards) {
     for (let at = 1; at < shard.length; at++)
       assert.ok(
         COMPONENT_SUITES.indexOf(shard[at]!) >
           COMPONENT_SUITES.indexOf(shard[at - 1]!),
       );
   }
+  // They take about as long as one another: no job waits for one that has the long suites.
+  const seconds = shards.map((shard) =>
+    shard.reduce(
+      (sum, name) => sum + (SUITE_SECONDS[name] ?? OTHER_SECONDS),
+      0,
+    ),
+  );
+  assert.ok(
+    Math.max(...seconds) <= 1.05 * Math.min(...seconds),
+    `seconds of each shard: ${seconds.join(', ')}`,
+  );
   assert.throws(() => componentShard(COMPONENT_SUITES, 3, 3), /invalid/);
   assert.throws(() => componentShard(COMPONENT_SUITES, 0, 0), /invalid/);
 });
