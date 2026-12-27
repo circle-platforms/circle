@@ -46,6 +46,7 @@ import { desktopAutomationText, runtimeStoppedNotice } from './runtime-notice';
 import { armComposerFocus, cancelComposerFocus } from './composer-focus';
 import { sessionHasContent } from './session-management';
 import { folderErrorText, folderProblemText } from './folder-problem';
+import { anchorNow, lastRow, type NoticeAnchor } from './notice-anchor';
 import { openCodeText } from './opencode-text';
 
 const LOCAL_SESSION = [
@@ -143,7 +144,10 @@ export class LiveRuntime implements RuntimePort {
   private sessionFailures = new Map<string, ActionFailure>();
   // A command's one-line answer, kept per session: the window says it in passing,
   // and the conversation that asked keeps it (#302).
-  private commandNotices = new Map<string, Message[]>();
+  private commandNotices = new Map<
+    string,
+    { row: Message; anchor: NoticeAnchor }[]
+  >();
   // The command the runtime is holding, as the main process last said it
   private waiting?: NonNullable<WorkbenchSnapshot['runtime']>['waiting'];
   private unsubscribeWait: () => void = () => {};
@@ -580,19 +584,19 @@ export class LiveRuntime implements RuntimePort {
     if (!session || session.lifecycle === 'deleting') return;
     // Anchor to the last line of the transcript, never to an answer the window
     // kept itself: a trimmed list cannot then orphan the rows behind it.
-    const head = session.messages.findLast(
-      (item) => !item.id.startsWith('command-'),
+    const anchor = lastRow(
+      session.messages.filter((item) => !item.id.startsWith('command-')),
     );
     const row: Message = {
       id: `command-${crypto.randomUUID()}`,
       ...(automationNotice ? { automationNotice } : {}),
-      parentId: head?.id ?? null,
+      parentId: anchor.id,
       role: 'notice',
       text,
       at: new Date().toISOString(),
     };
     const rows = this.commandNotices.get(sessionId) ?? [];
-    rows.push(row);
+    rows.push({ row, anchor });
     // The newest answers are the ones worth re-reading; an old window's list
     // stays bounded.
     if (rows.length > 40) rows.splice(0, rows.length - 40);
@@ -608,16 +612,28 @@ export class LiveRuntime implements RuntimePort {
     };
     for (const listener of this.listeners) listener();
   };
-  /** Put each kept answer back after the row it followed. When that row left the
-   * transcript, a branch switch that hid it, its answer hides too. Answers the
-   * window has dropped, an older line over the bound, go with it. */
+  /** Put each kept answer back after the row it followed, or after what took the
+   * place of that row (notice-anchor.ts). When it left the transcript, a branch
+   * switch that hid it, its answer hides too. Answers the window has dropped, an
+   * older line over the bound, go with it. */
   private attachCommandNotices(session: Session): void {
-    const rows = this.commandNotices.get(session.id);
+    const kept = this.commandNotices.get(session.id);
     const had = session.messages.some((item) => item.id.startsWith('command-'));
-    if (!rows?.length && !had) return;
+    if (!kept?.length && !had) return;
     const messages = had
       ? session.messages.filter((item) => !item.id.startsWith('command-'))
       : session.messages.slice();
+    const transcript = messages.slice();
+    const rows = kept?.map((notice) => {
+      notice.anchor = anchorNow(
+        notice.anchor,
+        transcript,
+        session.state === 'waiting',
+      );
+      if (notice.row.parentId !== notice.anchor.id)
+        notice.row = { ...notice.row, parentId: notice.anchor.id };
+      return notice.row;
+    });
     const placedAfter = new Map<string | null, string>();
     for (const row of rows ?? []) {
       if (row.parentId === null) {
