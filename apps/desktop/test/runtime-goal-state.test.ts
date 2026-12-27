@@ -23,10 +23,13 @@ import {
   type ModelResponse,
 } from '../../../src/types.ts';
 import type {
+  RuntimeCommand,
   RuntimeCommandName,
   RuntimeUpdate,
 } from '../src/runtime-protocol.ts';
+import { LiveRuntime } from '../../workbench/src/model/live.ts';
 import type { Session } from '../../workbench/src/model/types.ts';
+import type { DesktopBridge } from '../src/contracts.ts';
 import { patience } from './helpers/patience.mjs';
 
 // What the window is told of the goal and the loops of the conversation on screen: after each
@@ -180,6 +183,72 @@ test('set, paused, resumed, edited and cleared: the window has each at once, wit
   assert.equal(f.shown().goal, undefined);
   await f.when(() => f.shown().state === 'idle', 'its turn stops with it');
   assert.equal(f.model.requests.length, 2);
+});
+
+test('text pasted after /goal and files beside the box go to the model with the goal, and stay in the box where they cannot', async (t) => {
+  const f = await world(t, [say('first part'), verdict('continue'), hangs]);
+  const window = new LiveRuntime(
+    {
+      onRuntime: () => () => {},
+      runtimeState: async () => f.updates.at(-1)!,
+      runtimeCommand: (command: RuntimeCommand) =>
+        f.controller.dispatch(command),
+    } as unknown as DesktopBridge,
+    f.updates.at(-1)!,
+  );
+  const id = f.shown().id;
+  const box = () => {
+    const { draft, attachments } = window
+      .getSnapshot()
+      .sessions.find((row) => row.id === id)!;
+    return { draft, attachments };
+  };
+  const steps = ['run them in turn:', '1. A', '2. B', '3. both'].join('\n');
+  const mark = '[pasted text 1 · 4 lines]';
+  const paste = { id: 'p', name: mark, kind: 'paste' as const, content: steps };
+  const file = {
+    id: 'f',
+    name: 'plan.md',
+    kind: 'file' as const,
+    content: 'the plan',
+  };
+  const picture = {
+    id: 'i',
+    name: 'rack.png',
+    kind: 'image' as const,
+    mime: 'image/png',
+    content:
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+  };
+  // A loop has no first turn to give them with
+  const loop = { draft: `/loop 5m ${mark}`, attachments: [paste, file] };
+  window.updateSessionView(id, loop);
+  assert.match((await window.send()).notice!, /plan\.md/);
+  assert.deepEqual(box(), loop);
+
+  window.updateSessionView(id, {
+    draft: `/goal ${mark}`,
+    attachments: [paste, file, picture],
+  });
+  await window.send();
+  assert.deepEqual(box(), { draft: '', attachments: [] });
+  await f.when(() => f.model.requests.length === 3, 'the second turn');
+  assert.equal(f.shown().goal!.objective, steps);
+  const given = f.model.requests[2]!.messages.filter(
+    ({ internal }) => internal === 'goal',
+  );
+  assert.deepEqual(
+    given.map(({ content, attachments = [] }) => [
+      content.includes(steps),
+      content.includes('the plan'),
+      attachments.length,
+    ]),
+    [
+      [true, true, 1],
+      [true, false, 0],
+    ],
+    'the files once',
+  );
 });
 
 test('a goal is paused during its review, and what a card sends for another goal is refused', async (t) => {

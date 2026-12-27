@@ -510,6 +510,29 @@ const text = (value: unknown, label: string, max = 1_000_000) => {
     throw Error(`invalid ${label}`);
   return value;
 };
+/** The pictures and PDFs that came with a message or with a goal. */
+const givenMedia = (value: unknown): MediaAttachment[] => {
+  if (value !== undefined && (!Array.isArray(value) || value.length > 16))
+    throw Error('invalid attachments');
+  return (
+    (value ?? []) as {
+      content: string;
+      mime: MediaAttachment['mime_type'];
+      name: string;
+    }[]
+  ).map((item) =>
+    attachmentFromBase64(
+      // up to the core's 20 MiB, as base64 behind a data: prefix
+      text(
+        item.content,
+        'attachment',
+        Math.ceil(MAX_MEDIA_BYTES / 3) * 4 + 100,
+      ).replace(/^data:[^;]+;base64,/, ''),
+      item.mime,
+      text(item.name, 'filename', 500),
+    ),
+  );
+};
 const flag = (value: unknown) => {
   if (typeof value !== 'boolean') throw Error('boolean required');
   return value;
@@ -6745,29 +6768,7 @@ export class RuntimeController {
     const kind = p.kind ?? 'steering';
     if (!['steering', 'follow-up', 'now'].includes(String(kind)))
       throw Error('invalid queue kind');
-    if (
-      p.attachments !== undefined &&
-      (!Array.isArray(p.attachments) || p.attachments.length > 16)
-    )
-      throw Error('invalid attachments');
-    const attachments = (
-      (p.attachments ?? []) as {
-        content: string;
-        mime: MediaAttachment['mime_type'];
-        name: string;
-      }[]
-    ).map((item) =>
-      attachmentFromBase64(
-        // up to the core's 20 MiB, as base64 behind a data: prefix
-        text(
-          item.content,
-          'attachment',
-          Math.ceil(MAX_MEDIA_BYTES / 3) * 4 + 100,
-        ).replace(/^data:[^;]+;base64,/, ''),
-        item.mime,
-        text(item.name, 'filename', 500),
-      ),
-    );
+    const attachments = givenMedia(p.attachments);
     const display =
       p.display === undefined ? undefined : text(p.display, 'display');
     // A command whose durable input is already recorded is a replay: it goes
@@ -7283,9 +7284,18 @@ export class RuntimeController {
           !meansGoal(runtime.automationView().goal, p.goal)
         )
           throw new AutomationRefused('the goal has changed meanwhile');
+        const args = text(p.args ?? '', 'arguments');
+        // Read for the person, as the files of a message are: a saved secret in one reads as its name
+        const files = runtime.jobs.redact(
+          text(p.files ?? '', 'files'),
+          runtime.session.id,
+          [args],
+        );
+        const media = givenMedia(p.attachments);
         const notice = runtime.sessionAutomation(
           p.name,
-          text(p.args ?? '', 'arguments'),
+          args,
+          files || media.length ? { files, media } : undefined,
         );
         if (goalWent(notice)) this.jobWakes.get(runtime)?.snooze();
         return { notice };
