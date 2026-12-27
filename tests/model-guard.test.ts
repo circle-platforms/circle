@@ -367,16 +367,24 @@ test('timeouts are told apart from other failures, also through the SDKs, whose 
   ])
     assert.equal(errorKind(timedOut), 'timeout', String(timedOut));
   assert.equal(errorKind(new OpenAI.APIConnectionError({})), 'network');
-  assert.equal(
-    errorKind(
-      new TypeError('terminated', {
-        cause: Object.assign(new Error('other side closed'), {
-          code: 'UND_ERR_SOCKET',
+  // An answer that breaks off, as undici tells it: the other side closed, or this side's network went
+  for (const code of [
+    'UND_ERR_SOCKET',
+    'ENETDOWN',
+    'ENETUNREACH',
+    'EHOSTUNREACH',
+    'EHOSTDOWN',
+    'EADDRNOTAVAIL',
+  ])
+    assert.equal(
+      errorKind(
+        new TypeError('terminated', {
+          cause: Object.assign(new Error('read ' + code), { code }),
         }),
-      }),
-    ),
-    'network',
-  );
+      ),
+      'network',
+      code,
+    );
   assert.equal(
     errorKind(
       new OpenAI.APIError(

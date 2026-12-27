@@ -208,6 +208,11 @@ const NETWORK_CODES = [
   'ENOTFOUND',
   'EPIPE',
   'EAI_AGAIN',
+  'ENETDOWN',
+  'ENETUNREACH',
+  'EHOSTUNREACH',
+  'EHOSTDOWN',
+  'EADDRNOTAVAIL',
   'UND_ERR_SOCKET',
 ];
 function tlsFailure(error: unknown): boolean {

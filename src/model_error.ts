@@ -188,7 +188,7 @@ export function classifyModelConnectionFailure(
       status: code,
     };
   if (
-    /connection failure|\b(?:ECONNREFUSED|ECONNRESET|EHOSTUNREACH|ENETUNREACH|EPIPE|UND_ERR_SOCKET)\b|fetch failed|Connection error|APIConnectionError|socket hang up|network error/i.test(
+    /connection failure|\b(?:ECONNREFUSED|ECONNRESET|EHOSTUNREACH|EHOSTDOWN|ENETUNREACH|ENETDOWN|EADDRNOTAVAIL|EPIPE|UND_ERR_SOCKET)\b|fetch failed|Connection error|APIConnectionError|socket hang up|network error/i.test(
       text,
     )
   )
