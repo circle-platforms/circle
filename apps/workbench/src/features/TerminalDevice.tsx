@@ -27,6 +27,13 @@ import { Button } from '../components/ui';
 import { t } from '../i18n';
 import { claimTerminalKeyboard } from '../model/terminal-keyboard';
 import { elapsedText } from '../model/elapsed';
+import {
+  applyCodeType,
+  codeType,
+  measureAgain,
+  onCodeFontLoaded,
+  TYPE_ATTRIBUTES,
+} from '../code-font';
 
 // The emulator's colours come from Circle's own palette, so the screen sits on the
 // window: background, text and the sixteen ANSI slots alike, refreshed on a theme switch.
@@ -177,8 +184,7 @@ export function DeviceSurface({
     const el = screenRef.current;
     if (!el || termRef.current) return;
     const term = new Terminal({
-      fontSize: 13,
-      fontFamily: 'Menlo, Consolas, "DejaVu Sans Mono", monospace',
+      ...codeType(),
       scrollback: 2000,
       disableStdin: true,
       theme: xtermTheme(),
@@ -214,17 +220,27 @@ export function DeviceSurface({
     };
     const observer = new ResizeObserver(sizeSoon);
     observer.observe(el);
-    const darkWatch = new MutationObserver(() => {
+    let gone = false;
+    const fontLoaded = () => {
+      if (gone) return;
+      measureAgain(term);
+      sizeSoon();
+    };
+    onCodeFontLoaded(fontLoaded);
+    const themeWatch = new MutationObserver(() => {
       term.options.theme = xtermTheme();
+      applyCodeType(term, sizeSoon);
+      onCodeFontLoaded(fontLoaded);
     });
-    darkWatch.observe(document.documentElement, {
+    themeWatch.observe(document.documentElement, {
       attributes: true,
-      attributeFilter: ['data-theme'],
+      attributeFilter: TYPE_ATTRIBUTES,
     });
     return () => {
+      gone = true;
       clearTimeout(timer);
       observer.disconnect();
-      darkWatch.disconnect();
+      themeWatch.disconnect();
       term.dispose();
       termRef.current = undefined;
       fitRef.current = undefined;

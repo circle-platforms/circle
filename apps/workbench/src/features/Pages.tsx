@@ -113,6 +113,7 @@ import {
 } from '../components/common';
 import { connectionChip } from '../components/HubConnectionCard';
 import { Markdown } from '../components/Markdown';
+import { skillInstructions } from '../model/front-matter';
 import { SessionMenu } from '../components/SessionMenus';
 import {
   canArchiveSession,
@@ -816,7 +817,7 @@ export function SkillsPage() {
                     {formatSkillToolProblem(line)}
                   </p>
                 ))}
-                <Markdown text={selected.content} />
+                <Markdown text={skillInstructions(selected.content)} />
               </>
             )}
           </div>

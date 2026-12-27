@@ -14,6 +14,13 @@ import { FIELD_PARTS, controlClass } from 'circle-design/components/text-field';
 import { menuClass, MENU_PARTS } from 'circle-design/components/dropdown-menu';
 import { useTerminalScreenReader } from '../terminal-accessibility';
 import {
+  applyCodeType,
+  codeType,
+  measureAgain,
+  onCodeFontLoaded,
+  TYPE_ATTRIBUTES,
+} from '../code-font';
+import {
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -2305,15 +2312,7 @@ function TerminalSurface({
       cursorBlink: true,
       screenReaderMode,
       scrollback: 10000,
-      fontFamily: getComputedStyle(document.documentElement)
-        .getPropertyValue('--mono')
-        .trim(),
-      fontSize:
-        Number.parseFloat(
-          getComputedStyle(document.documentElement).getPropertyValue(
-            '--code-size',
-          ),
-        ) || 13,
+      ...codeType(),
       theme: terminalTheme(),
       disableStdin: snapshot.status !== 'running' || !inputAllowed,
       allowProposedApi: false,
@@ -2649,19 +2648,23 @@ function TerminalSurface({
       });
     });
     resize.observe(container.current);
+    const refit = () => {
+      if (activeRef.current) fit.fit();
+    };
+    const fontLoaded = () => {
+      if (cancelled) return;
+      measureAgain(terminal);
+      refit();
+    };
+    onCodeFontLoaded(fontLoaded);
     const theme = new MutationObserver(() => {
       terminal.options.theme = terminalTheme();
-      const fontSize = Number.parseFloat(
-        getComputedStyle(document.documentElement).getPropertyValue(
-          '--code-size',
-        ),
-      );
-      if (fontSize) terminal.options.fontSize = fontSize;
-      if (activeRef.current) fit.fit();
+      applyCodeType(terminal, refit);
+      onCodeFontLoaded(fontLoaded);
     });
     theme.observe(document.documentElement, {
       attributes: true,
-      attributeFilter: ['style', 'data-theme'],
+      attributeFilter: TYPE_ATTRIBUTES,
     });
     // Last: the panel may hand this screen keys and the keyboard as it registers.
     register({

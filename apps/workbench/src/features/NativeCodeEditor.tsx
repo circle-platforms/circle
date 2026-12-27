@@ -6,6 +6,7 @@ import { useLayoutEffect, useRef } from 'react';
 import { cssColorHex } from '../../../../src/ink/theme.ts';
 import type { GutterMark } from '../model/gutter-marks';
 import { applyMonacoLocale } from './monaco-locale';
+import { codeType, onCodeFontLoaded, TYPE_ATTRIBUTES } from '../code-font';
 import * as monaco from 'monaco-editor/editor/editor.api';
 // Monaco 0.57 exposes this runtime service entry without TypeScript declarations.
 // @ts-expect-error The pinned standalone module has no declaration file.
@@ -268,15 +269,8 @@ export function NativeCodeEditor({
     const uri = model.uri.toString();
     let updateTypography: (() => void) | undefined;
     const typography = () => {
-      const style = getComputedStyle(document.documentElement);
-      const fontSize =
-        Number.parseFloat(style.getPropertyValue('--code-size')) ||
-        Number.parseFloat(style.fontSize);
-      return {
-        fontSize,
-        fontFamily: style.getPropertyValue('--mono').trim(),
-        lineHeight: Math.round(fontSize * 1.8),
-      };
+      const type = codeType();
+      return { ...type, lineHeight: Math.round(type.fontSize * 1.8) };
     };
     const applyTheme = () => {
       const root = getComputedStyle(document.documentElement);
@@ -347,12 +341,13 @@ export function NativeCodeEditor({
       });
       monaco.editor.setTheme('circle-native');
       updateTypography?.();
+      onCodeFontLoaded(() => monaco.editor.remeasureFonts());
     };
     applyTheme();
     const themeWatcher = new MutationObserver(applyTheme);
     themeWatcher.observe(document.documentElement, {
       attributes: true,
-      attributeFilter: ['data-theme', 'style'],
+      attributeFilter: TYPE_ATTRIBUTES,
     });
     const options: monaco.editor.IStandaloneEditorConstructionOptions = {
       model,

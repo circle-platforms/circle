@@ -7,6 +7,9 @@
    Unicode range, so only the parts a window shows are read. 'Circle CJK', the library's own alias for the
    system's Chinese font at 92%, comes in workbench.css and draws Chinese until IBM Plex Sans SC is there. */
 @import 'circle-design/fonts.css';
+/* The code fonts settings offer beside IBM Plex Mono (SIL OFL 1.1), bundled the same way: data-code-font
+   on the root element, which theme.ts writes, sets --font-mono. */
+@import 'circle-design/code-fonts.css';
 
 :root {
   /* The design library's type follows the text-size setting. */

@@ -40,6 +40,7 @@ import {
 } from './NativeCodeEditor';
 import type { EditorDocument } from './NativeCodeEditor';
 import { Markdown } from '../components/Markdown';
+import { frontMatterAsCode } from '../model/front-matter';
 import { gitFilePatch } from '../model/git-changes';
 import { gutterMarks, type GutterMark } from '../model/gutter-marks';
 import type { SourceResourceOwner } from '../model/source-resource-owner';
@@ -942,7 +943,7 @@ export function FileViewer({
           aria-label={t('document reading view')}
           tabIndex={0}
         >
-          <Markdown text={value} />
+          <Markdown text={frontMatterAsCode(value)} />
         </div>
       )}
       <footer className={`${DRAWER_PARTS.fileFoot} file-view-footer`}>

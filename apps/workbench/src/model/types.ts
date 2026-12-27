@@ -3,6 +3,8 @@ import type { WhatsNewNotice } from '../../../../src/whats_new';
 
 export type Theme = 'auto' | 'light' | 'dark';
 export type TextSize = 'small' | 'default' | 'large' | 'larger';
+/** The code fonts of the design library (type.codeFonts in its tokens.json), by id. */
+export type CodeFont = 'plex' | 'system' | 'jetbrains' | 'geist' | 'source';
 export type Effort =
   'default' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 export type PanelId = string;
@@ -659,6 +661,7 @@ export interface Settings {
    */
   oldWorkspaceFolder?: string;
   textSize: TextSize;
+  codeFont: CodeFont;
   keybindings: Record<string, string | string[]>;
   /** Hooks the connected runtime would run. Empty when none are configured. */
   hooks?: HookSetting[];

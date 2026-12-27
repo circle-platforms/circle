@@ -81,6 +81,7 @@ import {
   CodeLines,
 } from '../components/common';
 import { Markdown } from '../components/Markdown';
+import { frontMatterAsCode } from '../model/front-matter';
 import { locale, t, tn } from '../i18n';
 import {
   knowledgeError,
@@ -1234,7 +1235,7 @@ export function KnowledgePage({ section }: { section: KnowledgeSection }) {
               </p>
               {detail.text && (
                 <div className="knowledge-detail-text">
-                  <Markdown text={detail.text} />
+                  <Markdown text={frontMatterAsCode(detail.text)} />
                   {detail.truncated && (
                     <p className={BASE.meta}>
                       {t('remaining content omitted')}
