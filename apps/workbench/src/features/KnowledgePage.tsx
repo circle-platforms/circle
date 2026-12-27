@@ -1235,7 +1235,7 @@ export function KnowledgePage({ section }: { section: KnowledgeSection }) {
               </p>
               {detail.text && (
                 <div className="knowledge-detail-text">
-                  <Markdown text={frontMatterAsCode(detail.text)} />
+                  <Markdown document text={frontMatterAsCode(detail.text)} />
                   {detail.truncated && (
                     <p className={BASE.meta}>
                       {t('remaining content omitted')}

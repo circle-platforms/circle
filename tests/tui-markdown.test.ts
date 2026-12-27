@@ -220,6 +220,38 @@ test('transcript find targets visible rows and wraps forward/backward without ch
   assert.match(highlighted, /\x1b\[7m/);
   assert.equal(rows[1], '\x1b[31mMATCH\x1b[0m first');
 });
+test('formulas, line breaks and footnotes lose nothing, and dashes under a paragraph are a rule', () => {
+  const text = plain(
+    [
+      '误差 $\\sigma^2 = \\frac{a}{2b}$，\\(x \\le y\\)，见[^1]。<br>按 <kbd>Ctrl</kbd>，从 $5 到 $10，`$a_b$`',
+      '',
+      '| 项 | 值 |',
+      '|---|---|',
+      '| a | $|x|$ |',
+      '',
+      '读不懂的 $\\foo{x}$',
+      '一段话',
+      '---',
+      '后文',
+      '',
+      '[^1]: 脚注内容。',
+    ].join('\n'),
+    60,
+  );
+  assert.match(
+    text,
+    /^误差 σ² = a\/\(2b\)，x ≤ y，见\[1\]。\n按 Ctrl，从 \$5 到 \$10，\$a_b\$$/m,
+  );
+  assert.match(text, /│ a +│ \|x\| +│/);
+  assert.match(text, /^读不懂的 \$\\foo\{x\}\$\n一段话\n\n─+\n\n后文$/m);
+  assert.match(text, /\n\[1\] 脚注内容。$/);
+  assert.doesNotMatch(
+    markdownRows('一段话\n---').join('\n'),
+    /\x1b\[1m/,
+    'the paragraph is no heading',
+  );
+});
+
 test('an autolink stops at fullwidth punctuation', () => {
   const raw = markdownRows('已登录 http://127.0.0.1:7410，用户 ada').join('\n');
   const underlined = /\x1b\[[0-9;]*4m([^\x1b]*)/.exec(raw);

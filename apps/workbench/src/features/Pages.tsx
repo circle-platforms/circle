@@ -817,7 +817,7 @@ export function SkillsPage() {
                     {formatSkillToolProblem(line)}
                   </p>
                 ))}
-                <Markdown text={skillInstructions(selected.content)} />
+                <Markdown document text={skillInstructions(selected.content)} />
               </>
             )}
           </div>

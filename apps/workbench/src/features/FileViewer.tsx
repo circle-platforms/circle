@@ -943,7 +943,7 @@ export function FileViewer({
           aria-label={t('document reading view')}
           tabIndex={0}
         >
-          <Markdown text={frontMatterAsCode(value)} />
+          <Markdown document text={frontMatterAsCode(value)} />
         </div>
       )}
       <footer className={`${DRAWER_PARTS.fileFoot} file-view-footer`}>

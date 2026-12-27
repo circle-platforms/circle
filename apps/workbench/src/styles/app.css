@@ -10,6 +10,8 @@
 /* The code fonts settings offer beside IBM Plex Mono (SIL OFL 1.1), bundled the same way: data-code-font
    on the root element, which theme.ts writes, sets --font-mono. */
 @import 'circle-design/code-fonts.css';
+/* Formulas: IBM Plex Math, and the rules for the MathML the library makes of TeX. */
+@import 'circle-design/math.css';
 
 :root {
   /* The design library's type follows the text-size setting. */
