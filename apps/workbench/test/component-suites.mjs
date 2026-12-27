@@ -106,7 +106,7 @@ export const SUITE_SECONDS = Object.freeze({
   'plan-usage-ui.mjs': 99,
   'native-terminal-tabs-ui.mjs': 98,
   'reading-live-pressure-ui.mjs': 74,
-  'goal-card-ui.mjs': 64,
+  'goal-card-ui.mjs': 12,
   'workspace-shell-ui.mjs': 59,
   'agent-source-return-ui.mjs': 50,
   'extension-feedback-ui.mjs': 41,

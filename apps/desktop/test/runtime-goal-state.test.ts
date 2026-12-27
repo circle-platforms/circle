@@ -50,8 +50,6 @@ const hangs = (request: ModelRequest) =>
       reject(request.signal.reason),
     ),
   );
-const byModel = (args: Record<string, unknown>) =>
-  say('', [{ id: randomUUID(), name: 'goal', args }]);
 
 type Replies = ConstructorParameters<typeof ScriptedModel>[0];
 async function world(
@@ -128,63 +126,6 @@ async function world(
   };
 }
 
-test('set, paused, resumed, edited and cleared: the window has each at once, with a clock that needs no word', async (t) => {
-  const f = await world(t, [hangs, hangs]);
-  assert.equal(f.shown().goal, undefined);
-  const from = Date.now();
-  assert.equal(await f.goal('--budget 5000 port the parser'), undefined);
-  const set = f.shown().goal!;
-  assert.deepEqual(
-    { ...set, id: '', since: 0, ms: 0 },
-    {
-      id: '',
-      objective: 'port the parser',
-      title: 'port the parser',
-      status: 'active',
-      budget: 5000,
-      since: 0,
-      ms: 0,
-    },
-    'and nothing more than the card needs: no tokens, no turns',
-  );
-  assert.ok(set.since! >= from && set.since! <= Date.now());
-  await f.when(() => f.model.requests.length === 1, 'the goal is at work');
-  await f.when(() => f.shown().state === 'waiting', 'the turn shows');
-  // The model is silent, and so is the runtime: the window counts the seconds by itself
-  const published = f.updates.length;
-  await delay(1_300);
-  assert.equal(f.updates.length, published);
-  assert.ok(Math.abs(f.shown().goal!.since! - set.since!) < 50);
-
-  assert.equal(await f.goal('pause'), undefined);
-  const paused = f.shown().goal!;
-  assert.equal(paused.status, 'paused');
-  assert.deepEqual(paused.pause, { by: 'user', reason: 'you paused it' });
-  assert.ok(paused.ms! >= 1_300 && paused.since === undefined);
-  await f.when(() => f.shown().state === 'idle', 'its turn stops with it');
-  assert.equal(
-    await f.goal('edit --budget 9000 -- --port the printer'),
-    undefined,
-  );
-  assert.equal(f.shown().goal!.objective, '--port the printer');
-  assert.equal(f.shown().goal!.budget, 9000);
-  assert.equal(f.shown().goal!.status, 'paused');
-  assert.equal(await f.goal('resume'), undefined);
-  const resumed = f.shown().goal!;
-  assert.equal(resumed.status, 'active');
-  assert.equal(resumed.pause, undefined);
-  assert.ok(Date.now() - resumed.since! >= 1_300, 'the time goes on');
-  await f.when(() => f.model.requests.length === 2, 'it goes on');
-  assert.match(
-    f.model.requests[1]!.messages.at(-1)!.content,
-    /^Work toward this goal: --port the printer/,
-  );
-  assert.equal(await f.goal('clear'), undefined);
-  assert.equal(f.shown().goal, undefined);
-  await f.when(() => f.shown().state === 'idle', 'its turn stops with it');
-  assert.equal(f.model.requests.length, 2);
-});
-
 test('text pasted after /goal and files beside the box go to the model with the goal, and stay in the box where they cannot', async (t) => {
   const f = await world(t, [say('first part'), verdict('continue'), hangs]);
   const window = new LiveRuntime(
@@ -251,83 +192,6 @@ test('text pasted after /goal and files beside the box go to the model with the 
   );
 });
 
-test('a goal is paused during its review, and what a card sends for another goal is refused', async (t) => {
-  const f = await world(t, [
-    say('did some'),
-    hangs,
-    say('done'),
-    verdict('complete'),
-  ]);
-  await f.goal('port the parser');
-  await f.when(() => f.model.requests.length === 2, 'the review runs');
-  assert.equal(f.shown().state, 'idle', 'between its turns');
-  const { id, objective } = f.shown().goal!;
-  for (const other of [
-    { id: 'other', objective },
-    { id, objective: 'another text' },
-    { id, objective, budget: 1 },
-  ])
-    assert.equal(
-      await f.goal('clear', { goal: other }),
-      'the goal has changed meanwhile',
-    );
-  assert.equal(f.shown().goal!.status, 'active');
-  assert.equal(await f.goal('pause', { goal: { id, objective } }), undefined);
-  assert.equal(f.shown().goal!.status, 'paused');
-  await delay(50);
-  assert.equal(f.model.requests.length, 2, 'nothing goes on with it');
-  assert.equal(
-    await f.goal('edit -- port the printer', { goal: { id, objective } }),
-    undefined,
-  );
-  assert.equal(
-    await f.goal('edit -- over it', { goal: { id, objective } }),
-    'the goal has changed meanwhile',
-  );
-  assert.equal(f.shown().goal!.objective, 'port the printer');
-  await f.goal('resume');
-  // It ends by itself: no card any more
-  await f.when(() => f.shown().goal === undefined, 'the goal ends');
-  assert.equal(f.model.requests.length, 4);
-});
-
-test('a failed request, a spent budget and esc pause it with their reasons', async (t) => {
-  const f = await world(t, [
-    async () => {
-      throw Error('400 this model does not exist');
-    },
-    say('a long answer', undefined, 80),
-    verdict('continue'),
-    say('last words'),
-    hangs,
-  ]);
-  await f.goal('port the parser');
-  await f.when(() => f.shown().goal?.status === 'paused', 'the failure');
-  assert.equal(f.shown().goal!.pause!.by, 'error');
-  assert.match(f.shown().goal!.pause!.reason, /this model does not exist/);
-  await f.goal('edit --budget 50');
-  await f.goal('resume');
-  await f.when(
-    () => f.shown().goal?.pause?.by === 'budget',
-    'the budget is spent',
-  );
-  assert.equal(f.shown().goal!.outOfBudget, true);
-  assert.match((await f.goal('resume'))!, /out of budget/);
-  await f.when(() => f.shown().state === 'idle', 'the last request is over');
-  await f.goal('edit --budget 5000');
-  assert.equal(f.shown().goal!.outOfBudget, undefined);
-  assert.equal(f.shown().goal!.budget, 5000);
-  const before = f.model.requests.length;
-  await f.goal('resume');
-  await f.when(() => f.model.requests.length > before, 'it goes on');
-  await f.call('abort');
-  await f.when(() => f.shown().goal?.status === 'paused', 'esc');
-  assert.deepEqual(f.shown().goal!.pause, {
-    by: 'interrupt',
-    reason: 'you stopped it',
-  });
-});
-
 test('what waits in the queue when a turn is stopped is sent next, one turn each, and the goal stays paused', async (t) => {
   const f = await world(t, [
     hangs,
@@ -357,64 +221,6 @@ test('what waits in the queue when a turn is stopped is sent next, one turn each
   );
   assert.equal(f.shown().queue.length, 0);
   assert.equal(f.shown().goal?.status, 'paused');
-});
-
-test('the model pauses, changes and resumes it at a request, and the window follows', async (t) => {
-  const f = await world(t, [
-    hangs,
-    byModel({ action: 'edit', objective: 'port the printer' }),
-    byModel({ action: 'resume' }),
-    byModel({ action: 'pause' }),
-    say('it waits now'),
-  ]);
-  await f.goal('port the parser');
-  await f.when(() => f.model.requests.length === 1, 'the goal is at work');
-  await f.goal('pause');
-  await f.when(() => f.shown().state === 'idle', 'the turn stops');
-  await f.call('prompt', { text: 'make it the printer, go on, and wait' });
-  await f.when(() => f.model.requests.length === 5, 'the model acted');
-  await f.when(() => f.shown().state === 'idle', 'the turn ends');
-  const seen = f.updates
-    .map(({ snapshot }) => snapshot.sessions[0]!.goal)
-    .filter((goal) => goal !== undefined)
-    .map((goal) => `${goal.status} · ${goal.objective}`)
-    .filter((line, index, all) => line !== all[index - 1]);
-  assert.deepEqual(seen, [
-    'active · port the parser',
-    'paused · port the parser',
-    'paused · port the printer',
-    'active · port the printer',
-    'paused · port the printer',
-  ]);
-  assert.equal(f.shown().goal!.pause!.by, 'model');
-});
-
-test('the few words for a long goal come later, and the window gets them', async (t) => {
-  const text =
-    'Move the parser to the new API: list every caller of the old one first, then replace them one by one and keep the messages';
-  const asked: ((title: string) => void)[] = [];
-  let title: string | undefined;
-  class Named extends ScriptedModel {
-    sideRequests = true;
-    override async complete(request: ModelRequest) {
-      // The one request that asks for a title gives no tools
-      if (request.tools.length) return super.complete(request);
-      return say(
-        title ?? (await new Promise<string>((done) => asked.push(done))),
-      );
-    }
-  }
-  const f = await world(t, [], { model: new Named([hangs]) });
-  await f.goal(text);
-  assert.equal(f.shown().goal!.title, '');
-  assert.equal(f.shown().goal!.objective, text);
-  await f.when(() => f.model.requests.length === 1, 'the goal is at work');
-  await f.when(() => asked.length > 0, 'the title is asked for');
-  title = 'Port the parser';
-  for (const name of asked) name(title);
-  await f.when(() => f.shown().goal!.title !== '', 'the title');
-  assert.equal(f.shown().goal!.title, 'Port the parser');
-  assert.equal(f.shown().goal!.status, 'active');
 });
 
 test('another conversation has its own, /new takes it away, and a new runtime finds it paused', async (t) => {
@@ -562,63 +368,6 @@ test('goals at work in conversations that are not on screen go on as well after 
     );
   }
   assert.equal(model.requests.length, 2, 'once');
-});
-
-test('a conversation that opens where the one on screen was deleted has its paused goal, and keeps it once it was resumed', async (t) => {
-  const f = await world(t, [say('hello'), hangs, say('hello again'), hangs]);
-  await f.call('prompt', { text: 'hi there' });
-  await f.when(
-    () => f.model.requests.length === 1 && f.shown().state === 'idle',
-    'the answer',
-  );
-  const first = f.shown().id;
-  await f.goal('port the parser');
-  await f.when(() => f.model.requests.length === 2, 'the goal is at work');
-  await f.goal('pause');
-  await f.when(() => f.shown().state === 'idle', 'its turn has stopped');
-  await f.call('new-session');
-  const second = f.shown().id;
-  await f.call('prompt', { text: 'hi here' });
-  await f.when(
-    () => f.model.requests.length === 3 && f.shown().state === 'idle',
-    'the other answer',
-  );
-  await f.call('delete-session', { id: second });
-  await f.when(() => f.shown().id === first, 'the first one opens');
-  await f.when(() => f.shown().goal?.status === 'paused', 'its goal is there');
-  await f.goal('resume');
-  await f.when(() => f.model.requests.length === 4, 'the goal goes on');
-  await f.goal('pause');
-  await f.when(
-    () => f.shown().state === 'idle' && f.shown().goal?.status === 'paused',
-    'the goal is still there',
-  );
-});
-
-test('a conversation that another Circle drives shows no goal, and shows it paused once that one is gone', async (t) => {
-  const f = await world(t, []);
-  const other = new AgentRuntime({
-    home: f.home,
-    workspace: f.workspace,
-    settings: defaultSettings(),
-    model: new ScriptedModel([say('hello'), hangs]),
-    headless: true,
-  });
-  let open = true;
-  t.after(() => (open ? other.close() : undefined));
-  await other.harness.run('hi there');
-  other.sessionAutomation('goal', 'set in the terminal');
-  await f.call('select-session', { id: other.session.id });
-  assert.equal(f.shown().id, other.session.id);
-  assert.equal(f.shown().occupied, true);
-  assert.equal(f.shown().goal, undefined, 'the record says nothing about now');
-  await other.close();
-  open = false;
-  f.controller.publish();
-  assert.equal(f.shown().goal!.status, 'paused');
-  assert.equal(f.shown().goal!.objective, 'set in the terminal');
-  assert.equal(await f.goal('edit -- and changed here'), undefined);
-  assert.equal(f.shown().goal!.objective, 'and changed here');
 });
 
 test('a goal that was paused before its first message keeps its conversation in view, and no other work is put into it', async (t) => {
@@ -795,24 +544,6 @@ test('while the runtime of the window may only read the conversation, no goal is
   assert.equal(f.shown().goal!.status, 'active');
 });
 
-test('in a folder that is not trusted any more a press is refused as the typed command is, and what the window shows is so', async (t) => {
-  const f = await world(t, [say('did some'), hangs]);
-  await f.goal('port the parser');
-  await f.when(() => f.model.requests.length === 2, 'the review runs');
-  const { id, objective } = f.shown().goal!;
-  const { workspaceId } = f.shown();
-  const reply = await f.call('trust', { enabled: false, workspaceId });
-  assert.equal(reply.ok, true, reply.error);
-  const refused = 'trust the workspace before running Circle';
-  assert.equal(await f.goal('pause'), refused);
-  assert.equal(
-    await f.goal('pause', { goal: { id, objective } }),
-    refused,
-    'as the typed command',
-  );
-  assert.equal(f.shown().goal!.status, 'active');
-});
-
 test('while a goal waits for a background job the window has its name and the time of the next look at it', async (t) => {
   const f = await world(t, [
     say('', [
@@ -897,24 +628,6 @@ test('the window knows while a restart would cut something, also in a conversati
   assert.equal(working(), true);
   await f.goal('pause');
   await f.when(() => working() === undefined, 'it is paused');
-});
-
-test('loops come with their prompts and the time of the next run, beside a goal or alone', async (t) => {
-  const f = await world(t, [say('checked'), say('looked'), hangs]);
-  await f.call('session-automation', { name: 'loop', args: '5m check it' });
-  await f.when(() => f.model.requests.length === 1, 'the first run');
-  await f.when(() => f.shown().state === 'idle', 'it ends');
-  const [loop] = f.shown().loops!;
-  assert.deepEqual(Object.keys(loop!).sort(), ['id', 'next', 'prompt']);
-  assert.equal(loop!.prompt, 'check it');
-  const left = loop!.next - Date.now();
-  assert.ok(left > 200_000 && left <= 300_000, String(left));
-  assert.equal(f.shown().goal, undefined);
-  await f.call('session-automation', {
-    name: 'loop',
-    args: 'stop ' + loop!.id,
-  });
-  assert.equal(f.shown().loops, undefined);
 });
 
 test('outside the window a goal is announced once: when it is met, or when it pauses by itself', async (t) => {

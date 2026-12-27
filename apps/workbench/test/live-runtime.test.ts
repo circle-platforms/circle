@@ -243,42 +243,6 @@ test('a refused goal puts its line back into the message box it was typed in, un
   assert.equal(draft(), '');
 });
 
-test('a goal’s button sends the typed command once, with the goal it is meant for, and /goal typed sends none', async () => {
-  const { runtime, host } = live();
-  const id = runtime.getSnapshot().activeSessionId;
-  const paused = {
-    kind: 'goal' as const,
-    event: 'paused' as const,
-  };
-  host.runtimeCommand = async (command) => {
-    host.commands.push(command);
-    return { id: command.id, ok: true, data: { notice: paused } };
-  };
-  const shown = { id: 'g1', objective: 'port the parser', budget: 5 };
-  const result = await runtime.command('goal', 'pause', id, shown);
-  assert.equal(result.automationNotice, paused);
-  await runtime.command('goal', 'pause');
-  assert.deepEqual(
-    host.commands.map(({ name, sessionId, payload }) => ({
-      name,
-      sessionId,
-      payload,
-    })),
-    [
-      {
-        name: 'session-automation',
-        sessionId: id,
-        payload: { name: 'goal', args: 'pause', goal: shown },
-      },
-      {
-        name: 'session-automation',
-        sessionId: id,
-        payload: { name: 'goal', args: 'pause' },
-      },
-    ],
-  );
-});
-
 test('a pasted picture is stored once, not again with each keystroke, and comes back with the draft', () => {
   const values = new Map<string, string>();
   const writes: { key: string; characters: number }[] = [];

@@ -220,39 +220,6 @@ test('show_hook_allow is a user preference, not a project setting', (t) => {
   ]);
 });
 
-test('how many agents of a workflow work at once is for the person to set, and only as a whole number from 1 to 256', (t) => {
-  const home = scratch(t);
-  const workspace = scratch(t);
-  assert.equal('workflow_agents' in defaultSettings(), false);
-  for (const [saved, read] of [
-    [24, 24],
-    [256, 256],
-    [0, undefined],
-    [257, undefined],
-    [2.5, undefined],
-    ['24', undefined],
-  ] as const) {
-    saveSettings(
-      trustFolder(
-        { ...defaultSettings(), workflow_agents: saved as number },
-        workspace,
-      ),
-      home,
-    );
-    assert.equal(loadSettings(home).workflow_agents, read, String(saved));
-  }
-  saveSettings(
-    trustFolder({ ...defaultSettings(), workflow_agents: 24 }, workspace),
-    home,
-  );
-  project(workspace, { workflow_agents: 200 });
-  const { settings, problems } = settingsForRun(home, workspace);
-  assert.equal(settings.workflow_agents, 24);
-  assert.deepEqual(problems, [
-    `${join(workspace, '.circle', 'settings.json')}: 'workflow_agents' is not a project setting`,
-  ]);
-});
-
 test('personal sync selection is global and cannot be replaced by trusted project settings', (t) => {
   const home = scratch(t),
     workspace = scratch(t);

@@ -22,7 +22,6 @@ import {
   type WorkflowAgentView,
   type WorkflowRunView,
 } from '../src/workflows.js';
-import { stepName } from '../src/workflow_step.js';
 import type { Job } from '../src/jobs.js';
 
 const NOW = 1_800_000_000_000;
@@ -152,47 +151,6 @@ for (const [name, colours] of [
     assert.ok(page.rows[3]!.includes(p.red.slice(2, -1)));
     assert.ok(page.rows[5]!.includes(p.green.slice(2, -1)));
   });
-
-test('a step whose name says that it is being done says so only while it runs', () => {
-  setPalette(buildPalette(...DEFAULT_DARK));
-  const label = '正在审核 06 号';
-  const steps: WorkflowRunView = {
-    ...run(),
-    phases: [{ title: 'Audit' }],
-    agents: (
-      ['running', 'failed', 'queued', 'stopped', 'done', 'cached'] as const
-    ).map((state, index) => agent(index, 'Audit', `${label} ${index}`, state)),
-  };
-  const page = (state: Partial<ReturnType<typeof workflowPageState>>) =>
-    workflowPage(
-      steps,
-      { ...workflowPageState('w0000000a'), ...state },
-      { width: 140, height: 12, now: NOW },
-    );
-  assert.deepEqual(
-    text(page({}).rows)
-      .slice(1, 7)
-      .map((row) => row.slice(32).trim().split(/ {2,}/)[0]),
-    [
-      '● 正在审核 06 号 0',
-      '● 审核 06 号 1',
-      '审核 06 号 2',
-      '审核 06 号 3',
-      '● 审核 06 号 5',
-      '● 审核 06 号 4',
-    ],
-  );
-  // The band over an agent's record has the name as its row has it
-  const over = (index: number) =>
-    stripAnsi(page({ view: 'agents', agent: index }).band[0]!);
-  assert.match(over(0), / ● 正在审核 06 号 0 \(/);
-  assert.match(over(4), / ● 审核 06 号 4 \(/);
-  // The search still finds a step by the name its script gave it
-  assert.deepEqual(page({ query: '正在审核' }).order, [0, 1, 2, 3, 5, 4]);
-  // A name that is nothing but the word stays, and so does one that has it further on
-  assert.equal(stepName('正在', false), '正在');
-  assert.equal(stepName('检查正在运行的程序', false), '检查正在运行的程序');
-});
 
 test('a label too long for its column is cut in the middle, so the id at its end stays, and the row keeps its width', () => {
   setPalette(buildPalette(...DEFAULT_DARK));

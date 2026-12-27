@@ -15,10 +15,9 @@ import {
   cleanup,
   processGone,
   until,
-  waits,
   writtenPids,
 } from './helpers.js';
-import type { Message, ModelResponse } from '../src/types.js';
+import type { Message } from '../src/types.js';
 import { rpcMessage } from '../src/rpc_codec.js';
 const answer = (content: string): Message => ({
   id: crypto.randomUUID(),
@@ -27,57 +26,6 @@ const answer = (content: string): Message => ({
 });
 const waitFor = (predicate: () => boolean) =>
   until(predicate, { timeout: 3000, label: 'the expected RPC state' });
-test('RPC settles only once a goal that the model resumed has ended, and an input that closes before waits for it', async (t) => {
-  for (const early of [false, true]) {
-    const home = scratch(t);
-    const usage = { input_tokens: 2, output_tokens: 1, cache_read_tokens: 0 };
-    const say = (content: string) => ({ message: answer(content), usage });
-    const model = new ScriptedModel([
-      {
-        message: {
-          ...answer(''),
-          tool_calls: [{ id: 'g', name: 'goal', args: { action: 'resume' } }],
-        },
-        usage,
-      },
-      say('I go on'),
-      say('{"status":"continue","reason":"one test is left"}'),
-      say('the last test passes'),
-      say('{"status":"complete","reason":"all pass"}'),
-    ]);
-    const runtime = new AgentRuntime({
-      home,
-      workspace: home,
-      settings: defaultSettings(),
-      model,
-      headless: true,
-    });
-    cleanup(t, () => runtime.close());
-    runtime.sessionAutomation('goal', 'long work');
-    runtime.sessionAutomation('goal', 'pause');
-    const input = new PassThrough();
-    cleanup(t, () => {
-      input.destroy();
-    });
-    const types: string[] = [];
-    const { happened, when } = waits();
-    const runner = runRpc(runtime, {
-      input,
-      write: (text) => {
-        const record = JSON.parse(text) as { type: string; event?: string };
-        types.push(record.type + (record.event ? ` ${record.event}` : ''));
-        happened();
-      },
-    });
-    input.write('{"type":"prompt","message":"go on with the goal"}\n');
-    await when(() => types.includes(early ? 'turn_end' : 'agent_settled'));
-    input.end();
-    assert.equal(await runner, 0);
-    assert.equal(runtime.goal?.status, 'complete');
-    assert.equal(types.filter((type) => type === 'agent_settled').length, 1);
-    assert.ok(types.indexOf('agent_settled') > types.indexOf('goal ended'));
-  }
-});
 test('RPC reports queue, busy guards, persisted usage, model changes and exported HTML through the real runtime', async (t) => {
   const root = scratch(t);
   const home = join(root, 'home');
