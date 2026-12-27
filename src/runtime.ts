@@ -1190,6 +1190,9 @@ export class AgentRuntime {
     // its repository counts as the workspace: read, searched and changed without a grant
     if (options.fileMutations) {
       this.sandbox.worktrees = () => repositoryWorktrees(options.workspace);
+      // The files beside a skill's SKILL.md belong to it, wherever the skill is installed
+      this.sandbox.skillFolders = () =>
+        this.skills.map((skill) => dirname(skill.path));
       this.policy.worktree = (path) => !!this.sandbox.worktreeRoot(path);
     }
     this.jobs = new JobRegistry(
@@ -1215,6 +1218,9 @@ export class AgentRuntime {
         },
       },
     );
+    // Where the model is told to have commands write, its file tools write as well
+    if (options.fileMutations)
+      this.sandbox.scratchFolder = this.jobs.scratchFolder;
     // A background command can print a secret: its notice reaches the model and history.
     // Calls and notices share what values each secret had.
     this.redact = secretRedactor(
@@ -5509,6 +5515,10 @@ export class AgentRuntime {
       workflowTraceId?: string;
     }
   >();
+  /** The conversation a session works for: that of the subagent at work, or the session itself. */
+  conversationOf(sessionId: string): string {
+    return this.childHarnesses.get(sessionId)?.parent ?? sessionId;
+  }
   /** The subagents running, by their session, each with the conversation it counts against. */
   private runningSubagents = new Map<string, string>();
   /** Adds the tools of a loaded skill's pack to a subagent, and says which it got and which it may not have. */

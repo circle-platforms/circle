@@ -379,6 +379,26 @@ try {
       const provider = dialog.getByLabel(w('provider', '提供商'), {
         exact: true,
       });
+      // More providers than their list shows: the wheel scrolls it, which the dialog once kept
+      // from it along with the page behind, and the last one is chosen with the pointer alone
+      await provider.click();
+      const options = provider.locator('option');
+      const third = await options.nth(2).boundingBox();
+      const height = await page.evaluate(() => innerHeight);
+      assert.ok((await options.last().boundingBox()).y > height);
+      await page.mouse.move(third.x + 20, third.y + third.height / 2);
+      for (let turn = 0; turn < 12; turn++) await page.mouse.wheel(0, 120);
+      await page.waitForFunction(
+        ([select, height]) =>
+          select.options[select.options.length - 1].getBoundingClientRect()
+            .bottom < height,
+        [await provider.elementHandle(), height],
+      );
+      await options.last().click();
+      assert.equal(
+        await provider.evaluate((select) => select.selectedIndex),
+        (await options.count()) - 1,
+      );
       await provider.selectOption('opencode-go');
       assert.equal(
         await dialog.locator('input[type="url"]').inputValue(),

@@ -2116,7 +2116,8 @@ export class RuntimeController {
     return {
       authorize: (path, sessionId, access) => {
         const owner = runtime();
-        if (owner.session.id !== sessionId)
+        // A subagent has a session of its own and works for the conversation that started it
+        if (owner.session.id !== owner.conversationOf(sessionId))
           throw Error('external file grant belongs to another session');
         this.authorizeExternal(owner, path, access);
       },
@@ -2162,6 +2163,19 @@ export class RuntimeController {
           revision: document?.revision ?? null,
           mode: document?.mode,
         };
+      },
+      // A file is granted within the limit of an edit, so one outside is read whole
+      readLarge: async (path, signal, use) => {
+        const where = place(path);
+        if (
+          where === 'external' ||
+          (where === 'workspace' && this.canMakeFolder(workspace))
+        )
+          return undefined;
+        const documents = documentsAt(where);
+        return documents.readLarge(inDocuments(documents, path), use, {
+          signal,
+        });
       },
       apply: async (changes, signal) => {
         const where = domain(changes);

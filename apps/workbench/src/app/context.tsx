@@ -20,6 +20,7 @@ import {
   runtimeStoppedNotice,
   desktopAutomationText,
 } from '../model/runtime-notice';
+import { letSelectListsScroll } from './select-list';
 /** The same object for the life of the runtime: reading it renders nothing again. */
 interface RuntimeActions {
   runtime: RuntimePort;
@@ -48,6 +49,7 @@ export function RuntimeProvider({
   children: ReactNode;
 }) {
   useLocale();
+  useEffect(() => letSelectListsScroll(window), []);
   const snapshot = useSyncExternalStore(
     runtime.subscribe,
     runtime.getSnapshot,

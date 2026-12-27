@@ -33,6 +33,7 @@ import {
   MAX_LINE_CHARS,
   readTextWindow,
   readTextContentWindow,
+  readTextPieces,
 } from './file_read.js';
 import { FileMutationTools, type FileMutations } from './file_mutations.js';
 import { authorizeFileRead, authorizeSearch } from './file_access.js';
@@ -190,19 +191,20 @@ export function buildTools(sandbox: Sandbox, hooks: ToolHooks = {}): Tool[] {
       ? new FileMutationTools(sandbox, hooks.fileMutations)
       : undefined);
   const captures = hooks.captures;
-  // Circle's own plan file and a memory, the model's own or a subagent's, are working notes,
-  // not the person's files: /rewind leaves them.
+  // Circle's own plan file, this run's scratch folder and a memory, the model's own or a
+  // subagent's, are working notes, not the person's files: /rewind leaves them.
   const worthRecording = (path: string, context: ToolContext): boolean =>
     captures !== undefined &&
     !sandbox.isPlanFile(path) &&
+    !sandbox.isScratchFile(path) &&
     !sandbox.isMemoryFileFor(context.sessionId, path);
   const tools: Tool[] = hooks.knowledge
     ? knowledgeTools(hooks.knowledge, hooks.knowledgeShare)
     : [];
-  // Plan mode's plan is Circle's own file in the data folder, as the offloaded output
-  // read_file reads is: it is written directly, and the workspace's file backend, which
-  // knows only granted files, has no part in it.
-  const writesPlan = (
+  // Plan mode's plan and this run's scratch folder are Circle's own in the data folder, as the
+  // offloaded output read_file reads is: they are written directly, and the workspace's file
+  // backend, which knows only granted files, has no part in it.
+  const writesOwnFile = (
     tool: string,
     args: Record<string, unknown>,
     context: ToolContext,
@@ -217,6 +219,7 @@ export function buildTools(sandbox: Sandbox, hooks: ToolHooks = {}): Tool[] {
         paths.every(
           (path) =>
             sandbox.isPlanFile(path) ||
+            sandbox.isScratchFile(path) ||
             // A memory is written whole or edited: a patch to one is refused
             (tool !== 'apply_patch' &&
               sandbox.isMemoryFileFor(context.sessionId, path)),
@@ -390,25 +393,33 @@ export function buildTools(sandbox: Sandbox, hooks: ToolHooks = {}): Tool[] {
         1,
         Math.trunc(Number(args.char_limit ?? MAX_LINE_CHARS)),
       );
-      const content = native
-        ? readTextContentWindow(
-            (await native.read(path, context)).content!,
-            offset,
-            limit,
-            charOffset,
-            charLimit,
-            context.shown,
-          )
-        : await readTextWindow(
-            path,
-            offset,
-            limit,
-            context.signal,
-            sandbox.isJobOutput(path),
-            charOffset,
-            charLimit,
-            context.shown,
-          );
+      const window = [
+        offset,
+        limit,
+        charOffset,
+        charLimit,
+        context.shown,
+      ] as const;
+      const large = await native?.readLarge(path, context, (pieces) =>
+        readTextPieces(pieces, ...window),
+      );
+      const content = large
+        ? large.value
+        : native
+          ? readTextContentWindow(
+              (await native.read(path, context)).content!,
+              ...window,
+            )
+          : await readTextWindow(
+              path,
+              offset,
+              limit,
+              context.signal,
+              sandbox.isJobOutput(path),
+              charOffset,
+              charLimit,
+              context.shown,
+            );
       sessionRead(context).add(path);
       return content;
     },
@@ -421,7 +432,7 @@ export function buildTools(sandbox: Sandbox, hooks: ToolHooks = {}): Tool[] {
       ['file_path', 'content'],
     ),
     async (args, context) => {
-      if (mutations && !writesPlan('write_file', args, context))
+      if (mutations && !writesOwnFile('write_file', args, context))
         return (await mutations.prepareWrite(args, context))(args, context);
       const path = sandbox.resolvePath(string(args, 'file_path', 'path'));
       sandbox.checkMutablePath(path);
@@ -463,7 +474,7 @@ export function buildTools(sandbox: Sandbox, hooks: ToolHooks = {}): Tool[] {
       ['file_path', 'old_string', 'new_string'],
     ),
     async (args, context) => {
-      if (mutations && !writesPlan('edit_file', args, context))
+      if (mutations && !writesOwnFile('edit_file', args, context))
         return (await mutations.prepareEdit(args, context))(args, context);
       const path = sandbox.resolvePath(string(args, 'file_path', 'path'));
       sandbox.checkMutablePath(path);
@@ -513,7 +524,7 @@ export function buildTools(sandbox: Sandbox, hooks: ToolHooks = {}): Tool[] {
     async (args, context) => {
       const patch = string(args, 'patchText');
       refuseMemoryPatch(args, context);
-      if (mutations && !writesPlan('apply_patch', args, context))
+      if (mutations && !writesOwnFile('apply_patch', args, context))
         return (await mutations.preparePatch(args, context))(args, context);
       const seen = sessionRead(context);
       const apply = (): string => {
@@ -546,7 +557,7 @@ export function buildTools(sandbox: Sandbox, hooks: ToolHooks = {}): Tool[] {
       const tool = tools.find((tool) => tool.name === name)!;
       tool.prepare = async (args, context) => {
         if (name === 'apply_patch') refuseMemoryPatch(args, context);
-        return writesPlan(name, args, context)
+        return writesOwnFile(name, args, context)
           ? tool.run
           : prepare(args, context);
       };

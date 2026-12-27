@@ -760,6 +760,60 @@ test('binary content, invalid UTF-8 and oversized documents are not corrupted', 
   assert.deepEqual((await readdir(root)).sort(), ['binary.bin', 'large.txt']);
 });
 
+test('a file over the limit is given in pieces under the checks of any read, also while it grows', async (t) => {
+  const { scratch, root, documents } = await fixture(t, { maxBytes: 8 });
+  const whole = async (pieces: AsyncIterable<string>): Promise<string> => {
+    let text = '';
+    for await (const piece of pieces) text += piece;
+    return text;
+  };
+  const long = 'é'.repeat(200_000) + '\nend\n';
+  await writeFile(join(root, 'long.txt'), long);
+  assert.deepEqual(await documents.readLarge('long.txt', whole), {
+    value: long,
+  });
+  // What read() takes, and what is not there, is left to it
+  await writeFile(join(root, 'short.txt'), 'short');
+  for (const path of ['short.txt', 'missing.txt'])
+    assert.equal(
+      await documents.readLarge(path, () => assert.fail('not large')),
+      undefined,
+    );
+  await assert.rejects(
+    documents.read('long.txt'),
+    /too large to edit: 400005 bytes, and the limit is 8 bytes/,
+  );
+  // A log that is written meanwhile: the read ends where the file ended when it began
+  assert.deepEqual(
+    await documents.readLarge('long.txt', async (pieces) => {
+      await writeFile(join(root, 'long.txt'), 'more', { flag: 'a' });
+      return whole(pieces);
+    }),
+    { value: long },
+  );
+  await writeFile(join(root, 'binary.txt'), Buffer.alloc(100, 0xff));
+  await writeFile(join(root, 'zero.txt'), 'text\0'.repeat(10));
+  await writeFile(join(scratch, 'outside.txt'), 'outside the workspace');
+  const windows = process.platform === 'win32';
+  // A junction to a folder needs no privilege on Windows
+  await symlink(
+    windows ? scratch : join(scratch, 'outside.txt'),
+    join(root, 'link.txt'),
+    windows ? 'junction' : 'file',
+  );
+  await link(join(root, 'long.txt'), join(root, 'second-name.txt'));
+  await writeFile(join(root, '.env'), 'SECRET=synthetic');
+  for (const path of ['binary.txt', 'zero.txt'])
+    await assert.rejects(documents.readLarge(path, whole), /binary files/);
+  for (const path of [
+    windows ? 'link.txt/outside.txt' : 'link.txt',
+    'second-name.txt',
+    '.env',
+    '../outside.txt',
+  ])
+    await assert.rejects(documents.readLarge(path, whole), DocumentPathError);
+});
+
 test('a read torn by a concurrent write is read again, and only a file that keeps changing is an error', async (t) => {
   const { root, documents } = await fixture(t);
   await writeFile(join(root, 'main.ts'), 'whole new file\n');

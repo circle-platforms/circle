@@ -51,6 +51,7 @@ export class FileRewindJournal {
     this.files = {
       authorize: this.backend.authorize?.bind(this.backend),
       read: (path, signal) => this.backend.read(path, signal),
+      readLarge: this.backend.readLarge?.bind(this.backend),
       apply: async (changes, signal) => {
         const turnId = this.activeTurn;
         const before = await Promise.all(

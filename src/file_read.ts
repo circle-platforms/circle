@@ -184,6 +184,42 @@ export function readTextContentWindow(
   return window.finish(lines.length, !lines.some((line) => line.trim()));
 }
 
+/** The same from a text that comes in pieces, for a file too large to be held for an edit. */
+export async function readTextPieces(
+  pieces: AsyncIterable<string>,
+  offset: number,
+  limit?: number,
+  charOffset = 0,
+  charLimit = MAX_LINE_CHARS,
+  shown?: (text: string) => string,
+): Promise<string> {
+  const window = new LineWindow(offset, limit, charOffset, charLimit, shown);
+  let total = 0;
+  let blank = true;
+  // The line the pieces so far end in, and whether a \r ends it that a \n may still follow
+  let rest: string[] = [];
+  let returned = false;
+  const take = (): void => {
+    const line = rest.join('');
+    rest = [];
+    if (blank && line.trim()) blank = false;
+    window.add(total++, line);
+  };
+  for await (const piece of pieces) {
+    if (!piece) continue;
+    let text: string = returned ? '\r' + piece : piece;
+    returned = text.endsWith('\r');
+    if (returned) text = text.slice(0, -1);
+    const lines = text.split(/\r\n|\n|\r/);
+    for (const [index, line] of lines.entries()) {
+      if (line) rest.push(line);
+      if (index < lines.length - 1) take();
+    }
+  }
+  if (returned || rest.length) take();
+  return window.finish(total, blank);
+}
+
 export async function readTextWindow(
   path: string,
   offset: number,

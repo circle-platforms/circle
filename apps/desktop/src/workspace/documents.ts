@@ -19,7 +19,8 @@ import {
   stat,
   unlink,
 } from 'node:fs/promises';
-import type { Dirent } from 'node:fs';
+import type { BigIntStats, Dirent } from 'node:fs';
+import type { FileHandle } from 'node:fs/promises';
 import { ScanPacer } from './scan-pacer.ts';
 import {
   basename,
@@ -209,6 +210,39 @@ const PICTURES: Record<
 };
 export function pictureType(path: string): string | undefined {
   return PICTURES[path.split('.').pop()!.toLowerCase()]?.mime;
+}
+
+/** The text of an open file up to the size it was opened with, in pieces, or a refusal of one that is not text. */
+async function* textPieces(
+  handle: FileHandle,
+  size: bigint,
+  signal?: AbortSignal,
+): AsyncGenerator<string> {
+  const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+  const text = (bytes?: Buffer): string => {
+    let piece: string;
+    try {
+      piece = decoder.decode(bytes, { stream: bytes !== undefined });
+    } catch {
+      throw Error(NOT_TEXT);
+    }
+    if (piece.includes('\0')) throw Error(NOT_TEXT);
+    return piece;
+  };
+  const chunk = Buffer.allocUnsafe(1 << 18);
+  for (let position = 0; position < Number(size);) {
+    signal?.throwIfAborted();
+    const { bytesRead } = await handle.read(
+      chunk,
+      0,
+      Math.min(chunk.length, Number(size) - position),
+      position,
+    );
+    if (!bytesRead) break;
+    position += bytesRead;
+    yield text(chunk.subarray(0, bytesRead));
+  }
+  yield text();
 }
 
 function missing(error: unknown): boolean {
@@ -470,11 +504,20 @@ export class WorkspaceDocuments {
     }
   }
 
-  private async readTargetOnce(
+  private tooLarge(size: number | bigint): Error {
+    return Error(
+      `file is too large to edit: ${size} bytes, and the limit is ${this.options.maxBytes} bytes`,
+    );
+  }
+
+  // What a read of one regular file makes of its open handle, when the file is the granted one
+  // before and after it
+  private async readOpen<T>(
     full: string,
     path: string,
-    signal?: AbortSignal,
-  ): Promise<WorkspaceDocument> {
+    signal: AbortSignal | undefined,
+    read: (handle: FileHandle, info: BigIntStats) => Promise<T>,
+  ): Promise<{ value: T; before: BigIntStats; after: BigIntStats }> {
     signal?.throwIfAborted();
     const handle = await open(
       full,
@@ -487,49 +530,97 @@ export class WorkspaceDocuments {
       if (!before.isFile()) throw new DocumentPathError('not a regular file');
       if (before.nlink > 1n)
         throw new DocumentPathError('hard-linked files were not granted');
-      if (before.size > BigInt(this.options.maxBytes))
-        throw Error('file is too large to edit');
-      const bytes = await handle.readFile({ signal });
-      if (bytes.length > this.options.maxBytes)
-        throw Error('file is too large to edit');
+      const value = await read(handle, before);
       const after = await handle.stat({ bigint: true });
-      if (
-        before.mtimeNs !== after.mtimeNs ||
-        before.ctimeNs !== after.ctimeNs ||
-        before.size !== after.size
-      )
-        throw new TornReadError(
-          `file changed while reading: ${path}; read it again`,
-        );
       this.access?.check(path);
       this.access?.checkFile(path, `${after.dev}:${after.ino}`);
-      // Bytes that are not UTF-8 are a file that is not text: said in the file view's
-      // words, never the decoder's
-      let content: string;
-      try {
-        content = decode.decode(bytes);
-      } catch {
-        throw Error(NOT_TEXT);
-      }
-      if (content.includes('\0')) throw Error(NOT_TEXT);
-      const revision = createHash('sha256')
-        .update(
-          `${after.dev}:${after.ino}:${after.mtimeNs}:${after.ctimeNs}:${after.size}:`,
-        )
-        .update(bytes)
-        .digest('hex');
-      return {
-        id: this.identity(path),
-        path,
-        content,
-        revision,
-        mtime: Number(after.mtimeMs),
-        size: bytes.length,
-        mode: Number(after.mode & 0o777n),
-      };
+      return { value, before, after };
     } finally {
       await handle.close();
     }
+  }
+
+  private async readTargetOnce(
+    full: string,
+    path: string,
+    signal?: AbortSignal,
+  ): Promise<WorkspaceDocument> {
+    const {
+      value: bytes,
+      before,
+      after,
+    } = await this.readOpen(full, path, signal, async (handle, info) => {
+      if (info.size > BigInt(this.options.maxBytes))
+        throw this.tooLarge(info.size);
+      const bytes = await handle.readFile({ signal });
+      if (bytes.length > this.options.maxBytes)
+        throw this.tooLarge(bytes.length);
+      return bytes;
+    });
+    if (
+      before.mtimeNs !== after.mtimeNs ||
+      before.ctimeNs !== after.ctimeNs ||
+      before.size !== after.size
+    )
+      throw new TornReadError(
+        `file changed while reading: ${path}; read it again`,
+      );
+    // Bytes that are not UTF-8 are a file that is not text: said in the file view's
+    // words, never the decoder's
+    let content: string;
+    try {
+      content = decode.decode(bytes);
+    } catch {
+      throw Error(NOT_TEXT);
+    }
+    if (content.includes('\0')) throw Error(NOT_TEXT);
+    const revision = createHash('sha256')
+      .update(
+        `${after.dev}:${after.ino}:${after.mtimeNs}:${after.ctimeNs}:${after.size}:`,
+      )
+      .update(bytes)
+      .digest('hex');
+    return {
+      id: this.identity(path),
+      path,
+      content,
+      revision,
+      mtime: Number(after.mtimeMs),
+      size: bytes.length,
+      mode: Number(after.mode & 0o777n),
+    };
+  }
+
+  /**
+   * The text of a file over the limit of an edit, piece by piece, and what `use` made of it: a
+   * read holds only the lines it gives, so no size keeps a file from being read. Undefined for a
+   * missing file and for one within the limit, which are read whole. The same checks apply, and a
+   * file that is not text is refused.
+   */
+  async readLarge<T>(
+    path: string,
+    use: (pieces: AsyncIterable<string>) => Promise<T>,
+    options: { signal?: AbortSignal } = {},
+  ): Promise<{ value: T } | undefined> {
+    const { signal } = options;
+    return this.serial(async () => {
+      const target = await this.target(path, true);
+      try {
+        const { value } = await this.readOpen(
+          target.full,
+          target.path,
+          signal,
+          async (handle, info) =>
+            info.size > BigInt(this.options.maxBytes)
+              ? { value: await use(textPieces(handle, info.size, signal)) }
+              : undefined,
+        );
+        return value;
+      } catch (error) {
+        if (missing(error)) return undefined;
+        throw error;
+      }
+    }, signal);
   }
 
   async read(

@@ -14,6 +14,7 @@ import {
 } from './approvals.js';
 import { decodeOutput } from './output_encoding.js';
 import { PLAN_FOLDER } from './plan_file.js';
+import { protectedWorkspaceName } from './file_patterns.js';
 import { shellProgram, type ProcessConfinement } from './confinement.js';
 import { givePrivately, privateCommand } from './private_arguments.js';
 import { taskkillTree } from './process_group.js';
@@ -340,6 +341,13 @@ export class Sandbox {
    * write, as the model names it and where it is kept. Unset, any file there may be.
    */
   ownPlan?: () => { file: string; path: string };
+  /**
+   * Set by a runtime: the folders of the skills it has. The model is told the folder of each
+   * skill it loads, and the files beside a SKILL.md are part of the skill. Unset, there are none.
+   */
+  skillFolders?: () => string[];
+  /** Set by a runtime: the folder of this run for what commands and file tools put down for a while. */
+  scratchFolder?: string;
   private worktreeCache?: { roots: string[]; at: number };
   /**
    * The checkout of this repository, other than the workspace, that a resolved path is in.
@@ -398,6 +406,44 @@ export class Sandbox {
       rel === '' ||
       (rel !== '..' && !rel.startsWith('..' + sep) && !/^[A-Za-z]:/.test(rel))
     );
+  }
+  /**
+   * Whether a resolved path is in the folder of a skill this runtime has, outside the workspace:
+   * a skill of the workspace is read as its other files are. A link is followed first, so one
+   * that leads out of the folder is not in it, and a name that a workspace refuses (`.git`, a
+   * credential file) is refused here too. For reading alone.
+   */
+  isSkillFile(path: string): boolean {
+    if (!this.skillFolders || this.confined || this.isInside(path))
+      return false;
+    const target = resolvedTarget(path);
+    return this.skillFolders().some((folder) => {
+      let root: string;
+      try {
+        root = resolvedTarget(folder);
+      } catch {
+        return false;
+      }
+      return (
+        within(root, target) &&
+        !relative(root, target)
+          .split(sep)
+          .some((name) =>
+            protectedWorkspaceName(
+              name,
+              this.credentialFiles,
+              process.platform,
+            ),
+          )
+      );
+    });
+  }
+  /** Whether a resolved path is in this run's scratch folder: Circle's own, and no other run's. */
+  isScratchFile(path: string): boolean {
+    if (!this.scratchFolder) return false;
+    const root = resolvedTarget(this.scratchFolder);
+    const target = resolvedTarget(path);
+    return target !== root && within(root, target);
   }
   /** Whether a resolved path is in the folder of plan mode's plans, one per conversation. */
   isPlanFile(path: string): boolean {

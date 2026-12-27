@@ -12,8 +12,8 @@ import type { ToolContext } from './types.js';
 
 /**
  * A read as the desktop allows it: Circle's own offloaded output (history, large results,
- * job logs, saved pictures) is read directly, since it is never a workspace or granted
- * external file; anything else asks the native backend, and an external grant covers an
+ * job logs, saved pictures) and the files of the skills it has are read directly, since they are
+ * never a workspace or granted external file; anything else asks the native backend, and an external grant covers an
  * existing text file only. Without a native backend (the terminal) every read is allowed.
  * Returns the backend that decided, when there is one.
  */
@@ -26,7 +26,8 @@ export async function authorizeFileRead(
   // The model's own memory is Circle's folder too: read directly, like its other output
   const native =
     sandbox.isOffloadOutput(path) ||
-    sandbox.isMemoryFolderFor(context.sessionId, path)
+    sandbox.isMemoryFolderFor(context.sessionId, path) ||
+    sandbox.isSkillFile(path)
       ? undefined
       : mutations;
   if (native) await native.authorize(path, context, 'read');
@@ -43,7 +44,7 @@ export async function authorizeFileRead(
 /**
  * Where ls, glob and grep may look, as the desktop lets read_file read: what they return is
  * the same names and lines a read would show. Without a native backend (the terminal), and
- * in Circle's own folders, anywhere. Inside the workspace, or another checkout of its
+ * in Circle's own folders and those of its skills, anywhere. Inside the workspace, or another checkout of its
  * repository (a git worktree), not into `.git`, `.circle` or a
  * credential name, as read_file is refused there. Outside it, only what the backend allows:
  * an exact grant names one existing text file, which grep may search; a folder outside is
@@ -58,7 +59,8 @@ export async function authorizeSearch(
   if (
     !mutations ||
     sandbox.isOffloadOutput(path) ||
-    sandbox.isMemoryFolderFor(context.sessionId, path)
+    sandbox.isMemoryFolderFor(context.sessionId, path) ||
+    sandbox.isSkillFile(path)
   )
     return;
   // The workspace, or another checkout of its repository, which counts as the workspace
