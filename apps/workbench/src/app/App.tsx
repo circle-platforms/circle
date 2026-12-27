@@ -192,6 +192,7 @@ import {
   matchingAction,
   terminalOwnsKey,
 } from '../model/shortcuts';
+import { composes } from '../model/stop-key';
 const OVERVIEW_STORAGE = 'circle.workbench.overview';
 function readStored(key: string): string | null {
   try {
@@ -843,6 +844,7 @@ export function App() {
     if (
       event.key !== 'Escape' ||
       event.defaultPrevented ||
+      composes(event.nativeEvent) ||
       !event.currentTarget.contains(event.target as Node)
     )
       return;
