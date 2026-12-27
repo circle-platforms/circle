@@ -43,6 +43,9 @@ export default defineConfig({
   },
   build: {
     sourcemap: true,
+    // A font under 4 KB would be written into the style sheet as a data: address, which the window's policy
+    // (font-src 'self') refuses: a small alphabet of a code font is that small.
+    assetsInlineLimit: (file) => (file.endsWith('.woff2') ? false : undefined),
     // The workbench runs only in the Electron build's Chromium: keep modern CSS (light-dark(), nesting) as written.
     cssTarget: 'chrome144',
     rolldownOptions: {
