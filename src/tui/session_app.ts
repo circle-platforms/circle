@@ -1,5 +1,6 @@
 import {
   automationText,
+  goalWent,
   type AutomationNotice,
 } from '../session_automation_text.js';
 import { connectionKey } from '../chatgpt_plan.js';
@@ -2287,7 +2288,8 @@ export class SessionApp {
     const old = oldRuntime?.session.id;
     if (oldRuntime && oldRuntime !== runtime) {
       // What its jobs bring is for the goal that went: it waits until the person speaks there
-      if (oldRuntime.leaveAutomation(leaving)) this.jobWake.snooze();
+      if (oldRuntime.leaveAutomation(leaving).some(goalWent))
+        this.jobWake.snooze();
       oldRuntime.yieldLease();
       // Opened again from another conversation: its instruction files are read as they are now
       runtime.reopened();

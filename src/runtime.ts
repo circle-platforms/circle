@@ -7054,13 +7054,13 @@ export class AgentRuntime {
   /**
    * The person leaves this conversation for another one in the terminal, or with `/new`: its goal
    * pauses, or goes together with the loops. What they started stops; a turn of the person's goes on.
-   * True when a goal went.
+   * What went with `/new`, as this conversation says it.
    */
-  leaveAutomation(how: 'new' | 'switch'): boolean {
+  leaveAutomation(how: 'new' | 'switch'): AutomationNotice[] {
     const automation = this.openAutomation();
     if (how === 'switch' || !automation) {
       automation?.leave();
-      return false;
+      return [];
     }
     const { cutShort } = automation;
     const gone = automation.discard();

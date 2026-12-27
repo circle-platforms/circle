@@ -126,7 +126,11 @@ import {
 } from '../memory_write.js';
 import { readPrompt } from '../system_prompt.js';
 import type { UntrustedCertificateChallenge } from '../tls_trust.js';
-import { automationText, loopDue } from '../session_automation_text.js';
+import {
+  automationText,
+  goalWent,
+  loopDue,
+} from '../session_automation_text.js';
 import { AutomationRefused } from '../session_goal.js';
 import { goalClock } from './automation_line.js';
 import { formatHotkeys } from './hotkeys_text.js';
@@ -3115,8 +3119,7 @@ const HANDLERS: Record<string, Handler> = {
   goal(host, args) {
     try {
       const notice = host.runtime.sessionAutomation('goal', args);
-      if (notice.kind === 'goal' && notice.event === 'cleared')
-        host.snoozeJobs();
+      if (goalWent(notice)) host.snoozeJobs();
       host.notice(automationText(notice));
     } catch (error) {
       if (!(error instanceof AutomationRefused)) throw error;

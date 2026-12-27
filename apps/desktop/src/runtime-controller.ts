@@ -14,6 +14,7 @@ import {
 } from '../../../src/chatgpt_plan.js';
 import {
   automationText,
+  goalWent,
   type AutomationNotice,
 } from '../../../src/session_automation_text.js';
 import { goalView } from '../../../src/session_automation.js';
@@ -1190,13 +1191,19 @@ export class RuntimeController {
     const owner = this.runtimes.create(this.taskFolder());
     // The extensions the person had running come along, as for any new session.
     await this.carryExtensions(owner, previous);
-    this.leaveForNew(left);
+    this.leaveForNew(left, owner);
     this.selectRuntime(owner);
     return owner;
   }
-  /** `/new` was typed there: the goal goes, and what its jobs bring waits until the person speaks there. */
-  private leaveForNew(left: AgentRuntime | undefined): void {
-    if (left?.leaveAutomation('new')) this.jobWakes.get(left)?.snooze();
+  /** `/new` was typed there: the goal goes, both conversations say so, and what its jobs bring waits until the person speaks there. */
+  private leaveForNew(
+    left: AgentRuntime | undefined,
+    opened: AgentRuntime,
+  ): void {
+    const gone = left?.leaveAutomation('new') ?? [];
+    if (left && gone.some(goalWent)) this.jobWakes.get(left)?.snooze();
+    for (const notice of gone)
+      opened.bus.emit('info', { payload: { automation_notice: notice } });
   }
   private defaultWorkspace(settings: CircleSettings): {
     folder: string;
@@ -7280,8 +7287,7 @@ export class RuntimeController {
           p.name,
           text(p.args ?? '', 'arguments'),
         );
-        if (notice.kind === 'goal' && notice.event === 'cleared')
-          this.jobWakes.get(runtime)?.snooze();
+        if (goalWent(notice)) this.jobWakes.get(runtime)?.snooze();
         return { notice };
       }
       case 'send-queued': {
@@ -7347,7 +7353,7 @@ export class RuntimeController {
         const owner = this.runtimes.create(this.selectedWorkspace);
         await this.carryExtensions(owner, previous);
         // While it still holds what it leaves
-        this.leaveForNew(left);
+        this.leaveForNew(left, owner);
         this.selectRuntime(owner);
         if (previous !== owner.session.id) await this.dropUnused(previous);
         return { sessionId: owner.session.id };

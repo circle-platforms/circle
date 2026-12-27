@@ -517,7 +517,14 @@ test('once a goal is cleared or left with /new the end of its job starts no turn
       .snapshot.sessions.find((row) => row.id === id)!.messages;
     const text = JSON.stringify(rows);
     // What is typed there is answered to the window itself
-    if (how === '/new') assert.match(text, /goal cleared · build the parts/);
+    if (how === '/new') {
+      assert.match(text, /goal cleared · build the parts/);
+      // Its text can be found again in the new one as well
+      assert.match(
+        JSON.stringify(f.shown().messages),
+        /goal cleared · build the parts one after another/,
+      );
+    }
     assert.match(text, /waits for your message/, how);
     await f.controller.close();
   }

@@ -208,6 +208,10 @@ function goalText(
     .join('\n');
 }
 
+/** Whether a goal went that had not ended yet. */
+export const goalWent = (notice: AutomationNotice): boolean =>
+  notice.kind === 'goal' && notice.event === 'cleared' && !!notice.was;
+
 /** Localize the controls and counts; preserve objectives, evidence and model output. */
 export function automationText(
   notice: AutomationNotice,

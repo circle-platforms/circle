@@ -1248,7 +1248,7 @@ for (const [name, scene] of GOALS_OWN) {
       const again = fixture(t, [], f.home, f.workspace, id);
       again.runtime.store.repairInterrupted(id);
       if (goes === 'clear') again.type('clear');
-      else assert.equal(again.runtime.leaveAutomation('new'), true);
+      else assert.equal(again.runtime.leaveAutomation('new').length, 1);
       assert.equal(again.goal(), undefined);
       await again.runtime.close();
       const later = fixture(t, [], f.home, f.workspace, id);

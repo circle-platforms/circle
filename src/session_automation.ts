@@ -692,14 +692,18 @@ export class SessionAutomation {
     this.lastWords = false;
     this.halt(goal.id);
   }
-  /** `/new`: the goal and the loops go, and what they started stops. True when there was a goal. */
-  discard(): boolean {
-    for (const id of [...this.loops.keys()])
-      if (this.dropLoop(id)) this.host.notice({ kind: 'stopped', id });
-    const goal = this.goal !== undefined;
-    if (goal) this.host.notice(this.clear());
+  /** `/new`: the goal and the loops go, and what they started stops. What is said of it, here and in the new one. */
+  discard(): AutomationNotice[] {
+    const gone: AutomationNotice[] = [...this.loops.keys()]
+      .filter((id) => this.dropLoop(id))
+      .map((id) => ({ kind: 'stopped', id }));
+    // One that had ended already was over before
+    const held = goalView(this.goal) !== undefined;
+    const cleared = this.clear();
+    if (held) gone.push(cleared);
+    for (const notice of gone) this.host.notice(notice);
     this.wake();
-    return goal;
+    return gone;
   }
   /**
    * The model's `goal` tool: what it answers and what it refuses are for the model. The line that
