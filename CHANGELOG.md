@@ -11,6 +11,7 @@ All notable changes to Circle are listed here, newest first. Circle generally fo
 - **A subagent may read and write what its conversation may.** In the desktop application it was refused files that the conversation had, with a reason that was not the right one.
 - **A large text file is read by its lines in the desktop application.** A file over 4 MB was refused whole, also where a few lines were asked for. Only an edit of one is refused now, and the answer names the size and the limit.
 - **An expanded workflow among the background tasks uses the whole width of its card.** Its phases and agents began far in from the left, and their names were cut short.
+- **The wheel scrolls the list of providers.** In a dialog of the desktop application the open list of a choice stood still under the wheel and the trackpad, so of 36 providers only the first twelve were in reach without the keyboard. The same holds for every other such list in a dialog.
 
 ## 1.27.0 - 2026-12-26
 
