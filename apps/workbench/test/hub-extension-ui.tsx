@@ -279,6 +279,10 @@ Object.assign(window, {
       snapshot.versionRequirement = req;
       emit();
     },
+    working: (atWork: boolean) => {
+      snapshot.working = atWork || undefined;
+      emit();
+    },
     // No Hub yet: its page asks for the IP address
     removeHub: () => {
       snapshot.mcp = [other];

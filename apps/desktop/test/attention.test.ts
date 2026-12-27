@@ -90,6 +90,50 @@ test('the end of a turn is announced, an interrupted one is not, in the window l
   );
 });
 
+test('a goal is announced when it ends or pauses by itself, with the reason, and not for a turn it goes on from', () => {
+  const told = (event: object, locale: 'en' | 'zh-CN' = 'en') =>
+    attention(
+      update([], 'idle', { sessionId: 's1', payload: {}, ...event }),
+      new Set(),
+      nativeText(locale),
+    ).notices.map(({ title, body }) => [title, body]);
+  const goal = (event: string, more: object, locale?: 'en' | 'zh-CN') =>
+    told(
+      {
+        kind: 'info',
+        payload: {
+          automation_notice: {
+            kind: 'goal',
+            event,
+            goal: { objective: 'port the parser', status: 'active', ...more },
+          },
+        },
+      },
+      locale,
+    );
+  const paused = (by: string, reason: string, locale?: 'en' | 'zh-CN') =>
+    goal('paused', { status: 'paused', pause: { by, reason } }, locale);
+  const review = { verdict: 'complete', reason: 'the tests pass' };
+  for (const kind of ['run_end', 'run_error'])
+    assert.deepEqual(told({ kind, goalTells: true }), []);
+  assert.deepEqual(goal('reviewed', { review }), []);
+  assert.deepEqual(goal('ended', { status: 'complete', review }), [
+    ['Goal complete', 'port the parser · the tests pass'],
+  ]);
+  assert.deepEqual(goal('ended', { status: 'impossible', review }, 'zh-CN'), [
+    ['目标无法达成', 'port the parser · the tests pass'],
+  ]);
+  assert.deepEqual(paused('error', '429 quota'), [
+    ['Goal paused', 'port the parser · 429 quota'],
+  ]);
+  assert.deepEqual(paused('budget', 'token budget reached', 'zh-CN'), [
+    ['目标已暂停', 'port the parser · 已达到 token 预算'],
+  ]);
+  // The person's own doing
+  for (const by of ['user', 'model', 'interrupt', 'closed', 'switched'])
+    assert.deepEqual(paused(by, 'you paused it'), []);
+});
+
 test('the main process words follow the window language and the system at first', () => {
   assert.equal(systemNativeLocale(['zh-Hans-CN', 'en']), 'zh-CN');
   assert.equal(systemNativeLocale(['en-GB']), 'en');

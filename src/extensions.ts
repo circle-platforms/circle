@@ -1102,6 +1102,9 @@ export class ExtensionHost {
       get outputBudget() {
         return base.outputBudget;
       },
+      get thinkingBudget() {
+        return base.thinkingBudget;
+      },
       get modelFacts() {
         return base.modelFacts;
       },

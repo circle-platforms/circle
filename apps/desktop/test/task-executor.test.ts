@@ -198,6 +198,10 @@ test('real AgentRuntime writes file; independent command verification creates ac
   assert.ok(
     model.requests[0]!.messages[0]!.content.includes('output verified'),
   );
+  const offered = model.requests[0]!.tools.map((tool) => tool.name);
+  assert.ok(offered.includes('write_file'));
+  for (const name of ['task', 'goal'])
+    assert.ok(!offered.includes(name), `a task has no ${name}`);
 });
 
 test('model completion claim has needs_review verdict and blocks dependent tasks', async (t) => {

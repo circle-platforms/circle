@@ -32,6 +32,11 @@ export const taskPanel: Record<string, string> = {
   'agents at once': '同时运行的代理',
   'how many task agents can work at the same time, 1 to 32':
     '可同时工作的任务代理数量，1 到 32',
+  'subagents at once': '同时工作的子代理',
+  'how many subagents of one workflow run can work at the same time, 1 to 256; the others wait. it holds for runs that start after you save':
+    '一次工作流运行里可同时工作的子代理数量，1 到 256，其余的排队。保存后，从之后启动的运行开始生效',
+  'the environment variable CIRCLE_WORKFLOW_MAX_CONCURRENT_AGENTS decides it: {n} now':
+    '由环境变量 CIRCLE_WORKFLOW_MAX_CONCURRENT_AGENTS 决定，现在是 {n}',
   saved: '已保存',
   'the saved limit could not be read; save a value to fix it':
     '无法读取已保存的上限；保存一个新值即可修复',

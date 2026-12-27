@@ -392,6 +392,14 @@ test('a value stands in text only as a whole word, and what the person and the m
       // Circle sends these, and the person wrote them
       { id: '6', role: 'user', content: 'keep admin in', internal: 'goal' },
       { id: '7', role: 'user', content: 'look as admin', internal: 'loop' },
+      // Of a note on the goal its text is theirs, and not why it is paused
+      {
+        id: '8',
+        role: 'user',
+        content:
+          'It is paused: no <goal> for hunter2.\n<goal>\nlist as admin\n</goal>\nResume it first',
+        internal: 'goal-note',
+      },
     ]),
     [
       'sign in as admin',
@@ -400,6 +408,7 @@ test('a value stands in text only as a whole word, and what the person and the m
       '%PASS%',
       'keep admin in',
       'look as admin',
+      'list as admin',
     ],
   );
   const redact = secretRedactor(() => ({

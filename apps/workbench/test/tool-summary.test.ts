@@ -307,6 +307,7 @@ test("Circle's own tools go by what they do, and a plan update alone gets its wo
     'used the browser',
   );
   assert.equal(toolSummary([row('stop_job')]).text, 'checked background jobs');
+  assert.equal(toolSummary([row('goal')]).text, 'changed the goal');
   // A tool from elsewhere keeps its own name.
   assert.equal(toolSummary([row('mcp_custom')]).text, 'used mcp_custom');
   assert.doesNotMatch(
@@ -338,5 +339,6 @@ test("the rows of an opened line say which of Circle's own actions each one was"
   // A new one with no description yet still says what it belongs to.
   assert.equal(internalToolTitle('browser_future'), 'browser');
   assert.equal(internalToolTitle('write_todos'), 'update plan');
+  assert.equal(internalToolTitle('goal'), 'change the goal');
   assert.equal(internalToolTitle('some_mcp_tool'), undefined);
 });

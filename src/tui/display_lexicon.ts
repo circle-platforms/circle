@@ -21,6 +21,7 @@ export const TOOL_SHORT_NAMES: Record<string, string> = {
   task: 'Agent',
   workflow: 'Workflow',
   write_todos: 'TodoWrite',
+  goal: 'Goal',
   webfetch: 'Fetch',
   websearch: 'Search',
   screenshot: 'Screenshot',
@@ -73,6 +74,7 @@ const TOOL_ARG_SUMMARY: Record<string, [string, Style][]> = {
     ['operation', 'text'],
     ['file_path', 'path_tail'],
   ],
+  goal: [['action', 'text']],
   stop_job: [['job_id', 'text']],
 };
 const SUMMARY_MAX = 60;

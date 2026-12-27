@@ -19,6 +19,8 @@ import type {
 } from './collaboration.js';
 
 const exec = promisify(execFile);
+/** No task gets these: it starts no subagents, and a goal is a person's to change. */
+const WITHHELD = new Set(['task', 'goal']);
 const READ_TOOLS = new Set([
   'ls',
   'read_file',
@@ -368,7 +370,7 @@ export function createAgentTaskExecutor(
     runtime.runOptions.exclude_tools = [
       ...new Set([
         ...runtime.runOptions.exclude_tools,
-        'task',
+        ...WITHHELD,
         ...runtime.allTools
           .filter((tool) => tool.name.startsWith('native_tasks_'))
           .map((tool) => tool.name),
@@ -390,7 +392,7 @@ export function createAgentTaskExecutor(
       if (readonly) runtime.harness.planMode = true;
       runtime.harness.tools = runtime.harness.tools.filter(
         (tool) =>
-          tool.name !== 'task' &&
+          !WITHHELD.has(tool.name) &&
           !tool.name.startsWith('native_tasks_') &&
           (!readonly || (READ_TOOLS.has(tool.name) && tool.effect === 'read')),
       );

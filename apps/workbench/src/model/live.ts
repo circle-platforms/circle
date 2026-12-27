@@ -11,6 +11,7 @@ import type {
 } from '../../../desktop/src/runtime-protocol';
 import { RuntimeTokenBuffer } from '../../../desktop/src/runtime-token-stream';
 import type {
+  Attachment,
   ActionFailure,
   BeginConversation,
   BeginResult,
@@ -38,13 +39,17 @@ import {
 import { saveExport } from '../host';
 import { MAX_PROMPT_PAYLOAD } from '../../../desktop/src/runtime-protocol';
 import { entryLine, today } from '../../../../src/memory_line';
+import { GOAL_TEXT_REFUSED } from '../../../../src/session_goal';
 import { t } from '../i18n/index.ts';
 import { presentHostError } from './host-error.ts';
 import { SessionActionError } from './action-error';
 import { desktopAutomationText, runtimeStoppedNotice } from './runtime-notice';
+import { holdsWords } from './goal';
+import { commandAttachments } from './command-attachments';
 import { armComposerFocus, cancelComposerFocus } from './composer-focus';
 import { sessionHasContent } from './session-management';
 import { folderErrorText, folderProblemText } from './folder-problem';
+import { anchorNow, lastRow, type NoticeAnchor } from './notice-anchor';
 import { openCodeText } from './opencode-text';
 
 const LOCAL_SESSION = [
@@ -125,6 +130,11 @@ function retryOf(
   return undefined;
 }
 
+/** The files that go with a command, as the runtime takes them. */
+type GivenFiles = { files: string; attachments: Attachment[] };
+const tooLarge = () =>
+  t('the message and its files are over 64 MB; remove some pictures or PDFs');
+
 /** Local drafts/view preferences are separate from core-owned history and execution state. */
 export class LiveRuntime implements RuntimePort {
   readonly mode = 'live' as const;
@@ -142,7 +152,10 @@ export class LiveRuntime implements RuntimePort {
   private sessionFailures = new Map<string, ActionFailure>();
   // A command's one-line answer, kept per session: the window says it in passing,
   // and the conversation that asked keeps it (#302).
-  private commandNotices = new Map<string, Message[]>();
+  private commandNotices = new Map<
+    string,
+    { row: Message; anchor: NoticeAnchor }[]
+  >();
   // The command the runtime is holding, as the main process last said it
   private waiting?: NonNullable<WorkbenchSnapshot['runtime']>['waiting'];
   private unsubscribeWait: () => void = () => {};
@@ -579,19 +592,19 @@ export class LiveRuntime implements RuntimePort {
     if (!session || session.lifecycle === 'deleting') return;
     // Anchor to the last line of the transcript, never to an answer the window
     // kept itself: a trimmed list cannot then orphan the rows behind it.
-    const head = session.messages.findLast(
-      (item) => !item.id.startsWith('command-'),
+    const anchor = lastRow(
+      session.messages.filter((item) => !item.id.startsWith('command-')),
     );
     const row: Message = {
       id: `command-${crypto.randomUUID()}`,
       ...(automationNotice ? { automationNotice } : {}),
-      parentId: head?.id ?? null,
+      parentId: anchor.id,
       role: 'notice',
       text,
       at: new Date().toISOString(),
     };
     const rows = this.commandNotices.get(sessionId) ?? [];
-    rows.push(row);
+    rows.push({ row, anchor });
     // The newest answers are the ones worth re-reading; an old window's list
     // stays bounded.
     if (rows.length > 40) rows.splice(0, rows.length - 40);
@@ -607,16 +620,28 @@ export class LiveRuntime implements RuntimePort {
     };
     for (const listener of this.listeners) listener();
   };
-  /** Put each kept answer back after the row it followed. When that row left the
-   * transcript, a branch switch that hid it, its answer hides too. Answers the
-   * window has dropped, an older line over the bound, go with it. */
+  /** Put each kept answer back after the row it followed, or after what took the
+   * place of that row (notice-anchor.ts). When it left the transcript, a branch
+   * switch that hid it, its answer hides too. Answers the window has dropped, an
+   * older line over the bound, go with it. */
   private attachCommandNotices(session: Session): void {
-    const rows = this.commandNotices.get(session.id);
+    const kept = this.commandNotices.get(session.id);
     const had = session.messages.some((item) => item.id.startsWith('command-'));
-    if (!rows?.length && !had) return;
+    if (!kept?.length && !had) return;
     const messages = had
       ? session.messages.filter((item) => !item.id.startsWith('command-'))
       : session.messages.slice();
+    const transcript = messages.slice();
+    const rows = kept?.map((notice) => {
+      notice.anchor = anchorNow(
+        notice.anchor,
+        transcript,
+        session.state === 'waiting',
+      );
+      if (notice.row.parentId !== notice.anchor.id)
+        notice.row = { ...notice.row, parentId: notice.anchor.id };
+      return notice.row;
+    });
     const placedAfter = new Map<string | null, string>();
     for (const row of rows ?? []) {
       if (row.parentId === null) {
@@ -744,11 +769,16 @@ export class LiveRuntime implements RuntimePort {
           );
         throw Object.assign(
           Error(
-            folderErrorText(
-              reply.errorCode,
-              reply.errorReason,
-              reply.errorDetail,
-            ) ??
+            (reply.errorCode === 'SESSION_OCCUPIED'
+              ? t(
+                  'this session is open in another terminal. Close it there to continue, or copy it with circle --fork {id}',
+                  { id: reply.errorDetail ?? '' },
+                )
+              : folderErrorText(
+                  reply.errorCode,
+                  reply.errorReason,
+                  reply.errorDetail,
+                )) ??
               (reply.error
                 ? localError
                   ? t(reply.error)
@@ -1029,7 +1059,9 @@ export class LiveRuntime implements RuntimePort {
           this.report(error, operation.sessionId);
         });
   };
-  newSession = async (workspaceId?: string) => {
+  newSession = async (workspaceId?: string) => this.openNew(workspaceId);
+  /** `leaves`: the conversation `/new` was typed in, whose goal and loops go. */
+  private openNew = async (workspaceId?: string, leaves?: string) => {
     workspaceId ??= currentSession(this.snapshot).workspaceId;
     await this.changes;
     if (
@@ -1043,7 +1075,10 @@ export class LiveRuntime implements RuntimePort {
         throw Error(t('open the workspace through the native folder dialog'));
       await this.selectSession(session.id);
     }
-    const result = (await this.native('new-session')) as { sessionId: string };
+    const result = (await this.native(
+      'new-session',
+      leaves === undefined ? {} : { leaves },
+    )) as { sessionId: string };
     const id = result.sessionId;
     const row = this.snapshot.sessions.find((item) => item.id === id);
     // Reused empty session: drop a leftover draft. A new id has none.
@@ -1348,11 +1383,51 @@ export class LiveRuntime implements RuntimePort {
       new Set(this.snapshot.commands.map((item) => item.name)),
     );
     if (slash) {
+      const taken = commandAttachments(
+        slash.name,
+        slash.args,
+        session.attachments,
+      );
+      // Said here, with the line and the files left where they are
+      if (taken?.refused)
+        return {
+          notice: t(
+            'a loop takes no attached files ({names}) · name a file of the folder with @ in its text',
+            { names: taken.refused.join(', ') },
+          ),
+        };
+      if (JSON.stringify(taken?.given ?? '').length > MAX_PROMPT_PAYLOAD)
+        return { notice: tooLarge() };
       this.change((state) => {
         const target = state.sessions.find((item) => item.id === session.id);
         if (target?.draft === session.draft) target.draft = '';
       });
-      return this.command(slash.name, slash.args, session.id);
+      try {
+        const result = await this.command(
+          slash.name,
+          taken?.args ?? slash.args,
+          session.id,
+          undefined,
+          taken?.given,
+        );
+        if (taken) this.dropAttachments(session.id, session.attachments);
+        return result;
+      } catch (error) {
+        // The words of a refused goal go back to the box, unless others are there by now
+        if (
+          (error instanceof SessionActionError &&
+            error.code === GOAL_TEXT_REFUSED) ||
+          (slash.name === 'goal' && holdsWords(slash.args)) ||
+          taken
+        )
+          this.change((state) => {
+            const target = state.sessions.find(
+              (item) => item.id === session.id,
+            );
+            if (target && !target.draft) target.draft = session.draft;
+          });
+        throw error;
+      }
     }
     if (commandWord(raw)) {
       const word = commandWord(raw);
@@ -1386,25 +1461,27 @@ export class LiveRuntime implements RuntimePort {
     };
     // Said here, with the message left in the box, rather than as a refused command
     if (JSON.stringify(payload).length > MAX_PROMPT_PAYLOAD)
-      return {
-        notice: t(
-          'the message and its files are over 64 MB; remove some pictures or PDFs',
-        ),
-      };
+      return { notice: tooLarge() };
     await this.native('prompt', payload, session.id);
     this.change((state) => {
       const item = state.sessions.find((item) => item.id === session.id);
-      if (!item) return;
-      if (item.draft === session.draft) item.draft = '';
-      const sent = new Set(
-        session.attachments.map((attachment) => attachment.id),
-      );
-      item.attachments = item.attachments.filter(
-        (attachment) => !sent.has(attachment.id),
-      );
+      if (item?.draft === session.draft) item.draft = '';
     });
+    this.dropAttachments(session.id, session.attachments);
     return {};
   };
+  /** What was sent leaves the box; what was added meanwhile stays. */
+  private dropAttachments(id: string, sent: readonly Attachment[]): void {
+    const gone = new Set(sent.map((attachment) => attachment.id));
+    if (!gone.size) return;
+    this.change((state) => {
+      const item = state.sessions.find((item) => item.id === id);
+      if (item)
+        item.attachments = item.attachments.filter(
+          (attachment) => !gone.has(attachment.id),
+        );
+    });
+  }
   runSkill = async (
     input: { name: string; text: string; display: string },
     sessionId = this.snapshot.activeSessionId,
@@ -1444,12 +1521,14 @@ export class LiveRuntime implements RuntimePort {
     name: string,
     args = '',
     sessionId = this.snapshot.activeSessionId,
+    goal?: Parameters<RuntimePort['command']>[3],
+    given?: GivenFiles,
   ): Promise<CommandResult> => {
     const opening = (parseSlash('/' + name)?.name ?? name) === 'new';
     // Before the awaits, so keys during the native round-trip are kept.
     if (opening) armComposerFocus();
     try {
-      return await this.dispatchCommand(name, args, sessionId);
+      return await this.dispatchCommand(name, args, sessionId, goal, given);
     } catch (error) {
       if (opening) cancelComposerFocus();
       throw error;
@@ -1459,6 +1538,8 @@ export class LiveRuntime implements RuntimePort {
     name: string,
     args = '',
     sessionId = this.snapshot.activeSessionId,
+    goal?: Parameters<RuntimePort['command']>[3],
+    given?: GivenFiles,
   ): Promise<CommandResult> => {
     await this.changes;
     name = parseSlash('/' + name)?.name ?? name;
@@ -1471,7 +1552,7 @@ export class LiveRuntime implements RuntimePort {
       payload: Record<string, unknown> = {},
     ) => this.native(name, payload, session.id);
     if (name === 'new') {
-      await this.newSession(session.workspaceId);
+      await this.openNew(session.workspaceId, session.id);
       return { openSession: true, focusComposer: true };
     }
     if (name === 'resume' && args) {
@@ -1604,7 +1685,12 @@ export class LiveRuntime implements RuntimePort {
       return { notice: t('Circle integrations reloaded') };
     }
     if (name === 'goal' || name === 'loop') {
-      const result = (await native('session-automation', { name, args })) as {
+      const result = (await native('session-automation', {
+        name,
+        args,
+        ...(goal ? { goal } : {}),
+        ...(given ?? {}),
+      })) as {
         notice: AutomationNotice;
       };
       return {

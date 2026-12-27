@@ -231,6 +231,7 @@ const INTERNAL_REMINDERS = new Set([
   'restored',
   'mode-boundary',
   'workspace-folder',
+  'goal-note',
   'model-retry',
   'skill',
   'turn_limit',
@@ -1003,8 +1004,9 @@ export class GatewayModel implements ChatModel {
       finish?: ModelCompletion,
       cacheReported = true,
     ) => {
-      // Once a request, from its final receipt: a stream's earlier counts are partial.
-      if (phase === 'end' && usage)
+      // Once a request, from its final receipt: a stream's earlier counts are partial. A question
+      // without thinking says nothing of the turns: an endpoint can leave their reasoning out of it.
+      if (phase === 'end' && usage && !(finished && request.effort === ''))
         this.noteInputReceipt(
           estimate,
           wholeInput(usage, false),
@@ -1037,6 +1039,16 @@ export class GatewayModel implements ChatModel {
       modelProfile(this.profileProtocol, this.model)?.image_inputs
     );
   }
+  /** An older Claude model thinks within a number of tokens, not to a depth it is told by name. */
+  get thinkingBudget(): number | undefined {
+    if (!this.anthropic || !this.effort) return undefined;
+    const profile = modelProfile('anthropic', this.model);
+    return profile &&
+      !profile.reasoning_effort_levels?.length &&
+      isClaude(this.model)
+      ? (THINKING_BUDGET[this.effort] ?? 16000)
+      : undefined;
+  }
   get outputBudget(): number | undefined {
     if (!this.anthropic)
       return Math.max(
@@ -1047,19 +1059,15 @@ export class GatewayModel implements ChatModel {
           Math.floor(this.contextWindow / 4),
         ),
       );
-    const profile = modelProfile('anthropic', this.model);
-    const legacy =
-      isClaude(this.model) &&
-      profile &&
-      !profile.reasoning_effort_levels?.length;
+    const thinking = this.thinkingBudget;
     // What another vendor's model thinks counts toward this limit, and nothing else bounds it: at
     // 32,000 its answer can break off
     const unbounded =
       !isClaude(this.model) &&
       (this.openCode || this.modelFacts.thinkingSwitch);
     const desired =
-      legacy && this.effort
-        ? (THINKING_BUDGET[this.effort] ?? 16000) + 8192
+      thinking !== undefined
+        ? thinking + 8192
         : unbounded
           ? (this.outputLimit ?? 64000)
           : 32000;

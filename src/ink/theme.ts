@@ -403,12 +403,16 @@ export function setPalette(value: Palette): void {
   paletteEpoch++;
 }
 export type LampState = 'running' | 'ok' | 'error' | 'wait' | 'none';
+/** Changes each time a running lamp does, bright to dim and back. */
+export function lampPhase(now = Date.now()): number {
+  return Math.floor(now / 575);
+}
 // The lamp's colour alone, so a tinted row can put its background in the same SGR
 // (`sgrJoin(bg, lampSgr(state))`); '' for a lamp that is not lit.
 export function lampSgr(state: LampState, now = Date.now()): string {
   const p = palette();
   return state === 'running'
-    ? Math.floor(now / 575) % 2
+    ? lampPhase(now) % 2
       ? sgrJoin('\x1b[2m', p.yellow)
       : p.yellow
     : state === 'ok'

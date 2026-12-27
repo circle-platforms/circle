@@ -358,6 +358,45 @@ test('the last calls and their results stay when something was said after them, 
   }
 });
 
+test('what is told again after a summary finds room beside the last result, or the next summary makes it', async (t) => {
+  for (const [last, summaries] of [
+    [3_000, 1],
+    // With the note this result does not fit, and nothing older is left to leave out
+    [12_000, 2],
+  ] as const) {
+    const { store, session, manager } = stored(t, [
+      user('task', 'read the files'),
+      ...step('a', 14_000),
+      ...step('b', last),
+    ]);
+    const { model } = summarizer(30_000);
+    const told = 'TOLD ' + 'word '.repeat(4_000);
+    Object.assign(manager.options, {
+      note: () =>
+        !store.contextState(session.id).summary ||
+        store
+          .projectedMessages(session.id)
+          .some(({ content }) => content.startsWith('TOLD'))
+          ? undefined
+          : user(crypto.randomUUID(), told, { internal: 'goal-note' }),
+    });
+    const messages = await manager.prepare(
+      session.id,
+      model,
+      'system',
+      [],
+      signal,
+    );
+    assert.ok(messages.some(({ content }) => content === told));
+    assert.match(messages[0]!.content, /read the files/);
+    assert.equal(
+      manager.compactor.records(session.id).length,
+      summaries,
+      String(last),
+    );
+  }
+});
+
 test('a round of several calls does not take the last result with it into the summary', async (t) => {
   const names = ['a', 'b', 'c'];
   const sizes = [14_000, 1800, 20];

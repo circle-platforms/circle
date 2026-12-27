@@ -33,6 +33,7 @@ import {
   BudgetExceeded,
   cachedAnswer,
   PROMPT_CACHE_LIFETIME_MS,
+  type RequestBudgetSnapshot,
 } from './request_budget.js';
 import { CompactionEngine, type CompactionFrame } from './compaction_engine.js';
 import {
@@ -120,6 +121,11 @@ export interface ContextOptions {
    * compaction run, and with or without hooks.
    */
   compacted?: (sessionId: string) => void | Promise<void>;
+  /**
+   * What the model is to be told in a conversation's next request, if anything: asked for before
+   * the request is measured, and again after a summary, which may have taken it away.
+   */
+  note?: (sessionId: string) => Message | undefined;
   /**
    * The system prompt and tools a conversation's next request has now, for a caller whose prompt
    * `compacted` can change: the request is measured again with them. Without it, or for a
@@ -345,6 +351,12 @@ export class ContextManager {
         : []),
     ].filter((message): message is Message => message !== undefined);
     if (reminders.length) this.store.append(sessionId, reminders);
+    const tell = (): boolean => {
+      const note = this.options.note?.(sessionId);
+      if (note) this.store.append(sessionId, [note]);
+      return note !== undefined;
+    };
+    tell();
     let state = this.store.contextState(sessionId);
     const messages = this.store.projectedMessages(sessionId);
     this.recoverArtifacts(sessionId, this.store.messages(sessionId), state);
@@ -365,46 +377,43 @@ export class ContextManager {
       this.store.setContextState(sessionId, next);
       state = next;
     }
-    let projected = this.project(sessionId);
-    let budget = requestBudget(
-      model,
-      { system, tools, messages: projected },
-      this.options.contextWindow,
-    );
-    if (!budget.fits && endsGivenBack(projected)) {
-      // The endpoint takes less than was believed when a summary gave files and skills back:
-      // these go before anything that the user said
+    let projected!: Message[];
+    let budget!: RequestBudgetSnapshot;
+    const measure = (): void => {
+      projected = this.project(sessionId);
+      budget = requestBudget(
+        model,
+        { system, tools, messages: projected },
+        this.options.contextWindow,
+      );
+      if (budget.fits || !endsGivenBack(projected)) return;
+      // The endpoint takes less than was believed when a summary gave files and skills back, or
+      // the model is told something after them: these go before anything that the user said
       this.store.append(sessionId, [restoredLeftOut(randomUUID())]);
-      projected = this.project(sessionId);
-      budget = requestBudget(
-        model,
-        { system, tools, messages: projected },
-        this.options.contextWindow,
-      );
-    }
-    const estimate = budget.input;
+      measure();
+    };
+    measure();
     const autoCompact = this.options.autoCompact ?? true;
-    if (
-      autoCompact &&
-      (estimate >= budget.window * AUTO_COMPACT_SHARE || !budget.fits)
-    ) {
-      await this.compact(sessionId, model, signal, '', {
-        system,
-        tools,
-        ...(effort ? { effort } : {}),
-        ...(newTurn ? { newTurn } : {}),
-        trigger:
-          estimate >= budget.window * AUTO_COMPACT_SHARE ? 'auto' : 'overflow',
-      });
-      // What the request will be sent with, when the compaction changed it
-      const frame = this.options.currentFrame?.(sessionId);
-      if (frame) ({ system, tools } = frame);
-      projected = this.project(sessionId);
-      budget = requestBudget(
-        model,
-        { system, tools, messages: projected },
-        this.options.contextWindow,
-      );
+    const full = (): boolean =>
+      budget.input >= budget.window * AUTO_COMPACT_SHARE;
+    if (autoCompact && (full() || !budget.fits)) {
+      const summarize = async (): Promise<boolean> => {
+        await this.compact(sessionId, model, signal, '', {
+          system,
+          tools,
+          ...(effort ? { effort } : {}),
+          ...(newTurn ? { newTurn } : {}),
+          trigger: full() ? 'auto' : 'overflow',
+        });
+        // What the request will be sent with, when the compaction changed it
+        const frame = this.options.currentFrame?.(sessionId);
+        if (frame) ({ system, tools } = frame);
+        const told = tell();
+        measure();
+        return told;
+      };
+      // What the model is told again can take the room that was made: the next summary reckons with it
+      if ((await summarize()) && !budget.fits) await summarize();
       // The compaction made no room (a hook stopped it, or nothing was left to summarize):
       // old tool output goes now, whatever the endpoint holds of the conversation.
       if (!budget.fits && prune.cacheWarm) {

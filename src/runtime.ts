@@ -41,6 +41,7 @@ import type {
   Message,
   PreparedRun,
   ToolCall,
+  MediaAttachment,
 } from './types.js';
 import { GatewayModel, EFFORT_LEVELS, defaultEffort } from './model.js';
 import { connectionKey } from './chatgpt_plan.js';
@@ -303,7 +304,12 @@ import {
   type CostSummary,
 } from './pricing.js';
 import type { AutomationNotice } from './session_automation_text.js';
-import { SessionAutomation } from './session_automation.js';
+import { AutomationRefused, type GoalReport } from './session_goal.js';
+import {
+  SessionAutomation,
+  type AutomationView,
+} from './session_automation.js';
+import type { CompactionEvent } from './compaction.js';
 import { addUsage, emptyUsage, sortTools, type Usage } from './types.js';
 import { runErrorCodes } from './model_error.js';
 import {
@@ -353,6 +359,7 @@ const BUILTIN_TOOL_NAMES = new Set([
   'grep',
   'execute',
   'write_todos',
+  'goal',
   'task',
   'compact_conversation',
   'webfetch',
@@ -615,6 +622,7 @@ const NOT_FOR_SUBAGENTS = new Set([
   'question',
   'plan_enter',
   'plan_exit',
+  'goal',
   'compact_conversation',
   'workflow',
 ]);
@@ -933,8 +941,11 @@ export class AgentRuntime {
     string,
     { harness: Harness; waiting: number; sent: string[] }
   >();
-  private automation?: SessionAutomation;
-  private goalTurnUsedTool = false;
+  private automationNow?: SessionAutomation;
+  /** What came with the goal's text besides it, for the turns that give the text to the model. */
+  private goalFiles?: { goal: string; files: string; media: MediaAttachment[] };
+  /** The attempts of compactions whose tokens a goal has counted. */
+  private countedAttempts = new Set<string>();
   private closing = false;
   private ownershipError?: Error;
   private ownershipCleanup?: Promise<void>;
@@ -1126,8 +1137,11 @@ export class AgentRuntime {
         );
       if (!options.inspect) {
         try {
-          this.store.claimSession(this.session.id, (error) =>
-            this.ownershipLost(error),
+          this.store.claimSession(
+            this.session.id,
+            (error) => this.ownershipLost(error),
+            // Whoever can only watch it for now asks again by itself
+            { wait: options.headless || !options.viewOccupied },
           );
         } catch (error) {
           // Only the terminal's `circle -c` watches a held session. Everyone else
@@ -1202,11 +1216,17 @@ export class AgentRuntime {
         // A background subagent's place frees when its job ends, also one stopped before it ran
         if (kind === 'job_ended' && job.kind === 'agent' && job.agent)
           this.runningSubagents.delete(job.agent);
+        // A workflow's agents work for what started the workflow
+        if (kind === 'job_started' && job.sessionId === this.session.id)
+          this.automation?.workerStarted(job.id, job.parent);
         this.bus.emit(kind, {
           payload: { job },
           tags: { session_id: job.sessionId },
         });
-        if (kind === 'job_ended') this.releaseIfAway();
+        if (kind === 'job_ended') {
+          this.automation?.jobEnded();
+          this.releaseIfAway();
+        }
       },
       16,
       JobRegistry.outputLimit(),
@@ -1404,6 +1424,7 @@ export class AgentRuntime {
         } finally {
           this.instructionReason = undefined;
         }
+        this.automationNow?.compacted();
         // Heard of now: no step may follow a summary the person asked for
         this.instructionHooks();
         // What the summary keeps in words, the conversation is given again whole
@@ -1411,6 +1432,8 @@ export class AgentRuntime {
       },
       currentFrame: (sessionId) =>
         sessionId === this.session.id ? this.harness.requestFrame() : undefined,
+      note: (sessionId) =>
+        sessionId === this.session.id ? this.automation?.note() : undefined,
       progress: (event) => {
         const owner = this.childJobOwners.get(event.sessionId);
         // The background job a subagent works under, its own or one above it
@@ -1479,23 +1502,7 @@ export class AgentRuntime {
         this.baseModel.refreshModelList();
     }
     this.bus.subscribe((event) => {
-      if (this.automation && !event.tags.subagent) {
-        if (event.kind === 'run_start') {
-          this.goalTurnUsedTool = false;
-          this.automation.turnStarted();
-        }
-        if (event.kind === 'tool_result') {
-          if (event.payload.status === 'success') this.goalTurnUsedTool = true;
-          if (event.usage)
-            this.automation.account(event.usage as unknown as Usage);
-        }
-        if (event.kind === 'llm_end')
-          this.automation.account((event.payload.message as Message).usage!);
-        if (event.kind === 'run_end')
-          this.automation.turnEnded(this.goalTurnUsedTool);
-        if (event.kind === 'run_error')
-          this.automation.pause('the work turn stopped');
-      }
+      this.tellAutomation(event);
       if (event.kind === 'run_start')
         this.extensions.emit('turn_start', {
           ...event.payload,
@@ -1782,6 +1789,11 @@ export class AgentRuntime {
           ? this.compact(hint, context.signal)
           : 'There is room to continue. Keep working until the context reminder.';
       },
+      goal: (args) => {
+        const automation = this.openAutomation();
+        if (!automation) throw new Error('session is not writable');
+        return automation.modelAction(args);
+      },
       task: (args, context) => this.runTask(args, context, vision),
       workflow: (args, context) => this.prepareWorkflow(args, context),
     });
@@ -1838,8 +1850,7 @@ export class AgentRuntime {
         this.jobs.backgroundForeground(this.session.id) > 0,
       userInput: () => this.automation?.userInput(),
       sessionCrons: () => this.automation?.scheduled ?? [],
-      stopAutomatic: (source) =>
-        source === 'goal' && this.automation?.budgetReached === true,
+      stopAutomatic: () => this.automation?.turnLimit(),
       ...(this.nextSessionSource
         ? { sessionSource: this.nextSessionSource }
         : {}),
@@ -1881,6 +1892,9 @@ export class AgentRuntime {
         // An MCP server's list of tools that outlived its ttlMs is listed again, so the turn offers what it lists now
         await this.mcp.refreshExpired(signal);
         this.refreshIntegrationTools();
+        // The number may have been set since the tool was described
+        if (this.toldWorkflowAgents !== this.workflowAgents)
+          this.describeWorkflows(this.harness.tools);
       },
       beforeTurn: (prompt) => {
         this.requireTurnConnection();
@@ -1934,6 +1948,12 @@ export class AgentRuntime {
           newTurn,
         );
       },
+      makeRoom: (signal) =>
+        this.context.compact(this.session.id, this.harness.model, signal, '', {
+          ...this.harness.requestFrame(),
+          newTurn: true,
+          trigger: 'overflow',
+        }),
       settled: () => {
         this.automation?.wake();
         this.releaseIfAway();
@@ -2018,6 +2038,10 @@ export class AgentRuntime {
       throw new Error(
         `Concurrent subagent limit reached: ${limit} subagents are running for this conversation. Do not retry this call: do the work yourself, or delegate it once a running subagent has finished.`,
       );
+    // Under which its tokens count for a goal. With the budget of that goal spent, nothing more starts
+    const under = launch?.jobId ?? (spawner ? context.sessionId : undefined);
+    if (this.automation?.turnLimit(under))
+      throw new AgentCallError('not run: goal token budget reached');
     const file = custom?.file;
     const caller = spawner?.harness ?? this.harness;
     // A subagent without a model of its own runs on the model of the one that started it; a workflow's script
@@ -2041,6 +2065,7 @@ export class AgentRuntime {
       context.sessionId,
     );
     if (launch) this.store.saveAgentOrigin(session.id, launch.origin);
+    this.automation?.workerStarted(session.id, under);
     // Its place counts until it ends, here or as a job
     if (!launch) this.runningSubagents.set(session.id, root);
     launch?.session(session.id);
@@ -2423,6 +2448,9 @@ export class AgentRuntime {
         skills: this.skillScopes,
         hookScreenshot: this.options.hookScreenshot,
         sessionHooks: false,
+        // One that works for a goal ends with the goal's budget
+        stopAutomatic: (reports) =>
+          this.automation?.turnLimit(session.id, reports),
         // What holds for the files it works on is its to read too, in its own conversation
         instructions: (touch) => this.instructionsOnDemand(touch),
         // A write to its own memory is not asked about, as the conversation's to its own is not
@@ -2529,6 +2557,9 @@ export class AgentRuntime {
           if (this.options.agentTitles)
             this.harness.nameAgent(session, displayedTask, childModel);
           let { answer } = await child.run(description);
+          /** The goal it works for has spent its budget: nothing sends it on. */
+          const spent = () =>
+            this.automation?.turnLimit(session.id) !== undefined;
           // SubagentStop hooks can send it back to work, a few times in a row at most, while it has turns left
           for (let again = 0; ; again++) {
             const next = await this.subagentStopHooks(
@@ -2539,7 +2570,8 @@ export class AgentRuntime {
               signal,
               agentHooks,
             );
-            if (next === undefined || child.stoppedAtTurnLimit) break;
+            if (next === undefined || child.stoppedAtTurnLimit || spent())
+              break;
             if (again >= stopHookCap()) {
               child.hookContext(
                 {
@@ -2562,6 +2594,11 @@ export class AgentRuntime {
               throw structuredFailure(
                 structuredError,
                 `the agent used all ${file?.maxTurns} model ${file?.maxTurns === 1 ? 'request' : 'requests'} (maxTurns) and handed back no result`,
+              );
+            if (spent())
+              throw structuredFailure(
+                structuredError,
+                'the token budget of the goal was spent before the agent handed back a result',
               );
             launch.structured.used++;
             if (launch.structured.used >= launch.structured.limit)
@@ -3030,7 +3067,7 @@ export class AgentRuntime {
           sessionId: options.sessionId,
         }),
       checkAgentType: (name) => this.workflowAgentType(name),
-      maxConcurrent: maxWorkflowAgents(),
+      maxConcurrent: this.workflowAgents,
       stallMs: agentStallMs(),
       timer: this.options.workflowStallTimer ?? realStallTimer,
       ...(this.options.workflowSliceMs
@@ -3233,6 +3270,7 @@ export class AgentRuntime {
       'question',
       'plan_enter',
       'plan_exit',
+      'goal',
       'compact_conversation',
     ]);
     return tools.map((tool) =>
@@ -4550,6 +4588,14 @@ export class AgentRuntime {
         .map(([name, description]) => `- ${name}: ${description}`)
         .join('\n');
   }
+  /** How many agents of a workflow work at once, and what the model was told of it. */
+  private get workflowAgents(): number {
+    return maxWorkflowAgents(
+      process.env,
+      this.options.settings.workflow_agents,
+    );
+  }
+  private toldWorkflowAgents = 0;
   /** The workflow tool's words, with the saved workflows it can run by name. */
   private describeWorkflows(tools: Tool[]): void {
     const tool = tools.find((item) => item.name === 'workflow');
@@ -4557,11 +4603,14 @@ export class AgentRuntime {
     const saved = this.savedWorkflows().workflows;
     const said = (text: string) =>
       shownPart(text, 0, MAX_DESCRIPTION, (text) => this.redact(text));
+    const most = (this.toldWorkflowAgents = this.workflowAgents);
     tool.description =
       readFileSync(
         join(import.meta.dirname, 'prompts/tools/workflow.md'),
         'utf8',
-      ).trim() +
+      )
+        .trim()
+        .replace('At most 6 agents run', `At most ${most} agents run`) +
       (saved.length
         ? '\n\nSaved workflows:\n' +
           saved
@@ -6294,13 +6343,19 @@ export class AgentRuntime {
       ? pause
       : undefined;
   }
+  /** The turn that was cut short is one nobody goes on with: a loop's, or the goal's own. */
   private get interruptedAutomation(): boolean {
     const input = this.harness.messages.findLast(
       (m) =>
         m.role === 'user' &&
         (!m.internal || m.internal === 'goal' || m.internal === 'loop'),
     );
-    return input?.internal === 'goal' || input?.internal === 'loop';
+    return (
+      input?.internal === 'goal' ||
+      input?.internal === 'loop' ||
+      // Also when the goal's turn had read a message of the person
+      this.automation?.cutShort === true
+    );
   }
   canResumePausedTurn(): boolean {
     if (this.usesGatewayModel && !isReady(this.options.settings)) return false;
@@ -6320,6 +6375,16 @@ export class AgentRuntime {
   clearPausedTurn(sessionId = this.session.id): void {
     this.pausedTurns.delete(sessionId);
     this.store.clearPausedTurn(sessionId);
+  }
+  /** Nothing takes up the turn that a model failure ended. */
+  private forgetFailedTurn(): void {
+    this.clearPausedTurn();
+    this.store.clearNetworkInterrupted(this.session.id);
+  }
+  /** A turn that was cut short goes with the goal it was for, also one that ended with Circle. */
+  private forgetCutTurn(): void {
+    this.forgetFailedTurn();
+    this.store.claimInterruptedContinue(this.session.id);
   }
   async resumePausedTurn(): Promise<{ answer: string; usage: Usage }> {
     this.requireIdleSession();
@@ -6346,8 +6411,7 @@ export class AgentRuntime {
       !this.store.claimInterruptedContinue(this.session.id)
     )
       throw new Error('no interrupted turn to continue');
-    this.clearPausedTurn(this.session.id);
-    this.store.clearNetworkInterrupted(this.session.id);
+    this.forgetFailedTurn();
     return await this.harness.run();
   }
   canContinueNetworkInterruptedTurn(): boolean {
@@ -6570,7 +6634,7 @@ export class AgentRuntime {
       if (read.exists) {
         const state = this.store.contextState(id);
         read.children = state.subagentSessionIds;
-        read.calls = summaryCalls(state);
+        read.calls = [...summaryCalls(state), ...this.store.calls(id)];
         read.receipts = receipts(id);
         read.messages = this.store.messages(id);
       }
@@ -6805,21 +6869,24 @@ export class AgentRuntime {
   private releaseIfAway(): void {
     if (!this.away || this.viewOnly || this.retainsLease()) return;
     this.store.releaseSession(this.session.id);
-    // The next owner can replace the saved goal while this session is off screen.
-    this.automation?.close(false);
-    this.automation = undefined;
+    // The next owner can replace the saved goal while this session is off screen: it is read
+    // again when this one comes back.
+    this.automationNow?.disarm();
+    this.automationNow = undefined;
   }
   /**
    * Take the lease back after a switch. False when another Circle holds it:
    * this runtime stays view-only until a later call succeeds.
    */
   resumeLease(): boolean {
-    if (this.closing) return false;
+    if (this.closing || this.ownershipError) return false;
     this.away = false;
     const wasInspect = this.viewOnly;
     try {
-      this.store.claimSession(this.session.id, (error) =>
-        this.ownershipLost(error),
+      this.store.claimSession(
+        this.session.id,
+        (error) => this.ownershipLost(error),
+        { wait: false },
       );
     } catch (error) {
       if (!(error instanceof SessionOccupiedError)) throw error;
@@ -6832,47 +6899,217 @@ export class AgentRuntime {
     if (wasInspect) this.store.repairInterrupted(this.session.id);
     return true;
   }
-  sessionAutomation(name: 'goal' | 'loop', args: string): AutomationNotice {
-    if (this.closing || this.viewOnly || this.ownershipError)
-      throw Error('session is not writable');
+  /**
+   * The goal and the loops of the open conversation. None where this process may not write to
+   * it; one that closes keeps what it has, to count what its last turn cost.
+   */
+  private get automation(): SessionAutomation | undefined {
+    // Off screen with nothing to do, another Circle may own the goal by now
+    return this.away && !this.busy ? this.automationNow : this.openAutomation();
+  }
+  private openAutomation(): SessionAutomation | undefined {
+    if (
+      this.automationNow ||
+      this.closing ||
+      this.viewOnly ||
+      this.ownershipError
+    )
+      return this.automationNow;
     const sessionId = this.session.id;
-    this.automation ??= new SessionAutomation({
+    return (this.automationNow = new SessionAutomation({
       sessionId,
       store: this.store,
-      model: () => {
+      model: () => this.harness.model.model,
+      context: () => this.store.projectedMessages(sessionId),
+      ask: async (question) => {
         this.requireTurnConnection();
-        return this.harness.model;
+        return this.harness.ask(question);
       },
-      idle: () => this.releaseIfAway(),
-      evidence: () => this.context.project(sessionId),
-      available: () =>
-        !this.closing &&
-        !this.viewOnly &&
-        !this.ownershipError &&
-        !this.busy &&
-        !this.harness.pendingMessageCount,
+      writable: () => !this.closing && !this.viewOnly && !this.ownershipError,
+      messageWaits: () => this.harness.pendingMessageCount > 0,
+      busy: () => this.busy,
+      // As everywhere, a command the person left running is not work the model waits for
+      jobs: () =>
+        this.jobs
+          .list(sessionId)
+          .filter((job) => job.status === 'running' && job.startedBy !== 'user')
+          .map((job) => this.jobs.redact(jobLine(job), sessionId)),
+      jobNames: () =>
+        this.jobs
+          .list(sessionId)
+          .filter((job) => job.status === 'running' && job.startedBy !== 'user')
+          .map((job) =>
+            this.jobs
+              .redact(`${job.id} ${job.title}`, sessionId)
+              .replace(/\s+/g, ' ')
+              .trim(),
+          ),
+      noticeWaits: () => this.jobs.hasNotices(sessionId, true),
+      sendWaiting: () => this.runPendingInputs(),
       // Nobody asked for this turn now: it is not spent on a folder that is gone. A loop
       // stops and a goal pauses, and both say why.
-      run: async (source, prompt) => {
+      run: async ({ prompt, ...turn }) => {
         requireFolder(this.options.workspace);
-        return this.harness.run(prompt, undefined, undefined, source);
+        // They go where the files that the goal's text names go: with the turn that gives it
+        const given =
+          prompt && turn.source === 'goal' && turn.mentions
+            ? this.goalFiles
+            : undefined;
+        return given && given.goal === this.automationView().goal?.id
+          ? this.harness.run(prompt + given.files, prompt, given.media, turn)
+          : this.harness.run(prompt, undefined, undefined, turn);
       },
+      stopTurn: () =>
+        void this.harness
+          .cancel({ keepQueue: true })
+          .then(() => this.runPendingInputs())
+          .catch(() => {
+            /* The event bus shows how the turn ended. */
+          }),
       notice: (message) =>
         this.bus.emit('info', { payload: { automation_notice: message } }),
-    });
-    return name === 'goal'
-      ? this.automation.goalCommand(args)
-      : this.automation.loopCommand(args);
+      redact: (text) => this.jobs.redact(text, sessionId),
+      changed: () =>
+        this.bus.emit('info', { payload: { automation_changed: true } }),
+      summary: (text) => this.harness.summary(text),
+      idle: () => this.releaseIfAway(),
+    }));
+  }
+  /** What the turns of the conversation and its subagents did, for the goal they work for. */
+  private tellAutomation(event: CircleEvent): void {
+    const automation = this.automation;
+    if (!automation) return;
+    const worker =
+      typeof event.tags.subagent === 'string' ? event.tags.subagent : undefined;
+    const { payload } = event;
+    if (event.kind === 'compaction') {
+      const attempt = (payload as unknown as CompactionEvent).attempt;
+      if (!attempt?.usage || attempt.status === 'running') return;
+      if (this.countedAttempts.has(attempt.id)) return;
+      this.countedAttempts.add(attempt.id);
+      automation.account(attempt.usage, worker);
+      return;
+    }
+    if (event.usage && ['llm_end', 'tool_result'].includes(event.kind)) {
+      const usage = event.usage as unknown as Usage;
+      // Of a request that was stopped only what it had written is known, not what a cache gave
+      const stopped = (payload.message as Message | undefined)?.interrupted;
+      automation.account(
+        stopped ? { ...usage, input_tokens: 0 } : usage,
+        worker,
+      );
+    }
+    if (worker !== undefined) return;
+    const facts = this.harness.turnFacts;
+    if (event.kind === 'run_start') automation.turnStarted(facts);
+    else if (event.kind === 'llm_start') automation.requestStarted();
+    else if (event.kind === 'llm_end') automation.answered();
+    else if (event.kind === 'steer' && facts.personAt !== undefined)
+      automation.personRead(facts.personAt);
+    else if (event.kind === 'tool_result' && payload.status === 'success')
+      automation.toolSucceeded();
+    else if (event.kind === 'run_end') automation.turnEnded(facts.hookStop);
+    else if (event.kind === 'run_error') {
+      const message = String(payload.message ?? '');
+      const said = (payload.provider_error as { message?: string } | undefined)
+        ?.message;
+      automation.turnFailed({
+        interrupted: payload.interrupted === true,
+        error: facts.failure,
+        message:
+          said && !message.includes(said) ? `${message} · ${said}` : message,
+      });
+    }
+  }
+  /**
+   * `/goal` and `/loop` with what the person typed after them. A refusal is thrown. `given`: the
+   * files that the desktop's window sends with the text of a goal.
+   */
+  sessionAutomation(
+    name: 'goal' | 'loop',
+    args: string,
+    given?: { files: string; media: MediaAttachment[] },
+  ): AutomationNotice {
+    const automation = this.closing ? undefined : this.openAutomation();
+    if (!automation)
+      throw new AutomationRefused('session is not writable', !!args.trim());
+    if (name === 'loop') return automation.loopCommand(args);
+    const { cutShort } = automation;
+    const notice = automation.goalCommand(args);
+    if (given)
+      this.goalFiles = {
+        goal: this.automationView().goal!.id,
+        files: given.files && `\n[attached with the goal]${given.files}`,
+        media: given.media,
+      };
+    if (cutShort && !automation.cutShort) this.forgetCutTurn();
+    return notice;
+  }
+  /** What the goal and the loops do now, for a screen: read-only, and cheap enough for every draw. */
+  automationView(): AutomationView {
+    // Another terminal drives it: what is saved says nothing about now.
+    return (!this.closing && this.automation?.view) || { loops: [] };
+  }
+  /** The conversation's goal, also one that has ended. */
+  get goal(): GoalReport | undefined {
+    return this.automation?.report;
   }
   get hasSessionAutomation(): boolean {
     return this.automation?.live ?? false;
+  }
+  /**
+   * esc or ctrl+c pauses an active goal, also between its turns: while it is reviewed and while it
+   * waits for background jobs. True when there was one. `cancel` does it for a turn.
+   */
+  interruptGoal(): boolean {
+    return this.automation?.interrupt() ?? false;
+  }
+  /** The end of the last turn needs no word of its own: it was the goal's, and the goal says how it stands. */
+  get goalTellsEnd(): boolean {
+    return this.automation?.tellsEnd ?? false;
+  }
+  /** The goal is being reviewed: the notice of a job that ends waits for what that says. */
+  get reviewsGoal(): boolean {
+    return this.automation?.reviews ?? false;
+  }
+  /** Goes on with a goal that was at work when Circle ended unexpectedly. True when there was one. */
+  continueCutGoal(after?: 'returned'): boolean {
+    return (
+      !this.busy &&
+      !this.viewOnly &&
+      (this.openAutomation()?.goOn(after) ?? false)
+    );
+  }
+  /** Nobody attends this run: its goal does not look at background jobs for ever. */
+  leaveGoalAlone(): void {
+    this.automation?.alone();
+  }
+  /** Pauses an active goal that cannot go on without a person, where there is none. */
+  giveUpGoal(reason: string): void {
+    this.automation?.giveUp(reason);
+  }
+  /**
+   * The person leaves this conversation for another one in the terminal, or with `/new`: its goal
+   * pauses, or goes together with the loops. What they started stops; a turn of the person's goes on.
+   * What went with `/new`, as this conversation says it.
+   */
+  leaveAutomation(how: 'new' | 'switch'): AutomationNotice[] {
+    const automation = this.openAutomation();
+    if (how === 'switch' || !automation) {
+      automation?.leave();
+      return [];
+    }
+    const { cutShort } = automation;
+    const gone = automation.discard();
+    if (cutShort) this.forgetCutTurn();
+    return gone;
   }
   /** The host has accepted a quit. Disarm wakeups before it releases foreground
    * work; closeResources persists the paused goal while the lease is still held. */
   beginClose(): void {
     if (this.closing) return;
     this.closing = true;
-    this.automation?.close(false);
+    this.automationNow?.disarm();
   }
   runPendingInputs(): Promise<{ answer: string; usage: Usage }> | undefined {
     if (
@@ -6900,11 +7137,7 @@ export class AgentRuntime {
   async cancel(
     options: { keepQueue?: boolean; compactionOperationId?: string } = {},
   ): Promise<void> {
-    if (!options.compactionOperationId) {
-      if (!this.closing) this.automation?.pause('stopped by the user');
-      this.clearPausedTurn(this.session.id);
-      this.store.clearNetworkInterrupted(this.session.id);
-    }
+    if (!options.compactionOperationId) this.forgetFailedTurn();
     if (options.compactionOperationId) {
       const snapshot = this.compaction;
       if (
@@ -6913,6 +7146,7 @@ export class AgentRuntime {
       )
         return;
     }
+    if (!this.closing) this.interruptGoal();
     this.context.compactor.cancel(
       this.session.id,
       options.compactionOperationId,
@@ -6925,8 +7159,8 @@ export class AgentRuntime {
     ]);
   }
   private resetSessionHarness(): void {
-    this.automation?.close();
-    this.automation = undefined;
+    this.automationNow?.close();
+    this.automationNow = undefined;
     this.armedSkills.clear();
     this.sessionSkills.clear();
     this.skillScopes.clear();
@@ -6938,7 +7172,7 @@ export class AgentRuntime {
     this.applyDefaultMode();
     this.bus.setRunId(this.session.id);
   }
-  async newSession(): Promise<void> {
+  async newSession(leaving: 'new' | 'switch' = 'new'): Promise<void> {
     this.requireIdleSession();
     await this.sessionEndHooks('clear');
     this.nextSessionSource = 'clear';
@@ -6952,6 +7186,7 @@ export class AgentRuntime {
       Boolean(this.options.deferSession) && !this.runOptions.session_name,
     );
     this.store.claimSession(session.id, (error) => this.ownershipLost(error));
+    this.leaveAutomation(leaving);
     this.session = session;
     this.sessionMemory = undefined;
     this.memorySession = undefined;
@@ -6973,6 +7208,7 @@ export class AgentRuntime {
       session = this.store.fork(session.id, this.options.workspace);
     const previous = this.session.id;
     this.store.claimSession(session.id, (error) => this.ownershipLost(error));
+    this.leaveAutomation('switch');
     this.session = session;
     this.sessionMemory = undefined;
     this.memorySession = undefined;
@@ -6991,8 +7227,10 @@ export class AgentRuntime {
     this.requireIdleSession();
     if (this.activeCompaction) throw new Error('a compaction is running');
     if (this.userShells.busy) throw new Error('a user command is running');
-    if (this.automation?.live)
-      throw new Error('a goal or a loop is active; stop it first');
+    if (this.automationView().goal?.status === 'active')
+      throw new Error('a goal is active · /goal pause first');
+    if (this.hasSessionAutomation)
+      throw new Error('a loop is active · /loop stop ID first');
     if (
       this.harness.pendingMessageCount ||
       this.harness.recoverableInputs.items.length
@@ -7013,6 +7251,7 @@ export class AgentRuntime {
       const session = this.store.importGraph(graph, this.options.workspace);
       const previous = this.session.id;
       this.store.claimSession(session.id, (error) => this.ownershipLost(error));
+      this.leaveAutomation('switch');
       this.session = session;
       this.resetSessionHarness();
       this.store.releaseSession(previous);
@@ -7026,7 +7265,7 @@ export class AgentRuntime {
       });
       return;
     }
-    await this.newSession();
+    await this.newSession('switch');
     this.store.append(this.session.id, messages);
     const restored = restoredPlanMode(messages);
     // The imported transcript decides plan mode. A saved default_mode may
@@ -7193,12 +7432,32 @@ It is input, not a decision: it answers no approval card, changes no mode and ad
     return `Sent to ${jobId}: it reaches the subagent before its next model request. ${channel.waiting} waiting.`;
   }
 
+  /**
+   * Another Circle took this conversation over, as one can that finds the lock not renewed for long. This
+   * runtime shows it and does nothing more: when the other one leaves, a new runtime goes on with it.
+   */
+  get lost(): boolean {
+    return this.ownershipError !== undefined;
+  }
+  /** A goal was at work here when the conversation was lost. */
+  lostGoal = false;
   private ownershipLost(error: Error): void {
-    this.automation?.close(false);
-    this.automation = undefined;
-    this.ownershipError = error;
+    this.lostGoal =
+      this.automationNow !== undefined &&
+      this.automationView().goal?.status === 'active';
+    this.automationNow?.disarm();
+    this.automationNow = undefined;
+    this.ownershipError = new Error(
+      'another Circle took this conversation over · its turn and its background jobs stopped here',
+      { cause: error },
+    );
+    this.options.inspect = true;
+    this.harness.options.inspect = true;
     this.bus.emit('error', {
-      payload: { message: error.message, session_ownership_lost: true },
+      payload: {
+        message: this.ownershipError.message,
+        session_ownership_lost: true,
+      },
     });
     // Turn cancellation deliberately leaves background jobs alive for an ordinary
     // stop. Losing execution ownership must instead stop every owned writer, while
@@ -7264,11 +7523,12 @@ It is input, not a decision: it answers no approval card, changes no mode and ad
   ): Promise<void> {
     let goalSaveError: unknown;
     try {
-      this.automation?.close(!deleteSession);
+      if (deleteSession) this.automationNow?.disarm();
+      else this.automationNow?.close();
     } catch (error) {
       goalSaveError = error;
     }
-    this.automation = undefined;
+    if (deleteSession) this.automationNow = undefined;
     await this.ownershipCleanup;
     if (this.toolsCheck) clearTimeout(this.toolsCheck);
     if (this.idleTimer) clearTimeout(this.idleTimer);
@@ -7287,6 +7547,8 @@ It is input, not a decision: it answers no approval card, changes no mode and ad
       .catch((error) => {
         if (deleteSession) throw error;
       });
+    // What the turn that was stopped here had cost is counted by now
+    this.automationNow = undefined;
     await this.harness.finishTitle();
     await this.userShells.cancel();
     // A listener this session opened dies with it: nobody is left able to reach
@@ -7363,6 +7625,9 @@ It is input, not a decision: it answers no approval card, changes no mode and ad
       (!owed && !this.jobs.hasNotices(this.session.id, true))
     )
       return undefined;
-    return (await this.harness.run()).answer;
+    const run = () =>
+      this.harness.run(undefined, undefined, undefined, { source: 'notice' });
+    const { automation } = this;
+    return (await (automation ? automation.unlessStopped(run) : run()))?.answer;
   }
 }

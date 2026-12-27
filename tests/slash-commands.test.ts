@@ -532,7 +532,7 @@ test('/help lists custom and extension commands; /hotkeys shows what each key do
   assert.match(help, /^Available commands:/);
   assert.match(
     help,
-    /\/jobs {7}Background jobs: open one, or stop it \(\/tasks\)/,
+    /\/jobs {7}Background jobs, goal and loops: open one, or stop it \(\/tasks\)/,
   );
   assert.match(help, /Custom commands:\n {2}\/review <path> Review a file/);
   assert.match(help, /\/hello {6}Say hello/);
@@ -543,6 +543,7 @@ test('/help lists custom and extension commands; /hotkeys shows what each key do
   const keys = app.state.notices.at(-1)!;
   assert.match(keys, /^Keyboard shortcuts:/);
   assert.match(keys, /ctrl\+q {10}queue a follow-up: sent when the turn ends/);
+  assert.match(keys, /esc +stop the turn, pause the goal/);
   assert.match(keys, /esc esc +clear a draft/);
   assert.match(keys, /session tree \(\/tree\)/);
   assert.match(keys, /ctrl\+l +redraw the screen/);

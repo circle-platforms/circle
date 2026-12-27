@@ -594,6 +594,18 @@ export const BUILTIN_TOOL_INFO = [
     kind: 'interaction',
   },
   {
+    name: 'goal',
+    get description() {
+      return t('Pause, resume or edit the goal when you ask for it');
+    },
+    get detail() {
+      return t(
+        'Pause the goal, resume it or change its text, only in a turn that read a message of yours. It cannot set, clear or complete a goal. See Goals.',
+      );
+    },
+    kind: 'interaction',
+  },
+  {
     name: 'plan_enter',
     get description() {
       return t('Switch to read-only mode, as /plan does.');

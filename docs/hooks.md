@@ -121,7 +121,7 @@ The same handler in more than one settings file runs once for an occurrence. A p
 | `PermissionRequest` | When Circle would show an approval card | Answer the card: allow or deny |
 | `PostToolUse` | After a call returns | Add words beside the result; put another text in its place |
 | `PostToolUseFailure` | After the tool itself failed, a command (`execute`, a pack's script) that exits non-zero or runs out of time included | Add words beside the error |
-| `UserPromptSubmit` | When you send a message, before the model reads it: the message a turn starts with, a queued one, and one that steers a turn | Keep it from the model; add words after it; name the session |
+| `UserPromptSubmit` | When you send a message, before the model reads it: the message a turn starts with, a queued one, and one that steers a turn. Also before each turn of a [goal](usage.md#goals) and each run of a [loop](scheduled-tasks.md#loops-in-an-open-conversation), with its prompt | Keep it from the model; add words after it; name the session |
 | `Stop` | When the model ends a turn without a tool call | Send it back to work |
 | `SubagentStart` | When `task` starts a subagent, before its first request | Add words at the start of its conversation |
 | `SubagentStop` | When a subagent has answered | Send it back to work |
@@ -202,7 +202,7 @@ The environment is the [filtered environment](security.md#the-shell-environment)
 | Event | Exit 2 |
 | --- | --- |
 | `PreToolUse` | Denies the call |
-| `UserPromptSubmit` | Keeps the message from the model |
+| `UserPromptSubmit` | Keeps the message from the model. The prompt of a goal's turn: pauses the goal. The prompt of a loop: ends the loop |
 | `Stop`, `SubagentStop` | Sends it back to work, with standard error as the reason |
 | `PreCompact` | Stops the compaction |
 | `PostToolUse`, `PostToolUseFailure` | Gives standard error to the model beside the result |
@@ -215,7 +215,7 @@ Every event reads these, except where the event's own section says otherwise:
 
 | Field | Meaning |
 | --- | --- |
-| `continue` | `false` ends the turn once the calls under way are done. `stopReason` is shown to you. |
+| `continue` | `false` ends the turn once the calls under way are done. `stopReason` is shown to you. In a turn that works for a [goal](usage.md#goals) it also pauses the goal, with `stopReason` as the reason; of a loop it ends that run only. |
 | `systemMessage` | Shown to you, not to the model. `Notification`, `PreCompact`, `PostCompact` and `SessionEnd` do not show it. |
 | `suppressOutput`, `terminalSequence` | Accepted; they do nothing here. |
 

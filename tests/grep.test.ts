@@ -82,19 +82,19 @@ test('grep lists matching files by default, and shows content or counts on reque
   // Credential files, binary files, .git and node_modules are not searched.
   assert.equal(
     await run({ pattern: 'needle' }),
-    '/.github/workflows/ci.yml\n/src/app/main.py\n/src/app/view.ts\n/top.py',
+    '.github/workflows/ci.yml\nsrc/app/main.py\nsrc/app/view.ts\ntop.py',
   );
   assert.equal(
     await run({ pattern: 'needle', output_mode: 'count' }),
-    '/.github/workflows/ci.yml: 1\n/src/app/main.py: 2\n/src/app/view.ts: 1\n/top.py: 1',
+    '.github/workflows/ci.yml: 1\nsrc/app/main.py: 2\nsrc/app/view.ts: 1\ntop.py: 1',
   );
   assert.equal(
     await run({ pattern: 'needle', path: 'src', output_mode: 'content' }),
-    '/src/app/main.py:\n  2: needle = 1\n  3: print(needle)\n/src/app/view.ts:\n  1: const needle = 2;',
+    'src/app/main.py:\n  2: needle = 1\n  3: print(needle)\nsrc/app/view.ts:\n  1: const needle = 2;',
   );
   // The pattern is literal text.
-  assert.equal(await run({ pattern: 'log.*Error' }), '/regex.txt');
-  assert.equal(await run({ pattern: 'a|b' }), '/regex.txt');
+  assert.equal(await run({ pattern: 'log.*Error' }), 'regex.txt');
+  assert.equal(await run({ pattern: 'a|b' }), 'regex.txt');
   // Text no line holds literally is read as alternatives where `|` and `.*` are all it uses.
   const note = (read: string): string =>
     `Note: no line holds the pattern as literal text, so it was searched as ${read}. Only \`|\` and \`.*\` are read this way; other regex syntax is not.`;
@@ -103,7 +103,7 @@ test('grep lists matching files by default, and shows content or counts on reque
       pattern: 'const.*= 2|nothing',
       output_mode: 'content',
     }),
-    `/src/app/view.ts:\n  1: const needle = 2;\n/top.py:\n  2: nothing\n\n${note('`const.*= 2` or `nothing`')}`,
+    `src/app/view.ts:\n  1: const needle = 2;\ntop.py:\n  2: nothing\n\n${note('`const.*= 2` or `nothing`')}`,
   );
   assert.equal(
     await run({ pattern: 'absent|gone' }),
@@ -150,11 +150,11 @@ test('a search of one file that was not looked in says so, and why, instead of t
   for (const [path, answer] of [
     [
       'big.log',
-      'Not searched: /big.log is over the 10 MB limit. Read the part you need with read_file (offset and limit).',
+      'Not searched: big.log is over the 10 MB limit. Read the part you need with read_file (offset and limit).',
     ],
-    ['gbk.txt', 'Not searched: /gbk.txt is not UTF-8 text.'],
-    ['image.bin', 'Not searched: /image.bin is a binary file.'],
-    ['.env', 'Not searched: /.env is a credential file.'],
+    ['gbk.txt', 'Not searched: gbk.txt is not UTF-8 text.'],
+    ['image.bin', 'Not searched: image.bin is a binary file.'],
+    ['.env', 'Not searched: .env is a credential file.'],
     ['no/such.txt', 'Not searched: no/such.txt does not exist.'],
     ['plain.txt', 'No matches found'],
   ] as const)
@@ -162,8 +162,85 @@ test('a search of one file that was not looked in says so, and why, instead of t
   // A pattern read as alternatives is looked for a second time, with the same answer
   assert.match(
     await run({ pattern: 'need|seek', path: 'big.log' }),
-    /^Not searched: \/big\.log is over the 10 MB limit\./,
+    /^Not searched: big\.log is over the 10 MB limit\./,
   );
+});
+
+test('a path that grep gives leads the other file tools to the same file, and no path but that of a folder of its own starts with a slash', async (t) => {
+  const root = project(t);
+  const own = realpathSync(scratch(t));
+  mkdirSync(join(own, 'large_tool_results'));
+  writeFileSync(join(own, 'large_tool_results', 'r1'), 'needle in a result\n');
+  const tools = buildTools(new Sandbox(root, own));
+  const context = { signal: new AbortController().signal, sessionId: 'test' };
+  const call = (name: string, args: Record<string, unknown>) =>
+    tools.find((tool) => tool.name === name)!.run(args, context);
+  const paths = [
+    ...String(await call('grep', { pattern: 'needle' })).split('\n'),
+    String(
+      await call('grep', { pattern: 'needle', path: '/large_tool_results' }),
+    ),
+  ];
+  assert.deepEqual(paths, [
+    '.github/workflows/ci.yml',
+    'src/app/main.py',
+    'src/app/view.ts',
+    'top.py',
+    '/large_tool_results/r1',
+  ]);
+  for (const path of paths)
+    assert.match(String(await call('read_file', { path })), /needle/, path);
+});
+
+test('a search that finds nothing says what it would find if case did not count, and how that is written', async (t) => {
+  const root = realpathSync(scratch(t));
+  const file = (name: string, text: string | Buffer) =>
+    writeFileSync(join(root, name), text);
+  file('list.txt', 'HTTP3-Quic listener\nQuic again\nplain\n');
+  file('more.txt', 'about quIC\r\n');
+  file('.env', 'QUIC=secret\n');
+  file('gbk.txt', Buffer.from([0x71, 0x75, 0x69, 0x63, 0xb4, 0xed, 0x0a]));
+  const run = grep(root);
+  const said = async (args: Record<string, unknown>) =>
+    /Note: the search is case-sensitive\. .*/.exec(await run(args))?.[0];
+  const all =
+    'Note: the search is case-sensitive. Ignoring case, 3 lines in 2 files would match, written `Quic`, `quIC`.';
+  assert.equal(
+    await said({ pattern: 'QUIC', path: 'list.txt' }),
+    all
+      .replace('3 lines in 2 files', '2 lines in 1 file')
+      .replace(', `quIC`', ''),
+  );
+  assert.equal(await said({ pattern: 'QUIC', glob: '*.txt' }), all);
+  assert.equal(await said({ pattern: 'QUIC|QUic', glob: '*.txt' }), all);
+  // It does not read a large folder for ever: what it says is then a part
+  let now = Date.now();
+  const time = t.mock.method(Date, 'now', () => (now += 300));
+  assert.match(
+    (await said({ pattern: 'QUIC', glob: '*.txt' }))!,
+    /at least \d lines? in 1 file would match/,
+  );
+  time.mock.restore();
+  // Spelled as a pattern that finds it
+  assert.match(
+    (await said({ pattern: 'http3.*LISTENER' }))!,
+    /1 line in 1 file would match, written `HTTP3.*listener`\.$/,
+  );
+  assert.equal(
+    await run({ pattern: 'HTTP3.*listener' }),
+    `list.txt\n\nNote: no line holds the pattern as literal text, so it was searched as \`HTTP3.*listener\`. Only \`|\` and \`.*\` are read this way; other regex syntax is not.`,
+  );
+  // Nothing is said beside what was found, nor where nothing is
+  assert.equal(await said({ pattern: 'Quic' }), undefined);
+  assert.equal(await said({ pattern: 'absent' }), undefined);
+  file('ways.txt', 'abcd\nabcD\nabCd\naBcd\nAbcd\n');
+  assert.match(
+    (await said({ pattern: 'ABCD' }))!,
+    /5 lines in 1 file would match, written `abcd`, `abcD`, `abCd` and 2 other ways\.$/,
+  );
+  // A letter that lower case makes longer moves nothing
+  file('dotted.txt', 'İİ Word\n');
+  assert.match((await said({ pattern: 'WORD' }))!, /written `Word`\.$/);
 });
 
 test('a list of paths that is cut says so before them, and how many there are', () => {
@@ -180,20 +257,20 @@ test('grep globs match the name at any depth, or the path when they contain a sl
   const run = grep(root);
   assert.equal(
     await run({ pattern: 'needle', glob: '*.py' }),
-    '/src/app/main.py\n/top.py',
+    'src/app/main.py\ntop.py',
   );
-  assert.equal(await run({ pattern: 'needle', glob: '/*.py' }), '/top.py');
+  assert.equal(await run({ pattern: 'needle', glob: '/*.py' }), 'top.py');
   assert.equal(
     await run({ pattern: 'needle', glob: 'src/**/*.ts' }),
-    '/src/app/view.ts',
+    'src/app/view.ts',
   );
   assert.equal(
     await run({ pattern: 'needle', glob: '*.yml' }),
-    '/.github/workflows/ci.yml',
+    '.github/workflows/ci.yml',
   );
   assert.equal(
     await run({ pattern: 'needle', glob: '*.{ts,yml}' }),
-    '/.github/workflows/ci.yml\n/src/app/view.ts',
+    '.github/workflows/ci.yml\nsrc/app/view.ts',
   );
   await assert.rejects(
     run({ pattern: 'needle', glob: '../*.py' }),
@@ -214,15 +291,15 @@ test('grep stops at max_count, 1000 by default, and says the result is incomplet
       output_mode: 'count',
       max_count: 3,
     }),
-    '/a.txt: 3',
+    'a.txt: 3',
   );
   assert.equal(
     await run({ pattern: 'hit', output_mode: 'count', max_count: 2 }),
-    `/a.txt: 2\n\n${GREP_TRUNCATION_NOTE}`,
+    `a.txt: 2\n\n${GREP_TRUNCATION_NOTE}`,
   );
   assert.equal(
     await run({ pattern: 'hit', output_mode: 'count' }),
-    `/a.txt: 3\n/b.txt: 997\n\n${GREP_TRUNCATION_NOTE}`,
+    `a.txt: 3\nb.txt: 997\n\n${GREP_TRUNCATION_NOTE}`,
   );
   await assert.rejects(
     run({ pattern: 'hit', max_count: 0 }),
@@ -283,20 +360,20 @@ test('the byte prefilter cannot miss a match: the line rules stay as they were',
   // The file bytes hold this pattern across a line end, but no single line does.
   assert.equal(await run({ pattern: 'a\nb' }), 'No matches found');
   // A multi-byte pattern is searched as the same bytes UTF-8 writes it as.
-  assert.equal(await run({ pattern: '错误码' }), '/utf8.txt');
+  assert.equal(await run({ pattern: '错误码' }), 'utf8.txt');
   assert.equal(
     await run({ pattern: '错误码', output_mode: 'content' }),
-    '/utf8.txt:\n  1: const 错误码 = 1;',
+    'utf8.txt:\n  1: const 错误码 = 1;',
   );
   // A match on a CRLF line is found, with the trailing return character dropped as before.
   assert.equal(
     await run({ pattern: 'needle = 1', output_mode: 'content' }),
-    '/crlf.txt:\n  1: needle = 1',
+    'crlf.txt:\n  1: needle = 1',
   );
   // An empty pattern still matches every line.
   assert.equal(
     await run({ pattern: '', path: 'span.txt', output_mode: 'count' }),
-    '/span.txt: 2',
+    'span.txt: 2',
   );
 });
 
@@ -321,7 +398,7 @@ test('grep names the files it could not search instead of claiming nothing match
   const run = grep(root);
   assert.equal(
     await run({ pattern: 'needle' }),
-    '/top.txt\n\n' +
+    'top.txt\n\n' +
       'Note: 2 files were not searched (1 over the 10 MB limit, 1 not UTF-8 text). ' +
       'A match could be in one of them: narrow the path or glob, or open the file with read_file.',
   );
@@ -341,7 +418,7 @@ test('binary and credential files are declared exclusions, not coverage gaps', a
   writeFileSync(join(root, 'blob.bin'), Buffer.from('needle\0binary'));
   const run = grep(root);
   // docs/tools.md states these two are skipped by rule, so a search stays free of the note.
-  assert.equal(await run({ pattern: 'needle' }), '/ok.txt');
+  assert.equal(await run({ pattern: 'needle' }), 'ok.txt');
 });
 
 test('the reader tells a vanished file from a refused one', (t) => {
@@ -373,7 +450,7 @@ test('the coverage note comes before the note about a hit match cap', async (t) 
   const run = grep(root);
   assert.equal(
     await run({ pattern: 'hit', output_mode: 'count', max_count: 2 }),
-    `/hit.txt: 2\n\nNote: 1 file was not searched (1 over the 10 MB limit). ` +
+    `hit.txt: 2\n\nNote: 1 file was not searched (1 over the 10 MB limit). ` +
       'A match could be in one of them: narrow the path or glob, or open the file with read_file.' +
       `\n\n${GREP_TRUNCATION_NOTE}`,
   );

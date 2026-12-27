@@ -14,14 +14,17 @@ import { workflowAgentName, workflowPlace } from './workflows';
  * belongs to.
  */
 export function agentLabel(
-  agent: Pick<AgentRecord, 'name' | 'description' | 'task' | 'workflow'>,
+  agent: Pick<
+    AgentRecord,
+    'name' | 'description' | 'status' | 'task' | 'workflow'
+  >,
 ): { name: string; detail: string; place?: string } {
   const tidy = (value: string) => value.replace(/\s+/g, ' ').trim();
   if (agent.task) return { name: agent.name, detail: '' };
   const match = /^([\w.-]+): (.+)$/s.exec(agent.name);
   if (agent.workflow)
     return {
-      name: workflowAgentName(agent.workflow),
+      name: workflowAgentName(agent.workflow, isAgentActive(agent)),
       detail: tidy(match?.[2] ?? agent.name),
       place: workflowPlace(agent.workflow),
     };

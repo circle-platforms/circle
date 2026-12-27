@@ -73,6 +73,7 @@ export const COMPONENT_SUITES = Object.freeze([
   'files-git-marks-ui.mjs',
   'drawer-auto-open-ui.mjs',
   'overview-cards-ui.mjs',
+  'goal-card-ui.mjs',
   'workflow-run-ui.mjs',
   'transcript-layout-ui.mjs',
   'row-actions-ui.mjs',
@@ -93,12 +94,54 @@ export const COMPONENT_SUITES = Object.freeze([
 ]);
 
 /**
- * One shard of the ordered list: the suites at positions index, index + count,
- * index + 2 * count, and so on. The shards are disjoint and together cover the
- * list, so the workflow can run them as parallel jobs, each with its own
- * budget, instead of every journey sharing one step's wall clock (#296).
+ * How long the longer suites take on GitHub's Linux runners, in seconds: the median of the four runs
+ * from 2026-12-26 to 2026-12-27, and for the goal's card, which had not run there, its time on a
+ * Mac by what the others take longer. A suite that takes over 20 s is given its time here; the job's
+ * log has the time of each start.
  */
-export function componentShard(suites, index, count) {
+export const SUITE_SECONDS = Object.freeze({
+  'workflow-run-ui.mjs': 202,
+  'terminal-mode-ui.mjs': 115,
+  'hub-extension-ui.mjs': 110,
+  'plan-usage-ui.mjs': 99,
+  'native-terminal-tabs-ui.mjs': 98,
+  'reading-live-pressure-ui.mjs': 74,
+  'goal-card-ui.mjs': 12,
+  'workspace-shell-ui.mjs': 59,
+  'agent-source-return-ui.mjs': 50,
+  'extension-feedback-ui.mjs': 41,
+  'settings-dialog-ui.mjs': 39,
+  'editor-ui.mjs': 39,
+  'tool-text-output-ui.mjs': 35,
+  'fullview-resource-ui.mjs': 34,
+  'native-terminal-fit-ui.mjs': 30,
+  'file-source-heading-ui.mjs': 30,
+  'github-plugin-ui.mjs': 29,
+  'response-readability-ui.mjs': 27,
+  'command-terminal-handoff-ui.mjs': 24,
+  'runtime-failure-ui.mjs': 24,
+  'paste-default-ui.mjs': 24,
+  'original-browser-shell-ui.mjs': 23,
+  'workspace-layout-ui.mjs': 23,
+  'browser-chrome-ui.mjs': 21,
+  'native-terminal-search-ui.mjs': 21,
+  'knowledge-sync-ui.mjs': 20,
+});
+/** What a suite without a time of its own takes on average. */
+export const OTHER_SECONDS = 9;
+
+/**
+ * One shard of the ordered list. The shards are disjoint, together cover the list and take about
+ * as long as one another, so the workflow can run them as parallel jobs, each with its own budget,
+ * instead of every journey sharing one step's wall clock (#296): from the longest suite on, each
+ * goes to the shard that has the least so far. A shard keeps the order of the list.
+ */
+export function componentShard(
+  suites,
+  index,
+  count,
+  nameOf = (suite) => suite,
+) {
   if (
     !Number.isInteger(count) ||
     count < 1 ||
@@ -107,7 +150,19 @@ export function componentShard(suites, index, count) {
     index >= count
   )
     throw Error(`invalid component shard ${index}/${count}`);
-  return suites.filter((_, position) => position % count === index);
+  const seconds = suites.map(
+    (suite) => SUITE_SECONDS[nameOf(suite)] ?? OTHER_SECONDS,
+  );
+  const load = Array(count).fill(0);
+  const shardOf = [];
+  for (const position of suites
+    .map((_, position) => position)
+    .sort((a, b) => seconds[b] - seconds[a] || a - b)) {
+    const least = load.indexOf(Math.min(...load));
+    shardOf[position] = least;
+    load[least] += seconds[position];
+  }
+  return suites.filter((_, position) => shardOf[position] === index);
 }
 
 /** Explicit suites run serially; a failed suite prevents later execution. */
@@ -130,7 +185,9 @@ export async function runComponentSuites({
 } = {}) {
   const selected = suites.map((file, position) => ({ file, position }));
   const run = shard
-    ? componentShard(selected, shard.index, shard.count)
+    ? componentShard(selected, shard.index, shard.count, ({ file }) =>
+        file.split(/[\\/]/).at(-1),
+      )
     : selected;
   await mkdir(outputRoot, { recursive: true });
   const output = await mkdtemp(join(outputRoot, 'attempt-'));

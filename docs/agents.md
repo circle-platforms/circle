@@ -138,7 +138,7 @@ A subagent can start subagents of its own with `task`, up to three layers below 
 - A read-only subagent (the built-in `explore` or `plan`, or one with `permissionMode: plan`) keeps the subagents it starts read-only. Its other modes are its own: a subagent it starts works in that subagent's own `permissionMode`, or the conversation's.
 - The built-in `explore` and `plan` have no `task`. A definition that must not delegate leaves `task` out of its `tools` or puts it in `disallowedTools`.
 
-At most 20 subagents run at once for one conversation, in the foreground or the background, at any depth (`CIRCLE_MAX_CONCURRENT_SUBAGENTS`). At the limit `task` fails with `Concurrent subagent limit reached` and tells the model not to retry; it works again once one of them has finished. There is no limit on how many a session starts over its life. The agents a [workflow](workflows.md) starts are not counted here: they keep to the workflow's own limit, 6 at once unless `CIRCLE_WORKFLOW_MAX_CONCURRENT_AGENTS` says otherwise.
+At most 20 subagents run at once for one conversation, in the foreground or the background, at any depth (`CIRCLE_MAX_CONCURRENT_SUBAGENTS`). At the limit `task` fails with `Concurrent subagent limit reached` and tells the model not to retry; it works again once one of them has finished. There is no limit on how many a session starts over its life. The agents a [workflow](workflows.md) starts are not counted here: they keep to the workflow's own limit, 6 at once unless `workflow_agents` in [settings](settings.md) or `CIRCLE_WORKFLOW_MAX_CONCURRENT_AGENTS` says otherwise.
 
 A failed `task` returns its error to its caller. A background task reports the failure in a job notice. Neither starts over automatically. If the model sends no content for ten minutes during a request (`CIRCLE_ASYNC_AGENT_STALL_TIMEOUT_MS`), Circle stops the task. Tools, approvals and provider backoff do not use this time. Only [workflow agents](workflows.md#when-an-agent-stalls) restart after silence.
 
@@ -193,7 +193,7 @@ It has a memory only where your session keeps [the model's own](configuration.md
 ## What holds for every subagent
 
 - `task` runs it to the end and returns its report.
-- It never gets `question`, `plan_enter`, `plan_exit` or `compact_conversation`, whatever its `tools` say: those ask you, or act on the conversation itself. It gets `task` while the depth limit allows.
+- It never gets `question`, `plan_enter`, `plan_exit`, `goal` or `compact_conversation`, whatever its `tools` say: those ask you, or act on the conversation itself. It gets `task` while the depth limit allows.
 - Approvals apply as they do to the main agent, in the mode [Permission modes](#permission-modes) gives it: a write or a command asks you, `auto` runs it, read-only refuses it. See [Security](security.md).
 - Its context is its own. It sees the description `task` gives it, not your conversation, and its work stays in its own record until it answers. See [How Circle works](how-circle-works.md#subagents).
 - It has none of [the model's own memory](configuration.md#the-models-own-memory): the index is not in its prompt, also when `sessionPrompt` gives it the conversation's, and a write of its own to that folder asks. A definition can give it [a memory of its own](#its-own-memory).

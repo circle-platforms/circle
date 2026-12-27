@@ -106,7 +106,7 @@ export const BUILTIN_SLASH: SlashCommand[] = [
   },
   {
     name: 'jobs',
-    description: 'Background jobs: open one, or stop it',
+    description: 'Background jobs, goal and loops: open one, or stop it',
     aliases: ['tasks'],
   },
   {
@@ -375,15 +375,15 @@ export const HOTKEY_ROWS: { key: string; text: string }[] = [
   },
   {
     key: 'esc',
-    text: 'stop the turn; with a draft, press again to clear (ctrl+y restores)',
+    text: 'stop the turn, pause the goal; with a draft, press again to clear (ctrl+y restores)',
   },
   {
     key: 'esc esc',
-    text: 'clear a draft, or the session tree (/tree) when the box is empty',
+    text: 'clear a draft, or the session tree (/tree) when the box is empty and no goal is active',
   },
   {
     key: 'ctrl+c',
-    text: 'abort turn; clear the prompt; on an empty prompt twice to exit',
+    text: 'abort turn, pause the goal; clear the prompt; on an empty prompt twice to exit',
   },
   {
     key: 'ctrl+d',

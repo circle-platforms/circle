@@ -341,9 +341,11 @@ export const common: Record<string, string> = {
   'checked background jobs': '查看了后台任务',
   'asked a question': '提了一个问题',
   'changed plan mode': '切换了计划模式',
+  'changed the goal': '更改了目标',
   'loaded a skill': '加载了技能',
   'ask a question': '提问',
   'plan mode': '计划模式',
+  'change the goal': '更改目标',
   'load a skill': '加载技能',
   'copy command': '复制命令',
 };

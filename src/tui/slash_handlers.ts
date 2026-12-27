@@ -77,6 +77,7 @@ import {
   pad,
   stringWidth,
   stripAnsi,
+  truncate,
   wrap,
   wrapHang,
 } from '../ink/string_width.js';
@@ -125,7 +126,13 @@ import {
 } from '../memory_write.js';
 import { readPrompt } from '../system_prompt.js';
 import type { UntrustedCertificateChallenge } from '../tls_trust.js';
-import { automationText } from '../session_automation_text.js';
+import {
+  automationText,
+  goalWent,
+  loopDue,
+} from '../session_automation_text.js';
+import { AutomationRefused } from '../session_goal.js';
+import { goalClock } from './automation_line.js';
 import { formatHotkeys } from './hotkeys_text.js';
 import { BUILTIN_SLASH, variableCopy } from './slash_commands.js';
 import type { ScreenSnapshot, UndoHistory } from './undo_history.js';
@@ -139,8 +146,11 @@ import {
 
 export interface CommandHost {
   readonly runtime: AgentRuntime;
-  /** False when the current session is still empty, so /new does not open another. */
-  createSession?(): Promise<boolean | void>;
+  /**
+   * False when the current session is still empty, so /new does not open another. `new`: the
+   * goal and the loops of the session that is left go; otherwise its goal pauses.
+   */
+  createSession?(leaving?: 'new' | 'switch'): Promise<boolean | void>;
   openSession?(id: string): Promise<void>;
   deleteSession?(id: string): Promise<void>;
   /** Opens this conversation again in the folder typed, asking for trust when it has none. */
@@ -176,10 +186,15 @@ export interface CommandHost {
   closePicker(): void;
   // The box's text, with the long pastes its placeholders stand for.
   setDraft(text: string, pastes?: Record<string, string>): void;
+  /** A refused command goes back to an empty input box, as it was typed there. */
+  giveBack?(command: string): void;
   // A finished job does not start a turn of its own until you send something.
   snoozeJobs(): void;
+  /** What is typed from now on waits for that. */
+  holdTyped?(until: Promise<void>): void;
   // A message for the model, never read as a command.
-  send(text: string): Promise<void>;
+  // `automatic`: the words are an extension's, not the person's.
+  send(text: string, automatic?: true): Promise<void>;
   command(name: string, args: string): Promise<void>;
   setTheme(mode: CircleSettings['theme']): void;
   /** Every conversation open in this window, the current one with them. */
@@ -275,7 +290,14 @@ const BUSY_WORDS: Record<string, string> = {
 // The view-only screen shows a session another terminal runs, and cannot change it.
 // These would: they write its name, its messages, its approvals or its branch. A list
 // or a copy (/fork, /clone, /export) is still fine.
-const VIEW_ONLY_REFUSED = new Set(['compact', 'import', 'approvals', 'rewind']);
+const VIEW_ONLY_REFUSED = new Set([
+  'compact',
+  'import',
+  'approvals',
+  'rewind',
+  'goal',
+  'loop',
+]);
 const VIEW_ONLY_REFUSED_WITH_ARGS = new Set([
   'name',
   'skill',
@@ -423,6 +445,7 @@ export async function runCommand(
       (VIEW_ONLY_REFUSED_WITH_ARGS.has(name) && args.trim()))
   ) {
     host.flash(VIEW_ONLY_WORDS, 4000);
+    if (args.trim()) host.giveBack?.(`/${name} ${args}`);
     return true;
   }
   const extension = runtime.extensions.commands().get(name);
@@ -436,7 +459,10 @@ export async function runCommand(
         // An extension's words, but for the arguments the person typed
         sendUserMessage: (message) => {
           void host
-            .send(runtime.jobs.redact(message, runtime.session.id, [args]))
+            .send(
+              runtime.jobs.redact(message, runtime.session.id, [args]),
+              true,
+            )
             .catch((error) => host.fail(error));
         },
         // The conversation has a row for a server that waits for its sign-in
@@ -1723,7 +1749,7 @@ async function importSession(host: CommandHost, args: string): Promise<void> {
   // Any other file: its text on screen, and the start of it for the model.
   host.undo.push(current(host));
   if (host.createSession) await host.createSession();
-  else await runtime.newSession();
+  else await runtime.newSession('switch');
   const imported = host.runtime;
   text = imported.jobs.redact(text, imported.session.id);
   host.previousSession = previous;
@@ -2002,8 +2028,35 @@ function outcome(job: Job): string {
         : 'failed';
   return job.status || 'ended';
 }
-// /jobs: every background job, running ones first; enter opens one's page, ctrl+k stops a
-// running one (after asking) or removes one that has ended.
+// The goal and the loops as rows of /jobs. Their keys are no job's id.
+const GOAL_ROW = 'goal';
+const LOOP_ROW = 'loop ';
+function automationItems(runtime: AgentRuntime): PickerItem[] {
+  const { goal, loops } = runtime.automationView();
+  return [
+    ...(goal
+      ? [
+          {
+            key: GOAL_ROW,
+            label: `goal ${(goal.title || goal.objective).replace(/\s+/g, ' ')}`,
+            meta: [goal.status, goalClock({ goal, loops })]
+              .filter(Boolean)
+              .join(' · '),
+          },
+        ]
+      : []),
+    ...loops.map((loop) => ({
+      key: LOOP_ROW + loop.id,
+      label: `loop ${loop.id} ${loop.prompt.replace(/\s+/g, ' ')}`,
+      meta: `${
+        loop.phase === 'waiting' ? loopDue(loop.next) : 'running'
+      } · ${loop.every ? `every ${loop.every}` : 'adaptive'}`,
+    })),
+  ];
+}
+// /jobs: the goal, the loops, then every background job, running ones first; enter opens a
+// job's page or says how the goal or the loops stand, ctrl+k pauses the goal, stops a loop or
+// a running job (after asking) or removes a job that has ended.
 function jobs(host: CommandHost, args: string): void {
   const runtime = host.runtime;
   if (args.trim()) {
@@ -2020,7 +2073,7 @@ function jobs(host: CommandHost, args: string): void {
     const all = runtime.jobs.list();
     const running = all.filter((job) => job.status === 'running');
     const ended = all.filter((job) => job.status !== 'running').reverse();
-    return [...running, ...ended].map((job) => ({
+    const jobRows = [...running, ...ended].map((job) => ({
       key: job.id,
       label: `${job.id} ${job.title}`,
       meta:
@@ -2032,12 +2085,40 @@ function jobs(host: CommandHost, args: string): void {
         (job.sessionId !== runtime.session.id ? ' · other session' : ''),
       search: `${job.kind} ${job.source ?? ''}`,
     }));
+    const items = [...automationItems(runtime), ...jobRows];
+    // A long title leaves room for how its row stands; the search still finds all of it
+    const metas = Math.max(
+      0,
+      ...items.map(({ meta = '' }) => stringWidth(meta)),
+    );
+    const room = Math.max(16, (process.stdout.columns || 80) - 6 - metas);
+    return items.map((item) => ({
+      ...item,
+      label: truncate(item.label, room),
+      search: `${item.label} ${item.search ?? ''}`,
+    }));
   };
-  // A running job is stopped after a question asked in the list; esc keeps it running.
+  const automation = (name: 'goal' | 'loop', args: string): void => {
+    host.notice(automationText(runtime.sessionAutomation(name, args)));
+    host.state.picker?.setItems(rows());
+  };
+  // What runs is stopped after a question asked in the list; esc keeps it running.
   const stop = (item: PickerItem | undefined): void => {
-    const job = item ? runtime.jobs.get(item.key) : undefined;
     const list = host.state.picker;
-    if (!job || !list) return;
+    if (!item || !list) return;
+    if (item.key === GOAL_ROW) {
+      if (runtime.automationView().goal?.status === 'active')
+        list.confirm('Pause the goal?', () => automation('goal', 'pause'));
+      else host.flash('the goal is paused · /goal clear removes it');
+      return;
+    }
+    if (item.key.startsWith(LOOP_ROW)) {
+      const id = item.key.slice(LOOP_ROW.length);
+      list.confirm(`Stop loop ${id}?`, () => automation('loop', `stop ${id}`));
+      return;
+    }
+    const job = runtime.jobs.get(item.key);
+    if (!job) return;
     if (job.status !== 'running') {
       runtime.jobs.remove(job.id);
       list.setItems(rows());
@@ -2052,7 +2133,9 @@ function jobs(host: CommandHost, args: string): void {
     'Background jobs',
     rows(),
     (item) => {
-      host.state.jobDetail = runtime.jobs.get(item.key);
+      if (item.key === GOAL_ROW) automation('goal', '');
+      else if (item.key.startsWith(LOOP_ROW)) automation('loop', '');
+      else host.state.jobDetail = runtime.jobs.get(item.key);
     },
     {
       hint: 'enter opens · ctrl+k stops',
@@ -2400,15 +2483,31 @@ function redrawn(host: CommandHost, note: string): void {
   host.notice(note);
 }
 async function newSession(host: CommandHost): Promise<void> {
+  const opened = openNewSession(host);
+  host.holdTyped?.(opened);
+  await opened;
+}
+async function openNewSession(host: CommandHost): Promise<void> {
   const runtime = host.runtime;
   const previous = runtime.session.id;
+  const gone = runtime.automationView();
   const created = host.createSession
-    ? await host.createSession()
+    ? await host.createSession('new')
     : (await runtime.newSession(), true);
   if (created === false) return;
   host.previousSession = previous;
   host.state.usage = emptyUsage();
-  redrawn(host, `New session ${host.runtime.session.id}`);
+  const { length } = gone.loops;
+  redrawn(
+    host,
+    [
+      `New session ${host.runtime.session.id}`,
+      gone.goal && `goal cleared · ${gone.goal.objective}`,
+      length && `stopped ${length === 1 ? '1 loop' : `${length} loops`}`,
+    ]
+      .filter(Boolean)
+      .join('\n'),
+  );
 }
 async function continueSession(host: CommandHost): Promise<void> {
   const runtime = host.runtime;
@@ -3018,7 +3117,15 @@ const HANDLERS: Record<string, Handler> = {
   effort,
   logout,
   goal(host, args) {
-    host.notice(automationText(host.runtime.sessionAutomation('goal', args)));
+    try {
+      const notice = host.runtime.sessionAutomation('goal', args);
+      if (goalWent(notice)) host.snoozeJobs();
+      host.notice(automationText(notice));
+    } catch (error) {
+      if (!(error instanceof AutomationRefused)) throw error;
+      host.flash(error.message, 4000);
+      if (error.typed) host.giveBack?.(`/goal ${args}`);
+    }
   },
   loop(host, args) {
     host.notice(automationText(host.runtime.sessionAutomation('loop', args)));

@@ -13,6 +13,7 @@ import {
   type WorkflowPhaseStand,
   type WorkflowRunView,
 } from '../workflows.js';
+import { stepName } from '../workflow_step.js';
 import { agentSteps, detailRows } from './agent_rows.js';
 import type { WorkflowCommandActivity } from '../workflow_command.js';
 import { formatElapsed, formatTokens } from './status_rows.js';
@@ -219,7 +220,7 @@ function agentName(
   send?: { place: number; of: number[] },
 ): string {
   return (
-    agent.label +
+    stepName(agent.label, agent.state === 'running') +
     (send && send.of.length > 1 ? ' #' + send.place : '') +
     (agent.attempt > 1 ? ' (retry ' + (agent.attempt - 1) + ')' : '')
   );

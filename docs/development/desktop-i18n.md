@@ -81,6 +81,8 @@ Each English text has its Chinese in one of the files under `apps/workbench/src/
 | diff, change | 差异，改动 |
 | inspector | 检查器 |
 | panel | 面板 |
+| goal: active, paused | 目标：执行中，已暂停 |
+| loop (`/loop`) | 循环 |
 | attach, attachment | 附加，附件 |
 | draft | 草稿 |
 | shortcut, key binding | 快捷键，按键绑定 |

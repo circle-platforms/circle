@@ -93,6 +93,8 @@ test('runArguments: options before the prompt, so a dash stays a prompt', () => 
     'gpt-x',
     '--yolo',
     '--extensions',
+    '--exclude-tools',
+    'goal',
     '-p',
     '--',
     '-not an option',

@@ -281,6 +281,8 @@ export function resultRows(
   const job = backgroundJob(result);
   if (job) return jobResultRows(job, bg, options);
   const error = result.status === 'error';
+  // What the model is told of the goal it changed; the line in the conversation tells the person
+  if (call.name === 'goal' && !error) return [];
   const recoverable = error && Boolean(result.recoverable);
   const output = terminalText(result.content);
   if (call.name === 'read_file' && !error && !options.expanded) {

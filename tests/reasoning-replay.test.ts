@@ -442,6 +442,47 @@ test('an endpoint that counts the reasoning of finished turns is reckoned with a
   assert.ok(input >= counted(bodies.at(-1)!) + 2000, String(input));
 });
 
+test('a question without thinking says nothing of what the endpoint counts in the turns', async (t) => {
+  const thinks = (body: Record<string, any>) =>
+    body.thinking?.type !== 'disabled';
+  // It gives the model the reasoning of earlier turns while that thinks, and none otherwise
+  const bodies = endpoint(t, {
+    think: THOUGHT,
+    count: (body) =>
+      thinks(body)
+        ? counted(body)
+        : counted({
+            messages: body.messages.map((message: object) => ({
+              ...message,
+              reasoning_content: undefined,
+            })),
+          }),
+  });
+  const model = studio(t, {
+    base: 'https://api.deepseek.com',
+    model: 'deepseek-v4-pro',
+    own: { context_window: 100000, output_limit: 2000 },
+  });
+  const messages: Message[] = [];
+  const ask = (over: Partial<ModelRequest> = {}) =>
+    model.complete({ ...request(), messages, enforceBudget: true, ...over });
+  for (let turn = 0; turn < 6; turn++) {
+    messages.push({ id: `ask-${turn}`, role: 'user', content: `q ${turn}` });
+    const { message, usage } = await ask();
+    messages.push({ ...message, usage, request_model: model.model });
+  }
+  messages.push(next);
+  const frame = { system: '', tools: [], messages };
+  const { input } = requestBudget(model, frame);
+  await ask({ effort: '' });
+  assert.equal(thinks(bodies.at(-1)!), false);
+  assert.ok(
+    replayed(bodies.at(-1)!).every(Boolean),
+    'it was sent all the same',
+  );
+  assert.equal(requestBudget(model, frame).input, input);
+});
+
 test('reasoning that is text alone stays with its answer when older tool output is pruned', async (t) => {
   const bodies = endpoint(t);
   const model = studio(t);

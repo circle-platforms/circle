@@ -18,11 +18,11 @@ Some tool calls wait for you. A command, a file change or a question from the mo
 
 ## Tools
 
-The main agent has twenty-one built-in tools. See [Built-in tools](tools.md).
+The main agent has twenty-two built-in tools. See [Built-in tools](tools.md).
 
 - Reading and searching: `ls`, `read_file`, `glob`, `grep`, `lsp`, `webfetch`, `websearch`
 - Changing things: `write_file`, `edit_file`, `apply_patch`, `delete`, `execute`
-- Working with you: `write_todos`, `question`, `plan_enter`, `plan_exit`
+- Working with you: `write_todos`, `question`, `plan_enter`, `plan_exit`, `goal`
 - Background jobs: `list_jobs`, `stop_job`
 - Extending itself: `skill`, `task`, `compact_conversation`
 
@@ -51,7 +51,7 @@ When the conversation passes 85% of the model's context window (from models.dev 
 
 | Subagent | What it can do |
 |---|---|
-| `general-purpose` | The same tools as the main agent, without `question`, `compact_conversation` and the plan-mode tools, plus `wait_jobs`. It has `task` too, so it can start subagents of its own, up to three layers below the conversation. Approvals apply to it exactly as to the main agent. |
+| `general-purpose` | The same tools as the main agent, without `question`, `goal`, `compact_conversation` and the plan-mode tools, plus `wait_jobs`. It has `task` too, so it can start subagents of its own, up to three layers below the conversation. Approvals apply to it exactly as to the main agent. |
 | `explore` | Read-only: list, read and search files, the web and language servers, and load skills. It never asks for approval. |
 | `plan` | The same read-only tools as `explore`, with a prompt for research before a plan: how the code works now, and what a change would touch. |
 

@@ -110,6 +110,16 @@ test("a workflow's agent goes by the name its script gave it, with the run and p
     detail: 'Check src/routes/users.ts for missing checks',
     place: 'audit-routes › Audit',
   });
+  // A name that says what the agent is doing says so only while it is
+  const doing = (status: AgentRecord['status']) =>
+    agentLabel(
+      agent({
+        status,
+        workflow: { ...one.workflow!, label: '正在审核 06 号' },
+      }),
+    ).name;
+  assert.equal(doing('running'), '正在审核 06 号 #2');
+  assert.equal(doing('completed'), '审核 06 号 #2');
   // Its request says the same; another subagent's keeps the name the core gave it
   const origin = { agent: 'a1', name: 'workflow' };
   assert.equal(

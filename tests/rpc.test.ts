@@ -17,7 +17,7 @@ import {
   until,
   writtenPids,
 } from './helpers.js';
-import type { Message, ModelResponse } from '../src/types.js';
+import type { Message } from '../src/types.js';
 import { rpcMessage } from '../src/rpc_codec.js';
 const answer = (content: string): Message => ({
   id: crypto.randomUUID(),

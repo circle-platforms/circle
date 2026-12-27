@@ -4,5 +4,5 @@ Usage:
 - This tool will overwrite the existing file if there is one at the provided path.
 - Prefer reading existing files first to preserve context; prefer edit_file for targeted changes.
 - ALWAYS prefer editing existing files in the codebase. NEVER write new files unless explicitly required.
-- NEVER proactively create documentation files (*.md) or README files. Only create documentation files if explicitly requested by the User.
-- Only use emojis if the user explicitly requests it. Avoid writing emojis to files unless asked.
+- NEVER create documentation files (*.md) or README files unless the user explicitly asks for them.
+- Do not write emojis to files unless asked.

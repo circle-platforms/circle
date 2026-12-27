@@ -553,18 +553,38 @@ function showAttention(update: Parameters<typeof attention>[0]) {
   if (process.platform !== 'win32') app.setBadgeCount(state.badge);
   if (process.platform !== 'darwin')
     window?.setProgressBar(state.busy && !state.badge ? 2 : -1);
-  if (!window || window.isFocused() || fixtureProfile) return;
+  // On macOS the application goes on without a window: then nothing else tells
+  if (window?.isFocused() || fixtureProfile) return;
   if (state.badge && process.platform === 'darwin')
     app.dock?.bounce('informational');
   if (!Notification.isSupported()) return;
   for (const notice of state.notices) {
     const note = new Notification({ title: notice.title, body: notice.body });
     note.on('click', () => {
-      window?.show();
-      window?.focus();
+      if (window) {
+        window.show();
+        window.focus();
+      } else
+        void openConversation(notice.sessionId).catch((error) =>
+          process.stderr.write(
+            'circle: opening from a notification failed: ' +
+              String(error) +
+              '\n',
+          ),
+        );
     });
     note.show();
   }
+}
+/** A new window that shows this conversation. */
+async function openConversation(id: string): Promise<void> {
+  const chosen = await runtime?.command({
+    id: randomUUID(),
+    name: 'select-session',
+    payload: { id },
+  });
+  if (chosen?.ok) firstPage = `#/session/${id}`;
+  showFromTray();
 }
 /**
  * What every window of the application does with the right button, a link that wants a
@@ -755,6 +775,8 @@ function makeTray(): void {
   tray.on('double-click', showFromTray);
 }
 
+/** Where the next window opens; the home page when nothing is said. */
+let firstPage = '';
 let windowCreation: Promise<void> | undefined;
 function createWindow(): Promise<void> {
   if (quitting || quitPending) return Promise.resolve();
@@ -884,7 +906,9 @@ async function openWindow() {
     popouts = null;
     window = null;
   });
-  await window.loadURL('circle://workbench/index.html');
+  const page = firstPage;
+  firstPage = '';
+  await window.loadURL('circle://workbench/index.html' + page);
 }
 const activation = new InstanceActivation(
   async () => {
