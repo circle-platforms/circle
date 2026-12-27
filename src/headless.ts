@@ -386,9 +386,6 @@ export interface HeadlessOptions {
 }
 /** Circle's own commands that a prompt can be, as typed in the full-screen interface. */
 const COMMAND = /^\/(goal|loop)(?:\s+([\s\S]*))?$/;
-export function isGoalPrompt(prompt: string): boolean {
-  return COMMAND.exec(prompt)?.[1] === 'goal';
-}
 /**
  * Waits until the goal ends or pauses. Nobody is there to ask, so once no turn looks at the
  * background jobs it waits for any more, they get as long as after a prompt; then it pauses.

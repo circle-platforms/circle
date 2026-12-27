@@ -41,6 +41,7 @@ import { SessionRuntimeManager } from '../session_manager.js';
 import { fromJsonl } from '../session_export.js';
 import { sessionOccupied, SessionOccupiedError } from '../session_lock.js';
 import { friendlyModelError, runErrorCodes } from '../model_error.js';
+import { isGoalPrompt } from '../session_goal.js';
 import { goalClock } from './automation_line.js';
 import { agentName, agentTitle } from './strip_rows.js';
 import type { CircleSettings } from '../settings.js';
@@ -4355,10 +4356,10 @@ export class SessionApp {
     return found;
   }
   // What the command line gave to start with: the first message starts a turn, with the text of
-  // the files named there; the others follow it, one turn each.
+  // the files named there, or with their paths for a goal; the others follow it, one turn each.
   begin(
     prompts: string[],
-    attached?: (shown: (body: string) => string) => string,
+    attached?: (shown: (body: string) => string, goal?: boolean) => string,
     shown: string[] = [],
   ): Promise<void> | undefined {
     const { runtime } = this;
@@ -4366,10 +4367,12 @@ export class SessionApp {
     const [typed, ...rest] = prompts;
     // Read for the person, not written by them: a saved secret in a file reads as its name
     const own = [...prompts, ...shown];
-    const files = attached?.((body) =>
-      runtime.jobs.redact(body, runtime.session.id, own),
+    const goal = isGoalPrompt(typed ?? '');
+    const files = attached?.(
+      (body) => runtime.jobs.redact(body, runtime.session.id, own),
+      goal,
     );
-    const first = [typed, files].filter(Boolean).join('\n\n');
+    const first = [typed, files].filter(Boolean).join(goal ? ' ' : '\n\n');
     const turn = first
       ? this.submit(first, first, false, shown[0] || first)
       : undefined;
@@ -6128,7 +6131,7 @@ export async function runTui(
     pickSession?: boolean;
     prompts?: string[];
     // Reads the files named on the command line, for the first message
-    attached?: (shown: (body: string) => string) => string;
+    attached?: (shown: (body: string) => string, goal?: boolean) => string;
     // What the conversation shows for each prompt, when it differs (`@file`)
     shown?: string[];
   },

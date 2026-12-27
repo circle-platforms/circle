@@ -67,6 +67,10 @@ export interface SessionGoal {
 /** A goal as one objective of it: what a turn, a review or a title belongs to. */
 export type GoalRef = Pick<SessionGoal, 'id' | 'objective'>;
 
+/** Whether a prompt is `/goal` with what follows it. */
+export const isGoalPrompt = (prompt: string): boolean =>
+  /^\/goal(?:\s|$)/.test(prompt);
+
 export const MOST_GOAL_CHARS = 8_000;
 const MOST_REVIEWS = 20;
 /** Turns of the goal in a row without a successful tool call that pause it. */

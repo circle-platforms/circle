@@ -36,6 +36,7 @@ import {
 import { availableModels, modelRow } from './connection_models.js';
 import { mediaType } from './media.js';
 import { mention } from './mentions.js';
+import { isGoalPrompt } from './session_goal.js';
 import { EFFORT_LEVELS } from './model.js';
 import { installExitGuard } from './exit_guard.js';
 import { initializeNetwork } from './network_bootstrap.js';
@@ -462,24 +463,10 @@ export function fileBlocks(
 ): string {
   const blocks: string[] = [];
   for (const name of names) {
-    const named = expandUser(name);
-    let path = isAbsolute(named) ? named : resolve(cwd ?? startedIn(), named);
-    if (!existsSync(path)) {
-      const inside = resolve(workspace, expandUser(name));
-      if (existsSync(inside)) path = inside;
-    }
+    const path = fileNamed(name, workspace, cwd);
     if (mediaType(path) && existsSync(path)) {
-      // An image goes as an attachment, which the harness adds for its mention: a path
-      // inside the folder Circle works in, the full path for one elsewhere.
-      const full = realpathSync(path);
-      const rel = relative(realpathSync(workspace), full);
-      blocks.push(
-        mention(
-          rel === '..' || rel.startsWith('..' + sep) || isAbsolute(rel)
-            ? full
-            : rel.split(sep).join('/'),
-        ),
-      );
+      // An image goes as an attachment, which the harness adds for its mention
+      blocks.push(mentionOf(path, workspace));
       continue;
     }
     let body: string;
@@ -501,6 +488,36 @@ export function fileBlocks(
   }
   return blocks.join('\n\n');
 }
+/** Where a file is that the command line names: from the folder Circle was started in, else from the one it works in. */
+function fileNamed(name: string, workspace: string, cwd?: string): string {
+  const named = expandUser(name);
+  const path = isAbsolute(named) ? named : resolve(cwd ?? startedIn(), named);
+  if (existsSync(path)) return path;
+  const inside = resolve(workspace, named);
+  return existsSync(inside) ? inside : path;
+}
+/** The mention of a file: its path from the folder Circle works in, the full path for one elsewhere. */
+function mentionOf(path: string, workspace: string): string {
+  const full = realpathSync(path);
+  const rel = relative(realpathSync(workspace), full);
+  return mention(
+    rel === '..' || rel.startsWith('..' + sep) || isAbsolute(rel)
+      ? full
+      : rel.split(sep).join('/'),
+  );
+}
+/**
+ * The files of a goal, named as in a conversation: its first turn has their text, and the goal,
+ * which every review holds, their paths alone.
+ */
+export const fileMentions = (
+  names: string[],
+  workspace: string,
+  cwd?: string,
+): string =>
+  names
+    .map((name) => mentionOf(fileNamed(name, workspace, cwd), workspace))
+    .join(' ');
 // --list-models: the models with every word of the search in their id or name, one a line by id. Where
 // the service gives them, its name and what to know before choosing it follow. The current one is marked.
 async function listModels(search: string, home: string): Promise<number> {
@@ -713,8 +730,10 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       process.env.CIRCLE_REASONING_EFFORT = options.thinking;
     if (options.files.length) requireStartFolder(options.workspace);
     // Read now for what is wrong with them, and again for the conversation that takes them
-    const attached = (shown?: (body: string) => string) =>
-      fileBlocks(options.files, options.workspace, undefined, shown);
+    const attached = (shown?: (body: string) => string, goal = false) =>
+      goal
+        ? fileMentions(options.files, options.workspace)
+        : fileBlocks(options.files, options.workspace, undefined, shown);
     const files = attached();
     const interactive = Boolean(
       process.stdin.isTTY &&
@@ -813,7 +832,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       const { runRpc } = await import('./rpc.js');
       return await runRpc(runtime);
     }
-    const { isGoalPrompt, runPrint, runLine } = await import('./headless.js');
+    const { runPrint, runLine } = await import('./headless.js');
     if (printing) {
       const [prompt = '', ...rest] = options.prompts;
       const { jobs, session } = runtime;
@@ -823,12 +842,18 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       // The prompt, then piped input before it and the @files after it.
       const parts = [prompt ? read(piped) : piped, prompt];
       // A command comes first, or it is none
-      if (isGoalPrompt(prompt)) parts.reverse();
-      const first = [...parts, attached(read)]
-        .map((part) => part.trimEnd())
-        .filter(Boolean)
-        .join('\n\n')
-        .trim();
+      const goal = isGoalPrompt(prompt || piped);
+      if (goal) parts.reverse();
+      const join = (texts: string[], between: string) =>
+        texts
+          .map((part) => part.trimEnd())
+          .filter(Boolean)
+          .join(between)
+          .trim();
+      const first = join(
+        [join(parts, '\n\n'), attached(read, goal)],
+        goal ? ' ' : '\n\n',
+      );
       return await runPrint(runtime, [first, ...rest], {
         json: options.mode === 'json',
         verbose: options.verbose,
