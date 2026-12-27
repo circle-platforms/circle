@@ -69,6 +69,7 @@ import {
   workflowPhaseNow,
   workflowPhases,
   workflowProgress,
+  WORKFLOW_AGENTS,
   type AgentOrigin,
 } from '../../../src/workflows.js';
 import {
@@ -140,6 +141,7 @@ import {
   writePrivateJson,
   loadCredentials,
   type CircleSettings,
+  isWorkflowAgents,
   VARIABLE_NAME,
 } from '../../../src/settings.js';
 import {
@@ -1411,6 +1413,7 @@ export class RuntimeController {
         attribution: { ...settings.attribution },
         enabled_models: [...settings.enabled_models],
         credential_files: [...settings.credential_files],
+        workflow_agents: settings.workflow_agents,
         variables: { ...settings.variables },
         trusted_folders: [...settings.trusted_folders],
       });
@@ -4614,6 +4617,7 @@ export class RuntimeController {
         defaultEffort: (savedSettings.default_thinking || 'default') as Effort,
         enabledModels: savedSettings.enabled_models,
         doubleEscape: savedSettings.double_escape,
+        workflowAgents: savedSettings.workflow_agents ?? WORKFLOW_AGENTS,
         endpoint: settings.auth.base_url,
         ...(settings.auth.provider ? { provider: settings.auth.provider } : {}),
         protocol: isProtocol(settings.auth.protocol)
@@ -7838,6 +7842,11 @@ export class RuntimeController {
               throw Error('invalid shortcut');
             settings.double_escape =
               data.doubleEscape as CircleSettings['double_escape'];
+          }
+          if (data.workflowAgents !== undefined) {
+            if (!isWorkflowAgents(data.workflowAgents))
+              throw Error('the number of subagents is from 1 to 256');
+            settings.workflow_agents = data.workflowAgents;
           }
           for (const [ui, core] of [
             ['enabledModels', 'enabled_models'],

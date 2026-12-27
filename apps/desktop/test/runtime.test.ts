@@ -7239,6 +7239,7 @@ test('shared desktop preferences and saved defaults do not revert when switching
     defaultModel: 'saved-default',
     defaultEffort: 'high',
     doubleEscape: 'fork',
+    workflowAgents: 24,
     updateCheck: false,
     attribution: false,
     enabledModels: ['saved-default'],

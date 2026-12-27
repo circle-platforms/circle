@@ -105,8 +105,15 @@ export interface CircleSettings {
   autoMemoryEnabled?: boolean;
   /** Where that memory is kept, in place of the data folder: an absolute path or one from your home. Yours to set, not a project's. */
   autoMemoryDirectory: string;
+  /** How many agents of one workflow run work at once. Unset, it is Circle's own number (workflows.ts). A project may not set it. */
+  workflow_agents?: number;
   [key: string]: unknown;
 }
+/** Whether a value can be `workflow_agents`: a whole number from 1 to 256. */
+export const isWorkflowAgents = (value: unknown): value is number =>
+  Number.isSafeInteger(value) &&
+  (value as number) >= 1 &&
+  (value as number) <= 256;
 /** A variable's or a secret's name: capital letters, digits and _, from a letter. */
 export const VARIABLE_NAME = /^[A-Z][A-Z0-9_]{0,63}$/;
 const MAX_VARIABLE = 2000;
@@ -232,6 +239,9 @@ export function loadSettingsFromDict(
     typeof raw.autoMemoryDirectory === 'string'
       ? raw.autoMemoryDirectory.trim()
       : '';
+  if (isWorkflowAgents(raw.workflow_agents))
+    settings.workflow_agents = raw.workflow_agents;
+  else delete settings.workflow_agents;
   settings.default_mode = modeName(raw.default_mode);
   settings.enabled_models = strings(raw.enabled_models);
   settings.models = Object.fromEntries(

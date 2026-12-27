@@ -16,6 +16,7 @@ import { EFFORT_LEVELS } from './effort.js';
 import { parseToolInput } from './tool_call_compat.js';
 import type { CommandResult } from './types.js';
 import { newTraceId } from './sandbox.js';
+import { isWorkflowAgents } from './settings.js';
 import {
   workflowCommandPreview,
   workflowCommandLabel,
@@ -45,15 +46,16 @@ function whole(value: string | undefined): number | undefined {
 /** How many agents of one run work at once when nothing says otherwise. */
 export const WORKFLOW_AGENTS = 6;
 /**
- * How many agents of one run work at once: 6, or what `CIRCLE_WORKFLOW_MAX_CONCURRENT_AGENTS` says
- * (1 to 256). The number does not follow the machine: what bounds a run's agents is what the model
+ * How many agents of one run work at once: what `CIRCLE_WORKFLOW_MAX_CONCURRENT_AGENTS` says (1 to
+ * 256), else the person's setting (`saved`), else 6. The number does not follow the machine: what bounds a run's agents is what the model
  * endpoint gives an account in a minute, and the processors say nothing of that.
  */
 export function maxWorkflowAgents(
   env: NodeJS.ProcessEnv = process.env,
+  saved = WORKFLOW_AGENTS,
 ): number {
   const set = whole(env.CIRCLE_WORKFLOW_MAX_CONCURRENT_AGENTS);
-  return set !== undefined && set <= 256 ? set : WORKFLOW_AGENTS;
+  return isWorkflowAgents(set) ? set : saved;
 }
 /** How many tries an agent has to return output that fits its schema (`CIRCLE_MAX_STRUCTURED_OUTPUT_RETRIES`). */
 export function structuredOutputAttempts(

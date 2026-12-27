@@ -356,6 +356,12 @@ test('the limits read their variables, and a schema that contradicts itself is n
     maxWorkflowAgents({ CIRCLE_WORKFLOW_MAX_CONCURRENT_AGENTS: '300' }),
     6,
   );
+  // The person's setting stands in for the number, and the variable wins over it
+  assert.equal(maxWorkflowAgents({}, 24), 24);
+  assert.equal(
+    maxWorkflowAgents({ CIRCLE_WORKFLOW_MAX_CONCURRENT_AGENTS: '40' }, 24),
+    40,
+  );
   assert.equal(structuredOutputAttempts({}), 5);
   assert.equal(
     structuredOutputAttempts({ MAX_STRUCTURED_OUTPUT_RETRIES: '4' }),

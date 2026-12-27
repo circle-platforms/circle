@@ -57,7 +57,7 @@ This also applies to `websearch`'s native provider request and DuckDuckGo fallba
 
 | Variable | Effect | Default |
 | --- | --- | --- |
-| `CIRCLE_WORKFLOW_MAX_CONCURRENT_AGENTS` | How many agents of one [workflow](workflows.md) run at once, from 1 to 256; the others wait their turn. | `6` |
+| `CIRCLE_WORKFLOW_MAX_CONCURRENT_AGENTS` | How many agents of one [workflow](workflows.md) run at once, from 1 to 256; the others wait their turn. It wins over `workflow_agents` in [settings.json](settings.md#keys). | `6` |
 | `CIRCLE_MAX_STRUCTURED_OUTPUT_RETRIES` | Total tries per `agent()` call with a `schema`, including all restarts. Falls back to `MAX_STRUCTURED_OUTPUT_RETRIES` when unset. | `5` |
 | `CIRCLE_ASYNC_AGENT_STALL_TIMEOUT_MS` | Milliseconds of silence during a model send before an ordinary subagent stops or a workflow agent starts over. A whole number from 1 through 2147483647. An `agent()` call can override it with `stallMs`. | `600000` |
 

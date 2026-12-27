@@ -472,6 +472,29 @@ try {
       'a session has no model setting',
     );
 
+    // Workspace: how many subagents of a workflow work at once, saved once it is a number that can be.
+    await pick(page, 'workspace');
+    const workflows = page.getByRole('region', {
+      name: 'workflows',
+      exact: true,
+    });
+    const agents = workflows.getByLabel('subagents at once');
+    const saveAgents = workflows.getByRole('button', {
+      name: 'save',
+      exact: true,
+    });
+    assert.equal(await agents.inputValue(), '6');
+    assert.equal(await saveAgents.isDisabled(), true, 'nothing was changed');
+    for (const wrong of ['0', '257', '2.5', '']) {
+      await agents.fill(wrong);
+      assert.equal(await saveAgents.isDisabled(), true, wrong);
+    }
+    await agents.fill('24');
+    await saveAgents.click();
+    await workflows.getByRole('status').waitFor();
+    assert.equal((await stored(page)).workflowAgents, 24);
+    checks.push('the number of subagents of a workflow is saved');
+
     // Models: the default model and thinking depth are here, with the connection.
     await pick(page, 'models & connection');
     const defaults = page

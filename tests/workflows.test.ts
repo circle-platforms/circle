@@ -674,47 +674,56 @@ return { late, never, direct }
   assert.equal(view!.agents[1]!.error, 'agent stalled on all 6 attempts');
 });
 
-test('at most so many agents of a run work at once, and the rest wait their turn', async (t) => {
-  const paths = folders(t);
-  envFor(t, 'CIRCLE_WORKFLOW_MAX_CONCURRENT_AGENTS')('3');
-  let working = 0;
-  let most = 0;
-  const gate = deferred();
-  const busy: AskerReply = async () => {
-    working++;
-    most = Math.max(most, working);
-    await gate.promise;
-    working--;
-    return reply('done');
-  };
-  const prompts = Array.from({ length: 7 }, (_, at) => `item ${at}`);
-  const script =
-    META('fan') +
-    `const results = await pipeline(${JSON.stringify(prompts)}, (prompt) => agent(prompt))
+for (const says of ['variable', 'setting'] as const)
+  test(`at most so many agents of a run work at once as the ${says} says, and the rest wait their turn`, async (t) => {
+    const paths = folders(t);
+    const variable = 'CIRCLE_WORKFLOW_MAX_CONCURRENT_AGENTS';
+    const set = envFor(t, variable);
+    if (says === 'variable') set('3');
+    else delete process.env[variable];
+    let working = 0;
+    let most = 0;
+    const gate = deferred();
+    const busy: AskerReply = async () => {
+      working++;
+      most = Math.max(most, working);
+      await gate.promise;
+      working--;
+      return reply('done');
+    };
+    const prompts = Array.from({ length: 7 }, (_, at) => `item ${at}`);
+    const script =
+      META('fan') +
+      `const results = await pipeline(${JSON.stringify(prompts)}, (prompt) => agent(prompt))
 return results.length`;
-  const model = modelByAsker({
-    go: [workflowCall('w1', { script }), reply('started')],
-    ...Object.fromEntries(prompts.map((prompt) => [prompt, [busy]])),
+    const model = modelByAsker({
+      go: [workflowCall('w1', { script }), reply('started')],
+      ...Object.fromEntries(prompts.map((prompt) => [prompt, [busy]])),
+    });
+    const runtime = runtimeFor(t, paths, model, {
+      settings: {
+        ...defaultSettings(),
+        workflow_agents: says === 'setting' ? 3 : 5,
+      },
+    });
+    await runtime.initialize();
+    await runtime.harness.run('go');
+    const { job } = started(runtime, 'w1');
+    await until(() => working === 3);
+    // The others wait for a place; none has asked its model yet
+    const view = () => runtime.workflowRunViews()[0]!;
+    assert.deepEqual(
+      view().agents.map((agent) => agent.state),
+      ['running', 'running', 'running', 'queued', 'queued', 'queued', 'queued'],
+    );
+    gate.open();
+    assert.equal((await finished(runtime, job)).status, 'done');
+    assert.equal(most, 3);
+    assert.equal(
+      view().agents.filter((agent) => agent.state === 'done').length,
+      7,
+    );
   });
-  const runtime = runtimeFor(t, paths, model);
-  await runtime.initialize();
-  await runtime.harness.run('go');
-  const { job } = started(runtime, 'w1');
-  await until(() => working === 3);
-  // The others wait for a place; none has asked its model yet
-  const view = () => runtime.workflowRunViews()[0]!;
-  assert.deepEqual(
-    view().agents.map((agent) => agent.state),
-    ['running', 'running', 'running', 'queued', 'queued', 'queued', 'queued'],
-  );
-  gate.open();
-  assert.equal((await finished(runtime, job)).status, 'done');
-  assert.equal(most, 3);
-  assert.equal(
-    view().agents.filter((agent) => agent.state === 'done').length,
-    7,
-  );
-});
 
 test('a subagent cannot start a workflow: it is not offered one, and a call it makes anyway is refused', async (t) => {
   const paths = folders(t);

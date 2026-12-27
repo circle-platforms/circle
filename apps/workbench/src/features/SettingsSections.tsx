@@ -8,6 +8,7 @@ import {
 import { desktopHost, setDefaultWorkspace, setTaskFolder } from '../host';
 import { KeybindingsEditor } from './KeybindingsEditor';
 import { TaskLimitsSettings } from './TaskLimitsSettings';
+import { WorkflowAgentsSettings } from './WorkflowAgentsSettings';
 import { WorkspaceTrustSettings } from './WorkspaceTrustSettings';
 import { ProtectedFilesSettings } from './ProtectedFilesSettings';
 import { VariablesSettings } from './VariablesSettings';
@@ -394,6 +395,7 @@ export function WorkspaceSection({
       {runtime.mode === 'live' && desktopHost() && snapshot.activeSessionId && (
         <TaskLimitsSettings sessionId={snapshot.activeSessionId} />
       )}
+      <WorkflowAgentsSettings />
     </Page>
   );
 }

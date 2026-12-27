@@ -3058,7 +3058,10 @@ export class AgentRuntime {
           sessionId: options.sessionId,
         }),
       checkAgentType: (name) => this.workflowAgentType(name),
-      maxConcurrent: maxWorkflowAgents(),
+      maxConcurrent: maxWorkflowAgents(
+        process.env,
+        this.options.settings.workflow_agents,
+      ),
       stallMs: agentStallMs(),
       timer: this.options.workflowStallTimer ?? realStallTimer,
       ...(this.options.workflowSliceMs

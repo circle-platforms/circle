@@ -626,6 +626,8 @@ export interface Settings {
   defaultEffort: Effort;
   enabledModels: string[];
   doubleEscape: 'tree' | 'fork' | 'none';
+  /** How many subagents of one workflow run work at once. */
+  workflowAgents: number;
   endpoint: string;
   /** The provider the connection was made with; absent for one that was typed. */
   provider?: string;
