@@ -7027,6 +7027,12 @@ export class AgentRuntime {
   interruptGoal(): boolean {
     return this.automation?.interrupt() ?? false;
   }
+  /** Goes on with a goal that was at work when Circle ended unexpectedly. True when there was one. */
+  continueCutGoal(): boolean {
+    return (
+      !this.busy && !this.viewOnly && (this.openAutomation()?.goOn() ?? false)
+    );
+  }
   /** Nobody attends this run: its goal does not look at background jobs for ever. */
   leaveGoalAlone(): void {
     this.automation?.alone();

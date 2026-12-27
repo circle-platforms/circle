@@ -23,8 +23,8 @@ export type AutomationNotice =
   | {
       kind: 'goal';
       event: GoalEvent;
-      /** The model did it, at the person's request. */
-      by?: 'model';
+      /** The model did it, at the person's request, or the desktop, which started again after a crash. */
+      by?: 'model' | 'restart';
       goal?: GoalReport;
       /** The objective a new one took the place of, or the one that was cleared. */
       was?: string;
@@ -144,6 +144,8 @@ function goalText(
   const { event, goal, was } = notice;
   if (event === 'cleared' && was) return `${t('goal cleared')} · ${was}`;
   if (!goal) return t('no goal');
+  if (notice.by === 'restart')
+    return t('Circle ended unexpectedly and started again · the goal goes on');
   if (notice.by === 'model') {
     if (event === 'paused') return t('goal paused by the model');
     if (event === 'resumed') return t('goal resumed by the model');

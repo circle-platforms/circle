@@ -68,7 +68,7 @@ A reopened session is drawn again from its saved messages: your messages, the an
 
 **The network.** A turn that ended on a network failure (a refused or dropped connection, a name that does not resolve, TLS, a timeout) is not a pause for a model change. It is continued once when you reopen the session with `circle -c` or `--session`, or when the desktop application starts, and not with `/resume` or `/continue` or when you select it there. In the desktop application **resume conversation** on its failure line goes on with it too. A timeout is any the retries did not get past: no connection, no answer, a stream that went quiet, or a 408, 504 or 524 from the endpoint.
 
-A turn that a [loop](scheduled-tasks.md#loops-in-an-open-conversation) started is in none of these cases taken up again by itself, and neither is one of a [goal](usage.md#goals), also when it had read a message of yours: the goal is paused, and `/goal resume` goes on with it.
+A turn that a [loop](scheduled-tasks.md#loops-in-an-open-conversation) started is in none of these cases taken up again by itself, and neither is one of a [goal](usage.md#goals), also when it had read a message of yours: the goal is paused, and `/goal resume` goes on with it. The desktop application goes on with a goal by itself in one case, after it [started its stopped runtime again](desktop.md#when-the-runtime-stops).
 
 A failed turn does not go on either when the last try had already written part of an answer or its thinking. That part stays in the conversation as an interrupted reply, and your next message goes on from it.
 

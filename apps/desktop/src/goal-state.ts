@@ -40,8 +40,8 @@ export function goalAndLoops(
       : {}),
   };
 }
-/** The same once the runtime that drove them has stopped: the loops ended with it, and the goal waits as the next runtime finds it, with the time that was saved. */
-export function afterRuntime(shown: Shown): Shown {
+/** The same once the runtime that drove them has ended, as asked or not: the loops ended with it, and the goal waits as the next runtime finds it, with the time that was saved. */
+export function afterRuntime(shown: Shown, by: 'closed' | 'crashed'): Shown {
   const { goal } = shown;
   if (goal?.status !== 'active') return { goal, loops: undefined };
   const { since: _since, waits: _waits, ...rest } = goal;
@@ -49,7 +49,7 @@ export function afterRuntime(shown: Shown): Shown {
     goal: {
       ...rest,
       status: 'paused',
-      pause: { by: 'closed', reason: PAUSE_REASONS.closed },
+      pause: { by, reason: PAUSE_REASONS[by] },
     },
     loops: undefined,
   };

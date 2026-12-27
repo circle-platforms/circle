@@ -175,6 +175,8 @@ export class RuntimeSupervisor {
   private stalledChild?: UtilityProcess;
   /** Names this run of the application to each runtime it starts (ControllerOptions.appRun). */
   private readonly appRun = randomUUID();
+  /** The conversations whose goal was at work when the runtime ended, for the one that is started by itself in its place. */
+  private cutGoals: string[] = [];
   private restarting?: Promise<void>;
   private cancelRestartWait?: () => void;
   private pending = new Map<
@@ -265,6 +267,9 @@ export class RuntimeSupervisor {
             ...process.env,
             CIRCLE_DESKTOP_RUNTIME_HOME: this.home,
             CIRCLE_DESKTOP_APP_RUN: this.appRun,
+            ...(this.cutGoals.length
+              ? { CIRCLE_DESKTOP_CUT_GOALS: this.cutGoals.join(' ') }
+              : {}),
           },
         },
       );
@@ -457,6 +462,12 @@ export class RuntimeSupervisor {
       !this.fatalFailure &&
       !!this.latest &&
       this.automaticRestart();
+    // Before the window is told that they stand still. A person who starts it decides for themselves
+    this.cutGoals = restarting
+      ? this.latest!.snapshot.sessions.filter(
+          ({ goal }) => goal?.status === 'active',
+        ).map(({ id }) => id)
+      : [];
     if (!expected)
       this.log(
         [
@@ -500,7 +511,7 @@ export class RuntimeSupervisor {
                 ? ('paused' as const)
                 : session.state,
             turn: undefined,
-            ...afterRuntime(session),
+            ...afterRuntime(session, expected ? 'closed' : 'crashed'),
             ...(session.turn || session.state === 'waiting'
               ? { actionError: error.message }
               : {}),

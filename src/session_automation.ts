@@ -485,12 +485,15 @@ export class SessionAutomation {
   }
   private notice(
     event: GoalEvent,
-    more: { by?: 'model'; was?: string } = {},
+    more: { by?: 'model' | 'restart'; was?: string } = {},
   ): AutomationNotice {
     const goal = this.report;
     return { kind: 'goal', event, ...more, ...(goal ? { goal } : {}) };
   }
-  private tell(event: GoalEvent, more: { by?: 'model' } = {}): void {
+  private tell(
+    event: GoalEvent,
+    more: { by?: 'model' | 'restart' } = {},
+  ): void {
     this.host.notice(this.notice(event, more));
   }
   /** Nothing of a goal that has stopped goes on beside its turn. */
@@ -609,6 +612,21 @@ export class SessionAutomation {
     if (by === 'model') this.tell('resumed', { by });
     this.wake();
     return this.notice('resumed', by === 'model' ? { by } : {});
+  }
+  /** A goal that a crash cut goes on, where Circle has started again by itself. True when there was one. */
+  goOn(): boolean {
+    const goal = this.goal;
+    if (
+      goal?.status !== 'paused' ||
+      goal.pause?.by !== 'crashed' ||
+      outOfBudget(goal)
+    )
+      return false;
+    if (!this.record(activeGoal(goal))) return false;
+    this.rest();
+    this.tell('resumed', { by: 'restart' });
+    this.wake();
+    return true;
   }
   /** Another text or budget for a paused goal, which stays paused. */
   edit(

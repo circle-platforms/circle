@@ -1124,8 +1124,8 @@ test('one runtime that opens another conversation pauses the goal it leaves, and
   const store = f.runtime.store;
   const first = f.runtime.session.id;
   store.setGoal(first, saved({ status: 'active', pause: undefined }));
-  // Read as paused by what closed it, before anything is typed
-  assert.equal(f.runtime.goal?.pause?.by, 'closed');
+  // Saved as active, it is read as one whose Circle was killed, before anything is typed
+  assert.equal(f.runtime.goal?.pause?.by, 'crashed');
   f.type('resume');
   const other = store.create(f.workspace, 'scripted').id;
   await f.runtime.switchSession(other);
@@ -1185,7 +1185,10 @@ test('a conversation that was closed or killed opens with its goal paused and wi
     first.workspace,
     id,
   );
-  assert.equal(killed.runtime.goal?.pause?.reason, 'Circle was closed');
+  assert.deepEqual(
+    [killed.runtime.goal?.pause?.by, killed.runtime.goal?.pause?.reason],
+    ['crashed', 'Circle ended unexpectedly'],
+  );
   await rests(killed.runtime);
   assert.equal(killed.model.requests.length, 0);
   killed.type('resume');
@@ -1269,7 +1272,10 @@ for (const [name, scene] of GOALS_OWN) {
         store.close();
       }
       const again = fixture(t, [], f.home, f.workspace, id);
-      assert.equal(again.runtime.goal?.pause?.by, 'closed');
+      assert.equal(
+        again.runtime.goal?.pause?.by,
+        killed ? 'crashed' : 'closed',
+      );
       assert.equal(again.goal()?.status, 'paused', 'saved as such');
       assert.equal(again.runtime.canContinueInterruptedTurn(), false);
       await again.runtime.close();

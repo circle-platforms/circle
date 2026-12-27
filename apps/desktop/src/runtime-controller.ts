@@ -703,6 +703,8 @@ export interface ControllerOptions {
    * the same run goes on with the journals they follow. This process's own when not given.
    */
   appRun?: string;
+  /** The conversations whose goal was at work when the runtime before this one ended unexpectedly, where the application started this one by itself. */
+  cutGoals?: string[];
   /** Effective Circle version for compatibility checks; defaults to VERSION. */
   clientVersion?: string;
   /** Called when Hub discovery or a pack requires a newer Circle version. */
@@ -825,6 +827,8 @@ export class RuntimeController {
   >();
   /** The failure line each conversation stopped at, until a turn of its starts. */
   private stoppedAt = new Map<string, string>();
+  /** Those of ControllerOptions.cutGoals that have not been opened since. */
+  private readonly cutGoals: Set<string>;
   private toolStates = new Map<
     string,
     {
@@ -953,6 +957,7 @@ export class RuntimeController {
   private versionRequirement?: import('../../workbench/src/model/types').VersionRequirementView;
   constructor(readonly options: ControllerOptions) {
     this.home = options.home;
+    this.cutGoals = new Set(options.cutGoals);
     this.planUsage = new PlanUsageReader(this.home);
     mkdirSync(this.home, { recursive: true, mode: 0o700 });
     this.taskSettingsPath = join(
@@ -1052,9 +1057,10 @@ export class RuntimeController {
         this.publish();
         if (!this.closing) this.commandLogs.start();
         if (!this.closing && !this.error && this.active === runtime)
-          if (!this.maybeContinueInterruptedTurn(runtime))
-            if (!this.maybeResumePausedTurn(runtime))
-              this.maybeContinueNetworkInterruptedTurn(runtime);
+          if (!this.maybeContinueCutGoal(runtime))
+            if (!this.maybeContinueInterruptedTurn(runtime))
+              if (!this.maybeResumePausedTurn(runtime))
+                this.maybeContinueNetworkInterruptedTurn(runtime);
       }
     });
     this.mutation = ready;
@@ -5703,6 +5709,14 @@ export class RuntimeController {
         runtime.canContinueNetworkInterruptedTurn());
     return { stopped: { failure: failure.id, resumable } };
   }
+  /** As a turn that was cut off, once: a goal that was at work when the runtime crashed. */
+  private maybeContinueCutGoal(runtime: AgentRuntime | undefined): boolean {
+    return (
+      this.mayStartTurn(runtime) &&
+      this.cutGoals.delete(runtime!.session.id) &&
+      runtime!.continueCutGoal()
+    );
+  }
   private maybeContinueInterruptedTurn(
     runtime: AgentRuntime | undefined,
   ): boolean {
@@ -7333,7 +7347,8 @@ export class RuntimeController {
           if (previous !== id) owner.reopened();
           this.selectRuntime(owner);
           if (previous !== id) await this.dropUnused(previous);
-          this.maybeContinueInterruptedTurn(owner);
+          if (!this.maybeContinueCutGoal(owner))
+            this.maybeContinueInterruptedTurn(owner);
         } catch (error) {
           if (!(error instanceof SessionOccupiedError)) throw error;
           const leaving = this.runtimes.get(previous);

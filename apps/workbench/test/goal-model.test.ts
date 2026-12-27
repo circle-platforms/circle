@@ -157,6 +157,10 @@ test('a pause says why in the words of the conversation, and the row leaves out 
     'Circle 已关闭',
     false,
   ]);
+  assert.deepEqual(why('crashed', PAUSE_REASONS.crashed), [
+    'Circle 意外停止',
+    true,
+  ]);
   assert.deepEqual(why('budget', PAUSE_REASONS.budget), [
     '已达到 token 预算',
     true,

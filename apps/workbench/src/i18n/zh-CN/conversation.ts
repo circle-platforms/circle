@@ -46,6 +46,9 @@ export const conversation: Record<string, string> = {
   'the model paused it at your request': '模型已按要求暂停',
   'you stopped it': '已手动停止',
   'Circle was closed': 'Circle 已关闭',
+  'Circle ended unexpectedly': 'Circle 意外停止',
+  'Circle ended unexpectedly and started again · the goal goes on':
+    'Circle 意外停止后已重新启动，目标接着执行',
   'you left the conversation': '已离开此会话',
   '3 turns in a row without a successful tool call':
     '连续 3 轮没有成功的工具调用',

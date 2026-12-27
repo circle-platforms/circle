@@ -53,7 +53,7 @@ type Replies = ConstructorParameters<typeof ScriptedModel>[0];
 async function world(
   t: TestContext,
   replies: Replies,
-  given: { root?: string; model?: ScriptedModel } = {},
+  given: { root?: string; model?: ScriptedModel; cutGoals?: string[] } = {},
 ) {
   const root =
     given.root ?? (await mkdtemp(join(tmpdir(), 'circle-goal-state-')));
@@ -72,6 +72,7 @@ async function world(
     workspace,
     userHome: home,
     model,
+    cutGoals: given.cutGoals,
     emit: (update) => updates.push(update),
   });
   t.after(() => controller.close());
@@ -342,20 +343,73 @@ test('another conversation has its own, /new takes it away, and a new runtime fi
   assert.equal(active.status, 'active');
   await delay(50);
   f.controller.publish();
-  const stopped = afterRuntime(f.shown()).goal;
+  const stopped = afterRuntime(f.shown(), 'crashed').goal;
   await f.controller.close();
   store.setGoal(first, active);
   store.close();
   const again = await world(t, [], { root: f.root });
   assert.equal(again.shown().id, first);
   assert.equal(again.shown().goal!.status, 'paused');
-  assert.equal(again.shown().goal!.pause!.by, 'closed');
+  assert.equal(again.shown().goal!.pause!.by, 'crashed');
   assert.equal(again.shown().goal!.objective, 'port the printer');
   assert.deepEqual(
     stopped,
     again.shown().goal,
     'and until then the window showed the same, its time too',
   );
+});
+
+test('a goal goes on by itself, once, where the desktop started the stopped runtime again, and the conversation says so', async (t) => {
+  const f = await world(t, [say('hello'), hangs]);
+  await f.call('prompt', { text: 'hi there' });
+  await f.when(
+    () => f.model.requests.length === 1 && f.shown().state === 'idle',
+    'the first turn is over',
+  );
+  const id = f.shown().id;
+  await f.goal('port the parser');
+  await f.when(() => f.model.requests.length === 2, 'the goal is at work');
+  const store = new CheckpointStore(f.home);
+  t.after(() => store.close());
+  const active = store.goal(id)!;
+  await f.controller.close();
+  const said = (one: typeof f) =>
+    one
+      .shown()
+      .messages.filter((row) => row.automationNotice)
+      .map((row) => row.text);
+  const opens = async (cutGoals: string[] | undefined, killed = true) => {
+    if (killed) store.setGoal(id, active);
+    const model = new ScriptedModel([hangs]);
+    const one = await world(t, [], { root: f.root, model, cutGoals });
+    await one.controller.initialize();
+    return one;
+  };
+  // Started by the person: it stays paused
+  const mine = await opens(undefined);
+  assert.equal(mine.shown().goal!.pause!.by, 'crashed');
+  assert.deepEqual(said(mine), []);
+  await mine.controller.close();
+  // Another conversation's goal was cut
+  const other = await opens(['another']);
+  assert.equal(other.shown().goal!.status, 'paused');
+  await other.controller.close();
+  const again = await opens([id]);
+  await again.when(() => again.model.requests.length === 1, 'it goes on');
+  assert.equal(again.shown().goal!.status, 'active');
+  assert.deepEqual(said(again), [
+    'Circle ended unexpectedly and started again · the goal goes on',
+  ]);
+  // Once: what pauses it from here on holds
+  await again.goal('pause');
+  await again.call('new-session');
+  await again.call('select-session', { id });
+  assert.equal(again.shown().goal!.pause!.by, 'user');
+  await again.controller.close();
+  // One that the person had paused, or that ended with the application, is not among them
+  const closed = await opens([id], false);
+  assert.equal(closed.shown().goal!.pause!.by, 'user');
+  assert.equal(closed.model.requests.length, 0);
 });
 
 test('a conversation that opens where the one on screen was deleted has its paused goal, and keeps it once it was resumed', async (t) => {
@@ -503,7 +557,7 @@ test('while a goal waits for a background job the window has its name and the ti
   const { jobs, next } = f.shown().goal!.waits!;
   assert.deepEqual(jobs, ['j1 the long check']);
   assert.ok(next! >= before + 30 * 60_000 && next! <= Date.now() + 30 * 60_000);
-  assert.equal(afterRuntime(f.shown()).goal!.waits, undefined);
+  assert.equal(afterRuntime(f.shown(), 'closed').goal!.waits, undefined);
   // A stop that comes once the turn it meant has ended does not stop the goal
   await f.call('abort');
   assert.equal(f.shown().goal!.status, 'active');
@@ -541,7 +595,10 @@ test('once the runtime has stopped the goal no longer runs and the loops are gon
     ms: 60_000,
   };
   assert.deepEqual(
-    afterRuntime({ goal, loops: [{ id: 'a', prompt: 'b', next: 9 }] }),
+    afterRuntime(
+      { goal, loops: [{ id: 'a', prompt: 'b', next: 9 }] },
+      'closed',
+    ),
     {
       goal: {
         id: 'g1',
@@ -561,5 +618,9 @@ test('once the runtime has stopped the goal no longer runs and the loops are gon
     ms: 5,
     pause: { by: 'user' as const, reason: 'you paused it' },
   };
-  assert.deepEqual(afterRuntime({ goal: paused }).goal, paused);
+  assert.deepEqual(afterRuntime({ goal: paused }, 'crashed').goal, paused);
+  assert.deepEqual(afterRuntime({ goal }, 'crashed').goal!.pause, {
+    by: 'crashed',
+    reason: 'Circle ended unexpectedly',
+  });
 });

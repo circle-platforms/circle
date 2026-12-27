@@ -10,6 +10,7 @@ export type PauseCause =
   | 'model'
   | 'interrupt'
   | 'closed'
+  | 'crashed'
   | 'switched'
   | 'blocked'
   | 'stalled'
@@ -83,6 +84,7 @@ export const PAUSE_REASONS = {
   model: 'the model paused it at your request',
   interrupt: 'you stopped it',
   closed: 'Circle was closed',
+  crashed: 'Circle ended unexpectedly',
   switched: 'you left the conversation',
   stalled: `${MOST_IDLE_TURNS} turns in a row without a successful tool call`,
   budget: 'token budget reached',
@@ -129,10 +131,10 @@ export function pausedGoal(
 ): SessionGoal {
   return { ...goal, status: 'paused', pause: { by, reason, at } };
 }
-/** A saved goal as its conversation finds it when it opens: nothing goes on by itself after Circle was killed. */
+/** A saved goal as its conversation finds it when it opens. An orderly end saves it as paused: one that is still active was left by a Circle that was killed. */
 export function openedGoal(goal: SessionGoal): SessionGoal {
   return goal.status === 'active'
-    ? pausedGoal(goal, 'closed', PAUSE_REASONS.closed)
+    ? pausedGoal(goal, 'crashed', PAUSE_REASONS.crashed)
     : goal;
 }
 export function activeGoal(goal: SessionGoal): SessionGoal {
@@ -216,6 +218,7 @@ const CAUSES = new Set<string>([
   'model',
   'interrupt',
   'closed',
+  'crashed',
   'switched',
   'blocked',
   'stalled',
