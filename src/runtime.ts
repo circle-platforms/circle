@@ -6983,13 +6983,11 @@ export class AgentRuntime {
     const facts = this.harness.turnFacts;
     if (event.kind === 'run_start') automation.turnStarted(facts);
     else if (event.kind === 'llm_start') automation.requestStarted();
+    else if (event.kind === 'llm_end') automation.answered();
     else if (event.kind === 'steer' && facts.personAt !== undefined)
       automation.personRead(facts.personAt);
     else if (event.kind === 'tool_result' && payload.status === 'success')
-      automation.toolSucceeded(
-        this.allTools.find((tool) => tool.name === payload.name)?.effect ===
-          'read',
-      );
+      automation.toolSucceeded();
     else if (event.kind === 'run_end') automation.turnEnded(facts.hookStop);
     else if (event.kind === 'run_error') {
       const message = String(payload.message ?? '');
@@ -7036,6 +7034,10 @@ export class AgentRuntime {
   /** The end of the last turn needs no word of its own: it was the goal's, and the goal says how it stands. */
   get goalTellsEnd(): boolean {
     return this.automation?.tellsEnd ?? false;
+  }
+  /** The goal is being reviewed: the notice of a job that ends waits for what that says. */
+  get reviewsGoal(): boolean {
+    return this.automation?.reviews ?? false;
   }
   /** Goes on with a goal that was at work when Circle ended unexpectedly. True when there was one. */
   continueCutGoal(): boolean {

@@ -722,6 +722,7 @@ export class SessionApp {
         // shows the jobs does not (see `choosing`)
         occupied: () =>
           !!this.runtime?.busy ||
+          !!this.runtime?.reviewsGoal ||
           !!this.state.waiting ||
           this.choosing() ||
           !!this.state.draft,

@@ -181,8 +181,8 @@ interface Turn extends TurnFacts {
   step?: StepName;
   /** A tool call of it succeeded. */
   acted?: boolean;
-  /** It did more than read, or read a message of the person. */
-  changed?: boolean;
+  /** An answer of the model came in it. */
+  answered?: boolean;
   /** It was stopped with its owner: how it ends says nothing. */
   halted?: boolean;
   /** When the model paused the goal in this turn: the message it did that for can resume it too. */
@@ -199,8 +199,8 @@ const MOST_CHECKS_ALONE = 3;
 const MOST_TRIES_ALONE = 5;
 /** How long a goal leaves between tries while its requests fail: the last of these from then on. */
 const RETRY_AFTER = [1, 2, 5, 10, 30].map((minutes) => minutes * MINUTE);
-/** Turns in a row that only read, beside background jobs: from then on the goal waits for these. */
-const MOST_READING_TURNS = 10;
+/** The time that an active goal has worked is saved so often: a crash loses no more of it. */
+const SAVE_TIME_AFTER = 5 * MINUTE;
 /**
  * A job's notice starts a turn of its own a second after the job has ended. Where nothing does
  * that (after esc, or without a screen) an active goal starts it.
@@ -225,9 +225,12 @@ const LAST_WORDS =
 const workOn = (objective: string): string =>
   `Work toward this goal: ${objective}`;
 const LAST_REVIEW = 'Last review: ';
+/** What the model does not know of a goal that goes on after a crash: no notice says that its jobs are gone. */
+const AFTER_CRASH =
+  'Circle ended unexpectedly meanwhile and has started again. No background job from before is followed any more: no notice of one will come, and what it ran may have stopped or may still be running.';
 /** What can follow the objective in that prompt, and in a summary that quotes it (compaction_message.ts). */
 const AFTER_OBJECTIVE = new RegExp(
-  `^(?:$|\\n(?:${LAST_REVIEW}|\\[attached|</user_message>))`,
+  `^(?:$|\\n(?:${LAST_REVIEW}|${AFTER_CRASH.slice(0, 26)}|\\[attached|</user_message>))`,
 );
 /** Whether a message gives the model the goal's text, whole and as it is now. */
 function gives(message: Message, objective: string): boolean {
@@ -289,8 +292,9 @@ export class SessionAutomation {
   private running?: { owner: string; step: StepName; halted: boolean };
   /** The last turn that ended was stopped with its goal or loop. */
   private lastHalted = false;
-  /** The turn that ended last was work for the goal. */
+  /** The turn that ended last was work for the goal, and whether the goal itself began it. */
   private lastWorked = false;
+  private lastOwn = false;
   /** A question to the model beside the turns. */
   private asking?: { control: AbortController; review: boolean };
   private timer?: NodeJS.Timeout;
@@ -299,12 +303,11 @@ export class SessionAutomation {
   private activeLoop?: Loop;
   /** A loop ran last: the goal goes before it now. */
   private looped = false;
-  /** Turns in a row without a successful tool call, and those that changed nothing. */
+  /** Turns in a row without a successful tool call. */
   private idleTurns = 0;
-  private readingTurns = 0;
   /**
    * The goal waits for these background jobs from then on, and has looked at them so often, last at
-   * `since`. `asked`: no review said that it has to, so one follows each look.
+   * `since`. `asked`: no review said that it has to.
    */
   private waiting?: {
     from: number;
@@ -326,6 +329,11 @@ export class SessionAutomation {
   private toldWait = '';
   /** The wait that a pause ended: a resumed goal goes on with it. */
   private held?: SessionAutomation['waiting'];
+  /** The person has said something since the goal was paused. */
+  private saidMeanwhile = false;
+  /** A crash paused the goal, and the model has not been told yet. */
+  private crashed = false;
+  private saver?: NodeJS.Timeout;
   private noticeDue = 0;
   /** The budget ran out outside a turn of the goal: its last request is still to be made. */
   private lastWords = false;
@@ -413,7 +421,8 @@ export class SessionAutomation {
     if (!jobs.length) return undefined;
     const next = this.checkAt(this.waiting);
     return {
-      jobs,
+      // The one that was started last is the one it is at; a server was there before
+      jobs: [...jobs].reverse(),
       ...(next === Infinity ? {} : { next }),
     };
   }
@@ -431,12 +440,19 @@ export class SessionAutomation {
       interval_ms: every,
     }));
   }
-  /** The turn that has just ended was the goal's, which goes on, or has said why it does not. */
+  /**
+   * Nobody needs to be told that the turn has ended: it was the goal's own, and the goal goes on, or
+   * it has said itself why the goal does not.
+   */
   get tellsEnd(): boolean {
     return (
-      this.lastWorked &&
-      (this.goal?.status === 'active' || pausedItself(this.goal?.pause))
+      (this.lastOwn && this.goal?.status === 'active') ||
+      (this.lastWorked && pausedItself(this.goal?.pause))
     );
+  }
+  /** A review of the goal is under way: what is no hurry waits for what it says. */
+  get reviews(): boolean {
+    return this.asking?.review === true;
   }
   /** The last turn that began was the goal's own and was cut short: only a resumed goal goes on. */
   get cutShort(): boolean {
@@ -472,6 +488,17 @@ export class SessionAutomation {
     this.goal = kept;
     if (kept) this.spoken = undefined;
     this.since = kept?.status === 'active' ? Date.now() : undefined;
+    clearTimeout(this.saver);
+    if (this.closed || kept?.status !== 'active') return;
+    this.saver = setTimeout(() => {
+      if (
+        !this.closed &&
+        this.goal?.status === 'active' &&
+        this.host.writable()
+      )
+        this.record(this.goal);
+    }, SAVE_TIME_AFTER);
+    this.saver.unref();
   }
   /**
    * The same for what the runtime does by itself: an active goal that cannot be saved stops here,
@@ -516,7 +543,6 @@ export class SessionAutomation {
     this.retry = undefined;
     this.lastWords = false;
     this.idleTurns = 0;
-    this.readingTurns = 0;
   }
 
   // -- actions, each with who does it --
@@ -551,6 +577,7 @@ export class SessionAutomation {
     this.commit(goal);
     this.rest();
     this.held = undefined;
+    this.crashed = false;
     this.limit = undefined;
     this.halt(before?.id);
     this.workers.clear();
@@ -585,6 +612,7 @@ export class SessionAutomation {
     );
     this.commit(next);
     this.held = this.waiting;
+    this.saidMeanwhile = false;
     this.rest();
     if (by === 'user') this.halt(goal.id);
     else {
@@ -614,9 +642,13 @@ export class SessionAutomation {
       ...(turn ? { cut: true } : {}),
     });
     this.rest();
-    // One that waited for background jobs waits on, or reads what they brought meanwhile
-    if (this.held && !goal.cut)
-      this.waiting = { ...this.held, since: Date.now(), checks: 0 };
+    this.crashed ||= goal.pause?.by === 'crashed';
+    // One that waited for background jobs waits on, or reads what they brought meanwhile. What the
+    // person has said since then can be work that needs none of them: a review looks at that first
+    if (this.held && !goal.cut) {
+      if (this.saidMeanwhile) this.record({ ...this.goal!, owed: true });
+      else this.waiting = { ...this.held, since: Date.now(), checks: 0 };
+    }
     this.held = undefined;
     if (turn) {
       turn.owner = goal.id;
@@ -636,6 +668,7 @@ export class SessionAutomation {
     )
       return false;
     if (!this.record(activeGoal(goal))) return false;
+    this.crashed = true;
     this.rest();
     this.tell('resumed', { by: 'restart' });
     this.wake();
@@ -723,7 +756,7 @@ export class SessionAutomation {
         return 'The goal is paused. Finish your answer: nothing goes on with the goal until it is resumed.';
       case 'resume':
         this.resume('model');
-        return 'The goal is active again, and the rest of this turn is work for it. Go on with it now.';
+        return `The goal is active again, and the rest of this turn is work for it. Go on with it now.${this.afterCrash()}`;
       case 'edit': {
         const text = typeof objective === 'string' ? objective.trim() : '';
         if (!text)
@@ -734,6 +767,12 @@ export class SessionAutomation {
       default:
         throw new AutomationRefused('action must be pause, resume or edit');
     }
+  }
+  /** What the model is told once, on a line of its own, where a crash took the jobs of the goal away. */
+  private afterCrash(): string {
+    if (!this.crashed) return '';
+    this.crashed = false;
+    return `\n${AFTER_CRASH}`;
   }
   private paused(action: 'resume' | 'edit', by: Actor): SessionGoal {
     const goal = this.goal;
@@ -824,6 +863,7 @@ export class SessionAutomation {
     const next = pausedGoal(this.goal, by, reason);
     if (!this.record(next)) return;
     this.held = this.waiting;
+    this.saidMeanwhile = false;
     this.rest();
     this.tell('paused');
   }
@@ -867,6 +907,7 @@ export class SessionAutomation {
   }
   private personSpoke(): void {
     this.idleTurns = 0;
+    this.saidMeanwhile = true;
     this.lastWords = false;
   }
   turnStarted(facts: TurnFacts): void {
@@ -898,7 +939,6 @@ export class SessionAutomation {
     const { turn, goal } = this;
     if (!turn || turn.personAt === at) return;
     turn.personAt = at;
-    turn.changed = true;
     this.personSpoke();
     // Read while the goal does not go on: what is left of the turn is about the message
     if (goal?.status === 'active' || turn.owner !== goal?.id) return;
@@ -914,10 +954,12 @@ export class SessionAutomation {
       (goal?.pause?.by === 'budget' && turn.owner === goal.id);
     turn.payer = works ? turn.work?.id : undefined;
   }
-  toolSucceeded(reads: boolean): void {
-    if (!this.turn) return;
-    this.turn.acted = true;
-    if (!reads) this.turn.changed = true;
+  /** The model has answered a request of the turn under way. */
+  answered(): void {
+    if (this.turn) this.turn.answered = true;
+  }
+  toolSucceeded(): void {
+    if (this.turn) this.turn.acted = true;
   }
   /** A subagent or a workflow job starts, under one that already works or in the turn under way. */
   workerStarted(id: string, under?: string): void {
@@ -1065,18 +1107,11 @@ Do not work on it unless the user asks for it. If they do, call goal with resume
     this.retry = undefined;
     if (turn.acted) this.idleTurns = 0;
     else if (turn.step === 'work') this.idleTurns++;
-    this.readingTurns = turn.changed ? 0 : this.readingTurns + 1;
-    if (turn.changed) this.idled = undefined;
-    // A look that only read, at jobs that all still run, leaves the goal as its last review found it
-    const same =
-      turn.step === 'check' &&
-      !turn.changed &&
-      !this.waiting?.asked &&
-      this.allStillRun();
+    if (turn.acted && turn.step !== 'check') this.idled = undefined;
     // The wait for background jobs starts anew after work, and goes on after a look at them
     if (turn.step !== 'check') this.waiting = undefined;
-    if (same) this.record({ ...goal, cut: undefined });
-    else this.record({ ...goal, owed: true });
+    // Also after a look at jobs that never end: it can have shown that the goal is met
+    this.record({ ...goal, owed: true });
   }
   turnFailed(failure: {
     interrupted: boolean;
@@ -1086,11 +1121,16 @@ Do not work on it unless the user asks for it. If they do, call goal with resume
     const turn = this.endTurn();
     const goal = this.goal;
     if (!turn || !goal || !sameGoal(goal, turn.work)) return;
-    // What a turn of the goal's own was at is not done: that comes before a review and before a wait
-    if (turn.owner === goal.id) {
+    const stopped = turn.halted === true || failure.interrupted;
+    // What a turn of the goal's own was at is not done, and a message of the person that got no
+    // answer waits for one: that comes before a review and before a wait
+    if (turn.owner === goal.id || !stopped) {
       this.waiting = undefined;
       this.held = undefined;
-      if (goal.owed) this.record({ ...goal, owed: undefined });
+      // One in which nothing was answered is no turn that the goal has had
+      const turns = goal.turns - (stopped || turn.answered ? 0 : 1);
+      if (goal.owed || turns !== goal.turns)
+        this.record({ ...goal, turns, owed: undefined });
     }
     if (turn.halted) return;
     if (failure.interrupted) this.hold('interrupt', PAUSE_REASONS.interrupt);
@@ -1109,8 +1149,11 @@ Do not work on it unless the user asks for it. If they do, call goal with resume
       return;
     }
     const after = RETRY_AFTER[Math.min(tries, RETRY_AFTER.length) - 1]!;
+    const said = this.retry?.reason === reason;
     this.retry = { at: Math.max(passes, now + after), tries, reason };
-    this.tell('retry');
+    // Said once for each reason: the line of the goal has the next time
+    if (said && this.mostTries === Infinity) this.host.changed?.();
+    else this.tell('retry');
     this.wake();
   }
   /** Every job that the goal waits for is still at work. */
@@ -1126,6 +1169,7 @@ Do not work on it unless the user asks for it. If they do, call goal with resume
     this.turn = undefined;
     this.lastHalted = turn?.halted === true;
     this.lastWorked = turn?.work !== undefined;
+    this.lastOwn = turn?.work !== undefined && turn.owner === turn.work.id;
     return turn;
   }
   jobEnded(): void {
@@ -1137,6 +1181,7 @@ Do not work on it unless the user asks for it. If they do, call goal with resume
   disarm(): void {
     this.closed = true;
     clearTimeout(this.timer);
+    clearTimeout(this.saver);
     this.asking?.control.abort();
     this.loops.clear();
     this.lastWords = false;
@@ -1290,6 +1335,14 @@ Do not work on it unless the user asks for it. If they do, call goal with resume
         };
       }
       default: {
+        // The same request again where the last one got no answer: its text is there already
+        const last = this.host.context().at(-1);
+        if (
+          !this.crashed &&
+          last?.internal === 'goal' &&
+          gives(last, goal.objective)
+        )
+          return { source: 'goal' };
         // What a review said of an earlier turn is no word on the last one
         const said =
           goal.unread === undefined ? goal.reviews.at(-1)?.reason : undefined;
@@ -1304,7 +1357,7 @@ Do not work on it unless the user asks for it. If they do, call goal with resume
           );
         return {
           source: 'goal',
-          prompt: `${workOn(goal.objective)}${said ? '\n' + LAST_REVIEW + said : ''}`,
+          prompt: `${workOn(goal.objective)}${said ? '\n' + LAST_REVIEW + said : ''}${this.afterCrash()}`,
           ...(attached
             ? { mentions: '' }
             : { mentions: goal.objective, id: files + randomUUID() }),
@@ -1411,7 +1464,6 @@ Do not work on it unless the user asks for it. If they do, call goal with resume
     };
     if (asked) this.idled = this.waiting;
     this.idleTurns = 0;
-    this.readingTurns = 0;
     return true;
   }
   /** What a review's verdict makes of the goal. */
@@ -1424,9 +1476,7 @@ Do not work on it unless the user asks for it. If they do, call goal with resume
     this.limit = limit;
     const now = Date.now();
     if (this.limitAt(goal, now) <= now) this.limit = undefined;
-    const stuck =
-      this.idleTurns >= MOST_IDLE_TURNS ||
-      this.readingTurns >= MOST_READING_TURNS;
+    const stuck = this.idleTurns >= MOST_IDLE_TURNS;
     const waits =
       (status === 'wait' || (status === 'continue' && stuck)) &&
       this.waitForJobs(status === 'continue');
@@ -1442,7 +1492,7 @@ Do not work on it unless the user asks for it. If they do, call goal with resume
     } else if (next.status !== 'active') {
       if (this.record(next)) this.tell('ended');
     } else if (outOfBudget(next)) this.record(next);
-    else if (this.idleTurns >= MOST_IDLE_TURNS && !waits) {
+    else if (stuck && !waits) {
       if (
         this.record(
           pausedGoal(next, 'stalled', `${PAUSE_REASONS.stalled} · ${reason}`),

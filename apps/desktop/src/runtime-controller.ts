@@ -3258,6 +3258,7 @@ export class RuntimeController {
           hasNotice: () => runtime.jobs.hasNotices(runtime.session.id, true),
           occupied: () =>
             runtime.busy ||
+            runtime.reviewsGoal ||
             [...this.pending.values()].some(
               (pending) => pending.row.sessionId === runtime.session.id,
             ),

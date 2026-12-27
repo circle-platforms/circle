@@ -106,7 +106,7 @@ export function waitWords(
 ): string {
   if (trouble !== undefined)
     return [
-      cut(trouble),
+      cut(ownWords(trouble, t)),
       t('tries again {time}', { time: clockTime(next ?? now, now) }),
     ]
       .filter(Boolean)
@@ -208,9 +208,10 @@ function goalText(
     .join('\n');
 }
 
-/** Whether a goal went that had not ended yet. */
+/** Whether the person took a goal away that had not ended, or paused it: a job that ends starts no turn then. */
 export const goalWent = (notice: AutomationNotice): boolean =>
-  notice.kind === 'goal' && notice.event === 'cleared' && !!notice.was;
+  notice.kind === 'goal' &&
+  ((notice.event === 'cleared' && !!notice.was) || notice.event === 'paused');
 
 /** Localize the controls and counts; preserve objectives, evidence and model output. */
 export function automationText(

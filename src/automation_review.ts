@@ -162,9 +162,10 @@ export function askVerdict(
     ? `
 Background jobs that were started here still run:
 ${jobs.map((job) => `- ${job}`).join('\n')}
-That a job was started is no result, and what it will show is not known before it has ended. A job that only serves, such as a development server, neither keeps the goal from being met nor keeps the work waiting.
 `
-    : '';
+    : `
+No background job of this conversation runs now.
+`;
   return ask(asking, {
     content: aside(
       'circle-goal-review',
