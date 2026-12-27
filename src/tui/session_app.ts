@@ -2145,22 +2145,6 @@ export class SessionApp {
               this.flash(
                 `Retry ${notice.attempt}/${notice.max} in ${(Number(notice.wait_ms) / 1000).toFixed(1)}s`,
               );
-            } else if (
-              notice.event === 'title_failed' &&
-              !notice.fallback_retained
-            ) {
-              const message = String(notice.message)
-                .replace(/\s+/g, ' ')
-                .trim();
-              const text = `title failed · ${message}`;
-              // The turn already said this, for example a missing key.
-              if (
-                !message ||
-                !this.state.notices.some((note) => note.includes(message))
-              ) {
-                this.notice(text);
-                this.flash(text, 5000);
-              }
             } else if (notice.event === 'param_dropped')
               this.notice(
                 `Endpoint does not support ${notice.param}; continuing without it`,
@@ -3516,6 +3500,9 @@ export class SessionApp {
       } else if (this.state.dialog?.input !== undefined)
         this.state.dialog.input += event.text;
       else if (!this.state.dialog) {
+        // A page that takes the keys would keep enter too: what is pasted is for the box under it
+        this.state.workflowPage = undefined;
+        this.state.jobDetail = undefined;
         // Files dragged onto the terminal arrive as their paths. An empty paste reads the
         // clipboard's picture, as ctrl+v does.
         const files = pastedFiles(event.text);

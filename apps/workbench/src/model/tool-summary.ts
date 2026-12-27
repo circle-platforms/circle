@@ -368,6 +368,10 @@ export function toolSummary(rows: Message[]): {
   ).length;
   if (agentsAtWork)
     parts.push(tn(agentsAtWork, 'running a subagent', 'running {n} subagents'));
+  if (
+    tools.some((tool) => tool.name === 'websearch' && tool.status === 'running')
+  )
+    parts.push(t('searching the web'));
   if (completed.some((tool) => AGENT_SCHEDULE.includes(tool.name)))
     parts.push(t('scheduled agents'));
   if (completed.some((tool) => AGENT_PROPOSE.includes(tool.name)))
@@ -407,7 +411,7 @@ export function toolSummary(rows: Message[]): {
       (tool) =>
         tool.status === status &&
         !outcomeTools.includes(tool.name) &&
-        !(status === 'running' && tool.name === 'task'),
+        !(status === 'running' && ['task', 'websearch'].includes(tool.name)),
     ).length;
     if (pending)
       parts.push(

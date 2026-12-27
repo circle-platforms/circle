@@ -36,7 +36,7 @@ import {
 import { availableModels, modelRow } from './connection_models.js';
 import { mediaType } from './media.js';
 import { mention } from './mentions.js';
-import { isGoalPrompt } from './session_goal.js';
+import { isGoalPrompt, setsGoal } from './session_goal.js';
 import { EFFORT_LEVELS } from './model.js';
 import { installExitGuard } from './exit_guard.js';
 import { initializeNetwork } from './network_bootstrap.js';
@@ -839,10 +839,12 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       // Read for the person, not written by them: a saved secret in it reads as its name
       const own = [prompt || piped, ...rest, ...options.files];
       const read = (text: string) => jobs.redact(text, session.id, own);
-      // The prompt, then piped input before it and the @files after it.
-      const parts = [prompt ? read(piped) : piped, prompt];
-      // A command comes first, or it is none
       const goal = isGoalPrompt(prompt || piped);
+      // Every turn and every review repeats a goal: what is piped in beside one goes with its first turn
+      const beside = setsGoal(prompt) ? read(piped).trim() : '';
+      // The prompt, then piped input before it and the @files after it.
+      const parts = beside ? [prompt] : [prompt ? read(piped) : piped, prompt];
+      // A command comes first, or it is none
       if (goal) parts.reverse();
       const join = (texts: string[], between: string) =>
         texts
@@ -858,6 +860,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         json: options.mode === 'json',
         verbose: options.verbose,
         yolo: options.yolo,
+        ...(beside ? { beside } : {}),
       });
     }
     return await runLine(runtime, {

@@ -82,47 +82,43 @@ test('only recognized no-results markup is accepted as an empty search', () => {
 });
 
 for (const status of [200, 202]) {
-  test(`HTTP ${status} bot challenges cause a second endpoint search`, async () => {
+  test(`HTTP ${status} bot challenges end the search and are told as what they are`, async () => {
     const urls: string[] = [];
-    const result = await webSearch(
-      'query',
-      new AbortController().signal,
-      5,
-      async (input) => {
+    await assert.rejects(
+      webSearch('query', new AbortController().signal, 5, async (input) => {
         urls.push(String(input));
-        if (urls.length === 1)
-          return new Response(
-            '<html><form id="challenge-form" action="//duckduckgo.com/anomaly.js?token=hidden">Please verify you are human</form></html>',
-            { status },
-          );
         return new Response(
-          '<a class="result__a" href="https://success.example">Fallback result</a>',
+          '<html><form id="challenge-form" action="//duckduckgo.com/anomaly.js?token=hidden">Please verify you are human</form></html>',
+          { status },
         );
+      }),
+      (error: Error) => {
+        assert.match(error.message, /DuckDuckGo limits this machine/);
+        assert.doesNotMatch(
+          error.message,
+          /connection failure|No results|HTTPS_PROXY/,
+        );
+        return true;
       },
     );
-    assert.equal(urls.length, 2);
-    assert.match(urls[0]!, /^https:\/\/lite.duckduckgo.com\/lite\//);
-    assert.match(urls[1]!, /^https:\/\/html.duckduckgo.com\/html\//);
-    assert.match(result, /Fallback result/);
+    // The other address is the same service
+    assert.equal(urls.length, 1);
   });
 }
 
-test('two challenge pages report both failures and never report no results', async () => {
+test('a page that asks for a person after an endpoint that is down is told as such and never as no results', async () => {
   let calls = 0;
   await assert.rejects(
-    webSearch('query', new AbortController().signal, 5, async () => {
-      calls++;
-      return new Response('<div class="anomaly-modal">Select the ducks</div>', {
-        status: 202,
-      });
-    }),
+    webSearch('query', new AbortController().signal, 5, async () =>
+      ++calls === 1
+        ? new Response('unavailable', { status: 503 })
+        : new Response('<div class="anomaly-modal">Select the ducks</div>', {
+            status: 202,
+          }),
+    ),
     (error: Error) => {
-      assert.match(
-        error.message,
-        /lite.duckduckgo.com[\s\S]*CAPTCHA[\s\S]*html.duckduckgo.com[\s\S]*CAPTCHA/,
-      );
+      assert.match(error.message, /DuckDuckGo limits this machine/);
       assert.doesNotMatch(error.message, /No results|HTTPS_PROXY/);
-      assert.ok(error.cause instanceof AggregateError);
       return true;
     },
   );

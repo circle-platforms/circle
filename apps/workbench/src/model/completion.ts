@@ -115,19 +115,10 @@ export function completionNoticeText(
             'waits for your message after {n} turns in a row started by jobs',
           ))
     );
-  // The runtime's own words for a failed turn and a failed session title.
+  // The runtime's own words for a failed turn.
   if (message.text === '✖ the turn failed') return t('✖ the turn failed');
   if (message.text === '✖ Interrupted') return t('✖ Interrupted');
   if (message.text === TAKEN_OVER) return t(TAKEN_OVER);
-  if (message.text.startsWith('title failed · ')) {
-    const reason = message.text.slice('title failed · '.length);
-    return t('title failed · {message}', {
-      message:
-        reason === 'could not reach the endpoint'
-          ? t('could not reach the endpoint')
-          : openCodeText(reason),
-    });
-  }
   // What the core says of OpenCode is on the first line; the service's own words stay under it
   const mark = message.text.startsWith('✖ ') ? '✖ ' : '';
   const [line = '', ...said] = message.text.slice(mark.length).split('\n');

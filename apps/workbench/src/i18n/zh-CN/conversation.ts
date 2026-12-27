@@ -51,6 +51,7 @@ export const conversation: Record<string, string> = {
   'Circle ended unexpectedly and started again · the goal goes on':
     'Circle 意外停止后已重新启动，目标接着执行',
   'you left the conversation': '已离开此会话',
+  'you went to another branch of the conversation': '已换到会话的另一条分支',
   '3 turns in a row without a successful tool call':
     '连续 3 轮没有成功的工具调用',
   'a goal is active · /goal pause or /goal clear first':
@@ -204,7 +205,6 @@ export const conversation: Record<string, string> = {
   you: '我',
   thinking: '思考',
   'thinking {time}': '思考 {time}',
-  'could not reach the endpoint': '无法连接端点',
   'cache N/A': '缓存不可用',
   'cost N/A': '费用不可用',
   'N/A': '未报告',
@@ -269,7 +269,6 @@ export const conversation: Record<string, string> = {
     '由任务触发 {n} 轮后，等待下一条消息',
   'waits for your message after {n} turns in a row started by jobs':
     '已连续由任务触发 {n} 轮，等待下一条消息',
-  'title failed · {message}': '标题失败 · {message}',
   // what the core says of OpenCode (src/model/opencode-text.ts)
   'OpenCode did not accept this key: make one at {page}, under API keys.':
     'OpenCode 不接受这个密钥。请在 {page} 的 API keys 页创建一个。',

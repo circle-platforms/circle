@@ -1800,3 +1800,27 @@ test('session loop coalesces missed ticks, chooses adaptive intervals, stops by 
   await tick(60 * 60_000);
   assert.equal(d.runs.length, 4);
 });
+
+test('a goal that was cleared is told as over also after a message in another branch', async (t) => {
+  const f = fixture(t, [
+    reply('hi'),
+    reply('worked'),
+    verdict('blocked', 'a key is missing'),
+    reply('noon'),
+    reply('you are welcome'),
+  ]);
+  const { harness, store, session } = f.runtime;
+  await harness.run('hello');
+  const before = store.get(session.id)!.head;
+  f.type('delete every log file of the server');
+  await f.when(() => f.goal()?.status === 'paused' && !f.runtime.busy);
+  f.type('clear');
+  const after = store.get(session.id)!.head;
+  await f.runtime.selectBranch(before);
+  await f.runtime.harness.run('what time is it');
+  await f.runtime.selectBranch(after);
+  await f.runtime.harness.run('thanks, what is next');
+  const read = f.model.requests.at(-1)!.messages.map(({ content }) => content);
+  assert.ok(read.some((text) => /^Work toward this goal/.test(text)));
+  assert.ok(read.some((text) => /is no longer set/.test(text)));
+});

@@ -17,7 +17,10 @@ import {
   goalWent,
   type AutomationNotice,
 } from '../../../src/session_automation_text.js';
-import { goalView } from '../../../src/session_automation.js';
+import {
+  goalView,
+  type AutomationView,
+} from '../../../src/session_automation.js';
 import { AutomationRefused, openedGoal } from '../../../src/session_goal.js';
 import { goalAndLoops, meansGoal } from './goal-state.js';
 import { DesktopKnowledge } from './knowledge-service';
@@ -721,6 +724,8 @@ export interface ControllerOptions {
   /** A link an extension asked for: the window opens it in its browser panel; with no
    * window the main process opens it in the system browser. */
   openUrl?: (url: string) => void;
+  /** One line for `logs/runtime.log`: what a person need not read in the conversation. */
+  log?: (text: string) => void;
   /**
    * Where this machine's ChatGPT agent host ID is kept; `~/.circle/agent-host-id`, shared
    * with the terminal, when not given. Test profiles keep theirs in their data folder.
@@ -4302,13 +4307,10 @@ export class RuntimeController {
       throw Error('model is not listed for the current connection');
     runtime.setModel(id);
   }
-  /** The conversations, on screen or not, whose goal is at work. */
-  private get goalsAtWork(): string[] {
+  /** The conversations, on screen or not, whose goal or loops are as asked. */
+  private automated(asked: (view: AutomationView) => boolean): string[] {
     return [...this.runtimes.values()]
-      .filter(
-        (owner) =>
-          !owner.isClosing && owner.automationView().goal?.status === 'active',
-      )
+      .filter((owner) => !owner.isClosing && asked(owner.automationView()))
       .map((owner) => owner.session.id);
   }
   /** Whether a restart would cut something in a conversation, on screen or not. */
@@ -4351,7 +4353,8 @@ export class RuntimeController {
     const nativeAgents = this.nativeTaskAgents(historyInputs, listed);
     const workflows = this.projectWorkflows();
     const workflowAgents = this.workflowAgents(listed, workflows);
-    const { goalsAtWork } = this;
+    const goalsAtWork = this.automated(({ goal }) => goal?.status === 'active');
+    const loopsAtWork = this.automated(({ loops }) => loops.length > 0);
     const sessions: Session[] = rows.map((row) => {
       const owner =
         this.runtimes.get(row.id) ??
@@ -4770,6 +4773,7 @@ export class RuntimeController {
         : {}),
       ...(this.working ? { working: true as const } : {}),
       ...(goalsAtWork.length ? { goalsAtWork } : {}),
+      ...(loopsAtWork.length ? { loopsAtWork } : {}),
       settings: {
         theme: savedSettings.theme,
         hideThinking: savedSettings.hide_thinking,
@@ -5131,26 +5135,12 @@ export class RuntimeController {
     } catch {
       /* A diff is a view; failing to draw one never stops the turn. */
     }
-    if (
-      event.kind === 'info' &&
-      !event.tags?.subagent &&
-      (event.payload.model_notice as { event?: string } | undefined)?.event ===
-        'title_failed' &&
-      // A model without side requests is a scripted one. Every connected
-      // endpoint can be asked, so that skip is nothing a person can act on.
-      (event.payload.model_notice as { message?: string }).message !==
-        'model has no side request'
-    ) {
-      const notice = event.payload.model_notice as { message?: string };
-      const rows = this.notices.get(id) ?? [];
-      rows.push({
-        id: `title-failed-${randomUUID()}`,
-        after: runtime.store.get(id)?.head ?? null,
-        text: `title failed · ${String(notice.message ?? '').replace(/\s+/g, ' ')}`,
-        at: event.ts,
-      });
-      this.notices.set(id, rows);
-    }
+    const untitled = event.payload.model_notice as
+      { event?: string; message?: string } | undefined;
+    if (event.kind === 'info' && untitled?.event === 'title_failed')
+      this.options.log?.(
+        `title failed · ${id} · ${String(untitled.message).replace(/\s+/g, ' ')}`,
+      );
     const changedApi = event.payload.model_notice as
       | { event?: string; model?: string; api?: string; was?: string }
       | undefined;
@@ -7620,8 +7610,7 @@ export class RuntimeController {
         this.store.requireBalancedTools(this.store.messages(sourceId, head));
         if (command.name === 'select-branch') {
           this.jobWakes.get(runtime)?.snooze();
-          runtime.store.select(runtime.session.id, head);
-          await runtime.switchSession(runtime.session.id);
+          await runtime.selectBranch(head);
         } else {
           const previous = sourceId;
           const fork = this.store.fork(sourceId, workspace, head);

@@ -5074,9 +5074,7 @@ test('desktop archive is durable presentation state and leaves core history and 
         .archivedAt,
     );
     const withoutTurnUsage = (messages: typeof before) =>
-      messages
-        .filter((message) => !message.id.startsWith('title-failed-'))
-        .map(({ usage: _usage, ...message }) => message);
+      messages.map(({ usage: _usage, ...message }) => message);
     assert.deepEqual(
       withoutTurnUsage(
         restarted.snapshot().sessions.find((session) => session.id === id)!
@@ -7275,7 +7273,7 @@ test('a model that cannot be asked for a title keeps the short title quietly', a
   );
 });
 
-test('a desktop prompt asks for a title after the turn and shows a failure', async (t) => {
+test('a desktop prompt asks for a title after the turn and logs a failure', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'circle-core-desktop-'));
   const home = join(root, 'home');
   const workspace = join(root, 'workspace');
@@ -7366,12 +7364,14 @@ test('a desktop prompt asks for a title after the turn and shows a failure', asy
   await mkdir(join(secondWorkspace, '.git'));
   saveSettings(trustFolder(defaultSettings(), secondWorkspace), secondHome);
   requests.length = 0;
+  const logged: string[] = [];
   const failed = new RuntimeController({
     home: secondHome,
     workspace: secondWorkspace,
     userHome: secondHome,
     model,
     emit: () => {},
+    log: (text) => logged.push(text),
   });
   t.after(async () => {
     await failed.close();
@@ -7389,15 +7389,16 @@ test('a desktop prompt asks for a title after the turn and shows a failure', asy
     ).ok,
     true,
   );
+  const untitled = () =>
+    failed.snapshot().sessions.find((session) => session.id === failedId)!;
   await wait(
-    () =>
-      failed
-        .snapshot()
-        .sessions.find((session) => session.id === failedId)!
-        .messages.some((message) =>
-          message.text.includes('title failed · title exploded'),
-        ),
-    'title failure in the transcript',
+    () => untitled().title === fallbackTitle(prompt),
+    'the start of the first message in the snapshot',
+  );
+  assert.deepEqual(logged, [`title failed · ${failedId} · title exploded`]);
+  assert.deepEqual(
+    untitled().messages.map(({ role }) => role),
+    ['user', 'assistant'],
   );
 });
 

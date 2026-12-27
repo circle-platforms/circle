@@ -444,6 +444,20 @@ async function endsUnderThePage(
   );
 }
 
+test("what is pasted while the page of a workflow's run is open is in the box, and enter sends it", async (t) => {
+  const s = await workflowSession(t);
+  await s.app.submit('/workflows');
+  assert.equal(s.app.state.workflowPage?.view, 'phases');
+  s.ui.handle({ type: 'paste', text: 'start it once more' });
+  assert.equal(s.app.state.draft, 'start it once more');
+  const before = s.model.requests.length;
+  s.key('enter');
+  await eventually(
+    () => s.model.requests.length > before,
+    'the message to be sent',
+  );
+  assert.equal(s.app.state.draft, '');
+});
 test("with the page of a workflow's run open, its end starts the turn, the next model request carries its notice, and the page keeps its keys under the turn", async (t) => {
   const s = await workflowSession(t);
   await s.app.submit('/workflows');

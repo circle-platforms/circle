@@ -316,6 +316,7 @@ export const common: Record<string, string> = {
   'failed to edit {file}': '未能编辑 {file}',
   'ran a subagent': '运行了 1 个子代理',
   'ran {n} subagents': '运行了 {n} 个子代理',
+  'searching the web': '正在搜索网页',
   'used the web once': '访问了 1 次网络',
   'used the web {n} times': '访问了 {n} 次网络',
   'used a tool': '使用了 1 个工具',

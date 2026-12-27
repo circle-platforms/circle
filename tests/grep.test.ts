@@ -192,6 +192,20 @@ test('a path that grep gives leads the other file tools to the same file, and no
     assert.match(String(await call('read_file', { path })), /needle/, path);
 });
 
+test('a path that grep gives for a file in the temporary folder of a run is read as it is given', async (t) => {
+  const root = project(t);
+  const data = realpathSync(scratch(t));
+  const folder = join(data, 'scratch', 'run');
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(join(folder, 'notes.txt'), 'needle in a note\n');
+  const tools = buildTools(new Sandbox(root, data));
+  const context = { signal: new AbortController().signal, sessionId: 'test' };
+  const call = async (name: string, args: Record<string, unknown>) =>
+    String(await tools.find((tool) => tool.name === name)!.run(args, context));
+  const path = await call('grep', { pattern: 'needle', path: folder });
+  assert.match(await call('read_file', { path }), /needle in a note/);
+});
+
 test('a search that finds nothing says what it would find if case did not count, and how that is written', async (t) => {
   const root = realpathSync(scratch(t));
   const file = (name: string, text: string | Buffer) =>
@@ -572,6 +586,23 @@ test('many matches in long lines are looked through for saved secrets only as fa
     );
   assert.ok(text.length > 75_000 && text.length <= 80_000, String(text.length));
   assert.ok(calls < 500, String(calls));
+});
+
+test('a long line that holds several alternatives says how often it holds any of them, and shows each', async (t) => {
+  const root = project(t);
+  const gap = '-'.repeat(1200);
+  writeFileSync(
+    join(root, 'long.txt'),
+    `cookie${gap}header${gap}cookie${gap}status${gap}`,
+  );
+  const answer = await grep(root)({
+    pattern: 'cookie|header|status',
+    path: 'long.txt',
+    output_mode: 'content',
+  });
+  assert.match(answer, /with 4 matches/);
+  for (const word of ['cookie', 'header', 'status'])
+    assert.match(answer, new RegExp(`char_offset \\d+: .*${word}`));
 });
 
 test('a window of a very long line does not cut a character in two', () => {

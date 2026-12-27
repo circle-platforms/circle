@@ -1,3 +1,9 @@
+import {
+  serverEvents,
+  streamedMessage,
+  streamedResponse,
+  type StreamedAnswer,
+} from './native_search_stream.js';
 import { searchProvider, type NativeSearchAdapter } from './providers.js';
 import type { Usage } from './types.js';
 import { USER_AGENT } from './version.js';
@@ -17,6 +23,8 @@ export interface NativeSearchResult {
   usage?: Usage;
   model?: string;
   searchRequests?: number;
+  /** The addresses that the answer cites, where the provider lists them beside its text. */
+  cited?: string[];
 }
 export interface NativeSearchUsage {
   model: string;
@@ -93,15 +101,46 @@ function unsupported(status: number, detail: string): boolean {
     )
   );
 }
+function refused(
+  status: number,
+  body: Json,
+  onFailureBody?: (body: Json) => void,
+): Error {
+  onFailureBody?.(body);
+  const error = record(body.error);
+  const detail = [error.type, error.code, error.message, body.message]
+    .map(text)
+    .filter(Boolean)
+    .join(': ')
+    .slice(0, 500);
+  const message = `native search http ${status}${detail ? ': ' + detail : ''}`;
+  return unsupported(status, detail)
+    ? new NativeSearchUnsupported(message)
+    : new Error(message);
+}
 async function jsonRequest(
   url: URL,
   init: RequestInit,
   request: typeof fetch,
   onFailureBody?: (body: Json) => void,
+  streamed?: StreamedAnswer,
 ): Promise<Json> {
   // A gateway must not redirect a configured credential to another origin.
   const response = await request(url, { ...init, redirect: 'error' });
   if (!response.body) throw new Error('empty native search response');
+  const events = /^text\/event-stream\b/i.test(
+    response.headers.get('content-type') ?? '',
+  );
+  // Bailian refuses a request for a stream in a stream too
+  if (events && !response.ok) {
+    let refusal: Json | undefined;
+    for await (const event of serverEvents(response.body)) refusal ??= event;
+    throw refused(response.status, refusal ?? {}, onFailureBody);
+  }
+  if (events && streamed) {
+    for await (const event of serverEvents(response.body)) streamed.add(event);
+    return streamed.body();
+  }
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];
   let size = 0;
@@ -132,19 +171,7 @@ async function jsonRequest(
       `native search http ${response.status}: invalid JSON response`,
     );
   }
-  if (!response.ok) {
-    onFailureBody?.(parsed);
-    const error = record(parsed.error);
-    const detail = [error.type, error.code, error.message, parsed.message]
-      .map(text)
-      .filter(Boolean)
-      .join(': ')
-      .slice(0, 500);
-    const message = `native search http ${response.status}${detail ? ': ' + detail : ''}`;
-    if (unsupported(response.status, detail))
-      throw new NativeSearchUnsupported(message);
-    throw new Error(message);
-  }
+  if (!response.ok) throw refused(response.status, parsed, onFailureBody);
   return parsed;
 }
 
@@ -160,7 +187,10 @@ export async function nativeSearchCapability(
     connection.protocol,
     connection.model,
   );
-  if (provider.adapter === 'unsupported') return 'unsupported';
+  // Kimi Coding answers web_search from memory on both its protocols. Its own search
+  // service finds less than DuckDuckGo, so it is asked only where that one fails.
+  if (['unsupported', 'kimi-coding'].includes(provider.adapter))
+    return 'unsupported';
   // Zhipu's Anthropic route has no server-tool declaration. Search is the
   // OpenAI paas contract, probed by calling it rather than the models endpoint.
   if (provider.adapter === 'zhipu') return 'unknown';
@@ -264,14 +294,18 @@ function addResults(
     throw new Error('native search returned malformed sources');
   for (const source of validated) addResult(results, source);
 }
+function cite(result: NativeSearchResult, value: unknown): void {
+  addResult(result.results, value);
+  (result.cited ??= []).push(text(record(value).url));
+}
 function responsesResult(body: Json, result: NativeSearchResult): void {
   let searches = 0;
   let completedCalls = 0;
+  let failed = false;
   for (const raw of array(body.output)) {
     const item = record(raw);
     if (item.type === 'web_search_call') {
-      if (item.status === 'failed')
-        throw new Error('native search tool failed');
+      if (item.status === 'failed') failed = true;
       if (item.status !== 'completed') continue;
       completedCalls++;
       const action = record(item.action);
@@ -299,7 +333,7 @@ function responsesResult(body: Json, result: NativeSearchResult): void {
           ) {
             for (const annotation of array(content.annotations)) {
               if (record(annotation).type === 'url_citation')
-                addResult(result.results, annotation);
+                cite(result, annotation);
             }
           }
         }
@@ -314,8 +348,13 @@ function responsesResult(body: Json, result: NativeSearchResult): void {
       ),
     );
   }
-  if (completedCalls && result.results.length) result.executed = true;
+  // DeepSeek returns no sources: it counts the searches that succeeded, and its answer names them.
+  const counted = count(record(record(body.usage).server_tool_use).tool_search);
+  if (completedCalls && (result.results.length || (counted && result.summary)))
+    result.executed = true;
+  if (failed && !result.executed) throw new Error('native search tool failed');
   result.searchRequests =
+    counted ||
     count(record(record(record(body.usage).x_tools).web_search).count) ||
     count(
       record(record(record(body.usage).tool_usage).web_search).num_requests,
@@ -328,7 +367,17 @@ function responsesResult(body: Json, result: NativeSearchResult): void {
     undefined;
 }
 function anthropicResult(body: Json, result: NativeSearchResult): void {
-  const blocks = array(body.content).map(record);
+  let blocks = array(body.content).map(record);
+  // Bailian streams its thoughts as text too: its answer is the last one. Anthropic's own
+  // answer is in several, one for each citation.
+  if (result.provider.startsWith('bailian')) {
+    const answer = blocks.findLast(
+      (block) => block.type === 'text' && text(block.text).trim(),
+    );
+    blocks = blocks.filter(
+      (block) => block.type !== 'text' || block === answer,
+    );
+  }
   const calls = new Set(
     blocks
       .filter(
@@ -336,15 +385,12 @@ function anthropicResult(body: Json, result: NativeSearchResult): void {
       )
       .map((item) => text(item.id)),
   );
+  let failed: string | undefined;
   for (const block of blocks) {
     if (block.type === 'web_search_tool_result') {
       const error = record(block.content);
-      if (error.type === 'web_search_tool_result_error') {
-        const code = text(error.error_code);
-        if (['unsupported_tool', 'tool_not_supported'].includes(code))
-          throw new NativeSearchUnsupported('native search tool: ' + code);
-        throw new Error('native search tool: ' + (code || 'failed'));
-      }
+      if (error.type === 'web_search_tool_result_error')
+        failed ??= text(error.error_code) || 'failed';
       if (calls.has(text(block.tool_use_id)) && Array.isArray(block.content)) {
         result.executed = true;
         addResults(
@@ -364,9 +410,15 @@ function anthropicResult(body: Json, result: NativeSearchResult): void {
           record(citation).type === 'web_search_result_location' &&
           calls.size
         )
-          addResult(result.results, citation);
+          cite(result, citation);
       }
     }
+  }
+  if (failed && !result.executed) {
+    const message = 'native search tool: ' + failed;
+    if (['unsupported_tool', 'tool_not_supported'].includes(failed))
+      throw new NativeSearchUnsupported(message);
+    throw new Error(message);
   }
   result.searchRequests =
     count(record(record(body.usage).server_tool_use).web_search_requests) ||
@@ -381,17 +433,7 @@ function chatResult(
   const choice = record(array(body.choices)[0]);
   const message = record(choice.message);
   result.summary = text(message.content) || undefined;
-  if (adapter === 'bailian') {
-    const search = record(body.search_info ?? record(body.output).search_info);
-    if (Array.isArray(search.search_results)) {
-      result.executed = true;
-      addResults(result.results, search.search_results);
-    }
-    result.searchRequests =
-      count(record(record(record(body.usage).plugins).search).count) ||
-      undefined;
-    // Chat's ordinary content and token counts do not prove a search happened.
-  } else if (adapter === 'zhipu') {
+  if (adapter === 'zhipu') {
     if (Array.isArray(body.web_search)) {
       result.executed = true;
       addResults(result.results, body.web_search);
@@ -472,24 +514,27 @@ function mistralResult(body: Json, result: NativeSearchResult): void {
   result.searchRequests = calls.length || undefined;
 }
 
-// https://help.aliyun.com/zh/model-studio/web-search: Chat does not return
-// sources, whereas these Responses models return web_search_call.action.sources.
-function bailianResponses(model: string): boolean {
-  return (
-    (/^qwen3\.(?:5|7|8)-/.test(model) &&
-      (!model.includes('omni') || model === 'qwen3.8-omni-flash')) ||
-    /^qwen3\.6-(?:plus|flash|35b-a3b)(?:-|$)/.test(model) ||
-    [
-      'qwen3-max',
-      'qwen3-max-2026-01-23',
-      'deepseek-v4-flash-0731',
-      'deepseek-v4-pro',
-      'deepseek-v4-pro-0813',
-      'glm-5.2',
-      'kimi-k3',
-    ].includes(model)
-  );
+/** What follows the address of another page, longer than the one looked for. */
+const LONGER_ADDRESS = /^[/.:;,!?&=~+@$(-]*[A-Za-z0-9_%]/;
+/** A provider lists dozens of pages in the order it met them: those its answer names come first. */
+function namedFirst({
+  results,
+  summary = '',
+  cited = [],
+}: NativeSearchResult): NativeSearchResult['results'] {
+  const named = ({ url }: { url: string }) =>
+    cited.includes(url) ||
+    summary
+      .split(url.replace(/#.*$/, '').replace(/\/+$/, ''))
+      .slice(1)
+      .some((rest) => !LONGER_ADDRESS.test(rest));
+  const [first, others]: [typeof results, typeof results] = [[], []];
+  for (const item of results) (named(item) ? first : others).push(item);
+  return [...first, ...others];
 }
+
+/** Models of a provider that refused to search without thinking. */
+const mustThink = new Set<string>();
 
 /** Execute one auxiliary search request using only the calling model's snapshot. */
 export async function nativeWebSearch(
@@ -499,6 +544,7 @@ export async function nativeWebSearch(
   signal: AbortSignal,
   request: typeof fetch = fetch,
   onUsage?: (value: NativeSearchUsage) => void,
+  searching: (query: string) => void = () => {},
 ): Promise<NativeSearchResult> {
   signal.throwIfAborted();
   const provider = searchProvider(
@@ -510,13 +556,19 @@ export async function nativeWebSearch(
     throw new NativeSearchUnsupported(
       `${provider.id} has no supported native search contract for this model and protocol`,
     );
-  let adapter = provider.adapter;
-  if (adapter === 'bailian' && bailianResponses(connection.model))
-    adapter = 'responses';
+  const { adapter } = provider;
   const prompt = `Search the web for the following query. Return up to ${numResults} useful sources with brief factual snippets and source citations. You must perform a web search; do not answer from memory.\n\n${query}`;
+  const modelKey = `${provider.id} ${connection.model}`;
   let url: URL;
   let body: Json;
+  // Some models search for longer than the five minutes that fetch waits for an answer to begin.
+  let streamed: StreamedAnswer | undefined;
   const requestHeaders = headers(connection);
+  const asBearer = () => {
+    delete requestHeaders['x-api-key'];
+    delete requestHeaders['anthropic-version'];
+    requestHeaders.authorization = `Bearer ${connection.apiKey}`;
+  };
   switch (adapter) {
     case 'responses':
     case 'ark-responses':
@@ -534,8 +586,10 @@ export async function nativeWebSearch(
         ],
         tool_choice: 'required',
         store: false,
+        stream: true,
         max_output_tokens: 4096,
       };
+      streamed = streamedResponse(searching);
       if (['openai', 'custom', 'xai'].includes(provider.id))
         body.include = ['web_search_call.action.sources'];
       break;
@@ -549,11 +603,16 @@ export async function nativeWebSearch(
           { type: 'web_search_20250305', name: 'web_search', max_uses: 3 },
         ],
         tool_choice: { type: 'auto' },
+        stream: true,
       };
+      streamed = streamedMessage(searching);
+      // The same answers in half the time or less, as measured on both
+      if (/^(?:bailian|deepseek)/.test(provider.id) && !mustThink.has(modelKey))
+        body.thinking = { type: 'disabled' };
       // https://help.aliyun.com/zh/model-studio/web-search: direct HTTP calls
       // to Bailian's Messages route need this client identity in system,
       // otherwise the gateway silently ignores web_search.
-      if (provider.id === 'bailian-anthropic')
+      if (provider.id.startsWith('bailian'))
         body.system = [
           {
             type: 'text',
@@ -586,6 +645,12 @@ export async function nativeWebSearch(
         include_content: false,
       };
       break;
+    // The request of Kimi Code itself; the service answers with some twenty links.
+    case 'kimi-coding':
+      url = new URL('/coding/v1/search', base(connection));
+      asBearer();
+      body = { text_query: query, search_mode: 'links' };
+      break;
     case 'mistral':
       url = endpoint(connection, '/conversations');
       body = {
@@ -603,10 +668,7 @@ export async function nativeWebSearch(
         messages: [{ role: 'user', content: prompt }],
         stream: false,
       };
-      if (adapter === 'bailian') {
-        body.enable_search = true;
-        body.search_options = { forced_search: true, enable_source: true };
-      } else if (adapter === 'zhipu') {
+      if (adapter === 'zhipu') {
         // GLM on the Anthropic base URL still searches through paas v4 chat completions.
         if (
           connection.protocol === 'anthropic' &&
@@ -615,9 +677,7 @@ export async function nativeWebSearch(
           url = new URL(
             'https://open.bigmodel.cn/api/paas/v4/chat/completions',
           );
-          delete requestHeaders['x-api-key'];
-          delete requestHeaders['anthropic-version'];
-          requestHeaders.authorization = `Bearer ${connection.apiKey}`;
+          asBearer();
         }
         body.tools = [
           {
@@ -635,25 +695,35 @@ export async function nativeWebSearch(
         body.max_completion_tokens = 4096;
       }
   }
-  const data = await jsonRequest(
-    url,
-    {
-      method: 'POST',
-      headers: requestHeaders,
-      body: JSON.stringify(body),
-      signal,
-    },
-    request,
-    (failed) => {
-      const tokens = usage(failed);
-      if (tokens)
-        onUsage?.({
-          model: text(failed.model ?? failed.modelVersion) || connection.model,
-          usage: tokens,
-          toolFeeUnknown: true,
-        });
-    },
-  );
+  const send = () =>
+    jsonRequest(
+      url,
+      {
+        method: 'POST',
+        headers: requestHeaders,
+        body: JSON.stringify(body),
+        signal,
+      },
+      request,
+      (failed) => {
+        const tokens = usage(failed);
+        if (tokens)
+          onUsage?.({
+            model:
+              text(failed.model ?? failed.modelVersion) || connection.model,
+            usage: tokens,
+            toolFeeUnknown: true,
+          });
+      },
+      streamed,
+    );
+  const data = await send().catch((error: unknown) => {
+    if (!body.thinking || !/http 400\b.*thinking/s.test(String(error)))
+      throw error;
+    mustThink.add(modelKey);
+    delete body.thinking;
+    return send();
+  });
   const result: NativeSearchResult = {
     provider: provider.id,
     results: [],
@@ -693,6 +763,7 @@ export async function nativeWebSearch(
         mistralResult(data, result);
         break;
       case 'kimi':
+      case 'kimi-coding':
         if (Array.isArray(data.search_results)) {
           result.executed = true;
           result.searchRequests = 1;
@@ -703,12 +774,21 @@ export async function nativeWebSearch(
         chatResult(data, result, adapter);
     }
     signal.throwIfAborted();
-    if (data.error)
-      throw new Error(
-        'native search: ' +
-          (text(record(data.error).message) || 'provider returned an error'),
+    if (data.error) {
+      const error = record(data.error);
+      // What a whole answer says with its status, a stream says in an event
+      const limited = /rate_limit|insufficient_quota|Throttling/.test(
+        `${text(error.type)} ${text(error.code)}`,
       );
-    result.results = result.results.slice(0, numResults);
+      throw new Error(
+        `native search${limited ? ' http 429' : ''}: ` +
+          (text(error.message) || 'provider returned an error'),
+      );
+    }
+    // Over 15 searches a second Bailian reports no error and does not search: only an address shows that it did.
+    if (provider.id.startsWith('bailian') && !result.results.length)
+      result.executed = false;
+    result.results = namedFirst(result).slice(0, numResults);
     return result;
   } finally {
     reportUsage();

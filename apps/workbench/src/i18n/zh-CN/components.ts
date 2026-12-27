@@ -12,6 +12,11 @@ export const components: Record<string, string> = {
   'stop the turn before archiving': '先停止这一轮，再归档',
   'answer the pending request first': '先回答待处理的请求',
   'stop the running job first': '先停止正在运行的任务',
+  "stop this session's native resources and tasks before archiving it":
+    '请先关闭此会话的终端并结束正在运行的任务，再归档',
+  "stop this session's tasks before archiving it":
+    '请先结束此会话的任务，再归档',
+  'stop this session before archiving it': '此会话还在执行，请先停止，再归档',
   'restore session': '恢复会话',
   'archive all sessions': '归档全部会话',
   'collapse all': '折叠全部',

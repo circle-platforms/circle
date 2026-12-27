@@ -203,6 +203,9 @@ function ToolGroupRow({
               running.input.command ??
                 running.input.file_path ??
                 running.input.description ??
+                (running.name === 'websearch'
+                  ? (running.progress ?? running.input.query)
+                  : undefined) ??
                 '',
             )}
           </code>

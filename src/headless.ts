@@ -3,7 +3,7 @@ import type { AgentRuntime } from './runtime.js';
 import type { CircleEvent } from './events.js';
 import { setTimeout as delay } from 'node:timers/promises';
 import { rpcJob } from './rpc_codec.js';
-import type { Message } from './types.js';
+import type { Message, Usage } from './types.js';
 import { NotListedError } from './opencode.js';
 import {
   answerJobsBeforeLeaving,
@@ -15,6 +15,7 @@ import {
   type AutomationNotice,
 } from './session_automation_text.js';
 import { isGoalPrompt } from './session_goal.js';
+import { spacedCommand } from './tui/slash_commands.js';
 import { UsageError } from './usage_error.js';
 /** What a goal's line in the conversation tells, for a program: how it stands after the event. */
 function goalRecord(
@@ -365,6 +366,13 @@ export class HeadlessProgress {
       );
     return parts.join(' · ');
   }
+  /** What requests beside the turns cost, such as the reviews of a goal. */
+  beside(calls: readonly { usage: Usage }[]): void {
+    for (const { usage } of calls) {
+      this.tokensIn += usage.input_tokens;
+      this.tokensOut += usage.output_tokens;
+    }
+  }
   finish(): void {
     if (this.verbose || this.notRun) this.write(this.summary());
   }
@@ -384,6 +392,8 @@ export interface HeadlessOptions {
   yolo?: boolean;
   waitJobs?: boolean;
   progress?: HeadlessProgress;
+  /** What was piped in beside a goal. */
+  beside?: string;
 }
 /** Circle's own commands that a prompt can be, as typed in the full-screen interface. */
 const COMMAND = /^\/(goal|loop)(?:\s+([\s\S]*))?$/;
@@ -433,6 +443,9 @@ export async function runPrint(
     if (event.kind === 'run_end' && !event.tags.subagent)
       answer = String(event.payload.answer ?? '');
   });
+  const { id } = runtime.session;
+  const calls = () => runtime.store.calls(id);
+  const callsBefore = calls().length;
   const waiting = new AbortController();
   const cancel = (): void => {
     waiting.abort(new Error('Interrupted'));
@@ -446,15 +459,24 @@ export async function runPrint(
     model: runtime.harness.model.model,
   });
   try {
-    for (const prompt of prompts) {
-      const [, command, args = ''] = COMMAND.exec(prompt) ?? [];
+    for (const [at, prompt] of prompts.entries()) {
+      const [, command, args = ''] = COMMAND.exec(spacedCommand(prompt)) ?? [];
       code = undefined;
       if (command === 'loop')
         throw new UsageError(
           '/loop runs in an open conversation · circle schedule runs a prompt on a clock',
         );
       if (command) {
-        const notice = runtime.sessionAutomation('goal', args);
+        const notice = runtime.sessionAutomation(
+          'goal',
+          args,
+          options.beside && at === 0
+            ? {
+                files: `\n<piped_input>\n${options.beside}\n</piped_input>`,
+                media: [],
+              }
+            : undefined,
+        );
         record(goalRecord(notice));
         answer = automationText(notice);
       } else answer = (await runtime.harness.run(prompt)).answer;
@@ -516,6 +538,7 @@ export async function runPrint(
     process.off('SIGINT', cancel);
   }
   if (answer && !options.json) process.stdout.write(answer + '\n');
+  progress.beside(calls().slice(callsBefore));
   if (!options.progress) progress.finish();
   return code ?? (answer ? 0 : 1);
 }
@@ -546,7 +569,7 @@ export async function runLine(
         process.stdout.write('/help · /exit\n');
         continue;
       }
-      if (/^\/[A-Za-z-]+(?:\s|$)/.test(line)) {
+      if (/^\/[A-Za-z-]+(?:\s|$)/.test(spacedCommand(line))) {
         process.stderr.write(
           isGoalPrompt(line)
             ? 'A goal works in the full-screen interface, or without one as circle -p "/goal OBJECTIVE".\n'

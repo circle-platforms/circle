@@ -323,7 +323,7 @@ export class ContextManager {
         );
         return {
           ...message,
-          content: `Tool output is too large to include here. Full output saved at ${path}. Use read_file with offset and limit to recover it. Its start and its end:\n\n${start}\n…\n${end}`,
+          content: `Tool output is too large to include here. Full output saved at ${path}. Use read_file with offset and limit to recover it, or search it with grep. Only these tools know that path: a command finds no such file. Its start and its end:\n\n${start}\n…\n${end}`,
         };
       }),
       state,

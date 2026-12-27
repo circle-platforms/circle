@@ -332,7 +332,12 @@ import {
   type AgentActivityState,
 } from './session_activity.js';
 import { canScreenshot, type ScreenshotOptions } from './screenshot.js';
-import { titleNeedsRefresh, userPrompts } from './session_title.js';
+import { visibleLine } from './visible_text.js';
+import {
+  fallbackTitle,
+  titleNeedsRefresh,
+  titleSources,
+} from './session_title.js';
 import { migrateHookFiles } from './hook_migration.js';
 import {
   combineOutcomes,
@@ -857,6 +862,7 @@ export class AgentRuntime {
             ? { search_requests: record.searchRequests }
             : {}),
         }),
+      (words) => context.progress?.(visibleLine(words, 160)),
     );
   }
   /** The side vision model this run describes pictures with, when one is configured. */
@@ -7158,9 +7164,12 @@ export class AgentRuntime {
       this.userShells.cancel(),
     ]);
   }
-  private resetSessionHarness(): void {
-    this.automationNow?.close();
-    this.automationNow = undefined;
+  /** `stays`: the conversation is the same one, and so are its goal and its loops. */
+  private resetSessionHarness(stays = false): void {
+    if (!stays) {
+      this.automationNow?.close();
+      this.automationNow = undefined;
+    }
     this.armedSkills.clear();
     this.sessionSkills.clear();
     this.skillScopes.clear();
@@ -7198,6 +7207,28 @@ export class AgentRuntime {
       workspace: this.options.workspace,
       session_id: this.session.id,
     });
+  }
+  /** The next message goes on from this point of the conversation. */
+  selectPoint(head: string | null): void {
+    this.store.select(this.session.id, head);
+    this.automationNow?.branched();
+  }
+  /**
+   * Goes to another branch of this conversation, whose history is read again from there. Its loops
+   * keep their clock. An active goal stops, and waits until the person goes on with it.
+   */
+  async selectBranch(head: string | null): Promise<void> {
+    this.requireIdleSession();
+    await this.sessionEndHooks('resume');
+    // A loop may have begun a turn while the hooks ran
+    this.requireIdleSession();
+    this.selectPoint(head);
+    this.automationNow?.interrupt('branch');
+    this.sessionMemory = undefined;
+    this.memorySession = undefined;
+    this.session = this.store.get(this.session.id) ?? this.session;
+    this.resetSessionHarness(true);
+    this.refreshFallbackTitle();
   }
   async switchSession(id: string): Promise<void> {
     this.requireIdleSession();
@@ -7283,9 +7314,9 @@ export class AgentRuntime {
     this.refreshFallbackTitle();
   }
   /**
-   * Ask again when a finished session still has the trimmed first message, a
-   * cut of that message, several messages stuck together, or a title that
-   * reads as work already done. A greeting is not worth a request. A name
+   * Ask again when a finished session still has no title or the trimmed first
+   * message, a cut of that message, several messages stuck together, or a title
+   * that reads as work already done. A greeting is not worth a request. A name
    * from /name stays.
    */
   private refreshFallbackTitle(): void {
@@ -7324,27 +7355,28 @@ export class AgentRuntime {
       this.repairingRecent = false;
     }
   }
-  private retitleSession(id: string): Promise<void> {
-    // A repair on open is quiet: a model that cannot be asked is not a failure here.
-    if (!this.harness.model.sideRequests) return Promise.resolve();
+  private async retitleSession(id: string): Promise<void> {
     const session = this.store.get(id);
-    if (!session?.title || !session.head || session.title_locked)
-      return Promise.resolve();
+    if (!session?.head || session.title_locked) return;
     let messages;
     try {
       messages = this.store.messages(session.id);
     } catch {
-      return Promise.resolve();
+      return;
     }
-    const prompts = userPrompts(messages);
+    const prompts = titleSources(messages);
     const source = prompts[0];
-    if (
-      !source ||
-      !titleNeedsRefresh(session.title, source, prompts.slice(1)) ||
-      !messages.some((message) => message.role === 'assistant')
-    )
-      return Promise.resolve();
-    return this.harness.retitle(prompts.join('\n'), session.title, session.id);
+    if (!source) return;
+    // Circle was closed before the title came, or an earlier version left it at that.
+    const title = session.title || fallbackTitle(source);
+    const ask =
+      // A repair on open is quiet: a model that cannot be asked is not a failure here.
+      this.harness.model.sideRequests &&
+      messages.some(({ role }) => role === 'assistant') &&
+      titleNeedsRefresh(title, source, prompts.slice(1));
+    if (ask) await this.harness.retitle(prompts.join('\n'), title, session.id);
+    else if (!session.title)
+      this.harness.nameShortly(source, title, session.id);
   }
   exportSession(): string {
     if (

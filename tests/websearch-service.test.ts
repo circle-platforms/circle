@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
 import { test } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 import { WebSearchService } from '../src/websearch_service.js';
 import type { NativeSearchConnection } from '../src/native_websearch.js';
 
@@ -300,6 +302,241 @@ test('a native deadline falls back and the total deadline stops the whole tool',
     assert.equal(native, 1);
     assert.equal(fallback, totalTimeout === 200 ? 1 : 0);
   }
+});
+
+test('the wait for another search is not taken from the time a search has', async () => {
+  let native = 0;
+  const service = new WebSearchService({
+    totalTimeout: 200,
+    nativeTimeout: 190,
+    request: async (_url, init) => {
+      native++;
+      await delay(120, undefined, { signal: init!.signal! });
+      return json(success());
+    },
+  });
+  // AbortSignal.timeout is intentionally unref'd; keep this test alive while it waits.
+  const hold = setTimeout(() => {}, 2000);
+  try {
+    for (const result of await Promise.all([
+      service.search(connection, 'first', 1, signal()),
+      service.search(connection, 'second', 1, signal()),
+    ]))
+      assert.match(result, /Provider: custom/);
+  } finally {
+    clearTimeout(hold);
+  }
+  assert.equal(native, 2);
+});
+
+const refused = () =>
+  new Response('<div class="anomaly-modal">Select the ducks</div>', {
+    status: 202,
+  });
+
+test('DuckDuckGo is left alone for five minutes after it asked for a person, and the model is told', async () => {
+  let time = 1000;
+  let sent = 0;
+  let limited = true;
+  const service = new WebSearchService({
+    now: () => time,
+    request: async () => {
+      sent++;
+      return limited ? refused() : html();
+    },
+  });
+  const search = () => service.search(undefined, 'q', 1, signal());
+  await assert.rejects(search(), (error: Error) => {
+    assert.match(error.message, /DuckDuckGo limits this machine/);
+    assert.match(error.message, /in 5 minutes/);
+    assert.doesNotMatch(error.message, /connection failure/);
+    return true;
+  });
+  assert.equal(sent, 1);
+  time += 3.5 * 60_000;
+  await assert.rejects(search(), /in 2 minutes/);
+  assert.equal(sent, 1);
+  time += 1.5 * 60_000;
+  limited = false;
+  assert.match(await search(), /Fallback source/);
+  assert.equal(sent, 2);
+});
+
+test('searches with DuckDuckGo start apart', async () => {
+  const started: number[] = [];
+  const service = new WebSearchService({
+    gap: () => 40,
+    request: async () => {
+      started.push(performance.now());
+      return html();
+    },
+  });
+  await Promise.all(
+    ['a', 'b', 'c'].map((query) =>
+      service.search(undefined, query, 1, signal()),
+    ),
+  );
+  assert.equal(started.length, 3);
+  assert.ok(started[1]! - started[0]! > 30, String(started));
+  assert.ok(started[2]! - started[1]! > 30, String(started));
+});
+
+test('searches in the queue for DuckDuckGo do not wait for one that was cancelled, nor once the machine is limited', async () => {
+  for (const limited of [true, false]) {
+    const gap = 150;
+    let sent = 0;
+    const service = new WebSearchService({
+      gap: () => gap,
+      request: async () => {
+        sent++;
+        return limited ? refused() : html();
+      },
+    });
+    const user = new AbortController();
+    const search = (stop: AbortSignal) =>
+      service.search(undefined, 'q', 1, stop);
+    const queued = [signal(), ...Array(6).fill(user.signal)].map(search);
+    const settled = Promise.allSettled(queued);
+    if (!limited) {
+      user.abort(new Error('user cancelled'));
+      queued.push(search(signal()));
+    }
+    const first = await Promise.race([
+      Promise.allSettled(queued),
+      delay(3 * gap, 'still waiting'),
+    ]);
+    assert.notEqual(first, 'still waiting');
+    await settled;
+    assert.equal(sent, limited ? 1 : 2);
+  }
+});
+
+test('Kimi Coding is searched with its own service only where DuckDuckGo does not answer', async () => {
+  for (const next of [
+    { baseUrl: 'https://api.kimi.com/coding/v1', protocol: 'openai' as const },
+    { baseUrl: 'https://api.kimi.com/coding', protocol: 'anthropic' as const },
+  ])
+    for (const limited of [false, true]) {
+      const seen: string[] = [];
+      const service = new WebSearchService({
+        request: async (url, init) => {
+          seen.push(String(url));
+          if (String(url).includes('duckduckgo'))
+            return limited ? refused() : html();
+          const headers = new Headers(init?.headers);
+          assert.equal(headers.get('authorization'), 'Bearer synthetic-key');
+          assert.equal(headers.get('x-api-key'), null);
+          assert.deepEqual(JSON.parse(String(init?.body)), {
+            text_query: 'q',
+            search_mode: 'links',
+          });
+          return json({
+            search_results: ['one', 'two', 'three'].map((name) => ({
+              title: name,
+              url: 'https://kimi.example/' + name,
+              snippet: 'About ' + name,
+            })),
+          });
+        },
+      });
+      const result = await service.search(
+        { ...connection, ...next },
+        'q',
+        2,
+        signal(),
+      );
+      assert.deepEqual(seen, [
+        'https://lite.duckduckgo.com/lite/?q=q',
+        ...(limited ? ['https://api.kimi.com/coding/v1/search'] : []),
+      ]);
+      if (!limited) assert.match(result, /Fallback source/);
+      else {
+        assert.match(result, /https:\/\/kimi.example\/two/);
+        assert.doesNotMatch(result, /kimi.example\/three/);
+      }
+    }
+});
+
+test('Kimi Coding does not wait for DuckDuckGo again for five minutes after it could not be reached', async () => {
+  let time = 1000;
+  let reachable = false;
+  const seen: string[] = [];
+  const service = new WebSearchService({
+    now: () => time,
+    request: async (url) => {
+      const { host } = new URL(String(url));
+      seen.push(host);
+      if (host === 'api.kimi.com')
+        return json({ search_results: [{ url: 'https://kimi.example/' }] });
+      if (reachable) return html();
+      throw new DOMException('timed out', 'TimeoutError');
+    },
+  });
+  const search = async () => {
+    seen.length = 0;
+    await service.search(
+      { ...connection, baseUrl: 'https://api.kimi.com/coding/v1' },
+      'q',
+      1,
+      signal(),
+    );
+    return [...seen];
+  };
+  const both = ['lite.duckduckgo.com', 'html.duckduckgo.com', 'api.kimi.com'];
+  assert.deepEqual(await search(), both);
+  assert.deepEqual(await search(), ['api.kimi.com']);
+  time += 5 * 60_000;
+  reachable = true;
+  assert.deepEqual(await search(), ['lite.duckduckgo.com']);
+});
+
+test('Bailian is asked once more when it answered without a search', async () => {
+  const bailian = {
+    ...connection,
+    baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+    model: 'qwen3.8-max',
+  };
+  for (const searches of [2, 3]) {
+    let native = 0;
+    const service = new WebSearchService({
+      request: async (url) => {
+        if (String(url).includes('duckduckgo')) return html();
+        return json(success(++native < searches ? [] : undefined));
+      },
+    });
+    const result = await service.search(bailian, 'q', 1, signal());
+    assert.equal(native, 2);
+    assert.match(
+      result,
+      searches === 2 ? /source.example\/docs/ : /Provider: DuckDuckGo/,
+    );
+  }
+});
+
+test('when the first search is cancelled the others still wait for one of them', async () => {
+  let native = 0;
+  const first = new AbortController();
+  const service = new WebSearchService({
+    request: async (url, init) => {
+      if (!String(url).endsWith('/responses')) return html();
+      if (!native++) {
+        const stopped = once(init!.signal!, 'abort');
+        first.abort(new Error('user cancelled'));
+        await stopped;
+        throw init!.signal!.reason;
+      }
+      return json({ error: { message: 'web_search not supported' } }, 400);
+    },
+  });
+  const [cancelled, ...others] = await Promise.allSettled([
+    service.search(connection, 'first', 1, first.signal),
+    service.search(connection, 'second', 1, signal()),
+    service.search(connection, 'third', 1, signal()),
+    service.search(connection, 'fourth', 1, signal()),
+  ]);
+  assert.equal(cancelled.status, 'rejected');
+  for (const other of others) assert.equal(other.status, 'fulfilled');
+  assert.equal(native, 2);
 });
 
 test('all-path errors retain endpoints but redact echoed key, query and proxy credentials', async () => {

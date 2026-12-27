@@ -292,6 +292,7 @@ export class RuntimeSupervisor {
           update?: RuntimeUpdate;
           reply?: RuntimeReply;
           url?: unknown;
+          text?: unknown;
           request?: unknown;
           id?: unknown;
           sessionId?: unknown;
@@ -358,6 +359,8 @@ export class RuntimeSupervisor {
             this.credentials(message, child);
             return;
           }
+          if (message.type === 'log')
+            this.log(redactRuntimeOutput(String(message.text)));
           if (message.type === 'open-url' && typeof message.url === 'string')
             this.openUrl(message.url);
           if (message.type === 'browser') this.browser(message.request);

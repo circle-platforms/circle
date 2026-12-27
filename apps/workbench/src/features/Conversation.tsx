@@ -74,7 +74,7 @@ import {
   visibleMessages,
   modelEfforts,
 } from '../model/state';
-import { showTurnClock } from '../model/turn-line';
+import { cameSince, showTurnClock } from '../model/turn-line';
 import { composerActivity } from '../model/composer-activity';
 import { workspaceLabel } from '../model/workspace-label';
 import { fullTime, shownTime } from '../model/time';
@@ -986,7 +986,10 @@ export function Conversation({
     (item) => item.kind !== 'tools' && item.message.role === 'user',
   );
   const clockAt = items.findLastIndex(
-    (item, index) => index > asked && item.kind === 'tools',
+    (item, index) =>
+      index > asked &&
+      item.kind === 'tools' &&
+      item.rows.some((row) => cameSince(row, session.turn)),
   );
   const showRequest = () => {
     const box = scroller.current;

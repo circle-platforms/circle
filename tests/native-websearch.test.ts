@@ -9,6 +9,7 @@ import {
   type NativeSearchUsage,
 } from '../src/native_websearch.js';
 import { searchProvider } from '../src/providers.js';
+import { WebSearchService } from '../src/websearch_service.js';
 
 interface Seen {
   url: string;
@@ -146,7 +147,7 @@ test('endpoint metadata matches complete official routes and never infers vendor
       'openai',
       'qwen',
     ).adapter,
-    'bailian',
+    'responses',
   );
   assert.equal(
     searchProvider(
@@ -154,7 +155,7 @@ test('endpoint metadata matches complete official routes and never infers vendor
       'openai',
       'qwen',
     ).adapter,
-    'bailian',
+    'responses',
   );
   assert.equal(
     searchProvider('https://api.moonshot.ai/v1', 'openai', 'kimi').adapter,
@@ -454,6 +455,521 @@ test('Bailian Messages search carries the documented client identity and plain A
   }
 });
 
+test('Token Plan and DeepSeek search as their addresses were found to', async (t) => {
+  const plan = 'https://token-plan.cn-beijing.maas.aliyuncs.com';
+  for (const [baseUrl, model, path] of [
+    [plan + '/compatible-mode/v1', 'qwen4-max', '/compatible-mode/v1'],
+    [plan + '/compatible-mode/v1', 'glm-5.4', '/compatible-mode/v1'],
+    [
+      plan + '/compatible-mode/v1',
+      'deepseek-v4.1-flash',
+      '/compatible-mode/v1',
+    ],
+    [
+      'https://dashscope.aliyuncs.com/compatible-mode/v1',
+      'qwen-plus',
+      '/compatible-mode/v1',
+    ],
+    ['https://api.deepseek.com', 'deepseek-v4-pro', ''],
+    ['https://api.deepseek.com/v1', 'deepseek-v4-pro', '/v1'],
+  ] as const) {
+    const { request, seen } = await gateway(t, responses());
+    const result = await nativeWebSearch(
+      connection(baseUrl, model),
+      'query',
+      2,
+      signal(),
+      request,
+    );
+    assert.equal(seen[0]?.url, path + '/responses', model);
+    assert.equal(result.executed, true);
+  }
+  const { request, seen } = await gateway(t, {
+    content: [
+      { type: 'server_tool_use', name: 'web_search', id: 'search-1' },
+      {
+        type: 'web_search_tool_result',
+        tool_use_id: 'search-1',
+        content: [{ type: 'web_search_result', ...source }],
+      },
+    ],
+  });
+  const messages = await nativeWebSearch(
+    connection(plan + '/apps/anthropic', 'qwen3.8-max', 'anthropic'),
+    'query',
+    2,
+    signal(),
+    request,
+  );
+  assert.equal(seen[0]?.url, '/apps/anthropic/v1/messages');
+  assert.deepEqual(seen[0]?.body.system, [
+    { type: 'text', text: 'x-anthropic-billing-header: cc_entrypoint=cli;' },
+  ]);
+  assert.equal(messages.executed, true);
+  for (const [baseUrl, model, protocol] of [
+    ['https://api.deepseek.com', 'deepseek-flash', 'openai'],
+    [plan + '/compatible-mode/v1', 'qwen-max', 'openai'],
+    [plan + '/apps/anthropic', 'qwen-plus', 'anthropic'],
+  ] as const)
+    assert.equal(
+      searchProvider(baseUrl, protocol, model).adapter,
+      'unsupported',
+      baseUrl,
+    );
+});
+
+test('DeepSeek proves a search with its count and names the sources in the answer alone', async (t) => {
+  for (const searched of [2, 0]) {
+    const { request } = await gateway(t, {
+      model: 'deepseek-v4-pro',
+      output: [
+        {
+          type: 'web_search_call',
+          status: 'completed',
+          action: { type: 'search', queries: ['synthetic query'] },
+        },
+        {
+          type: 'web_search_call',
+          status: 'completed',
+          action: { type: 'open_page', url: 'https://example.org/news' },
+        },
+        {
+          type: 'message',
+          content: [
+            {
+              type: 'output_text',
+              annotations: [],
+              text: 'Found it: https://example.org/news',
+            },
+          ],
+        },
+      ],
+      usage: { ...tokens, server_tool_use: { tool_search: searched } },
+    });
+    const selected = connection('https://api.deepseek.com', 'deepseek-v4-pro');
+    const result = await nativeWebSearch(
+      selected,
+      'query',
+      3,
+      signal(),
+      request,
+    );
+    assert.equal(result.executed, searched > 0);
+    if (!searched) continue;
+    assert.equal(result.searchRequests, 2);
+    const shown = await new WebSearchService({ request }).search(
+      selected,
+      'query',
+      3,
+      signal(),
+    );
+    assert.match(shown, /Found it: https:\/\/example.org\/news/);
+    assert.doesNotMatch(shown, /No results|DuckDuckGo/);
+  }
+});
+
+test('the sources that the answer names come before the others', async (t) => {
+  for (const [said, named, other] of [
+    ['**News** (https://docs.example/v2)', '/v2/', '/v'],
+    ['Read https://docs.example/notes, today', '/notes#top', '/note'],
+    ['见 https://docs.example/a的说明', '/a', '/a.html'],
+    ['https://docs.example/a？', '/a', '/a/b'],
+    ['https://docs.example/Node_(networking).', '/Node_(networking)', '/Node'],
+    ['Only cited.', '/cited', '/first'],
+  ] as const) {
+    const urls = [other, '/x', named].map((path) => ({
+      type: 'url',
+      url: 'https://docs.example' + path,
+    }));
+    const answer = responses(urls);
+    answer.output[1]!.content![0]!.text = said;
+    answer.output[1]!.content![0]!.annotations =
+      named === '/cited'
+        ? [{ ...source, ...urls[2]!, type: 'url_citation' }]
+        : [];
+    const { request } = await gateway(t, answer);
+    const result = await nativeWebSearch(
+      connection('https://proxy.example/v1'),
+      'query',
+      2,
+      signal(),
+      request,
+    );
+    assert.deepEqual(
+      result.results.map((item) => item.url),
+      [urls[2]!.url, urls[0]!.url],
+      said,
+    );
+  }
+});
+
+/** An endpoint that streams its answer, in pieces that end anywhere. */
+const streaming =
+  (events: unknown[], seen: Record<string, unknown>[] = []): typeof fetch =>
+  async (_url, init) => {
+    seen.push(JSON.parse(String(init?.body)));
+    const bytes = new TextEncoder().encode(
+      events
+        .map((event) => `event: x\r\ndata: ${JSON.stringify(event)}\r\n\r\n`)
+        .join('') + 'data: [DONE]\n\n',
+    );
+    return new Response(
+      new ReadableStream({
+        start(controller) {
+          for (let at = 0; at < bytes.length; at += 7)
+            controller.enqueue(bytes.slice(at, at + 7));
+          controller.close();
+        },
+      }),
+      { headers: { 'content-type': 'text/event-stream;charset=UTF-8' } },
+    );
+  };
+
+test('a streamed answer is read as a whole one, and tells what is searched for', async () => {
+  const answer = responses();
+  const call = answer.output[0]!;
+  const searching = {
+    ...call,
+    action: { ...call.action, query: '搜索 a query' },
+  };
+  const item = (type: string, value: unknown) => ({
+    type: 'response.output_item.' + type,
+    item: value,
+  });
+  for (const output of [[], [searching, answer.output[1]]]) {
+    const seen: Record<string, unknown>[] = [];
+    const queries: string[] = [];
+    const result = await nativeWebSearch(
+      connection('https://proxy.example/v1'),
+      'query',
+      2,
+      signal(),
+      streaming(
+        [
+          { type: 'response.created', response: { model: 'actual-model' } },
+          item('added', {
+            type: 'web_search_call',
+            status: 'in_progress',
+            action: { type: 'search', query: null, queries: ['搜索 a query'] },
+          }),
+          { type: 'response.web_search_call.searching' },
+          item('done', searching),
+          { type: 'response.output_text.delta', delta: 'Search' },
+          item('done', answer.output[1]),
+          { type: 'response.completed', response: { ...answer, output } },
+        ],
+        seen,
+      ),
+      undefined,
+      (query) => queries.push(query),
+    );
+    assert.equal(seen[0]?.stream, true);
+    assert.equal(result.executed, true);
+    assert.equal(result.results[0]?.url, source.url);
+    assert.equal(result.summary, 'Search summary.');
+    assert.equal(result.usage?.input_tokens, 31);
+    assert.deepEqual(queries, ['搜索 a query']);
+  }
+  const block = (
+    index: number,
+    content_block: unknown,
+    ...deltas: unknown[]
+  ) => [
+    { type: 'content_block_start', index, content_block },
+    ...deltas.map((delta) => ({ type: 'content_block_delta', index, delta })),
+    { type: 'content_block_stop', index },
+  ];
+  const queries: string[] = [];
+  const messages = await nativeWebSearch(
+    connection('https://proxy.example', 'selected', 'anthropic'),
+    'query',
+    2,
+    signal(),
+    streaming([
+      {
+        type: 'message_start',
+        message: { model: 'actual-model', usage: { input_tokens: 9 } },
+      },
+      { type: 'ping' },
+      ...block(
+        0,
+        { type: 'server_tool_use', name: 'web_search', id: 'one', input: {} },
+        { type: 'input_json_delta', partial_json: '{"query":' },
+        { type: 'input_json_delta', partial_json: '"a query"}' },
+      ),
+      ...block(1, {
+        type: 'web_search_tool_result',
+        tool_use_id: 'one',
+        content: [
+          { type: 'web_search_result', url: 'https://example.org/first' },
+          { type: 'web_search_result', ...source },
+        ],
+      }),
+      ...block(
+        2,
+        { type: 'text', text: '' },
+        { type: 'text_delta', text: 'Search ' },
+        {
+          type: 'citations_delta',
+          citation: { type: 'web_search_result_location', url: source.url },
+        },
+        { type: 'text_delta', text: 'summary.' },
+      ),
+      {
+        type: 'message_delta',
+        delta: { stop_reason: 'end_turn' },
+        usage: {
+          output_tokens: 4,
+          server_tool_use: { web_search_requests: 3 },
+        },
+      },
+      { type: 'message_stop' },
+    ]),
+    undefined,
+    (query) => queries.push(query),
+  );
+  assert.equal(messages.executed, true);
+  assert.equal(messages.model, 'actual-model');
+  assert.equal(messages.results[0]?.url, source.url);
+  assert.equal(messages.summary, 'Search summary.');
+  assert.equal(messages.searchRequests, 3);
+  assert.equal(messages.usage?.input_tokens, 9);
+  assert.equal(messages.usage?.output_tokens, 4);
+  assert.deepEqual(queries, ['a query']);
+});
+
+test('Bailian streams its thoughts as text: only the last text of a message is the answer', async () => {
+  const block = (index: number, content_block: unknown, text?: string) => [
+    { type: 'content_block_start', index, content_block },
+    ...(text
+      ? [
+          {
+            type: 'content_block_delta',
+            index,
+            delta: { type: 'text_delta', text },
+          },
+        ]
+      : []),
+    { type: 'content_block_stop', index },
+  ];
+  const empty = { type: 'text', text: '' };
+  const events = [
+    { type: 'message_start', message: { usage: { input_tokens: 1 } } },
+    ...block(0, empty, 'The user wants me to search.'),
+    ...block(1, { type: 'server_tool_use', name: 'web_search', id: 'one' }),
+    ...block(2, {
+      type: 'web_search_tool_result',
+      tool_use_id: 'one',
+      content: [{ type: 'web_search_result', ...source }],
+    }),
+    ...block(3, empty, 'Now I have it.'),
+    ...block(4, empty, 'The answer.'),
+    { type: 'message_stop' },
+  ];
+  for (const [baseUrl, summary] of [
+    ['https://dashscope.aliyuncs.com/apps/anthropic', 'The answer.'],
+    [
+      'https://proxy.example',
+      'The user wants me to search.\nNow I have it.\nThe answer.',
+    ],
+  ] as const) {
+    const result = await nativeWebSearch(
+      connection(baseUrl, 'qwen3.8-flash', 'anthropic'),
+      'query',
+      2,
+      signal(),
+      streaming(events),
+    );
+    assert.equal(result.executed, true);
+    assert.equal(result.summary, summary);
+  }
+});
+
+/** Bailian answers a streamed request with an event stream also when it refuses it. */
+const bailianError = (status: number, code: string, message: string) =>
+  new Response(
+    `event:error\ndata:${JSON.stringify({ request_id: 'synthetic', code, message })}\n\n`,
+    {
+      status,
+      headers: { 'content-type': 'text/event-stream;charset=utf-8' },
+    },
+  );
+
+test('Bailian and DeepSeek search on Messages without thinking, except where a model must think', async () => {
+  const answer = {
+    content: [
+      { type: 'server_tool_use', name: 'web_search', id: 'one' },
+      {
+        type: 'web_search_tool_result',
+        tool_use_id: 'one',
+        content: [{ type: 'web_search_result', ...source }],
+      },
+    ],
+  };
+  const sent: unknown[] = [];
+  const search = async (baseUrl: string, model: string) => {
+    sent.length = 0;
+    const result = await nativeWebSearch(
+      connection(baseUrl, model, 'anthropic'),
+      'query',
+      2,
+      signal(),
+      async (_url, init) => {
+        const { thinking } = JSON.parse(String(init?.body));
+        sent.push(thinking);
+        return thinking && model === 'must-think'
+          ? bailianError(
+              400,
+              'InvalidParameter',
+              '<400> InternalError.Algo.InvalidParameter: The value of the enable_thinking parameter is restricted to True.',
+            )
+          : Response.json(answer);
+      },
+    );
+    assert.equal(result.executed, true);
+    return [...sent];
+  };
+  const off = { type: 'disabled' };
+  const bailian = 'https://dashscope.aliyuncs.com/apps/anthropic';
+  assert.deepEqual(await search(bailian, 'qwen3.8-flash'), [off]);
+  assert.deepEqual(
+    await search('https://api.deepseek.com/anthropic', 'deepseek-v4-pro'),
+    [off],
+  );
+  assert.deepEqual(await search('https://proxy.example', 'any'), [undefined]);
+  assert.deepEqual(await search(bailian, 'must-think'), [off, undefined]);
+  assert.deepEqual(await search(bailian, 'must-think'), [undefined]);
+});
+
+test('a limit that is told in the stream is told as the quota that it is', async () => {
+  const error = {
+    code: 'rate_limit_exceeded',
+    message: 'Rate limit reached for organization org-synthetic. Visit ...',
+  };
+  const code = 'Throttling.RateQuota';
+  for (const native of [
+    streaming([
+      { type: 'response.created', response: {} },
+      { type: 'error', error },
+      { type: 'response.failed', response: { error } },
+    ]),
+    async () => bailianError(429, code, error.message),
+    async () => bailianError(200, code, error.message),
+  ]) {
+    const result = await new WebSearchService({
+      request: async (url, init) =>
+        String(url).includes('duckduckgo')
+          ? new Response(
+              '<a class="result-link" href="https://fallback.example/">Found</a>',
+            )
+          : native(url, init),
+    }).search(connection('https://proxy.example/v1'), 'query', 1, signal());
+    assert.match(result, /search quota exceeded/);
+    assert.doesNotMatch(result, /org-synthetic/);
+  }
+});
+
+test('an event that is not whole, and a refusal that is no JSON, are told as what they are', async () => {
+  const error =
+    'data: ' + JSON.stringify({ type: 'error', code: 'rate_limit' });
+  for (const [status, body, told] of [
+    [200, 'data: {"type":"response.output_item.done","it', /broke off/],
+    [200, error + '\n\ndata: {"type":"response.fail', /quota exceeded/],
+    [429, 'data: slow down\n\n', /quota exceeded/],
+    [502, 'data: Bad gateway\n\n', /http 502/],
+  ] as const) {
+    const result = await new WebSearchService({
+      request: async (url) =>
+        String(url).includes('duckduckgo')
+          ? new Response(
+              '<a class="result-link" href="https://fallback.example/">Found</a>',
+            )
+          : new Response(body, {
+              status,
+              headers: { 'content-type': 'text/event-stream' },
+            }),
+    }).search(connection('https://proxy.example/v1'), 'query', 1, signal());
+    assert.match(result, told);
+    assert.doesNotMatch(result, /JSON at|not valid JSON/);
+  }
+});
+
+test('a stream that ends early or in an error is no answer', async () => {
+  const answer = responses();
+  const done = {
+    type: 'response.output_item.done',
+    item: answer.output[0],
+  };
+  for (const [events, reason] of [
+    [[done], /broke off/],
+    [[done, { type: 'error', message: 'overloaded' }], /overloaded/],
+    [
+      [
+        done,
+        {
+          type: 'response.failed',
+          response: { error: { message: 'quota used up' } },
+        },
+      ],
+      /quota used up/,
+    ],
+  ] as const)
+    await assert.rejects(
+      nativeWebSearch(
+        connection('https://proxy.example/v1'),
+        'query',
+        2,
+        signal(),
+        streaming([...events]),
+      ),
+      reason,
+    );
+});
+
+test('a call that failed does not lose what the other searches of the answer found', async (t) => {
+  const answer = responses();
+  const { request } = await gateway(t, {
+    ...answer,
+    output: [
+      ...answer.output,
+      {
+        type: 'web_search_call',
+        status: 'failed',
+        action: { type: 'open_page', url: source.url },
+      },
+    ],
+  });
+  const block = (id: string, content: unknown) => [
+    { type: 'server_tool_use', name: 'web_search', id },
+    { type: 'web_search_tool_result', tool_use_id: id, content },
+  ];
+  const messages = await gateway(t, {
+    content: [
+      ...block('one', [{ type: 'web_search_result', ...source }]),
+      ...block('two', {
+        type: 'web_search_tool_result_error',
+        error_code: 'max_uses_exceeded',
+      }),
+      { type: 'text', text: 'Search summary.' },
+    ],
+  });
+  for (const [protocol, ask] of [
+    ['openai', request],
+    ['anthropic', messages.request],
+  ] as const) {
+    const result = await nativeWebSearch(
+      connection('https://proxy.example/v1', 'selected', protocol),
+      'query',
+      2,
+      signal(),
+      ask,
+    );
+    assert.equal(result.executed, true);
+    assert.equal(result.results[0]?.url, source.url);
+    assert.equal(result.summary, 'Search summary.');
+  }
+});
+
 test('Anthropic embedded failures preserve usage and do not classify rate limits as unsupported', async (t) => {
   for (const error of ['too_many_requests', 'unsupported_tool']) {
     const { request } = await gateway(t, {
@@ -526,35 +1042,6 @@ test('Anthropic capability declaration distinguishes false, missing and missing 
     'unknown',
   );
   assert.equal(seen.length, 0);
-});
-
-test('Bailian legacy Chat forces search but accepts only structured search results', async (t) => {
-  for (const hasSources of [true, false]) {
-    const { request, seen } = await gateway(t, {
-      choices: [
-        { message: { content: 'I searched: https://example.org/news' } },
-      ],
-      ...(hasSources ? { search_info: { search_results: [source] } } : {}),
-      usage: { prompt_tokens: 3, completion_tokens: 4 },
-    });
-    const result = await nativeWebSearch(
-      connection(
-        'https://dashscope.aliyuncs.com/compatible-mode/v1',
-        'qwen-plus',
-      ),
-      'query',
-      5,
-      signal(),
-      request,
-    );
-    assert.equal(seen[0]?.url, '/compatible-mode/v1/chat/completions');
-    assert.equal(seen[0]?.body.enable_search, true);
-    assert.deepEqual(seen[0]?.body.search_options, {
-      forced_search: true,
-      enable_source: true,
-    });
-    assert.equal(result.executed, hasSources);
-  }
 });
 
 test('Zhipu tools use official search parameters and return structured links', async (t) => {

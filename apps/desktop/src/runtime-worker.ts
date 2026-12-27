@@ -112,6 +112,7 @@ async function run() {
     emitTokenDelta: (delta: RuntimeTokenDelta) =>
       port.postMessage({ type: 'token-delta', delta }),
     openUrl: (url) => port.postMessage({ type: 'open-url', url }),
+    log: (text) => port.postMessage({ type: 'log', text }),
   });
   port.on('message', ({ data }) => {
     if ((data as { type?: unknown })?.type === 'external-file-capability') {

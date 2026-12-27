@@ -323,6 +323,13 @@ test('a subagent at work is called one', () => {
   );
 });
 
+test('a web search under way is called one', () => {
+  assert.equal(
+    toolSummary([withInput('websearch', { query: 'q' }, 'running')]).text,
+    'searching the web',
+  );
+});
+
 test("the rows of an opened line say which of Circle's own actions each one was", () => {
   assert.equal(
     internalToolTitle('browser_click'),

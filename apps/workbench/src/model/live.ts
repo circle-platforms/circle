@@ -759,6 +759,9 @@ export class LiveRuntime implements RuntimePort {
             'edit-queued',
             'send-queued',
             'remove-queued',
+            'archive-session',
+            'archive-workspace',
+            'remove-workspace',
           ].includes(name) || reply.error === 'up to 10 messages can be queued';
         if (
           name === 'begin-session' &&
