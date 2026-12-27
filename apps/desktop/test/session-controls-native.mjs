@@ -5,6 +5,10 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
+import {
+  auditNow,
+  describeFindings,
+} from '../../workbench/test/helpers/conformance.mjs';
 import { launchDesktop } from './helpers/launch.mjs';
 import { readModelRequests } from './helpers/model-requests.mjs';
 import { closeNativeSettings } from './helpers/native-settings.mjs';
@@ -477,9 +481,10 @@ async function verify(language) {
       });
       await press(page.locator('.ch-goal-form'), 'save', '保存');
       await place.getByText(changed, { exact: true }).first().waitFor();
-      await page.screenshot({
-        path: join(output, 'goal-' + by.name + '-paused.png'),
-      });
+      // The hidden Linux window may not paint a new frame after the editor closes
+      // and the goal clock stops. Check the paused layout without waiting for pixels.
+      const findings = await auditNow(page);
+      assert.equal(findings.length, 0, describeFindings(findings));
       assert.equal((await requests()).length, base + 2, 'it stays paused');
       await by.resume();
       await wait(
