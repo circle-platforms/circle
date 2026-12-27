@@ -1134,8 +1134,11 @@ export class AgentRuntime {
         );
       if (!options.inspect) {
         try {
-          this.store.claimSession(this.session.id, (error) =>
-            this.ownershipLost(error),
+          this.store.claimSession(
+            this.session.id,
+            (error) => this.ownershipLost(error),
+            // Whoever can only watch it for now asks again by itself
+            { wait: options.headless || !options.viewOccupied },
           );
         } catch (error) {
           // Only the terminal's `circle -c` watches a held session. Everyone else
@@ -6868,12 +6871,14 @@ export class AgentRuntime {
    * this runtime stays view-only until a later call succeeds.
    */
   resumeLease(): boolean {
-    if (this.closing) return false;
+    if (this.closing || this.ownershipError) return false;
     this.away = false;
     const wasInspect = this.viewOnly;
     try {
-      this.store.claimSession(this.session.id, (error) =>
-        this.ownershipLost(error),
+      this.store.claimSession(
+        this.session.id,
+        (error) => this.ownershipLost(error),
+        { wait: false },
       );
     } catch (error) {
       if (!(error instanceof SessionOccupiedError)) throw error;
@@ -7395,12 +7400,32 @@ It is input, not a decision: it answers no approval card, changes no mode and ad
     return `Sent to ${jobId}: it reaches the subagent before its next model request. ${channel.waiting} waiting.`;
   }
 
+  /**
+   * Another Circle took this conversation over, as one can that finds the lock not renewed for long. This
+   * runtime shows it and does nothing more: when the other one leaves, a new runtime goes on with it.
+   */
+  get lost(): boolean {
+    return this.ownershipError !== undefined;
+  }
+  /** A goal was at work here when the conversation was lost. */
+  lostGoal = false;
   private ownershipLost(error: Error): void {
+    this.lostGoal =
+      this.automationNow !== undefined &&
+      this.automationView().goal?.status === 'active';
     this.automationNow?.disarm();
     this.automationNow = undefined;
-    this.ownershipError = error;
+    this.ownershipError = new Error(
+      'another Circle took this conversation over · its turn and its background jobs stopped here',
+      { cause: error },
+    );
+    this.options.inspect = true;
+    this.harness.options.inspect = true;
     this.bus.emit('error', {
-      payload: { message: error.message, session_ownership_lost: true },
+      payload: {
+        message: this.ownershipError.message,
+        session_ownership_lost: true,
+      },
     });
     // Turn cancellation deliberately leaves background jobs alive for an ordinary
     // stop. Losing execution ownership must instead stop every owned writer, while

@@ -480,6 +480,10 @@ export class SessionApp {
   private connecting = false;
   /** `/new` was typed and its session is not there yet: what is typed meanwhile is for that one. */
   private opening?: Promise<void>;
+  /** What is typed into this box while another conversation opens is for that one. */
+  private typedAhead?: SessionView;
+  /** The conversation on screen is opened again after another Circle had it. */
+  private reopening?: Promise<void>;
   // Setup asks before a session: the welcome shows no model until one is saved.
   private settingUp = false;
   private started = false;
@@ -2117,6 +2121,11 @@ export class SessionApp {
                     : ''),
               );
             }
+          } else if (
+            event.kind === 'error' &&
+            event.payload.session_ownership_lost
+          ) {
+            this.addNotice('✖ ' + String(event.payload.message));
           } else if (event.kind === 'info' && event.payload.automation_notice) {
             this.addNotice(
               automationText(
@@ -2271,11 +2280,62 @@ export class SessionApp {
       this.refreshWatchedFooter();
       return;
     }
+    if (runtime.lost) {
+      void this.reopen(runtime).catch((error) => this.fail(error));
+      return;
+    }
     if (!runtime.resumeLease()) return;
+    this.writableAgain();
+    this.maybeContinueInterruptedTurn(runtime);
+  }
+  private writableAgain(): void {
     const text = 'this session is writable again';
     if (this.state.notices.at(-1) !== text) this.notice(text);
     else this.repaint();
-    this.maybeContinueInterruptedTurn(runtime);
+  }
+  /** A conversation that another Circle had taken over goes on in a runtime of its own: the one before stopped for good. */
+  private reopen(lost: AgentRuntime): Promise<void> {
+    if (this.reopening) return this.reopening;
+    const work = this.selecting.then(async () => {
+      if (this.runtime !== lost || lost.busy || lost.isClosing || this.ended)
+        return;
+      const sessions = this.ensureSessions();
+      const { id } = lost.session;
+      const view = this.view;
+      const restore = keepConversation(lost);
+      // Closed from here on: what is drawn meanwhile is what it held, not its closed store
+      view.state.messages = [...lost.harness.messages];
+      view.runtime = undefined;
+      this.typedAhead = view;
+      let owner: AgentRuntime;
+      try {
+        owner = await sessions.replace(
+          id,
+          lost.options.workspace,
+          () => {},
+          () => {},
+        );
+        restore(owner);
+      } catch (error) {
+        // Somebody was faster: it is watched on
+        if (!(error instanceof SessionOccupiedError)) throw error;
+        owner = this.openOccupied(id);
+      }
+      await this.selectRuntime(owner);
+      await this.dropView(lost);
+      if (owner.viewOnly) return;
+      this.writableAgain();
+      if (!lost.lostGoal || !owner.continueCutGoal())
+        this.maybeContinueInterruptedTurn(owner);
+    });
+    this.selecting = work.catch(() => {});
+    this.opening = this.selecting;
+    this.reopening = work.finally(() => {
+      this.reopening = undefined;
+      this.opening = undefined;
+      this.typedAhead = undefined;
+    });
+    return this.reopening;
   }
   /** `leaving`: what the goal and the loops of the conversation on screen are left with. */
   private async selectRuntime(
@@ -2307,6 +2367,8 @@ export class SessionApp {
     }
     this.view = this.views.get(runtime)!;
     this.selectedView = this.view;
+    this.typedAhead?.composer.handOver(this.view.composer);
+    this.typedAhead = undefined;
     this.useFolder(this.view.folder);
     this.noticeSignIns(this.view);
     this.maybePromptHubRelogin(this.view);
@@ -2329,6 +2391,8 @@ export class SessionApp {
             sessionId: undefined,
             continue: false,
             fork: undefined,
+            // Of the conversation the options come from, which may be open elsewhere
+            inspect: undefined,
           },
           this.makeView(workspace),
         ),

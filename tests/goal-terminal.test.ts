@@ -1,5 +1,15 @@
 import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import {
+  mkdirSync,
+  readdirSync,
+  rmdirSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { CheckpointStore } from '../src/checkpoint_store.js';
+import { join } from 'node:path';
 import { SessionApp } from '../src/tui/session_app.js';
 import { defaultSettings } from '../src/settings.js';
 import { ScriptedModel } from '../src/testing.js';
@@ -15,6 +25,7 @@ import {
   onRequest,
   rests,
   scratch,
+  until,
   waits,
 } from './helpers.js';
 
@@ -566,4 +577,63 @@ test('the row of a goal the model changed has no text meant for the model; a ref
   assert.match(text, /Goal\(pause\)\s+⎿ .*there is no active goal to pause/);
   assert.match(text, /Goal\(edit\)\s+goal changed by the model · other work/);
   assert.doesNotMatch(text, /call goal with resume/);
+});
+/** Another Circle takes the conversation: its lock is not this one's any more. */
+function takenOver(home: string, id: string): () => void {
+  const path = join(
+    home,
+    'session-locks',
+    createHash('sha256').update(id).digest('hex'),
+  );
+  rmdirSync(path + '.lock');
+  mkdirSync(path + '.lock');
+  writeFileSync(path + '.owner', JSON.stringify({ mark: 'another', pid: 1 }));
+  return () => {
+    rmSync(path + '.owner');
+    rmdirSync(path + '.lock');
+  };
+}
+test('after a sleep a goal keeps its conversation when another Circle starts; one that takes it over is told of, keeps what is typed, and the goal goes on when it leaves', async (t) => {
+  const s = await terminal(t, [reply('it runs'), beside, hangs]);
+  const first = s.app.runtime!;
+  const { id } = first.session;
+  job(first, 'pressure test');
+  s.enter('/goal run every part');
+  await s.when(() => first.automationView().goal?.waits !== undefined);
+  // The computer slept for a minute, and another Circle opens the history before the lock is renewed
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() + 60_000 });
+  new CheckpointStore(s.home).close();
+  t.mock.timers.reset();
+  assert.ok(
+    readdirSync(join(s.home, 'session-locks')).some((f) => f.endsWith('.lock')),
+    'the lock is still there',
+  );
+  const leave = takenOver(s.home, id);
+  // Noticed at the next renewal of the lock, at most 5 seconds later
+  await until(() => first.viewOnly, { timeout: 9000 });
+  assert.match(
+    s.notices(),
+    /✖ another Circle took this conversation over · its turn and its background jobs stopped here/,
+  );
+  await until(() => !first.jobs.list().some((j) => j.status === 'running'));
+  s.ui.tick();
+  assert.equal(s.app.runtime, first, 'the other one still has it');
+  s.enter('are you there?');
+  await s.when(() => s.app.state.draft === 'are you there?');
+  assert.match(s.notices(), /view only, the draft stays/);
+  leave();
+  s.ui.tick();
+  // Typed while it opens again: it is for this conversation
+  s.type(' yes');
+  await until(() => Boolean(s.app.runtime) && s.app.runtime !== first, {
+    timeout: 5000,
+  });
+  await until(() => s.goal()?.status === 'active');
+  assert.equal(s.app.runtime!.session.id, id);
+  assert.equal(s.app.runtime!.viewOnly, false);
+  assert.equal(s.app.state.draft, 'are you there? yes');
+  assert.match(s.notices(), /this session is writable again/);
+  await until(() => s.model.requests.length === 3);
+  s.ui.composer.clear();
+  await s.app.runtime!.harness.cancel();
 });

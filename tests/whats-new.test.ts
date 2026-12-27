@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { hostname } from 'node:os';
 import { test } from 'node:test';
 import {
   existsSync,
   mkdirSync,
   readFileSync,
   readdirSync,
+  statSync,
   utimesSync,
   writeFileSync,
 } from 'node:fs';
@@ -154,6 +157,17 @@ test('a stale session lock is swept and a live one is kept', (t) => {
   const stale = join(locks, 'stale.lock');
   mkdirSync(locks, { recursive: true });
   mkdirSync(stale);
+  // Its owner has ended. What becomes of one whose owner may only sleep: session-lock.test.ts
+  const { pid } = spawnSync(process.execPath, ['--version']);
+  writeFileSync(
+    join(locks, 'stale.owner'),
+    JSON.stringify({
+      mark: 'gone',
+      pid,
+      host: hostname(),
+      lock: statSync(stale).ino,
+    }),
+  );
   const old = new Date(Date.now() - 120_000);
   utimesSync(stale, old, old);
   const held = acquireSessionLease(home, 'circle-live');
