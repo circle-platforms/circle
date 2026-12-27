@@ -1889,6 +1889,9 @@ export class AgentRuntime {
         // An MCP server's list of tools that outlived its ttlMs is listed again, so the turn offers what it lists now
         await this.mcp.refreshExpired(signal);
         this.refreshIntegrationTools();
+        // The number may have been set since the tool was described
+        if (this.toldWorkflowAgents !== this.workflowAgents)
+          this.describeWorkflows(this.harness.tools);
       },
       beforeTurn: (prompt) => {
         this.requireTurnConnection();
@@ -3061,10 +3064,7 @@ export class AgentRuntime {
           sessionId: options.sessionId,
         }),
       checkAgentType: (name) => this.workflowAgentType(name),
-      maxConcurrent: maxWorkflowAgents(
-        process.env,
-        this.options.settings.workflow_agents,
-      ),
+      maxConcurrent: this.workflowAgents,
       stallMs: agentStallMs(),
       timer: this.options.workflowStallTimer ?? realStallTimer,
       ...(this.options.workflowSliceMs
@@ -4585,6 +4585,14 @@ export class AgentRuntime {
         .map(([name, description]) => `- ${name}: ${description}`)
         .join('\n');
   }
+  /** How many agents of a workflow work at once, and what the model was told of it. */
+  private get workflowAgents(): number {
+    return maxWorkflowAgents(
+      process.env,
+      this.options.settings.workflow_agents,
+    );
+  }
+  private toldWorkflowAgents = 0;
   /** The workflow tool's words, with the saved workflows it can run by name. */
   private describeWorkflows(tools: Tool[]): void {
     const tool = tools.find((item) => item.name === 'workflow');
@@ -4592,10 +4600,7 @@ export class AgentRuntime {
     const saved = this.savedWorkflows().workflows;
     const said = (text: string) =>
       shownPart(text, 0, MAX_DESCRIPTION, (text) => this.redact(text));
-    const most = maxWorkflowAgents(
-      process.env,
-      this.options.settings.workflow_agents,
-    );
+    const most = (this.toldWorkflowAgents = this.workflowAgents);
     tool.description =
       readFileSync(
         join(import.meta.dirname, 'prompts/tools/workflow.md'),
