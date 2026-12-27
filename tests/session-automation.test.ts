@@ -12,7 +12,10 @@ import {
   type AutomaticTurn,
   type AutomationHost,
 } from '../src/session_automation.js';
-import { automationText } from '../src/session_automation_text.js';
+import {
+  automationText,
+  type AutomationNotice,
+} from '../src/session_automation_text.js';
 import {
   goalTokens,
   parseGoalCommand,
@@ -645,31 +648,6 @@ test('the review of a goal thinks as the conversation does, but where the model 
   }
 });
 
-test('a reply that is no verdict pauses with a Circle diagnostic while valid reviewer wording stays verbatim', async (t) => {
-  const f = fixture(t, [
-    reply('work evidence'),
-    reply('not JSON'),
-    reply('{"status":["complete"],"reason":"not a scalar verdict"}'),
-    // Resuming asks for the review that is still owed, not for another turn of work
-    verdict('blocked', 'invalid goal review'),
-  ]);
-  f.type('check evidence');
-  await f.when(() => f.goal()?.status === 'paused');
-  assert.equal(f.goal()?.pause?.by, 'review');
-  assert.equal(f.goal()?.pause?.reason, 'invalid goal review');
-  assert.deepEqual(f.goal()?.reviews, []);
-  assert.equal(f.model.requests.length, 3);
-  const chinese = (key: string) => `<${key}>`;
-  assert.match(automationText(f.type(''), chinese), /<invalid goal review>/);
-  f.type('resume');
-  await f.when(() => f.goal()?.reviews.length === 1);
-  assert.equal(f.goal()?.pause?.by, 'blocked');
-  assert.match(
-    automationText(f.type(''), chinese),
-    /\ninvalid goal review\n/,
-    'the words of the reviewer are not translated',
-  );
-});
 // The reviewer's thinking used up its output cap: the reply has no verdict.
 const cutShort = () => ({
   message: {
@@ -695,33 +673,112 @@ test('a goal review cut short by its output cap is asked once more without think
   );
   assert.equal(f.goal()?.tokens, 9, 'both review requests count');
 });
-test('a review that fails twice says so and stays owed, also after the conversation was closed', async (t) => {
-  const first = fixture(t, [reply('work evidence'), cutShort(), cutShort()]);
+test('a review that cannot be read, also when it is asked for once more, lets the goal go on as not met, and what it said is kept', async (t) => {
+  const f = fixture(t, [
+    reply('work evidence'),
+    verdict('continue', 'the check is missing'),
+    reply('more evidence'),
+    reply(`no verdict ${'字'.repeat(3000)}`),
+    reply('{"status":["complete"],"reason":"not a scalar verdict"}'),
+    call('ls', { path: '.' }),
+    reply('last evidence'),
+    // Words around the verdict do not spoil it
+    reply('So:\n```json\n{"status":"complete","reason":"seen"}\n```\nDone.'),
+  ]);
+  const told: string[] = [];
+  f.runtime.bus.subscribe(({ payload }) => {
+    const notice = payload.automation_notice as AutomationNotice | undefined;
+    if (notice) told.push(automationText(notice, (key) => `<${key}>`));
+  });
+  f.type('check evidence');
+  await f.when(() => f.goal()?.status === 'complete');
+  assert.deepEqual(
+    f.goal()?.reviews.map(({ turn, verdict }) => [turn, verdict]),
+    [
+      [1, 'continue'],
+      [3, 'complete'],
+    ],
+  );
+  assert.equal(f.goal()?.unread, undefined);
+  assert.match(
+    told.find((text) => text.includes('could not be read'))!,
+    /^<goal active> · check evidence\n.*\n<the review could not be read, so the goal goes on>$/,
+  );
+  // The turn after it is not told what a review said of an earlier one
+  assert.match(f.asked()[2]!, /Last review: the check is missing/);
+  assert.match(f.asked()[5]!, /^Work toward this goal: check evidence/);
+  assert.doesNotMatch(f.asked()[5]!, /Last review/);
+  const { store, session } = f.runtime;
+  const kept = store.calls(session.id).flatMap((one) => one.unusable ?? []);
+  assert.deepEqual(
+    kept.map(({ why }) => why),
+    ['invalid goal review', 'invalid goal review'],
+  );
+  assert.equal(kept[0]!.said, `no verdict ${'字'.repeat(3000)}`.slice(0, 2000));
+  assert.match(kept[1]!.said, /not a scalar verdict/);
+  assert.doesNotMatch(
+    JSON.stringify([
+      f.model.requests.map(({ messages }) => messages),
+      f.runtime.harness.messages,
+    ]),
+    /no verdict 字|not a scalar verdict/,
+    'neither the model nor the conversation is given it',
+  );
+});
+test('three reviews in a row that cannot be read pause the goal, which says why and how it goes on, and one that can starts the count anew', async (t) => {
+  const unread = [reply('not JSON'), reply('still not JSON')];
+  const work = () => [call('ls', { path: '.' }), reply('evidence')];
+  const first = fixture(t, [
+    ...work(),
+    ...unread,
+    ...work(),
+    ...unread,
+    ...work(),
+    verdict('continue', 'go on'),
+    ...work(),
+    ...unread,
+    ...work(),
+    ...unread,
+    ...work(),
+    cutShort(),
+    cutShort(),
+  ]);
   first.type('check evidence');
   await first.when(() => first.goal()?.status === 'paused');
+  assert.equal(first.goal()?.turns, 6);
   assert.equal(first.goal()?.pause?.by, 'review');
   assert.match(
     first.goal()!.pause!.reason,
-    /^review failed · model output limit reached/,
+    /^3 reviews in a row could not be read · review failed · model output limit reached.* · \/goal resume goes on with it$/,
   );
   const id = first.runtime.session.id;
   await first.runtime.close();
-  assert.equal(
-    first.model.requests.length,
-    3,
-    'closing does not change why it is paused',
-  );
+  // The review is still owed, also after the conversation was closed, and comes before more work.
+  // Resumed, the goal has three again
   const f = fixture(
     t,
-    [verdict('complete', 'the evidence shows it')],
+    [
+      ...unread,
+      ...work(),
+      ...unread,
+      ...work(),
+      verdict('blocked', 'invalid goal review'),
+    ],
     first.home,
     first.workspace,
     id,
   );
   assert.equal(f.goal()?.pause?.by, 'review');
   f.type('resume');
-  await f.when(() => f.goal()?.status === 'complete');
-  assert.equal(f.goal()?.turns, 1);
+  await f.when(() => f.goal()?.status === 'paused');
+  assert.match(f.asked()[0]!, /circle-goal-review/);
+  assert.equal(f.goal()?.turns, 8);
+  assert.equal(f.goal()?.pause?.by, 'blocked');
+  assert.match(
+    automationText(f.type(''), (key) => `<${key}>`),
+    /\ninvalid goal review\n/,
+    'the words of the reviewer are not translated',
+  );
 });
 test('a verdict in a code fence counts, and one unreadable reply is asked for again', async (t) => {
   const f = fixture(t, [

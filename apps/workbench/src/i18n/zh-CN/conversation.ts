@@ -71,6 +71,10 @@ export const conversation: Record<string, string> = {
   'review failed': '复核失败',
   'choosing the next time failed': '选择下次执行时间失败',
   'invalid goal review': '模型返回的目标复核结果无效',
+  'the review could not be read, so the goal goes on':
+    '这次复核的结果读不出来，目标接着执行',
+  '3 reviews in a row could not be read': '连续 3 次复核的结果都读不出来',
+  '/goal resume goes on with it': '输入 /goal resume 继续',
   'invalid loop interval': '模型返回的下次执行间隔无效',
   'usage: /goal --budget TOKENS OBJECTIVE': '用法：/goal --budget 数量 目标',
   'usage: /goal edit [--budget TOKENS|none] [OBJECTIVE]':

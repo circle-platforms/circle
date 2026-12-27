@@ -129,6 +129,8 @@ export interface SessionCall {
   /** False when the endpoint did not say what it read from its cache. */
   cacheReported?: boolean;
   cost?: import('./pricing.js').PriceReceipt;
+  /** An answer that could not be used: why, and what it said, cut to 2,000 characters. */
+  unusable?: { why: string; said: string; at: number };
 }
 export const emptyContextState = (): ContextState => ({
   prunedIds: [],

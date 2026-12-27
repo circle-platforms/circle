@@ -4,7 +4,7 @@
 // an answer is run, and nothing of it is left in the conversation (Harness.ask).
 import { completionFailure } from './model_completion.js';
 import { VERDICTS, type SessionGoal, type Verdict } from './session_goal.js';
-import type { ModelResponse, Usage } from './types.js';
+import type { Message, ModelResponse, Usage } from './types.js';
 
 /** The model answered, but its answer was cut, empty or not what was asked for. */
 export class UnusableReply extends Error {}
@@ -21,11 +21,16 @@ export interface SideQuestion {
   effort?: string;
   /** Told of what the question cost, also when its answer comes too late or cannot be used. */
   spend(usage: Usage): void;
+  /** Why an answer cannot be used. Such a one is kept with what it cost, for a look at it later. */
+  unusable?(message: Message): string | undefined;
 }
 /** How a goal or a loop asks: what it wants to know, and at which depth. */
 export interface Asking {
   ask(
-    question: Pick<SideQuestion, 'content' | 'maxTokens' | 'effort'>,
+    question: Pick<
+      SideQuestion,
+      'content' | 'maxTokens' | 'effort' | 'unusable'
+    >,
   ): Promise<ModelResponse>;
   /** No second request: what the first cost was the last there was. */
   spent?(): boolean;
@@ -63,12 +68,7 @@ async function ask<T>(
     read(answer: Record<string, unknown>): T | undefined;
   },
 ): Promise<T> {
-  const attempt = async (effort?: string): Promise<T | UnusableReply> => {
-    const { message } = await ask({
-      content: question.content,
-      maxTokens: REPLY_OUTPUT,
-      ...(effort === undefined ? {} : { effort }),
-    });
+  const read = (message: Message): T | UnusableReply | Error => {
     const incomplete = completionFailure(message);
     if (incomplete) {
       // Only a reply that ran out, came back empty or went in circles may come out whole the next time
@@ -77,7 +77,7 @@ async function ask<T>(
           incomplete.code,
         )
       )
-        throw incomplete;
+        return incomplete;
       return new UnusableReply(
         `${question.what} failed · ${incomplete.message}`,
       );
@@ -88,6 +88,20 @@ async function ask<T>(
     return (
       (answer && question.read(answer)) ?? new UnusableReply(question.invalid)
     );
+  };
+  const attempt = async (effort?: string): Promise<T | UnusableReply> => {
+    const { message } = await ask({
+      content: question.content,
+      maxTokens: REPLY_OUTPUT,
+      unusable: (message) => {
+        const got = read(message);
+        return got instanceof UnusableReply ? got.message : undefined;
+      },
+      ...(effort === undefined ? {} : { effort }),
+    });
+    const got = read(message);
+    if (got instanceof Error && !(got instanceof UnusableReply)) throw got;
+    return got;
   };
   let answer = await attempt();
   if (answer instanceof UnusableReply && !spent?.()) answer = await attempt('');

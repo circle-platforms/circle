@@ -14,6 +14,7 @@ export type GoalEvent =
   | 'resumed'
   | 'edited'
   | 'reviewed'
+  | 'unread'
   | 'ended'
   | 'cleared';
 export type AutomationNotice =
@@ -145,6 +146,12 @@ function goalText(
     goal.status === 'complete' && goal.review?.verdict === 'limit'
       ? t('ended by its own limit')
       : '';
+  if (event === 'unread')
+    return [
+      state,
+      usage,
+      t('the review could not be read, so the goal goes on'),
+    ].join('\n');
   const said = goal.review?.reason ?? '';
   const status = event === 'status';
   return [

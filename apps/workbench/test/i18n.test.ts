@@ -13,6 +13,7 @@ import {
 } from '../src/i18n/index.ts';
 
 import { BUILTIN_SLASH } from '../../../src/tui/slash_commands.ts';
+import { HOW_TO_RESUME, UNREAD_REASON } from '../../../src/session_goal.ts';
 import { slashText } from '../src/model/slash-text.ts';
 import {
   desktopAutomationText,
@@ -94,6 +95,11 @@ test('built-in command help and automation receipts follow the current desktop l
       'review',
       'review failed · model returned an empty response',
       '复核失败 · 模型返回了空响应',
+    ],
+    [
+      'review',
+      `${UNREAD_REASON} · invalid goal review · ${HOW_TO_RESUME}`,
+      '连续 3 次复核的结果都读不出来 · 模型返回的目标复核结果无效 · 输入 /goal resume 继续',
     ],
     [
       'closed',

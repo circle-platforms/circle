@@ -61,6 +61,8 @@ export interface SessionGoal {
   cut?: boolean;
   /** The last of them, oldest first. */
   reviews: GoalReview[];
+  /** How many reviews since the last one that could be read, or since it was resumed, could not be. */
+  unread?: number;
 }
 /** A goal as one objective of it: what a turn, a review or a title belongs to. */
 export type GoalRef = Pick<SessionGoal, 'id' | 'objective'>;
@@ -69,6 +71,8 @@ export const MOST_GOAL_CHARS = 8_000;
 const MOST_REVIEWS = 20;
 /** Turns of the goal in a row without a successful tool call that pause it. */
 export const MOST_IDLE_TURNS = 3;
+/** Reviews in a row that could not be read, each asked for twice, that pause it. */
+export const MOST_UNREAD_REVIEWS = 3;
 /** The causes whose words are Circle's own; the others bring theirs. */
 export const PAUSE_REASONS = {
   user: 'you paused it',
@@ -80,6 +84,10 @@ export const PAUSE_REASONS = {
   budget: 'token budget reached',
   hook: 'a hook stopped the turn',
 } as const satisfies Partial<Record<PauseCause, string>>;
+
+/** Why a goal pauses that no review could be read of; what went wrong with the last of them stands between. */
+export const UNREAD_REASON = `${MOST_UNREAD_REVIEWS} reviews in a row could not be read`;
+export const HOW_TO_RESUME = '/goal resume goes on with it';
 
 /** The `code` of a refused line whose words go back to the input box, also in the desktop's window. */
 export const GOAL_TEXT_REFUSED = 'goal-text-refused';
@@ -124,7 +132,7 @@ export function openedGoal(goal: SessionGoal): SessionGoal {
     : goal;
 }
 export function activeGoal(goal: SessionGoal): SessionGoal {
-  const { pause: _pause, ...rest } = goal;
+  const { pause: _pause, unread: _unread, ...rest } = goal;
   return { ...rest, status: 'active' };
 }
 /**
@@ -142,6 +150,7 @@ export function editedGoal(
     return next;
   delete next.title;
   delete next.owed;
+  delete next.unread;
   return { ...next, objective: change.objective, reviews: [] };
 }
 /** The goal with a review of it. Only `complete`, `impossible` and `limit` end it. */
@@ -149,7 +158,7 @@ export function reviewedGoal(
   goal: SessionGoal,
   review: GoalReview,
 ): SessionGoal {
-  const { owed: _owed, ...rest } = goal;
+  const { owed: _owed, unread: _unread, ...rest } = goal;
   return {
     ...rest,
     status:
@@ -160,6 +169,11 @@ export function reviewedGoal(
           : goal.status,
     reviews: [...goal.reviews, review].slice(-MOST_REVIEWS),
   };
+}
+/** The goal after a review that could not be read: it goes on, as one that is not met yet. */
+export function unreadGoal(goal: SessionGoal): SessionGoal {
+  const { owed: _owed, ...rest } = goal;
+  return { ...rest, unread: (goal.unread ?? 0) + 1 };
 }
 export function sameGoal(
   a: GoalRef | undefined,
@@ -234,6 +248,7 @@ export function readGoal(saved: string): SessionGoal | undefined {
     ms: count(value.ms),
     ...(value.owed === true ? { owed: true } : {}),
     ...(value.cut === true ? { cut: true } : {}),
+    ...(count(value.unread) ? { unread: count(value.unread) } : {}),
     reviews: (Array.isArray(value.reviews) ? value.reviews : [])
       .filter(
         (row): row is GoalReview =>

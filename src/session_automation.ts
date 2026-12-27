@@ -38,6 +38,10 @@ import {
   type GoalReport,
   type PauseCause,
   type SessionGoal,
+  HOW_TO_RESUME,
+  MOST_UNREAD_REVIEWS,
+  UNREAD_REASON,
+  unreadGoal,
 } from './session_goal.js';
 import type { CheckpointStore } from './checkpoint_store.js';
 import type { Message, ModelResponse, Usage } from './types.js';
@@ -1067,7 +1071,8 @@ Do not work on it unless the user asks for it. If they do, call goal with resume
         };
       }
       default: {
-        const said = goal.reviews.at(-1)?.reason;
+        // What a review said of an earlier turn is no word on the last one
+        const said = goal.unread ? undefined : goal.reviews.at(-1)?.reason;
         // The files that the objective names go with its first turn, and again once a summary
         // has taken that turn's message away
         const files = `goal-files:${goal.id}:`;
@@ -1106,8 +1111,6 @@ Do not work on it unless the user asks for it. If they do, call goal with resume
     if (!sameGoal(this.goal, goal)) return;
     if (error instanceof PromptHeldByHook)
       this.hold('hook', this.causeOf(error.reason || PAUSE_REASONS.hook));
-    else if (error instanceof UnusableReply)
-      this.hold('review', this.causeOf(error));
     else this.hold('error', this.causeOf(error));
   }
   /** A question beside the turns: about how a goal stands, which pays for it, or a loop's next time. */
@@ -1145,7 +1148,25 @@ Do not work on it unless the user asks for it. If they do, call goal with resume
     if (verdict && !stale) this.settle(now, { model, ...verdict });
     if (this.goal?.status === 'active' && outOfBudget(this.goal))
       this.ranOut(this.goal);
+    else if (failure instanceof UnusableReply && !stale)
+      this.unread(now, failure);
     else if (failure !== undefined && !stale) throw failure;
+  }
+  /**
+   * A review that could not be read, also when it was asked for once more, says nothing of the
+   * goal: it goes on as one that is not met. One after another they pause it, for else it could
+   * go on for ever after it was met; the review is then still owed.
+   */
+  private unread(goal: SessionGoal, failure: UnusableReply): void {
+    const next = unreadGoal(goal);
+    if (next.unread! >= MOST_UNREAD_REVIEWS)
+      this.hold(
+        'review',
+        `${UNREAD_REASON} · ${this.causeOf(failure)} · ${HOW_TO_RESUME}`,
+      );
+    else if (this.idleTurns >= MOST_IDLE_TURNS)
+      this.hold('stalled', PAUSE_REASONS.stalled);
+    else if (this.record(next)) this.tell('unread');
   }
   /** What a review's verdict makes of the goal. */
   private settle(

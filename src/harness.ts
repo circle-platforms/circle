@@ -1233,7 +1233,7 @@ export class Harness {
           model.noteContextRefusal?.(requestBudget(model, request).input);
         continue;
       }
-      this.sideCall(model, response);
+      this.sideCall(model, response, question.unusable?.(response.message));
       question.spend(response.usage);
       signal.throwIfAborted();
       if (
@@ -1245,7 +1245,11 @@ export class Harness {
     }
   }
   /** What a request beside the turns cost is part of the conversation's totals. */
-  private sideCall(model: ChatModel, { message, usage }: ModelResponse): void {
+  private sideCall(
+    model: ChatModel,
+    { message, usage }: ModelResponse,
+    unusable?: string,
+  ): void {
     try {
       this.options.store.addCall(this.sessionId, {
         model: message.model || model.model,
@@ -1256,6 +1260,26 @@ export class Harness {
         cost:
           message.cost ??
           this.options.priceUsage?.(message.model || model.model, usage),
+        ...(unusable === undefined
+          ? {}
+          : {
+              unusable: {
+                why: unusable,
+                said: Array.from(
+                  [
+                    message.content,
+                    ...(message.tool_calls ?? []).map(
+                      ({ name, args }) => `${name} ${JSON.stringify(args)}`,
+                    ),
+                  ]
+                    .filter(Boolean)
+                    .join('\n'),
+                )
+                  .slice(0, 2_000)
+                  .join(''),
+                at: Date.now(),
+              },
+            }),
       });
     } catch {
       /* The store may already be closing: the answer comes too late for its totals. */
