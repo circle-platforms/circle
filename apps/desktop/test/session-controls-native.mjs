@@ -13,6 +13,7 @@ import { launchDesktop } from './helpers/launch.mjs';
 import { readModelRequests } from './helpers/model-requests.mjs';
 import { closeNativeSettings } from './helpers/native-settings.mjs';
 import { patience } from './helpers/patience.mjs';
+import { setViewport } from './helpers/viewport.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 async function verify(language) {
@@ -499,6 +500,9 @@ async function verify(language) {
       await said(words(/^goal cleared/, /^目标已清除/), changed);
       assert.equal((await requests()).length, base + 3, 'its turn stopped');
     };
+    // A display of 1024 pixels, as the Windows runner has, opens a window in which the overview has
+    // no room beside the conversation: the goal is in the row there, and has no card
+    await setViewport(app, page, { width: 1280, height: 800 });
     await page.locator('aside.overview').waitFor();
     assert.equal(await goalRow.count(), 0);
     await goalJourney(
